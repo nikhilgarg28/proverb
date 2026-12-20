@@ -84,6 +84,136 @@ for a collection on the right of a binary adapter. Keep the existing
 `for` conversion, direct iterator precedence and named iterator behavior.
 No blanket implementation over all types is needed.
 
+### One public name for by-value conversion
+
+Use `std::iter::IntoIterator` in the prelude and re-export it at
+`std::IntoIterator`. Today the [root export](../../std/lib.prvb) already
+aliases `std::iter::Consume`. A rename changes imports and diagnostics.
+Keep one declaration and the internal `consume` lang item. Migrate the
+prelude table, explicit imports, examples and the wording of
+`gen.std.iter` and `ops.for.consume` together. A temporary compatibility
+alias, if needed, must resolve to the same declaration.
+
+### Option A — every iterator converts to itself
+
+The attraction is a single input bound for both collections and running
+iterators. For example, a later `zip` could take a `J: IntoIterator`,
+store `J::IntoIter` and convert once at construction. It would also need
+permission to discard the stored iterator. The following is an experiment,
+separate from the proposed signatures in chapter 93.
+
+```
+trait IntoIterator {
+    type IntoIter: ?Discard + Iterator;
+    fn into_iter(self) -> Self::IntoIter;
+}
+trait Iterator: IntoIterator<IntoIter = Self> {
+    // Existing members unchanged.
+}
+fn resume<I: ?Discard + Iterator>(it: I) -> I { it.into_iter() }
+```
+
+The [trait graph rule](../../spec/44-proposed-impl-termination.md)
+follows the supertrait edge from Iterator to IntoIterator. It does
+not follow the bound on the associated type back to Iterator. The
+declarations therefore pass the cycle check. Relaxing the implicit
+Discard bound on IntoIter would let linear iterators name themselves.
+Audit clients that currently discard a conversion result before doing so.
+
+I checked the following reduced cases with `proverb check` at
+`3d64d0f9`. Use fresh names to isolate ordinary trait checking from
+the iteration lang items. Start with this passing library.
+
+```
+trait Convert { type Out: Walk; fn conv(self) -> Self::Out; }
+trait Walk: Convert<Out = Self> { fn value(&self) -> u32; }
+struct Cursor { n: u32 }
+impl Convert for Cursor {
+    type Out = Cursor;
+    fn conv(self) -> Cursor { self }
+}
+impl Walk for Cursor { fn value(&self) -> u32 { self.n } }
+fn forward<I: Walk>(it: I) -> I { it.conv() }
+```
+
+Add each of the following cases independently. Both fail with P0225.
+
+```
+struct Wrap<I> { inner: I }
+impl<I: Walk> Convert for Wrap<I> {
+    type Out = Wrap<I>;
+    fn conv(self) -> Self { self }
+}
+impl<I: Walk> Walk for Wrap<I> {
+    fn value(&self) -> u32 { self.inner.value() }
+}
+```
+
+```
+fn read<C: Convert>(c: C) -> u32 {
+    let it = c.conv();
+    it.value()
+}
+```
+
+1. The [implementation check](../../compiler/crates/types/src/founded.rs)
+   must resolve the sibling generic implementation to establish
+   `<Wrap<I> as Convert>::Out = Wrap<I>`. Its
+   [direct lookup](../../compiler/crates/types/src/projection.rs) only
+   considers a generic implementation when checking that implementation
+   itself. Resolve the projection through the unique applicable impl
+   under its bounds, preserving the termination checks.
+2. At the call site, `C::Out: Walk` must supply the inherited equality
+   `<C::Out as Convert>::Out = C::Out`. Propagate equalities when using
+   an associated type's bounds. Avoid recursively expanding every output
+   projection up front.
+
+Removing the equality and the now unjustified `forward` makes both
+cases pass together. That weaker design loses the return type guarantee.
+Keep negative tests for a missing conversion and for a cursor converting
+to a different type. Both already fail with P0225.
+
+### Can identity be automatic?
+
+A default method fills a method slot in an existing implementation.
+It cannot supply a missing supertrait implementation. In the example,
+putting `{ self }` on `Convert::conv` fails with P0200 because the
+[default body](../../spec/07-generics.md) must also work for a collection
+whose Out differs from Self. A same-named method on Walk supplies no
+Convert evidence. A blanket `impl<I: Walk> Convert for I` fails both
+the smaller-type check (P0236) and the blanket restriction (P0238).
+The unique blanket exception would exclude collection implementations.
+
+Even the passing equality only fixes a **type**. Replacing `self` with
+`Cursor { n: 0 }` passes checking and resets a partially consumed cursor.
+Keep direct stepping in `for` so a conversion cannot restart a loop or
+introduce effects. Test after one pull, including a named iterator
+stepped in place. Keep borrowed heads under their existing scope rules.
+
+**Recommendation.** Ship the rename independently. Keep Iterator and
+IntoIterator separate for this draft. Generate ordinary identity impls
+in the [range template](../../std/ops/range.template) and write one per
+generic adapter, covering every instantiation. These std impls are a follow-up recommendation.
+The following explicit bound passed `proverb check` with today's std.
+
+```
+fn forward<I: Iterator + std::IntoIterator<IntoIter = I>>(it: I) -> I {
+    it.into_iter()
+}
+```
+
+Revisit Option A after both probes pass. It would require migrating every existing
+iterator, including any dual implementation with a different output.
+
+For a future automatic solution, consider opt-in generation of a companion
+impl alongside a written trait impl. Copy its parameters and bounds,
+emit `type IntoIter = Self` and the literal identity body, and check
+coherence and obligations like handwritten code. Reject a duplicate.
+This saves authors the repeated definition without introducing overlapping
+blankets. Generation alone gives generic callers no extra bound. If the
+language ever replaces direct stepping with conversion, first require
+a guaranteed effect-free identity for iterators, including user types.
+
 ### What a call actually does
 
 ```
@@ -187,6 +317,7 @@ are proposed trace assertions, separate from the typing cases below.
 
 | Rule | Examples |
 |---|---|
+| `std.iter.into` | `litmus-packages/iterator-combinators/conversion.accept.json`, `litmus-packages/iterator-combinators/conversion.reject.json` |
 | `std.iter.adapter` | `litmus-packages/iterator-combinators/zip.accept.json`, `litmus-packages/iterator-combinators/chain.accept.json`, `litmus-packages/iterator-combinators/mixed-chain.reject.json`, `litmus-packages/iterator-combinators/filter-map.accept.json` |
 | `std.iter.callback` | `litmus-packages/iterator-combinators/simple.accept.json`, `litmus-packages/iterator-combinators/owned.accept.json`, `litmus-packages/iterator-combinators/borrowed.reject.json`, `litmus-packages/iterator-combinators/predicate.accept.json`, `litmus-packages/iterator-combinators/wrong-test.reject.json` |
 | `std.iter.needs` | `litmus-packages/iterator-combinators/pass.accept.json`, `litmus-packages/iterator-combinators/zip-pass.accept.json`, `litmus-packages/iterator-combinators/missing.reject.json`, `litmus-packages/iterator-combinators/zip-missing.reject.json`, `litmus-packages/iterator-combinators/lazy.accept.json`, `litmus-packages/iterator-combinators/scoped.accept.json` |
@@ -201,7 +332,7 @@ are proposed trace assertions, separate from the typing cases below.
 | Contracts, logic and proofs | RFC 0041 laws apply to each adapter. An override is checked against its declared contract. Clients cannot infer default-body facts from the method name. |
 | Ownership and permissions | Immediate loans end with the call. Stored owned handles retain scope keys. Existing shared permission tuples suffice once pair evidence is supplied. |
 | Erasure and runtime behavior | Finite records and ordinary loops. Preserve runtime Fungible inputs and callback effects. |
-| Modules, compilation and caching | Export from `std::iter`. No prelude change. Record normal default method, associated type and implementation dependencies. |
+| Modules, compilation and caching | Export from `std::iter`. Replace Consume with IntoIterator in the prelude. Record normal default method, associated type and implementation dependencies. |
 | C interoperability | No new extern layout or callback ABI. |
 | Diagnostics | Point to the borrowed capture stored in an adapter, the missing permission or the mismatched item type. Suggest an immediate method or a checked reduction where applicable. |
 | Trust model and Lean model | Reuse ordinary generic calls, matches, holds and loops. No trusted combinator primitive. |

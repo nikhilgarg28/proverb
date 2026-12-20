@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0093 and the first std adapter implementations
-- **Rules:** `std.iter.adapter`, `std.iter.callback`, `std.iter.needs`, `std.iter.consume`, `std.iter.sum`
+- **Rules:** `std.iter.into`, `std.iter.adapter`, `std.iter.callback`, `std.iter.needs`, `std.iter.consume`, `std.iter.sum`
 
 ## Question
 
@@ -12,6 +12,7 @@ library proposal. The following recommendations remain open.
 
 | Choice | Recommendation | Other option and consequence |
 |---|---|---|
+| Identity conversion | Keep independent traits and explicit identity implementations for std ranges and adapters. | Option A makes the conversion available generically but needs two compiler fixes, migration of existing implementations and a separate identity guarantee before changing loop lowering. |
 | API footprint | Use six adapters and nine consumers as defaults on Iterator. Ship checked reductions and Map first. | An extension trait adds an import but isolates method collisions. |
 | Callback ownership | Store Mapper and Predicate values. Use immediate closure types for consumers. | Storing every callback excludes ordinary caller-place updates in consumers. |
 | Shared requirements | Relax Needs to ?Discard + Fungible and supply recursive pair evidence. | Keeping implicit Discard excludes linear Alive tokens. Audit any existing reliance on that bound. |
@@ -29,3 +30,10 @@ and implementation notes. RFC 0093 uses the existing range protocol
 It depends on RFC 0091 for closure literals. Receiver lending from
 RFC 0092 is optional. No implicit capture conversion or general scope
 entry syntax is requested.
+
+### 2026-12-20, by-value conversion
+
+The owner chose IntoIterator as the canonical name. RFC 0093 records
+the generic adapter and projected output failures, the default method
+and blanket implementation probes, and a possible opt-in generation
+mechanism. The supertrait change remains open.
