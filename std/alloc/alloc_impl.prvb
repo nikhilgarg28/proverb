@@ -55,14 +55,19 @@ impl Allocator for Global {
     {
         let mut sys = System {};
         match sys.alloc(size, align) {
-            // `Global::id()` is `System::id()`
             Some((a, n, raw, h)) => {
+                // `Global::id()` is `System::id()`
+                let h = prove!(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()) by {
+                    let e: @(Self::id() === System::id()) = prove!(Self::id() === unfold!(Self::id()));
+                    rewrite Self::id() => System::id() by e;
+                    h
+                };
                 let got: (
                     a: Loc,
                     n: Nat,
                     raw: Raw<a, n>,
                     h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
-                ) = (a, n, raw, _);
+                ) = (a, n, raw, h);
                 Some(got)
             }
             None => None,
