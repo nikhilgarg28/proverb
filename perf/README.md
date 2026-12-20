@@ -1044,7 +1044,12 @@ For fresh-process free function and method edits at 100 and 1,024
 functions, Gravel must skip disconnected private functions before
 resolution. Both the production and test target report `checked-components`
 with top-level item counts and total bytes read for the index. At most
-seven source items may be restored per target. The suite also limits the
+seven source items may be restored per target. Check that both projections
+report one frontend worker in `pass_threads`. The driver uses the current
+lane for passes on up to eight restored items. It applies that decision
+to each phase's own worker budget, since the test frontend shares its
+budget with production checking. Larger closures and unprojected builds
+keep their normal budgets. The suite also limits the
 number of typed declarations visited, elaborations, Core jobs, erased
 instances and store requests. Each omitted function in these fixtures
 corresponds to one erased instance. The count of reused plus recomputed

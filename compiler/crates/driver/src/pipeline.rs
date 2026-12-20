@@ -136,6 +136,7 @@ pub struct Loaded {
 /// Source locations, test registration and artifact context remain
 /// available while checking mutates the program and its term store.
 pub struct Metadata {
+    pub restored_declarations: Option<usize>,
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub declarations: std::sync::Arc<DeclarationIndex>,
@@ -479,7 +480,28 @@ pub struct PackageInput<'a> {
     pub root: usize,
 }
 
+// A small restored dependency closure has only a handful of jobs per
+// pass. Stay on the current lane instead of spawning a new pool for
+// each pass. This does not change package concurrency or runner jobs.
+pub(crate) fn projection_threads(requested: usize, restored: Option<usize>) -> usize {
+    if matches!(restored, Some(0..=8)) {
+        1
+    } else {
+        requested
+    }
+}
+
+#[test]
+fn only_small_projections_collapse_pass_pools() {
+    for requested in [0, 1, 2, 16] {
+        assert_eq!(projection_threads(requested, None), requested);
+        assert_eq!(projection_threads(requested, Some(8)), 1);
+        assert_eq!(projection_threads(requested, Some(9)), requested);
+    }
+}
+
 struct ManifestSources {
+    restored_declarations: Option<usize>,
     sources: Vec<proverb_resolve::PackageSource>,
     parsed: Vec<proverb_syntax::Parsed>,
     organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
@@ -792,6 +814,7 @@ fn read_manifest_sources(
     let pinned = live
         .as_ref()
         .and_then(|s| s.modules.0.lock().unwrap().pinned.clone());
+    let mut restored_declarations = None;
     let mut projections = 0;
     let mut external = (0, 0);
     if let Some(state) = &mut live {
@@ -961,11 +984,14 @@ fn read_manifest_sources(
         if let Some((omitted, restored, record, lookups, name_probes, available, decoded)) = work {
             if let Some((_, cache)) = restart {
                 cache.project_library = record.closed_library;
+                if root.is_some() {
+                    restored_declarations = Some(restored);
+                }
             }
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {
@@ -1021,6 +1047,7 @@ fn read_manifest_sources(
 
     protected.extend(inputs.iter().cloned());
     Ok(ManifestSources {
+        restored_declarations,
         sources,
         parsed,
         organization,
@@ -1189,6 +1216,7 @@ pub fn load_in(
         return Ok(Loaded {
             core,
             metadata: Metadata {
+                restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
                 declarations: Default::default(),
@@ -1201,6 +1229,8 @@ pub fn load_in(
     }
     let mut report_wrappers = Vec::new();
     let mut cache = None;
+    let mut restored_declarations = None;
+    let mut pass_threads = options.threads;
     let mut frontend_key = None;
     let mut cacheable_sources = false;
     let mut independent = None;
@@ -1227,6 +1257,7 @@ pub fn load_in(
             mut parsed,
             organization,
             inputs,
+            restored_declarations: restored,
             report_wrappers: wrappers,
         } = read_manifest_sources(
             // Consumers requiring full output (including core dumps)
@@ -1243,6 +1274,8 @@ pub fn load_in(
             timings,
             protected,
         )?;
+        restored_declarations = restored;
+        pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
         cacheable_sources =
             cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty());
@@ -1292,7 +1325,7 @@ pub fn load_in(
                     parsed,
                     organization,
                     graph.edges,
-                    options.threads,
+                    pass_threads,
                 )
             });
             timings.reuse(
@@ -1409,7 +1442,7 @@ pub fn load_in(
             let (checked, reuse) = proverb_types::check_for_export(
                 prefix,
                 &resolved,
-                options.threads,
+                pass_threads,
                 options.target,
                 cache,
             );
@@ -1449,7 +1482,7 @@ pub fn load_in(
             stream,
             prefix,
             &resolved,
-            options.threads,
+            pass_threads,
             options.target,
             cache,
         )
@@ -1461,7 +1494,7 @@ pub fn load_in(
             }
             let (checked, reuse) = proverb_types::check_with_cache(
                 &resolved,
-                options.threads,
+                pass_threads,
                 options.target,
                 cache,
                 options.verify_incremental,
@@ -1525,10 +1558,8 @@ pub fn load_in(
     } else {
         timings.measure("typecheck", || match &prefix {
             Some(prefix) => export(&prefix.types, None).0,
-            None => {
-                proverb_types::check_for_target(&resolved, options.threads, true, options.target)
-                    .into()
-            }
+            None => proverb_types::check_for_target(&resolved, pass_threads, true, options.target)
+                .into(),
         })
     };
     if checked.exported_functions() != 0 {
@@ -1761,7 +1792,7 @@ pub fn load_in(
             &library.env,
             &library.program,
             proverb_work::Schedule {
-                threads: options.threads,
+                threads: pass_threads,
                 requests: requests.as_ref(),
             },
             replay.as_deref_mut(),
@@ -1936,6 +1967,7 @@ pub fn load_in(
             },
         },
         metadata: Metadata {
+            restored_declarations,
             pending_std,
             files: source_files(resolved),
             declarations,

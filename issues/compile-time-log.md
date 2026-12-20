@@ -5967,3 +5967,73 @@ request and production loading together went from 18.41 to 21.23 ms.
 In a separate 40-edit Jitter trace, lazy object delivery took 2.62 ms
 including 0.47 ms code generation, ORC linking 1.39 ms, and concurrent
 promotion 2.10 ms. Promotion overlaps execution.
+
+### M28 — Keep small restored passes on the current lane
+
+Compared 5756a6ad1 (same driver as d422712be) with a per-pass worker
+budget on restored session projections of up to eight top-level items.
+The ordinary two-module edit restores six and seven. Production checks
+and the test frontend still overlap. The test checker applies the
+decision to its own budget after joining. Larger closures, complete
+loads and verification runs keep the configured budgets. Item count
+is a scheduling heuristic. One item can still contain a large proof
+or trigger many generic instances.
+
+A 50-pair probe running all passes serially within each lane reduced
+Jitter test checking from 3.18 to 2.40 ms but AOT p95 rose from 76 to
+136 ms. The narrowed policy cut Linux clone calls from 31/32 to 22/20
+in two separate traced edits (threads and processes combined). A
+50-pair pilot still saw AOT p95 rise from 91 to 445 ms, including
+112 ms for objects and 196 ms linking in the 445 ms sample.
+
+Release, prepared image, packaged LLVM, two jobs, CPUs 0–3, populated
+Gravel, same paired session.py method edit as above. Repeat includes
+the host probe on CPU 4. Median / p95 ms. Completion includes the
+summary. Exit is additional time and occurs once per warm series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.40 / 18.83 | 61.18 / 76.92 | 62.53 / 78.38 | 5.71 / 11.60 |
+| 100 | AOT | candidate | 8 | 14.10 / 17.17 | 59.64 / 472.40 | 61.08 / 478.08 | 6.85 / 18.50 |
+| 100 | Jitter | baseline | 8 | 12.88 / 28.43 | 34.01 / 55.66 | 35.51 / 56.87 | 6.59 / 10.92 |
+| 100 | Jitter | candidate | 8 | 11.96 / 19.69 | 36.19 / 40.95 | 37.62 / 42.30 | 5.52 / 8.24 |
+| 10,000 | AOT | baseline | 100 | 13.21 / 20.27 | 59.21 / 78.23 | 60.57 / 79.97 | 5.95 / 10.34 |
+| 10,000 | AOT | candidate | 100 | 12.99 / 19.30 | 57.86 / 84.95 | 59.48 / 86.41 | 5.78 / 10.30 |
+| 10,000 | Jitter | baseline | 100 | 13.36 / 22.69 | 40.23 / 63.27 | 41.70 / 64.73 | 6.27 / 12.10 |
+| 10,000 | Jitter | candidate | 100 | 13.69 / 23.31 | 38.55 / 65.82 | 39.91 / 72.00 | 6.26 / 15.35 |
+| 10,000 | AOT | baseline repeat | 100 | 13.39 / 18.76 | 59.42 / 90.27 | 60.99 / 92.46 | 5.65 / 11.01 |
+| 10,000 | AOT | candidate repeat | 100 | 13.12 / 17.55 | 57.50 / 66.43 | 58.99 / 67.71 | 5.77 / 8.59 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.52 / 18.88 | 38.10 / 73.57 | 39.40 / 74.80 | 5.76 / 10.23 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.72 / 17.88 | 36.98 / 48.24 | 38.25 / 49.64 | 5.01 / 9.55 |
+| 100,000 | AOT | baseline | 8 | 13.75 / 15.56 | 58.27 / 358.05 | 59.70 / 406.17 | 5.46 / 101.63 |
+| 100,000 | AOT | candidate | 8 | 12.99 / 15.52 | 55.64 / 59.13 | 56.95 / 60.57 | 5.19 / 6.96 |
+| 100,000 | Jitter | baseline | 8 | 12.02 / 16.95 | 39.65 / 45.81 | 40.89 / 47.16 | 5.78 / 7.13 |
+| 100,000 | Jitter | candidate | 8 | 13.97 / 16.96 | 37.33 / 44.16 | 38.84 / 45.63 | 6.14 / 8.07 |
+| 100 | AOT | baseline warm | 30 | — | 32.59 / 64.27 | 33.79 / 64.55 | 9.76 |
+| 100 | AOT | candidate warm | 30 | — | 32.73 / 84.65 | 34.11 / 85.86 | 10.08 |
+| 100 | Jitter | baseline warm | 30 | — | 6.12 / 8.48 | 7.21 / 9.61 | 8.84 |
+| 100 | Jitter | candidate warm | 30 | — | 6.05 / 10.67 | 7.11 / 11.76 | 11.27 |
+| 10,000 | AOT | baseline warm | 30 | — | 37.42 / 55.12 | 38.77 / 56.43 | 169.91 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.34 / 175.33 | 39.63 / 177.52 | 185.80 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.89 / 12.20 | 9.22 / 13.56 | 195.08 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.72 / 22.67 | 8.76 / 24.05 | 210.88 |
+
+Across 200 fresh 10K pairs Jitter first result improved in 114,
+39.05 / 64.93 → 37.82 / 63.26 ms, through exit 46.49 / 80.83 →
+45.13 / 74.23, CPU 74.17 / 122.79 → 72.81 / 112.17. Test checking
+improved in 163 pairs, 3.24 → 2.69 ms. Median initialization was
+13.08 ms, both compiler projections together 12.62 and children
+5.18. AOT first result improved in 123 pairs, 59.34 / 89.07 →
+57.65 / 72.33 ms, through exit 66.67 / 98.17 → 64.97 / 84.76,
+CPU 87.54 / 138.49 → 85.18 / 109.71. Test checking improved in
+174 pairs, 3.17 → 2.56 ms. The two longest repeat AOT requests
+(406 and 343 ms on opposite builds) overlapped independent checksum
+work costing 6.06× and 6.49× its median CPU. Retain every sample.
+Warm tails rose in both runners. Keep tails and fresh latency open.
+
+Six alternating cold 10K pairs gave Jitter first result 1,741 → 1,537
+and CPU 2,732 → 2,533 ms, AOT first result 1,804 → 1,809 and CPU
+2,779 → 2,974 ms. The new path is inactive on cold builds. Small
+xtask serial / parallel checking measured 117.53 / 92.52 → 106.28 /
+92.96 ms and erasure 3.82 / 2.13 → 4.25 / 2.69 ms in the unchanged
+standalone stages.

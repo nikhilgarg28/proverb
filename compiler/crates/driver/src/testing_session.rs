@@ -367,8 +367,9 @@ impl Target<'_> {
         let source = &input.source;
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();
+        let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
         let schedule = proverb_work::Schedule {
-            threads: options.threads,
+            threads,
             requests: source.requests.as_ref(),
         };
         // Host entry synthesis may rename origins after loading. That
@@ -493,7 +494,7 @@ impl Target<'_> {
                 self.resources,
                 &revision,
                 &loaded.tests,
-                options.threads,
+                threads,
             )
         })?;
         let Publication {

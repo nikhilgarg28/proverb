@@ -360,3 +360,10 @@ regression. New language features are outside these gates.
   to 4.13 ms Jitter across 200 fresh 10K pairs. First result was
   inconclusive at 36.20 ms and p95 rose to 50.35 ms. Keep the fresh
   target and cold AOT regression open.
+- M28 [keeps small restored passes on the current lane](compile-time-log.md#m28--keep-small-restored-passes-on-the-current-lane).
+  Across 200 pairs test checking fell from 3.24 to 2.69 ms Jitter.
+  Fresh 10K first result was 37.82 / 63.26 ms median / p95,
+  warm 7.72 / 22.67 and fresh AOT 57.65 / 72.33. Keep tails open.
+  Initialization (13.08 ms) and compiler passes (12.62 ms) still
+  dominate. [Giving executable identity the full pool first](compile-time-log.md#m24--check-cold-aot-and-scheduling-alternatives)
+  moved costs into the first request and slowed the whole edit.

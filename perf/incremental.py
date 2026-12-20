@@ -163,6 +163,8 @@ def check(row, workload, full):
             # Two independent processes, one checked source base per target.
             # Only the active method, test, helpers and fixed headers survive.
             for stage in records(row, "checked-components"):
+                if stage["pass_threads"] != 1:
+                    raise RuntimeError(f"small restored pass started extra workers {stage}")
                 if (stage["omitted"] < n - 6 or stage["restored"] > 7
                         or stage["record_bytes"] > 96 * n):
                     raise RuntimeError(f"component projection grew {stage}")
