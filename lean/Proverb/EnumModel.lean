@@ -95,6 +95,13 @@ partial def Lowered.shift (n : Nat) : Lowered → Lowered
   | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
   | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
 
+/-- The same shape with `f` applied to each of its kernel terms, all
+written at one depth. -/
+partial def Lowered.mapTerm (f : Term → Term) : Lowered → Lowered
+  | .scalar t g e => .scalar (f t) (g.map f) (e.map (·.mapTerm f))
+  | .record t fs tail => .record (f t) (fs.map (·.mapTerm f)) (f tail)
+  | .enum t vs => .enum (f t) (vs.map (·.map (·.mapTerm f)))
+
 /-- The head of an application and its arguments. -/
 def spine (t : Term) : Term × List Term :=
   let rec go : Term → List Term → Term × List Term
