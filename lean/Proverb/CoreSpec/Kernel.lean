@@ -1913,8 +1913,19 @@ end
 /-- The snapshot types alone, by `image`: what a declaration's field and
 payload types need for their shapes. -/
 def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
-    (params : List TyParam) : List (String × KTm) :=
-  typeTermsWith P (fun v T => [(v, image T)]) types params
+    (params : List TyParam) (evs : List (String × List Ev) := []) : List (String × KTm) :=
+  typeTermsWith P (fun v T => [(v, image T)]) types params evs
+
+/-- A declaration's type parameters at `types` meet their bounds
+(`core.check.instance`): by the evidence `es` the type instance carries,
+one per bound in order (`core.check.evidence`); with none, by the
+implementation whose head matches, which the build removes once every
+bounded instance carries its evidence (RFC 0089, stage 6). -/
+def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev) : Bool :=
+  let σ := (params.map TyParam.name).zip types
+  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b => (T, b.subst σ)
+  if es.isEmpty then bounds.all fun (T, b) => meets P T b
+  else es.length == bounds.length && (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
 
 def Shape.asType : Option Shape → KTm
   | some (.scalar A) | some (.proof A) => A
@@ -1924,15 +1935,15 @@ def Shape.asType : Option Shape → KTm
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
 def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
-    (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
+    (types : List Ty) (indices : List KTm) (es : List Ev := []) : Option (List (String × Ty)) :=
   if indices.length == d.indices.length && types.length == d.typeParams.length &&
-      (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
-        meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
+      boundsMetBy P d.typeParams types es then
+    let evs := evidenceFor d.typeParams es
     let types := (d.typeParams.map TyParam.name).zip types
     -- a logical field of type `ModelOf<a>` names `a::model`, the type
     -- argument's model type (`types.logical.model`)
     let models := types.map fun (a, T) => (modelName a, model T)
-    let σ := typeTerms P image types d.typeParams ++ models ++ d.indices.zip indices
+    let σ := typeTerms P image types d.typeParams evs ++ models ++ d.indices.zip indices
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
@@ -1947,12 +1958,11 @@ def StructDecl.fieldsBound (d : StructDecl) : StructDecl :=
 /-- The variants of an enum at type arguments; none where the number of
 type arguments differs or one does not meet its bounds. -/
 def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
-    (types : List Ty) : Option (List (String × List Ty)) :=
-  if types.length == d.typeParams.length &&
-      (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
-        meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
+    (types : List Ty) (es : List Ev := []) : Option (List (String × List Ty)) :=
+  if types.length == d.typeParams.length && boundsMetBy P d.typeParams types es then
+    let evs := evidenceFor d.typeParams es
     let types := (d.typeParams.map TyParam.name).zip types
-    let σ := typeTerms P image types d.typeParams
+    let σ := typeTerms P image types d.typeParams evs
     some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
   else none
 
@@ -2117,16 +2127,16 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       | .scalar A => if ps.contains i then .proof A else .scalar A
       | s => s
     some (.record "()" (.ofList (shapes.mapIdx fun i s => (toString i, proofAt i s))))
-  | fuel + 1, .named n ts is _ => do
+  | fuel + 1, .named n ts is es => do
     if let some e := P.enums.find? (·.name == n) then
-      let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts
+      let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts es
       let shapes ← vs.mapM fun v => do
         let ps ← v.2.mapM (shapeOfTy P fuel)
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
     let fields ← (d.fieldsBound).fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
-      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is
+      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is es
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s =>
       (f.1, match s with
         | .scalar A => if d.proofs.contains f.1 then .proof A else s
@@ -2293,9 +2303,9 @@ def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × T
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
-  | .named n ts is _ => do
+  | .named n ts is es => do
     let d ← P.structs.find? (·.name == n)
-    d.fieldsAt P (image P) (modelImage P) ts is
+    d.fieldsAt P (image P) (modelImage P) ts is es
   | _ => none
 
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
@@ -3249,14 +3259,14 @@ def decls (P : Program) : Decls KTm KTy where
   variants
     | .never => some []
     | .bool => some [("true", []), ("false", [])]
-    | .named n ts _ _ => do
+    | .named n ts _ es => do
       let e ← P.enums.find? (fun e => e.name == n && !e.union)
-      e.variantsAt P (image P) ts
+      e.variantsAt P (image P) ts es
     | _ => none
   union
-    | .named n ts _ _ => do
+    | .named n ts _ es => do
       let e ← P.enums.find? (fun e => e.name == n && e.union)
-      e.variantsAt P (image P) ts
+      e.variantsAt P (image P) ts es
     | _ => none
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
     (d.ty, (logic P).const d.init)

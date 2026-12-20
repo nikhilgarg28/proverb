@@ -411,6 +411,26 @@ def genericImplCases : List TraitCase :=
     dictCase "a generic implementation's witness that mentions a variable not in its scope"
       (v "U::Flag") star "core.check.trait" ]
 
+/-- A bounded struct's instance (`core.check.instance`, `core.check.evidence`):
+`struct Held<T: Flag> { v: bool }` read at `Held<pair>`, its `Flag`
+evidence carried by the type. Core reads a bounded instance's fields and
+variants only once its evidence proves the bounds, so evidence that does
+not leaves it with none, as an unmet bound did before evidence. -/
+def heldCases : List TraitCase :=
+  let held : StructDecl :=
+    { name := "Held", typeParams := [{ name := "T", bounds := ["Flag"] }], fields := [("v", .bool)], plain := true }
+  let case_ (name : String) (es : List Ev) (expect : String) : TraitCase :=
+    { name, structs := [wrapDecl, held], impls := [flagImpl, wrapImpl],
+      fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig)],
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)],
+      sig := { params := [("p", .shr, .named "Held" [pair] [] es)], ret := .owned .bool },
+      body := .ret (.copy (.field (loc "p") "v")) [], expect }
+  [ case_ "a bounded struct read at a type its evidence proves meets the bound" [flagEv pair] "ok",
+    case_ "a bounded struct whose evidence names an implementation at another type"
+      [.impl "flag_wrap" [pair] [] [flagEv pair]] "core.syntax.places",
+    case_ "a bounded struct whose evidence is a bound at a concrete type" [.bound pair 0 []] "core.syntax.places",
+    case_ "a bounded struct with more evidence than bounds" [flagEv pair, flagEv pair] "core.syntax.places" ]
+
 /-- A binder's snapshot type that names a binder outside it
 (`core.ty.shape`): `(fun (T : Type) (a : (T,)) => a.0) Nat (5,)` is `5`,
 the field's type read where the binder of `a` stands. -/
@@ -921,7 +941,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

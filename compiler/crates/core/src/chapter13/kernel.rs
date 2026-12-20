@@ -3552,6 +3552,44 @@ impl<'p> Kernel<'p> {
         out
     }
 
+    /// A declaration's type parameters at `types` meet their bounds
+    /// (`Kernel.boundsMetBy`, `core.check.instance`): by the evidence `es`
+    /// the type instance carries, one per bound in order
+    /// (`core.check.evidence`); with none, by the implementation whose head
+    /// matches, which the build removes once every bounded instance
+    /// carries its evidence (RFC 0089, stage 6).
+    fn bounds_met_by(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        types: &[Ty],
+        es: &[super::Ev],
+    ) -> bool {
+        let sigma: Vec<(String, Ty)> = params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        let bounds: Vec<(&Ty, Bound)> = params
+            .iter()
+            .zip(types)
+            .flat_map(|(q, t)| {
+                let sigma = &sigma;
+                q.bounds.iter().map(move |b| (t, b.subst(sigma)))
+            })
+            .collect();
+        if es.is_empty() {
+            return bounds
+                .iter()
+                .all(|(t, b)| self.implements(st, t, &b.r#trait, &b.args));
+        }
+        es.len() == bounds.len()
+            && es
+                .iter()
+                .zip(&bounds)
+                .all(|(e, (t, b))| self.impls().check_evidence(st, e, t, b))
+    }
+
     fn fields_at(
         &self,
         st: &mut Store,
@@ -3560,26 +3598,22 @@ impl<'p> Kernel<'p> {
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
+        es: &[super::Ev],
     ) -> Option<Vec<(String, Ty)>> {
-        let sigma: Vec<(String, Ty)> = d
+        let fits = indices.len() == d.indices.len()
+            && types.len() == d.type_params.len()
+            && self.bounds_met_by(st, &d.type_params, types, es);
+        if !fits {
+            return None;
+        }
+        let evs = evidence_for(&d.type_params, es);
+        let types: Vec<(String, Ty)> = d
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let fits = indices.len() == d.indices.len()
-            && types.len() == d.type_params.len()
-            && d.type_params.iter().zip(types).all(|(q, t)| {
-                q.bounds.iter().all(|b| {
-                    let b = b.subst(&sigma);
-                    self.implements(st, t, &b.r#trait, &b.args)
-                })
-            });
-        if !fits {
-            return None;
-        }
-        let types = sigma;
-        let mut s = self.type_terms(st, image, &types, &d.type_params, false);
+        let mut s = self.type_terms_ev(st, image, &types, &d.type_params, false, &evs);
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
@@ -3602,25 +3636,21 @@ impl<'p> Kernel<'p> {
         image: &dyn Fn(&mut Store, &Ty) -> Tm,
         d: &super::EnumDecl,
         types: &[Ty],
+        es: &[super::Ev],
     ) -> Option<Vec<(String, Vec<Ty>)>> {
-        let sigma: Vec<(String, Ty)> = d
+        let fits =
+            types.len() == d.type_params.len() && self.bounds_met_by(st, &d.type_params, types, es);
+        if !fits {
+            return None;
+        }
+        let evs = evidence_for(&d.type_params, es);
+        let types: Vec<(String, Ty)> = d
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let fits = types.len() == d.type_params.len()
-            && d.type_params.iter().zip(types).all(|(q, t)| {
-                q.bounds.iter().all(|b| {
-                    let b = b.subst(&sigma);
-                    self.implements(st, t, &b.r#trait, &b.args)
-                })
-            });
-        if !fits {
-            return None;
-        }
-        let types = sigma;
-        let s = self.type_terms(st, image, &types, &d.type_params, false);
+        let s = self.type_terms_ev(st, image, &types, &d.type_params, false, &evs);
         Some(
             d.variants
                 .iter()
@@ -3686,14 +3716,14 @@ impl<'p> Kernel<'p> {
                 name,
                 args,
                 indices,
-                ..
+                evidence,
             } if fuel > 0 => {
                 let image = |st: &mut Store, t: &Ty| {
                     let s = self.shape_of_ty_fuel(st, fuel - 1, t);
                     Shape::as_type(st, s)
                 };
                 if let Some(e) = self.program.enums.iter().find(|d| &d.name == name) {
-                    let vs = self.variants_at(st, &image, e, args)?;
+                    let vs = self.variants_at(st, &image, e, args, &evidence.0)?;
                     let mut variants = vec![];
                     for (v, us) in &vs {
                         let ps = us
@@ -3711,7 +3741,7 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields = self.fields_at(st, &image, &model, d, args, indices)?;
+                let fields = self.fields_at(st, &image, &model, d, args, indices, &evidence.0)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -4054,7 +4084,7 @@ impl<'p> Kernel<'p> {
                 name,
                 args,
                 indices,
-                ..
+                evidence,
             } => {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 self.fields_at(
@@ -4064,6 +4094,7 @@ impl<'p> Kernel<'p> {
                     d,
                     args,
                     indices,
+                    &evidence.0,
                 )
             }
             _ => None,
@@ -5342,13 +5373,18 @@ impl<'p> Kernel<'p> {
         match t {
             Ty::Never => Some(vec![]),
             Ty::Bool => Some(vec![("true".into(), vec![]), ("false".into(), vec![])]),
-            Ty::Named { name, args, .. } => {
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
                 let e = self
                     .program
                     .enums
                     .iter()
                     .find(|d| &d.name == name && !d.union)?;
-                self.variants_at(st, &|st, t| self.image(st, t), e, args)
+                self.variants_at(st, &|st, t| self.image(st, t), e, args, &evidence.0)
             }
             _ => None,
         }
@@ -5357,13 +5393,18 @@ impl<'p> Kernel<'p> {
     /// The variants of a union type (`types.union`), which has no `case`.
     pub fn union(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match t {
-            Ty::Named { name, args, .. } => {
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
                 let e = self
                     .program
                     .enums
                     .iter()
                     .find(|d| &d.name == name && d.union)?;
-                self.variants_at(st, &|st, t| self.image(st, t), e, args)
+                self.variants_at(st, &|st, t| self.image(st, t), e, args, &evidence.0)
             }
             _ => None,
         }
