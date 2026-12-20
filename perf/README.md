@@ -1129,6 +1129,12 @@ cargo --config 'profile.release.package.proverb-driver.strip="none"' build --rel
 That produces a different cache identity. Use separate populated caches
 when comparing these executables.
 
+On Linux the session startup budget leaves room for the two Core
+decoders. The identity pool uses at most four workers, with two on a
+four-CPU affinity set. A single CPU keeps the serial reader. Other
+commands hash with up to four workers. The driver unit test compares
+both pool sizes with the serial digest and changes bytes at fixed size.
+
 ### Fresh process CPU control
 
 On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
@@ -1229,7 +1235,13 @@ embedded definitions. The `growth-prefix` interval records the dependencies
 of the finite-instantiation check made when shipping the library. Neither
 target may rebuild the generic graph on that edit. A target library built in this process has no mapped
 rows. The `index-definitions` interval covers verifying and indexing the
-closed definitions. `freeze` and `admit` are nested in `freeze-admit`.
+closed definitions. `validate-program` verifies a shared digest and splits
+the declarations and ordinary bodies. `decode-program` now measures only
+declarations (including erased functions). `decode-bodies` covers ordinary
+bodies on their own worker. Both use independent checked term ID
+decoders. The incremental suite requires each part to be consumed once,
+accounting for the complete section including the 40-byte envelope.
+`freeze` and `admit` are nested in `freeze-admit`.
 
 Run the library tests with
 `cargo test --release --locked -p proverb-core -p proverb-elab -p proverb-sysroot --lib`.

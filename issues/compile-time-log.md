@@ -3921,3 +3921,105 @@ With limited disk space, recorded the small control on both sides with
 `xtask bench --record --only small`. Serial and parallel Core checking
 took 109.88 / 113.92 ms before and 104.31 / 91.19 ms after. The paired
 session benchmark exercises the library extension path directly.
+
+### M25 — split Core restore and budget image hashing
+
+The prepared 64-bit image stored a single 501,015-byte Core program.
+Keep the same postcard representation of ordinary bodies but move them
+out of the declaration table. Use the frontend's two-part envelope for
+both pairs of tables. A checksum covers the boundary and contents.
+Validate each table against the frozen terms independently, reject
+trailing bytes and join both before admission. No raw Rust object
+layouts or change to what the toolchain trusts. A changed stamp triggers
+a one-time rebuild. This still constructs the entire runtime program.
+
+The first experiment put declarations and closed definition indexing
+on one worker and bodies with the elaborator on the other. Over 40 pairs
+at 10K, Jitter initialization fell from 16.39 to 15.81 ms, yet median
+paired first result rose 1.01 ms and p95 went from 79.46 to 157.15 ms.
+The worker handling ordinary bodies took about 5.75 ms on bodies alone
+and 1.52 ms on elaboration. Decoding the header took 2.73 ms.
+The second experiment groups the smaller tables together.
+
+A separate release probe launched a fresh process for each observation
+and raced standard prefix and library loading against a hash of the same
+driver binary. Randomize worker counts in each of 40 rounds. On CPUs 0–3
+median elapsed times with one through four hashing workers were
+15.75, 16.80, 16.21 and 17.82 ms. A repeat gave 15.76, 15.49, 15.35
+and 16.24. A diagnostic run omitting the hash took 11.46 and 10.70 ms.
+Every real driver run hashes the complete executable.
+
+Compare a88fd5d4c with the second experiment on CPUs 0–3. Use separate
+prepared sysroots and independent populated stores, warm OS caches.
+Run `taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot BASE_ROOT --jobs 2 --edit-method --modules --ranges --fresh --functions N --samples COUNT`
+with PROVERB_SYSROOT pointing to the candidate's root. For warm controls
+omit `--fresh`. Median / nearest-rank p95 in ms. Exit is measured
+after completion and occurs once per live series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 15.23 / 17.51 | 81.62 / 86.82 | 82.96 / 88.14 | 7.71 / 10.83 |
+| 100 | AOT | candidate | 8 | 17.38 / 26.89 | 92.26 / 505.63 | 93.85 / 511.88 | 9.33 / 27.07 |
+| 100 | Jitter | baseline | 8 | 18.12 / 36.73 | 84.29 / 584.84 | 85.66 / 589.96 | 10.75 / 28.74 |
+| 100 | Jitter | candidate | 8 | 14.90 / 22.67 | 71.53 / 81.84 | 72.82 / 83.06 | 11.01 / 19.09 |
+| 10,000 | AOT | baseline | 40 | 16.43 / 25.09 | 85.08 / 98.36 | 86.43 / 99.66 | 8.06 / 10.53 |
+| 10,000 | AOT | candidate | 40 | 15.69 / 27.86 | 85.72 / 334.65 | 87.64 / 335.54 | 8.30 / 12.46 |
+| 10,000 | Jitter | baseline | 40 | 18.10 / 25.18 | 81.27 / 126.79 | 82.92 / 128.67 | 10.85 / 39.99 |
+| 10,000 | Jitter | candidate | 40 | 16.59 / 24.87 | 80.29 / 170.44 | 81.76 / 178.61 | 10.35 / 39.65 |
+| 100,000 | AOT | baseline | 8 | 17.51 / 30.24 | 88.64 / 151.30 | 89.95 / 152.60 | 8.19 / 9.79 |
+| 100,000 | AOT | candidate | 8 | 15.13 / 65.56 | 90.62 / 369.57 | 92.11 / 369.63 | 8.18 / 49.16 |
+| 100,000 | Jitter | baseline | 8 | 19.62 / 23.24 | 81.86 / 102.75 | 83.13 / 104.00 | 10.77 / 21.51 |
+| 100,000 | Jitter | candidate | 8 | 17.20 / 113.63 | 87.55 / 313.46 | 88.87 / 313.89 | 12.12 / 84.81 |
+| 100 | AOT | baseline warm | 30 | — | 35.43 / 65.94 | 37.00 / 67.65 | 30.89 |
+| 100 | AOT | candidate warm | 30 | — | 38.12 / 187.81 | 39.57 / 204.24 | 98.03 |
+| 100 | Jitter | baseline warm | 30 | — | 7.10 / 15.11 | 8.32 / 16.05 | 11.87 |
+| 100 | Jitter | candidate warm | 30 | — | 7.55 / 13.54 | 8.93 / 17.23 | 9.39 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.74 / 65.29 | 40.89 / 66.44 | 177.89 |
+| 10,000 | AOT | candidate warm | 30 | — | 41.05 / 69.53 | 42.32 / 70.16 | 181.39 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.50 / 15.77 | 8.59 / 28.74 | 170.71 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.69 / 46.20 | 8.64 / 47.25 | 191.39 |
+
+The 40-pair run improved initialization but median paired first result
+rose 2.57 ms for AOT and 1.18 ms for Jitter. Repeat with 100 pairs,
+swapping both executables and sysroots on the command line to reverse
+the first launch. Labels below follow the binaries.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline repeat | 100 | 15.56 / 22.90 | 78.92 / 121.05 | 80.26 / 122.53 | 7.44 / 17.84 |
+| 10,000 | AOT | candidate repeat | 100 | 14.54 / 24.78 | 78.32 / 138.78 | 79.70 / 152.46 | 7.49 / 19.27 |
+| 10,000 | Jitter | baseline repeat | 100 | 16.39 / 29.44 | 68.88 / 171.04 | 70.36 / 172.21 | 8.96 / 13.07 |
+| 10,000 | Jitter | candidate repeat | 100 | 14.33 / 23.73 | 64.53 / 98.64 | 65.75 / 100.05 | 8.50 / 11.71 |
+
+Across all 140 pairs, Jitter median initialization went from 16.99 to
+15.09 ms, with 99 wins. Identity took longer (12.61 to 13.63 ms) while
+frontend restoration took less time (11.93 to 9.76 ms). First result
+went from 73.54 to 71.26 ms, p95 from 171.04 to 112.45 ms and median
+time through exit from 85.13 to 82.32 ms. Median process tree CPU went
+from 126.79 to 121.98 ms. AOT initialization went from 15.93 to 14.84 ms
+with 86 wins. First result held at 80.68 ms. Median through exit rose
+from 89.39 to 90.51 ms and CPU from 112.88 to 112.96 ms. Keep AOT p95
+open. It rose from 114.93 to 150.93 ms. The two binaries had spikes
+in different phases including production load, checking and linking.
+The 95th percentile of AOT linking alone was 29.12 to 29.39 ms.
+
+Cold 10K controls varied with launch order. AOT first result plus exit
+went from 1,991 + 170 to 2,161 + 186 ms and in the repeat from
+1,760 + 154 to 1,408 + 168 ms. Jitter went from 1,423 + 198 to
+1,695 + 244 ms and in the repeat from 1,314 + 152 to 1,579 + 143 ms.
+These cold Jitter observations warrant more pairs before closing M31.
+At 100K the cold Jitter result went the other way, from 24.08 + 2.11
+to 21.36 + 1.85 seconds. AOT took 21.63 + 1.75 to 21.73 + 2.10 seconds.
+
+Recorded `xtask bench --record --only small` due to limited disk space.
+Serial and parallel Core checks were 128.35 / 164.53 ms before,
+135.52 / 94.23 in the first experiment and 100.56 / 85.18 in the
+second. This control does not isolate the loader.
+
+Twelve additional 10K cold Jitter pairs used the same command with
+`--runner jitter --samples 1`, measuring sample zero and swapping the
+first binary each pair. First result median / p95 was 1,620 / 2,002
+to 1,489 / 1,853 ms. Through exit it was 1,791 / 2,173 to 1,797 / 2,033
+ms. Median paired cost through exit increased 50 ms with only 4/12
+wins. Median paired process tree CPU increased 36 ms. There is no
+demonstrated cold improvement.

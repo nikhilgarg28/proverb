@@ -208,3 +208,10 @@ regression. New language features are outside these gates.
   identity, collision order and agreement on a rejected forward reference.
   There is still a fixed cost to copying inductive tables and checking
   declarations. The edit still checks multiple client bodies.
+- M25 splits the runtime bodies from the declaration table under a
+  single checksum. The two loader workers restore them independently.
+  Linux sessions budget the executable hash alongside them. Over 140
+  paired 10K runs Jitter initialization fell from 16.99 to 15.09 ms.
+  [Measurements](compile-time-log.md) include exact worker controls,
+  both experiments and the AOT tail regression. Loading still rebuilds
+  the runtime trees. The initialization and demand-loading gates stay open.

@@ -44,9 +44,19 @@ def check_timeline(row):
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
-                             "decode-program", "index-definitions", "decode-env",
+                             "validate-program", "decode-program", "decode-bodies",
+                             "index-definitions", "decode-env",
                              "freeze-admit", "freeze", "admit", "growth-prefix",
                              "restore-resolved", "restore-types"))
+            # Account for both halves exactly once. Worker overlap is
+            # scheduler dependent, so gate input work rather than timing.
+            def section(name):
+                sizes = [s["input_bytes"] for s in startup[0]["intervals"] if s["name"] == name]
+                if len(sizes) != 1 or sizes[0] <= 0:
+                    raise RuntimeError(f"unexpected {name} input sizes {sizes}")
+                return sizes[0]
+            if section("validate-program") != 40 + section("decode-program") + section("decode-bodies"):
+                raise RuntimeError("unaccounted Core program input")
             for name in ("library-definitions", "library-elaboration", "library-prelude"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:

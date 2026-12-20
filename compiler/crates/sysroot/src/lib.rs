@@ -141,8 +141,13 @@ impl Library {
         let mut st = Store::over_sealed(self.terms.clone());
         let mut header = self.program.clone();
         let definitions = std::mem::take(&mut header.definitions).write_image()?;
+        let bodies = std::mem::take(&mut header.bodies);
         let (program, env) = c::terms::with_ids(&mut st, || {
-            Ok::<_, postcard::Error>((postcard::to_allocvec(&header)?, self.env.write_image()?))
+            let program = pair(
+                &postcard::to_allocvec(&header)?,
+                &postcard::to_allocvec(&bodies)?,
+            );
+            Ok::<_, postcard::Error>((program, self.env.write_image()?))
         })?;
         Ok(container::write(
             Header {
@@ -161,6 +166,33 @@ impl Library {
     }
 }
 
+// A single checksum covers both related tables and the boundary between
+// them. The loader can then send borrowed slices to independent decoders.
+fn pair(first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(40 + first.len() + second.len());
+    out.extend_from_slice(&[0; 32]);
+    out.extend_from_slice(&(first.len() as u64).to_le_bytes());
+    out.extend_from_slice(first);
+    out.extend_from_slice(second);
+    let digest = blake3::hash(&out[32..]);
+    out[..32].copy_from_slice(digest.as_bytes());
+    out
+}
+
+fn split_pair(section: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (digest, data) = section.split_at_checked(32)?;
+    if digest != blake3::hash(data).as_bytes() {
+        return None;
+    }
+    let (size, data) = data.split_at_checked(8)?;
+    data.split_at_checked(usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?)
+}
+
+fn decode_table<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Option<T> {
+    let (table, tail) = postcard::take_from_bytes(bytes).ok()?;
+    tail.is_empty().then_some(table)
+}
+
 /// The standard library resolved and its signatures collected, for a
 /// target: the fixed prefix every program's resolution and type checking
 /// start from (`proverb_resolve::resolve_beside`,
@@ -175,14 +207,10 @@ impl Prefix {
     // The resolver and type tables use the same closed numbering. Publish
     // them together only in the trusted toolchain image, never a project KV.
     fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
-        let mut out = vec![0; 32];
-        let resolved = postcard::to_allocvec(&self.resolved)?;
-        out.extend_from_slice(&(resolved.len() as u64).to_le_bytes());
-        out.extend(resolved);
-        out.extend(self.types.encode_library()?);
-        let digest = blake3::hash(&out[32..]);
-        out[..32].copy_from_slice(digest.as_bytes());
-        Ok(out)
+        Ok(pair(
+            &postcard::to_allocvec(&self.resolved)?,
+            &self.types.encode_library()?,
+        ))
     }
 
     fn read(target: Target, bytes: &[u8], trace: &Startup<'_>) -> Option<Self> {
@@ -197,13 +225,7 @@ impl Prefix {
             return None;
         }
         let section = image.section(kind::RESOLVED_PREFIX)?;
-        let (digest, data) = section.split_at_checked(32)?;
-        if digest != blake3::hash(data).as_bytes() {
-            return None;
-        }
-        let (size, data) = data.split_at_checked(8)?;
-        let (names, signatures) = data
-            .split_at_checked(usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?)?;
+        let (names, signatures) = split_pair(section)?;
         let (resolved, decoded) = std::thread::scope(|scope| {
             let decode = || {
                 trace.measure("restore-types", signatures.len(), || {
@@ -491,6 +513,9 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
+    let (program, bodies) = trace.measure("validate-program", program.len(), || {
+        split_pair(&bytes[program])
+    })?;
     let frozen = Arc::new(
         trace
             .measure("frozen-terms", terms.len(), || {
@@ -511,34 +536,40 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         let core = worker()
             .spawn_scoped(s, || {
                 let mut header = trace.measure("decode-program", program.len(), || {
-                    c::terms::with_ids(&mut st, || {
-                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()
-                    })
+                    c::terms::with_ids(&mut st, || decode_table::<c::Program>(program))
                 })?;
-                if !header.definitions.is_empty() {
+                if !header.definitions.is_empty() || !header.bodies.is_empty() {
                     return None;
                 }
                 header.definitions = trace.measure("index-definitions", defs.len(), || {
                     proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
                 })?;
-                Some(header)
-            })
-            .ok()?;
-        let view = worker()
-            .spawn_scoped(s, || {
-                let mut ids = Store::over(frozen);
-                trace.measure("decode-env", env.len(), || {
+                // Restore the two smaller tables together. No term from
+                // the header can validate an ID in the elaborator's view.
+                let mut ids = Store::over(frozen.clone());
+                let env = trace.measure("decode-env", env.len(), || {
                     c::terms::with_ids(&mut ids, || {
                         proverb_elab::from_typed::Env::read_image(&bytes, env)
                     })
+                })?;
+                Some((header, env))
+            })
+            .ok()?;
+        let runtime = worker()
+            .spawn_scoped(s, || {
+                trace.measure("decode-bodies", bodies.len(), || {
+                    let mut ids = Store::over(frozen.clone());
+                    c::terms::with_ids(&mut ids, || decode_table(bodies))
                 })
             })
             .ok()?;
         let matches = trace.measure("prefix-check", 0, || prefix.extends(c::prelude_store()));
-        let program = core.join();
-        let env = view.join();
+        let tables = core.join();
+        let bodies = runtime.join();
         matches.then_some(())?;
-        Some((program.ok()??, env.ok()??))
+        let (mut program, env) = tables.ok()??;
+        program.bodies = bodies.ok()??;
+        Some((program, env))
     })?;
     Some(trace.measure("freeze-admit", 0, || {
         Library::new(target, st, program, env, trace)
@@ -631,10 +662,32 @@ mod tests {
         // Rebuild a valid container with identical sections. A damaged
         // checksum would test corruption instead of stamp invalidation.
         let original = container::open(&bytes).unwrap();
-        for kind in [kind::CORE_DEFINITIONS, kind::ELAB_ENV] {
+        for kind in [kind::CORE_PROGRAM, kind::CORE_DEFINITIONS, kind::ELAB_ENV] {
             let mut bad = bytes.clone();
             bad[original.offset(kind).unwrap() + 32] ^= 1;
             assert!(decode(Bytes::from(bad), library.target).is_none());
+        }
+        let (header, bodies) = split_pair(original.section(kind::CORE_PROGRAM).unwrap()).unwrap();
+        for section in [
+            pair(header, &bodies[..bodies.len() - 1]),
+            pair(header, &[bodies, &[0]].concat()),
+            pair(&[header, &[0]].concat(), bodies),
+        ] {
+            let parts: Vec<_> = original
+                .kinds()
+                .map(|k| {
+                    (
+                        k,
+                        if k == kind::CORE_PROGRAM {
+                            section.as_slice()
+                        } else {
+                            original.section(k).unwrap()
+                        },
+                    )
+                })
+                .collect();
+            let damaged = container::write(original.header, &parts);
+            assert!(decode(Bytes::from(damaged), library.target).is_none());
         }
         let mut stale = original.header;
         stale.key[0] ^= 1;

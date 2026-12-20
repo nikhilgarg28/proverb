@@ -34,7 +34,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             let _ = std::thread::Builder::new()
                 .name("compiler-identity".into())
                 .spawn_scoped(scope, || {
-                    trace.measure("identity", 0, crate::cache::compiler)
+                    trace.measure("identity", 0, crate::cache::session_identity)
                 });
             // Frozen::open validates the stored terms independently. Decode
             // the exported prelude while that runs, before the exact prefix
