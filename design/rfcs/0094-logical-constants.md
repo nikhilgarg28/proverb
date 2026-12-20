@@ -73,8 +73,9 @@ const SIX: Nat = double(3);
 logic fn ys() -> Nat { ORIGIN.y + THREE }      // uses in logical code
 
 fn main() {
-    let h = prove!(SIX === 6);                 // a proof sees the value
+    let h = prove!(SIX === double(3));         // a proof sees the value
     let k = prove!(unfold!(THREE) === ORIGIN.y);
+    let m = prove!(unfold!(double(3)) === 6);  // opening `double` is its own step
 }
 ```
 

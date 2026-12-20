@@ -7,5 +7,7 @@ logic fn double(n: Nat) -> Nat { n + n }
 const SIX: Nat = double(3);
 
 fn main() {
-    let h = prove!(SIX === 6);
+    // SIX is `double(3)`; opening `double` is a separate, written step
+    let h = prove!(SIX === double(3));
+    let k = prove!(unfold!(double(3)) === 6);
 }
