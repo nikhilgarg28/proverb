@@ -101,6 +101,10 @@ generation so the two share one target registry.
    `--image-worker` immediately after exec. The worker runs single-threaded
    with a trusted host socket on stdin. Prepare an image, run individual
    entries, then drop images before shutting the service down.
+   `Service::start` gives each shard a thread. For an isolated runner
+   with a multi-thread Tokio runtime and timers enabled,
+   `Service::start_on_host` runs those same queues as tasks. Keep
+   synchronous ORC callbacks off the runtime threads in this mode.
 4. Use [jitter-store](store/src/lib.rs) for storage. Open one store handle
    per private local cache directory and share it across compiler queries
    and native requests. Give each stage a separate versioned namespace.

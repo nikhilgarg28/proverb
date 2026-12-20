@@ -342,7 +342,7 @@ impl Runner {
         let base = resources.base.lock().expect("Jitter base").take();
         let trace = trace_objects().then(jitter::Timings::default);
         let (service, image, factory_hit) = runtime.block_on(async {
-            let service = Service::start(
+            let service = Service::start_on_host(
                 jitter::Config::default(),
                 store,
                 compiler.clone(),

@@ -88,6 +88,7 @@ pub struct Service {
     client: Client,
     stop: watch::Sender<bool>,
     threads: Vec<thread::JoinHandle<()>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 impl Service {
     pub fn start(
@@ -95,6 +96,33 @@ impl Service {
         store: Arc<dyn Store>,
         compiler: Arc<dyn Compiler>,
         backend: Arc<dyn Codegen>,
+    ) -> Result<Self> {
+        Self::launch(cfg, store, compiler, backend, false)
+    }
+
+    /// Run the same shard mailboxes on the current multi-thread Tokio
+    /// runtime. The embedder must keep its timer enabled and drive the
+    /// runtime until shutdown. Synchronous ORC callbacks must run outside
+    /// the pool. Blocking code generation still uses the CPU semaphore.
+    pub fn start_on_host(
+        cfg: Config,
+        store: Arc<dyn Store>,
+        compiler: Arc<dyn Compiler>,
+        backend: Arc<dyn Codegen>,
+    ) -> Result<Self> {
+        ensure!(
+            Handle::try_current()?.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread,
+            "host scheduling requires a multi-thread runtime"
+        );
+        Self::launch(cfg, store, compiler, backend, true)
+    }
+
+    fn launch(
+        cfg: Config,
+        store: Arc<dyn Store>,
+        compiler: Arc<dyn Compiler>,
+        backend: Arc<dyn Codegen>,
+        shared: bool,
     ) -> Result<Self> {
         ensure!(
             cfg.shards > 0
@@ -126,12 +154,17 @@ impl Service {
         });
         let (stop, _) = watch::channel(false);
         let mut threads = vec![];
+        let mut tasks = vec![];
         let mut queues = vec![];
         for index in 0..cfg.shards {
             let (demand, d) = mpsc::channel(cfg.queue);
             let (prefetch, p) = mpsc::channel(cfg.queue);
             queues.push(Mailbox { demand, prefetch });
             let (workers, signal) = (workers.clone(), stop.subscribe());
+            if shared {
+                tasks.push(tokio::spawn(shard(workers, d, p, signal)));
+                continue;
+            }
             // Construct each runtime on its owner thread. Report initialization
             // errors before exposing the service to ORC.
             let (ready, started) = std::sync::mpsc::sync_channel(1);
@@ -166,6 +199,7 @@ impl Service {
             },
             stop,
             threads,
+            tasks,
         })
     }
     pub fn client(&self) -> Client {
@@ -174,6 +208,12 @@ impl Service {
     /// Stop accepting requests, drain queued work, then join every shard.
     pub async fn shutdown(self) -> Result<()> {
         self.stop.send_replace(true);
+        for task in self.tasks {
+            task.await?;
+        }
+        if self.threads.is_empty() {
+            return Ok(());
+        }
         tokio::task::spawn_blocking(move || {
             for thread in self.threads {
                 thread

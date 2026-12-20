@@ -5759,3 +5759,17 @@ with the final stamp, combined type checking went from 5.00 to
 3.81 ms Jitter and 4.73 to 3.90 AOT. First result went from 39.37 /
 49.71 to 37.87 / 54.78 and 62.30 / 286.86 to 59.93 / 78.48
 respectively. Jitter split evenly across pairs.
+
+### M29 — run Jitter shard queues on the host runtime
+
+The isolated Proverb runner already owns a two-worker Tokio runtime.
+Use it for the shard queues and preserve the blocking pool limit,
+coalescing, priority changes, timeouts and drain on shutdown. Standalone
+embedders can keep dedicated threads. A release probe against 0ec18ff9d
+over 80 paired fresh 10K two-module method edits with two jobs on CPUs
+0–3 and the packaged ORC library reduced service setup from 0.19 to
+0.04 ms median, faster in every pair. Median / p95 child time went
+from 6.73 / 12.96 to 6.58 / 12.25 ms. First result went from 42.19 /
+62.40 to 40.98 / 53.27, evenly split across pairs. Through exit went
+from 49.93 / 69.79 to 48.21 / 61.88 and CPU from 79.72 / 102.91
+to 76.94 / 96.05. Investigate serial native reads during execution.
