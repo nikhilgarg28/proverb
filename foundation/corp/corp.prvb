@@ -239,6 +239,13 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
 }
 
 impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
+    // A claim's snapshot at another stake. A claim holds nothing at run
+    // time, so its snapshot says only its type: this makes no claim, as a
+    // snapshot is never a value at run time.
+    pub logic fn retag<y: S>(h: Snap<Holding<S, K, x>>) -> Snap<Holding<S, K, y>> {
+        Holding { _seal: h._seal }
+    }
+
     // Splits a claim into two whose stakes join to it.
     #[attr(Erase)]
     pub trusted "Split separates a Corp's combined stake"

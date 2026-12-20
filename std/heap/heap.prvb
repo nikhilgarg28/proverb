@@ -19,8 +19,8 @@ use foundation::corp;
 use foundation::corp::{Corp, View, nothing_recs, put_fresh, put_fresh_recs, put_fresh_same, put_fresh_other, drop_block, drop_block_other, drop_block_in, drop_block_out};
 use foundation::logical::funext;
 use foundation::option::Option;
-use foundation::typed::{Mem, Rec, cell_at, same, same_refl, same_eq, alive, alive_of, store, store_fresh, take_stored, rec_of, with_rec};
-use foundation::corp::{view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
+use foundation::typed::{Mem, Rec, cell_at, copyable, same, same_refl, same_eq, alive, alive_of, store, store_fresh, take_stored, rec_of, with_rec};
+use foundation::corp::{Holding, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
 use foundation::marker::{Store, TypeId, typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------

@@ -60,7 +60,7 @@ fn data_name(id: ItemId) -> String {
     numbered("source data ", id.0)
 }
 /// The trait solver's name for the logical arrow `A -> B`.
-const ARROW: &str = "source arrow";
+pub(crate) const ARROW: &str = "source arrow";
 /// A lending scope's key `k`, of the opaque logical type `id`, as an index.
 fn scope_term(scope: u32, id: ItemId) -> model::Term {
     model::Term::Scope(scope, id)
@@ -677,6 +677,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices: trait_indices,
             bounds,
             associated,
+            typed: Some(id) == self.sigs.typed_trait,
         });
         // Every candidate is represented, including unused implementations.
         // Every type has a model (`types.logical.model`): `Model` is met
@@ -1422,6 +1423,18 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
     }
 }
 
+/// Whether trait `id` requires `wanted` of its receiver, itself or
+/// through its supertraits (`Corp: Typed`).
+fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+    id == wanted
+        || depth < 32
+            && sigs.traits.get(&id).is_some_and(|t| {
+                t.bounds
+                    .iter()
+                    .any(|b| requires_trait(sigs, b.interface, wanted, depth + 1))
+            })
+}
+
 /// Check the supertraits represented in Core. A logical interface can
 /// require a logical carrier through its checked witness.
 pub fn unsupported_supertrait(
@@ -1788,10 +1801,9 @@ pub(crate) fn parameter_requirements(
                     .typed_parts(store, required[i].receiver)
                     .is_some_and(|parts| {
                         parts.into_iter().all(|t| {
-                            scope.bounds.contains(&TraitApplication {
-                                interface: required[i].interface,
-                                receiver: t,
-                                arguments: vec![],
+                            scope.bounds.iter().any(|b| {
+                                b.receiver == t
+                                    && requires_trait(sigs, b.interface, required[i].interface, 0)
                             })
                         })
                     });

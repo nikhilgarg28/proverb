@@ -62,6 +62,9 @@ pub struct TraitDecl {
     pub indices: Vec<String>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
+    /// `Typed` (`logic.typeid`): met by a type's structure, not by
+    /// implementations.
+    pub typed: bool,
 }
 pub struct ImplDecl {
     pub source: crate::ImplId,

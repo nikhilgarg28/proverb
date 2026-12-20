@@ -3,9 +3,27 @@
 
 struct Grant<T: ?Discard, a: Loc, f: Frac> {
     slot: Snap<Slot<T>>,
-    // PENDING (RFC 0082): the Share at the Heap's asset, at stake
-    // `cell<T>(a, f, slot)`, once `Heap` implements `Corp`.
-    _seal: (),
+    // the claim to the cell, at the stake its slot gives. PENDING: a part
+    // of the cell for a fraction below `FULL` (whole cells first).
+    claim: Holding<HeapStake, Heap, {cell_of(a, slot)}>,
+}
+
+// What the Heap's books record of a cell of `T` holding `s`.
+logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
+    match s {
+        Slot::Uninit => Option::None,
+        Slot::Init(v) => Option::Some(rec_of(v, copyable<T>())),
+    }
+}
+
+// A slot that holds `v`, and an empty one, as logical values.
+logic fn filled<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Init(v) }
+
+logic fn emptied<T: ?Discard>() -> Snap<Slot<T>> { Slot::Uninit }
+
+// The stake of the whole cell of `T` at `a` holding `s`.
+logic fn cell_of<T: ?Discard>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
+    one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(s)))
 }
 
 impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
@@ -41,7 +59,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
 
 impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
-        Grant { slot: Slot::Init(v), _seal: self._seal }
+        Grant { slot: filled<T>(v), claim: Holding::retag(self.claim) }
     }
 
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
@@ -55,17 +73,51 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     }
 }
 
-// PENDING (RFC 0082 layer 1): a typed `store` at `a`.
+// A store into the empty cell: the Heap lets it fill the cell
+// (`Heap::cell_stores`).
 fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
     gives(@(h.slot === Slot::Init(snap!(x))))
-{ .. }
+{
+    let Grant { slot, claim } = g;
+    let v = snap!(x);
+    let empty: @(cell_of(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+    let full: @(cell_of(a, Slot::Init(v)) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = _;
+    let ok: @(stores<Heap, Snap<T>>(cell_of(a, slot), p.loc(), v, copyable<T>(), cell_of(a, Slot::Init(v)))) = {
+        rewrite p.loc() => a;
+        rewrite cell_of(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+        rewrite cell_of(a, Slot::Init(v)) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+        Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
+    };
+    let claim = store_at<T, HeapStake, Heap, {cell_of(a, slot)}, {cell_of(a, Slot::Init(v))}>(p, x, claim);
+    Grant { slot: filled<T>(v), claim }
+}
 
-// PENDING (RFC 0082 layer 1): a typed `take` at `a`.
+// A take from the full cell: the Heap lets it empty the cell, giving the
+// value it holds (`Heap::cell_takes`).
 fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit))
-{ .. }
+{
+    let Grant { slot, claim } = g;
+    match slot {
+        Slot::Init(v) => {
+            let here: @(slot === Slot::Init(v)) = _;
+            let full: @(cell_of(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = _;
+            let empty: @(cell_of(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+            let ok: @(takes<Heap, Snap<T>>(cell_of(a, slot), p.loc(), v, cell_of(a, Slot::Uninit))) = {
+                rewrite p.loc() => a;
+                rewrite cell_of(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+                rewrite cell_of(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+                Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
+            };
+            let (x, claim) = take_at<T, HeapStake, Heap, {cell_of(a, slot)}, v, {cell_of(a, Slot::Uninit)}>(p, claim);
+            (x, Grant { slot: emptied<T>(), claim })
+        }
+        // the cell holds a value
+        Slot::Uninit => unreachable(_),
+    }
+}
 
 // PENDING (RFC 0090): the Born record and the whole born stake.
 struct Bytes<a: Loc, n: Nat> {

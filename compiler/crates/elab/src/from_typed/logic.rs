@@ -4398,7 +4398,7 @@ impl Types<'_> {
             for (v, us) in &d.variants {
                 let parts = us
                     .iter()
-                    .map(|u| self.core_shape(node, u, &sub, &[], active))
+                    .map(|u| self.core_shape(node, name, u, &sub, &[], active))
                     .collect::<R<Vec<_>>>()?;
                 variants.push((v.clone(), t_::positional(&format!("{name}::{v}"), parts)));
             }
@@ -4474,7 +4474,10 @@ impl Types<'_> {
                             },
                         ));
                     }
-                    Ok((f.clone(), self.core_shape(node, u, &sub, &terms, active)?))
+                    Ok((
+                        f.clone(),
+                        self.core_shape(node, name, u, &sub, &terms, active)?,
+                    ))
                 })
                 .collect::<R<Vec<_>>>()?;
             Ok(c::ShapeTree::Record {
@@ -4493,6 +4496,7 @@ impl Types<'_> {
     fn core_shape(
         &self,
         node: t::NodeId,
+        owner: &str,
         u: &c::Ty,
         sub: &[(&str, &c::ShapeTree)],
         models: &[(String, c::TmTree)],
@@ -4514,13 +4518,13 @@ impl Types<'_> {
             // its target's model type, its snapshot type where it has no
             // model (`Kernel.shapeOfTy`)
             c::Ty::Ptr { target } => {
-                let inner = self.core_pointee(node, target, sub, models, active)?;
+                let inner = self.core_pointee(node, owner, target, sub, models, active)?;
                 scalar(t_::app(t_::c("Ptr", &[]), inner))
             }
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
-                    .map(|e| self.core_shape(node, e, sub, models, active))
+                    .map(|e| self.core_shape(node, owner, e, sub, models, active))
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
@@ -4529,10 +4533,23 @@ impl Types<'_> {
             c::Ty::Named { name, args, .. } => {
                 let args = args
                     .iter()
-                    .map(|a| self.core_shape(node, a, sub, models, active))
+                    .map(|a| self.core_shape(node, owner, a, sub, models, active))
                     .collect::<R<Vec<_>>>()?;
                 self.named_shape(node, name, &args, active)
             }
+            // a logical type written in a field's type is its own snapshot
+            // (`Kernel.shapeOfTy`), read where the declaration recorded it
+            c::Ty::Logical {
+                ty: c::LogicalTy::Ty { r#type },
+            } => match self
+                .env
+                .logical_args
+                .get(owner)
+                .and_then(|ts| ts.iter().find(|(t, _)| t == r#type))
+            {
+                Some((_, tree)) => scalar(tree.clone()),
+                None => unsupported(node, "the snapshot type of this type"),
+            },
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }
@@ -4543,6 +4560,7 @@ impl Types<'_> {
     fn core_pointee(
         &self,
         node: t::NodeId,
+        owner: &str,
         u: &c::Ty,
         sub: &[(&str, &c::ShapeTree)],
         models: &[(String, c::TmTree)],
@@ -4556,19 +4574,23 @@ impl Types<'_> {
                 let m = k::model_name(name);
                 match models.iter().find(|(x, _)| *x == m) {
                     Some((_, t)) => Ok(t.clone()),
-                    None => Ok(shape_type(self.core_shape(node, u, sub, models, active)?)),
+                    None => Ok(shape_type(
+                        self.core_shape(node, owner, u, sub, models, active)?,
+                    )),
                 }
             }
             c::Ty::Ptr { target } => Ok(t_::app(
                 t_::c("Ptr", &[]),
-                self.core_pointee(node, target, sub, models, active)?,
+                self.core_pointee(node, owner, target, sub, models, active)?,
             )),
             c::Ty::Named { name, .. }
                 if self.env.models.contains_key(name) || self.env.own_models.contains_key(name) =>
             {
                 unsupported(node, "a pointer in a field to a type with a model")
             }
-            _ => Ok(shape_type(self.core_shape(node, u, sub, models, active)?)),
+            _ => Ok(shape_type(
+                self.core_shape(node, owner, u, sub, models, active)?,
+            )),
         }
     }
 

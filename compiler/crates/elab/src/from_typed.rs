@@ -272,6 +272,11 @@ pub struct Env {
     /// model type the variable `a::model` (`types.logical.model`).
     #[serde(default)]
     pub logical_fields: LayeredMap<String, Vec<(String, c::TmTree)>>,
+    /// Each run-time struct's logical types written inside its fields'
+    /// types (`Holding<HeapStake, ..>`), as trees, by its path: the
+    /// snapshot types of those arguments (`Kernel.shapeOfTy`).
+    #[serde(default)]
+    pub logical_args: LayeredMap<String, Vec<(c::Tm, c::TmTree)>>,
     /// Each struct with its own model, by its path: the model type over its
     /// type parameters' variables and the definition that reads a snapshot
     /// into it (`types.logical.model.replace`).
@@ -344,6 +349,7 @@ impl Env {
         self.copy_assocs.freeze();
         self.bound.freeze();
         self.logical_fields.freeze();
+        self.logical_args.freeze();
         self.own_models.freeze();
         self.own_model_fns.freeze();
     }
@@ -357,6 +363,26 @@ impl Env {
             .values_mut()
             .for_each(|r| r.ty.ids(m));
         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
+        self.logical_args
+            .values_mut()
+            .flatten()
+            .for_each(|(t, _)| *t = m.tm(*t));
+    }
+}
+
+/// Each logical type written inside the run-time type `u`, in order.
+fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
+    match u {
+        c::Ty::Logical {
+            ty: c::LogicalTy::Ty { r#type },
+        } => f(*r#type),
+        c::Ty::Named { args, .. } | c::Ty::Assoc { args, .. } => {
+            args.iter().for_each(|a| logical_args_in(a, f))
+        }
+        c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| logical_args_in(e, f)),
+        c::Ty::Ptr { target } => logical_args_in(target, f),
+        c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => logical_args_in(elem, f),
+        _ => {}
     }
 }
 
@@ -780,6 +806,7 @@ impl Env {
             trait_assocs: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
+            logical_args: LayeredMap::new(),
             own_models: LayeredMap::new(),
             own_model_fns: LayeredSet::new(),
         }
@@ -1305,6 +1332,19 @@ impl Env {
                             .collect();
                         if !logical.is_empty() {
                             env.logical_fields.insert(s.name.clone(), logical);
+                        }
+                        let mut args = Vec::new();
+                        for (_, u) in &s.fields {
+                            if !matches!(u, c::Ty::Logical { .. }) {
+                                logical_args_in(u, &mut |t| {
+                                    if !args.iter().any(|(u, _)| *u == t) {
+                                        args.push((t, c::tree::tree(st, t)));
+                                    }
+                                });
+                            }
+                        }
+                        if !args.is_empty() {
+                            env.logical_args.insert(s.name.clone(), args);
                         }
                         env.adts.0.push(s);
                         added = true;

@@ -167,6 +167,67 @@ impl<'p> Environment<'p> {
         }
         candidates
     }
+    /// Whether trait `name` requires `wanted` of its receiver, through
+    /// its supertraits.
+    fn requires(&self, name: &str, wanted: &str, depth: usize) -> bool {
+        if name == wanted {
+            return true;
+        }
+        depth < 32
+            && self
+                .program
+                .interfaces()
+                .find(|d| d.name == name)
+                .is_some_and(|d| {
+                    d.bounds
+                        .iter()
+                        .any(|b| self.requires(&b.name, wanted, depth + 1))
+                })
+    }
+    fn typed_evidence(&mut self, scope: &Scope, a: &TraitApplication) -> Result<Evidence<'p>> {
+        let parts: Vec<Ty> = match &a.receiver {
+            Ty::Bool | Ty::Unit => vec![],
+            Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => vec![(**t).clone()],
+            Ty::Apply(name, types, indices) => {
+                let indexed = self
+                    .program
+                    .structure(name)
+                    .is_some_and(|d| !d.indices.is_empty());
+                if !indices.is_empty() || indexed || name == super::ARROW {
+                    return Err(format!("{}: {name} has no type key", a.name));
+                }
+                types.clone()
+            }
+            // a parameter by a bound whose trait requires `Typed`
+            // (`Corp: Typed`); the direct bound was looked for already
+            Ty::Param(_) | Ty::Assoc(..) => {
+                let implied = scope
+                    .bounds
+                    .iter()
+                    .filter(|b| b.receiver == a.receiver)
+                    .any(|b| self.requires(&b.name, &a.name, 0));
+                return if implied {
+                    Ok(Evidence::Bound)
+                } else {
+                    Err(format!(
+                        "{}: the parameter is not known to have a type key",
+                        a.name
+                    ))
+                };
+            }
+            _ => return Err(format!("{}: the receiver has no type key", a.name)),
+        };
+        for t in parts {
+            let part = TraitApplication {
+                name: a.name.clone(),
+                receiver: t,
+                types: vec![],
+                indices: vec![],
+            };
+            self.evidence(scope, &part)?;
+        }
+        Ok(Evidence::Bound)
+    }
     pub fn bound_evidence(&self, scope: &Scope, goal: &TraitApplication) -> bool {
         if self.direct_bound_evidence(goal, scope.bounds.clone()) {
             return true;
@@ -255,6 +316,16 @@ impl<'p> Environment<'p> {
             }
             if this.normalized_bound_evidence(scope, &a) {
                 return Ok(Evidence::Bound);
+            }
+            // `Typed` by the type's structure (`logic.typeid`), as the
+            // type checker decides it: no logical indices, no function
+            // pointers, and every type argument `Typed` in turn
+            if this
+                .program
+                .interfaces()
+                .any(|d| d.name == a.name && d.typed)
+            {
+                return this.typed_evidence(scope, &a);
             }
             let (d, m) = matching::select(this.program.candidates(&a), &a)?;
             if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
