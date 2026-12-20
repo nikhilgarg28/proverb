@@ -172,21 +172,16 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                     let slot = recent[k] as usize;
                     recent[k] = u32::truncate(i + 1);
                     if slot > 0 && slot <= i {
-                        let mut j = slot - 1;
+                        let j = slot - 1;
                         d = i - j;
                         if d <= 32768 {
                             len = prefix(&x, i, j, end);
-                            let mut at = i.wrapping_add(len);
-                            j = j.wrapping_add(len);
-                            while at < end && len < 258 {
-                                if at < 2097152 && j < 2097152 {
-                                    if x[at] != x[j] {
-                                        break;
-                                    }
-                                }
-                                len = len.wrapping_add(1);
-                                at = at.wrapping_add(1);
-                                j = j.wrapping_add(1);
+                            // j < i < 1048576. Both sums fit the input array for
+                            // the whole match. Only the logical end needs testing.
+                            while len < 258 {
+                                if i + len >= end { break; }
+                                if x[i + len] != x[j + len] { break; }
+                                len = len + 1;
                             }
                         }
                     }

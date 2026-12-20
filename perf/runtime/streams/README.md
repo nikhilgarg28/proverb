@@ -1,5 +1,8 @@
 # Whole-buffer codecs, JSON and a resizing map
 
+See [matched JSON parsers and checked bounds](JSON.md) for the latest
+JSON tests and DEFLATE match extension measurements.
+
 See [verified byte classifiers](CLASSIFY.md) for Base64, URL forms, MessagePack and UTF-8.
 
 See the [follow-up codec study](CODECS.md) for the current DEFLATE and zlib results.
