@@ -1,7 +1,7 @@
-// An iterator states the permission required to take a step.
 use std::option::Option;
 use std::logical::ModelOf;
 use std::perm::{Abort, Fungible};
+use std::ops::abort;
 
 // The trait `for` steps through (`gen.std.iter`, `ops.for.iter`,
 // `ops.for.place`, RFC 0040). `step` states what one call of `next` does,
@@ -48,7 +48,7 @@ pub trait Iterator {
     fn count(self) -> usize where Self: Discard needs(&Self::Needs, &Abort) {
         match count_items(self) {
             Some(n) => n,
-            None => std::ops::abort(),
+            None => abort(),
         }
     }
 }
@@ -78,7 +78,3 @@ pub trait Consume {
 
     fn into_iter(self) -> Self::IntoIter;
 }
-
-// RFC 0093 migration. Keep the current prelude declaration until the
-// prelude table changes, with one trait identity through both paths.
-pub use self::Consume as IntoIterator;
