@@ -186,3 +186,1249 @@ impl<T: ?Discard> Ptr<T> {
         )
     { .. }
 }
+
+// ---------------------------------------------------------------------
+// The Heap Corp
+// ---------------------------------------------------------------------
+
+struct Heap {
+    _seal: (),
+}
+
+impl Fungible for Heap {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
+
+
+impl Charter for BlkPart {
+    logic fn empty() -> BlkPart { BlkPart::Nothing }
+    logic fn join(a: BlkPart, b: BlkPart) -> BlkPart {
+        match a {
+            BlkPart::Nothing => b,
+            BlkPart::Bad => BlkPart::Bad,
+            BlkPart::Tok(n, al, r) => match b {
+                BlkPart::Nothing => a,
+                _ => BlkPart::Bad,
+            },
+        }
+    }
+    logic fn valid(a: BlkPart) -> Prop { a !== BlkPart::Bad }
+    logic fn comm(a: BlkPart, b: BlkPart) -> @(Self::join(a, b) === Self::join(b, a)) {
+        rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
+        rewrite Self::join(b, a) => unfold!(Self::join(b, a)) by prove!(Self::join(b, a) === unfold!(Self::join(b, a)));
+        match a {
+            BlkPart::Nothing => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
+            BlkPart::Bad => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
+            BlkPart::Tok(n, al, r) => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
+        }
+    }
+    logic fn assoc(a: BlkPart, b: BlkPart, c: BlkPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) { rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
+        rewrite Self::join(b, c) => unfold!(Self::join(b, c)) by prove!(Self::join(b, c) === unfold!(Self::join(b, c)));
+        rewrite Self::join(unfold!(Self::join(a, b)), c) => unfold!(Self::join(unfold!(Self::join(a, b)), c)) by prove!(Self::join(unfold!(Self::join(a, b)), c) === unfold!(Self::join(unfold!(Self::join(a, b)), c)));
+        rewrite Self::join(a, unfold!(Self::join(b, c))) => unfold!(Self::join(a, unfold!(Self::join(b, c)))) by prove!(Self::join(a, unfold!(Self::join(b, c))) === unfold!(Self::join(a, unfold!(Self::join(b, c)))));
+        match a { BlkPart::Nothing => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } }, BlkPart::Tok(n1, al1, r1) => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } }, BlkPart::Bad => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } } } }
+    logic fn unit(a: BlkPart) -> @(Self::join(a, Self::empty()) === a) { rewrite Self::empty() => BlkPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::join(a, BlkPart::Nothing) => unfold!(Self::join(a, BlkPart::Nothing)) by prove!(Self::join(a, BlkPart::Nothing) === unfold!(Self::join(a, BlkPart::Nothing)));
+        match a { BlkPart::Nothing => _, BlkPart::Tok(n1, al1, r1) => _, BlkPart::Bad => _ } }
+    logic fn valid_part(a: BlkPart, b: BlkPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => (a !== BlkPart::Bad) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        rewrite Self::valid(Self::join(a, b)) => (Self::join(a, b) !== BlkPart::Bad)
+            by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        |e| {
+            rewrite a => BlkPart::Bad by e;
+            rewrite Self::join(BlkPart::Bad, b) => BlkPart::Bad by prove!(Self::join(BlkPart::Bad, b) === unfold!(Self::join(BlkPart::Bad, b)));
+            unreachable(_)
+        }
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => BlkPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(BlkPart::Nothing) => (BlkPart::Nothing !== BlkPart::Bad) by prove!(Self::valid(BlkPart::Nothing) === unfold!(Self::valid(BlkPart::Nothing))); |e| unreachable(_) }
+}
+
+
+impl Charter for CellPart {
+    logic fn empty() -> CellPart { CellPart::Nothing }
+    logic fn join(a: CellPart, b: CellPart) -> CellPart {
+        match a {
+            CellPart::Nothing => b,
+            CellPart::Bad => CellPart::Bad,
+            CellPart::Whole(n, al, r) => match b {
+                CellPart::Nothing => a,
+                _ => CellPart::Bad,
+            },
+        }
+    }
+    logic fn valid(a: CellPart) -> Prop { a !== CellPart::Bad }
+    logic fn comm(a: CellPart, b: CellPart) -> @(Self::join(a, b) === Self::join(b, a)) {
+        rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
+        rewrite Self::join(b, a) => unfold!(Self::join(b, a)) by prove!(Self::join(b, a) === unfold!(Self::join(b, a)));
+        match a {
+            CellPart::Nothing => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
+            CellPart::Bad => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
+            CellPart::Whole(n, al, r) => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
+        }
+    }
+    logic fn assoc(a: CellPart, b: CellPart, c: CellPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) { rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
+        rewrite Self::join(b, c) => unfold!(Self::join(b, c)) by prove!(Self::join(b, c) === unfold!(Self::join(b, c)));
+        rewrite Self::join(unfold!(Self::join(a, b)), c) => unfold!(Self::join(unfold!(Self::join(a, b)), c)) by prove!(Self::join(unfold!(Self::join(a, b)), c) === unfold!(Self::join(unfold!(Self::join(a, b)), c)));
+        rewrite Self::join(a, unfold!(Self::join(b, c))) => unfold!(Self::join(a, unfold!(Self::join(b, c)))) by prove!(Self::join(a, unfold!(Self::join(b, c))) === unfold!(Self::join(a, unfold!(Self::join(b, c)))));
+        match a { CellPart::Nothing => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } }, CellPart::Whole(n1, al1, r1) => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } }, CellPart::Bad => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } } } }
+    logic fn unit(a: CellPart) -> @(Self::join(a, Self::empty()) === a) { rewrite Self::empty() => CellPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::join(a, CellPart::Nothing) => unfold!(Self::join(a, CellPart::Nothing)) by prove!(Self::join(a, CellPart::Nothing) === unfold!(Self::join(a, CellPart::Nothing)));
+        match a { CellPart::Nothing => _, CellPart::Whole(n1, al1, r1) => _, CellPart::Bad => _ } }
+    logic fn valid_part(a: CellPart, b: CellPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
+        rewrite Self::valid(a) => (a !== CellPart::Bad) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        rewrite Self::valid(Self::join(a, b)) => (Self::join(a, b) !== CellPart::Bad)
+            by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        |e| {
+            rewrite a => CellPart::Bad by e;
+            rewrite Self::join(CellPart::Bad, b) => CellPart::Bad by prove!(Self::join(CellPart::Bad, b) === unfold!(Self::join(CellPart::Bad, b)));
+            unreachable(_)
+        }
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => CellPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(CellPart::Nothing) => (CellPart::Nothing !== CellPart::Bad) by prove!(Self::valid(CellPart::Nothing) === unfold!(Self::valid(CellPart::Nothing))); |e| unreachable(_) }
+}
+
+
+// The Heap's stake: a part for every block and for every cell.
+struct HeapStake {
+    blk: Nat -> BlkPart,
+    cell: Loc -> CellPart,
+}
+
+logic fn eta(s: HeapStake) -> @(HeapStake { blk: s.blk, cell: s.cell } === s) {
+    match s { HeapStake { blk, cell } => _ }
+}
+
+logic fn mk_eq(a: Nat -> BlkPart, b: Nat -> BlkPart, c: Loc -> CellPart, d: Loc -> CellPart, e1: @(a === b), e2: @(c === d))
+    -> @(HeapStake { blk: a, cell: c } === HeapStake { blk: b, cell: d })
+{
+    rewrite a => b by e1;
+    rewrite c => d by e2;
+    _
+}
+
+logic fn hext(s: HeapStake, t: HeapStake,
+    hb: @(forall |i: Nat| (s.blk)(i) === (t.blk)(i)),
+    hc: @(forall |l: Loc| (s.cell)(l) === (t.cell)(l))) -> @(s === t)
+{
+    let e1: @(s.blk === t.blk) = funext(s.blk, t.blk, hb);
+    let e2: @(s.cell === t.cell) = funext(s.cell, t.cell, hc);
+    let m: @(HeapStake { blk: s.blk, cell: s.cell } === HeapStake { blk: t.blk, cell: t.cell }) =
+        mk_eq(s.blk, t.blk, s.cell, t.cell, e1, e2);
+    rewrite HeapStake { blk: s.blk, cell: s.cell } => s by eta(s);
+    rewrite HeapStake { blk: t.blk, cell: t.cell } => t by eta(t);
+    m
+}
+
+logic fn hjoin(x: HeapStake, y: HeapStake) -> HeapStake {
+    HeapStake {
+        blk: |i: Nat| BlkPart::join((x.blk)(i), (y.blk)(i)),
+        cell: |l: Loc| CellPart::join((x.cell)(l), (y.cell)(l)),
+    }
+}
+
+logic fn hblk(x: HeapStake, y: HeapStake, i: Nat) -> @((hjoin(x, y).blk)(i) === BlkPart::join((x.blk)(i), (y.blk)(i))) {
+    rewrite hjoin(x, y) => unfold!(hjoin(x, y)) by prove!(hjoin(x, y) === unfold!(hjoin(x, y)));
+    _
+}
+
+logic fn hcell(x: HeapStake, y: HeapStake, l: Loc) -> @((hjoin(x, y).cell)(l) === CellPart::join((x.cell)(l), (y.cell)(l))) {
+    rewrite hjoin(x, y) => unfold!(hjoin(x, y)) by prove!(hjoin(x, y) === unfold!(hjoin(x, y)));
+    _
+}
+
+logic fn hcomm(x: HeapStake, y: HeapStake) -> @(hjoin(x, y) === hjoin(y, x)) {
+    hext(hjoin(x, y), hjoin(y, x),
+        |i: Nat| {
+            rewrite (hjoin(x, y).blk)(i) => BlkPart::join((x.blk)(i), (y.blk)(i)) by hblk(x, y, i);
+            rewrite (hjoin(y, x).blk)(i) => BlkPart::join((y.blk)(i), (x.blk)(i)) by hblk(y, x, i);
+            BlkPart::comm((x.blk)(i), (y.blk)(i))
+        },
+        |l: Loc| {
+            rewrite (hjoin(x, y).cell)(l) => CellPart::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+            rewrite (hjoin(y, x).cell)(l) => CellPart::join((y.cell)(l), (x.cell)(l)) by hcell(y, x, l);
+            CellPart::comm((x.cell)(l), (y.cell)(l))
+        })
+}
+
+logic fn hassoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(hjoin(hjoin(x, y), z) === hjoin(x, hjoin(y, z))) {
+    hext(hjoin(hjoin(x, y), z), hjoin(x, hjoin(y, z)),
+        |i: Nat| {
+            rewrite (hjoin(hjoin(x, y), z).blk)(i) => BlkPart::join((hjoin(x, y).blk)(i), (z.blk)(i)) by hblk(hjoin(x, y), z, i);
+            rewrite (hjoin(x, y).blk)(i) => BlkPart::join((x.blk)(i), (y.blk)(i)) by hblk(x, y, i);
+            rewrite (hjoin(x, hjoin(y, z)).blk)(i) => BlkPart::join((x.blk)(i), (hjoin(y, z).blk)(i)) by hblk(x, hjoin(y, z), i);
+            rewrite (hjoin(y, z).blk)(i) => BlkPart::join((y.blk)(i), (z.blk)(i)) by hblk(y, z, i);
+            BlkPart::assoc((x.blk)(i), (y.blk)(i), (z.blk)(i))
+        },
+        |l: Loc| {
+            rewrite (hjoin(hjoin(x, y), z).cell)(l) => CellPart::join((hjoin(x, y).cell)(l), (z.cell)(l)) by hcell(hjoin(x, y), z, l);
+            rewrite (hjoin(x, y).cell)(l) => CellPart::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+            rewrite (hjoin(x, hjoin(y, z)).cell)(l) => CellPart::join((x.cell)(l), (hjoin(y, z).cell)(l)) by hcell(x, hjoin(y, z), l);
+            rewrite (hjoin(y, z).cell)(l) => CellPart::join((y.cell)(l), (z.cell)(l)) by hcell(y, z, l);
+            CellPart::assoc((x.cell)(l), (y.cell)(l), (z.cell)(l))
+        })
+}
+
+logic fn hempty() -> HeapStake {
+    HeapStake { blk: |i: Nat| BlkPart::empty(), cell: |l: Loc| CellPart::empty() }
+}
+
+logic fn hempty_blk(i: Nat) -> @((hempty().blk)(i) === BlkPart::empty()) {
+    rewrite hempty() => unfold!(hempty()) by prove!(hempty() === unfold!(hempty()));
+    _
+}
+
+logic fn hempty_cell(l: Loc) -> @((hempty().cell)(l) === CellPart::empty()) {
+    rewrite hempty() => unfold!(hempty()) by prove!(hempty() === unfold!(hempty()));
+    _
+}
+
+logic fn hunit(x: HeapStake) -> @(hjoin(x, hempty()) === x) {
+    hext(hjoin(x, hempty()), x,
+        |i: Nat| {
+            rewrite (hjoin(x, hempty()).blk)(i) => BlkPart::join((x.blk)(i), (hempty().blk)(i)) by hblk(x, hempty(), i);
+            rewrite (hempty().blk)(i) => BlkPart::empty() by hempty_blk(i);
+            BlkPart::unit((x.blk)(i))
+        },
+        |l: Loc| {
+            rewrite (hjoin(x, hempty()).cell)(l) => CellPart::join((x.cell)(l), (hempty().cell)(l)) by hcell(x, hempty(), l);
+            rewrite (hempty().cell)(l) => CellPart::empty() by hempty_cell(l);
+            CellPart::unit((x.cell)(l))
+        })
+}
+
+logic fn hvalid(x: HeapStake) -> Prop {
+    (forall |i: Nat| BlkPart::valid((x.blk)(i))) && (forall |l: Loc| CellPart::valid((x.cell)(l)))
+}
+
+logic fn hvalid_part(x: HeapStake, y: HeapStake, v: @(hvalid(hjoin(x, y)))) -> @(hvalid(x)) {
+    rewrite hvalid(hjoin(x, y)) => unfold!(hvalid(hjoin(x, y))) by prove!(hvalid(hjoin(x, y)) === unfold!(hvalid(hjoin(x, y))));
+    rewrite hvalid(x) => unfold!(hvalid(x)) by prove!(hvalid(x) === unfold!(hvalid(x)));
+    let vb: @(forall |i: Nat| BlkPart::valid((hjoin(x, y).blk)(i))) = _;
+    let vc: @(forall |l: Loc| CellPart::valid((hjoin(x, y).cell)(l))) = _;
+    let ob: @(forall |i: Nat| BlkPart::valid((x.blk)(i))) = |i: Nat| {
+        let w: @(BlkPart::valid((hjoin(x, y).blk)(i))) = vb(i);
+        rewrite (hjoin(x, y).blk)(i) => BlkPart::join((x.blk)(i), (y.blk)(i)) by hblk(x, y, i);
+        BlkPart::valid_part((x.blk)(i), (y.blk)(i), w)
+    };
+    let oc: @(forall |l: Loc| CellPart::valid((x.cell)(l))) = |l: Loc| {
+        let w: @(CellPart::valid((hjoin(x, y).cell)(l))) = vc(l);
+        rewrite (hjoin(x, y).cell)(l) => CellPart::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+        CellPart::valid_part((x.cell)(l), (y.cell)(l), w)
+    };
+    _
+}
+
+logic fn hvalid_empty() -> @(hvalid(hempty())) {
+    rewrite hvalid(hempty()) => unfold!(hvalid(hempty())) by prove!(hvalid(hempty()) === unfold!(hvalid(hempty())));
+    let ob: @(forall |i: Nat| BlkPart::valid((hempty().blk)(i))) = |i: Nat| {
+        rewrite (hempty().blk)(i) => BlkPart::empty() by hempty_blk(i);
+        BlkPart::valid_empty()
+    };
+    let oc: @(forall |l: Loc| CellPart::valid((hempty().cell)(l))) = |l: Loc| {
+        rewrite (hempty().cell)(l) => CellPart::empty() by hempty_cell(l);
+        CellPart::valid_empty()
+    };
+    _
+}
+
+impl Charter for HeapStake {
+    logic fn empty() -> HeapStake { hempty() }
+    logic fn join(x: HeapStake, y: HeapStake) -> HeapStake { hjoin(x, y) }
+    logic fn valid(x: HeapStake) -> Prop { hvalid(x) }
+    logic fn comm(x: HeapStake, y: HeapStake) -> @(Self::join(x, y) === Self::join(y, x)) {
+        rewrite Self::join(x, y) => hjoin(x, y) by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
+        rewrite Self::join(y, x) => hjoin(y, x) by prove!(Self::join(y, x) === unfold!(Self::join(y, x)));
+        hcomm(x, y)
+    }
+    logic fn assoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))) {
+        rewrite Self::join(x, y) => hjoin(x, y) by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
+        rewrite Self::join(y, z) => hjoin(y, z) by prove!(Self::join(y, z) === unfold!(Self::join(y, z)));
+        rewrite Self::join(hjoin(x, y), z) => hjoin(hjoin(x, y), z) by prove!(Self::join(hjoin(x, y), z) === unfold!(Self::join(hjoin(x, y), z)));
+        rewrite Self::join(x, hjoin(y, z)) => hjoin(x, hjoin(y, z)) by prove!(Self::join(x, hjoin(y, z)) === unfold!(Self::join(x, hjoin(y, z))));
+        hassoc(x, y, z)
+    }
+    logic fn unit(x: HeapStake) -> @(Self::join(x, Self::empty()) === x) {
+        rewrite Self::empty() => hempty() by prove!(Self::empty() === unfold!(Self::empty()));
+        rewrite Self::join(x, hempty()) => hjoin(x, hempty()) by prove!(Self::join(x, hempty()) === unfold!(Self::join(x, hempty())));
+        hunit(x)
+    }
+    logic fn valid_part(x: HeapStake, y: HeapStake, v: @(Self::valid(Self::join(x, y)))) -> @(Self::valid(x)) {
+        rewrite Self::join(x, y) => hjoin(x, y) by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
+        rewrite Self::valid(hjoin(x, y)) => hvalid(hjoin(x, y)) by prove!(Self::valid(hjoin(x, y)) === unfold!(Self::valid(hjoin(x, y))));
+        rewrite Self::valid(x) => hvalid(x) by prove!(Self::valid(x) === unfold!(Self::valid(x)));
+        hvalid_part(x, y, v)
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::empty() => hempty() by prove!(Self::empty() === unfold!(Self::empty()));
+        rewrite Self::valid(hempty()) => hvalid(hempty()) by prove!(Self::valid(hempty()) === unfold!(Self::valid(hempty())));
+        hvalid_empty()
+    }
+}
+
+
+// ---------------------------------------------------------------------
+// The Heap's books
+// ---------------------------------------------------------------------
+
+// `l` holds no record in `recs`.
+logic fn no_rec(recs: Loc -> Option<Rec>, l: Loc) -> Prop { recs(l) === Option::None }
+
+// Block `i` is live, of `n` bytes aligned to `al`.
+logic fn live_as(blocks: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat) -> Prop {
+    match blocks(i) {
+        Option::Some(b) => b.live === true && b.size === n && b.align === al,
+        Option::None => true === false,
+    }
+}
+
+// `sz` bytes at `l` are inside a live block.
+logic fn fits_at(blocks: Nat -> Option<Block>, l: Loc, sz: Nat) -> Prop {
+    match blocks(l.addr().blk) {
+        Option::Some(b) => b.live === true && l.addr().off + sz <= b.size,
+        Option::None => true === false,
+    }
+}
+
+// `l` is one of the `count` cells of `sz` bytes carved from block `i`.
+logic fn carved(l: Loc, i: Nat, sz: Nat, count: Nat) -> Prop {
+    l === cell_at(i, sz, l.cell()) && l.cell() < count
+}
+
+// What a block token's carving says of the block's locations.
+logic fn carve_ok(recs: Loc -> Option<Rec>, cells: Loc -> CellPart, i: Nat, n: Nat, c: Carve) -> Prop {
+    match c {
+        Carve::Raw => forall |l: Loc| l.addr().blk === i ==> no_rec(recs, l) && cells(l) === CellPart::Nothing,
+        Carve::Cells(sz, count) => sz * count === n && (forall |l: Loc| l.addr().blk === i
+            ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && cells(l) === CellPart::Nothing),
+    }
+}
+
+// What block `i`'s part `p` of the stake says of memory.
+logic fn blk_ok(v: View, cells: Loc -> CellPart, i: Nat, p: BlkPart) -> Prop {
+    match p {
+        BlkPart::Nothing => true === true,
+        BlkPart::Tok(n, al, c) => live_as(v.blocks, i, n, al) && carve_ok(v.recs, cells, i, n, c),
+        BlkPart::Bad => true === false,
+    }
+}
+
+// What cell `l`'s part `p` of the stake says of memory.
+logic fn cell_ok(v: View, l: Loc, p: CellPart) -> Prop {
+    match p {
+        CellPart::Nothing => true === true,
+        CellPart::Whole(sz, al, s) => fits_at(v.blocks, l, sz) && (v.recs)(l) === s,
+        CellPart::Bad => true === false,
+    }
+}
+
+// The Heap's books: a valid stake; no record outside its blocks; every
+// block token and cell part true of memory.
+logic fn hbooks(v: View, x: HeapStake) -> Prop {
+    hvalid(x)
+    && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l))
+    && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k)))
+    && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))
+}
+
+impl CellPart {
+    // A part that joins to nothing is nothing.
+    logic fn none_of(a: CellPart, b: CellPart) -> @(<CellPart as Charter>::join(a, b) === CellPart::Nothing ==> a === CellPart::Nothing) {
+        match a {
+            CellPart::Nothing => |h: @(<CellPart as Charter>::join(CellPart::Nothing, b) === CellPart::Nothing)| _,
+            CellPart::Whole(sz, al, s) => match b {
+                CellPart::Nothing => |h: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) === CellPart::Nothing)| {
+                    let k: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) === CellPart::Nothing) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) => CellPart::Whole(sz, al, s) by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing)));
+                    k
+                },
+                CellPart::Whole(sz2, al2, s2) => |h: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) === CellPart::Nothing)| {
+                    let k: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) === CellPart::Nothing) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2))));
+                    unreachable(_)
+                },
+                CellPart::Bad => |h: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) === CellPart::Nothing)| {
+                    let k: @(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) === CellPart::Nothing) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad)));
+                    unreachable(_)
+                },
+            },
+            CellPart::Bad => |h: @(<CellPart as Charter>::join(CellPart::Bad, b) === CellPart::Nothing)| {
+                let k: @(<CellPart as Charter>::join(CellPart::Bad, b) === CellPart::Nothing) = h;
+                rewrite <CellPart as Charter>::join(CellPart::Bad, b) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Bad, b) === unfold!(<CellPart as Charter>::join(CellPart::Bad, b)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+// A carving's facts about a stake hold of any part of it with no more cells.
+logic fn carve_drop(recs: Loc -> Option<Rec>, xc: Loc -> CellPart, jc: Loc -> CellPart, i: Nat, n: Nat, c: Carve, hc: @(forall |l: Loc| jc(l) === CellPart::Nothing ==> xc(l) === CellPart::Nothing))
+    -> @(carve_ok(recs, jc, i, n, c) ==> carve_ok(recs, xc, i, n, c))
+{
+    match c {
+        Carve::Raw => |h: @(carve_ok(recs, jc, i, n, Carve::Raw))| {
+            let k: @(carve_ok(recs, jc, i, n, Carve::Raw)) = h;
+            rewrite carve_ok(recs, jc, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) by prove!(carve_ok(recs, jc, i, n, Carve::Raw) === unfold!(carve_ok(recs, jc, i, n, Carve::Raw)));
+            rewrite carve_ok(recs, xc, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(recs, l) && xc(l) === CellPart::Nothing) by prove!(carve_ok(recs, xc, i, n, Carve::Raw) === unfold!(carve_ok(recs, xc, i, n, Carve::Raw)));
+            let all: @(forall |l: Loc| l.addr().blk === i ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) = _;
+            |l: Loc| |e: @(l.addr().blk === i)| {
+                let e2: @(l.addr().blk === i) = e;
+                let k1: @(l.addr().blk === i ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) = all(l);
+                let m: @(no_rec(recs, l) && jc(l) === CellPart::Nothing) = k1(e2);
+                let q: @(jc(l) === CellPart::Nothing) = _;
+                let h1: @(jc(l) === CellPart::Nothing ==> xc(l) === CellPart::Nothing) = hc(l);
+                let r: @(xc(l) === CellPart::Nothing) = h1(q);
+                _
+            }
+        },
+        Carve::Cells(sz, count) => |h: @(carve_ok(recs, jc, i, n, Carve::Cells(sz, count)))| {
+            let k: @(carve_ok(recs, jc, i, n, Carve::Cells(sz, count))) = h;
+            rewrite carve_ok(recs, jc, i, n, Carve::Cells(sz, count)) => (sz * count === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && jc(l) === CellPart::Nothing)) by prove!(carve_ok(recs, jc, i, n, Carve::Cells(sz, count)) === unfold!(carve_ok(recs, jc, i, n, Carve::Cells(sz, count))));
+            rewrite carve_ok(recs, xc, i, n, Carve::Cells(sz, count)) => (sz * count === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && xc(l) === CellPart::Nothing)) by prove!(carve_ok(recs, xc, i, n, Carve::Cells(sz, count)) === unfold!(carve_ok(recs, xc, i, n, Carve::Cells(sz, count))));
+            let sizes: @(sz * count === n) = _;
+            let all: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) = _;
+            let each: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && xc(l) === CellPart::Nothing) =
+                |l: Loc| |e: @(l.addr().blk === i)| |nc: @(!carved(l, i, sz, count))| {
+                    let e2: @(l.addr().blk === i) = e;
+                    let nc2: @(!carved(l, i, sz, count)) = nc;
+                    let k1: @(l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) = all(l);
+                    let k2: @(!carved(l, i, sz, count) ==> no_rec(recs, l) && jc(l) === CellPart::Nothing) = k1(e2);
+                    let m: @(no_rec(recs, l) && jc(l) === CellPart::Nothing) = k2(nc2);
+                    let q: @(jc(l) === CellPart::Nothing) = _;
+                    let h1: @(jc(l) === CellPart::Nothing ==> xc(l) === CellPart::Nothing) = hc(l);
+                    let r: @(xc(l) === CellPart::Nothing) = h1(q);
+                    _
+                };
+            _
+        },
+    }
+}
+
+impl CellPart {
+    // What a joined cell part says of memory, its first part says too.
+    logic fn drop_ok(v: View, l: Loc, a: CellPart, b: CellPart) -> @(cell_ok(v, l, <CellPart as Charter>::join(a, b)) ==> cell_ok(v, l, a)) {
+        match a {
+            CellPart::Nothing => |h: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Nothing, b)))| {
+                rewrite cell_ok(v, l, CellPart::Nothing) => (true === true) by prove!(cell_ok(v, l, CellPart::Nothing) === unfold!(cell_ok(v, l, CellPart::Nothing)));
+                _
+            },
+            CellPart::Whole(sz, al, s) => match b {
+                CellPart::Nothing => |h: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing)))| {
+                    let k: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) => CellPart::Whole(sz, al, s) by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing)));
+                    k
+                },
+                CellPart::Whole(sz2, al2, s2) => |h: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2))))| {
+                    let k: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2))));
+                    rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+                    unreachable(_)
+                },
+                CellPart::Bad => |h: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad)))| {
+                    let k: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad)));
+                    rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+                    unreachable(_)
+                },
+            },
+            CellPart::Bad => |h: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Bad, b)))| {
+                let k: @(cell_ok(v, l, <CellPart as Charter>::join(CellPart::Bad, b))) = h;
+                rewrite <CellPart as Charter>::join(CellPart::Bad, b) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Bad, b) === unfold!(<CellPart as Charter>::join(CellPart::Bad, b)));
+                rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+impl BlkPart {
+    // What a joined block part says of memory, its first part says too.
+    logic fn drop_ok(v: View, xc: Loc -> CellPart, jc: Loc -> CellPart, i: Nat, a: BlkPart, b: BlkPart, hc: @(forall |l: Loc| jc(l) === CellPart::Nothing ==> xc(l) === CellPart::Nothing))
+        -> @(blk_ok(v, jc, i, <BlkPart as Charter>::join(a, b)) ==> blk_ok(v, xc, i, a))
+    {
+        match a {
+            BlkPart::Nothing => |h: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Nothing, b)))| {
+                rewrite blk_ok(v, xc, i, BlkPart::Nothing) => (true === true) by prove!(blk_ok(v, xc, i, BlkPart::Nothing) === unfold!(blk_ok(v, xc, i, BlkPart::Nothing)));
+                _
+            },
+            BlkPart::Tok(n, al, c) => match b {
+                BlkPart::Nothing => |h: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Nothing)))| {
+                    let k: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Nothing))) = h;
+                    rewrite <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Nothing) => BlkPart::Tok(n, al, c) by prove!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Nothing) === unfold!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Nothing)));
+                    rewrite blk_ok(v, jc, i, BlkPart::Tok(n, al, c)) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, jc, i, n, c)) by prove!(blk_ok(v, jc, i, BlkPart::Tok(n, al, c)) === unfold!(blk_ok(v, jc, i, BlkPart::Tok(n, al, c))));
+                    rewrite blk_ok(v, xc, i, BlkPart::Tok(n, al, c)) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, xc, i, n, c)) by prove!(blk_ok(v, xc, i, BlkPart::Tok(n, al, c)) === unfold!(blk_ok(v, xc, i, BlkPart::Tok(n, al, c))));
+                    let lv: @(live_as(v.blocks, i, n, al)) = _;
+                    let cj: @(carve_ok(v.recs, jc, i, n, c)) = _;
+                    let d: @(carve_ok(v.recs, jc, i, n, c) ==> carve_ok(v.recs, xc, i, n, c)) = carve_drop(v.recs, xc, jc, i, n, c, hc);
+                    let cx: @(carve_ok(v.recs, xc, i, n, c)) = d(cj);
+                    _
+                },
+                BlkPart::Tok(n2, al2, c2) => |h: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Tok(n2, al2, c2))))| {
+                    let k: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Tok(n2, al2, c2)))) = h;
+                    rewrite <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Tok(n2, al2, c2)) => BlkPart::Bad by prove!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Tok(n2, al2, c2)) === unfold!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Tok(n2, al2, c2))));
+                    rewrite blk_ok(v, jc, i, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, jc, i, BlkPart::Bad) === unfold!(blk_ok(v, jc, i, BlkPart::Bad)));
+                    unreachable(_)
+                },
+                BlkPart::Bad => |h: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Bad)))| {
+                    let k: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Bad))) = h;
+                    rewrite <BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Bad) => BlkPart::Bad by prove!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Bad) === unfold!(<BlkPart as Charter>::join(BlkPart::Tok(n, al, c), BlkPart::Bad)));
+                    rewrite blk_ok(v, jc, i, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, jc, i, BlkPart::Bad) === unfold!(blk_ok(v, jc, i, BlkPart::Bad)));
+                    unreachable(_)
+                },
+            },
+            BlkPart::Bad => |h: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Bad, b)))| {
+                let k: @(blk_ok(v, jc, i, <BlkPart as Charter>::join(BlkPart::Bad, b))) = h;
+                rewrite <BlkPart as Charter>::join(BlkPart::Bad, b) => BlkPart::Bad by prove!(<BlkPart as Charter>::join(BlkPart::Bad, b) === unfold!(<BlkPart as Charter>::join(BlkPart::Bad, b)));
+                rewrite blk_ok(v, jc, i, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, jc, i, BlkPart::Bad) === unfold!(blk_ok(v, jc, i, BlkPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+// Dropping a stake keeps the books (`books_drop`).
+logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x, y)))) -> @(hbooks(v, x)) {
+    rewrite hbooks(v, hjoin(x, y)) => (hvalid(hjoin(x, y)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(x, y).cell, k, (hjoin(x, y).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(x, y).cell)(l)))) by prove!(hbooks(v, hjoin(x, y)) === unfold!(hbooks(v, hjoin(x, y))));
+    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+    let hv: @(hvalid(hjoin(x, y))) = _;
+    let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
+    let bs: @(forall |i: Nat| blk_ok(v, hjoin(x, y).cell, i, (hjoin(x, y).blk)(i))) = _;
+    let cs: @(forall |l: Loc| cell_ok(v, l, (hjoin(x, y).cell)(l))) = _;
+    let hvx: @(hvalid(x)) = hvalid_part(x, y, hv);
+    let hc: @(forall |l: Loc| (hjoin(x, y).cell)(l) === CellPart::Nothing ==> (x.cell)(l) === CellPart::Nothing) = |l: Loc| {
+        rewrite (hjoin(x, y).cell)(l) => <CellPart as Charter>::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+        CellPart::none_of((x.cell)(l), (y.cell)(l))
+    };
+    let bx: @(forall |i: Nat| blk_ok(v, x.cell, i, (x.blk)(i))) = |i: Nat| {
+        let b1: @(blk_ok(v, hjoin(x, y).cell, i, (hjoin(x, y).blk)(i))) = bs(i);
+        rewrite (hjoin(x, y).blk)(i) => <BlkPart as Charter>::join((x.blk)(i), (y.blk)(i)) by hblk(x, y, i);
+        let d: @(blk_ok(v, hjoin(x, y).cell, i, <BlkPart as Charter>::join((x.blk)(i), (y.blk)(i))) ==> blk_ok(v, x.cell, i, (x.blk)(i))) =
+            BlkPart::drop_ok(v, x.cell, hjoin(x, y).cell, i, (x.blk)(i), (y.blk)(i), hc);
+        d(b1)
+    };
+    let cx: @(forall |l: Loc| cell_ok(v, l, (x.cell)(l))) = |l: Loc| {
+        let c1: @(cell_ok(v, l, (hjoin(x, y).cell)(l))) = cs(l);
+        rewrite (hjoin(x, y).cell)(l) => <CellPart as Charter>::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+        let d: @(cell_ok(v, l, <CellPart as Charter>::join((x.cell)(l), (y.cell)(l))) ==> cell_ok(v, l, (x.cell)(l))) =
+            CellPart::drop_ok(v, l, (x.cell)(l), (y.cell)(l));
+        d(c1)
+    };
+    _
+}
+
+// ---------------------------------------------------------------------
+// Births and retirements
+// ---------------------------------------------------------------------
+
+// The stake a birth hands out: the uncarved block's token.
+logic fn hborn(i: Nat, n: Nat, al: Nat) -> HeapStake {
+    HeapStake {
+        blk: |j: Nat| if decide!(j === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing },
+        cell: |l: Loc| CellPart::Nothing,
+    }
+}
+
+logic fn hborn_same(i: Nat, n: Nat, al: Nat) -> @((hborn(i, n, al).blk)(i) === BlkPart::Tok(n, al, Carve::Raw)) {
+    rewrite hborn(i, n, al) => unfold!(hborn(i, n, al)) by prove!(hborn(i, n, al) === unfold!(hborn(i, n, al)));
+    rewrite (unfold!(hborn(i, n, al)).blk)(i) => if decide!(i === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing }
+        by prove!((unfold!(hborn(i, n, al)).blk)(i) === if decide!(i === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing });
+    rewrite decide!(i === i) => true by prove!(decide!(i === i) === true);
+    _
+}
+
+logic fn hborn_other(i: Nat, n: Nat, al: Nat, j: Nat, d: @(j !== i)) -> @((hborn(i, n, al).blk)(j) === BlkPart::Nothing) {
+    rewrite hborn(i, n, al) => unfold!(hborn(i, n, al)) by prove!(hborn(i, n, al) === unfold!(hborn(i, n, al)));
+    rewrite (unfold!(hborn(i, n, al)).blk)(j) => if decide!(j === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing }
+        by prove!((unfold!(hborn(i, n, al)).blk)(j) === if decide!(j === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing });
+    rewrite decide!(j === i) => false by ne_decide(j, i, d);
+    _
+}
+
+logic fn hborn_cell(i: Nat, n: Nat, al: Nat, l: Loc) -> @((hborn(i, n, al).cell)(l) === CellPart::Nothing) {
+    rewrite hborn(i, n, al) => unfold!(hborn(i, n, al)) by prove!(hborn(i, n, al) === unfold!(hborn(i, n, al)));
+    rewrite (unfold!(hborn(i, n, al)).cell)(l) => CellPart::Nothing by prove!((unfold!(hborn(i, n, al)).cell)(l) === CellPart::Nothing);
+    _
+}
+
+impl BlkPart {
+    logic fn nothing_join(b: BlkPart) -> @(<BlkPart as Charter>::join(BlkPart::Nothing, b) === b) {
+        rewrite <BlkPart as Charter>::join(BlkPart::Nothing, b) => b by prove!(<BlkPart as Charter>::join(BlkPart::Nothing, b) === unfold!(<BlkPart as Charter>::join(BlkPart::Nothing, b)));
+        _
+    }
+    logic fn join_nothing(a: BlkPart) -> @(<BlkPart as Charter>::join(a, BlkPart::Nothing) === a) {
+        let u: @(<BlkPart as Charter>::join(a, <BlkPart as Charter>::empty()) === a) = <BlkPart as Charter>::unit(a);
+        rewrite <BlkPart as Charter>::empty() => BlkPart::Nothing by prove!(<BlkPart as Charter>::empty() === unfold!(<BlkPart as Charter>::empty()));
+        u
+    }
+}
+
+impl CellPart {
+    logic fn join_nothing(a: CellPart) -> @(<CellPart as Charter>::join(a, CellPart::Nothing) === a) {
+        let u: @(<CellPart as Charter>::join(a, <CellPart as Charter>::empty()) === a) = <CellPart as Charter>::unit(a);
+        rewrite <CellPart as Charter>::empty() => CellPart::Nothing by prove!(<CellPart as Charter>::empty() === unfold!(<CellPart as Charter>::empty()));
+        u
+    }
+}
+
+
+
+// The same records in the block, the same carving facts.
+logic fn carve_moved(r1: Loc -> Option<Rec>, r2: Loc -> Option<Rec>, c: Loc -> CellPart, i: Nat, n: Nat, cv: Carve,
+    er: @(forall |l: Loc| l.addr().blk === i ==> r1(l) === r2(l))) -> @(carve_ok(r1, c, i, n, cv) ==> carve_ok(r2, c, i, n, cv))
+{
+    match cv {
+        Carve::Raw => |h: @(carve_ok(r1, c, i, n, Carve::Raw))| {
+            let k: @(carve_ok(r1, c, i, n, Carve::Raw)) = h;
+            rewrite carve_ok(r1, c, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(r1, l) && c(l) === CellPart::Nothing) by prove!(carve_ok(r1, c, i, n, Carve::Raw) === unfold!(carve_ok(r1, c, i, n, Carve::Raw)));
+            rewrite carve_ok(r2, c, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(r2, l) && c(l) === CellPart::Nothing) by prove!(carve_ok(r2, c, i, n, Carve::Raw) === unfold!(carve_ok(r2, c, i, n, Carve::Raw)));
+            let all: @(forall |l: Loc| l.addr().blk === i ==> no_rec(r1, l) && c(l) === CellPart::Nothing) = _;
+            |l: Loc| |e: @(l.addr().blk === i)| {
+                let e2: @(l.addr().blk === i) = e;
+                let a1: @(l.addr().blk === i ==> no_rec(r1, l) && c(l) === CellPart::Nothing) = all(l);
+                let m: @(no_rec(r1, l) && c(l) === CellPart::Nothing) = a1(e2);
+                let q1: @(l.addr().blk === i ==> r1(l) === r2(l)) = er(l);
+                let q: @(r1(l) === r2(l)) = q1(e2);
+                rewrite no_rec(r1, l) => (r1(l) === Option::None) by prove!(no_rec(r1, l) === unfold!(no_rec(r1, l)));
+                rewrite no_rec(r2, l) => (r2(l) === Option::None) by prove!(no_rec(r2, l) === unfold!(no_rec(r2, l)));
+                rewrite r1(l) => r2(l) by q;
+                _
+            }
+        },
+        Carve::Cells(sz, count) => |h: @(carve_ok(r1, c, i, n, Carve::Cells(sz, count)))| {
+            let k: @(carve_ok(r1, c, i, n, Carve::Cells(sz, count))) = h;
+            rewrite carve_ok(r1, c, i, n, Carve::Cells(sz, count)) => (sz * count === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(r1, l) && c(l) === CellPart::Nothing)) by prove!(carve_ok(r1, c, i, n, Carve::Cells(sz, count)) === unfold!(carve_ok(r1, c, i, n, Carve::Cells(sz, count))));
+            rewrite carve_ok(r2, c, i, n, Carve::Cells(sz, count)) => (sz * count === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(r2, l) && c(l) === CellPart::Nothing)) by prove!(carve_ok(r2, c, i, n, Carve::Cells(sz, count)) === unfold!(carve_ok(r2, c, i, n, Carve::Cells(sz, count))));
+            let sizes: @(sz * count === n) = _;
+            let all: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(r1, l) && c(l) === CellPart::Nothing) = _;
+            let each: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(r2, l) && c(l) === CellPart::Nothing) =
+                |l: Loc| |e: @(l.addr().blk === i)| |nc: @(!carved(l, i, sz, count))| {
+                    let e2: @(l.addr().blk === i) = e;
+                    let nc2: @(!carved(l, i, sz, count)) = nc;
+                    let a1: @(l.addr().blk === i ==> !carved(l, i, sz, count) ==> no_rec(r1, l) && c(l) === CellPart::Nothing) = all(l);
+                    let a2: @(!carved(l, i, sz, count) ==> no_rec(r1, l) && c(l) === CellPart::Nothing) = a1(e2);
+                    let m: @(no_rec(r1, l) && c(l) === CellPart::Nothing) = a2(nc2);
+                    let q1: @(l.addr().blk === i ==> r1(l) === r2(l)) = er(l);
+                    let q: @(r1(l) === r2(l)) = q1(e2);
+                    rewrite no_rec(r1, l) => (r1(l) === Option::None) by prove!(no_rec(r1, l) === unfold!(no_rec(r1, l)));
+                    rewrite no_rec(r2, l) => (r2(l) === Option::None) by prove!(no_rec(r2, l) === unfold!(no_rec(r2, l)));
+                    rewrite r1(l) => r2(l) by q;
+                    _
+                };
+            _
+        },
+    }
+}
+// No live block: nothing fits and nothing is live there.
+logic fn fits_none(blocks: Nat -> Option<Block>, l: Loc, sz: Nat, e: @(blocks(l.addr().blk) === Option::None))
+    -> @(fits_at(blocks, l, sz) ==> true === false)
+{
+    |f: @(fits_at(blocks, l, sz))| {
+        let f2: @(fits_at(blocks, l, sz)) = f;
+        rewrite fits_at(blocks, l, sz) => unfold!(fits_at(blocks, l, sz)) by prove!(fits_at(blocks, l, sz) === unfold!(fits_at(blocks, l, sz)));
+        rewrite blocks(l.addr().blk) => Option::None by e;
+        let bad: @(true === false) = f2;
+        unreachable(_)
+    }
+}
+
+logic fn live_none(blocks: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat, e: @(blocks(i) === Option::None))
+    -> @(live_as(blocks, i, n, al) ==> true === false)
+{
+    |f: @(live_as(blocks, i, n, al))| {
+        let f2: @(live_as(blocks, i, n, al)) = f;
+        rewrite live_as(blocks, i, n, al) => unfold!(live_as(blocks, i, n, al)) by prove!(live_as(blocks, i, n, al) === unfold!(live_as(blocks, i, n, al)));
+        rewrite blocks(i) => Option::None by e;
+        let bad: @(true === false) = f2;
+        unreachable(_)
+    }
+}
+
+// The same block, the same facts.
+logic fn live_eq(b1: Nat -> Option<Block>, b2: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat, e: @(b1(i) === b2(i)))
+    -> @(live_as(b1, i, n, al) ==> live_as(b2, i, n, al))
+{
+    |f: @(live_as(b1, i, n, al))| {
+        let f2: @(live_as(b1, i, n, al)) = f;
+        rewrite live_as(b1, i, n, al) => unfold!(live_as(b1, i, n, al)) by prove!(live_as(b1, i, n, al) === unfold!(live_as(b1, i, n, al)));
+        rewrite live_as(b2, i, n, al) => unfold!(live_as(b2, i, n, al)) by prove!(live_as(b2, i, n, al) === unfold!(live_as(b2, i, n, al)));
+        rewrite b1(i) => b2(i) by e;
+        f2
+    }
+}
+
+logic fn fits_eq(b1: Nat -> Option<Block>, b2: Nat -> Option<Block>, l: Loc, sz: Nat, e: @(b1(l.addr().blk) === b2(l.addr().blk)))
+    -> @(fits_at(b1, l, sz) ==> fits_at(b2, l, sz))
+{
+    |f: @(fits_at(b1, l, sz))| {
+        let f2: @(fits_at(b1, l, sz)) = f;
+        rewrite fits_at(b1, l, sz) => unfold!(fits_at(b1, l, sz)) by prove!(fits_at(b1, l, sz) === unfold!(fits_at(b1, l, sz)));
+        rewrite fits_at(b2, l, sz) => unfold!(fits_at(b2, l, sz)) by prove!(fits_at(b2, l, sz) === unfold!(fits_at(b2, l, sz)));
+        rewrite b1(l.addr().blk) => b2(l.addr().blk) by e;
+        f2
+    }
+}
+
+// A fresh block is live as born.
+logic fn live_fresh(v: View, i: Nat, n: Nat, al: Nat) -> @(live_as(put_fresh(v, i, n, al).blocks, i, n, al)) {
+    rewrite live_as(put_fresh(v, i, n, al).blocks, i, n, al) => unfold!(live_as(put_fresh(v, i, n, al).blocks, i, n, al)) by prove!(live_as(put_fresh(v, i, n, al).blocks, i, n, al) === unfold!(live_as(put_fresh(v, i, n, al).blocks, i, n, al)));
+    rewrite (put_fresh(v, i, n, al).blocks)(i) => Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })
+        by put_fresh_same(v, i, n, al);
+    _
+}
+
+impl CellPart {
+    // A cell part where there is no block is nothing.
+    logic fn gone(v: View, l: Loc, p: CellPart, e: @((v.blocks)(l.addr().blk) === Option::None))
+        -> @(cell_ok(v, l, p) ==> p === CellPart::Nothing)
+    {
+        match p {
+            CellPart::Nothing => |h: @(cell_ok(v, l, CellPart::Nothing))| _,
+            CellPart::Whole(sz, al, s) => |h: @(cell_ok(v, l, CellPart::Whole(sz, al, s)))| {
+                let k: @(cell_ok(v, l, CellPart::Whole(sz, al, s))) = h;
+                rewrite cell_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz) && (v.recs)(l) === s) by prove!(cell_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(cell_ok(v, l, CellPart::Whole(sz, al, s))));
+                let f: @(fits_at(v.blocks, l, sz)) = _;
+                let g: @(fits_at(v.blocks, l, sz) ==> true === false) = fits_none(v.blocks, l, sz, e);
+                let bad: @(true === false) = g(f);
+                unreachable(_)
+            },
+            CellPart::Bad => |h: @(cell_ok(v, l, CellPart::Bad))| {
+                let k: @(cell_ok(v, l, CellPart::Bad)) = h;
+                rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+
+    // The same block and records, the same facts.
+    logic fn moved(v: View, w: View, l: Loc, p: CellPart,
+        eb: @((v.blocks)(l.addr().blk) === (w.blocks)(l.addr().blk)), er: @((v.recs)(l) === (w.recs)(l)))
+        -> @(cell_ok(v, l, p) ==> cell_ok(w, l, p))
+    {
+        match p {
+            CellPart::Nothing => |h: @(cell_ok(v, l, CellPart::Nothing))| {
+                rewrite cell_ok(w, l, CellPart::Nothing) => (true === true) by prove!(cell_ok(w, l, CellPart::Nothing) === unfold!(cell_ok(w, l, CellPart::Nothing)));
+                _
+            },
+            CellPart::Whole(sz, al, s) => |h: @(cell_ok(v, l, CellPart::Whole(sz, al, s)))| {
+                let k: @(cell_ok(v, l, CellPart::Whole(sz, al, s))) = h;
+                rewrite cell_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz) && (v.recs)(l) === s) by prove!(cell_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(cell_ok(v, l, CellPart::Whole(sz, al, s))));
+                rewrite cell_ok(w, l, CellPart::Whole(sz, al, s)) => (fits_at(w.blocks, l, sz) && (w.recs)(l) === s) by prove!(cell_ok(w, l, CellPart::Whole(sz, al, s)) === unfold!(cell_ok(w, l, CellPart::Whole(sz, al, s))));
+                let f: @(fits_at(v.blocks, l, sz)) = _;
+                let r: @((v.recs)(l) === s) = _;
+                let t: @(fits_at(v.blocks, l, sz) ==> fits_at(w.blocks, l, sz)) = fits_eq(v.blocks, w.blocks, l, sz, eb);
+                let fw: @(fits_at(w.blocks, l, sz)) = t(f);
+                rewrite (v.recs)(l) => (w.recs)(l) by er;
+                _
+            },
+            CellPart::Bad => |h: @(cell_ok(v, l, CellPart::Bad))| {
+                let k: @(cell_ok(v, l, CellPart::Bad)) = h;
+                rewrite cell_ok(v, l, CellPart::Bad) => (true === false) by prove!(cell_ok(v, l, CellPart::Bad) === unfold!(cell_ok(v, l, CellPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+impl BlkPart {
+    // A block part where there is no block is nothing.
+    logic fn gone(v: View, c: Loc -> CellPart, i: Nat, p: BlkPart, e: @((v.blocks)(i) === Option::None))
+        -> @(blk_ok(v, c, i, p) ==> p === BlkPart::Nothing)
+    {
+        match p {
+            BlkPart::Nothing => |h: @(blk_ok(v, c, i, BlkPart::Nothing))| _,
+            BlkPart::Tok(n, al, cv) => |h: @(blk_ok(v, c, i, BlkPart::Tok(n, al, cv)))| {
+                let k: @(blk_ok(v, c, i, BlkPart::Tok(n, al, cv))) = h;
+                rewrite blk_ok(v, c, i, BlkPart::Tok(n, al, cv)) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, c, i, n, cv)) by prove!(blk_ok(v, c, i, BlkPart::Tok(n, al, cv)) === unfold!(blk_ok(v, c, i, BlkPart::Tok(n, al, cv))));
+                let f: @(live_as(v.blocks, i, n, al)) = _;
+                let g: @(live_as(v.blocks, i, n, al) ==> true === false) = live_none(v.blocks, i, n, al, e);
+                let bad: @(true === false) = g(f);
+                unreachable(_)
+            },
+            BlkPart::Bad => |h: @(blk_ok(v, c, i, BlkPart::Bad))| {
+                let k: @(blk_ok(v, c, i, BlkPart::Bad)) = h;
+                rewrite blk_ok(v, c, i, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, c, i, BlkPart::Bad) === unfold!(blk_ok(v, c, i, BlkPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+
+    // The same block and records, the same facts.
+    logic fn moved(v: View, w: View, c: Loc -> CellPart, i: Nat, p: BlkPart,
+        eb: @((v.blocks)(i) === (w.blocks)(i)), er: @(forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === (w.recs)(l)))
+        -> @(blk_ok(v, c, i, p) ==> blk_ok(w, c, i, p))
+    {
+        match p {
+            BlkPart::Nothing => |h: @(blk_ok(v, c, i, BlkPart::Nothing))| {
+                rewrite blk_ok(w, c, i, BlkPart::Nothing) => (true === true) by prove!(blk_ok(w, c, i, BlkPart::Nothing) === unfold!(blk_ok(w, c, i, BlkPart::Nothing)));
+                _
+            },
+            BlkPart::Tok(n, al, cv) => |h: @(blk_ok(v, c, i, BlkPart::Tok(n, al, cv)))| {
+                let k: @(blk_ok(v, c, i, BlkPart::Tok(n, al, cv))) = h;
+                rewrite blk_ok(v, c, i, BlkPart::Tok(n, al, cv)) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, c, i, n, cv)) by prove!(blk_ok(v, c, i, BlkPart::Tok(n, al, cv)) === unfold!(blk_ok(v, c, i, BlkPart::Tok(n, al, cv))));
+                rewrite blk_ok(w, c, i, BlkPart::Tok(n, al, cv)) => (live_as(w.blocks, i, n, al) && carve_ok(w.recs, c, i, n, cv)) by prove!(blk_ok(w, c, i, BlkPart::Tok(n, al, cv)) === unfold!(blk_ok(w, c, i, BlkPart::Tok(n, al, cv))));
+                let f: @(live_as(v.blocks, i, n, al)) = _;
+                let cr: @(carve_ok(v.recs, c, i, n, cv)) = _;
+                let t: @(live_as(v.blocks, i, n, al) ==> live_as(w.blocks, i, n, al)) = live_eq(v.blocks, w.blocks, i, n, al, eb);
+                let fw: @(live_as(w.blocks, i, n, al)) = t(f);
+                let cm: @(carve_ok(v.recs, c, i, n, cv) ==> carve_ok(w.recs, c, i, n, cv)) = carve_moved(v.recs, w.recs, c, i, n, cv, er);
+                let cw: @(carve_ok(w.recs, c, i, n, cv)) = cm(cr);
+                _
+            },
+            BlkPart::Bad => |h: @(blk_ok(v, c, i, BlkPart::Bad))| {
+                let k: @(blk_ok(v, c, i, BlkPart::Bad)) = h;
+                rewrite blk_ok(v, c, i, BlkPart::Bad) => (true === false) by prove!(blk_ok(v, c, i, BlkPart::Bad) === unfold!(blk_ok(v, c, i, BlkPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+
+// Equality read the other way.
+logic fn flip<T: Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
+    rewrite a => b by e;
+    _
+}
+
+impl BlkPart {
+    logic fn tok_valid(n: Nat, al: Nat, c: Carve) -> @(<BlkPart as Charter>::valid(BlkPart::Tok(n, al, c))) {
+        rewrite <BlkPart as Charter>::valid(BlkPart::Tok(n, al, c)) => (BlkPart::Tok(n, al, c) !== BlkPart::Bad) by prove!(<BlkPart as Charter>::valid(BlkPart::Tok(n, al, c)) === unfold!(<BlkPart as Charter>::valid(BlkPart::Tok(n, al, c))));
+        |e: @(BlkPart::Tok(n, al, c) === BlkPart::Bad)| {
+            let k: @(BlkPart::Tok(n, al, c) === BlkPart::Bad) = e;
+            unreachable(_)
+        }
+    }
+}
+
+// A birth into an unused index keeps the books, with the born stake out (`born_ok`).
+logic fn hborn_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+    h: @(hbooks(v, x)), f: @((v.blocks)(i) === Option::None)) -> @(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))))
+{
+    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+    rewrite hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) => (hvalid(hjoin(x, hborn(i, n, al))) && (forall |l: Loc| (put_fresh(v, i, n, al).blocks)(l.addr().blk) === Option::None ==> no_rec(put_fresh(v, i, n, al).recs, l)) && (forall |k: Nat| blk_ok(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) && (forall |l: Loc| cell_ok(put_fresh(v, i, n, al), l, (hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) === unfold!(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))));
+    let hv: @(hvalid(x)) = _;
+    let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
+    let bs: @(forall |j: Nat| blk_ok(v, x.cell, j, (x.blk)(j))) = _;
+    let cs: @(forall |l: Loc| cell_ok(v, l, (x.cell)(l))) = _;
+    let xc: @(hjoin(x, hborn(i, n, al)).cell === x.cell) = funext(hjoin(x, hborn(i, n, al)).cell, x.cell, |l: Loc| {
+        rewrite (hjoin(x, hborn(i, n, al)).cell)(l) => <CellPart as Charter>::join((x.cell)(l), (hborn(i, n, al).cell)(l)) by hcell(x, hborn(i, n, al), l);
+        rewrite (hborn(i, n, al).cell)(l) => CellPart::Nothing by hborn_cell(i, n, al, l);
+        CellPart::join_nothing((x.cell)(l))
+    });
+    let vr: @(put_fresh(v, i, n, al).recs === v.recs) = put_fresh_recs(v, i, n, al);
+    let rv: @(v.recs === put_fresh(v, i, n, al).recs) = flip(put_fresh(v, i, n, al).recs, v.recs, vr);
+    let xi: @((x.blk)(i) === BlkPart::Nothing) = {
+        let b: @(blk_ok(v, x.cell, i, (x.blk)(i))) = bs(i);
+        let g: @(blk_ok(v, x.cell, i, (x.blk)(i)) ==> (x.blk)(i) === BlkPart::Nothing) = BlkPart::gone(v, x.cell, i, (x.blk)(i), f);
+        g(b)
+    };
+    let xbi: @((hjoin(x, hborn(i, n, al)).blk)(i) === BlkPart::Tok(n, al, Carve::Raw)) = {
+        rewrite (hjoin(x, hborn(i, n, al)).blk)(i) => <BlkPart as Charter>::join((x.blk)(i), (hborn(i, n, al).blk)(i)) by hblk(x, hborn(i, n, al), i);
+        rewrite (x.blk)(i) => BlkPart::Nothing by xi;
+        rewrite (hborn(i, n, al).blk)(i) => BlkPart::Tok(n, al, Carve::Raw) by hborn_same(i, n, al);
+        BlkPart::nothing_join(BlkPart::Tok(n, al, Carve::Raw))
+    };
+    let xbo: @(forall |j: Nat| j !== i ==> (hjoin(x, hborn(i, n, al)).blk)(j) === (x.blk)(j)) = |j: Nat| |d: @(j !== i)| {
+        let d2: @(j !== i) = d;
+        rewrite (hjoin(x, hborn(i, n, al)).blk)(j) => <BlkPart as Charter>::join((x.blk)(j), (hborn(i, n, al).blk)(j)) by hblk(x, hborn(i, n, al), j);
+        rewrite (hborn(i, n, al).blk)(j) => BlkPart::Nothing by hborn_other(i, n, al, j, d2);
+        BlkPart::join_nothing((x.blk)(j))
+    };
+    // the stake stays valid
+    rewrite hvalid(x) => ((forall |j: Nat| <BlkPart as Charter>::valid((x.blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((x.cell)(l)))) by prove!(hvalid(x) === unfold!(hvalid(x)));
+    let vb: @(forall |j: Nat| <BlkPart as Charter>::valid((x.blk)(j))) = _;
+    let vc: @(forall |l: Loc| <CellPart as Charter>::valid((x.cell)(l))) = _;
+    let vx: @(hvalid(hjoin(x, hborn(i, n, al)))) = {
+        rewrite hvalid(hjoin(x, hborn(i, n, al))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hvalid(hjoin(x, hborn(i, n, al))) === unfold!(hvalid(hjoin(x, hborn(i, n, al)))));
+        rewrite hjoin(x, hborn(i, n, al)).cell => x.cell by xc;
+        let ob: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(j))) = |j: Nat| {
+            if decide!(j === i) {
+                let e: @(j === i) = _;
+                rewrite j => i by e;
+                rewrite (hjoin(x, hborn(i, n, al)).blk)(i) => BlkPart::Tok(n, al, Carve::Raw) by xbi;
+                BlkPart::tok_valid(n, al, Carve::Raw)
+            } else {
+                let d: @(j !== i) = _;
+                let t: @(j !== i ==> (hjoin(x, hborn(i, n, al)).blk)(j) === (x.blk)(j)) = xbo(j);
+                rewrite (hjoin(x, hborn(i, n, al)).blk)(j) => (x.blk)(j) by t(d);
+                vb(j)
+            }
+        };
+        _
+    };
+    // no record outside the blocks
+    let orec: @(forall |l: Loc| (put_fresh(v, i, n, al).blocks)(l.addr().blk) === Option::None ==> no_rec(put_fresh(v, i, n, al).recs, l)) =
+        |l: Loc| |e: @((put_fresh(v, i, n, al).blocks)(l.addr().blk) === Option::None)| {
+            let e2: @((put_fresh(v, i, n, al).blocks)(l.addr().blk) === Option::None) = e;
+            rewrite put_fresh(v, i, n, al).recs => v.recs by vr;
+            if decide!(l.addr().blk === i) {
+                let q: @(l.addr().blk === i) = _;
+                rewrite l.addr().blk => i by q;
+                rewrite (put_fresh(v, i, n, al).blocks)(i) => Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })
+                    by put_fresh_same(v, i, n, al);
+                unreachable(_)
+            } else {
+                let d: @(i !== l.addr().blk) = _;
+                rewrite (put_fresh(v, i, n, al).blocks)(l.addr().blk) => (v.blocks)(l.addr().blk) by put_fresh_other(v, i, n, al, l.addr().blk, d);
+                let t: @((v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = rs(l);
+                t(e2)
+            }
+        };
+    // every block token
+    let ob: @(forall |j: Nat| blk_ok(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)).cell, j, (hjoin(x, hborn(i, n, al)).blk)(j))) = |j: Nat| {
+        rewrite hjoin(x, hborn(i, n, al)).cell => x.cell by xc;
+        if decide!(j === i) {
+            let e: @(j === i) = _;
+            rewrite j => i by e;
+            rewrite (hjoin(x, hborn(i, n, al)).blk)(i) => BlkPart::Tok(n, al, Carve::Raw) by xbi;
+            rewrite blk_ok(put_fresh(v, i, n, al), x.cell, i, BlkPart::Tok(n, al, Carve::Raw)) => (live_as(put_fresh(v, i, n, al).blocks, i, n, al) && carve_ok(put_fresh(v, i, n, al).recs, x.cell, i, n, Carve::Raw)) by prove!(blk_ok(put_fresh(v, i, n, al), x.cell, i, BlkPart::Tok(n, al, Carve::Raw)) === unfold!(blk_ok(put_fresh(v, i, n, al), x.cell, i, BlkPart::Tok(n, al, Carve::Raw))));
+            rewrite put_fresh(v, i, n, al).recs => v.recs by vr;
+            let lv: @(live_as(put_fresh(v, i, n, al).blocks, i, n, al)) = live_fresh(v, i, n, al);
+            rewrite carve_ok(v.recs, x.cell, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) by prove!(carve_ok(v.recs, x.cell, i, n, Carve::Raw) === unfold!(carve_ok(v.recs, x.cell, i, n, Carve::Raw)));
+            let cr: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) =
+                |l: Loc| |e2: @(l.addr().blk === i)| {
+                    let e3: @(l.addr().blk === i) = e2;
+                    let nb: @((v.blocks)(l.addr().blk) === Option::None) = {
+                        rewrite l.addr().blk => i by e3;
+                        f
+                    };
+                    let t: @((v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = rs(l);
+                    let nr: @(no_rec(v.recs, l)) = t(nb);
+                    let g: @(cell_ok(v, l, (x.cell)(l)) ==> (x.cell)(l) === CellPart::Nothing) = CellPart::gone(v, l, (x.cell)(l), nb);
+                    let cn: @((x.cell)(l) === CellPart::Nothing) = g(cs(l));
+                    _
+                };
+            _
+        } else {
+            let d: @(j !== i) = _;
+            let d2: @(i !== j) = _;
+            let t: @(j !== i ==> (hjoin(x, hborn(i, n, al)).blk)(j) === (x.blk)(j)) = xbo(j);
+            rewrite (hjoin(x, hborn(i, n, al)).blk)(j) => (x.blk)(j) by t(d);
+            let eb0: @((put_fresh(v, i, n, al).blocks)(j) === (v.blocks)(j)) = put_fresh_other(v, i, n, al, j, d2);
+            let eb: @((v.blocks)(j) === (put_fresh(v, i, n, al).blocks)(j)) = flip((put_fresh(v, i, n, al).blocks)(j), (v.blocks)(j), eb0);
+            let er: @(forall |l: Loc| l.addr().blk === j ==> (v.recs)(l) === (put_fresh(v, i, n, al).recs)(l)) = |l: Loc| |q: @(l.addr().blk === j)| {
+                rewrite v.recs => put_fresh(v, i, n, al).recs by rv;
+                _
+            };
+            let m: @(blk_ok(v, x.cell, j, (x.blk)(j)) ==> blk_ok(put_fresh(v, i, n, al), x.cell, j, (x.blk)(j))) =
+                BlkPart::moved(v, put_fresh(v, i, n, al), x.cell, j, (x.blk)(j), eb, er);
+            m(bs(j))
+        }
+    };
+    // every cell part
+    let oc: @(forall |l: Loc| cell_ok(put_fresh(v, i, n, al), l, (hjoin(x, hborn(i, n, al)).cell)(l))) = |l: Loc| {
+        rewrite hjoin(x, hborn(i, n, al)).cell => x.cell by xc;
+        if decide!(l.addr().blk === i) {
+            let q: @(l.addr().blk === i) = _;
+            let nb: @((v.blocks)(l.addr().blk) === Option::None) = {
+                rewrite l.addr().blk => i by q;
+                f
+            };
+            let g: @(cell_ok(v, l, (x.cell)(l)) ==> (x.cell)(l) === CellPart::Nothing) = CellPart::gone(v, l, (x.cell)(l), nb);
+            rewrite (x.cell)(l) => CellPart::Nothing by g(cs(l));
+            rewrite cell_ok(put_fresh(v, i, n, al), l, CellPart::Nothing) => (true === true) by prove!(cell_ok(put_fresh(v, i, n, al), l, CellPart::Nothing) === unfold!(cell_ok(put_fresh(v, i, n, al), l, CellPart::Nothing)));
+            _
+        } else {
+            let d: @(i !== l.addr().blk) = _;
+            let eb0: @((put_fresh(v, i, n, al).blocks)(l.addr().blk) === (v.blocks)(l.addr().blk)) = put_fresh_other(v, i, n, al, l.addr().blk, d);
+            let eb: @((v.blocks)(l.addr().blk) === (put_fresh(v, i, n, al).blocks)(l.addr().blk)) = flip((put_fresh(v, i, n, al).blocks)(l.addr().blk), (v.blocks)(l.addr().blk), eb0);
+            let er: @((v.recs)(l) === (put_fresh(v, i, n, al).recs)(l)) = {
+                rewrite v.recs => put_fresh(v, i, n, al).recs by rv;
+                _
+            };
+            let m: @(cell_ok(v, l, (x.cell)(l)) ==> cell_ok(put_fresh(v, i, n, al), l, (x.cell)(l))) =
+                CellPart::moved(v, put_fresh(v, i, n, al), l, (x.cell)(l), eb, er);
+            m(cs(l))
+        }
+    };
+    _
+}
+
+
+impl BlkPart {
+    // Only nothing joins a block token without conflict.
+    logic fn before_tok(a: BlkPart, n: Nat, al: Nat, c: Carve)
+        -> @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(a, BlkPart::Tok(n, al, c))) ==> a === BlkPart::Nothing)
+    {
+        match a {
+            BlkPart::Nothing => |h: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Nothing, BlkPart::Tok(n, al, c))))| _,
+            BlkPart::Tok(n2, al2, c2) => |h: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Tok(n2, al2, c2), BlkPart::Tok(n, al, c))))| {
+                let k: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Tok(n2, al2, c2), BlkPart::Tok(n, al, c)))) = h;
+                rewrite <BlkPart as Charter>::join(BlkPart::Tok(n2, al2, c2), BlkPart::Tok(n, al, c)) => BlkPart::Bad by prove!(<BlkPart as Charter>::join(BlkPart::Tok(n2, al2, c2), BlkPart::Tok(n, al, c)) === unfold!(<BlkPart as Charter>::join(BlkPart::Tok(n2, al2, c2), BlkPart::Tok(n, al, c))));
+                rewrite <BlkPart as Charter>::valid(BlkPart::Bad) => (BlkPart::Bad !== BlkPart::Bad) by prove!(<BlkPart as Charter>::valid(BlkPart::Bad) === unfold!(<BlkPart as Charter>::valid(BlkPart::Bad)));
+                let k2: @(BlkPart::Bad !== BlkPart::Bad) = k;
+                unreachable(_)
+            },
+            BlkPart::Bad => |h: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Bad, BlkPart::Tok(n, al, c))))| {
+                let k: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Bad, BlkPart::Tok(n, al, c)))) = h;
+                rewrite <BlkPart as Charter>::join(BlkPart::Bad, BlkPart::Tok(n, al, c)) => BlkPart::Bad by prove!(<BlkPart as Charter>::join(BlkPart::Bad, BlkPart::Tok(n, al, c)) === unfold!(<BlkPart as Charter>::join(BlkPart::Bad, BlkPart::Tok(n, al, c))));
+                rewrite <BlkPart as Charter>::valid(BlkPart::Bad) => (BlkPart::Bad !== BlkPart::Bad) by prove!(<BlkPart as Charter>::valid(BlkPart::Bad) === unfold!(<BlkPart as Charter>::valid(BlkPart::Bad)));
+                let k2: @(BlkPart::Bad !== BlkPart::Bad) = k;
+                unreachable(_)
+            },
+        }
+    }
+
+    logic fn empty_is() -> @(<BlkPart as Charter>::empty() === BlkPart::Nothing) {
+        rewrite <BlkPart as Charter>::empty() => BlkPart::Nothing by prove!(<BlkPart as Charter>::empty() === unfold!(<BlkPart as Charter>::empty()));
+        _
+    }
+}
+
+impl CellPart {
+    logic fn empty_is() -> @(<CellPart as Charter>::empty() === CellPart::Nothing) {
+        rewrite <CellPart as Charter>::empty() => CellPart::Nothing by prove!(<CellPart as Charter>::empty() === unfold!(<CellPart as Charter>::empty()));
+        _
+    }
+}
+
+// What a block of `v` with a born token out says: `x` has nothing of block `i`,
+// and the block is live and uncarved.
+logic fn hborn_parts(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(v, hjoin(x, hborn(i, n, al)))))
+    -> @((x.blk)(i) === BlkPart::Nothing
+        && live_as(v.blocks, i, n, al)
+        && (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing))
+{
+    rewrite hbooks(v, hjoin(x, hborn(i, n, al))) => (hvalid(hjoin(x, hborn(i, n, al))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hbooks(v, hjoin(x, hborn(i, n, al))) === unfold!(hbooks(v, hjoin(x, hborn(i, n, al)))));
+    let hv: @(hvalid(hjoin(x, hborn(i, n, al)))) = _;
+    let bs: @(forall |k: Nat| blk_ok(v, hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) = _;
+    rewrite hvalid(hjoin(x, hborn(i, n, al))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hvalid(hjoin(x, hborn(i, n, al))) === unfold!(hvalid(hjoin(x, hborn(i, n, al)))));
+    let vb: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(j))) = _;
+    let ji: @((hjoin(x, hborn(i, n, al)).blk)(i) === <BlkPart as Charter>::join((x.blk)(i), BlkPart::Tok(n, al, Carve::Raw))) = {
+        rewrite (hjoin(x, hborn(i, n, al)).blk)(i) => <BlkPart as Charter>::join((x.blk)(i), (hborn(i, n, al).blk)(i)) by hblk(x, hborn(i, n, al), i);
+        rewrite (hborn(i, n, al).blk)(i) => BlkPart::Tok(n, al, Carve::Raw) by hborn_same(i, n, al);
+        _
+    };
+    let v1: @(<BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(i))) = vb(i);
+    let b1: @(blk_ok(v, hjoin(x, hborn(i, n, al)).cell, i, (hjoin(x, hborn(i, n, al)).blk)(i))) = bs(i);
+    rewrite (hjoin(x, hborn(i, n, al)).blk)(i) => <BlkPart as Charter>::join((x.blk)(i), BlkPart::Tok(n, al, Carve::Raw)) by ji;
+    let t: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join((x.blk)(i), BlkPart::Tok(n, al, Carve::Raw))) ==> (x.blk)(i) === BlkPart::Nothing) = BlkPart::before_tok((x.blk)(i), n, al, Carve::Raw);
+    let xi: @((x.blk)(i) === BlkPart::Nothing) = t(v1);
+    rewrite (x.blk)(i) => BlkPart::Nothing by xi;
+    rewrite <BlkPart as Charter>::join(BlkPart::Nothing, BlkPart::Tok(n, al, Carve::Raw)) => BlkPart::Tok(n, al, Carve::Raw) by BlkPart::nothing_join(BlkPart::Tok(n, al, Carve::Raw));
+    rewrite blk_ok(v, hjoin(x, hborn(i, n, al)).cell, i, BlkPart::Tok(n, al, Carve::Raw)) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, hjoin(x, hborn(i, n, al)).cell, i, n, Carve::Raw)) by prove!(blk_ok(v, hjoin(x, hborn(i, n, al)).cell, i, BlkPart::Tok(n, al, Carve::Raw)) === unfold!(blk_ok(v, hjoin(x, hborn(i, n, al)).cell, i, BlkPart::Tok(n, al, Carve::Raw))));
+    let lv: @(live_as(v.blocks, i, n, al)) = _;
+    let cr: @(carve_ok(v.recs, hjoin(x, hborn(i, n, al)).cell, i, n, Carve::Raw)) = _;
+    rewrite carve_ok(v.recs, hjoin(x, hborn(i, n, al)).cell, i, n, Carve::Raw) => (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (hjoin(x, hborn(i, n, al)).cell)(l) === CellPart::Nothing) by prove!(carve_ok(v.recs, hjoin(x, hborn(i, n, al)).cell, i, n, Carve::Raw) === unfold!(carve_ok(v.recs, hjoin(x, hborn(i, n, al)).cell, i, n, Carve::Raw)));
+    let all: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (hjoin(x, hborn(i, n, al)).cell)(l) === CellPart::Nothing) = _;
+    let ox: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) =
+        |l: Loc| |e: @(l.addr().blk === i)| {
+            let e2: @(l.addr().blk === i) = e;
+            let a1: @(l.addr().blk === i ==> no_rec(v.recs, l) && (hjoin(x, hborn(i, n, al)).cell)(l) === CellPart::Nothing) = all(l);
+            let m: @(no_rec(v.recs, l) && (hjoin(x, hborn(i, n, al)).cell)(l) === CellPart::Nothing) = a1(e2);
+            let q: @((hjoin(x, hborn(i, n, al)).cell)(l) === CellPart::Nothing) = _;
+            rewrite (hjoin(x, hborn(i, n, al)).cell)(l) => <CellPart as Charter>::join((x.cell)(l), (hborn(i, n, al).cell)(l)) by hcell(x, hborn(i, n, al), l);
+            let w: @(<CellPart as Charter>::join((x.cell)(l), (hborn(i, n, al).cell)(l)) === CellPart::Nothing ==> (x.cell)(l) === CellPart::Nothing) =
+                CellPart::none_of((x.cell)(l), (hborn(i, n, al).cell)(l));
+            let xn: @((x.cell)(l) === CellPart::Nothing) = w(q);
+            _
+        };
+    _
+}
+
+// Giving back the born stake lets the block retire (`retire_ok`).
+logic fn hretire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(v, hjoin(x, hborn(i, n, al))))) -> @(hbooks(drop_block(v, i), x)) {
+    let parts: @((x.blk)(i) === BlkPart::Nothing
+        && live_as(v.blocks, i, n, al)
+        && (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing)) = hborn_parts(v, x, i, n, al, h);
+    let xi: @((x.blk)(i) === BlkPart::Nothing) = _;
+    let inb: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) = _;
+    let hx: @(hbooks(v, x)) = hbooks_drop(v, x, hborn(i, n, al), h);
+    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+    rewrite hbooks(drop_block(v, i), x) => (hvalid(x) && (forall |l: Loc| (drop_block(v, i).blocks)(l.addr().blk) === Option::None ==> no_rec(drop_block(v, i).recs, l)) && (forall |k: Nat| blk_ok(drop_block(v, i), x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(drop_block(v, i), l, (x.cell)(l)))) by prove!(hbooks(drop_block(v, i), x) === unfold!(hbooks(drop_block(v, i), x)));
+    let hv: @(hvalid(x)) = _;
+    let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
+    let bs: @(forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) = _;
+    let cs: @(forall |l: Loc| cell_ok(v, l, (x.cell)(l))) = _;
+    let orec: @(forall |l: Loc| (drop_block(v, i).blocks)(l.addr().blk) === Option::None ==> no_rec(drop_block(v, i).recs, l)) =
+        |l: Loc| |e: @((drop_block(v, i).blocks)(l.addr().blk) === Option::None)| {
+            let e2: @((drop_block(v, i).blocks)(l.addr().blk) === Option::None) = e;
+            rewrite no_rec(drop_block(v, i).recs, l) => ((drop_block(v, i).recs)(l) === Option::None) by prove!(no_rec(drop_block(v, i).recs, l) === unfold!(no_rec(drop_block(v, i).recs, l)));
+            if decide!(l.addr().blk === i) {
+                let q: @(l.addr().blk === i) = _;
+                drop_block_in(v, i, l, q)
+            } else {
+                let d: @(l.addr().blk !== i) = _;
+                let d2: @(i !== l.addr().blk) = _;
+                rewrite (drop_block(v, i).recs)(l) => (v.recs)(l) by drop_block_out(v, i, l, d);
+                rewrite (drop_block(v, i).blocks)(l.addr().blk) => (v.blocks)(l.addr().blk) by drop_block_other(v, i, l.addr().blk, d2);
+                let t: @((v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = rs(l);
+                let nr: @(no_rec(v.recs, l)) = t(e2);
+                rewrite no_rec(v.recs, l) => ((v.recs)(l) === Option::None) by prove!(no_rec(v.recs, l) === unfold!(no_rec(v.recs, l)));
+                _
+            }
+        };
+    let ob: @(forall |k: Nat| blk_ok(drop_block(v, i), x.cell, k, (x.blk)(k))) = |k: Nat| {
+        if decide!(k === i) {
+            let e: @(k === i) = _;
+            rewrite k => i by e;
+            rewrite (x.blk)(i) => BlkPart::Nothing by xi;
+            rewrite blk_ok(drop_block(v, i), x.cell, i, BlkPart::Nothing) => (true === true) by prove!(blk_ok(drop_block(v, i), x.cell, i, BlkPart::Nothing) === unfold!(blk_ok(drop_block(v, i), x.cell, i, BlkPart::Nothing)));
+            _
+        } else {
+            let d: @(i !== k) = _;
+            let eb0: @((drop_block(v, i).blocks)(k) === (v.blocks)(k)) = drop_block_other(v, i, k, d);
+            let eb: @((v.blocks)(k) === (drop_block(v, i).blocks)(k)) = flip((drop_block(v, i).blocks)(k), (v.blocks)(k), eb0);
+            let er: @(forall |l: Loc| l.addr().blk === k ==> (v.recs)(l) === (drop_block(v, i).recs)(l)) = |l: Loc| |q: @(l.addr().blk === k)| {
+                let q2: @(l.addr().blk === k) = q;
+                let dl: @(l.addr().blk !== i) = {
+                    rewrite l.addr().blk => k by q2;
+                    _
+                };
+                let r0: @((drop_block(v, i).recs)(l) === (v.recs)(l)) = drop_block_out(v, i, l, dl);
+                flip((drop_block(v, i).recs)(l), (v.recs)(l), r0)
+            };
+            let m: @(blk_ok(v, x.cell, k, (x.blk)(k)) ==> blk_ok(drop_block(v, i), x.cell, k, (x.blk)(k))) =
+                BlkPart::moved(v, drop_block(v, i), x.cell, k, (x.blk)(k), eb, er);
+            m(bs(k))
+        }
+    };
+    let oc: @(forall |l: Loc| cell_ok(drop_block(v, i), l, (x.cell)(l))) = |l: Loc| {
+        if decide!(l.addr().blk === i) {
+            let q: @(l.addr().blk === i) = _;
+            let a1: @(l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) = inb(l);
+            let m: @(no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing) = a1(q);
+            let xn: @((x.cell)(l) === CellPart::Nothing) = _;
+            rewrite (x.cell)(l) => CellPart::Nothing by xn;
+            rewrite cell_ok(drop_block(v, i), l, CellPart::Nothing) => (true === true) by prove!(cell_ok(drop_block(v, i), l, CellPart::Nothing) === unfold!(cell_ok(drop_block(v, i), l, CellPart::Nothing)));
+            _
+        } else {
+            let d: @(l.addr().blk !== i) = _;
+            let d2: @(i !== l.addr().blk) = _;
+            let eb0: @((drop_block(v, i).blocks)(l.addr().blk) === (v.blocks)(l.addr().blk)) = drop_block_other(v, i, l.addr().blk, d2);
+            let eb: @((v.blocks)(l.addr().blk) === (drop_block(v, i).blocks)(l.addr().blk)) = flip((drop_block(v, i).blocks)(l.addr().blk), (v.blocks)(l.addr().blk), eb0);
+            let r0: @((drop_block(v, i).recs)(l) === (v.recs)(l)) = drop_block_out(v, i, l, d);
+            let er: @((v.recs)(l) === (drop_block(v, i).recs)(l)) = flip((drop_block(v, i).recs)(l), (v.recs)(l), r0);
+            let m: @(cell_ok(v, l, (x.cell)(l)) ==> cell_ok(drop_block(v, i), l, (x.cell)(l))) =
+                CellPart::moved(v, drop_block(v, i), l, (x.cell)(l), eb, er);
+            m(cs(l))
+        }
+    };
+    _
+}
+
+// A live block's option is `Some`.
+logic fn some_of(o: Option<Block>, n: Nat, al: Nat)
+    -> @((match o { Option::Some(b) => b.live === true && b.size === n && b.align === al, Option::None => true === false }) ==> matches!(o, Option::Some(_)))
+{
+    match o {
+        Option::Some(b) => |h: @(b.live === true && b.size === n && b.align === al)| _,
+        Option::None => |h: @(true === false)| {
+            let k: @(true === false) = h;
+            unreachable(_)
+        },
+    }
+}
+
+// The born stake is of a live block (`born_live`).
+logic fn hborn_live(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(v, hjoin(x, hborn(i, n, al)))))
+    -> @(matches!((v.blocks)(i), Option::Some(_)))
+{
+    let parts: @((x.blk)(i) === BlkPart::Nothing
+        && live_as(v.blocks, i, n, al)
+        && (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellPart::Nothing)) = hborn_parts(v, x, i, n, al, h);
+    let lv: @(live_as(v.blocks, i, n, al)) = _;
+    rewrite live_as(v.blocks, i, n, al) => unfold!(live_as(v.blocks, i, n, al)) by prove!(live_as(v.blocks, i, n, al) === unfold!(live_as(v.blocks, i, n, al)));
+    let s: @((match (v.blocks)(i) { Option::Some(b) => b.live === true && b.size === n && b.align === al, Option::None => true === false }) ==> matches!((v.blocks)(i), Option::Some(_))) =
+        some_of((v.blocks)(i), n, al);
+    s(lv)
+}
+
+// The empty stake with no blocks keeps the books (`books_empty`).
+logic fn hbooks_empty() -> @(hbooks(corp::nothing(), hempty())) {
+    rewrite hbooks(corp::nothing(), hempty()) => (hvalid(hempty()) && (forall |l: Loc| (corp::nothing().blocks)(l.addr().blk) === Option::None ==> no_rec(corp::nothing().recs, l)) && (forall |k: Nat| blk_ok(corp::nothing(), hempty().cell, k, (hempty().blk)(k))) && (forall |l: Loc| cell_ok(corp::nothing(), l, (hempty().cell)(l)))) by prove!(hbooks(corp::nothing(), hempty()) === unfold!(hbooks(corp::nothing(), hempty())));
+    let a1: @(hvalid(hempty())) = hvalid_empty();
+    let a2: @(forall |l: Loc| (corp::nothing().blocks)(l.addr().blk) === Option::None ==> no_rec(corp::nothing().recs, l)) =
+        |l: Loc| |e: @((corp::nothing().blocks)(l.addr().blk) === Option::None)| {
+            rewrite no_rec(corp::nothing().recs, l) => ((corp::nothing().recs)(l) === Option::None) by prove!(no_rec(corp::nothing().recs, l) === unfold!(no_rec(corp::nothing().recs, l)));
+            nothing_recs(l)
+        };
+    let a3: @(forall |k: Nat| blk_ok(corp::nothing(), hempty().cell, k, (hempty().blk)(k))) = |k: Nat| {
+        rewrite (hempty().blk)(k) => <BlkPart as Charter>::empty() by hempty_blk(k);
+        rewrite <BlkPart as Charter>::empty() => BlkPart::Nothing by BlkPart::empty_is();
+        rewrite blk_ok(corp::nothing(), hempty().cell, k, BlkPart::Nothing) => (true === true) by prove!(blk_ok(corp::nothing(), hempty().cell, k, BlkPart::Nothing) === unfold!(blk_ok(corp::nothing(), hempty().cell, k, BlkPart::Nothing)));
+        _
+    };
+    let a4: @(forall |l: Loc| cell_ok(corp::nothing(), l, (hempty().cell)(l))) = |l: Loc| {
+        rewrite (hempty().cell)(l) => <CellPart as Charter>::empty() by hempty_cell(l);
+        rewrite <CellPart as Charter>::empty() => CellPart::Nothing by CellPart::empty_is();
+        rewrite cell_ok(corp::nothing(), l, CellPart::Nothing) => (true === true) by prove!(cell_ok(corp::nothing(), l, CellPart::Nothing) === unfold!(cell_ok(corp::nothing(), l, CellPart::Nothing)));
+        _
+    };
+    _
+}
+
+
+impl HeapStake {
+    logic fn join_is(x: HeapStake, y: HeapStake) -> @(<HeapStake as Charter>::join(x, y) === hjoin(x, y)) {
+        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by prove!(<HeapStake as Charter>::join(x, y) === unfold!(<HeapStake as Charter>::join(x, y)));
+        _
+    }
+    logic fn empty_is() -> @(<HeapStake as Charter>::empty() === hempty()) {
+        rewrite <HeapStake as Charter>::empty() => hempty() by prove!(<HeapStake as Charter>::empty() === unfold!(<HeapStake as Charter>::empty()));
+        _
+    }
+    logic fn valid_is(x: HeapStake) -> @(<HeapStake as Charter>::valid(x) === hvalid(x)) {
+        rewrite <HeapStake as Charter>::valid(x) => hvalid(x) by prove!(<HeapStake as Charter>::valid(x) === unfold!(<HeapStake as Charter>::valid(x)));
+        _
+    }
+}
+
+impl Corp for Heap {
+    logic fn books(v: View, x: HeapStake) -> Prop { hbooks(v, x) }
+
+    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake { hborn(a.blk, n, al) }
+
+    logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty())) {
+        rewrite <HeapStake as Charter>::empty() => hempty() by HeapStake::empty_is();
+        rewrite Self::books(corp::nothing(), hempty()) => hbooks(corp::nothing(), hempty()) by prove!(Self::books(corp::nothing(), hempty()) === unfold!(Self::books(corp::nothing(), hempty())));
+        hbooks_empty()
+    }
+
+    logic fn books_valid(v: View, x: HeapStake, h: @(Self::books(v, x))) -> @(<Self::Stake as Charter>::valid(x)) {
+        rewrite Self::books(v, x) => hbooks(v, x) by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
+        rewrite <HeapStake as Charter>::valid(x) => hvalid(x) by HeapStake::valid_is(x);
+        rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+        _
+    }
+
+    logic fn books_drop(v: View, x: HeapStake, y: HeapStake, h: @(Self::books(v, <Self::Stake as Charter>::join(x, y)))) -> @(Self::books(v, x)) {
+        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
+        rewrite Self::books(v, hjoin(x, y)) => hbooks(v, hjoin(x, y)) by prove!(Self::books(v, hjoin(x, y)) === unfold!(Self::books(v, hjoin(x, y))));
+        rewrite Self::books(v, x) => hbooks(v, x) by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
+        hbooks_drop(v, x, y, h)
+    }
+
+    logic fn born_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, x)), f: @((v.blocks)(i) === Option::None))
+        -> @(Self::books(put_fresh(v, i, n, al), <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al))))
+    {
+        rewrite Self::born(Addr { blk: i, off: 0 }, n, al) => hborn(i, n, al) by prove!(Self::born(Addr { blk: i, off: 0 }, n, al) === unfold!(Self::born(Addr { blk: i, off: 0 }, n, al)));
+        rewrite <HeapStake as Charter>::join(x, hborn(i, n, al)) => hjoin(x, hborn(i, n, al)) by HeapStake::join_is(x, hborn(i, n, al));
+        rewrite Self::books(v, x) => hbooks(v, x) by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
+        rewrite Self::books(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) => hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) by prove!(Self::books(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) === unfold!(Self::books(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))));
+        hborn_ok(v, x, i, n, al, h, f)
+    }
+
+    logic fn retire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(Self::books(drop_block(v, i), x))
+    {
+        rewrite Self::born(Addr { blk: i, off: 0 }, n, al) => hborn(i, n, al) by prove!(Self::born(Addr { blk: i, off: 0 }, n, al) === unfold!(Self::born(Addr { blk: i, off: 0 }, n, al)));
+        rewrite <HeapStake as Charter>::join(x, hborn(i, n, al)) => hjoin(x, hborn(i, n, al)) by HeapStake::join_is(x, hborn(i, n, al));
+        rewrite Self::books(v, hjoin(x, hborn(i, n, al))) => hbooks(v, hjoin(x, hborn(i, n, al))) by prove!(Self::books(v, hjoin(x, hborn(i, n, al))) === unfold!(Self::books(v, hjoin(x, hborn(i, n, al)))));
+        rewrite Self::books(drop_block(v, i), x) => hbooks(drop_block(v, i), x) by prove!(Self::books(drop_block(v, i), x) === unfold!(Self::books(drop_block(v, i), x)));
+        hretire_ok(v, x, i, n, al, h)
+    }
+
+    logic fn born_live(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(matches!((v.blocks)(i), Option::Some(_)))
+    {
+        rewrite Self::born(Addr { blk: i, off: 0 }, n, al) => hborn(i, n, al) by prove!(Self::born(Addr { blk: i, off: 0 }, n, al) === unfold!(Self::born(Addr { blk: i, off: 0 }, n, al)));
+        rewrite <HeapStake as Charter>::join(x, hborn(i, n, al)) => hjoin(x, hborn(i, n, al)) by HeapStake::join_is(x, hborn(i, n, al));
+        rewrite Self::books(v, hjoin(x, hborn(i, n, al))) => hbooks(v, hjoin(x, hborn(i, n, al))) by prove!(Self::books(v, hjoin(x, hborn(i, n, al))) === unfold!(Self::books(v, hjoin(x, hborn(i, n, al)))));
+        hborn_live(v, x, i, n, al, h)
+    }
+}

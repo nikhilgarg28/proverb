@@ -24,6 +24,11 @@ impl Loc {
         self.addr
     }
 
+    // Which cell of its address it is.
+    pub logic fn cell(self) -> Nat {
+        self.cell
+    }
+
     // Element `i` of a run of `T` from `self` (`Loc.elem`): `i` sizes of
     // `T` further, and `i` cells further, so that zero-sized elements are
     // distinct.
@@ -33,6 +38,12 @@ impl Loc {
             cell: self.cell + i,
         }
     }
+}
+
+// Cell `k` of block `blk` cut into cells of `size` bytes from offset 0:
+// `k` sizes in, and cell `k`, as `Loc.elem` counts from the block's start.
+pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
+    Loc { addr: Addr { blk: blk, off: k * size }, cell: k }
 }
 
 // Two locations are the same.

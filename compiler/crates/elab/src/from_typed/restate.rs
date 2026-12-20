@@ -213,6 +213,16 @@ pub(super) fn written(
     if call == *prop {
         return Ok(None);
     }
+    // The same predicate at arguments spelled another way (a member of a
+    // `where` bound's trait named through the implementation that meets
+    // it): no opening; the kernel converts the arguments.
+    let mut written_head = prop;
+    while let Term::App { f, .. } = written_head {
+        written_head = f;
+    }
+    if *written_head == head {
+        return Ok(None);
+    }
     let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };

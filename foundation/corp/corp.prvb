@@ -5,7 +5,7 @@
 // (`lean/Proverb/Machine/Corp.lean`), is that every Corp's books hold of
 // its blocks and of the join of the stakes of its live Shares.
 
-use foundation::bytes::{Addr, Block, fresh_bytes, upd};
+use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
 use foundation::logical::Nat;
 use foundation::marker::{Copy, Logical};
 use foundation::option::Option;
@@ -44,6 +44,66 @@ pub logic fn drop_block(v: View, i: Nat) -> View {
         blocks: upd(v.blocks, i, Option::None),
         recs: |a: Loc| if decide!(a.addr().blk === i) { Option::None } else { (v.recs)(a) },
     }
+}
+
+// What the views above hold.
+
+pub logic fn nothing_blocks(i: Nat) -> @((nothing().blocks)(i) === Option::None) {
+    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
+    _
+}
+
+pub logic fn nothing_recs(l: Loc) -> @((nothing().recs)(l) === Option::None) {
+    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
+    _
+}
+
+pub logic fn put_fresh_recs(v: View, i: Nat, n: Nat, al: Nat) -> @(put_fresh(v, i, n, al).recs === v.recs) {
+    rewrite put_fresh(v, i, n, al) => unfold!(put_fresh(v, i, n, al)) by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
+    _
+}
+
+pub logic fn put_fresh_same(v: View, i: Nat, n: Nat, al: Nat) -> @((put_fresh(v, i, n, al).blocks)(i) === Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })) {
+    rewrite put_fresh(v, i, n, al) => unfold!(put_fresh(v, i, n, al)) by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
+    upd_same(v.blocks, i, Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }))
+}
+
+pub logic fn put_fresh_other(v: View, i: Nat, n: Nat, al: Nat, j: Nat, d: @(i !== j))
+    -> @((put_fresh(v, i, n, al).blocks)(j) === (v.blocks)(j))
+{
+    rewrite put_fresh(v, i, n, al) => unfold!(put_fresh(v, i, n, al)) by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
+    upd_other(v.blocks, i, Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }), j, d)
+}
+
+pub logic fn drop_block_same(v: View, i: Nat) -> @((drop_block(v, i).blocks)(i) === Option::None) {
+    rewrite drop_block(v, i) => unfold!(drop_block(v, i)) by prove!(drop_block(v, i) === unfold!(drop_block(v, i)));
+    upd_same(v.blocks, i, Option::None)
+}
+
+pub logic fn drop_block_other(v: View, i: Nat, j: Nat, d: @(i !== j))
+    -> @((drop_block(v, i).blocks)(j) === (v.blocks)(j))
+{
+    rewrite drop_block(v, i) => unfold!(drop_block(v, i)) by prove!(drop_block(v, i) === unfold!(drop_block(v, i)));
+    upd_other(v.blocks, i, Option::None, j, d)
+}
+
+pub logic fn drop_block_in(v: View, i: Nat, l: Loc, e: @(l.addr().blk === i))
+    -> @((drop_block(v, i).recs)(l) === Option::None)
+{
+    rewrite (drop_block(v, i).recs)(l) => if decide!(l.addr().blk === i) { Option::None } else { (v.recs)(l) }
+        by prove!((drop_block(v, i).recs)(l) === if decide!(l.addr().blk === i) { Option::None } else { (v.recs)(l) });
+    rewrite l.addr().blk => i by e;
+    rewrite decide!(i === i) => true by prove!(decide!(i === i) === true);
+    _
+}
+
+pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i))
+    -> @((drop_block(v, i).recs)(l) === (v.recs)(l))
+{
+    rewrite (drop_block(v, i).recs)(l) => if decide!(l.addr().blk === i) { Option::None } else { (v.recs)(l) }
+        by prove!((drop_block(v, i).recs)(l) === if decide!(l.addr().blk === i) { Option::None } else { (v.recs)(l) });
+    rewrite decide!(l.addr().blk === i) => false by ne_decide(l.addr().blk, i, d);
+    _
 }
 
 #[attr(Lang { item: "corp" })]

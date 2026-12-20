@@ -12,6 +12,143 @@ use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, get, len, every_is, set, skip};
 use foundation::mem::{full, Frac, Loc, Place, PlaceMut, layout_align, layout_size};
 use std::alloc::{AllocId, is_pow2};
+use std::marker::Phantom;
+use std::perm::{Charter, Fungible};
+use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
+use foundation::corp;
+use foundation::corp::{Corp, View, nothing_blocks, nothing_recs, put_fresh, put_fresh_recs, put_fresh_same, put_fresh_other, drop_block, drop_block_same, drop_block_other, drop_block_in, drop_block_out};
+use foundation::logical::funext;
+use foundation::option::Option;
+use foundation::typed::{Rec, cell_at};
+
+// ---------------------------------------------------------------------
+// The Heap Corp (`heap.grant`)
+// ---------------------------------------------------------------------
+
+// The Heap: the root permission to allocate (`perm.root`) and the Corp of
+// the blocks allocators give (RFC 0082 D169: one type). Its Shares hand out
+// whole blocks and the cells carved from them.
+#[attr(Lang { item: "root.heap" })]
+#[derive(Phantom)]
+pub struct Heap {
+    ..
+}
+
+impl Fungible for Heap {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+}
+
+// How a block's bytes are used: not yet (`Raw`), or as `count` cells of
+// `size` bytes from offset 0 (`Cells(size, count)`).
+#[derive(Logical, Copy)]
+pub enum Carve {
+    Raw,
+    Cells(Nat, Nat),
+}
+
+// A block's part of a stake: none, the whole block (its size, alignment
+// and how it is cut), or a clash.
+#[derive(Logical, Copy)]
+pub enum BlkPart {
+    Nothing,
+    Tok(Nat, Nat, Carve),
+    Bad,
+}
+
+// A cell's part of a stake: none, the whole cell (its size, alignment and
+// what it holds), or a clash.
+#[derive(Logical, Copy)]
+pub enum CellPart {
+    Nothing,
+    Whole(Nat, Nat, Option<Rec>),
+    Bad,
+}
+
+impl Charter for BlkPart {
+    logic fn empty() -> BlkPart;
+
+    logic fn join(a: BlkPart, b: BlkPart) -> BlkPart;
+
+    logic fn valid(a: BlkPart) -> Prop;
+
+    logic fn comm(a: BlkPart, b: BlkPart) -> @(Self::join(a, b) === Self::join(b, a));
+
+    logic fn assoc(a: BlkPart, b: BlkPart, c: BlkPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c)));
+
+    logic fn unit(a: BlkPart) -> @(Self::join(a, Self::empty()) === a);
+
+    logic fn valid_part(a: BlkPart, b: BlkPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a));
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+impl Charter for CellPart {
+    logic fn empty() -> CellPart;
+
+    logic fn join(a: CellPart, b: CellPart) -> CellPart;
+
+    logic fn valid(a: CellPart) -> Prop;
+
+    logic fn comm(a: CellPart, b: CellPart) -> @(Self::join(a, b) === Self::join(b, a));
+
+    logic fn assoc(a: CellPart, b: CellPart, c: CellPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c)));
+
+    logic fn unit(a: CellPart) -> @(Self::join(a, Self::empty()) === a);
+
+    logic fn valid_part(a: CellPart, b: CellPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a));
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+// The Heap's stake: a part for every block and for every cell.
+#[derive(Logical, Copy)]
+pub struct HeapStake {
+    ..
+}
+
+impl Charter for HeapStake {
+    logic fn empty() -> HeapStake;
+
+    logic fn join(x: HeapStake, y: HeapStake) -> HeapStake;
+
+    logic fn valid(x: HeapStake) -> Prop;
+
+    logic fn comm(x: HeapStake, y: HeapStake) -> @(Self::join(x, y) === Self::join(y, x));
+
+    logic fn assoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z)));
+
+    logic fn unit(x: HeapStake) -> @(Self::join(x, Self::empty()) === x);
+
+    logic fn valid_part(x: HeapStake, y: HeapStake, v: @(Self::valid(Self::join(x, y)))) -> @(Self::valid(x));
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+impl Corp for Heap {
+    type Stake = HeapStake;
+
+    logic fn books(v: View, x: HeapStake) -> Prop;
+
+    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake;
+
+    logic fn books_empty() -> @(Self::books(corp::nothing(), <Self::Stake as Charter>::empty()));
+
+    logic fn books_valid(v: View, x: HeapStake, h: @(Self::books(v, x))) -> @(<Self::Stake as Charter>::valid(x));
+
+    logic fn books_drop(v: View, x: HeapStake, y: HeapStake, h: @(Self::books(v, <Self::Stake as Charter>::join(x, y)))) -> @(Self::books(v, x));
+
+    logic fn born_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, x)), f: @((v.blocks)(i) === Option::None))
+        -> @(Self::books(put_fresh(v, i, n, al), <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al))));
+
+    logic fn retire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(Self::books(drop_block(v, i), x));
+
+    logic fn born_live(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)))))
+        -> @(matches!((v.blocks)(i), Option::Some(_)));
+}
 
 // What a cell holds (replaces `Empty`/`Full`).
 pub union Slot<T: ?Discard> {
