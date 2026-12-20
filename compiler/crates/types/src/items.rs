@@ -281,6 +281,9 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+    /// Class requirements on projections have no trait dictionary.
+    #[serde(default)]
+    pub projected_copy: Vec<Ty>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
     #[serde(default)]
     pub equalities: Vec<Equality>,
@@ -298,6 +301,26 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+}
+
+// Each distinct projected receiver is one implicit type argument. The
+// function binds that argument to the associated type on the original
+// owner, so Core checks both the equality and every prerequisite.
+pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
+    let mut types = Vec::new();
+    if !f.logic {
+        for t in f
+            .bounds
+            .iter()
+            .map(|b| b.receiver)
+            .chain(f.projected_copy.iter().copied())
+        {
+            if matches!(sigs.interner.global_kind(t), Kind::Associated(..)) && !types.contains(&t) {
+                types.push(t);
+            }
+        }
+    }
+    types
 }
 
 impl FnSig {
@@ -4061,6 +4084,9 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
+                for t in &mut f.projected_copy {
+                    *t = mv(*t);
+                }
                 for e in &mut f.equalities {
                     e.projection = mv(e.projection);
                     e.value = mv(e.value);
@@ -4699,6 +4725,32 @@ fn function(
             },
         },
     };
+    let mut projected_copy = Vec::new();
+    for pred in n
+        .child(K::WhereClause)
+        .into_iter()
+        .flat_map(|w| w.children())
+        .filter(|p| p.kind() == K::WherePred)
+    {
+        if let Some(receiver) = pred.children().find(|c| is_type_node(c.kind()))
+            && pred
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|b| b.kind() == K::Bound)
+                .any(|b| {
+                    b.child(K::PathType)
+                        .and_then(last_segment)
+                        .and_then(|seg| std_name(lower.reader.def(file, seg.index())))
+                        .is_some_and(|(name, _, _)| name == "Copy")
+                })
+        {
+            let ty = lower.ty(receiver);
+            if matches!(lower.interner.kind(ty), Kind::Associated(..)) {
+                projected_copy.push(ty);
+            }
+        }
+    }
     let mut bounds = lower.bounds(n);
     let mut equalities = std::mem::take(&mut lower.equalities);
     // Use a directly fixed input consistently in both a bound and its
@@ -4808,6 +4860,7 @@ fn function(
         owner,
         self_ty,
         trait_owner: None,
+        projected_copy,
         bounds,
         equalities,
         filled,

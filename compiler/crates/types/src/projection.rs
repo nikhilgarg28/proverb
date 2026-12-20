@@ -52,12 +52,15 @@ pub(crate) fn concrete(
 /// implementation has been selected, instantiate those outputs with the
 /// same arguments. A forwarded output can use the nested evidence that
 /// met this implementation's bounds. Never select a new implementation
-/// here, or use an unrelated call's evidence.
+/// here, or use an unrelated call's evidence. For contract entries also
+/// follow ordinary associated types, since a permission may be forwarded
+/// through several implementations before reaching the caller's bound.
 pub(crate) fn call_output(
     sigs: &Sigs,
     store: &mut impl Store,
     t: Ty,
     evidence: &[crate::check::CallImpl],
+    contract: bool,
 ) -> Ty {
     let Kind::Associated(id, member, parts) = store.kind(t) else {
         return t;
@@ -71,7 +74,7 @@ pub(crate) fn call_output(
     let Some(a) = tr
         .associated
         .iter()
-        .find(|a| a.token == member && a.logical && !a.indexed)
+        .find(|a| a.token == member && (contract || a.logical) && !a.indexed)
     else {
         return t;
     };
@@ -100,7 +103,7 @@ pub(crate) fn call_output(
         }
         if let Some(value) = imp.associated_value(&a.name) {
             let value = store.subst(value, args);
-            return call_output(sigs, store, value, nested);
+            return call_output(sigs, store, value, nested, contract);
         }
     }
     t

@@ -211,3 +211,51 @@ fn non_copy_filter_and_tuple_map() needs(Abort) {
     assert(once(x).filter(|v| v.n > 0u32).map(|v| -> u32 v.n).sum() == 42u32);
     assert((1u32..4u32).iter().enumerate().map(|pair| -> u32 pair.1).sum() == 6u32);
 }
+
+fn split_totals<I: Iterator<Item = (u32, u32)>>(it: I) -> (Total, Total) needs(&I::Needs) {
+    it.unzip()
+}
+
+#[test]
+fn split_generic_pairs() needs(Abort) {
+    let sums = split_totals(zip((1u32..4u32).iter(), 5u32..8u32));
+    assert(sums.0.n == 6u32);
+    assert(sums.1.n == 18u32);
+}
+
+use std::lifetime::{Lifetime, Alive, Ref};
+
+fn copy_out<k: Lifetime, I: Iterator<Item = Ref<k, u32>, Needs = ()>>(
+    it: I,
+    _example: Ref<k, u32>,
+) -> Option<u32>
+    needs(&Alive<k>)
+{
+    let mut values = it.copied();
+    values.next()
+}
+
+fn clone_out<k: Lifetime, I: Iterator<Item = Ref<k, Number>, Needs = ()>>(
+    it: I,
+    _example: Ref<k, Number>,
+) -> Option<Number>
+    needs(&Alive<k>)
+{
+    let mut values = it.cloned();
+    values.next()
+}
+
+#[test]
+fn borrowed_items_on_generic_sources() needs(Abort) {
+    let x = 42u32;
+    using x.lend() as r {
+        assert(copy_out(once(r), r) == Some(42u32));
+    }
+    let y = Number { n: 23u32 };
+    using y.lend() as r {
+        match clone_out(once(r), r) {
+            Some(v) => assert(v.n == 23u32),
+            None => assert(false),
+        }
+    }
+}
