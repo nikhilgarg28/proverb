@@ -38,6 +38,10 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
         if self.own.is_empty() && self.gone.is_empty() {
             return;
         }
+        if self.base.is_empty() && self.gone.is_empty() {
+            self.base = Arc::new(std::mem::take(&mut self.own));
+            return;
+        }
         let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         *self = LayeredMap {
             base: Arc::new(all),
