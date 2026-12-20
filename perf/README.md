@@ -1055,6 +1055,12 @@ omitted count. Its function must still save a full erasure.
 python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5
 ```
 
+Omit `--fresh` to measure a live session with a separate helper file.
+The 1,024-function live guard checks one replacement region and one
+body checked and erased per target, no flattened root and no restart.
+A smaller two-file workload also compares results with a clean compile.
+This exercises live reuse while still checking the helper file on disk.
+
 The same method workload runs through `--verify-incremental` at both
 sizes. This forces a complete source tree and retains the separate budget
 for the typed page path. The suite requires Gravel to restore the production

@@ -7554,6 +7554,55 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindings() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"root_edit\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    let mut run = |before: bool, arg: &str, helper: &str, code: u64| {
+        let item = format!("fn pick() -> u32 {{ self::math::answer({arg}) }}");
+        let source = if before {
+            format!("mod math;\n{item}")
+        } else {
+            format!("{item}\nmod math;")
+        };
+        w.write(
+            "src/lib.prvb",
+            format!("{source}\n#[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"),
+        );
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {helper} }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == code),
+            "{events:?}"
+        );
+        done
+    };
+    run(true, "1u32", "x", 1);
+    let edited = run(true, "if true { 2u32 } else { 0u32 }", "x", 2);
+    let stages = edited["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "checked-components"));
+    assert_single_body_per_target(stages);
+    run(true, "3u32", "9u32", 9);
+    run(false, "4u32", "x", 4);
+    let moved = run(false, "55u32", "x", 55);
+    assert_eq!(
+        revision_counts(moved["stages"].as_array().unwrap(), "resolved-environment"),
+        [(0, 1); 2]
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_body_splices_survive_module_discovery() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

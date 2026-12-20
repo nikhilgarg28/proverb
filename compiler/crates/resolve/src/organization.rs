@@ -56,7 +56,8 @@ pub struct OrganizedCrate {
     pub modules: Vec<ModuleInput>,
 }
 
-/// A single physical root can reuse selection and organization. Paths
+/// A physical root can reuse its selected syntax. External modules are
+/// always rediscovered before reusing the root in a multi-file package. Paths
 /// and package boundaries are still checked by Loader::file on every read.
 /// A tree from a different configuration is never substituted.
 #[derive(Default)]
@@ -66,6 +67,8 @@ pub struct RootProjection {
 }
 
 struct Projection {
+    // Keep declarations for rediscovery even though module_items strips them.
+    external: Option<Parsed>,
     raw: proverb_syntax::Tree,
     configuration: Configuration,
     module: ModuleInput,
@@ -77,23 +80,32 @@ impl Projection {
         if self.raw.shares_layout(raw) {
             return true;
         }
-        let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
-            (edit, self.parsed.tree.project_edit(edit))
-        } else if let Some(body) = raw.body_since(&self.raw) {
-            (body.bytes(), raw.project_body(&self.raw, &self.parsed.tree))
-        } else {
-            return false;
-        };
-        let Some(tree) = tree else {
-            return false;
-        };
-        if let Some(ordinals) = &mut self.parsed.ordinals {
-            for (start, _) in ordinals {
-                *start = edit.span(Span::new(*start, *start)).start;
+        let project = |mut parsed: Parsed| {
+            let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
+                (edit, parsed.tree.project_edit(edit))
+            } else {
+                let body = raw.body_since(&self.raw)?;
+                (body.bytes(), raw.project_body(&self.raw, &parsed.tree))
+            };
+            parsed.tree = tree?;
+            if let Some(ordinals) = &mut parsed.ordinals {
+                for (start, _) in ordinals {
+                    *start = edit.span(Span::new(*start, *start)).start;
+                }
             }
+            Some(parsed)
+        };
+        let Some(parsed) = project(self.parsed.clone()) else {
+            return false;
+        };
+        if let Some(items) = &self.external {
+            let Some(items) = project(items.clone()) else {
+                return false;
+            };
+            self.external = Some(items);
         }
+        self.parsed = parsed;
         self.raw = raw.clone();
-        self.parsed.tree = tree;
         true
     }
 }
@@ -256,6 +268,7 @@ impl Loader<'_> {
         };
         let raw = (self.parse)(&canonical, &text);
         let root = logical.is_empty() && self.ancestors.is_empty() && raw.diags.is_empty();
+        let mut selected = None;
         if root
             && let Some(session) = &mut self.projection
             && let Some(old) = &mut session.prior
@@ -263,17 +276,22 @@ impl Loader<'_> {
             && old.configuration == *self.configuration
             && old.advance(&raw.tree)
         {
-            self.out
-                .source
-                .files
-                .push((file.display().to_string(), text));
-            self.out.modules.push(old.module.clone());
-            self.out.parsed.push(old.parsed.clone());
-            session.reused = true;
-            return Ok(());
+            if let Some(items) = &old.external {
+                selected = Some(items.clone());
+            } else {
+                self.out
+                    .source
+                    .files
+                    .push((file.display().to_string(), text));
+                self.out.modules.push(old.module.clone());
+                self.out.parsed.push(old.parsed.clone());
+                session.reused = true;
+                return Ok(());
+            }
         }
         let layout = raw.tree.clone();
-        let parsed = select(raw, &text, self.configuration);
+        let reused = selected.is_some();
+        let parsed = selected.unwrap_or_else(|| select(raw, &text, self.configuration));
         let embedded_manifest = parsed
             .tree
             .root()
@@ -300,16 +318,34 @@ impl Loader<'_> {
         );
         self.ancestors.pop();
         if root && let Some(session) = &mut self.projection {
-            // Never skip traversal of an external or inline module.
-            session.prior = (result.is_ok()
-                && parsed.diags.is_empty()
-                && self.out.modules.len() == 1
-                && !parsed
+            // Selection strips module declarations. Preserve the body edit
+            // on that selected root only after ordinary file discovery.
+            // Never project across an inline module or a spec block.
+            let modules = || {
+                parsed
                     .tree
                     .root()
                     .children()
-                    .any(|n| n.kind().is_module_declaration()))
-            .then(|| Projection {
+                    .filter(|n| n.kind().is_module_declaration())
+            };
+            let external = self.out.modules.len() > 1;
+            let eligible = result.is_ok()
+                && parsed.diags.is_empty()
+                && modules()
+                    .all(|m| m.kind() == Kind::ModItem && m.child(Kind::ItemList).is_none())
+                && (external || modules().count() == 0);
+            if eligible
+                && external
+                && let Some(old) = &mut session.prior
+                && reused
+                && old.module == self.out.modules[0]
+            {
+                self.out.parsed[0] = old.parsed.clone();
+                session.reused = true;
+                return result;
+            }
+            session.prior = eligible.then(|| Projection {
+                external: external.then_some(parsed),
                 raw: layout,
                 configuration: self.configuration.clone(),
                 parsed: self.out.parsed[0].clone(),
@@ -599,7 +635,10 @@ fn module_visibility(
     })
 }
 
-fn path_attribute(item: Node<'_>, text: &str) -> io::Result<Option<PathBuf>> {
+fn path_attribute(
+    item: Node<'_>,
+    text: &proverb_syntax::SourceText,
+) -> io::Result<Option<PathBuf>> {
     let mut path = None;
     for attr in item.children().filter(|n| n.kind() == Kind::Attr) {
         let parts = attr.children().collect::<Vec<_>>();

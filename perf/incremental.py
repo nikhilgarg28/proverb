@@ -231,6 +231,8 @@ def main():
         run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
         run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
             "--siblings", "128")
+    run(args.compiler, "edit-method", 1024, 2, "--modules", "--ranges")
+    run(args.compiler, "edit-method", 127, 2, "--modules", "--ranges", "--verify-incremental")
     # Exercise both shared payloads and functions with distinct callee
     # identities under an independent fresh compiler comparison.
     for workload in ("edit-method", "call-chain"):

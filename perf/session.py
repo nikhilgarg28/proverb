@@ -124,9 +124,13 @@ def check_leaf_replay(row):
     # the enum contribute elaboration jobs but no executable bodies.
     headers = 3 if row.get("edit_method") else 0
     roots = n + 1 if headers else n
+    other_files = 1 + row.get("siblings", 0) if row.get("modules") else 0
+    # All helpers live in the second module. Its groups are unchanged.
+    groups = ((n - (4 if headers else 3) + 127) // 128 + other_files - 1
+              if other_files else roots // 128)
     for stage, expected in [
-        ("module-revisions", [(0, 1), (1, 0)]),
-        ("selected-source-groups", [(roots // 128, 1)]),
+        ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
+        ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
@@ -336,6 +340,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                     raise RuntimeError("expected a checked source snapshot")
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.modules:
+                row["modules"] = True
             if args.siblings:
                 row["siblings"] = args.siblings
             if args.callbacks:
@@ -500,8 +506,8 @@ def main():
     parser.add_argument("--siblings", type=int, default=0,
                         help="extra module files with identically named unrelated functions")
     args = parser.parse_args()
-    if args.siblings < 0 or args.siblings and not args.modules:
-        parser.error("--siblings needs --modules and a nonnegative file count")
+    if args.siblings < 0 or args.siblings and not (args.modules and args.fresh and args.ranges):
+        parser.error("--siblings needs --modules --fresh --ranges and a nonnegative file count")
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)

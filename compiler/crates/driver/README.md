@@ -479,10 +479,15 @@ a top-level function or an impl method may reparse it alone and shift the
 remaining syntax. Other edits use the file parser. For an integer
 expression edit that keeps all tokens, spans and nesting in place,
 the parser shares the immutable element array. A target may then reuse
-a single physical root's selected syntax, dependency declaration and
-test bridges under the same configuration and package identity. The
-loader checks canonical paths and nested package boundaries on every
-request. Additional modules still require ordinary discovery. With `--verify-incremental` the driver compares clean
+the physical root's selected syntax under the same configuration and
+package identity. In a live session, an eligible body splice can also
+update both the selected root with its external module declarations
+and the root handed to resolution without those declarations. The
+loader still discovers external files and checks canonical paths and
+package boundaries. A moved module binding invalidates resolution.
+Dependency and test bridge metadata require unchanged sibling inputs
+and no generated test wrappers in siblings. Inline modules and spec
+blocks keep the ordinary path. With `--verify-incremental` the driver compares clean
 raw syntax with a fresh parse, including comments and offsets.
 
 For eligible runtime body edits, each producer

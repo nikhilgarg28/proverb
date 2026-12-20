@@ -594,6 +594,10 @@ struct RootSource {
 }
 
 struct RootMetadata {
+    siblings: Vec<(
+        proverb_resolve::organization::ModuleInput,
+        proverb_syntax::SourceText,
+    )>,
     layout: proverb_syntax::Tree,
     name: String,
     trusted: Option<crate::dependency_trust::Declaration>,
@@ -659,6 +663,10 @@ impl RootSource {
         if self.projection.reused()
             && let Some(meta) = &mut self.metadata
             && meta.name == input.source.name
+            && meta.siblings.len() + 1 == input.modules.len()
+            && meta.siblings.iter().enumerate().all(|(i, (module, text))| {
+                module == &input.modules[i + 1] && text == &input.source.files[i + 1].1
+            })
             && tests == meta.reports.is_some()
             && meta.advance(&input.parsed[0].tree, &input.source.files[0].1)
         {
@@ -671,19 +679,38 @@ impl RootSource {
         }
         let trusted = crate::dependency_trust::Declaration::first(input);
         self.metadata = None;
-        let single = (input.parsed.len() == 1 && input.parsed[0].diags.is_empty())
-            .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
+        let candidate = (!input.parsed.is_empty()
+            && input.parsed.iter().all(|p| p.diags.is_empty()))
+        .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
         if tests {
             *wrappers = crate::testing::add_report_wrappers(input)?;
         }
-        if let Some((layout, len)) = single {
+        // Sibling tests can add generated suffixes of their own. Only
+        // reuse the root bridge when the other files need no rewriting.
+        if let Some((layout, len)) = candidate
+            && (!tests || wrappers.iter().skip(1).all(Vec::is_empty))
+        {
+            let siblings = input
+                .modules
+                .iter()
+                .zip(&input.source.files)
+                .skip(1)
+                .map(|(module, (_, text))| (module.clone(), text.clone()))
+                .collect();
             self.metadata = Some(RootMetadata {
+                siblings,
                 layout,
                 name: input.source.name.clone(),
                 trusted: trusted.clone(),
                 reports: tests.then(|| Reports {
-                    reserved: input.source.files[0].1.as_str()[..len]
-                        .contains(crate::testing::BRIDGE_PREFIX),
+                    reserved: input.source.files.iter().enumerate().any(|(i, (_, text))| {
+                        let bytes = if i == 0 {
+                            &text.as_str()[..len]
+                        } else {
+                            text.as_str()
+                        };
+                        bytes.contains(crate::testing::BRIDGE_PREFIX)
+                    }),
                     suffix: input.source.files[0].1.as_str()[len..].to_owned(),
                     tree: input.parsed[0].tree.clone(),
                     wrappers: wrappers.clone(),
