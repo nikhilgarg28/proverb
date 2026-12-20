@@ -1,7 +1,7 @@
 //! Independent, immutable artifacts. A successful subset is useful after
 //! partial publication. This adapter intentionally does not implement Kv.
 use crate::{Bytes, Key, LIMIT, Store, decode_record, hash};
-use ::gravel::{DBOptions, ShardOptions, ShardedDB};
+use ::gravel::{DBOptions, IoBackend, ShardOptions, ShardedDB};
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use bytes::Bytes as Buffer;
@@ -67,17 +67,36 @@ impl Gravel {
     /// One owner process per private cache root. Logical shards persist
     /// across invocations, independently of the number of worker threads.
     pub async fn open(root: impl AsRef<Path>, workers: usize) -> Result<Self> {
-        Self::open_layout(&root.as_ref().join("gravel-v1"), workers, SHARDS).await
+        Self::open_layout(
+            &root.as_ref().join("gravel-v1"),
+            workers,
+            SHARDS,
+            IoBackend::Auto,
+        )
+        .await
     }
 
-    /// For short-lived clients using at most four workers. Keep the
+    /// For short-lived clients using at most four workers with a resident
+    /// local cache. Owner-local reads avoid an extra blocking pool handoff.
+    /// A cold read can stall other requests on that owner. Keep the
     /// physical layout separate so a previous wide cache can still be
     /// opened with `open` without reinterpreting any keys.
     pub async fn open_compact(root: impl AsRef<Path>, workers: usize) -> Result<Self> {
-        Self::open_layout(&root.as_ref().join("gravel-4-v1"), workers, COMPACT_SHARDS).await
+        Self::open_layout(
+            &root.as_ref().join("gravel-4-v1"),
+            workers,
+            COMPACT_SHARDS,
+            IoBackend::Inline,
+        )
+        .await
     }
 
-    async fn open_layout(path: &Path, workers: usize, shards: usize) -> Result<Self> {
+    async fn open_layout(
+        path: &Path,
+        workers: usize,
+        shards: usize,
+        io: IoBackend,
+    ) -> Result<Self> {
         let mut dir = tokio::fs::DirBuilder::new();
         dir.recursive(true);
         #[cfg(unix)]
@@ -89,6 +108,7 @@ impl Gravel {
         );
         options.shards = shards;
         options.lazy_open = true;
+        options.io = io;
         let db = ShardedDB::open(options).await?;
         Ok(Self {
             db: RwLock::new(Some(db)),
@@ -438,16 +458,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compact_reads_existing_runs_on_the_owner_and_keeps_pinned_versions() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("gravel-4-v1");
+        let old = Gravel::open_layout(&path, 1, COMPACT_SHARDS, IoBackend::Auto).await?;
+        let key = [37; 32];
+        old.put(key, Bytes::from(&b"first"[..])).await?;
+        old.db.read().await.as_ref().unwrap().flush().await?;
+        old.shutdown().await?;
+
+        let cache = Gravel::open_compact(dir.path(), 2).await?;
+        {
+            let guard = cache.db.read().await;
+            let db = guard.as_ref().unwrap();
+            assert_eq!(db.io_backends(), &[IoBackend::Inline; 2]);
+            assert!(!db.run_stats(db.shard_for(&key)).await?.is_empty());
+        }
+        let pinned = cache.read_pinned(key).await?.unwrap();
+        assert_eq!(
+            cache.read_many(&[key, [38; 32], key]).await?,
+            [Some(b"first".to_vec()), None, Some(b"first".to_vec())]
+        );
+        cache.put(key, Bytes::from(&b"second"[..])).await?;
+        cache.shutdown().await?;
+        assert_eq!(&pinned[..], b"first");
+        let reopened = Gravel::open_layout(&path, 1, COMPACT_SHARDS, IoBackend::Auto).await?;
+        assert_eq!(reopened.get(key).await?.as_deref(), Some(&b"second"[..]));
+        reopened.shutdown().await
+    }
+
+    #[tokio::test]
     async fn checkpoint_bulk_across_stats_resets_but_keep_edits_in_wal() -> Result<()> {
         for shards in [SHARDS, COMPACT_SHARDS] {
             let dir = tempfile::tempdir()?;
             let key = [42; 32];
             let value = Bytes::from(&b"retained"[..]);
             let bulk_rows = shards as u64 * ROWS_PER_SHARD;
-            let first = Gravel::open_layout(dir.path(), 1, shards).await?;
+            let first = Gravel::open_layout(dir.path(), 1, shards, IoBackend::Auto).await?;
             first.put(key, value.clone()).await?;
             first.shutdown().await?;
-            let bulk = Gravel::open_layout(dir.path(), 2, shards).await?;
+            let bulk = Gravel::open_layout(dir.path(), 2, shards, IoBackend::Auto).await?;
             async fn has_run(cache: &Gravel, key: &Key) -> bool {
                 let guard = cache.db.read().await;
                 let db = guard.as_ref().unwrap();
@@ -466,7 +516,7 @@ mod tests {
                 assert_eq!(bulk.take_stats().puts, bulk_rows / 2);
             }
             bulk.shutdown().await?;
-            let reopened = Gravel::open_layout(dir.path(), 1, shards).await?;
+            let reopened = Gravel::open_layout(dir.path(), 1, shards, IoBackend::Auto).await?;
             assert!(has_run(&reopened, &key).await);
             assert_eq!(reopened.get(key).await?, Some(value.clone()));
             assert_eq!(reopened.get([0; 32]).await?, Some(value));

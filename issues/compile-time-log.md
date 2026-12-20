@@ -5484,3 +5484,97 @@ installed, all 26 unit tests and the embedding example passed. A
 further 25 release pairs with coordinator mapping checks gave Jitter
 45.88 / 90.18 to 43.45 / 61.00 ms and AOT 64.54 / 192.90 to
 62.94 / 85.56. The paired median Jitter difference was −5.19 ms.
+
+### M26 — Read compact Gravel runs on the shard owner
+
+Compare 3fc993ecb with Gravel's inline positional reads on the two
+dedicated owners of the compact store. The existing automatic path
+dispatches file reads to an additional blocking pool on this build.
+The wide layout still selects the automatic backend. Keep the same
+shard count, independent publications, pinned response buffers, checks
+and WAL recovery. A slow file read can stall other requests on that
+owner. These trials measure ordinary warm OS caches on local storage.
+Cold project measurements start without artifacts. They do not measure
+an existing database on cold storage.
+
+Exploratory controls guided the choice. With the smaller LLVM runtime, starting
+the test frontend early and sending source readiness, typed candidates
+and generic growth across channels saved 0.01 ms paired median Jitter
+over 45 pairs. Opening the database on a separate thread before worker
+launch saved 0.12 ms and cost 3.47 ms AOT over another 45. Preloading
+jemalloc cost 1.48 ms Jitter and 11.03 ms AOT over 38 pairs. A mimalloc
+preload did not complete Jitter initialization. Discard all four probes.
+
+In 70 exploratory pairs inline reads reduced aggregate median Gravel
+response from 6.23 to 3.18 ms Jitter and 3.32 to 2.18 ms AOT.
+First result improved in 41 and 38 pairs respectively, with worse p95
+in both runners. Repeat with the same prepared sysroot, packaged ORC
+runtime, two jobs on CPUs 0–3 and independent Gravel projects. Alternate
+the release binaries, edit a method by explicit range across two modules
+and add the host probe on CPU 4 for the second 10K series. Report median
+/ p95 ms including all samples. Exit is the additional time after
+completion, once per warm session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.03 / 26.91 | 69.33 / 82.08 | 70.73 / 83.47 | 6.63 / 8.79 |
+| 100 | AOT | candidate | 8 | 14.61 / 20.36 | 66.44 / 72.48 | 67.82 / 73.83 | 6.74 / 8.69 |
+| 100 | Jitter | baseline | 8 | 17.18 / 29.41 | 49.34 / 56.72 | 50.40 / 57.92 | 6.86 / 13.04 |
+| 100 | Jitter | candidate | 8 | 17.53 / 22.39 | 49.31 / 293.61 | 50.80 / 311.19 | 6.61 / 25.34 |
+| 10,000 | AOT | baseline | 100 | 13.57 / 18.09 | 63.75 / 97.37 | 65.41 / 100.14 | 6.26 / 10.85 |
+| 10,000 | AOT | candidate | 100 | 14.12 / 17.96 | 62.52 / 91.01 | 63.83 / 92.48 | 6.05 / 10.38 |
+| 10,000 | Jitter | baseline | 100 | 12.28 / 16.07 | 39.01 / 46.03 | 40.29 / 47.27 | 4.40 / 7.50 |
+| 10,000 | Jitter | candidate | 100 | 12.71 / 16.59 | 37.91 / 47.49 | 39.22 / 48.72 | 4.88 / 7.53 |
+| 10,000 | AOT | baseline repeat | 100 | 12.91 / 23.01 | 62.33 / 107.77 | 63.91 / 109.38 | 5.93 / 16.28 |
+| 10,000 | AOT | candidate repeat | 100 | 13.29 / 20.40 | 63.17 / 101.45 | 65.19 / 103.44 | 6.14 / 16.52 |
+| 10,000 | Jitter | baseline repeat | 100 | 11.51 / 17.22 | 37.32 / 49.46 | 38.53 / 50.62 | 4.07 / 7.94 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.04 / 17.82 | 35.94 / 53.74 | 37.39 / 55.26 | 4.16 / 9.75 |
+| 100,000 | AOT | baseline | 8 | 16.53 / 22.16 | 76.73 / 98.18 | 77.98 / 102.16 | 6.16 / 33.82 |
+| 100,000 | AOT | candidate | 8 | 15.72 / 111.45 | 68.36 / 269.75 | 69.82 / 270.98 | 6.92 / 15.23 |
+| 100,000 | Jitter | baseline | 8 | 14.31 / 16.99 | 45.05 / 58.20 | 46.22 / 59.80 | 6.03 / 9.09 |
+| 100,000 | Jitter | candidate | 8 | 15.24 / 31.79 | 45.42 / 483.09 | 46.68 / 495.37 | 6.04 / 86.88 |
+| 100,000 | AOT | baseline repeat | 40 | 13.47 / 28.21 | 69.37 / 128.29 | 70.63 / 129.75 | 6.85 / 26.32 |
+| 100,000 | AOT | candidate repeat | 40 | 14.24 / 17.64 | 64.38 / 85.65 | 65.90 / 88.89 | 6.40 / 10.30 |
+| 100,000 | Jitter | baseline repeat | 40 | 12.58 / 21.05 | 45.35 / 52.46 | 46.63 / 54.03 | 5.45 / 9.05 |
+| 100,000 | Jitter | candidate repeat | 40 | 13.04 / 19.43 | 41.79 / 64.77 | 43.32 / 72.87 | 5.96 / 23.95 |
+| 100 | AOT | baseline warm | 30 | — | 35.56 / 53.32 | 36.86 / 54.82 | 11.67 |
+| 100 | AOT | candidate warm | 30 | — | 34.81 / 90.96 | 36.06 / 92.14 | 11.78 |
+| 100 | Jitter | baseline warm | 30 | — | 7.45 / 11.72 | 8.75 / 12.92 | 9.11 |
+| 100 | Jitter | candidate warm | 30 | — | 7.33 / 14.31 | 8.68 / 15.82 | 12.12 |
+| 10,000 | AOT | baseline warm | 30 | — | 53.25 / 259.22 | 54.46 / 308.53 | 197.41 |
+| 10,000 | AOT | candidate warm | 30 | — | 49.78 / 75.54 | 51.23 / 76.98 | 258.10 |
+| 10,000 | Jitter | baseline warm | 30 | — | 5.84 / 10.56 | 6.92 / 11.63 | 190.40 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.70 / 8.57 | 7.69 / 9.78 | 204.59 |
+
+Across 200 fresh 10K pairs, median / p95 aggregate read time fell
+from 4.99 / 8.85 to 2.77 / 6.87 ms Jitter and 3.01 / 7.85 to
+2.35 / 6.70 AOT. Jitter response time fell in 161 pairs, AOT in
+139. Jitter's exposed test frontend fell from 2.31 to 0.87 ms.
+First result improved in 121 Jitter pairs with a paired median of
+−1.84 ms. AOT split evenly with −0.02 ms. Pooled first result
+went from 38.07 / 47.65 to 37.36 / 49.91 ms Jitter and
+63.27 / 107.77 to 62.57 / 99.20 AOT. Through exit went from
+44.18 / 56.03 to 43.33 / 58.24 and 72.28 / 114.79 to
+71.09 / 116.54 respectively. CPU went from 70.34 / 84.78 to
+70.99 / 94.16 and 93.23 / 135.56 to 93.96 / 143.80. Keep the
+higher Jitter p95 open. During the three slowest AOT edits of the
+repeat, the unrelated probe took 5.5 to 21.3 times its median CPU.
+
+Six alternating cold pairs gave median first results of 1516 to
+1376 ms Jitter and 1650 to 1656 AOT. CPU went from 2464 to 2311
+and 2559 to 2567 ms. Jitter's cold exit increased from 188 to
+220 ms. Small serial / parallel checking went from 102.82 / 87.25
+to 102.98 / 92.86 ms and erasure from 3.35 / 1.44 to 4.50 / 2.16.
+Neither stage uses this adapter in the xtask benchmark. Disk space
+limited the control to small.
+
+Repeat 100K with 40 pairs after making backend selection explicit
+at each constructor and adding the compatibility test. The first
+series included 307 ms of child execution in one Jitter sample
+and 201 ms of launch plus initialization for one AOT edit. In the
+repeat each runner improved in 25 pairs. Median / p95 aggregate
+reads fell from 6.91 / 11.65 to 4.00 / 10.50 ms Jitter and
+5.18 / 10.89 to 3.32 / 8.19 AOT. Jitter first result p95 rose
+from 52.46 to 64.77 ms. The two slowest pairs on both sides were
+edits 16 and 32. The next slowest candidate spent 19.2 ms in child
+execution. The sub-3 ms read target still needs work at 100K.

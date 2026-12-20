@@ -330,3 +330,8 @@ regression. New language features are outside these gates.
   from 43.84 to 38.81 ms and CPU from 88.28 to 71.03 ms. With only
   0.07 ms waiting for ORC, prioritize the 12.36 ms compiler startup
   and 14.65 ms loading and checking both targets.
+- M26 now uses [owner-local compact reads](compile-time-log.md#m26--read-compact-gravel-runs-on-the-shard-owner).
+  Median aggregate read time at 10K fell to 2.77 ms Jitter and
+  2.35 ms AOT over 200 pairs. At 100K the repeat gave 4.00 and
+  3.32 ms. Keep the larger size, Jitter tails and performance
+  with nonresident storage open.
