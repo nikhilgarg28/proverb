@@ -1587,17 +1587,6 @@ logic fn at_same(f: Loc -> CellPart, a: Loc, l: Loc, t: @(same(a, l) === true), 
     h
 }
 
-// No live block holds `sz` bytes at `a` in blocks that have none there.
-logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, t: @(same(a, l) === true),
-    f: @(fits_at(bl, a, sz)), e: @(bl(l.addr().blk) === Option::None)) -> @(true === false)
-{
-    let e2: @(bl(l.addr().blk) === Option::None) = e;
-    rewrite l => a by flip(a, l, same_eq(a, l, t));
-    rewrite fits_at(bl, a, sz) => match bl(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(bl, a, sz) === unfold!(fits_at(bl, a, sz)));
-    rewrite bl(a.addr().blk) => Option::None by e2;
-    _
-}
-
 // A cell part says the same of two views with the same blocks and the
 // same record at its location.
 logic fn cell_swap(v: View, w: View, l: Loc, q: CellPart, eb: @(w.blocks === v.blocks), el: @((w.recs)(l) === (v.recs)(l)))
@@ -1717,4 +1706,117 @@ logic fn blk_swap(v: View, w: View, c0: Loc -> CellPart, c1: Loc -> CellPart, a:
             unreachable(_)
         },
     }
+}
+
+// The books hold after the record of the cell at `a` changes from `s0` to
+// `s1`, the cell's stake changing with it, and nothing else changing.
+logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, s1: Option<Rec>, rest: HeapStake,
+    hb: @(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))),
+    eb: @(w.blocks === v.blocks),
+    er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
+    ea: @((w.recs)(a) === s1))
+    -> @(hbooks(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)))
+{
+    let hb2: @(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))) = hb;
+    rewrite hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) => (hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) === unfold!(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))));
+    let v0: @(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))) = _;
+    let o0: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
+    let b0: @(forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(k))) = _;
+    let c0: @(forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l))) = _;
+    let ra: @((rest.cell)(a) === CellPart::Nothing) = CellPart::oc_alone(a, sz, al, s0, rest, v0);
+    let j0a: @((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a) === CellPart::Whole(sz, al, s0)) = CellPart::oc_same(a, CellPart::Whole(sz, al, s0), rest, a, same_refl(a), ra);
+    let j1a: @((hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(a) === CellPart::Whole(sz, al, s1)) = CellPart::oc_same(a, CellPart::Whole(sz, al, s1), rest, a, same_refl(a), ra);
+    let hl: @(forall |l: Loc| same(a, l) === false ==> (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l) === (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l)) =
+        |l: Loc| |d: @(same(a, l) === false)| oc_agree_off(a, CellPart::Whole(sz, al, s0), CellPart::Whole(sz, al, s1), rest, l, d);
+    let hx: @(CellPart::Whole(sz, al, s0) !== CellPart::Nothing) = |e: @(CellPart::Whole(sz, al, s0) === CellPart::Nothing)| unreachable(_);
+    // what the old books say of `a`
+    let ca: @(cell_ok(v, a, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a))) = c0(a);
+    let fa: @(fits_at(v.blocks, a, sz)) = {
+        rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a) => CellPart::Whole(sz, al, s0) by j0a;
+        rewrite cell_ok(v, a, CellPart::Whole(sz, al, s0)) => (fits_at(v.blocks, a, sz) && (v.recs)(a) === s0) by prove!(cell_ok(v, a, CellPart::Whole(sz, al, s0)) === unfold!(cell_ok(v, a, CellPart::Whole(sz, al, s0))));
+        _
+    };
+    rewrite hbooks(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)) => (hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)) && (forall |l: Loc| (w.blocks)(l.addr().blk) === Option::None ==> no_rec(w.recs, l)) && (forall |k: Nat| blk_ok(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell, k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(k))) && (forall |l: Loc| cell_ok(w, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l)))) by prove!(hbooks(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)) === unfold!(hbooks(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest))));
+    // the stake stays valid
+    let gv: @(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest))) = {
+        rewrite hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) => ((forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(i))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l)))) by prove!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) === unfold!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))));
+        rewrite hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)) => ((forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(i))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l)))) by prove!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest)) === unfold!(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest))));
+        let vb: @(forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(i))) = _;
+        let vc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l))) = _;
+        let pb: @(forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(i))) = |i: Nat| {
+            rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(i) => (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(i) by oc_agree_blk(a, CellPart::Whole(sz, al, s0), CellPart::Whole(sz, al, s1), rest, i);
+            vb(i)
+        };
+        let pc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l))) = |l: Loc| {
+            if same(a, l) {
+                let t: @(same(a, l) === true) = _;
+                rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l) => CellPart::Whole(sz, al, s1) by CellPart::oc_same(a, CellPart::Whole(sz, al, s1), rest, l, t, ra);
+                CellPart::whole_valid(sz, al, s1)
+            } else {
+                let d: @(same(a, l) === false) = _;
+                rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l) => (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l) by oc_agree_off(a, CellPart::Whole(sz, al, s0), CellPart::Whole(sz, al, s1), rest, l, d);
+                vc(l)
+            }
+        };
+        _
+    };
+    // no record outside the blocks
+    let go: @(forall |l: Loc| (w.blocks)(l.addr().blk) === Option::None ==> no_rec(w.recs, l)) =
+        |l: Loc| |e: @((w.blocks)(l.addr().blk) === Option::None)| {
+            let e2: @((w.blocks)(l.addr().blk) === Option::None) = e;
+            rewrite w.blocks => v.blocks by eb;
+            if same(a, l) {
+                let t: @(same(a, l) === true) = _;
+                let z: @(true === false) = fits_none_at(v.blocks, a, l, sz, t, fa, e2);
+                unreachable(_)
+            } else {
+                let d: @(same(a, l) === false) = _;
+                rewrite no_rec(w.recs, l) => ((w.recs)(l) === Option::None) by prove!(no_rec(w.recs, l) === unfold!(no_rec(w.recs, l)));
+                rewrite (w.recs)(l) => (v.recs)(l) by er(l)(d);
+                let n0: @(no_rec(v.recs, l)) = o0(l)(e2);
+                rewrite no_rec(v.recs, l) => ((v.recs)(l) === Option::None) by prove!(no_rec(v.recs, l) === unfold!(no_rec(v.recs, l)));
+                _
+            }
+        };
+    // every block token
+    let gb: @(forall |k: Nat| blk_ok(w, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell, k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(k))) = |k: Nat| {
+        rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).blk)(k) => (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(k) by oc_agree_blk(a, CellPart::Whole(sz, al, s0), CellPart::Whole(sz, al, s1), rest, k);
+        blk_swap(v, w, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell, a, CellPart::Whole(sz, al, s0), k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(k), hx, j0a, eb, er, hl)(b0(k))
+    };
+    // every cell part
+    let gc: @(forall |l: Loc| cell_ok(w, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l))) = |l: Loc| {
+        if same(a, l) {
+            let t: @(same(a, l) === true) = _;
+            cell_here(v, w, a, l, t, sz, al, s1, hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell, j1a, eb, ea, fa)
+        } else {
+            let d: @(same(a, l) === false) = _;
+            rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s1)), rest).cell)(l) => (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l) by oc_agree_off(a, CellPart::Whole(sz, al, s0), CellPart::Whole(sz, al, s1), rest, l, d);
+            cell_swap(v, w, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l), eb, er(l)(d))(c0(l))
+        }
+    };
+    _
+}
+
+// The new cell's part is true of the new view at a location the same as
+// `a`.
+logic fn cell_here(v: View, w: View, a: Loc, l: Loc, t: @(same(a, l) === true), sz: Nat, al: Nat, s1: Option<Rec>,
+    c1: Loc -> CellPart, j1a: @(c1(a) === CellPart::Whole(sz, al, s1)),
+    eb: @(w.blocks === v.blocks), ea: @((w.recs)(a) === s1), fa: @(fits_at(v.blocks, a, sz)))
+    -> @(cell_ok(w, l, c1(l)))
+{
+    rewrite l => a by flip(a, l, same_eq(a, l, t));
+    rewrite c1(a) => CellPart::Whole(sz, al, s1) by j1a;
+    rewrite cell_ok(w, a, CellPart::Whole(sz, al, s1)) => (fits_at(w.blocks, a, sz) && (w.recs)(a) === s1) by prove!(cell_ok(w, a, CellPart::Whole(sz, al, s1)) === unfold!(cell_ok(w, a, CellPart::Whole(sz, al, s1))));
+    rewrite w.blocks => v.blocks by eb;
+    _
+}
+
+// No block that has none there holds the cell at `a`.
+logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, t: @(same(a, l) === true),
+    f: @(fits_at(bl, a, sz)), e: @(bl(l.addr().blk) === Option::None)) -> @(true === false)
+{
+    let e2: @(bl(l.addr().blk) === Option::None) = e;
+    let f2: @(fits_at(bl, a, sz)) = f;
+    rewrite l => a by flip(a, l, same_eq(a, l, t));
+    fits_none(bl, a, sz, e2)(f2)
 }
