@@ -1094,9 +1094,13 @@ promotion and store lifetimes with the same LLVM library path as above.
 
 On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
 child CPU time from process launch through exit. It includes waited
-descendants and shutdown. Clock ticks limit its precision. Use paired
-samples to distinguish CPU work from scheduling noise. Client latency
-still measures wall time through the first result.
+descendants and shutdown. Use `getrusage(RUSAGE_CHILDREN)` to preserve
+sub-tick precision where available. `process_system_ms` is the portion
+spent in the kernel. The tail report includes page faults and voluntary
+and involuntary context switches for the same process tree. A high
+switch count alone cannot explain a stall. Compare paired CPU and
+wall times. Client latency still ends at the first result. These fields
+are absent from live requests because two sessions can overlap.
 
 ### Startup attribution
 

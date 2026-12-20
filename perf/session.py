@@ -12,6 +12,19 @@ import tempfile
 import time
 
 
+def child_usage():
+    """Cumulative resources of reaped children, sampled outside the timer."""
+    if os.name == "posix":
+        import resource
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return {"process_cpu_ms": 1000 * (usage.ru_utime + usage.ru_stime),
+                "process_system_ms": 1000 * usage.ru_stime,
+                "minor_faults": usage.ru_minflt, "major_faults": usage.ru_majflt,
+                "voluntary_switches": usage.ru_nvcsw, "involuntary_switches": usage.ru_nivcsw}
+    times = os.times()
+    return {"process_cpu_ms": 1000 * (times.children_user + times.children_system)}
+
+
 def clock_ns():
     if sys.platform == "linux":
         return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
@@ -368,7 +381,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
             if args.ranges and (not args.fresh or not i):
                 previous = replacement
             if args.fresh:
-                before = os.times()
+                before = child_usage()
             start = clock_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
@@ -443,10 +456,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across
                     # live sessions or compare this with first-result time.
-                    after = os.times()
-                    row["process_cpu_ms"] = round(1000 * (
-                        after.children_user - before.children_user +
-                        after.children_system - before.children_system), 3)
+                    for key, value in child_usage().items():
+                        row[key] = round(value - before[key], 3)
                 stack.close()
                 process = None
             yield row

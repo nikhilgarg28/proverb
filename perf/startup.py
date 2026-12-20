@@ -8,7 +8,8 @@ import sys
 
 
 def measurements(row):
-    for key in ("result_ms", "complete_ms", "process_exit_ms", "outside_ms"):
+    for key in ("result_ms", "complete_ms", "process_exit_ms", "outside_ms",
+                "process_cpu_ms", "process_system_ms"):
         if key in row:
             yield key, row[key]
     for name, ms in row.get("startup", {}).items():
@@ -55,7 +56,8 @@ def report_tails(rows):
             continue
         print("sample", row["sample"], " ".join(
             f"{key}={sample[key]:.2f}" for key in (
-                "result_ms", "startup.total", "startup.outside_session_ms",
+                "result_ms", "process_cpu_ms", "process_system_ms",
+                "startup.total", "startup.outside_session_ms",
                 "startup.launch_ms", "startup.dispatch_ms", "startup.first_input_ms",
                 "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
@@ -63,6 +65,9 @@ def report_tails(rows):
                 "cache.open", "cache.prepare", "cache.read", "cache.response",
                 "cache.first_response", "cache.decode")
             if key in sample))
+        if "major_faults" in row:
+            print(" ", " ".join(f"{k}={row[k]}" for k in (
+                "minor_faults", "major_faults", "voluntary_switches", "involuntary_switches")))
         for name, ms in sample.items():
             if name.startswith("load") and ms >= 2:
                 print(f"  {name}={ms:.2f}")
@@ -93,7 +98,7 @@ def main():
         sys.exit("expected session.py JSON lines on stdin")
     for key, metrics in sorted(groups.items()):
         print(*key)
-        print(f'{"elapsed ms":32} {"n":>4} {"median":>10} {"p95":>10}')
+        print(f'{"time (ms)":32} {"n":>4} {"median":>10} {"p95":>10}')
         for name, samples in metrics.items():
             n = len(samples)
             p95 = sorted(samples)[math.ceil(.95 * n) - 1]

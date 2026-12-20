@@ -167,3 +167,7 @@ regression. New language features are outside these gates.
   time is concentrated in first requests. Distinguish WAL replay, run
   metadata, queueing and actual lookup next. Probe counts alone cannot
   establish that recovery is independent of database size.
+- M24 now records sub-tick process-tree CPU, system time, page faults
+  and context switches on Unix fresh runs. Use these alongside phase
+  timings in `perf/startup.py --tails`. The longer controls in the
+  [log](compile-time-log.md) include both slow and fast samples.

@@ -3431,3 +3431,36 @@ Keep the short controls in view. The 732.60 ms Jitter sample spent
 397 ms checking tests, 107 ms preparing the worker and 64 ms inside
 reads. Both warm candidate maxima were sample seven, including 296
 and 162 ms loading production and zero preparation probes.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 40 | 16.43 / 23.78 | 92.25 / 109.84 | 93.44 / 111.34 | 9.49 / 14.60 |
+| 100 | AOT | candidate | 40 | 17.15 / 29.20 | 87.91 / 116.84 | 89.47 / 118.05 | 10.18 / 18.03 |
+| 100 | Jitter | baseline | 40 | 15.98 / 20.70 | 70.69 / 82.14 | 71.96 / 83.34 | 10.01 / 13.00 |
+| 100 | Jitter | candidate | 40 | 16.14 / 31.46 | 68.38 / 268.81 | 69.48 / 269.96 | 10.35 / 17.13 |
+| 10,000 | AOT | baseline warm | 40 | — | 46.63 / 58.19 | 47.95 / 59.41 | 145.59 |
+| 10,000 | AOT | candidate warm | 40 | — | 46.05 / 58.50 | 47.54 / 59.67 | 154.04 |
+| 10,000 | Jitter | baseline warm | 40 | — | 16.21 / 28.55 | 17.37 / 29.98 | 138.26 |
+| 10,000 | Jitter | candidate warm | 40 | — | 15.67 / 26.63 | 16.80 / 29.03 | 155.37 |
+| 100,000 | AOT | baseline | 40 | 17.51 / 23.00 | 122.35 / 191.96 | 123.85 / 193.39 | 11.32 / 17.20 |
+| 100,000 | AOT | candidate | 40 | 18.57 / 36.92 | 113.59 / 335.63 | 115.80 / 337.03 | 11.66 / 24.50 |
+| 100,000 | Jitter | baseline | 40 | 17.57 / 21.83 | 104.89 / 587.10 | 106.10 / 589.02 | 11.50 / 19.25 |
+| 100,000 | Jitter | candidate | 40 | 17.83 / 22.75 | 97.08 / 114.97 | 98.47 / 116.39 | 11.97 / 18.43 |
+
+The repeat used 885a71c4c against 90140da5a, 40 pairs in each control.
+At 100K the candidate won 31/40 AOT pairs and 30/40 Jitter pairs.
+The 100K AOT p95 worsened. The 336 ms sample spent 127 ms reaching
+main, with 60 ms in startup and 33 ms inside reads. The 813 ms sample
+spent 368 ms loading production. Median AOT link also changed from
+24.13 to 19.81 ms, so shard preparation alone cannot be credited with
+the entire difference. The warm paired medians differed by +0.03 ms
+for AOT and −0.15 ms for Jitter.
+
+At 100 functions the repeat used finer process-tree accounting
+(`getrusage` instead of `os.times`). Candidate Jitter had a 119.6 ms CPU
+median including 52.2 ms system time. The three samples above 200 ms
+used 460–527 ms CPU, including 137–216 ms system time and zero major
+faults. Their 16,053–16,190 minor faults were close to the overall
+median of 16,120. Involuntary switches were higher at 485–675 versus
+296. This does not establish a root cause. All times include waited
+children and shutdown for CPU, and stop at first result for latency.

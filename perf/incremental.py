@@ -23,6 +23,13 @@ def budget(row, name, limits, field="recomputed"):
 
 def check_timeline(row):
     starts = row["fresh"] or not row["sample"]
+    if os.name == "posix":
+        fields = ("process_cpu_ms", "process_system_ms", "minor_faults", "major_faults",
+                  "voluntary_switches", "involuntary_switches")
+        if any((k in row) != row["fresh"] or row.get(k, 0) < 0 for k in fields):
+            raise RuntimeError("inconsistent process-tree usage")
+        if row["fresh"] and row["process_cpu_ms"] < row["process_system_ms"]:
+            raise RuntimeError("system time exceeds total CPU time")
     startup = records(row, "session-startup", int(starts))
     if starts:
         if sys.platform == "linux":
