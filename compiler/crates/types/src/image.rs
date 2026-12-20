@@ -1,73 +1,91 @@
-//! A closed library's merged signatures, including the information
-//! deliberately omitted by the per-file replay format. The prefix is
-//! extended in place, never imported as a shard.
-use super::{DeclStart, TypesPrefix, items};
+//! Per-file shards import their types into another interner. A shipped
+//! prefix instead resumes its own numbering and has already run the
+//! declaration passes. Keep those outputs together with its signatures.
+use super::{
+    DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, List, Sigs, Ty, TypesPrefix,
+    associated, finite, identity, items, record,
+};
 use proverb_resolve::StdPrefix;
 use std::sync::Arc;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Tables {
+    held_inline: finite::HeldInline,
+    invalid_associated_traits: std::collections::HashSet<ItemId>,
+    short_heads: associated::HeadIndex,
+    identities: identity::Identities,
+    foreign_aliases: record::ItemTable<Ty>,
+    model_trait: Option<ItemId>,
+    list_adt: Option<ItemId>,
+    drop_trait: Option<ItemId>,
+    unreachable: Option<ItemId>,
+    coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
+    aliases: record::ItemTable<(FileId, u32)>,
+    defaults: record::Map<record::AtKey, Ty>,
+    diags: Vec<(FileId, Diagnostic)>,
+    lists: Vec<List>,
+}
+
 impl TypesPrefix {
+    /// Written once when building the toolchain image. The secondary
+    /// method indices are cheap to derive from the stored impls.
     pub fn encode_library(&self) -> Result<Vec<u8>, postcard::Error> {
         let s = self.merged.signatures();
-        postcard::to_allocvec(&(
-            s,
-            &self.reports,
-            &s.held_inline,
-            &s.invalid_associated_traits,
-            &*s.short_heads,
-            &*s.identities,
-            &s.foreign_aliases,
-            s.model_trait,
-            s.list_adt,
-            s.drop_trait,
-            s.unreachable,
-            &s.coherence_parameters,
-            &s.aliases,
-            &s.defaults,
-            &s.diags,
-            s.interner.frozen_lists(),
-        ))
+        let tables = Tables {
+            held_inline: s.held_inline.clone(),
+            invalid_associated_traits: s.invalid_associated_traits.clone(),
+            short_heads: (*s.short_heads).clone(),
+            identities: (*s.identities).clone(),
+            foreign_aliases: s.foreign_aliases.clone(),
+            model_trait: s.model_trait,
+            list_adt: s.list_adt,
+            drop_trait: s.drop_trait,
+            unreachable: s.unreachable,
+            coherence_parameters: s.coherence_parameters.clone(),
+            aliases: s.aliases.clone(),
+            defaults: s.defaults.clone(),
+            diags: s.diags.clone(),
+            lists: s.interner.frozen_lists(),
+        };
+        postcard::to_allocvec(&(s, &self.reports, tables))
+    }
+}
+
+/// Signatures decoded in parallel with the corresponding resolution tables.
+/// Only the loader of the same checked library can pair the two halves.
+pub struct LibrarySignatures {
+    sigs: Sigs,
+    reports: Vec<(FileId, Diagnostic)>,
+}
+
+impl LibrarySignatures {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let (mut sigs, reports, t): (Sigs, _, Tables) = postcard::from_bytes(bytes).ok()?;
+        sigs.interner.resume(t.lists)?;
+        sigs.held_inline = t.held_inline;
+        sigs.invalid_associated_traits = t.invalid_associated_traits;
+        sigs.short_heads = Arc::new(t.short_heads);
+        sigs.identities = Arc::new(t.identities);
+        sigs.foreign_aliases = t.foreign_aliases;
+        sigs.model_trait = t.model_trait;
+        sigs.list_adt = t.list_adt;
+        sigs.drop_trait = t.drop_trait;
+        sigs.unreachable = t.unreachable;
+        sigs.coherence_parameters = t.coherence_parameters;
+        sigs.aliases = t.aliases;
+        sigs.defaults = t.defaults;
+        sigs.diags = t.diags;
+        items::index_impls(&mut sigs);
+        Some(Self { sigs, reports })
     }
 
-    pub fn decode_library(std: &StdPrefix, bytes: &[u8]) -> Option<Self> {
-        let (
-            mut sigs,
-            reports,
-            held,
-            invalid,
-            heads,
-            ids,
-            foreign,
-            model,
-            list,
-            drop_trait,
-            unreachable,
-            coherence,
-            aliases,
-            defaults,
-            diags,
-            lists,
-        ): (items::Sigs, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) =
-            postcard::from_bytes(bytes).ok()?;
+    pub fn bind(self, std: &StdPrefix) -> Option<TypesPrefix> {
+        let Self { sigs, reports } = self;
         if sigs.target != std.target() {
             return None;
         }
-        sigs.interner.resume(lists)?;
-        sigs.held_inline = held;
-        sigs.invalid_associated_traits = invalid;
-        sigs.short_heads = Arc::new(heads);
-        sigs.identities = Arc::new(ids);
-        sigs.foreign_aliases = foreign;
-        sigs.model_trait = model;
-        sigs.list_adt = list;
-        sigs.drop_trait = drop_trait;
-        sigs.unreachable = unreachable;
-        sigs.coherence_parameters = coherence;
-        sigs.aliases = aliases;
-        sigs.defaults = defaults;
-        sigs.diags = diags;
-        items::index_impls(&mut sigs);
         let resolved = std.resolved();
-        Some(Self {
+        Some(TypesPrefix {
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),

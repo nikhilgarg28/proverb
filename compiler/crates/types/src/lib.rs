@@ -18,6 +18,7 @@ mod founded;
 mod function_table;
 pub mod identity;
 mod image;
+pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
 pub mod logical_access;

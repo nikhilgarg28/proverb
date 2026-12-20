@@ -189,17 +189,28 @@ impl Prefix {
         let (size, data) = data.split_at_checked(8)?;
         let (names, signatures) = data
             .split_at_checked(usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?)?;
-        let resolved = trace
-            .measure("restore-resolved", names.len(), || {
-                postcard::from_bytes::<proverb_resolve::StdPrefix>(names)
-            })
-            .ok()?;
+        let (resolved, decoded) = std::thread::scope(|scope| {
+            let decode = || {
+                trace.measure("restore-types", signatures.len(), || {
+                    proverb_types::LibrarySignatures::decode(signatures)
+                })
+            };
+            let worker = std::thread::Builder::new().spawn_scoped(scope, decode);
+            let names = trace
+                .measure("restore-resolved", names.len(), || {
+                    postcard::from_bytes::<proverb_resolve::StdPrefix>(names)
+                })
+                .ok();
+            let tables = match worker {
+                Ok(job) => job.join().ok()?,
+                Err(_) => decode(),
+            };
+            Some((names?, tables?))
+        })?;
         if resolved.target() != target {
             return None;
         }
-        let types = trace.measure("restore-types", signatures.len(), || {
-            proverb_types::TypesPrefix::decode_library(&resolved, signatures)
-        })?;
+        let types = decoded.bind(&resolved)?;
         Some(Self { resolved, types })
     }
 }
