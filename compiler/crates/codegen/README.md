@@ -133,7 +133,9 @@ disabled when a different scalar body is selected.
   dynamic length, exact array capacities, same-index read and write,
   pure narrowing, a zero start, the proved unit increment and no other
   live state. A backend may process whole blocks if it preserves memory
-  dependencies and resumes the original loop at the first untouched byte.
+  dependencies. Each byte observes previous stores in forward order.
+  Only the unchanged count is live at the exit. An ordered fallback
+  can reuse the same complete table in place of the original calls.
 
 Both forms depend only on the caller and its direct callees. The existing
 patch invalidation covers the narrowing wrapper and classifier, even on

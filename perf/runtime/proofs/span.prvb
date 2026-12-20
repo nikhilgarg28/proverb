@@ -1,0 +1,31 @@
+fn size(xs: &[u32]) -> usize {
+    xs.len()
+}
+
+fn span(xs: &[u32], n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0usize;
+    let mut lo = 0usize;
+    let mut order: @(lo <= i) = _;
+    let mut total = 0u32;
+    while i < xs.len() {
+        let len = size(&xs[lo..i]);
+        let offset = lo % (i + 1);
+        total = total.wrapping_add(u32::truncate(len ^ offset));
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed < 2147483648 {
+            lo = lo + 1;
+            i = i + 1;
+            order = _;
+        } else {
+            i = i + 1;
+            order = _;
+        }
+    }
+    total
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    let xs = [0u32; 4096];
+    span(&xs[0..4096], n)
+}

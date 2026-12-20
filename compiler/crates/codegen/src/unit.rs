@@ -762,6 +762,7 @@ fn eligible_body(
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)
+            | Stmt::ReturnBelow(o, _)
             | Stmt::Assert(o)
             | Stmt::Store(_, o) => operand(o)?,
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,

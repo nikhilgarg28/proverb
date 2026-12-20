@@ -112,8 +112,11 @@ guarantee. Two register lookups use seven index bits and a select uses
 the high bit. A constant half needs no lookup. The generated code checks
 address order and distance before entering the prefix. The last 1–63
 bytes use masked reads and writes. A possible forward dependence
-keeps the entire original loop. It adds no
-alias, alignment or extra readability promise. See the
+selects an ordered loop using just lane zero of the same mapping.
+It loads and stores exactly one byte per iteration, so a later input can
+observe an earlier store. Neither path falls through to a second copy
+of the original classifier. No alias, alignment or extra readability
+promise follows from this check. See the
 [comparison with hand assembly](../../../perf/runtime/streams/CLASSIFY.md).
 
 ### Closed reductions
@@ -240,7 +243,16 @@ carries its mode to the same operation in runtime IR. [facts.rs](src/facts.rs)
 maps that operation's proof to a local LLVM instruction. The backend relies
 on the existing Core contract. The runtime IR verifier checks structure and
 types and cannot reconstruct an erased proof. Producers supplying runtime IR
-directly must uphold every `Proved` mode.
+directly must uphold every `Proved` mode and `ReturnBelow` postcondition.
+
+A checked internal `u32` return with a literal exclusive upper bound
+can carry [evidence from the signature](../erase/src/chapter13/body/postcondition.rs).
+Only when every return carries a bound do we emit LLVM's `range` return
+attribute, taking the largest limit across exits. This communicates the
+bound to callers even before inlining. A plain return disables the attribute.
+For a proved unsigned subtraction between two reads, the difference has
+`nuw`. We also emit `llvm.assume(lhs >= rhs)` on those exact SSA operands
+so other uses can exploit the relation even if the difference dies.
 
 | Proved operation | Consequence for LLVM |
 |---|---|
@@ -277,7 +289,13 @@ Scaling by stride, subtracting ordered endpoints and narrowing the difference
 to 32 bits all preserve both signed and unsigned values. Only these integer
 calculations receive both no-wrap flags. A slice element with storage instead
 uses the length loaded from that same descriptor and an unsigned index
-comparison. Slice endpoints and offsets receive no additional promises.
+comparison. For a subslice with storage, assume the upper endpoint is
+at most the same descriptor's zero-extended length. Its length subtract
+preserves both signed and unsigned 64-bit values. Narrowing to 32 bits
+only preserves the unsigned value. For dynamic ranges of either represented
+kind we can express the order as `lo < hi + 1` in 64 bits because the
+endpoint fits in 32. This also exposes remainder by the endpoint count.
+See [the paired measurements](../../../perf/runtime/TRANSFER.md).
 Direct producers of runtime IR must uphold the same index, range and
 unreachable obligations as erasure.
 

@@ -468,7 +468,7 @@ impl Emit<'_> {
             }
             Stmt::Break(id) => self.line(format!("goto pv_break{id};")),
             Stmt::Continue(id) => self.line(format!("goto pv_continue{id};")),
-            Stmt::Return(o) => {
+            Stmt::Return(o) | Stmt::ReturnBelow(o, _) => {
                 if self.p.zero_sized(self.f.result) {
                     self.line("return;")
                 } else {

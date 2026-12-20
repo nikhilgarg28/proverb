@@ -245,7 +245,7 @@ impl Canon<'_> {
             Stmt::Loop(l, b) => tagged("loop", json!([l, self.stmt(f, *b)?])),
             Stmt::Break(l) => tagged("break", json!(l)),
             Stmt::Continue(l) => tagged("continue", json!(l)),
-            Stmt::Return(o) => tagged("return", self.operand(o)?),
+            Stmt::Return(o) | Stmt::ReturnBelow(o, _) => tagged("return", self.operand(o)?),
             Stmt::Unreachable => json!("unreachable"),
             Stmt::Abort => json!("abort"),
             Stmt::End(l) => tagged("end", json!(l.0)),

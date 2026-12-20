@@ -1,5 +1,5 @@
 //! Complete dynamic-length maps. Process any number of iterations in
-//! order, then resume the original loop at the first untouched byte.
+//! order. Each read must observe all earlier writes if buffers overlap.
 use super::bounded::{BYTE, image};
 use super::facts::{Facts, element, word};
 use Operand::Read;
@@ -11,7 +11,6 @@ pub struct DenseMap {
     pub site: StmtId,
     pub input: LocalId,
     pub output: LocalId,
-    pub index: LocalId,
     pub count: LocalId,
     pub values: Box<[u8; 256]>,
 }
@@ -139,8 +138,8 @@ pub(super) fn recognize(p: &Program, facts: &Facts<'_>) -> Option<DenseMap> {
             return None;
         }
     }
-    // No other state crosses an iteration. Only i must be restored at
-    // the scalar handoff. All other definitions are fresh and local.
+    // Only the induction variable crosses iterations. The final return
+    // reads the unchanged count, so no loop local is live on exit.
     let mut used: Vec<_> = f.params.iter().map(|p| p.local).collect();
     for dst in [flag, i, saved, end, test, stop, code, byte, old, dead, next] {
         let id = dst.as_local()?;
@@ -155,7 +154,6 @@ pub(super) fn recognize(p: &Program, facts: &Facts<'_>) -> Option<DenseMap> {
         site,
         input,
         output,
-        index,
         count,
         values: image(p, &p.functions[*classify])?,
     })

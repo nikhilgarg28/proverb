@@ -42,19 +42,22 @@ impl Lower<'_> {
         let end = self.expr(format!("and i64 {len}, -64"));
         let full = self.expr(format!("icmp ne i64 {end}, 0"));
         // Check actual addresses. No implicit noalias promise. If the
-        // destination overlaps later reads, keep the original loop.
+        // destination overlaps later reads, retain forward byte order.
         let from = self.expr(format!("ptrtoint ptr {src} to i64"));
         let to = self.expr(format!("ptrtoint ptr {dst} to i64"));
         let diff = self.expr(format!("sub i64 {to}, {from}"));
         let safe = self.expr(format!("icmp uge i64 {diff}, {len}"));
         let check = self.id();
         let partial = self.id();
-        let resume = self.id();
+        let fallback = self.id();
+        let scalar = self.id();
         let pre = self.id();
         let body = self.id();
         let done = self.id();
         let tail = self.id();
-        self.ins(format!("br i1 {safe}, label %{check}, label %{resume}"));
+        self.ins(format!(
+            "br i1 {safe}, label %{check}, label %{fallback}, !prof !10"
+        ));
         self.label(&check);
         self.ins(format!("br i1 {full}, label %{pre}, label %{tail}"));
         self.label(&pre);
@@ -88,12 +91,27 @@ impl Lower<'_> {
         let out = self.expr(format!("getelementptr i8, ptr {dst}, i64 {end}"));
         self.ins(format!("call void @llvm.masked.store.v64i8.p0(<64 x i8> {result}, ptr {out}, i32 1, <64 x i1> {mask})"));
         self.jump(&done);
-        self.label(&done);
-        self.ins(format!(
-            "store i64 {len}, ptr {}, align 1",
-            self.locals[map.index.0]
+        // Here 0 <= dst - src < len, hence len is positive. Reuse the
+        // same total function. The next read can observe this store.
+        self.label(&fallback);
+        self.jump(&scalar);
+        self.label(&scalar);
+        let next = self.id();
+        let i = self.expr(format!("phi i64 [0, %{fallback}], [%{next}, %{scalar}]"));
+        let p = self.expr(format!("getelementptr i8, ptr {src}, i64 {i}"));
+        let b = self.expr(format!("load i8, ptr {p}, align 1"));
+        let lane = self.expr(format!(
+            "insertelement <64 x i8> zeroinitializer, i8 {b}, i64 0"
         ));
-        self.jump(&resume);
-        self.label(&resume);
+        let result = self.permute(&map.values, &lane);
+        let result = self.expr(format!("extractelement <64 x i8> {result}, i64 0"));
+        let out = self.expr(format!("getelementptr i8, ptr {dst}, i64 {i}"));
+        self.ins(format!("store i8 {result}, ptr {out}, align 1"));
+        self.ins(format!("%{next} = add i64 {i}, 1"));
+        let more = self.expr(format!("icmp ult i64 %{next}, {len}"));
+        self.ins(format!(
+            "br i1 {more}, label %{scalar}, label %{done}, !llvm.loop !4"
+        ));
+        self.label(&done);
     }
 }
