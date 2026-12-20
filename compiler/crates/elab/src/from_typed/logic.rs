@@ -682,6 +682,7 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
                     || self.env.bound.contains_key(self.d.path_of(*path))
+                    || self.env.opaque.contains_key(self.d.path_of(*path))
                     || self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 Sort::Other(ty)
@@ -791,7 +792,12 @@ impl Types<'_> {
             t::Ty::Adt { path, args, .. } => {
                 // a std type bound to Core's own by language item
                 // (`Asset C`) is Core's at its arguments' models
-                if let Some(core) = self.env.bound.get(self.d.path_of(*path)) {
+                if let Some(core) = self
+                    .env
+                    .bound
+                    .get(self.d.path_of(*path))
+                    .or_else(|| self.env.opaque.get(self.d.path_of(*path)))
+                {
                     let args = args
                         .iter()
                         .map(|a| self.model_type(node, *a))
@@ -1909,7 +1915,8 @@ impl Types<'_> {
                     if let Some((ctor, _, fields)) = super::opening::spine(&dict)
                         && ctor == format!("{}.mk", iface.name)
                         && let Some(field) = fields.get(iface.params.len() + at)
-                        && iface.defaults.contains_key(&m.name)
+                        && (iface.defaults.contains_key(&m.name)
+                            || self.env.filled.get(&m.r#trait) == Some(&m.name))
                     {
                         let ty = self.call_result(self.d.path_of(callee.item), field);
                         return Ok(((*field).clone(), ty));
@@ -2227,6 +2234,28 @@ impl Types<'_> {
         ))
     }
 
+    /// The proof that meets a bound of `Plain` or `Store` (RFC 0085), the
+    /// kernel's predicates: the caller's own hypothesis for a type
+    /// parameter it bounds the same way.
+    fn class_proof(&self, node: t::NodeId, tr: &str, r: &t::ImplRef) -> R<c::TmTree> {
+        let class = &self.env.opaque[tr];
+        match r {
+            t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
+                let Some(a) = self.bound_param(*ty) else {
+                    return unsupported(
+                        node,
+                        "a class bound on something other than a type parameter",
+                    );
+                };
+                let index = self.bound_index(node, a, tr, &by.args)?;
+                Ok(c::TmTree::Var {
+                    x: k::dict_name(a, &k::slot_trait(class, index)),
+                })
+            }
+            _ => unsupported(node, "storability of a type that is not a parameter"),
+        }
+    }
+
     // Compare source types before taking logical images (both u32 and u64
     // model as Nat). Number applications in declaration order as Core does.
     fn bound_index(&self, node: t::NodeId, a: &str, tr: &str, args: &[t::TyId]) -> R<usize> {
@@ -2411,6 +2440,14 @@ impl Types<'_> {
                 }
                 continue;
             }
+            // a member the compiler fills: a Corp's tag, its own because
+            // it encodes the implementation's path (`corp.trait`)
+            if self.env.filled.get(self.d.path_of(tr.r#trait)) == Some(m) {
+                fields.push(c::TmTree::Nat {
+                    n: path_tag(self.d.path_of(self.d.path)),
+                });
+                continue;
+            }
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
                 let Some(default) = iface.defaults.get(m) else {
                     return unsupported(node, "an implementation without a logical member");
@@ -2441,6 +2478,41 @@ impl Types<'_> {
         Ok((w, assocs))
     }
 
+    /// What a trait's statement of a law names, at the implementation
+    /// `imp` of the trait `tr`: each of the trait's parameters (the
+    /// receiver's model, the trait's arguments and associated types) and
+    /// each member of its witness, as the implementation's witness has
+    /// them (`gen.trait.contract.restate`).
+    fn law_instance(&self, node: t::NodeId, imp: &str, tr: &str) -> R<Vec<(String, c::TmTree)>> {
+        let (Some((w, _)), Some(iface)) =
+            (self.env.witnesses.get(imp), self.env.interfaces.get(tr))
+        else {
+            return unsupported(
+                node,
+                "a restated law of an implementation without a witness",
+            );
+        };
+        let mut args = vec![];
+        let mut t = w;
+        while let c::TmTree::App { f, a } = t {
+            args.push((**a).clone());
+            t = f;
+        }
+        args.reverse();
+        let names = iface
+            .params
+            .iter()
+            .cloned()
+            .chain(iface.members.iter().map(|(m, _)| field_var(m)));
+        if args.len() != iface.params.len() + iface.members.len() {
+            return unsupported(
+                node,
+                "a restated law of an implementation without a witness",
+            );
+        }
+        Ok(names.zip(args).collect())
+    }
+
     /// The variables a generic declaration's binders are, in its own
     /// scope as Core gives them (`generic_binders`, `Kernel.scopeContext`):
     /// each type parameter's model, then for each bound whose trait has
@@ -2457,6 +2529,10 @@ impl Types<'_> {
         for (a, bounds) in generics {
             for (pos, (tr, fixed)) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|(i, _)| i == tr).count();
+                if let Some(class) = self.env.opaque.get(tr) {
+                    out.push(k::dict_name(a, &k::slot_trait(class, index)));
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -2596,6 +2672,7 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
+            after: None,
             name: name.to_string(),
             params: params.len() as u32,
             r#type: over_params(sort1()),
@@ -4981,6 +5058,10 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
+                if self.env.opaque.contains_key(tr.as_str()) {
+                    out.push(self.class_proof(node, tr, r)?);
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -5067,6 +5148,14 @@ impl Types<'_> {
                     .filter(|other| other.r#trait == b.r#trait)
                     .count();
                 let tr = self.d.path_of(b.r#trait);
+                // `q: Store`: a hypothesis `Store(q)` (RFC 0085)
+                if let Some(class) = self.env.opaque.get(tr) {
+                    out.push((
+                        k::dict_name(&q.name, &k::slot_trait(class, index)),
+                        t_::apps(t_::c(class, &[]), [c::TmTree::Var { x: q.name.clone() }]),
+                    ));
+                    continue;
+                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -5957,12 +6046,17 @@ impl Types<'_> {
             _ => self.logical_type(node, f.ret)?,
         };
         let path = self.d.path_of(self.d.path);
-        if with_body && let Some(calls) = self.env.law_calls.get(path) {
+        if with_body && let Some((imp, tr, calls)) = self.env.law_calls.get(path) {
+            let inst = self.law_instance(node, imp, tr)?;
             let props = domains.iter().chain([&ret]);
             let sites = opened.iter_mut().chain([&mut return_openings]);
             for ((prop, sites), call) in props.zip(sites).zip(calls) {
                 if let Some((pred, args)) = call
-                    && let Some(site) = super::restate::written(self, node, pred, args, prop)?
+                    && let args = args
+                        .iter()
+                        .map(|a| super::holes::subst_under(a, &inst))
+                        .collect::<Vec<_>>()
+                    && let Some(site) = super::restate::written(self, node, pred, &args, prop)?
                 {
                     sites.push(site);
                 }
@@ -5988,8 +6082,12 @@ impl Types<'_> {
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
+            // the prelude's definition at this fn's own generic binders
             (None, Some(item)) => match logic_lang_item(item) {
-                Some(name) => t_::c(name, &[]),
+                Some(name) => t_::apps(
+                    t_::c(name, &[]),
+                    binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
+                ),
                 None => return unsupported(node, "this language item in logic"),
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
@@ -6460,6 +6558,10 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         // the opaque layout of a snapshot type (`mach.value`)
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
+        // the memory prelude (RFC 0085 `logic.val`)
+        "val.of" => "Val.of",
+        "val.decode" => "Val.decode",
+        "val.decode_of" => "Val.decode_of",
         _ => return None,
     })
 }
@@ -6819,4 +6921,30 @@ mod model_tests {
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
     }
+}
+
+/// A natural number only `path` encodes: its bytes in base 256 after a
+/// leading 1, in decimal. Two implementations of `Corp` have different
+/// paths, so different tags (`corp.trait`).
+pub(super) fn path_tag(path: &str) -> String {
+    // base-256 digits, most significant first
+    let mut digits: Vec<u32> = std::iter::once(1)
+        .chain(path.bytes().map(u32::from))
+        .collect();
+    let mut decimal = vec![];
+    while !digits.is_empty() {
+        let mut rem = 0u32;
+        let mut quotient = Vec::with_capacity(digits.len());
+        for d in &digits {
+            let cur = rem * 256 + d;
+            let q = cur / 10;
+            rem = cur % 10;
+            if !(quotient.is_empty() && q == 0) {
+                quotient.push(q);
+            }
+        }
+        decimal.push(char::from(b'0' + rem as u8));
+        digits = quotient;
+    }
+    decimal.iter().rev().collect()
 }

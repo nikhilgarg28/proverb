@@ -1,0 +1,184 @@
+// Layer 1 of the machine model (RFC 0082 `mach.model`): typed memory.
+// Layer 0's raw blocks, each block's tag (the Corp it was born into), and
+// one ghost record per location: the logical part of the value stored
+// there. Ghost records erase; they have no bytes and no run-time cost.
+// While layouts are opaque (D167) a record holds the whole value, so the
+// typed operations read and write records, and fault, by layer 0's rules,
+// only on a block that is not live.
+
+use foundation::logical::Nat;
+use foundation::marker::{Copy, Logical, Store};
+use foundation::option::Option;
+use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, set, upd};
+use foundation::bytes::Mem as Raw;
+use foundation::val::Val;
+use foundation::mem::layout_size;
+
+// A location (`mach.model`): an address and a cell identity, so that
+// zero-sized cells side by side are distinct.
+#[derive(Logical, Copy)]
+pub struct Loc { pub addr: Addr, pub cell: Nat }
+
+impl Loc {
+    pub logic fn addr(self) -> Addr {
+        self.addr
+    }
+
+    // Element `i` of a run of `T` from `self` (`Loc.elem`): `i` sizes of
+    // `T` further, and `i` cells further, so that zero-sized elements are
+    // distinct.
+    pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc {
+        Loc {
+            addr: Addr { blk: self.addr.blk, off: self.addr.off + i * layout_size<T>() },
+            cell: self.cell + i,
+        }
+    }
+}
+
+// Two locations are the same.
+pub logic fn same(a: Loc, b: Loc) -> bool {
+    decide!(a.addr.blk === b.addr.blk && a.addr.off === b.addr.off && a.cell === b.cell)
+}
+
+// What a location holds: the stored value's logical part, and whether it
+// may be copied or overwritten (it holds nothing linear and no Share).
+#[derive(Logical, Copy)]
+pub struct Rec { val: Val, pub copyable: bool }
+
+// The record of `v`.
+pub logic fn rec_of<T: Logical + Copy + Store>(v: T, copyable: bool) -> Rec {
+    Rec { val: Val::of(v), copyable }
+}
+
+// Typed memory.
+#[derive(Logical, Copy)]
+pub struct Mem { pub raw: Raw, pub tags: Nat -> Nat, pub recs: Loc -> Option<Rec> }
+
+// `m` with the record at `a` replaced by `r`.
+pub logic fn with_rec(m: Mem, a: Loc, r: Option<Rec>) -> Mem {
+    Mem { raw: m.raw, tags: m.tags, recs: |b: Loc| if same(a, b) { r } else { (m.recs)(b) } }
+}
+
+// `a` is in a live block.
+pub logic fn alive(m: Mem, a: Loc) -> bool {
+    match live(m.raw, a.addr.blk) {
+        Option::Some(_) => true,
+        Option::None => false,
+    }
+}
+
+// The value at `a` read as a `T` (`observe`, logic only): its record
+// decoded, or `d` where there is none. It moves nothing.
+pub logic fn observe<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> T {
+    match (m.recs)(a) {
+        Option::Some(r) => Val::decode(d, r.val),
+        Option::None => d,
+    }
+}
+
+// `store<T>(a, v)`: `v` moves into the record at `a`. It faults on a dead
+// block and over a record that may not be overwritten.
+pub logic fn store<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, copyable: bool) -> Option<Mem> {
+    if alive(m, a) {
+        match (m.recs)(a) {
+            Option::Some(old) => if old.copyable {
+                Option::Some(with_rec(m, a, Option::Some(rec_of(v, copyable))))
+            } else { Option::None },
+            Option::None => Option::Some(with_rec(m, a, Option::Some(rec_of(v, copyable)))),
+        }
+    } else { Option::None }
+}
+
+// `take<T>(a)`: the value at `a` moves out and its record is cleared. It
+// faults on a dead block and where there is no record.
+pub logic fn take<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<(T, Mem)> {
+    if alive(m, a) {
+        match (m.recs)(a) {
+            Option::Some(r) => Option::Some((Val::decode(d, r.val), with_rec(m, a, Option::None))),
+            Option::None => Option::None,
+        }
+    } else { Option::None }
+}
+
+// `load<T>(a)`: a copy of the value at `a`, which must be copyable.
+pub logic fn load<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<T> {
+    if alive(m, a) {
+        match (m.recs)(a) {
+            Option::Some(r) => if r.copyable { Option::Some(Val::decode(d, r.val)) } else { Option::None },
+            Option::None => Option::None,
+        }
+    } else { Option::None }
+}
+
+// The memory before any block is born.
+pub logic fn empty() -> Mem {
+    Mem {
+        raw: Raw { blocks: |_i: Nat| Option::None, next: 0 },
+        tags: |_i: Nat| 0,
+        recs: |_a: Loc| Option::None,
+    }
+}
+
+// The next block is born with `n` bytes, alignment `al`, into the Corp
+// whose tag is `tag` (`env.birth`). Its address is `next_block(m)`.
+pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: Nat) -> Mem {
+    Mem {
+        raw: grow(m.raw, Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+        tags: upd(m.tags, m.raw.next, tag),
+        recs: m.recs,
+    }
+}
+
+// The base address of the next block to be born.
+pub logic fn next_block(m: Mem) -> Addr {
+    Addr { blk: m.raw.next, off: 0 }
+}
+
+// Block `i` is retired; nothing changes if it is not live.
+pub logic fn retire(m: Mem, i: Nat) -> Mem {
+    match live(m.raw, i) {
+        Option::Some(b) => Mem {
+            raw: set(m.raw, i, Block { size: b.size, align: b.align, live: false, bytes: b.bytes }),
+            tags: m.tags,
+            recs: m.recs,
+        },
+        Option::None => m,
+    }
+}
+
+// A location is itself.
+pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
+    rewrite same(a, a) => unfold!(same(a, a)) by prove!(same(a, a) === unfold!(same(a, a)));
+    prove!(decide!(a.addr.blk === a.addr.blk && a.addr.off === a.addr.off && a.cell === a.cell) === true)
+}
+
+// What `with_rec` makes of the records.
+pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>)
+    -> @(with_rec(m, a, r).recs === |b: Loc| if same(a, b) { r } else { (m.recs)(b) })
+{
+    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    _
+}
+
+// The record just written is the one read back.
+pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, r).recs)(a) === r) {
+    rewrite with_rec(m, a, r).recs => |b: Loc| if same(a, b) { r } else { (m.recs)(b) }
+        by with_rec_recs(m, a, r);
+    rewrite (|b: Loc| if same(a, b) { r } else { (m.recs)(b) })(a) => if same(a, a) { r } else { (m.recs)(a) }
+        by prove!((|b: Loc| if same(a, b) { r } else { (m.recs)(b) })(a) === if same(a, a) { r } else { (m.recs)(a) });
+    rewrite same(a, a) => true by same_refl(a);
+    _
+}
+
+// Reading a value just stored gives it back: the value's record decodes to
+// it (`Val::decode_of`).
+pub logic fn observe_stored<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, c: bool, d: T)
+    -> @(observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, d) === v)
+{
+    let r = Option::Some(rec_of(v, c));
+    rewrite observe(with_rec(m, a, r), a, d) => unfold!(observe(with_rec(m, a, r), a, d))
+        by prove!(observe(with_rec(m, a, r), a, d) === unfold!(observe(with_rec(m, a, r), a, d)));
+    rewrite (with_rec(m, a, r).recs)(a) => r by with_rec_same(m, a, r);
+    rewrite rec_of(v, c) => unfold!(rec_of(v, c)) by prove!(rec_of(v, c) === unfold!(rec_of(v, c)));
+    Val::decode_of(d, v)
+}

@@ -512,6 +512,12 @@ def isOpsTrait (w : World) (key : String) (name : String) : Bool := Id.run do
   let some token := tf.src.child n "Ident" | return false
   return tf.src.text token == name
 
+/-- Whether every type meets the trait `key`, asking nothing of an
+implementation: `Model` (`types.logical.model`), and `foundation`'s `Plain`
+and `Store` (RFC 0085 `logic.store`), which elaboration proves. -/
+def metByEvery (w : World) (key : String) : Bool :=
+  ["model", "plain", "store"].any fun l => w.lang.get? l == some key
+
 /-- Whether a name is the library's `Model`, the derive that generates a
 type (`gen.derive.args`). -/
 def isModelTrait (w : World) (d : RDef) : Bool := Id.run do

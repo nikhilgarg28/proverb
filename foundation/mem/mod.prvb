@@ -32,28 +32,10 @@ pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
 // replaces this section; nothing here is trusted.
 // ---------------------------------------------------------------------
 
-// An address: a block and a byte offset (`mem.model`).
-#[derive(Logical, Copy)]
-pub struct Addr {
-    block: Nat,
-    offset: Nat,
-}
-
-// A location: an address and a cell identity (RFC 0082 `mach.model`).
-#[derive(Logical, Copy)]
-pub struct Loc {
-    addr: Addr,
-    cell: Nat,
-}
-
-impl Loc {
-    pub logic fn addr(self) -> Addr {
-        self.addr
-    }
-
-    // element `i` of a run of `T` at `self` (`Loc.elem`)
-    pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc { .. }
-}
+// An address and a location are layer 0's and layer 1's (RFC 0082
+// `mach.model`).
+pub use foundation::bytes::Addr;
+pub use foundation::typed::Loc;
 
 // A fraction of a cell (RFC 0082 `heap.grant`).
 #[derive(Logical, Copy)]

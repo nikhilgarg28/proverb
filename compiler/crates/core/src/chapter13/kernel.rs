@@ -1035,18 +1035,48 @@ fn admit_after(
     program: &Program,
     prefix_len: usize,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env =
-        CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
-            Unadmitted {
-                decl: String::new(),
-                why: format!("the logical types are not admitted: {e}"),
-                binding: None,
-            }
-        })?;
+    admit_through(st, program, prefix_len, false)
+}
+
+/// Admit the program's logical declarations in order. `partial`, for
+/// elaboration's search, leaves out the inductives admitted after more
+/// definitions than the program has yet: elaboration admits them as it
+/// admits the definitions they name ([`Admission::admit_inductive`]).
+fn admit_through(
+    st: &mut Store,
+    program: &Program,
+    prefix_len: usize,
+    partial: bool,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    use crate::proof_kernel::{in_admission_order, inductives_at};
+    let types = |e: String| Unadmitted {
+        decl: String::new(),
+        why: format!("the logical types are not admitted: {e}"),
+        binding: None,
+    };
+    let inductives: Vec<_> = program.inductives.iter().cloned().collect();
+    let n = program.definitions.len();
+    if !partial && !in_admission_order(&inductives, n) {
+        return Err(types(
+            "one is admitted after more definitions than there are".into(),
+        ));
+    }
+    let mut env = CheckedLogicEnv::with_inductives_in(st, inductives_at(&inductives, 0), vec![])
+        .map_err(types)?;
     env.reserve(program.reserved.iter());
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
+            if index > 0 {
+                for i in inductives_at(&inductives, index) {
+                    env.admit_inductive(i.clone()).map_err(types)?;
+                }
+            }
             admit_definition(env, d, index < prefix_len)?;
+        }
+        if n > 0 {
+            for i in inductives_at(&inductives, n) {
+                env.admit_inductive(i.clone()).map_err(types)?;
+            }
         }
         Ok::<(), Unadmitted>(())
     })?;
@@ -2221,9 +2251,22 @@ impl<'p> Admission<'p> {
         };
         Self(Kernel::from_admission(
             program,
-            admit_after(st, program, prefix_len),
+            admit_through(st, program, prefix_len, true),
             Functions::new(program),
         ))
+    }
+
+    /// Admit one more inductive type, once the definitions it names are:
+    /// one admitted after more definitions than the program has
+    /// (`core.syntax.decls`).
+    pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
+        self.0
+            .with_env(st, |env| env.admit_inductive(i))
+            .map_err(|e| Unadmitted {
+                decl: String::new(),
+                why: format!("the logical types are not admitted: {e}"),
+                binding: None,
+            })
     }
 
     /// Admit one more definition after the program's own: elaboration

@@ -49,7 +49,18 @@ structure Inductive where
   params : Nat
   type : Term
   ctors : List Ctor
-  deriving Repr, Inhabited, ToJson, FromJson
+  /-- Admitted once the program's first `after` definitions are, so that
+  its constructors may name them; absent, before every definition
+  (`core.syntax.decls`). Inductives admitted at the same point are
+  admitted in list order. -/
+  after : Option Nat := none
+  deriving Repr, Inhabited, FromJson
+
+/-- As the compiler writes it: no `after` when it is absent. -/
+instance : ToJson Inductive where
+  toJson i := Json.mkObj <|
+    [("name", toJson i.name), ("params", toJson i.params), ("type", toJson i.type),
+     ("ctors", toJson i.ctors)] ++ (i.after.map fun a => [("after", toJson a)]).getD []
 
 structure Request where
   /-- Admitted in order, before the definitions. -/
@@ -113,63 +124,350 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
   | .ok a => .ok a
   | .error _ => .error "Lean kernel rejected the declaration, term, or type"
 
-/-- The inductive types, each checked by Lean's kernel as it is added, with
-the names admission adds that may be named: the type, its constructors and
-`T.rec`, but of a reserved type only the type; and every name it adds. -/
-private def admittedInductives (initial : Environment) (inductives : List Inductive)
-    (reserved : List String) : Except String (Environment × List String × List String) := do
+/-! ### The memory prelude (RFC 0085 `logic.val`, `logic.store`)
+
+The only axioms the kernel admits, and only from this fixed list: no
+request can declare one. `Val` is one small type, `Plain` and `Store` are
+predicates on the first universe, `Val.of` encodes a value of a storable
+type, `Val.decode` reads one back (given a default of the type) and
+`Val.decode_of` says decoding inverts encoding, so the encoding is
+injective (proved, not assumed). The
+closure facts are the only way to prove `Plain` or `Store`. RFC 0085 gives
+their model (`lean/Proverb/Machine/ValModel.lean` builds it inside Lean),
+and `design/TRUST.md` lists them as `trusted.val-encoding`. -/
+
+private def tType : Term := .sort 1
+private def cPlain (t : Term) : Term := .app (.constant "Plain" []) t
+private def cStore (t : Term) : Term := .app (.constant "Store" []) t
+private def cVal : Term := .constant "Val" []
+private def cEq (ty a b : Term) : Term := .app (.app (.app (.constant "Eq" [1]) ty) a) b
+private def cOf (t s v : Term) : Term := .app (.app (.app (.constant "Val.of" []) t) s) v
+private def cDecode (t s d v : Term) : Term :=
+  .app (.app (.app (.app (.constant "Val.decode" []) t) s) d) v
+
+/-- `cls A → (∀ x : A, cls' (B x)) → res (former A B)`, over `A : Type` and
+`B : A → Type`. -/
+private def former (hA hB res : Term → Term) (build : Term → Term → Term) : Term :=
+  .pi tType (.pi (.pi (.bound 0) tType)
+    (.pi (hA (.bound 1))
+      (.pi (.pi (.bound 2) (hB (.app (.bound 2) (.bound 0))))
+        (res (build (.bound 3) (.bound 2))))))
+
+/-- The memory prelude, in admission order. -/
+def memoryPrelude : List (String × Term) :=
+  let sigma (A B : Term) : Term := .app (.app (.constant "PSigma" [1, 1]) A) B
+  -- `(x : A) → B x`, with `A` and `B` the binders `#3` and `#2` of `former`
+  -- seen from inside the new binder
+  let pi (_A _B : Term) : Term := .pi (.bound 3) (.app (.bound 3) (.bound 0))
+  [ ("Val", tType),
+    ("Plain", .pi tType (.sort 0)),
+    ("Store", .pi tType (.sort 0)),
+    ("Val.of", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) cVal))),
+    ("Val.decode", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi cVal (.bound 3))))),
+    ("Val.decode_of", .pi tType (.pi (cStore (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+      (cEq (.bound 3)
+        (cDecode (.bound 3) (.bound 2) (.bound 1) (cOf (.bound 3) (.bound 2) (.bound 0)))
+        (.bound 0)))))),
+    ("Store.val", cStore cVal),
+    ("Plain.store", .pi tType (.pi (cPlain (.bound 0)) (cStore (.bound 1)))),
+    ("Plain.prop", cPlain (.sort 0)),
+    ("Plain.nat", cPlain (.constant "Nat" [])),
+    ("Plain.int", cPlain (.constant "Int" [])),
+    ("Plain.bool", cPlain (.constant "Bool" [])),
+    ("Plain.unit", cPlain (.constant "PUnit" [1])),
+    ("Plain.pi", former cPlain cPlain cPlain pi),
+    ("Store.pi", former cPlain cStore cStore pi),
+    ("Plain.sigma", former cPlain cPlain cPlain sigma),
+    ("Store.sigma", former cStore cStore cStore sigma) ]
+
+/-- The memory prelude's names: no request may declare one. -/
+def memoryNames : List String := memoryPrelude.map (·.1)
+
+private def withMemoryPrelude (initial : Environment) : Except String (Environment × List String) := do
   let mut env := initial
   let mut known := []
-  let mut taken := []
-  for i in inductives do
-    let names := i.name :: (i.ctors.map (·.name))
-    for n in names ++ [i.name ++ ".rec"] do
-      if taken.contains n || primitives.contains n then
-        throw s!"duplicate logical definition {n}"
-    for c in i.ctors do
-      unless c.name.startsWith (i.name ++ ".") do
-        throw s!"the constructor {c.name} is not named in {i.name}"
-    let ty ← expression known i.type
-    let known' := known ++ [i.name]
-    let ctors ← i.ctors.mapM fun c => do
-      pure { name := declName c.name, type := ← expression known' c.type : Constructor }
-    let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
-    env ← kernelError (env.addDeclCore 0 0 decl none)
-    -- a nested occurrence is an auxiliary type of the block, whose
-    -- recursor Lean's kernel names `T.rec_k`
-    let auxRecs := (List.range 64).filterMap fun k =>
-      let n := s!"{i.name}.rec_{k + 1}"
-      if (env.constants.find?' (declName n)).isSome then some n else none
-    for n in auxRecs do
-      if taken.contains n || primitives.contains n then
-        throw s!"duplicate logical definition {n}"
-    let recs := (i.name ++ ".rec") :: auxRecs
-    taken := taken ++ names ++ recs
-    known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
-  return (env, known, taken)
+  for (n, t) in memoryPrelude do
+    let ty ← expression known t
+    let decl := Declaration.axiomDecl { name := declName n, levelParams := [], type := ty, isUnsafe := false }
+    env ← match env.addDeclCore 0 0 decl none with
+      | .ok e => pure e
+      | .error _ => throw s!"the memory prelude's `{n}` is not admitted"
+    known := known ++ [n]
+  return (env, known)
+
+/-! ### Per-inductive closure facts (RFC 0085 `logic.store`)
+
+When the kernel admits an inductive type `T` with parameters `p₁ … pₙ`, it
+adds up to two more prelude facts, `Plain[T]` and `Store[T]`:
+
+    Plain[T] : ∀ p₁ … pₙ, Plain pᵢ → … → Plain (T p₁ … pₙ)
+    Store[T] : ∀ p₁ … pₙ, Store pⱼ → … Plain pₖ → … → Store (T p₁ … pₙ)
+
+one hypothesis for each parameter whose type is `Type`. A fact is added
+only when every constructor argument's type is in the class by the
+prelude's rules: a proposition (a type in `Prop`) and `Prop` itself are
+plain; `Nat`, `Int`, `Bool` and `PUnit` are plain and `Val` storable; a
+function type is in a class when its argument is plain and its result is
+in the class; `PSigma A B` when `A` and each `B x` are; a parameter by its
+hypothesis; `T` itself, inside its own constructors, by the fact being
+computed; and another admitted type by its own fact, applied to its
+arguments. The storable fact assumes `Store` of each type parameter, or,
+when that does not suffice, `Plain` of each one that appears in a
+function argument. The names hold brackets, so no declaration can take
+them. -/
+
+private inductive Cls | plain | store
+  deriving BEq
+
+private def Cls.name : Cls → String | .plain => "Plain" | .store => "Store"
+
+/-- A fact's hypothesis for each parameter: a class for a type parameter,
+`none` for any other. -/
+private abbrev Hyps := List (Option Cls)
+
+private structure Facts where
+  plain : Option Hyps := none
+  store : Option Hyps := none
+
+private def Facts.get (f : Facts) : Cls → Option Hyps | .plain => f.plain | .store => f.store
+
+private def factName (c : Cls) (t : String) : String := s!"{c.name}[{t}]"
+
+/-- A hypothesis `h` on a parameter proves the class `c` of it. -/
+private def Cls.gives : Cls → Cls → Bool
+  | .plain, _ => true
+  | .store, .store => true
+  | .store, .plain => false
+
+private def isPropSort (env : Environment) (lctx : LocalContext) (ty : Expr) : Bool :=
+  match Kernel.whnf env lctx ty with
+  | .ok (.sort u) => u.normalize == .zero
+  | _ => false
+
+/-- The type `t` is in the class `c`, by the rules above. `self` is the
+type being admitted, `hyps` the parameters' hypotheses. -/
+private partial def holds (env : Environment) (facts : List (Name × Facts)) (self : Name)
+    (hyps : List (FVarId × Cls)) (lctx : LocalContext) (depth : Nat) (c : Cls) (t : Expr) : Bool :=
+  let isProof := match Kernel.check env lctx t with
+    | .ok ty => isPropSort env lctx ty
+    | .error _ => false
+  if isProof then true else
+  match Kernel.whnf env lctx t with
+  | .error _ => false
+  | .ok t =>
+    let fresh (n : Name) (a : Expr) (bi : BinderInfo) : FVarId × LocalContext :=
+      let x := FVarId.mk (.num `_closure depth)
+      (x, lctx.mkLocalDecl x n a bi)
+    match t with
+    | .sort u => u.normalize == .zero
+    | .fvar x => match hyps.lookup x with
+      | some h => h.gives c
+      | none => false
+    | .forallE n a b bi =>
+      let (x, lctx') := fresh n a bi
+      holds env facts self hyps lctx depth .plain a &&
+        holds env facts self hyps lctx' (depth + 1) c (b.instantiate1 (.fvar x))
+    | _ =>
+      let args := t.getAppArgs
+      match t.getAppFn with
+      | .const k _ =>
+        if k == self then true
+        else if k == declName "Val" then c == .store
+        else if [`Nat, `Int, `Bool, `PUnit].contains k then true
+        else if k == `PSigma && args.size == 2 then
+          let (x, lctx') := fresh `x args[0]! .default
+          holds env facts self hyps lctx depth c args[0]! &&
+            holds env facts self hyps lctx' (depth + 1) c (mkApp args[1]! (.fvar x))
+        else match facts.lookup k >>= (·.get c) with
+          | some hs => hs.length == args.size && (hs.zip args.toList).all fun
+              | (none, _) => true
+              | (some h, a) => holds env facts self hyps lctx depth h a
+          | none => false
+      | _ => false
+
+/-- `e` mentions the free variable `x` inside some function argument. -/
+private partial def inDomain (x : FVarId) : Expr → Bool
+  | .forallE _ a b _ => a.containsFVar x || inDomain x b
+  | .app f a => inDomain x f || inDomain x a
+  | .lam _ a b _ => inDomain x a || inDomain x b
+  | .letE _ a v b _ => inDomain x a || inDomain x v || inDomain x b
+  | .mdata _ e => inDomain x e
+  | _ => false
+
+/-- The fields' types of a constructor type, under the parameters `ps`, as
+the context grows with each field. -/
+private def fields (lctx : LocalContext) (ps : Array Expr) (nparams : Nat) (ctorTy : Expr) :
+    List (LocalContext × Nat × Expr) := Id.run do
+  let mut ty := ctorTy
+  for p in ps do
+    match ty with
+    | .forallE _ _ b _ => ty := b.instantiate1 p
+    | _ => pure ()
+  let mut lctx := lctx
+  let mut out := []
+  let mut depth := nparams
+  repeat
+    match ty with
+    | .forallE n a b bi =>
+      out := out ++ [(lctx, depth, a)]
+      let x := FVarId.mk (.num `_field depth)
+      lctx := lctx.mkLocalDecl x n a bi
+      ty := b.instantiate1 (.fvar x)
+      depth := depth + 1
+    | _ => break
+  return out
+
+/-- The closure facts of the admitted inductive `name`, as axioms to add,
+and its hypotheses. -/
+private def closureFacts (env : Environment) (facts : List (Name × Facts)) (name : String)
+    (nparams : Nat) : Facts × List (String × Expr) := Id.run do
+  let self := declName name
+  let some info := env.find? self | return ({}, [])
+  let some (.inductInfo ind) := some info | return ({}, [])
+  -- the parameters, as free variables
+  let mut lctx : LocalContext := {}
+  let mut ps : Array Expr := #[]
+  let mut ty := info.type
+  for k in [0:nparams] do
+    match ty with
+    | .forallE n a b bi =>
+      let x := FVarId.mk (.num `_param k)
+      lctx := lctx.mkLocalDecl x n a bi
+      ps := ps.push (.fvar x)
+      ty := b.instantiate1 (.fvar x)
+    | _ => pure ()
+  let isType (p : Expr) : Bool := match lctx.find? p.fvarId! with
+    | some d => match Kernel.whnf env lctx d.type with
+      | .ok (.sort u) => u.normalize == .succ .zero
+      | _ => false
+    | none => false
+  let ctorFields := ind.ctors.flatMap fun c => match env.find? c with
+    | some ci => fields lctx ps nparams ci.type
+    | none => []
+  let attempt (c : Cls) (hyps : Hyps) : Bool :=
+    let assumed := (ps.toList.zip hyps).filterMap fun (p, h) => h.map (p.fvarId!, ·)
+    ctorFields.all fun (lctx, depth, a) => holds env facts self assumed lctx depth c a
+  let plainHyps : Hyps := ps.toList.map fun p => if isType p then some .plain else none
+  let storeAll : Hyps := ps.toList.map fun p => if isType p then some .store else none
+  let storeMixed : Hyps := ps.toList.map fun p =>
+    if !isType p then none
+    else if ctorFields.any (fun (_, _, a) => inDomain p.fvarId! a) then some .plain
+    else some .store
+  let plain := if attempt .plain plainHyps then some plainHyps else none
+  let store := if attempt .store storeAll then some storeAll
+    else if attempt .store storeMixed then some storeMixed else none
+  let statement (c : Cls) (hyps : Hyps) : Expr := Id.run do
+    let mut body : Expr := .app (.const (declName c.name) []) (mkAppN (.const self []) ps)
+    -- hypotheses, innermost last
+    let mut hs : Array Expr := #[]
+    let mut lctx' := lctx
+    for (p, h, k) in (ps.toList.zip hyps).zipIdx.map (fun ((p, h), k) => (p, h, k)) do
+      if let some h := h then
+        let x := FVarId.mk (.num `_hyp k)
+        lctx' := lctx'.mkLocalDecl x `h (.app (.const (declName h.name) []) p)
+        hs := hs.push (.fvar x)
+    body := lctx'.mkForall hs body
+    return lctx'.mkForall ps body
+  let axioms := [plain.map (fun h => (factName .plain name, statement .plain h)),
+    store.map (fun h => (factName .store name, statement .store h))].filterMap id
+  return ({ plain, store }, axioms)
+
+/-- What admission has added so far: the environment, the names that may
+be named, every name added, and the closure facts of each inductive type. -/
+private structure Admitting where
+  env : Environment
+  known : List String
+  taken : List String
+  facts : List (Name × Facts) := []
+
+/-- One inductive type, checked by Lean's kernel as it is added, with the
+names admission adds that may be named: the type, its constructors and
+`T.rec`, but of a reserved type only the type; and every name it adds. -/
+private def admitInductive (s : Admitting) (reserved : List String) (i : Inductive) :
+    Except String Admitting := do
+  let mut env := s.env
+  let mut known := s.known
+  let mut taken := s.taken
+  let names := i.name :: (i.ctors.map (·.name))
+  for n in names ++ [i.name ++ ".rec"] do
+    if taken.contains n || primitives.contains n then
+      throw s!"duplicate logical definition {n}"
+  for c in i.ctors do
+    unless c.name.startsWith (i.name ++ ".") do
+      throw s!"the constructor {c.name} is not named in {i.name}"
+  let ty ← expression known i.type
+  let known' := known ++ [i.name]
+  let ctors ← i.ctors.mapM fun c => do
+    pure { name := declName c.name, type := ← expression known' c.type : Constructor }
+  let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
+  env ← kernelError (env.addDeclCore 0 0 decl none)
+  -- a nested occurrence is an auxiliary type of the block, whose
+  -- recursor Lean's kernel names `T.rec_k`
+  let auxRecs := (List.range 64).filterMap fun k =>
+    let n := s!"{i.name}.rec_{k + 1}"
+    if (env.constants.find?' (declName n)).isSome then some n else none
+  for n in auxRecs do
+    if taken.contains n || primitives.contains n then
+      throw s!"duplicate logical definition {n}"
+  let recs := (i.name ++ ".rec") :: auxRecs
+  taken := taken ++ names ++ recs
+  known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
+  let (fs, axioms) := closureFacts env s.facts i.name i.params
+  for (n, ty) in axioms do
+    let decl := Declaration.axiomDecl { name := declName n, levelParams := [], type := ty, isUnsafe := false }
+    env ← match env.addDeclCore 0 0 decl none with
+      | .ok e => pure e
+      | .error _ => throw s!"the closure fact `{n}` is not admitted"
+    taken := taken ++ [n]
+    known := known ++ [n]
+  return { env, known, taken, facts := (declName i.name, fs) :: s.facts }
+
+/-- The inductive types admitted just before definition `k`, or after the
+last when `k` is their number. -/
+private def inductivesAt (inductives : List Inductive) (k : Nat) : List Inductive :=
+  inductives.filter (·.after.getD 0 == k)
+
+/-- Each inductive type is admitted after no more definitions than there
+are; those admitted at the same point come in list order. -/
+private def inAdmissionOrder (inductives : List Inductive) (n : Nat) : Bool :=
+  inductives.all (·.after.getD 0 ≤ n)
+
+/-- The inductive types admitted before definition `k`, or after the last. -/
+private def admitInductivesAt (s : Admitting) (inductives : List Inductive) (reserved : List String)
+    (k : Nat) : Except String Admitting :=
+  (inductivesAt inductives k).foldlM (fun s i => admitInductive s reserved i) s
+
+/-- One definition, after those before it. -/
+private def admitDefinition (s : Admitting) (named : Bool) (d : Definition)
+    (detail : Bool := false) : Except String Admitting := do
+  if s.known.contains d.name || s.taken.contains d.name || primitives.contains d.name then
+    throw s!"duplicate logical definition {d.name}"
+  let ty ← expression s.known d.type
+  let value ← expression s.known d.value
+  let decl := if d.opaqueBody then Declaration.opaqueDecl {
+      name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
+    else Declaration.defnDecl {
+      name := declName d.name, levelParams := [], type := ty, value,
+      hints := .regular 0, safety := .safe }
+  let env ← if detail then kernelError (s.env.addDeclCore 0 0 decl none) else
+    match s.env.addDeclCore 0 0 decl none with
+    | .ok e => pure e
+    | .error _ =>
+      throw (if named then s!"`{d.name}` is not admitted"
+        else "Lean kernel rejected the declaration, term, or type")
+  return { s with env, known := s.known ++ [d.name] }
 
 private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
     (named : Bool := false) (reserved : List String := []) : Except String (Environment × List String) := do
-  let (env0, known0, taken) ← admittedInductives initial inductives reserved
-  let mut env := env0
-  let mut known := known0
-  for d in definitions do
-    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
-      throw s!"duplicate logical definition {d.name}"
-    let ty ← expression known d.type
-    let value ← expression known d.value
-    let decl := if d.opaqueBody then Declaration.opaqueDecl {
-        name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
-      else Declaration.defnDecl {
-        name := declName d.name, levelParams := [], type := ty, value,
-        hints := .regular 0, safety := .safe }
-    env ← match env.addDeclCore 0 0 decl none with
-      | .ok e => pure e
-      | .error _ =>
-        throw (if named then s!"`{d.name}` is not admitted"
-          else "Lean kernel rejected the declaration, term, or type")
-    known := known ++ [d.name]
-  return (env,known)
+  unless inAdmissionOrder inductives definitions.length do
+    throw "an inductive is admitted after more definitions than there are"
+  let (env, known) ← withMemoryPrelude initial
+  let mut s : Admitting := { env, known, taken := known }
+  for (d, k) in definitions.zipIdx do
+    s ← admitInductivesAt s inductives reserved k
+    s ← admitDefinition s named d
+  s ← admitInductivesAt s inductives reserved definitions.length
+  return (s.env, s.known)
 
 /-- The program's logical types and definitions are admitted, in order; an
 error names the first definition that is not (`core.syntax.decls`). -/
@@ -183,25 +481,17 @@ together (`""`), or the first definition not admitted, by name, as the
 core reports it (`core.syntax.decls`). -/
 def admitsAt (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
     (reserved : List String := []) : Except (String × String) Unit := do
-  let (env0, known0, taken) ← match admittedInductives initial inductives reserved with
-    | .ok r => pure r
-    | .error e => throw ("", s!"the logical types are not admitted: {e}")
-  let mut env := env0
-  let mut known := known0
-  for d in definitions do
-    let named {α : Type} (r : Except String α) : Except (String × String) α :=
-      r.mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
-    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
-      named (.error s!"duplicate logical definition {d.name}" : Except String Unit)
-    let ty ← named (expression known d.type)
-    let value ← named (expression known d.value)
-    let decl := if d.opaqueBody then Declaration.opaqueDecl {
-        name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
-      else Declaration.defnDecl {
-        name := declName d.name, levelParams := [], type := ty, value,
-        hints := .regular 0, safety := .safe }
-    env ← named (kernelError (env.addDeclCore 0 0 decl none))
-    known := known ++ [d.name]
+  let types {α : Type} (r : Except String α) : Except (String × String) α :=
+    r.mapError fun e => ("", s!"the logical types are not admitted: {e}")
+  unless inAdmissionOrder inductives definitions.length do
+    types (.error "one is admitted after more definitions than there are" : Except String Unit)
+  let (env, known) ← types (withMemoryPrelude initial)
+  let mut s : Admitting := { env, known, taken := known }
+  for (d, k) in definitions.zipIdx do
+    s ← types (admitInductivesAt s inductives reserved k)
+    s ← (admitDefinition s false d (detail := true)).mapError fun e =>
+      (d.name, s!"`{d.name}` is not admitted: {e}")
+  let _ ← types (admitInductivesAt s inductives reserved definitions.length)
 
 private def numeral (u : Level) : Except String Nat := do
   let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"

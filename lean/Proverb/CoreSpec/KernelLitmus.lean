@@ -807,7 +807,10 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
-    inductives := P.inductives ++ t.inductives, bound := t.bound
+    -- a case's inductive admitted after some of its definitions counts
+    -- them from the base program's
+    inductives := P.inductives ++ t.inductives.map (fun i =>
+      { i with after := i.after.map (· + P.definitions.length) }), bound := t.bound
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -2658,6 +2661,82 @@ def layoutCases : List TraitCase :=
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 
+/-- Admission order (`core.syntax.decls`): an inductive type whose
+constructor names a definition is admitted after it, and a definition
+names only what is admitted before it. -/
+def orderCases : List TraitCase :=
+  let alias : ProofKernel.Definition := { name := "Alias", type := .sort 1, value := .constant "Nat" [] }
+  let holder (after : Option Nat) : ProofKernel.Inductive :=
+    { name := "Holder", params := 0, type := .sort 1, after
+      ctors := [{ name := "Holder.mk", type := .pi (.constant "Alias" []) (.constant "Holder" []) }] }
+  let useHolder : ProofKernel.Definition := { name := "UseHolder", type := .sort 1, value := .constant "Holder" [] }
+  let case (name : String) (definitions : List ProofKernel.Definition)
+      (inductives : List ProofKernel.Inductive) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool }, body := retBool true, expect
+      definitions, inductives }
+  [case "a type admitted after the definition its constructor names" [alias] [holder (some 1)] "ok",
+   case "a type admitted before the definition its constructor names" [alias] [holder none] "core.syntax.decls",
+   case "a definition after the type it names" [alias, useHolder] [holder (some 1)] "ok",
+   case "a definition before the type it names" [alias, useHolder] [holder (some 2)] "core.syntax.decls",
+   case "types listed in another order than they are admitted" [alias, useHolder]
+     [holder (some 1), { holder none with name := "Other", ctors := [] }] "ok",
+   case "a type after more definitions than there are" [alias] [holder (some 2)] "core.syntax.decls"]
+
+/-- The memory prelude (RFC 0085 `logic.val`, `logic.store`): storability
+is proved only from the closure facts, and the encoding's injectivity is
+the prelude's lemma. -/
+def valCases : List TraitCase :=
+  let nat := c "Nat"
+  let val := c "Val"
+  let store (t : KTm) := apps (c "Store") [t]
+  let plain (t : KTm) := apps (c "Plain") [t]
+  let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
+    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+      body := .ret (.const (.bool true)) [.term proof], expect }
+  -- `Store (Nat → Val)`: a function from a plain type into a storable one
+  let natToVal := apps (c "Store.pi") [nat, .lam nat val, c "Plain.nat", .lam nat (c "Store.val")]
+  -- `Plain (Nat → Prop)`: a set of naturals
+  let natSet := apps (c "Plain.pi") [nat, .lam nat (.sort 0), c "Plain.nat", .lam nat (c "Plain.prop")]
+  let eq (ty x y : KTm) := apps (c "Eq" [1]) [ty, x, y]
+  let ofAt (t s x : KTm) := apps (c "Val.of") [t, s, x]
+  let ofInj := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+    (.pi (eq val (ofAt (.bound 3) (.bound 2) (.bound 1)) (ofAt (.bound 3) (.bound 2) (.bound 0)))
+      (eq (.bound 4) (.bound 2) (.bound 1))))))
+  -- Injectivity from `decode_of`. Under `T s a b h` (`#4 .. #0`):
+  -- `r1 : decode a (of b) = a` by rewriting `decode a (of a) = a` along `h`,
+  -- then `a = b` by rewriting `decode a (of b) = b` along `r1`.
+  let r1 := apps (c "Eq.rec" [0, 1])
+    [val, ofAt (.bound 4) (.bound 3) (.bound 2),
+     -- motive `fun y _ => decode a y = a`, two binders deeper
+     .lam val (.lam (eq val (ofAt (.bound 5) (.bound 4) (.bound 3)) (.bound 0))
+       (eq (.bound 6) (apps (c "Val.decode") [.bound 6, .bound 5, .bound 4, .bound 1]) (.bound 4))),
+     apps (c "Val.decode_of") [.bound 4, .bound 3, .bound 2, .bound 2],
+     ofAt (.bound 4) (.bound 3) (.bound 1), .bound 0]
+  let decAB := apps (c "Val.decode") [.bound 4, .bound 3, .bound 2, ofAt (.bound 4) (.bound 3) (.bound 1)]
+  let inj := apps (c "Eq.rec" [0, 1])
+    [.bound 4, decAB,
+     -- motive `fun z _ => z = b`
+     .lam (.bound 4) (.lam (eq (.bound 5)
+         (apps (c "Val.decode") [.bound 5, .bound 4, .bound 3, ofAt (.bound 5) (.bound 4) (.bound 2)]) (.bound 0))
+       (eq (.bound 6) (.bound 1) (.bound 3))),
+     apps (c "Val.decode_of") [.bound 4, .bound 3, .bound 2, .bound 1],
+     .bound 2, r1]
+  let injProof := .lam (.sort 1) (.lam (store (.bound 0)) (.lam (.bound 1) (.lam (.bound 2)
+    (.lam (eq val (ofAt (.bound 3) (.bound 2) (.bound 1)) (ofAt (.bound 3) (.bound 2) (.bound 0))) inj))))
+  let decodeOf := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
+    (eq (.bound 3) (apps (c "Val.decode") [.bound 3, .bound 2, .bound 1, ofAt (.bound 3) (.bound 2) (.bound 0)]) (.bound 0)))))
+  [case "a function from a plain type into Val is storable" (store (.pi nat val)) natToVal "ok",
+   case "a set of naturals is plain" (plain (.pi nat (.sort 0))) natSet "ok",
+   case "a plain type is storable" (store (.pi nat (.sort 0)))
+     (apps (c "Plain.store") [.pi nat (.sort 0), natSet]) "ok",
+   case "decoding inverts the encoding" decodeOf (c "Val.decode_of") "ok",
+   case "the encoding is injective, proved from decode_of" ofInj injProof "ok",
+   case "injectivity is not an axiom" ofInj (c "Val.of_inj") "core.check.join",
+   case "Val is not plain, so a predicate over Val is not storable" (store (.pi val (.sort 0)))
+     (apps (c "Store.pi") [val, .lam val (.sort 0), c "Store.val", .lam val (apps (c "Plain.store") [.sort 0, c "Plain.prop"])])
+     "core.check.join",
+   case "storability is not assumed" (store (.pi val (.sort 0))) (c "Store.val") "core.check.join"]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -2895,6 +2974,8 @@ def programs (base : Program) : List (String × Program) :=
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  valCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
+  orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++

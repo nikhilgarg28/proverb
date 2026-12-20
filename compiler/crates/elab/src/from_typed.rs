@@ -224,7 +224,9 @@ pub struct Env {
     restated: BTreeSet<String>,
     /// Interface calls in proof positions, indexed by binder (result last).
     #[serde(skip)]
-    law_calls: BTreeMap<String, restate::Calls<c::TmTree>>,
+    /// A law restated by an implementation: the implementation, its
+    /// trait and the trait's calls in the law's statement.
+    law_calls: BTreeMap<String, (String, String, restate::Calls<c::TmTree>)>,
     #[serde(skip)]
     runtime_calls: BTreeMap<String, restate::Calls<restate::Input>>,
     /// Each implementation's witness and its associated types' snapshot
@@ -249,6 +251,18 @@ pub struct Env {
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
+    /// The `foundation` declarations bound by language item to one of the
+    /// kernel's opaque memory constants (RFC 0085 `logic.val`,
+    /// `logic.store`): the type `Val` and the classes `Plain` and `Store`,
+    /// by path, with the constant. A bound of such a class is a
+    /// hypothesis of the predicate; the declarations emit nothing.
+    #[serde(default)]
+    pub opaque: LayeredMap<String, String>,
+    /// The traits a member of which the compiler fills in each
+    /// implementation, with that member: `Corp`'s `tag` (RFC 0082
+    /// `corp.trait`, language item `corp`).
+    #[serde(default)]
+    pub filled: LayeredMap<String, String>,
     /// Each run-time struct's logical fields' types as trees, by its path:
     /// what its snapshot's shape reads them at, a type parameter `a`'s
     /// model type the variable `a::model` (`types.logical.model`).
@@ -342,6 +356,18 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         _ => return None,
     };
     Some(name.to_string())
+}
+
+/// The kernel's opaque memory constant a `foundation` language item names,
+/// if it names one (RFC 0085): the type `Val` and the classes `Plain` and
+/// `Store`, which the kernel's prelude declares as axioms.
+pub(crate) fn opaque_name(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "val" => "Val",
+        "plain" => "Plain",
+        "store" => "Store",
+        _ => return None,
+    })
 }
 
 /// A logic fn's type parameter: its name and each bound's trait with the
@@ -636,6 +662,8 @@ impl Env {
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
+            opaque: LayeredMap::new(),
+            filled: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
@@ -689,6 +717,12 @@ impl Env {
             let path = d.path_of(d.path);
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
+            }
+            if let Some(core) = d.lang.as_deref().and_then(opaque_name) {
+                env.opaque.insert(path.to_string(), core.to_string());
+            }
+            if d.lang.as_deref() == Some("corp") {
+                env.filled.insert(path.to_string(), "tag".to_string());
             }
             // a language item the tree names with no tree of its own
             // (`Share`)
@@ -953,7 +987,14 @@ impl Env {
                             *request = true;
                         }
                     }
-                    env.law_calls.insert(path.clone(), calls);
+                    env.law_calls.insert(
+                        path.clone(),
+                        (
+                            d.path_of(d.path).to_string(),
+                            d.path_of(tr.r#trait).to_string(),
+                            calls,
+                        ),
+                    );
                     env.restated.insert(path.clone());
                 }
             }
@@ -1642,6 +1683,18 @@ fn elaborate_with_reads(
     };
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
+    }
+    // `Val`, `Plain` and `Store` are the kernel's own (RFC 0085)
+    if env.opaque.contains_key(&name) {
+        match &d.kind {
+            t::DeclKind::Struct(t::StructDecl { logical: true, .. }) | t::DeclKind::Trait(_) => {
+                return Ok(Elaborated::Nothing);
+            }
+            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => {
+                return unsupported(d.node, "this declaration bound to a kernel constant");
+            }
+            _ => {}
+        }
     }
     match &d.kind {
         // the prelude binds types and traits only; its rules over them are
@@ -2617,10 +2670,18 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
+    let late = late_inductives(&p, &pending, base);
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
+        fill_definitions(st, &mut p, pending, sigs, base, env, &sites, &late)?;
     }
-    p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
+    let (inductives, definitions) = in_admission_order(
+        mem::take(p.inductives.make_mut()),
+        mem::take(p.definitions.make_mut()),
+        &late,
+        base.definitions.len(),
+    );
+    p.inductives = inductives.into();
+    p.definitions = definitions.into();
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -2697,6 +2758,138 @@ fn inductives_in_order(
     )
 }
 
+/// The names an inductive type's declaration uses.
+fn inductive_uses(i: &proverb_core::proof_kernel::Inductive) -> BTreeSet<&str> {
+    let mut used = constants(&i.r#type);
+    for ctor in &i.ctors {
+        used.extend(constants(&ctor.r#type));
+    }
+    used
+}
+
+/// `used`, each constructor or recursor (`T.c`, `T.rec`, `T.rec_k`) of
+/// one of `types` by that type: a constructor's name extends its type's.
+fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
+    used: BTreeSet<&'a str>,
+    types: &BTreeSet<S>,
+) -> BTreeSet<&'a str> {
+    used.into_iter()
+        .map(|u| {
+            let mut end = u.len();
+            while let Some(dot) = u[..end].rfind('.') {
+                if types.contains(&u[..dot]) {
+                    return &u[..dot];
+                }
+                end = dot;
+            }
+            u
+        })
+        .collect()
+}
+
+/// The batch's inductive types that name a definition, its own or the
+/// library's, or such a type: each is admitted after the definitions
+/// before it (`core.syntax.decls`). The others come first, as before.
+fn late_inductives(p: &c::Program, pending: &[Pending], library: &c::Program) -> BTreeSet<String> {
+    let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
+    defined.extend(pending.iter().map(|d| d.name.as_str()));
+    defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
+    let library_late: BTreeSet<&str> = library
+        .inductives
+        .iter()
+        .filter(|i| i.after.is_some())
+        .map(|i| i.name.as_str())
+        .collect();
+    let types: BTreeSet<&str> = p
+        .inductives
+        .iter()
+        .chain(library.inductives.iter())
+        .map(|i| i.name.as_str())
+        .collect();
+    let uses: Vec<(&str, BTreeSet<&str>)> = p
+        .inductives
+        .iter()
+        .map(|i| (i.name.as_str(), owned(inductive_uses(i), &types)))
+        .collect();
+    let mut late: BTreeSet<&str> = BTreeSet::new();
+    loop {
+        let before = late.len();
+        for (name, used) in &uses {
+            if !late.contains(name)
+                && used
+                    .iter()
+                    .any(|u| defined.contains(u) || library_late.contains(u) || late.contains(u))
+            {
+                late.insert(name);
+            }
+        }
+        if late.len() == before {
+            break;
+        }
+    }
+    late.into_iter().map(str::to_owned).collect()
+}
+
+/// The batch's logical declarations in admission order
+/// (`core.syntax.decls`): the inductive types that name no definition
+/// first, then the definitions in dependency order, each `late` type as
+/// soon as what it names is admitted, after the definitions before it.
+/// `offset` counts the library's definitions, which come first.
+fn in_admission_order(
+    inductives: Vec<proverb_core::proof_kernel::Inductive>,
+    definitions: Vec<proverb_core::proof_kernel::Definition>,
+    late: &BTreeSet<String>,
+    offset: usize,
+) -> (
+    Vec<proverb_core::proof_kernel::Inductive>,
+    Vec<proverb_core::proof_kernel::Definition>,
+) {
+    use proverb_core::proof_kernel::{Definition, Inductive};
+    enum Item {
+        Type(Inductive),
+        Def(Definition),
+    }
+    let (waiting, mut early): (Vec<_>, Vec<_>) =
+        inductives.into_iter().partition(|i| late.contains(&i.name));
+    if waiting.is_empty() {
+        return (early, in_dependency_order(definitions));
+    }
+    let items: Vec<Item> = waiting
+        .into_iter()
+        .map(Item::Type)
+        .chain(definitions.into_iter().map(Item::Def))
+        .collect();
+    let sorted = order::ordered(
+        items,
+        |item| match item {
+            Item::Type(i) => &i.name,
+            Item::Def(d) => &d.name,
+        },
+        |item| {
+            let used = match item {
+                Item::Type(i) => inductive_uses(i),
+                Item::Def(d) => {
+                    let mut used = constants(&d.r#type);
+                    used.extend(constants(&d.value));
+                    used
+                }
+            };
+            owned(used, late)
+        },
+    );
+    let mut defs = vec![];
+    for item in sorted {
+        match item {
+            Item::Def(d) => defs.push(d),
+            Item::Type(mut i) => {
+                i.after = Some((offset + defs.len()) as u32);
+                early.push(i);
+            }
+        }
+    }
+    (early, defs)
+}
+
 /// The logic fns whose bodies leave proofs to the search, as definitions
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
@@ -2709,12 +2902,32 @@ fn fill_definitions(
     base: &c::Program,
     env: &Env,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
+    late: &BTreeSet<String>,
 ) -> R<()> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
+    // An inductive that names a definition is admitted once it is: it
+    // waits, admitted after more definitions than there are, until then.
+    let waiting: Vec<proverb_core::proof_kernel::Inductive> = p
+        .inductives
+        .iter()
+        .filter(|i| late.contains(&i.name))
+        .cloned()
+        .collect();
     let mut search = c::Program {
         pointer_width: p.pointer_width,
-        inductives: p.inductives.clone(),
+        inductives: p
+            .inductives
+            .iter()
+            .map(|i| {
+                let mut i = i.clone();
+                if late.contains(&i.name) {
+                    i.after = Some(u32::MAX);
+                }
+                i
+            })
+            .collect::<Vec<_>>()
+            .into(),
         definitions: Default::default(),
         structs: p.structs.clone(),
         enums: p.enums.clone(),
@@ -2737,23 +2950,31 @@ fn fill_definitions(
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
     let ready = mem::take(p.definitions.make_mut());
+    let owners: BTreeSet<&str> = p.inductives.iter().map(|i| i.name.as_str()).collect();
     let names = ready
         .iter()
         .map(|d| d.name.as_str())
-        .chain(pending.iter().map(|d| d.name.as_str()));
+        .chain(pending.iter().map(|d| d.name.as_str()))
+        .chain(waiting.iter().map(|i| i.name.as_str()));
     let mut order = order::AdmissionOrder::new(names, ready.len());
     for d in &ready {
         let mut used = constants(&d.r#type);
         used.extend(constants(&d.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        order.push(owned(used, &owners));
     }
     for d in &pending {
         let mut used = holes::constants(&d.def.ty);
         used.extend(holes::constants(&d.def.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        order.push(owned(used, &owners));
     }
+    for i in &waiting {
+        let mut used = inductive_uses(i);
+        used.remove(i.name.as_str());
+        order.push(owned(used, &owners));
+    }
+    let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
     let mut published = 0;
@@ -2763,6 +2984,14 @@ fn fill_definitions(
         }
         published = p.definitions.len();
         let Some(i) = order.next() else { break };
+        if i >= ready.len() + pending.len() {
+            let ind = waiting[i - ready.len() - pending.len()].take().unwrap();
+            let name = ind.name.clone();
+            k.admit_inductive(st, ind)
+                .map_err(|error| not_admitted(env, error, sites.get(&name).copied()))?;
+            order.resolve(&name);
+            continue;
+        }
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition_located(st, d.clone())
@@ -3800,7 +4029,12 @@ impl Types<'_> {
 
     /// [`Self::path`] of a declaration by its path.
     fn core_name(&self, path: &str) -> String {
-        match self.env.bound.get(path) {
+        match self
+            .env
+            .bound
+            .get(path)
+            .or_else(|| self.env.opaque.get(path))
+        {
             Some(core) => core.clone(),
             None => path.to_string(),
         }

@@ -1411,6 +1411,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ));
     }
     out.extend(inductive_requests());
+    out.extend(closure_fact_requests());
     out
 }
 
@@ -1418,6 +1419,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
 pub fn list_inductive() -> Inductive {
     let list = |a: Term| a_(c("List"), a);
     Inductive {
+        after: None,
         name: "List".into(),
         params: 1,
         r#type: pi(s(1), s(1)),
@@ -1442,6 +1444,7 @@ fn a_(f: Term, x: Term) -> Term {
 /// under a function.
 fn tree_inductive() -> Inductive {
     Inductive {
+        after: None,
         name: "Tree".into(),
         params: 0,
         r#type: s(1),
@@ -1468,6 +1471,147 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
     }
 }
 
+/// The memory prelude's per-inductive closure facts (RFC 0085
+/// `logic.store`), as `lean/ClosureFactTests.lean` states them.
+fn closure_fact_requests() -> Vec<(String, Request, bool)> {
+    let ty = || s(1);
+    let one_field = |name: &str, field: Term| Inductive {
+        after: None,
+        name: name.into(),
+        params: 1,
+        r#type: pi(ty(), ty()),
+        ctors: vec![Ctor {
+            name: format!("{name}.mk"),
+            r#type: pi(ty(), pi(field, a(c(name), b(1)))),
+        }],
+    };
+    let plain_nat = || c("Plain.nat");
+    let store_nat = || apps(c("Plain.store"), [c("Nat"), plain_nat()]);
+    let fact = |f: &str, t: &str, h: Term| apps(c(&format!("{f}[{t}]")), [c("Nat"), h]);
+    let of = |f: &str, t: &str| a(c(f), a(c(t), c("Nat")));
+    let boxed = one_field("Box", b(0));
+    let cell = one_field("Cell", c("Val"));
+    let pred = one_field("Pred", pi(c("Val"), s(0)));
+    let set = one_field("Set", pi(b(0), s(0)));
+    let list = Inductive {
+        after: None,
+        name: "L".into(),
+        params: 1,
+        r#type: pi(ty(), ty()),
+        ctors: vec![
+            Ctor {
+                name: "L.nil".into(),
+                r#type: pi(ty(), a(c("L"), b(0))),
+            },
+            Ctor {
+                name: "L.cons".into(),
+                r#type: pi(ty(), pi(b(0), pi(a(c("L"), b(1)), a(c("L"), b(2))))),
+            },
+        ],
+    };
+    let clash = Inductive {
+        after: None,
+        name: "Plain[Box]".into(),
+        ctors: vec![],
+        ..boxed.clone()
+    };
+    vec![
+        (
+            "a box of a plain type is plain",
+            with(
+                vec![boxed.clone()],
+                fact("Plain", "Box", plain_nat()),
+                of("Plain", "Box"),
+            ),
+            true,
+        ),
+        (
+            "a box of a storable type is storable",
+            with(
+                vec![boxed.clone()],
+                fact("Store", "Box", store_nat()),
+                of("Store", "Box"),
+            ),
+            true,
+        ),
+        (
+            "a cell of Val is storable",
+            with(
+                vec![cell.clone()],
+                fact("Store", "Cell", store_nat()),
+                of("Store", "Cell"),
+            ),
+            true,
+        ),
+        (
+            "a cell of Val is not plain",
+            with(
+                vec![cell],
+                fact("Plain", "Cell", plain_nat()),
+                of("Plain", "Cell"),
+            ),
+            false,
+        ),
+        (
+            "a predicate over Val is not storable",
+            with(
+                vec![pred],
+                fact("Store", "Pred", store_nat()),
+                of("Store", "Pred"),
+            ),
+            false,
+        ),
+        (
+            "a set of A is plain when A is",
+            with(
+                vec![set.clone()],
+                fact("Plain", "Set", plain_nat()),
+                of("Plain", "Set"),
+            ),
+            true,
+        ),
+        (
+            "a set of A is storable when A is plain",
+            with(
+                vec![set],
+                fact("Store", "Set", plain_nat()),
+                of("Store", "Set"),
+            ),
+            true,
+        ),
+        (
+            "a list of a plain type is plain",
+            with(
+                vec![list.clone()],
+                fact("Plain", "L", plain_nat()),
+                of("Plain", "L"),
+            ),
+            true,
+        ),
+        (
+            "a list of a storable type is storable",
+            with(
+                vec![list],
+                fact("Store", "L", store_nat()),
+                of("Store", "L"),
+            ),
+            true,
+        ),
+        (
+            "a fact name can't be declared",
+            with(
+                vec![boxed.clone(), clash],
+                fact("Plain", "Box", plain_nat()),
+                of("Plain", "Box"),
+            ),
+            false,
+        ),
+    ]
+    .into_iter()
+    .map(|(n, r, ok)| (format!("closure facts: {n}"), r, ok))
+    .collect()
+}
+
 /// Inductive types admitted by a request (RFC 0031).
 fn inductive_requests() -> Vec<(String, Request, bool)> {
     let mut out = vec![];
@@ -1475,6 +1619,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // The constructor type and the minor premise used by iota must
     // refer to the same declaration, even at equal field counts.
     let duplicate = Inductive {
+        after: None,
         name: "D".into(),
         params: 0,
         r#type: s(1),
@@ -1573,6 +1718,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     );
     // Pair := mk (a b : Nat): a structure; its recursor projects a field.
     let pair = Inductive {
+        after: None,
         name: "Pair".into(),
         params: 0,
         r#type: s(1),
@@ -1660,6 +1806,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         true,
     );
     let bad = |name: &str, field: Term| Inductive {
+        after: None,
         name: "Bad".into(),
         params: 0,
         r#type: s(1),
@@ -1693,6 +1840,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // type `List Rose` of the block with List's constructors; recursors
     // Rose.rec and Rose.rec_1 take both motives and all four minors.
     let rose = Inductive {
+        after: None,
         name: "Rose".into(),
         params: 0,
         r#type: s(1),
@@ -1791,6 +1939,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // Pred A := mk (A -> Nat); Worse := w (Pred Worse): the nested type
     // uses its parameter negatively
     let pred = Inductive {
+        after: None,
         name: "Pred".into(),
         params: 1,
         r#type: pi(s(1), s(1)),
@@ -1800,6 +1949,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         }],
     };
     let worse = Inductive {
+        after: None,
         name: "Worse".into(),
         params: 0,
         r#type: s(1),

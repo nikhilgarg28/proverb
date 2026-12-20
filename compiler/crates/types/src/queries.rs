@@ -1684,7 +1684,7 @@ pub(crate) fn ground_requirement(
     store: &impl Store,
     bound: &TraitApplication,
 ) -> Result<bool> {
-    if Some(bound.interface) == sigs.model_trait {
+    if sigs.met_by_every(bound.interface) {
         return Ok(true);
     }
     let mut b = Builder::new(reader, sigs, store);
@@ -1770,7 +1770,7 @@ pub(crate) fn parameter_requirements(
         for (i, goal) in goals.iter().enumerate() {
             // every type meets `Model` (`types.logical.model`): it asks
             // nothing of an implementation
-            if Some(required[i].interface) == sigs.model_trait {
+            if sigs.met_by_every(required[i].interface) {
                 picked.push(Picked::Bound);
                 continue;
             }

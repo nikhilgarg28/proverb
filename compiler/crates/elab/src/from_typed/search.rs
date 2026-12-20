@@ -5948,6 +5948,7 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            after: None,
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1 },
