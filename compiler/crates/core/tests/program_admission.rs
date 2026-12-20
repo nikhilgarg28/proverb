@@ -171,6 +171,30 @@ fn slice_length_and_its_proof_use_the_checked_target() {
 }
 
 #[test]
+fn library_definitions_are_rebound_after_client_inductives() {
+    use proverb_core::proof_kernel::{Inductive, Term};
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut st = Store::over_sealed(std::sync::Arc::new(st));
+    let mut client = c::Program::default();
+    client.inductives.push(Inductive {
+        name: "ClientOnly".into(),
+        params: 0,
+        r#type: Term::Sort { level: 1 },
+        ctors: vec![],
+    });
+    let p = client.clone().after(c::prelude());
+    c::check::check_program_over(&mut st, &p, None, &library).unwrap();
+    client.inductives.make_mut()[0].name = c::prelude().definitions[0].name.clone();
+    let p = client.after(c::prelude());
+    let error = c::check::check_program_over(&mut st, &p, None, &library).unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate logical definition"),
+        "{error}"
+    );
+}
+
+#[test]
 fn cached_library_requires_its_declarations_and_store() {
     let mut st = c::new_store();
     let mut fixture: Value = serde_json::from_str(include_str!(

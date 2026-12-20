@@ -1019,12 +1019,7 @@ pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogic
     admit(st, program)
 }
 
-/// Admit all definitions after the checked prefix.
-fn admit_after(
-    st: &mut Store,
-    program: &Program,
-    prefix_len: usize,
-) -> Result<CheckedLogicEnv, Unadmitted> {
+fn admit_types(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
             Unadmitted {
@@ -1034,6 +1029,16 @@ fn admit_after(
             }
         })?;
     env.reserve(program.reserved.iter());
+    Ok(env)
+}
+
+/// Admit all definitions after the checked prefix.
+fn admit_after(
+    st: &mut Store,
+    program: &Program,
+    prefix_len: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = admit_types(st, program)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
             admit_definition(env, d, index < prefix_len)?;
@@ -1083,7 +1088,22 @@ impl LibraryKernel {
         if program.inductives.len() != self.prefix.inductives.len()
             || program.reserved.len() != self.prefix.reserved.len()
         {
-            return admit_after(st, program, nd);
+            // Client inductives precede every definition. Rebuild that
+            // namespace and recheck each collision, sharing only immutable
+            // definition trees from the already matched library image.
+            let mut env = admit_types(st, program)?;
+            env.with_store(st, |env| {
+                for d in self.env.definitions_shared() {
+                    env.admit_checked_shared(d.clone())
+                        .map_err(|e| Unadmitted {
+                            decl: d.name.clone(),
+                            why: format!("`{}` is not admitted: {e}", d.name),
+                            binding: None,
+                        })?;
+                }
+                Ok::<(), Unadmitted>(())
+            })?;
+            return extend_definitions(st, program, env, nd);
         }
         extend_definitions(st, program, self.env.fork(), nd)
     }
