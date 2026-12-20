@@ -34,23 +34,32 @@ through a scoped handle follows [explicit lending](0092-receiver-lending.md).
 
 ## Motivation
 
+Here `xs` is a collection whose shared handle provides `iter`. A caller
+opens the loan around the reduction.
+
 ```
-xs.iter().map(|x| x.price).sum()
+using xs.lend() as r {
+    r.iter().map(|x| x.price).sum()
+}
 ```
 
 The result type follows from the price. The caller supplies abort authority
 for overflow. With `.checked_sum()`, a failed addition returns None.
 A borrowed numeric item needs an explicit read, for example
-`xs.iter().map(|x| x.get()).checked_sum()`. The ambient lifetime permission
+`r.iter().map(|x| x.get()).checked_sum()`. The ambient lifetime permission
 is borrowed during each read. The terminal result can leave the scope.
 
 A programmer also needs to know which calls retain a callback.
 
 ```
-xs.iter().any([&allowed] |x| allowed.contains(&x.id))
+using xs.lend() as r {
+    r.iter().any([&allowed] |x| allowed.contains(&x.id))
+}
 
-using allowed.lend() as a {
-    xs.iter().filter([a] |x| a.contains(&x.id)).checked_count()
+using xs.lend() as r {
+    using allowed.lend() as a {
+        r.iter().filter([a] |x| a.contains(&x.id)).checked_count()
+    }
 }
 ```
 
