@@ -183,8 +183,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             })
             .chain(entry)
             .collect::<Vec<_>>();
-        focused = Prepared::for_roots(prepared.interface(), prepared.options(), &roots)
-            .map_err(|e| e.to_string())?;
+        focused = prepared.select_roots(&roots).map_err(|e| e.to_string())?;
         &focused
     } else {
         prepared
@@ -353,13 +352,18 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
         // Plan and emit on the same worker. No extra pool or module barrier.
-        let start = windows.then(Instant::now);
-        let analysis = if windows {
+        let scalar = native.optimize && prepared.scalar_candidate(ids[i]);
+        let plan = windows || scalar;
+        let start = plan.then(Instant::now);
+        let analysis = if plan {
             prepared.optimization(ids[i])
         } else {
             None
         };
-        let strategy = tuning::select(loops, analysis.as_ref().map(|a| a.plan.as_ref()));
+        let mut strategy = tuning::select(loops, analysis.as_ref().map(|a| a.plan.as_ref()));
+        if scalar {
+            strategy.use_scalar_fallback();
+        }
         let work = start.map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
         (
             work,

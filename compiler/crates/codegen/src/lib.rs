@@ -575,6 +575,7 @@ pub struct Prepared<'p> {
     options: &'p Options,
     selection: Arc<Selection>,
     reused: bool,
+    scalar_fusion: bool,
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
@@ -599,6 +600,12 @@ impl<'p> Prepared<'p> {
         roots: &[usize],
     ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, Some(roots))
+    }
+
+    /// Narrow a backend's root set without losing its optimization policy.
+    pub fn select_roots(&self, roots: &[usize]) -> std::result::Result<Self, PreparationError> {
+        Ok(Self::for_roots(self.interface, self.options, roots)?
+            .with_scalar_fusion(self.scalar_fusion))
     }
 
     fn prepare(
@@ -640,6 +647,7 @@ impl<'p> Prepared<'p> {
             options,
             selection,
             reused,
+            scalar_fusion: false,
         })
     }
     /// True when this request skipped the runtime reference traversal.

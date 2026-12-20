@@ -1547,7 +1547,7 @@ pub(crate) fn function(
     strategy: super::tuning::Strategy<'_>,
 ) -> Result<String> {
     let p = prepared.program();
-    let f = &p.functions[id];
+    let f = strategy.scalar.unwrap_or(&p.functions[id]);
     if f.body.is_none() && !prepared.called().contains(&id) {
         return Ok(String::new());
     }

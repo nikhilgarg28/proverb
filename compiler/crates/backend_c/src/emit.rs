@@ -510,8 +510,7 @@ impl Emit<'_> {
         }
     }
 }
-pub(super) fn function(p: &Program, id: usize) -> String {
-    let f = &p.functions[id];
+pub(super) fn function(p: &Program, id: usize, f: &Function) -> String {
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
         borrowed[p.local.0] = p.mode != Mode::Value;

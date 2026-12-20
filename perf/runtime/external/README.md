@@ -18,6 +18,10 @@ with uneven lengths. The runner now checks all fifteen kernels by default.
 The independent [byte-array checks](window_tests.py) exercise additional
 filter shapes. Pass `--all-tails` to cover all 64 output remainders.
 
+The separate [portable runner](portable.py) adds six caller-supplied
+programs and compares ordinary scalar IR across the three backends.
+See [measurements and reproduction](../PORTABLE.md).
+
 ## External inputs
 
 A C harness calls each implementation on the **same two pre-filled

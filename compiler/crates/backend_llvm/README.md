@@ -1,5 +1,10 @@
 # LLVM backend
 
+Release builds try specialized reductions first. The shared scalar fallback
+also works on baseline x86-64. It carries its own statement IDs, so it
+cannot reuse fill sites from the original function.
+See [portable array fusion](../codegen/README.md#portable-array-fusion).
+
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC
 ELF objects for Linux x86-64. It does not translate through C. The default is `libLLVM-23.so`. Set
 `PROVERB_LLVM_LIBRARY` to the absolute path of an LLVM 23 or 19 shared

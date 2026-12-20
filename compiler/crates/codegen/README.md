@@ -23,8 +23,9 @@ elaborator. Review new rules for locally implemented search as well.
 ## Planning optimizations on verified runtime IR
 
 [Prepared::optimization](src/optimize/mod.rs) analyzes one selected function
-before lowering. It returns an immutable plan indexed by the original
-statement and local IDs. It never changes the verified arena. A backend can
+before lowering. The immutable plan uses original IDs for fills and
+reductions. A scalar alternative owns a separate statement arena. Planning
+never changes the verified arena. A backend can
 decline every candidate and still lower the original body.
 
 1. [Shared facts](src/optimize/facts.rs) describe an unsigned 64-bit counter,
@@ -60,7 +61,11 @@ decline every candidate and still lower the original body.
    the final wrapping sum. Each interior assignment must write exactly
    the center position and read exclusively from the other row. The
    two steps must have the same coefficients, bounds and right shift.
-4. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
+4. [Portable array fusion](src/optimize/fuse.rs) builds ordinary runtime
+   IR for the C, Cranelift and LLVM release paths. It consumes a complete
+   map and a second counted loop returning a scalar accumulator. See
+   [the checks below](#portable-array-fusion).
+5. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
    profitable sizes and exact coverage for paths without a scalar remainder.
    [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.
    Optimized LLVM consumes the plans on x86-64-v4 and native AVX-512F.
@@ -86,10 +91,46 @@ Direct wrapping helpers are the only other bodies the rules read.
 Any new cross-function rule must extend dependency tracking. There is
 no persistent cache across CLI processes.
 
-The driver reports `runtime-ir-optimize.work_ms` inside `--timings-json`.
-This sums worker time for the eligibility scan, plan construction or lookup,
+For LLVM the driver reports `runtime-ir-optimize.work_ms` inside `--timings-json`.
+C and Cranelift include planning in the corresponding emission and
+lowering times. The LLVM counter sums worker time for the eligibility scan, plan construction or lookup,
 and target selection. The wall time is already included in `codegen-llvm`.
 See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md).
+
+### Portable array fusion
+
+The release driver opts into scalar fusion on the prepared image. It
+preserves the policy when LLVM selects roots. LLVM first tries an
+applicable vector reduction. Selecting a replacement body detaches
+the original statement-indexed plans. Cranelift skips fusion across
+object boundaries when the caller could depend on another object's
+helper body. Development builds retain ordinary lowering.
+
+* A private array of at least 64 u32 elements is filled from index zero
+  through its full extent. The body has fresh scalar temporaries and a
+  single indexed store that discards the previous element. No loop-carried
+  producer state is allowed. The same counter is explicitly reset.
+* Each element is a total expression of the index, constants, by-value
+  scalar parameters and shared input elements at that index. Check the
+  source length before forwarding. Only wrapping arithmetic, bitwise
+  operations, counts, copies and wrapping or previously proved conversions
+  are eligible. Division, checked arithmetic that can abort and opaque
+  calls prevent fusion. A direct wrapping helper needs the existing
+  whole-body check.
+* The consumer can branch, compare, wrap, accumulate or perform checked
+  scalar operations. It cannot change parameters, store through an address,
+  expose the array or reuse producer temporaries. Each original read
+  supplies its own checked index of the same type as the producer index.
+  Thus a read at j computes exactly the expression the producer stored
+  at j. Cloning the steps just before that read preserves short-circuit
+  control flow. Separate temporaries keep two reads of one instruction
+  distinct. The original counter bounds and overflow modes stay in force.
+* Work is limited to 128 input statements, 96 locals, eight steps per
+  element and sixteen substituted steps. Selection accepts a single read
+  site or two sites for a one-step map. More expensive candidates can be
+  measured independently. Read counts describe source sites.
+
+[Cross-backend measurements and negative results](../../../perf/runtime/PORTABLE.md).
 
 ## Runtime IR verification
 
