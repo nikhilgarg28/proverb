@@ -5939,3 +5939,31 @@ Available disk space limited the recorded xtask control to small.
 Serial / parallel checking went from 125.98 / 112.90 to 109.12 /
 100.43 ms. Erasure went from 3.85 / 2.81 to 3.36 / 2.34. This
 control does not exercise reuse across targets.
+
+### M24 — Check cold AOT and scheduling alternatives
+
+Repeated the preceding M28 cold 10K AOT comparison with the same two
+binaries and matching images, alternating which ran first. The six
+original pairs had median first result 1,605 → 1,864 ms. In 16 more
+pairs this was 1,634 → 1,640 ms (eight wins), CPU 2,559 → 2,553 ms
+and production loading 514 → 499 ms. The original production loading
+spike did not repeat. Across all 22 pairs first result was still
+1,634 → 1,736 ms, median paired difference +36 ms, and CPU 2,559 →
+2,712 ms. Keep cold AOT open.
+
+Against d422712be, tried three schedules with 50 alternating pairs
+each on the prepared, populated, two-module 10K method edit above.
+All times below are median ms to first result. None shipped.
+
+| Schedule | Jitter | Jitter CPU | AOT |
+| --- | --- | --- | --- |
+| Read first request and prepare Gravel during initialization | 36.32 → 39.59 | 71.57 → 72.73 | 58.36 → 62.21 |
+| Also give executable identity the full pool first | 32.60 → 37.47 | 64.60 → 70.87 | 52.69 → 55.09 |
+| Full pool first, ordinary request reader | 33.76 → 37.39 | 65.53 → 69.63 | 55.61 → 57.43 |
+
+In the last trial nominal initialization fell from 11.93 to 6.68 ms,
+but the first request waited for library restoration. Initialization,
+request and production loading together went from 18.41 to 21.23 ms.
+In a separate 40-edit Jitter trace, lazy object delivery took 2.62 ms
+including 0.47 ms code generation, ORC linking 1.39 ms, and concurrent
+promotion 2.10 ms. Promotion overlaps execution.
