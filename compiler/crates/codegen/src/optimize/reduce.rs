@@ -1,5 +1,6 @@
 //! Closed reductions. Accept only a complete, side-effect-free function.
 //! Erased facts are inputs. This pass never constructs or searches for proofs.
+mod threshold;
 use super::{
     Plan,
     facts::{Facts, Projection, element, word, wrapping},
@@ -8,6 +9,7 @@ use Operand::{Read, U32};
 use Stmt::{Assign, Loop};
 use Value::{Prim, Use};
 use proverb_erase::*;
+pub use threshold::{Stream, Threshold, ThresholdOp};
 
 #[derive(Clone, Copy)]
 pub enum Input {
@@ -416,6 +418,7 @@ pub struct Dot {
 }
 
 pub enum Reduction {
+    Threshold(Threshold),
     Dot(Dot),
     Sad(Sad),
     ByteProduct { x: LocalId, y: LocalId, count: u64 },
@@ -426,7 +429,7 @@ pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduc
     if f.statements.len() > 128 || f.params.len() > 3 || p.types[f.result.0] != Type::U32 {
         return None;
     }
-    let m = Match {
+    let matcher = || Match {
         p,
         facts,
         plan,
@@ -439,7 +442,10 @@ pub(super) fn recognize(p: &Program, facts: &Facts, plan: &Plan) -> Option<Reduc
             Assign(_, Value::ArrayRepeat(_)),
             Assign(_, Value::ArrayRepeat(_)),
             ..,
-        ] => m.dot(&top).map(Reduction::Dot),
-        _ => m.bytes(&top),
+        ] => matcher().dot(&top).map(Reduction::Dot),
+        _ => matcher()
+            .threshold(&top)
+            .map(Reduction::Threshold)
+            .or_else(|| matcher().bytes(&top)),
     }
 }

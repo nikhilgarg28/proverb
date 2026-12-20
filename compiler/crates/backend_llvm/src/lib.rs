@@ -301,6 +301,12 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     let loops = if avx512 {
         ir.push_str("!0 = distinct !{!0, !1}\n!1 = !{!\"llvm.loop.vectorize.enable\", i1 false}\n");
         ir.push_str("declare i32 @llvm.vector.reduce.add.v64i32(<64 x i32>)\n");
+        ir.push_str("declare <16 x i32> @llvm.x86.avx512.permvar.si.512(<16 x i32>, <16 x i32>)\n");
+        ir.push_str(
+            "declare <16 x i32> @llvm.vector.extract.v16i32.v64i32(<64 x i32>, i64 immarg)\n",
+        );
+        ir.push_str("declare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)\n");
+        ir.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\n");
         // Each affine prefix iteration already carries 64 independent words.
         ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
         #[cfg(target_arch = "x86_64")]
@@ -316,7 +322,9 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ir.push_str("declare <16 x i32> @llvm.x86.avx512.vpdpbusd.512(<16 x i32>, <16 x i32>, <16 x i32>)\n");
         }
         if bytes {
-            ir.push_str("declare <16 x i32> @llvm.x86.avx512.pmaddw.d.512(<32 x i16>, <32 x i16>)\ndeclare i32 @llvm.vector.reduce.add.v16i32(<16 x i32>)\n");
+            ir.push_str(
+                "declare <16 x i32> @llvm.x86.avx512.pmaddw.d.512(<32 x i16>, <32 x i16>)\n",
+            );
             ir.push_str("declare <8 x i64> @llvm.x86.avx512.psad.bw.512(<64 x i8>, <64 x i8>)\ndeclare i64 @llvm.vector.reduce.add.v8i64(<8 x i64>)\n");
             ir.push_str("!6 = distinct !{!6, !7}\n!7 = !{!\"llvm.loop.unroll.count\", i32 4}\n");
         }

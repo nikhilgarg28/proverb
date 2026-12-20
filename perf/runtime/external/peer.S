@@ -7,6 +7,37 @@
 .type bench,@function
 bench:
     xor eax, eax
+#ifdef changes
+    // Compare 64 dwords. Carry the last predicate across blocks.
+    mov ecx, 1700000000
+    vpbroadcastd zmm0, ecx
+    xor edx, edx
+    cmp DWORD PTR [rdi], ecx
+    setb dl
+    shl rdx, 63
+    lea rcx, [rdi+32768]
+.p2align 5
+.Lchanges:
+    vpcmpnleud k1, zmm0, [rdi]
+    vpcmpnleud k2, zmm0, [rdi+64]
+    vpcmpnleud k3, zmm0, [rdi+128]
+    vpcmpnleud k4, zmm0, [rdi+192]
+    kunpckwd k5, k2, k1
+    kunpckwd k6, k4, k3
+    kunpckdq k7, k6, k5
+    kmovq rsi, k7
+    mov r8, rsi
+    shld r8, rdx, 1
+    xor r8, rsi
+    mov rdx, rsi
+    popcnt r8, r8
+    add eax, r8d
+    add rdi, 256
+    cmp rdi, rcx
+    jne .Lchanges
+    vzeroupper
+    ret
+#else
     vpxord zmm0, zmm0, zmm0
     vpxord zmm1, zmm1, zmm1
     vpxord zmm2, zmm2, zmm2
@@ -24,7 +55,11 @@ bench:
 #else
     mov ecx, 0xff000000
 #endif
+#ifdef classify
+    vbroadcasti64x4 zmm4, [rip+.Lweights]
+#else
     vpbroadcastd zmm4, ecx
+#endif
 #ifdef adjacent
     vpbroadcastd zmm5, DWORD PTR [rdi]
     vpandd zmm5, zmm5, zmm4
@@ -43,6 +78,9 @@ bench:
     .else
         vpdpbusd zmm12, zmm6, zmm4
     .endif
+#elif defined(classify)
+    vpsrld zmm6, ZMMWORD PTR [rdi+rax+\off], 29
+    vpermd zmm8, zmm6, zmm4
 #elif defined(adjacent)
     vpandd zmm6, zmm4, [rdi+rax+\off]
     valignd zmm7, zmm6, zmm5, 15
@@ -104,12 +142,19 @@ bench:
     vpaddd xmm0, xmm0, xmm1
     vpshufd xmm1, xmm0, 0x4e
     vpaddd xmm0, xmm0, xmm1
-#if defined(wide) || defined(product)
+#if defined(wide) || defined(product) || defined(classify)
     vpshufd xmm1, xmm0, 0xb1
     vpaddd xmm0, xmm0, xmm1
 #endif
     vmovd eax, xmm0
     vzeroupper
     ret
+#endif
 .size bench,.-bench
+#ifdef classify
+.section .rodata
+.p2align 5
+.Lweights:
+    .long 17,-5,-5,-5,53,53,53,9
+#endif
 .section .note.GNU-stack,"",@progbits

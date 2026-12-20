@@ -40,6 +40,7 @@ fn main() {
     assert!(fresh.emitted_functions().eq(ids.iter().copied()));
     let mut planned = 0;
     let mut fills = 0;
+    let mut threshold = 0;
     let (mut dot, mut sad, mut product) = (0, 0, 0);
     for &id in &ids {
         if let Some(a) = cached.optimization(id) {
@@ -48,6 +49,7 @@ fn main() {
             planned += 1;
             fills += a.plan.fills().count();
             match &a.plan.reduction {
+                Some(Reduction::Threshold(_)) => threshold += 1,
                 Some(Reduction::Dot(_)) => dot += 1,
                 Some(Reduction::Sad(_)) => sad += 1,
                 Some(Reduction::ByteProduct { .. }) => product += 1,
@@ -56,7 +58,7 @@ fn main() {
         }
     }
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)

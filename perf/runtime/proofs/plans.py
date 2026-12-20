@@ -21,7 +21,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         probe = compile_probe(HERE / "plans.rs", root / "probe")
-        print("case,functions,planned,fills,dot,sad,byte_product,fresh_ns,reused_ns")
+        print("case,functions,planned,fills,dot,sad,byte_product,threshold,fresh_ns,reused_ns")
         for name, source in sorted(sources.items()):
             core, ir = root / "core.json", root / "ir.json"
             core.write_text(command(args.driver, "elab", source, "--core"))

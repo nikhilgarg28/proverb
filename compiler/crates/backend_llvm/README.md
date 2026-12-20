@@ -120,7 +120,35 @@ keeps ordinary lowering. No source names or benchmark constants select a rule.
   modulo 2³². A right shift by at least eight followed by XOR with
   the original word cannot affect the high byte.
 
-See [external input tests and assembly](../../../perf/runtime/external/README.md).
+* [Threshold reductions](../codegen/src/optimize/reduce/threshold.rs)
+  accept either a shared array of unsigned words or one complete private
+  affine fill. Every use of the stream must be accounted for. Only the
+  modular sum can escape. A comparison of a shifted word with `t` can
+  compare the original word with `t << k` when the shifted threshold
+  fits in a word. This uses the original wrapping arithmetic and introduces
+  no no-wrap flags.
+  * For a chain of up to eight ordered constant cutoffs, the common
+    number of trailing zeros determines the required high bits. If one
+    through four bits suffice, every possible input in a slot gets the
+    same weight. The [selector](src/tuning.rs) expands repeated weights
+    into a 16-entry table. [Lowering](src/lower/threshold.rs) requests
+    a register permutation and accumulates four independent wrapping sums.
+  * For neighboring comparisons against the same cutoff, complementing
+    both predicates preserves inequality. On little-endian x86 the first
+    lane becomes the low bit. A funnel shift inserts the preceding block's
+    last predicate. Seed it with the first predicate itself to suppress
+    a false leading transition. XOR and population count then count each
+    adjacent change exactly once. The last word is never paired with a
+    fictitious successor.
+  * Both paths require whole blocks of 64 words and AVX-512F, with a minimum
+    of 256 words for shared arrays and 1,024 for generated streams. Only
+    the permutation is target-specific. LLVM selects the instructions for
+    comparison, funnel shift and population count on the chosen CPU.
+    Unsupported shapes retain the original consumer and may still use
+    an independent affine prefix.
+
+See [threshold measurements](../../../perf/runtime/THRESHOLDS.md) and
+[external input tests and assembly](../../../perf/runtime/external/README.md).
 
 ### Proofs and integer lowering
 
