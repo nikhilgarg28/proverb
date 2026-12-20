@@ -54,13 +54,13 @@ impl<'p> Functions<'p> {
         let mut slots = vec![None; p.fns.len()];
         let mut order = Vec::with_capacity(p.bodies.len());
         let mut body_error = None;
-        for (i, (n, _)) in p.bodies.iter().enumerate() {
+        for (i, n) in p.bodies.names().enumerate() {
             let Some(&id) = names.get(n).filter(|&&id| id < p.fns.len()) else {
-                body_error.get_or_insert((n.as_str(), "a body with no signature"));
+                body_error.get_or_insert((n, "a body with no signature"));
                 continue;
             };
             if slots[id].is_some() {
-                body_error.get_or_insert((n.as_str(), "duplicate function body"));
+                body_error.get_or_insert((n, "duplicate function body"));
                 continue;
             }
             slots[id] = Some(Slot::Ordinary(i));
@@ -147,8 +147,14 @@ impl<'p> Functions<'p> {
             .iter()
             .map(|(n, (s, b))| (n.as_str(), s, b.as_ref()))
     }
-    fn ordinary_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
-        self.directory.order.iter().map(|&id| self.row(id))
+    fn ordinary_bodies(&self, checked: usize) -> impl Iterator<Item = Function<'p>> + '_ {
+        // Non-erased library bodies have no cycle checks or client jobs.
+        self.directory
+            .order
+            .iter()
+            .enumerate()
+            .filter(move |&(i, &id)| i >= checked || self.p.fns[id].1.erased)
+            .map(|(_, &id)| self.row(id))
     }
     fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
         (0..self.p.erased_fns.len()).map(|i| self.row(self.p.fns.len() + i))
@@ -171,7 +177,7 @@ impl<'p> Functions<'p> {
         base: Option<&'a Program>,
     ) -> impl Iterator<Item = Body<'p>> + 'a {
         self.inline_bodies()
-            .chain(self.ordinary_bodies())
+            .chain(self.ordinary_bodies(base.map_or(0, |p| p.bodies.len())))
             .filter_map(move |r| {
                 let (slot, body) = r.body?;
                 let checked = base.is_some_and(|p| match slot {

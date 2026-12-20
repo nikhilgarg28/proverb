@@ -251,3 +251,11 @@ regression. New language features are outside these gates.
   down from 561 and 569. Combined median erasure is 3.45 ms AOT and
   3.57 ms Jitter. See the [log](compile-time-log.md) for paired results.
   Checking and erasure still exceed the one-body and premium gates.
+- M25 now indexes ordinary statements in the compiler-stamped sysroot.
+  The producer uses Core's admission visitor and the same instance
+  requests used for generic sharing. The fresh 10K method edit read
+  six of 463 library bodies. Median body restoration fell from over
+  6 ms to 0.45 ms and full initialization from about 14.8 to 13.1 ms.
+  Executable identity still took over 12 ms. The [log](compile-time-log.md)
+  records the cold controls, warm AOT regression and 100K outlier.
+  Keep the initialization gate open.

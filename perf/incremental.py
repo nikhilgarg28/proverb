@@ -131,6 +131,12 @@ def check(row, workload, full):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
+            # Account for eager admission rows too. A directory containing
+            # just a handful of deferred rows cannot satisfy this bound.
+            table, = records(row, "library-bodies", 1)
+            if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
+                    or table["eager"] + table["decoded"] > 12):
+                raise RuntimeError(f"unrelated library statements decoded {table}")
             # Require a small linked closure even if an implementation
             # could reuse every one of the disconnected library roots.
             for name in ("erased-instance", "linked-instance", "verified-ir-body"):

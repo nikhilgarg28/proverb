@@ -7066,7 +7066,7 @@ impl Snapshot {
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
         };
-        let bodies = p.bodies.iter().skip(prefix).cloned().collect();
+        let bodies = p.bodies.iter_after(prefix).cloned().collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -7411,7 +7411,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
 /// cannot certify a change set. Only shared immutable pages can skip
 /// comparison. Never carry provisional edits across a failed check.
 struct RuntimeBase {
-    bodies: crate::layered::LayeredVec<(String, Stmt)>,
+    bodies: super::Bodies,
     directory: std::sync::Arc<super::functions::Directory>,
     client_jobs: usize,
 }
@@ -7693,8 +7693,7 @@ fn check_program_bodies(
             if old.bodies.len() != p.bodies.len() - prefix {
                 let live: std::collections::HashSet<_> = p
                     .bodies
-                    .iter()
-                    .skip(prefix)
+                    .iter_after(prefix)
                     .map(|(n, _)| n.as_str())
                     .collect();
                 old.bodies.retain(|name, _| {

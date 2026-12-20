@@ -20,8 +20,10 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
+pub use bodies::Bodies;
 use serde::{Deserialize, Serialize};
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
@@ -1482,7 +1484,7 @@ pub struct Program {
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: LayeredVec<(String, Stmt)>,
+    pub bodies: Bodies,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
@@ -1604,7 +1606,7 @@ impl Program {
             impls: self.impls.into_suffix(base.impls.len()).collect(),
             fns: self.fns.into_suffix(base.fns.len()).collect(),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
-            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),

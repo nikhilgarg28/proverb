@@ -33,7 +33,7 @@ impl Rows {
                 |r| hash(&p.fns[r.signature].0),
             );
         }
-        for (i, (name, _)) in p.bodies.iter().enumerate() {
+        for (i, name) in p.bodies.names().enumerate() {
             let row = table
                 .find_mut(hash(name), |r| p.fns[r.signature].0 == *name)
                 .expect("checked body has a signature");
@@ -74,14 +74,17 @@ impl<'p> super::Cx<'p> {
     }
 
     pub(super) fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+        Some(&self.p.bodies[self.body_slot(name)?].1)
+    }
+
+    pub(super) fn body_slot(&self, name: &str) -> Option<usize> {
         let p = self.p;
         let index = &self.functions;
         let slot = index.rows.get(p, name)?.body?;
-        let (found, body) = &p.bodies[slot];
-        if found == name {
-            return Some(body);
+        if p.bodies.name(slot) == name {
+            return Some(slot);
         }
         let repaired = index.reordered.get_or_init(|| Rows::new(p));
-        Some(&p.bodies[repaired.get(p, name)?.body?].1)
+        repaired.get(p, name)?.body
     }
 }

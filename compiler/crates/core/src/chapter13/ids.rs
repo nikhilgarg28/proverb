@@ -238,7 +238,7 @@ impl Program {
                 b.ids(m);
             }
         });
-        named(&mut self.bodies, m, Stmt::ids);
+        named(self.bodies.iter_mut(), m, Stmt::ids);
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }

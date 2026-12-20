@@ -1251,11 +1251,17 @@ target may rebuild the generic graph on that edit. A target library built in thi
 rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only
-declarations (including erased functions). `decode-bodies` covers ordinary
-bodies on their own worker. Both use independent checked term ID
-decoders. The incremental suite requires each part to be consumed once,
+declarations (including erased functions). `decode-bodies` reads the
+directory of ordinary bodies and any statements required for type
+admission. Both workers use independent checked term ID decoders. The incremental suite requires each part to be consumed once,
 accounting for the complete section including the 40-byte envelope.
 `freeze` and `admit` are nested in `freeze-admit`.
+
+The `library-bodies` record counts mapped rows, distinct rows decoded
+through the end of the request, and rows loaded eagerly. Fresh Gravel
+body projections may touch at most twelve ordinary library bodies in
+total. This includes any eager admission work. Full outputs and clean
+comparisons can demand the entire image.
 
 Run the library tests with
 `cargo test --release --locked -p proverb-core -p proverb-elab -p proverb-sysroot --lib`.

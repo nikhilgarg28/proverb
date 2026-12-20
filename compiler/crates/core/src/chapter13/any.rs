@@ -646,7 +646,7 @@ pub(super) fn same_admission_inputs(a: &Stmt, b: &Stmt) -> bool {
     before == after
 }
 
-fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
+pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     loop {
         s = match s {
             Stmt::Var { ty, rest, .. } => {
@@ -735,9 +735,8 @@ impl BodyTypes {
         Self {
             ordinary: p
                 .bodies
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (_, body))| contributes(body).then_some(i))
+                .admission()
+                .filter_map(|(i, body)| contributes(body).then_some(i))
                 .collect(),
             ordinary_len: p.bodies.len(),
             inline: p
@@ -756,12 +755,7 @@ impl BodyTypes {
         self.ordinary
             .iter()
             .map(|&i| &p.bodies[i].1)
-            .chain(
-                p.bodies
-                    .iter()
-                    .skip(self.ordinary_len)
-                    .map(|(_, body)| body),
-            )
+            .chain(p.bodies.iter_after(self.ordinary_len).map(|(_, body)| body))
             .chain(
                 self.inline
                     .iter()

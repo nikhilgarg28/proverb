@@ -143,10 +143,7 @@ impl Library {
         let definitions = std::mem::take(&mut header.definitions).write_image()?;
         let bodies = std::mem::take(&mut header.bodies);
         let (program, env) = c::terms::with_ids(&mut st, || {
-            let program = pair(
-                &postcard::to_allocvec(&header)?,
-                &postcard::to_allocvec(&bodies)?,
-            );
+            let program = pair(&postcard::to_allocvec(&header)?, &bodies.write_image()?);
             Ok::<_, postcard::Error>((program, self.env.write_image()?))
         })?;
         Ok(container::write(
@@ -513,6 +510,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
+    let program_end = program.end;
     let (program, bodies) = trace.measure("validate-program", program.len(), || {
         split_pair(&bytes[program])
     })?;
@@ -558,8 +556,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         let runtime = worker()
             .spawn_scoped(s, || {
                 trace.measure("decode-bodies", bodies.len(), || {
-                    let mut ids = Store::over(frozen.clone());
-                    c::terms::with_ids(&mut ids, || decode_table(bodies))
+                    c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
                 })
             })
             .ok()?;
@@ -642,10 +639,34 @@ mod tests {
         let (tables, loaded) = back.env.image_work();
         assert!(tables > 0);
         assert_eq!(loaded, 0);
+        let (rows, decoded) = back.program.bodies.image_work();
+        assert!(rows > 0);
+        assert_eq!(decoded, 0);
         let clone = back.program.clone();
+        // Sharing decisions consult exact calls and address requests even
+        // when the enclosing body has not been materialized.
+        let calls = |bodies: &c::Bodies, i| {
+            use proverb_core::generics::chapter13::InstanceUse;
+            let mut result = Vec::new();
+            bodies.imports(i, |u| {
+                result.push(match u {
+                    InstanceUse::Call(t) => Ok(t.clone()),
+                    InstanceUse::Address(n, ts) => Err((n.to_owned(), ts.to_vec())),
+                })
+            });
+            result
+        };
+        for i in 0..clone.bodies.len() {
+            assert_eq!(calls(&clone.bodies, i), calls(&library.program.bodies, i));
+        }
+        assert_eq!(clone.bodies.image_work(), (rows, 0));
+        let mut fork = clone.clone();
+        fork.bodies[0].0.push_str("_edited");
+        assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
         assert_eq!(clone.definitions[0], library.program.definitions[0]);
         assert_eq!(back.program.definitions.image_work(), (defs, 1));
         assert_eq!(back.program, library.program);
+        assert_eq!(back.program.bodies.image_work(), (rows, rows));
         assert_eq!(back.env, library.env);
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);

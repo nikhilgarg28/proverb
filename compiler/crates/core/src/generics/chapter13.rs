@@ -86,7 +86,7 @@ pub struct GrowthSession {
 #[derive(Clone)]
 struct Pages {
     functions: LayeredVec<(String, FnSig)>,
-    bodies: LayeredVec<(String, Stmt)>,
+    bodies: crate::chapter13::Bodies,
 }
 impl Pages {
     fn preserves(&self, p: &Program, old: &Finite) -> bool {
@@ -105,15 +105,25 @@ impl Pages {
 struct Finite {
     names: FxSet<String>,
     functions: LayeredVec<(String, FnSig)>,
-    library: Arc<Vec<(String, Stmt)>>,
+    library: Arc<Vec<crate::chapter13::bodies::Row>>,
     bodies: Vec<(String, Vec<SavedUse>)>,
     traits: LayeredVec<TraitDecl>,
     impls: LayeredVec<Impl>,
 }
 
-enum SavedUse {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) enum SavedUse {
     Call(Target),
     Address(String, Vec<Ty>),
+}
+
+impl From<InstanceUse<'_>> for SavedUse {
+    fn from(request: InstanceUse<'_>) -> Self {
+        match request {
+            InstanceUse::Call(t) => Self::Call(t.clone()),
+            InstanceUse::Address(g, types) => Self::Address(g.to_owned(), types.to_vec()),
+        }
+    }
 }
 
 fn generic(row: &(String, FnSig)) -> bool {
@@ -133,14 +143,7 @@ impl Finite {
         for (name, body) in clients {
             if names.contains(name) {
                 let mut calls = vec![];
-                instance_uses(body, |request, _| {
-                    calls.push(match request {
-                        InstanceUse::Call(t) => SavedUse::Call(t.clone()),
-                        InstanceUse::Address(g, types) => {
-                            SavedUse::Address(g.to_owned(), types.to_vec())
-                        }
-                    })
-                });
+                instance_uses(body, |request, _| calls.push(request.into()));
                 bodies.push((name.clone(), calls));
             }
         }
@@ -341,7 +344,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
     let mut solved = crate::intern::FxMap::default();
     let mut flows = vec![];
     let mut origins = vec![];
-    for (name, body) in &p.bodies {
+    for (name, body) in p.bodies.iter() {
         let Some(src) = functions.get(name.as_str()) else {
             continue;
         };

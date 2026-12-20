@@ -155,6 +155,10 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             timings.stages.push(
                 serde_json::json!({"stage":"library-definitions","rows":rows,"decoded":decoded}),
             );
+            let (rows, decoded) = library.program.bodies.image_work();
+            timings
+                .stages
+                .push(serde_json::json!({"stage":"library-bodies","rows":rows,"decoded":decoded,"eager":library.program.bodies.len()-rows}));
             let (rows, decoded) = library.env.image_work();
             timings.stages.push(
                 serde_json::json!({"stage":"library-elaboration","rows":rows,"decoded":decoded}),

@@ -4378,3 +4378,89 @@ The recorded small xtask control went from 113.88 / 91.92 to
 111.19 / 88.38 ms serial / parallel checking. Erasure went from
 4.35 / 4.17 to 3.49 / 1.68 ms. Available storage precluded a larger
 xtask control.
+
+### M25 — read ordinary library statements on demand
+
+Compare 5889d1c68 with the indexed body image. Keep the release build,
+two jobs and CPUs 0–3. Each binary has a matching prepared sysroot,
+an independent project at an equal-length path, a warm OS cache and its
+own populated Gravel store after sample zero. Use the previous M28
+method-edit command with `--baseline-sysroot`. Alternate order for each
+pair. Times are median / p95 in ms. Exit is the additional wait after
+completion. Each warm series has one exit.
+
+The producer runs the normal visitor for admission inputs. It stores
+bodies with such inputs for eager decoding. For every other row it saves
+the exact call targets and address requests used in generic ABI selection
+and the store-relative term and shape references. The same digest covers
+declarations, projections and payloads. Opening the directory checks
+the IDs against the validated frozen term layer. Reading a statement
+checks the IDs again and memoizes it across forks. A mutation detaches
+the row. The optimization is confined to the stamped toolchain image.
+Ordinary Core inputs, source edits and interchange still supply complete
+statements. Full verification can demand them all.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.73 / 49.28 | 74.43 / 529.68 | 75.76 / 531.88 | 8.85 / 43.42 |
+| 100 | AOT | candidate | 8 | 11.96 / 15.71 | 64.09 / 82.35 | 65.41 / 83.74 | 5.80 / 21.77 |
+| 100 | Jitter | baseline | 8 | 15.83 / 19.61 | 61.16 / 77.96 | 62.47 / 79.38 | 7.99 / 13.86 |
+| 100 | Jitter | candidate | 8 | 14.48 / 19.86 | 60.50 / 71.11 | 62.34 / 72.30 | 10.59 / 30.18 |
+| 10,000 | AOT | baseline | 100 | 14.86 / 24.00 | 69.67 / 117.95 | 71.02 / 119.25 | 6.01 / 10.29 |
+| 10,000 | AOT | candidate | 100 | 13.13 / 17.80 | 66.23 / 101.15 | 67.56 / 102.56 | 5.98 / 10.36 |
+| 10,000 | Jitter | baseline | 100 | 14.84 / 20.43 | 57.66 / 81.43 | 58.97 / 82.73 | 7.25 / 9.82 |
+| 10,000 | Jitter | candidate | 100 | 13.10 / 20.11 | 52.60 / 71.56 | 54.03 / 73.90 | 6.85 / 13.40 |
+| 100,000 | AOT | baseline | 8 | 15.76 / 20.18 | 72.69 / 91.64 | 74.05 / 92.82 | 6.47 / 10.03 |
+| 100,000 | AOT | candidate | 8 | 13.86 / 20.29 | 72.12 / 919.65 | 73.45 / 921.26 | 6.08 / 16.83 |
+| 100,000 | Jitter | baseline | 8 | 15.12 / 15.91 | 63.76 / 71.06 | 65.10 / 72.37 | 7.78 / 9.32 |
+| 100,000 | Jitter | candidate | 8 | 14.91 / 16.19 | 57.50 / 60.31 | 58.78 / 61.62 | 8.71 / 10.79 |
+| 100 | AOT | baseline warm | 30 | — | 33.53 / 190.04 | 35.32 / 202.52 | 14.79 |
+| 100 | AOT | candidate warm | 30 | — | 35.02 / 360.00 | 36.42 / 361.76 | 28.27 |
+| 100 | Jitter | baseline warm | 30 | — | 8.62 / 22.30 | 9.82 / 23.44 | 9.64 |
+| 100 | Jitter | candidate warm | 30 | — | 8.67 / 13.58 | 9.99 / 14.92 | 12.12 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.40 / 53.83 | 40.87 / 55.00 | 216.75 |
+| 10,000 | AOT | candidate warm | 30 | — | 40.62 / 62.68 | 41.68 / 64.14 | 249.73 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.41 / 10.39 | 9.58 / 11.58 | 167.44 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.52 / 11.71 | 9.55 / 13.24 | 167.03 |
+
+All 200 fresh edits at 10K read six of 463 library statement trees.
+Median body restoration went from 6.27 to 0.45 ms AOT and 6.55 to
+0.45 Jitter. Declaration decoding and executable identity overlap that
+work. Identity still took 12.59 and 12.26 ms. Combined checking went
+from 6.72 to 5.99 ms AOT and 7.45 to 6.57 Jitter. Combined erasure fell
+from 2.59 to 1.77 and 3.06 to 1.86 ms. Peak driver RSS fell from about
+68.4 to 64.9 MiB. Aggregate store reads were 3.04 and 4.71 ms.
+
+The candidate won 71 of 100 AOT and 72 of 100 Jitter pairs. Time through
+exit went from 77.06 / 130.64 to 73.30 / 108.74 ms AOT and 66.60 / 96.34
+to 60.69 / 81.43 Jitter. Median process-tree CPU went from 96.48 to
+88.93 ms AOT and 102.14 to 93.30 Jitter. Cold first results at 10K took
+1,736 vs 1,993 ms AOT and 1,596 vs 1,772 Jitter. One cold pair each
+leaves a possible regression open.
+
+An earlier prototype with boxed client rows showed worse 10K tails.
+In 100 fresh pairs its AOT median / p95 went from 67.13 / 89.02 to
+65.98 / 104.07 ms and Jitter from 52.93 / 69.13 to 50.49 / 107.28.
+The biggest delays in that run included linking and test loading.
+The final implementation shares client rows until mutation. Its AOT
+link p95 still went from 27.71 to 33.83 ms. Both runs kept all samples.
+The comparisons cannot isolate the effect of row ownership on tails.
+
+The 100K AOT maximum of 920 ms includes 151 ms of production loading
+and 488 ms of test loading. Store reads consumed 139 ms across both,
+initialization 20 ms. The sample is included in p95, which is the
+maximum of these eight edits. Warm AOT regressed at 100 and 10K. At
+10K the paired median difference was +1.13 ms with 10 of 30 wins.
+Warm Jitter was 8.52 ms with a paired difference of −0.19 ms.
+
+Repeat the 10K fresh command six times with one edit each, new project
+stores and both prepared sysroots, swapping executable roles on alternate
+runs. Compare sample zero separately. Cold median first result went from
+1,642 to 1,626 ms AOT and 1,574 to 1,444 Jitter. Median CPU went from
+2,597 to 2,560 and 2,543 to 2,439 ms. The initial slowdown did not
+repeat consistently. These controls do not establish cold throughput
+on real packages.
+
+The small recorded xtask control went from 140.08 / 135.21 to
+105.58 / 91.19 ms serial / parallel checking and 3.59 / 3.13 to
+3.59 / 2.36 ms erasure. Disk space limited xtask to small.

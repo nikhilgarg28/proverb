@@ -167,7 +167,7 @@ impl LibraryInstances {
             return None;
         }
         // No new definition of a previously bodyless library function.
-        for (name, _) in p.bodies.iter().skip(base.bodies.len()) {
+        for name in p.bodies.names().skip(base.bodies.len()) {
             if cx.fn_id(name)? < base.fns.len() {
                 return None;
             }
