@@ -3127,3 +3127,56 @@ result. Tail instability remains open. At 100K the same method still read
 18/1,039 library definitions, 0/3,093 elaboration rows and 0/334 embedded
 definitions. Median Gravel response grew to 89.87 / 94.25 ms for AOT /
 Jitter. The slowest 100K edits spent 957 / 639 ms in Gravel response.
+
+### M26 — Bulk write-ahead log replay
+
+A control opened each cold fixture after its compiler exited, then called
+Gravel's eager `ShardedDB::close` once before six fresh edits. At 100K this
+cost 254 / 257 ms for AOT / Jitter, including opening the store again.
+Median aggregate response dropped from 90 / 94 to 26 / 30 ms. At 10K,
+the separate flush cost 158 / 173 ms with little benefit to time to result.
+This control was exploratory. The paired comparison below uses ordinary
+process shutdown and includes its cost in the exit column.
+
+Compare 60d0892b6 with 8847d60cb using the same release setup as M25.
+The candidate flushes open shards to immutable runs at shutdown after at
+least 32,768 successfully published rows per owner lifetime. It uses the
+same WAL handoff as the baseline below that threshold. The two small
+sizes are controls. Both versions return the edited value on every run.
+Times are median / nearest-rank p95 in ms. With ten samples, p95 is the
+maximum.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 10 | 18.44 / 31.72 | 133.55 / 220.65 | 134.34 / 230.02 | 11.99 / 59.07 |
+| 100 | AOT | candidate | 10 | 18.73 / 41.33 | 126.21 / 184.12 | 127.60 / 188.55 | 13.32 / 17.21 |
+| 100 | Jitter | baseline | 10 | 15.96 / 22.44 | 122.99 / 243.75 | 124.13 / 247.99 | 13.24 / 31.47 |
+| 100 | Jitter | candidate | 10 | 16.34 / 22.58 | 124.71 / 173.13 | 126.00 / 174.38 | 13.40 / 18.84 |
+| 10,000 | AOT | baseline | 10 | 17.70 / 23.26 | 132.85 / 332.45 | 134.01 / 337.73 | 15.65 / 55.57 |
+| 10,000 | AOT | candidate | 10 | 15.73 / 19.98 | 126.63 / 144.03 | 127.99 / 145.34 | 13.90 / 43.18 |
+| 10,000 | Jitter | baseline | 10 | 15.40 / 19.59 | 122.57 / 548.50 | 123.84 / 549.48 | 14.47 / 22.57 |
+| 10,000 | Jitter | candidate | 10 | 15.32 / 22.21 | 124.71 / 146.56 | 125.96 / 147.77 | 15.28 / 60.87 |
+| 100,000 | AOT | baseline | 10 | 16.06 / 21.72 | 193.39 / 1048.61 | 194.69 / 1050.22 | 31.95 / 37.85 |
+| 100,000 | AOT | candidate | 10 | 17.01 / 21.06 | 150.30 / 435.93 | 151.68 / 468.04 | 12.08 / 347.62 |
+| 100,000 | Jitter | baseline | 10 | 16.18 / 22.88 | 195.75 / 934.03 | 198.16 / 938.69 | 32.05 / 70.41 |
+| 100,000 | Jitter | candidate | 10 | 16.22 / 35.31 | 144.49 / 1045.85 | 145.66 / 1046.11 | 12.35 / 15.04 |
+
+At 100K both runners won 9/10 pairs. Median aggregate Gravel response
+fell from 90.36 to 28.93 ms for AOT and from 87.46 to 25.30 ms for
+Jitter. Median fresh process-tree CPU fell from 265 ms to 170 and 160 ms.
+The AOT outlier spent 253 ms linking. Jitter's worst edit regressed from
+934 to 1,046 ms. Production loading took 735 ms on that edit while all
+cache reads together took 65 ms. Investigate the unaccounted time.
+
+| 100K cold build | Published rows | Completion before / after (ms) | Exit before / after (ms) |
+|---|---:|---:|---:|
+| AOT | 202,527 | 20,074 / 21,078 | 1,700 / 1,876 |
+| Jitter | 202,534 | 20,606 / 23,698 | 1,847 / 2,078 |
+
+One cold sample per runner and version. Shutdown costs matter. The
+checkpoint runs after completion, so it cannot explain the slower cold
+completion in this sample. Replicate cold throughput before closing
+the integration gate. The 10K controls published 20,270 / 20,277 rows.
+The threshold is a heuristic between the observed sizes. It does not
+bound WAL growth over many separate small sessions. Remaining work
+includes measuring shard setup and reducing response below 3 ms.

@@ -124,3 +124,9 @@ regression. New language features are outside these gates.
   the target library. In a8331d1d5 Linux hashes the running executable
   with up to four scoped workers. The bytes covered and digest are the
   same as in the serial fallback. No workers survive to test execution.
+- M26 started in 8847d60cb. Checkpoint large publications once at owner
+  shutdown. A store test checks the WAL and immutable-run paths across
+  statistics resets and worker-count changes. At 100K fresh response
+  dropped from about 90 ms to 25–29 ms. The [measurements](compile-time-log.md)
+  include cold shutdown and outliers. Still open are first-shard costs,
+  copies and the cost of reopening runs as the cache grows.
