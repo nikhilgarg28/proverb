@@ -11,10 +11,12 @@ fn main() -> u32 needs(Abort) {
 ```
 
 Integer ranges copy their remaining bounds into an independent iterator.
-The mapper runs when a consumer requests an item. This prototype accepts
-capture-free unary callbacks that return the same integer type. The
-wrapping addition is local to the callback. The reduction checks every
-prefix and aborts on overflow. Use `checked_sum()` for an `Option` result.
+The mapper runs when a consumer requests an item. The reduction checks
+every prefix and needs Abort. Use `checked_sum()` for an `Option` result.
+See [combinators](iterators/tests/combinators.prvb) for short-circuiting and
+[iterator sources](iterators/tests/sources.prvb) for explicit captures,
+type-changing maps, collection, and loans. The
+[std guide](../std/iter/README.md) lists the current limits.
 
 The [teaching library](iterators/src/lib.prvb) separately implements lazy
 `Take` and `Map` with a named `Scale` mapper and a wrapping reduction.

@@ -44,15 +44,14 @@ fn grammar_examples_cover_clean_syntax() {
         [true, true],
         "include both module and loose examples"
     );
-    // The draft parser has its own entry point. The ordinary formatter
-    // must still read this as an array followed by binary operators.
+    // Explicit modules support direct captures. Loose source keeps the
+    // earlier array and binary-operator interpretation.
     let src = "fn f() { [x] |y| y }";
-    let draft = proverb_syntax::parse_direct_captures(src);
-    assert!(draft.diags.is_empty());
+    let loose = proverb_syntax::parse(src);
+    assert!(loose.diags.is_empty());
     for kind in [Kind::CaptureList, Kind::Capture] {
-        assert!(draft.tree.all().any(|n| n.kind() == kind));
-        assert!(!covered.contains(&kind));
-        covered.insert(kind);
+        assert!(covered.contains(&kind));
+        assert!(!loose.tree.all().any(|n| n.kind() == kind));
     }
     // EOF is a sentinel. Invalid tokens, reserved spellings and error nodes
     // cannot occur in a clean parse. Check the exact difference so a newly

@@ -88,7 +88,24 @@ impl Tokens {
     /// Copy tokens, preserving adjacency within the subtree. Trivia, such
     /// as a line comment preceding a generic default, cannot eat a splice.
     pub fn capture(node: Node<'_>, text: &str) -> Self {
-        fn visit(stream: &mut Tokens, node: Node<'_>, text: &str, end: &mut Option<u32>) {
+        Self::capture_with(node, text, |_| None)
+    }
+
+    /// Replace selected tokens by declaration identity, retaining adjacency
+    /// for the untouched tokens (including operators and numeric suffixes).
+    pub fn capture_with(node: Node<'_>, text: &str, replace: impl Fn(u32) -> Option<Self>) -> Self {
+        fn visit(
+            stream: &mut Tokens,
+            node: Node<'_>,
+            text: &str,
+            end: &mut Option<u32>,
+            replace: &impl Fn(u32) -> Option<Tokens>,
+        ) {
+            if let Some(tokens) = replace(node.index()) {
+                stream.splice(&tokens);
+                *end = Some(node.span().end);
+                return;
+            }
             if node.is_token() {
                 stream.push(
                     node.kind(),
@@ -98,12 +115,12 @@ impl Tokens {
                 *end = Some(node.span().end);
             } else {
                 for child in node.children() {
-                    visit(stream, child, text, end);
+                    visit(stream, child, text, end, replace);
                 }
             }
         }
         let mut result = Self::default();
-        visit(&mut result, node, text, &mut None);
+        visit(&mut result, node, text, &mut None, &replace);
         result
     }
 
@@ -159,43 +176,10 @@ macro_rules! quote {
     }};
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splices_preserve_tokens_and_reject_incomplete_items_atomically() {
-        let mut text = "struct S<T // comment\n : Copy> {}".to_owned();
-        let mut tree = crate::parse(&text).tree;
-        let original = tree.len();
-        let decl = tree.root().child(Kind::StructItem).unwrap();
-        let mut expansion = Tokens::literal("struct");
-        expansion.splice(&Tokens::ident("Alias"));
-        expansion.splice(&Tokens::capture(decl.child(Kind::Generics).unwrap(), &text));
-        expansion.splice(&Tokens::literal("{}"));
-        expansion.append_items(&mut tree, &mut text).unwrap();
-        assert_eq!(tree.node(original as u32).kind(), Kind::StructItem);
-        assert_eq!(
-            tree.node(original as u32)
-                .child(Kind::Ident)
-                .unwrap()
-                .text(&text),
-            "Alias"
-        );
-        let before = (tree.len(), text.clone());
-        assert!(
-            Tokens::literal("impl {")
-                .append_items(&mut tree, &mut text)
-                .is_err()
-        );
-        assert_eq!((tree.len(), text), before);
-    }
-}
-
 /// Replace disjoint expressions without reparsing the selected module.
 /// Selection has already normalized attributes and removed inactive items.
 /// Remap both text and tree offsets, including pre-selection ordinals.
-pub fn expand_callbacks(
+pub fn expand_expressions(
     parsed: &mut crate::Parsed,
     text: &mut String,
     mut edits: Vec<(u32, Tokens, Tokens)>,
@@ -224,7 +208,7 @@ pub fn expand_callbacks(
             continue;
         };
         let span = node.span();
-        if span.start < prev || node.kind() != Kind::ClosureExpr {
+        if span.start < prev || !matches!(node.kind(), Kind::ClosureExpr | Kind::MethodCall) {
             return false;
         }
         source.push_str(&text[prev as usize..span.start as usize]);
@@ -235,6 +219,8 @@ pub fn expand_callbacks(
             end,
         });
         let mut parser = P::new(&replacement.spellings, &replacement.tokens, vec![]);
+        parser.explicit_modules = true;
+        parser.direct_captures = true;
         parser.expr();
         let (expr, errors) = parser.finish();
         if !errors.is_empty() {
@@ -281,4 +267,37 @@ pub fn expand_callbacks(
     parsed.comments.clear();
     *text = source;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splices_preserve_tokens_and_reject_incomplete_items_atomically() {
+        let mut text = "struct S<T // comment\n : Copy> {}".to_owned();
+        let mut tree = crate::parse(&text).tree;
+        let original = tree.len();
+        let decl = tree.root().child(Kind::StructItem).unwrap();
+        let mut expansion = Tokens::literal("struct");
+        expansion.splice(&Tokens::ident("Alias"));
+        expansion.splice(&Tokens::capture(decl.child(Kind::Generics).unwrap(), &text));
+        expansion.splice(&Tokens::literal("{}"));
+        expansion.append_items(&mut tree, &mut text).unwrap();
+        assert_eq!(tree.node(original as u32).kind(), Kind::StructItem);
+        assert_eq!(
+            tree.node(original as u32)
+                .child(Kind::Ident)
+                .unwrap()
+                .text(&text),
+            "Alias"
+        );
+        let before = (tree.len(), text.clone());
+        assert!(
+            Tokens::literal("impl {")
+                .append_items(&mut tree, &mut text)
+                .is_err()
+        );
+        assert_eq!((tree.len(), text), before);
+    }
 }

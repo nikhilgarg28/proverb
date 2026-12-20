@@ -8411,13 +8411,26 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
     let result = w.run(&["run", "--backend", "c"]);
     assert_eq!(result.status.code(), Some(42), "{}", text(&result));
     for (permission, body, diagnostic) in [
-        ("needs(Abort)", "x.wrapping_add(offset)", "error[P0300]"),
-        ("needs(Abort)", "true", "error[P0200]"),
-        ("", "x", "error[P0224]"),
+        // Discard this adapter to isolate the capture failure from the
+        // unknown associated output a subsequent reduction would see.
+        (
+            "needs(Abort)",
+            "let _ = r.iter().map(|x| x.wrapping_add(offset)); 0u32",
+            "error[P0300]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| true).sum()",
+            "error[P0200]",
+        ),
+        ("", "r.iter().map(|x| x).sum()", "error[P0224]"),
     ] {
-        w.write("src/main.prvb", format!(
-            "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; r.iter().map(|x| {body}).sum() }}"
-        ));
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; {body} }}"
+            ),
+        );
         let out = w.run(&["check"]);
         assert!(
             !out.status.success() && text(&out).contains(diagnostic),
@@ -8425,4 +8438,72 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
             text(&out)
         );
     }
+}
+
+#[test]
+fn spec_compares_associated_bindings_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    for item in ["u32", "u8"] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"
+spec mod api {{
+    pub trait Slot {{ type Item; }}
+    pub fn accept<T: Slot<Item = u32>>(_t: T);
+}}
+impl mod api {{
+    fn accept<T: Slot<Item = {item}>>(_t: T) {{}}
+}}
+fn main() {{}}
+"#
+            ),
+        );
+        let result = w.run(&["check"]);
+        if item == "u32" {
+            success(result);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("error[P0251]"),
+                "{}",
+                text(&result)
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_receiver_lending_follows_direct_lookup() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_receivers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self) -> u32 { self.x } }
+fn main() -> u32 {
+    let owner = Owner { x: 21u32 };
+    owner.get().wrapping_add(owner.x.get())
+}
+"#,
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self, x: u32) -> u32 { x } }
+fn main() { let owner = Owner { x: 21u32 }; let _ = owner.get(); }
+"#,
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("argument"),
+        "{}",
+        text(&out)
+    );
 }

@@ -129,13 +129,12 @@ pub fn parse(text: &str) -> Parsed {
     parse_file(text, false, false)
 }
 
-/// Parse a manifest crate's source, including explicit module declarations.
+/// Parse the pre-RFC 0091 module grammar for existing language fixtures.
 pub fn parse_module(text: &str) -> Parsed {
     parse_file(text, true, false)
 }
 
-/// Parse a module under RFC 0091 for migration tools and syntax tests.
-/// Keep the default grammar until runtime capture lowering is available.
+/// Parse a manifest source with RFC 0091 direct capture headers.
 pub fn parse_direct_captures(text: &str) -> Parsed {
     parse_file(text, true, true)
 }
