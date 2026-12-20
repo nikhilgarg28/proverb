@@ -1928,3 +1928,27 @@ and 1,921 ms for the typed proof relay. The other median stages were
 901 to 971 ms for Core checking and preparation, and 1,949 to 2,262 ms
 for development dictionary lowering and erasure. The relay timings
 include the standard lifetime Resource proofs and varied between runs.
+
+### 2026-12-20, explicit lending and iterator loops
+
+The compiler follows the standard lending accessor's result to a
+`Scope<k>` implementation. The index lives on the trait while the
+indexed associated type spelling in chapter 10 remains unsupported in
+this path. This implements the two derived loans. General scope entry
+and exit methods still require separate work.
+
+A loop over a generic iterator works with a borrowed source, as checked
+by `generic_loop_consumes_a_borrowing_iterator`. Directly specializing
+the loop to a cursor containing a shared handle can still fail. For
+example, inside `using x.lend() as r`, the loop
+`for n in once(r) { visit(n.get()); }` fails with P0200 at the loop.
+Core rejects the generated initial model binding for the iterator.
+Check structural models containing a field with its own model before
+extending this path. The compiler must retain the loop's proof obligations.
+
+Exclusive exit records a write to the parent for loop and branch joins.
+The explicit write followed by a break runs in both profiles. The
+`mutable-scopes-restore-referent` example now reaches its final
+`x + 2u32`. The helper's signature supplies no upper bound for that
+addition, so the checker still reports P0312. The older `*r += 1`
+example still requires lowering a compound assignment through a dereference.

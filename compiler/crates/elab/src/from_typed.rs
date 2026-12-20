@@ -1666,7 +1666,8 @@ fn elaborate_with_reads(
             if f.body.is_none() {
                 match name.as_str() {
                     SHARED_BEGIN => sig.scope_enter = Some(SHARED_END.into()),
-                    SHARED_END => sig.scope_exit = true,
+                    MUT_BEGIN => sig.scope_enter = Some(MUT_END.into()),
+                    SHARED_END | MUT_END => sig.scope_exit = true,
                     _ => {}
                 }
             }
@@ -4329,7 +4330,15 @@ impl Types<'_> {
             Some(item) if item == UNREACHABLE => None,
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
-            Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
+            Some(item)
+                if matches!(
+                    item.as_str(),
+                    "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                ) && f.attrs.trusted
+                    && f.body.is_none() =>
+            {
+                None
+            }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -5653,11 +5662,14 @@ enum Exit {
     Continue(usize),
 }
 
+const MUT_BEGIN: &str = "std::lifetime::begin_mutable";
+const MUT_END: &str = "std::lifetime::end_mutable";
 const SHARED_BEGIN: &str = "std::lifetime::begin_shared";
 const SHARED_END: &str = "std::lifetime::end_shared";
 
 #[derive(Clone)]
 struct ScopeExit {
+    exclusive: bool,
     target: c::Target,
     /// The place `enter` pinned, which the exit call moves.
     pin: c::Place,
@@ -7919,7 +7931,7 @@ impl<'a> Body<'a> {
 
     fn lend(
         &mut self,
-        place: &t::Expr,
+        (place, exclusive): (&t::Expr, bool),
         key: t::LocalId,
         pin: t::LocalId,
         reference: t::LocalId,
@@ -7930,35 +7942,31 @@ impl<'a> Body<'a> {
         let ty = self.ty(place)?;
         let key_local = key;
         let key = self.names[key.0 as usize].clone();
-        let x = self.fresh(&HELD[1..]);
+        let x = self.hold_place(p, exclusive);
         let key_id = self.id(&c::TmTree::Var { x: key.clone() });
         let target = c::Target {
             callee: c::Callee::Fn {
-                g: SHARED_END.into(),
+                g: if exclusive { MUT_END } else { SHARED_END }.into(),
             },
             types: vec![ty.clone()],
             indices: vec![key_id],
         };
-        self.push(Frame::Hold {
-            x: x.clone(),
-            exclusive: false,
-            p,
-        });
-        // `begin_shared` returns the reference and the `Alive` it is read
-        // under as one tuple: the `Alive` part is pinned until the exit
-        // call moves it, and the body's two names are its parts
-        // (`core.check.enter.pinned`).
+        // Entry returns the handle and its pinned token as one tuple.
         let v = self.fresh("entered");
         let part = |f: &str| c::Place::Field {
             p: Box::new(c::Place::Loc { x: v.clone() }),
             f: f.into(),
         };
-        let fact = self.fresh("captured");
+        let facts = if exclusive {
+            vec![]
+        } else {
+            vec![self.fresh("captured")]
+        };
         self.push(Frame::Enter {
             v: v.clone(),
             f: c::Target {
                 callee: c::Callee::Fn {
-                    g: SHARED_BEGIN.into(),
+                    g: if exclusive { MUT_BEGIN } else { SHARED_BEGIN }.into(),
                 },
                 types: vec![ty],
                 indices: vec![],
@@ -7966,7 +7974,7 @@ impl<'a> Body<'a> {
             x: x.clone(),
             key,
             pin: part("1"),
-            facts: vec![fact],
+            facts,
         });
         let depth = self.seg.flow.scope.len();
         let mut elems = vec![];
@@ -7998,6 +8006,7 @@ impl<'a> Body<'a> {
         self.exits.insert(
             x.clone(),
             ScopeExit {
+                exclusive,
                 target,
                 pin: part("1"),
             },
@@ -8029,8 +8038,14 @@ impl<'a> Body<'a> {
             c::RVal::Call {
                 f: exit.target,
                 args: vec![
-                    c::Arg::Shr {
-                        p: c::Place::Loc { x: x.into() },
+                    if exit.exclusive {
+                        c::Arg::Mut {
+                            p: c::Place::Loc { x: x.into() },
+                        }
+                    } else {
+                        c::Arg::Shr {
+                            p: c::Place::Loc { x: x.into() },
+                        }
                     },
                     c::Arg::Val {
                         o: c::Operand::Move { p: exit.pin },
@@ -8664,12 +8679,13 @@ impl<'a> Body<'a> {
         }
         match &e.kind {
             K::Lend {
+                exclusive,
                 place,
                 key,
                 pin,
                 reference,
                 body,
-            } => self.lend(place, *key, *pin, *reference, body, dest),
+            } => self.lend((place, *exclusive), *key, *pin, *reference, body, dest),
             K::Block(b) => self.block(b, dest),
             K::If {
                 cond,
@@ -12490,7 +12506,7 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+    fn hold_place(&mut self, place: c::Place, exclusive: bool) -> String {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
         if exclusive && let Some(parent) = root(&place) {
@@ -12502,6 +12518,11 @@ impl<'a> Body<'a> {
             exclusive,
             p: place,
         });
+        x
+    }
+
+    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        let x = self.hold_place(place, exclusive);
         self.aliases.insert(local, c::Place::Loc { x: x.clone() });
         x
     }

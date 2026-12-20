@@ -1,5 +1,5 @@
-//! Lower a direct callback argument using the selected function's trait
-//! bound. Only the second, ordinary check can admit the generated impl.
+//! Expand callback literals using provisional
+//! type information. Only the second, ordinary check can admit generated code.
 use proverb_resolve::{Def, PackageSource, Resolved, captures};
 use proverb_syntax::{
     Kind as K, Node, Parsed,
@@ -287,29 +287,6 @@ pub(super) fn lower(
             continue;
         }
         let file = resolved.world.file(f.file);
-        // Keep the scope precisely at the receiver evaluation point.
-        // A block expression also preserves short circuiting and siblings.
-        for (&at, loan) in &body.lends {
-            let call = file.parsed.tree.node(at);
-            if call.kind() != K::MethodCall || loan.mode != Mode::Shr {
-                continue;
-            }
-            let mut fresh = format!("_proverb_loan_{}", call.span().start);
-            while file.text.contains(&fresh) {
-                fresh.push('_');
-            }
-            let local = Tokens::ident(fresh);
-            let place = Tokens::capture(file.parsed.tree.node(loan.place), &file.text);
-            let mut suffix = Tokens::default();
-            for part in call.children().skip_while(|c| c.kind() != K::Dot) {
-                suffix.splice(&Tokens::capture(part, &file.text));
-            }
-            edits[slot].push((
-                at,
-                quote!("{ using" [place] ".lend() as" [local] "{" [local] [suffix] "} }"),
-                Tokens::default(),
-            ));
-        }
         for (&at, call) in &body.calls {
             let node = file.parsed.tree.node(at);
             let Some(c) = node.child(K::Args).and_then(|a| {

@@ -10,28 +10,99 @@ fn pair(a: u32, b: u32) -> (u32, u32) {
 }
 
 #[test]
-fn shared_receiver_ends_before_the_next_argument() needs(Abort) {
+fn shared_scope_ends_before_the_next_argument() needs(Abort) {
     let mut x = 20u32;
-    let first = pair(x.get(), bump(&mut x));
+    let first = pair(using x.lend() as r { r.get() }, bump(&mut x));
     assert(first.0 == 20u32);
     assert(first.1 == 21u32);
-    let second = pair(bump(&mut x), x.get());
+    let second = pair(bump(&mut x), using x.lend() as r { r.get() });
     assert(second.0 == 22u32);
     assert(second.1 == 22u32);
 }
 
 #[test]
-fn shared_receiver_matches_explicit_lending() needs(Abort) {
+fn shared_scope_covers_the_reduction() needs(Abort) {
     let x = 21u32;
-    let implicit = once(x.get()).map(|n| n.wrapping_add(n)).sum();
-    using x.lend() as r {
-        assert(implicit == once(r).copied().map(|n| n.wrapping_add(n)).sum());
-    }
-    assert(implicit == 42u32);
+    let total = using x.lend() as r {
+        once(r).copied().map(|n| n.wrapping_add(n)).sum()
+    };
+    assert(total == 42u32);
 }
 
 #[test]
-fn shared_receiver_in_callback_reads_each_item() needs(Abort) {
+fn callback_opens_its_own_scope() needs(Abort) {
     let numbers = 1u32..4u32;
-    assert(numbers.iter().map(|n| n.get()).sum() == 6u32);
+    assert(numbers.iter().map(|n| using n.lend() as r { r.get() }).sum() == 6u32);
+}
+
+#[test]
+fn exclusive_scope_restores_the_owner() needs(Abort) {
+    let mut x = 1u32;
+    using x.lend_mut() as mut r {
+        r.deref_mut() = 42u32;
+        assert(r.freeze().get() == 42u32);
+    }
+    assert(x == 42u32);
+}
+
+#[test]
+fn disjoint_fields_can_be_lent_together() needs(Abort) {
+    let mut pair = (1u32, 42u32);
+    using pair.0.lend_mut() as mut left {
+        using pair.1.lend() as right {
+            left.deref_mut() = right.get();
+        }
+    }
+    assert(pair.0 == 42u32);
+}
+
+#[test]
+fn explicit_scope_surrounds_the_loop() needs(Abort) {
+    let mut x = 41u32;
+    let mut total = 0u32;
+    using x.lend() as r {
+        for n in once(1u32) {
+            total = total.wrapping_add(r.get()).wrapping_add(n);
+        }
+    }
+    assert(total == 42u32);
+    assert(bump(&mut x) == 42u32);
+}
+
+#[test]
+fn in_place_iteration_resumes_after_break() needs(Abort) {
+    let mut it = 41u32..43u32;
+    for n in &mut it {
+        assert(n == 41u32);
+        break;
+    }
+    assert(it.next() == Some(42u32));
+}
+
+fn sum_stream<I: Iterator<Item = u32>>(stream: I) -> u32 needs(&I::Needs) {
+    let mut total = 0u32;
+    for n in stream {
+        total = total.wrapping_add(n);
+    }
+    total
+}
+
+#[test]
+fn generic_loop_consumes_a_borrowing_iterator() needs(Abort) {
+    let x = 42u32;
+    using x.lend() as r {
+        assert(sum_stream(once(r).copied()) == 42u32);
+    }
+}
+
+#[test]
+fn breaking_from_an_exclusive_scope_restores_the_owner() needs(Abort) {
+    let mut x = 1u32;
+    loop {
+        using x.lend_mut() as mut r {
+            r.deref_mut() = 42u32;
+            break;
+        }
+    }
+    assert(x == 42u32);
 }

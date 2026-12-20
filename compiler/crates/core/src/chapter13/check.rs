@@ -2667,6 +2667,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
+                        }
+                        | Arg::Mut {
+                            p: Place::Loc { x },
                         },
                         Arg::Val {
                             o: Operand::Move { p: q },
@@ -4548,14 +4551,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::Ctx, "no local {x}")
                 };
                 need!(
-                    l.access == Access::Lent(false),
+                    l.access == Access::Lent(matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))])),
                     Rule::CheckEnter,
                     "the hold is not of mode &"
                 );
                 let Content::Whole(t) = &l.content else {
                     fail!(Rule::CheckEnter, "the held place is not whole")
                 };
-                let [(this, (Mode::Shr, p))] = fs.params.as_slice() else {
+                let [(this, (Mode::Shr | Mode::Mut, p))] = fs.params.as_slice() else {
                     fail!(Rule::CheckEnter, "enter takes &self alone")
                 };
                 need!(
