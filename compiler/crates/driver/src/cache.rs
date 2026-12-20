@@ -64,18 +64,65 @@ pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_t
     proverb_elab::from_typed::FactSearch
 }
 
+// A rebuild can replace the path while this revision is running.
+// /proc/self/exe pins the running executable on Linux. A private scoped
+// pool lets BLAKE3 split the exact same stream across available CPUs.
+// Its workers have exited before Jitter can fork a test process.
+#[cfg(target_os = "linux")]
+fn parallel_image(path: &Path, workers: usize) -> Option<Digest> {
+    if workers < 2 {
+        return None;
+    }
+    rayon_core::ThreadPoolBuilder::new()
+        .num_threads(workers.min(4))
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| {
+                pool.install(|| {
+                    let mut hash = blake3::Hasher::new();
+                    hash.update_mmap_rayon(path).ok()?;
+                    Some(*hash.finalize().as_bytes())
+                })
+            },
+        )
+        .ok()?
+}
+
 pub(crate) fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
-        let mut hash = blake3::Hasher::new();
-        // A rebuild can replace the path while this revision is running.
         #[cfg(target_os = "linux")]
-        let image = File::open("/proc/self/exe").ok()?;
+        let path = Path::new("/proc/self/exe");
+        #[cfg(target_os = "linux")]
+        if let Some(digest) = parallel_image(
+            path,
+            std::thread::available_parallelism().map_or(1, usize::from),
+        ) {
+            return Some(digest);
+        }
         #[cfg(not(target_os = "linux"))]
-        let image = File::open(std::env::current_exe().ok()?).ok()?;
-        hash.update_reader(image).ok()?;
+        let path = std::env::current_exe().ok()?;
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(File::open(path).ok()?).ok()?;
         Some(*hash.finalize().as_bytes())
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn parallel_identity_matches_reader_and_detects_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("image");
+    let mut data = vec![42u8; 3 * 1024 * 1024 + 123];
+    fs::write(&path, &data).unwrap();
+    let first = parallel_image(&path, 4).unwrap();
+    assert_eq!(first, *blake3::hash(&data).as_bytes());
+    assert_eq!(parallel_image(&path, 1), None);
+    data[12345] ^= 1;
+    fs::write(&path, &data).unwrap();
+    let second = parallel_image(&path, 2).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(second, *blake3::hash(&data).as_bytes());
 }
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
