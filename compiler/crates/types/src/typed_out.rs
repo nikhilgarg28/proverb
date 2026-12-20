@@ -5776,7 +5776,7 @@ impl<'a> Emit<'a> {
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
-            .find(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
+            .find(|c| crate::check::is_expr(c.kind()))
             .ok_or_else(|| Unsupported::new(n.index(), "a `match` with nothing to match"))?;
         // a named arm's proposition reads the scrutinee, a place, where it is
         let named = n

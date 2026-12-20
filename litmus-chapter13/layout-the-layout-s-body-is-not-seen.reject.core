@@ -49,6 +49,9 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val bool; pf: Eq.{1} Nat (Layout.size (PSigma.{1, 0} Nat u64.fits)) 0) {
-    return (true; Eq.refl.{1} Nat (Layout.size (PSigma.{1, 0} Nat u64.fits)))
+fn main() -> (result: val bool; pf: @fd40d76c) {
+    return (true; @af1c7415)
 }
+
+@fd40d76c := Eq.{1} Nat (Layout.size 9223372036854775807 (PSigma.{1, 0} Nat u64.fits)) 0
+@af1c7415 := Eq.refl.{1} Nat (Layout.size 9223372036854775807 (PSigma.{1, 0} Nat u64.fits))

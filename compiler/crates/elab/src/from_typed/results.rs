@@ -483,17 +483,17 @@ impl Body<'_> {
         };
         let (data, checked) = layout.parts(pat.node, parts)?;
         let data: Vec<&t::Pat> = data.into_iter().map(|(_, p)| p).collect();
-        self.bind_parts(pat.node, &data, checked, e)
+        self.bind_parts(pat.node, &data, Some(checked), e)
     }
 
     /// Bind a call's result: its run-time parts to `data`, as one value or
-    /// as the parts of the tuple Core returns, and its checked part to
-    /// `checked`.
+    /// as the parts of the tuple Core returns, and its checked part, if it
+    /// has one, to `checked`.
     fn bind_parts(
         &mut self,
         node: t::NodeId,
         data: &[&t::Pat],
-        checked: &t::Pat,
+        checked: Option<&t::Pat>,
         e: &t::Expr,
     ) -> R<()> {
         let binding = |p: &t::Pat| match p.kind {
@@ -505,15 +505,34 @@ impl Body<'_> {
             _ => unsupported(p.node, "a checked result part bound to a pattern"),
         };
         let locals = data.iter().map(|p| binding(p)).collect::<R<Vec<_>>>()?;
-        let mut tys = vec![];
-        for p in data {
-            tys.push(self.body_ty(p.node, p.ty)?);
-        }
-        let output = binding(checked)?;
-        let r = self.rval_with_result(e, Some(Output::Local(output)))?;
+        let output = checked.map(binding).transpose()?;
+        let r = self.rval_with_result(e, output.map(Output::Local))?;
         if self.ended() {
             return Ok(());
         }
+        // the parts' types: the callee's declared result's where only its
+        // declaration gives them ([`Self::dependent_call`]), else the
+        // pattern's
+        let declared = match &e.kind {
+            t::ExprKind::Call { callee, .. } if self.dependent_call(e) => {
+                Some(self.dependent_result(e.node, callee, &r)?)
+            }
+            _ => None,
+        };
+        let tys = match declared {
+            Some(ty) if locals.len() == 1 => vec![ty],
+            Some(c::Ty::Tuple { elems, .. }) if elems.len() == locals.len() => elems,
+            Some(_) => {
+                return unsupported(node, "a declared result in parts of another shape");
+            }
+            None => {
+                let mut tys = vec![];
+                for p in data {
+                    tys.push(self.body_ty(p.node, p.ty)?);
+                }
+                tys
+            }
+        };
         match (&locals[..], &tys[..]) {
             ([], _) => {
                 let x = self.temp(c::Ty::unit());
@@ -540,7 +559,10 @@ impl Body<'_> {
                 }
             }
         }
-        self.check_proof_binding(output)
+        match output {
+            Some(output) => self.check_proof_binding(output),
+            None => Ok(()),
+        }
     }
 
     /// `let (a, .., r) = f(..)` where `f`'s result begins with logical
@@ -566,14 +588,18 @@ impl Body<'_> {
         self.call_results = parts[..k].iter().map(binding).collect::<R<_>>()?;
         let rest = &parts[k..];
         let [part] = rest else {
-            // run-time parts and one proof about them
+            // run-time parts and at most one proof about them
             let mut proofs = rest
                 .iter()
                 .filter(|p| t::is_evidence(&self.tys.d.tys, p.ty));
-            let (Some(checked), None) = (proofs.next(), proofs.next()) else {
-                return unsupported(pat.node, "a dependent result with several run-time parts");
-            };
-            let data: Vec<&t::Pat> = rest.iter().filter(|p| !std::ptr::eq(*p, checked)).collect();
+            let checked = proofs.next();
+            if proofs.next().is_some() {
+                return unsupported(pat.node, "a dependent result with several proofs");
+            }
+            let data: Vec<&t::Pat> = rest
+                .iter()
+                .filter(|p| checked.is_none_or(|c| !std::ptr::eq(*p, c)))
+                .collect();
             return self.bind_parts(pat.node, &data, checked, e);
         };
         let local = match part.kind {

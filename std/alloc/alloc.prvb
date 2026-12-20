@@ -42,17 +42,15 @@ pub trait Allocator: Fungible {
     // the identity every block this allocator hands out records
     logic fn id() -> AllocId;
 
-    // `size` bytes aligned to `align`, or none if there is no room
-    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
-        needs(&Heap, @(size > 0 && is_pow2(align)))
-        gives(
-            @(
-                match r {
-                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
-                    None => true,
-                }
-            ),
-        );
+    // `size` bytes aligned to `align`, or none if there is no room; the
+    // block comes with what is known of it
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
@@ -68,16 +66,13 @@ impl Fungible for System {
 impl Allocator for System {
     logic fn id() -> AllocId;
 
-    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
-        needs(&Heap, @(size > 0 && is_pow2(align)))
-        gives(
-            @(
-                match r {
-                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
-                    None => true,
-                }
-            ),
-        );
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
 }
@@ -95,16 +90,13 @@ impl Fungible for Global {
 impl Allocator for Global {
     logic fn id() -> AllocId;
 
-    fn alloc(&mut self, size: usize, align: usize) -> (r: Option<(a: Loc, n: Nat, raw: Raw<a, n>)>)
-        needs(&Heap, @(size > 0 && is_pow2(align)))
-        gives(
-            @(
-                match r {
-                    Some((a, n, raw)) => n === size && aligned(a, align) && raw.bytes.origin() === Self::id(),
-                    None => true,
-                }
-            ),
-        );
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
 }

@@ -38,9 +38,9 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         needs(&Heap, alloc: &mut A)
         gives(
             @(
-                match r {
-                    Ok(b) => Self::value(snap!(b)) === snap!(x),
-                    Err(y) => snap!(y) === snap!(x),
+                match snap!(r) {
+                    Ok(b) => Self::value(b) === snap!(x),
+                    Err(y) => y === snap!(x),
                 }
             ),
         )
@@ -53,11 +53,12 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
             (a, 0, Raw { ptr: p, at: _, bytes: b })
         } else {
             match alloc.alloc(size, align) {
-                Some(got) => got,
+                Some((a, n, raw, h)) => (a, n, raw),
                 None => return Err(x),
             }
         };
         let Raw { ptr: raw, at: raw_at, bytes } = block;
+        let bytes: Bytes<a, n> = bytes;
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
         let grant = init(ptr, grant, x);

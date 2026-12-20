@@ -693,8 +693,8 @@ Other operations' results stay fresh variables.
 
 A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 `x / pow2 n`. -/
-def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy)
-    (proofs : List String) : Option KTm :=
+def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy KTm KTy))
+    (ret : CTy KTm KTy) (proofs : List String) : Option KTm :=
   let two (n : KTm) : KTm := .app (c "pow2") n
   -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
   -- `e` bound once by a `let` (its fit mentions it twice more): `pf` has
@@ -770,6 +770,25 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
+  -- `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size and
+  -- alignment of `T`'s snapshot type at the target's `isize::MAX`, which fit
+  -- `usize` by `Layout.fits` (`mach.value`, layout-bound-by-target)
+  | .mem op, [], .int w false true => do
+    if !(op == .sizeOf || op == .alignOf) || w == 0 then none
+    let [T] := types | none
+    let max : KTm := .nat (2 ^ (w - 1) - 1)
+    let A : KTm := .var T
+    let size := apps (c "Layout.size") [max, A]
+    let align := apps (c "Layout.align") [max, A]
+    let sizeFits := natLe size max
+    let alignFits := natLe align (.app (c "Nat.succ") max)
+    let fits := apps (c "Layout.fits") [max, A]
+    if op == .sizeOf then
+      some (snap w false size (apps (c "Nat.le_trans") [size, max, .nat (cap w false),
+        apps (c "And.left") [sizeFits, alignFits, fits], decided (2 ^ (w - 1) - 1) (cap w false)]))
+    else
+      some (snap w false align (apps (c "Nat.le_trans") [align, .nat (2 ^ (w - 1)), .nat (cap w false),
+        apps (c "And.right") [sizeFits, alignFits, fits], decided (2 ^ (w - 1)) (cap w false)]))
   | .charFrom, [(a, .int 32 false false)], .char => do
     let [pf] := proofs | none
     some (charSnap (intModel 32 false a) (.var pf))
