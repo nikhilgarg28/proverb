@@ -200,3 +200,11 @@ regression. New language features are outside these gates.
   relocation and declaration checking. The [paired runs](compile-time-log.md)
   show about 1.3 ms saved in combined erasure at 10K. The one-body and
   combined premium gates are open.
+- M28 reuses the admitted library inductives and checked definition
+  directory under client type declarations. The [log](compile-time-log.md)
+  records the separate probe and the 40-pair release comparison. At 10K
+  fresh Jitter checking fell from 11.51 to 8.05 ms across both targets.
+  The new kernel tests require directory sharing, correct certificate
+  identity, collision order and agreement on a rejected forward reference.
+  There is still a fixed cost to copying inductive tables and checking
+  declarations. The edit still checks multiple client bodies.

@@ -3845,3 +3845,79 @@ The before and after small benchmark controls used
 `xtask bench --record --only small` given limited disk space.
 Serial and parallel erasure took 4.09 / 2.88 and 3.68 / 2.14 ms.
 This fixture does not exercise sibling reuse.
+
+### M28 — keep the admitted library under client inductives
+
+A temporary release probe before this change split the time within
+`check_program_bodies` and `link_with`. On the fresh two-module method
+case at 100 functions, the per-target median for admitting inductives
+was about 1 ms, followed by 0.5–0.6 ms rebuilding the checked definition
+directory. Declaration checks and local jobs cost another 1.2–1.3 ms
+each. Erasure discovery and relocation together took about 5 ms in
+production and 3.4 ms in tests. The probe included clock and logging
+overhead. The comparisons below use uninstrumented binaries.
+
+After exact prefix and store validation, start with just the admitted
+inductive namespace. Check new blocks before making any definitions
+visible. Restore reservations and probe the checked directory for the
+names introduced by those blocks, including constructor and auxiliary
+recursor names. Only collisions require scanning for the first error in
+declaration order. Share the checked directory across forks. Loaded terms
+and proof caches remain local. Copying the existing inductive tables is
+still a fixed cost. Sharing the definition list also requires certificate
+identity to include the inductives and reservations.
+
+Compare e717578d7 against this revision on CPUs 0–3 with two jobs, warm
+OS caches, independent populated Gravel stores and separate prepared
+sysroots. Run
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot BASE_ROOT --jobs 2 --edit-method --modules --ranges --fresh --functions N --samples COUNT`
+with PROVERB_SYSROOT set to the candidate root. Omit `--fresh` for live
+controls. Median / nearest-rank p95 in ms. Exit follows completion, once
+per live series.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 17.21 / 23.68 | 90.57 / 103.93 | 92.06 / 106.75 | 7.97 / 14.25 |
+| 100 | AOT | candidate | 8 | 18.13 / 39.01 | 82.73 / 737.79 | 84.18 / 738.80 | 8.03 / 10.84 |
+| 100 | Jitter | baseline | 8 | 16.60 / 55.81 | 70.77 / 580.96 | 72.11 / 583.39 | 9.47 / 13.51 |
+| 100 | Jitter | candidate | 8 | 16.71 / 19.60 | 68.16 / 106.84 | 69.63 / 108.08 | 9.77 / 14.39 |
+| 10,000 | AOT | baseline | 40 | 16.28 / 29.00 | 82.50 / 134.24 | 83.77 / 135.44 | 7.90 / 11.41 |
+| 10,000 | AOT | candidate | 40 | 15.88 / 21.70 | 79.16 / 123.84 | 80.50 / 125.58 | 7.86 / 12.84 |
+| 10,000 | Jitter | baseline | 40 | 15.38 / 22.11 | 68.77 / 298.69 | 70.16 / 299.67 | 8.72 / 12.35 |
+| 10,000 | Jitter | candidate | 40 | 15.93 / 19.60 | 67.15 / 80.16 | 68.43 / 81.46 | 8.52 / 11.02 |
+| 100,000 | AOT | baseline | 8 | 17.70 / 221.62 | 87.32 / 818.38 | 88.76 / 819.20 | 8.57 / 11.90 |
+| 100,000 | AOT | candidate | 8 | 17.34 / 26.25 | 85.75 / 109.15 | 87.11 / 116.45 | 7.73 / 83.32 |
+| 100,000 | Jitter | baseline | 8 | 17.68 / 181.44 | 79.76 / 365.51 | 80.95 / 366.21 | 10.07 / 13.21 |
+| 100,000 | Jitter | candidate | 8 | 17.34 / 21.96 | 77.92 / 186.78 | 79.33 / 193.67 | 9.33 / 88.79 |
+| 100 | AOT | baseline warm | 30 | — | 34.12 / 47.44 | 35.24 / 71.79 | 10.76 |
+| 100 | AOT | candidate warm | 30 | — | 33.60 / 57.34 | 35.01 / 57.40 | 10.30 |
+| 100 | Jitter | baseline warm | 30 | — | 6.56 / 10.23 | 7.64 / 11.08 | 11.77 |
+| 100 | Jitter | candidate warm | 30 | — | 6.81 / 8.27 | 7.92 / 9.34 | 15.64 |
+| 10,000 | AOT | baseline warm | 30 | — | 38.25 / 49.73 | 39.65 / 55.13 | 824.59 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.72 / 81.24 | 40.28 / 82.98 | 187.75 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.11 / 10.91 | 9.35 / 12.38 | 171.78 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.50 / 11.01 | 8.61 / 12.67 | 636.61 |
+
+At 10K median combined Core checking fell from 11.51 to 8.05 ms
+for fresh Jitter and 10.47 to 7.23 ms for AOT. Median first-result
+paired changes were −3.34 and −2.77 ms respectively. Process tree
+CPU fell from 121.32 to 116.56 and 115.42 to 113.02 ms. All 40 paired
+revisions per runner respected the existing work budgets. At 100K,
+Core checking took 8.62 ms for Jitter and 7.29 for AOT. The Jitter
+10K to 100K growth includes Gravel reads from 5.29 to 8.61 ms and
+erasure from 10.67 to 12.74 ms. Large tails remain on both binaries,
+including three baseline Jitter outliers above 290 ms at 10K. The
+warm AOT p95 increased, with two successive candidate requests over
+80 ms, the first spending 316 ms on objects. The 30-pair warm AOT
+median paired change was −0.24 ms. Exit outliers affected both builds.
+
+Cold first result plus exit at 10K was 1,588 + 164 to 1,774 + 172 ms
+for AOT and 1,586 + 155 to 1,431 + 162 ms for Jitter. At 100K it was
+20.25 + 1.76 to 20.53 + 1.71 seconds for AOT and 20.41 + 1.89 to
+21.62 + 1.69 seconds for Jitter. Single cold observations do not
+establish throughput parity. Keep the M31 gate open.
+
+With limited disk space, recorded the small control on both sides with
+`xtask bench --record --only small`. Serial and parallel Core checking
+took 109.88 / 113.92 ms before and 104.31 / 91.19 ms after. The paired
+session benchmark exercises the library extension path directly.

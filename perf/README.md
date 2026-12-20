@@ -1049,6 +1049,15 @@ variant payload at fixed declaration counts and checks that sibling reuse
 stops and the linked program matches independent erasure.
 Changing the call in the edited body must reach the newly selected helper.
 
+The Core tests guard library admission independently of timings.
+`library_extensions_share_the_checked_directory_but_not_the_namespace`
+requires pointer sharing of the checked name directory and definition
+list, and distinct certificate identities after a type or reservation
+change. `client_types_precede_checked_definitions_and_recheck_generated_names`
+compares against a clean check for a forward reference, a collision with
+both a constructor and recursor, and successful recovery in a sibling
+store.
+
 The fresh range cases move public helpers and unrelated functions to a
 second file. They pass the original checked revision ID to a new process
 on each edit. Both targets must avoid materializing complete physical

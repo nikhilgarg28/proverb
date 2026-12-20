@@ -978,3 +978,49 @@ fn sparse_edits_replay_proofs_only_for_unchanged_bodies() {
         }
     }
 }
+
+#[test]
+fn client_types_precede_checked_definitions_and_recheck_generated_names() {
+    use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Term};
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    };
+    let mut base = c::Program::default();
+    for name in ["Alias", "Color.rec", "Color.red"] {
+        base.definitions.push(Definition {
+            name: name.into(),
+            r#type: Term::Sort { level: 1 },
+            value: constant("Bool"),
+            opaque_body: false,
+        });
+    }
+    let mut st = c::new_store();
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let sealed = std::sync::Arc::new(st);
+    for (name, early) in [("Paint", true), ("Color", false), ("Paint", false)] {
+        let mut st = Store::over_sealed(sealed.clone());
+        let mut p = base.clone();
+        p.inductives.push(Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: format!("{name}.red"),
+                r#type: Term::Pi {
+                    domain: Box::new(constant(if early { "Alias" } else { "Bool" })),
+                    body: Box::new(constant(name)),
+                },
+            }],
+        });
+        let clean = c::check::check_program(&mut st, &p);
+        let cached = c::check::check_program_over(&mut st, &p, None, &library).map(|_| ());
+        assert_eq!(cached.is_ok(), !early && name == "Paint", "{cached:?}");
+        if name == "Color" {
+            assert_eq!(cached.as_ref().unwrap_err().decl, "Color.rec");
+        }
+        assert_eq!(cached, clean);
+    }
+}

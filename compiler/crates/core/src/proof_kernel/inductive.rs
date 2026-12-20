@@ -307,6 +307,15 @@ fn at_params(name: &str, params: u32, depth: u32) -> Term {
 }
 
 impl Kernel {
+    /// Test the names introduced by a successfully admitted block,
+    /// including recursors generated for nested occurrences.
+    pub(super) fn block_names_overlap(&self, i: &Inductive, taken: impl Fn(&str) -> bool) -> bool {
+        taken(&i.name)
+            || i.ctors.iter().any(|c| taken(&c.name))
+            || taken(&format!("{}.rec", i.name))
+            || (1..self.inductives[&i.name].blocks()).any(|k| taken(&format!("{}.rec_{k}", i.name)))
+    }
+
     fn name_taken(&self, n: &str) -> bool {
         self.definitions.contains_key(n)
             || self.checked_defs.contains_key(n)

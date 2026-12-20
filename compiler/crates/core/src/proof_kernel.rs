@@ -224,7 +224,7 @@ struct Kernel {
     /// terms taken into `definitions`) only when first used, since a
     /// program uses few of a library's definitions. Reading in changes no
     /// judgement: a checked definition is never checked again.
-    checked_defs: HashMap<String, DefinitionRef>,
+    checked_defs: Arc<HashMap<String, DefinitionRef>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: HashMap<String, inductive::Admitted>,
@@ -1530,7 +1530,7 @@ impl Kernel {
         {
             return Err(format!("duplicate logical definition {}", d.name()));
         }
-        self.checked_defs.insert(d.name().to_owned(), d);
+        Arc::make_mut(&mut self.checked_defs).insert(d.name().to_owned(), d);
         Ok(())
     }
     /// Read in the checked definition `name` if it is one and is not read
@@ -1648,6 +1648,8 @@ impl CheckedTerm {
     }
     pub fn belongs_to(&self, environment: &CheckedLogicEnv) -> bool {
         Arc::ptr_eq(&self.definitions, &environment.definitions)
+            && Arc::ptr_eq(&self.inductives, &environment.inductives)
+            && Arc::ptr_eq(&self.reserved, &environment.reserved)
     }
     /// Export the same judgement to the reference. Changing this exported
     /// request produces an unchecked request, never a new checked judgement.
@@ -1804,9 +1806,7 @@ impl CheckedLogicEnv {
 
     fn copy_admitted(&self, kernel: &mut Kernel, d: &DefinitionRef) {
         if let Some(library) = self.kernel.checked_defs.get(d.name()) {
-            kernel
-                .checked_defs
-                .insert(d.name().to_owned(), library.clone());
+            Arc::make_mut(&mut kernel.checked_defs).insert(d.name().to_owned(), library.clone());
         } else {
             kernel.definitions.insert(
                 d.name().to_owned(),
@@ -1881,20 +1881,8 @@ impl CheckedLogicEnv {
     /// The caller must use the same store or a descendant, as for fork.
     fn fork_prefix(&self, count: usize) -> Self {
         let k = &self.kernel;
-        let mut kernel = Kernel {
-            names: k.names.clone(),
-            numerals: k.numerals.clone(),
-            contextual: k.contextual.clone(),
-            required_binders: k.required_binders.clone(),
-            inductives: k.inductives.clone(),
-            inductive_types: k.inductive_types.clone(),
-            ctor_of: k.ctor_of.clone(),
-            preserve_definitions: k.preserve_definitions,
-            unfold_quotients: k.unfold_quotients,
-            lineage: k.lineage.clone(),
-            reserved: k.reserved.clone(),
-            ..Kernel::default()
-        };
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = k.reserved.clone();
         let definitions = if count == self.definitions.len() {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
@@ -1957,9 +1945,74 @@ impl CheckedLogicEnv {
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
         self.admit_checked_shared(DefinitionRef::owned(definition))
     }
-    pub(crate) fn definitions_shared(&self) -> &[DefinitionRef] {
-        &self.definitions
+
+    fn inductive_kernel(&self) -> Kernel {
+        let k = &self.kernel;
+        Kernel {
+            names: k.names.clone(),
+            numerals: k.numerals.clone(),
+            contextual: k.contextual.clone(),
+            required_binders: k.required_binders.clone(),
+            inductives: k.inductives.clone(),
+            inductive_types: k.inductive_types.clone(),
+            ctor_of: k.ctor_of.clone(),
+            preserve_definitions: k.preserve_definitions,
+            unfold_quotients: k.unfold_quotients,
+            lineage: k.lineage.clone(),
+            ..Kernel::default()
+        }
     }
+
+    /// Extend a matched library in its original store lineage. Client
+    /// inductives precede reservations and *all* definitions. Do not
+    /// expose even a cached reduction from the later environment here.
+    pub(crate) fn extend_library_types<'a>(
+        &self,
+        st: &mut Store,
+        added: impl Iterator<Item = &'a Inductive>,
+        reserved: impl Iterator<Item = &'a String>,
+    ) -> std::result::Result<Self, (Option<String>, String)> {
+        // Only a library made entirely of prechecked rows can restore
+        // the name table without a new definition admission pass.
+        assert_eq!(self.kernel.checked_defs.len(), self.definitions.len());
+        let mut next = Self {
+            kernel: self.inductive_kernel(),
+            inductives: self.inductives.clone(),
+            definitions: Arc::default(),
+            reserved: Arc::default(),
+            telescope: Context::default(),
+        };
+        next.with_store(st, |env| {
+            for i in added {
+                env.admit_inductive(i.clone())?;
+            }
+            Ok::<(), String>(())
+        })
+        .map_err(|why| (None, why))?;
+        next.reserve(reserved);
+        // Only the inductive namespace has grown. Preserve the first
+        // conflicting definition in declaration order, including generated
+        // recursors and constructors. No term decoding is needed.
+        let taken = |name: &str| self.kernel.checked_defs.contains_key(name);
+        let added = &next.inductives[self.inductives.len()..];
+        if added
+            .iter()
+            .any(|i| next.kernel.block_names_overlap(i, taken))
+        {
+            for d in self.definitions.iter() {
+                if next.kernel.inductive_of(d.name()).is_some() {
+                    return Err((
+                        Some(d.name().to_owned()),
+                        format!("duplicate logical definition {}", d.name()),
+                    ));
+                }
+            }
+        }
+        next.definitions = self.definitions.clone();
+        next.kernel.checked_defs = self.kernel.checked_defs.clone();
+        Ok(next)
+    }
+
     pub(crate) fn admit_checked_shared(&mut self, definition: DefinitionRef) -> Result<()> {
         self.own();
         self.kernel.admit_checked(definition.clone())?;
@@ -3179,6 +3232,44 @@ mod store_tests {
             nat(r),
         );
         (refl, ty)
+    }
+
+    #[test]
+    fn library_extensions_share_the_checked_directory_but_not_the_namespace() {
+        let mut st = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        env.with_store(&mut st, |env| {
+            env.admit_checked(Definition {
+                name: "Alias".into(),
+                r#type: Term::Sort { level: 1 },
+                value: c("Bool"),
+                opaque_body: false,
+            })
+            .unwrap();
+        });
+        let added = Inductive {
+            name: "Color".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![],
+        };
+        let mut child = env
+            .extend_library_types(&mut st, [&added].into_iter(), std::iter::empty())
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &env.kernel.checked_defs,
+            &child.kernel.checked_defs
+        ));
+        assert!(Arc::ptr_eq(&env.definitions, &child.definitions));
+        child.with_store(&mut st, |child| {
+            child.check(c("Bool.true"), c("Alias")).unwrap();
+            let certificate = child.check(c("Color"), Term::Sort { level: 1 }).unwrap();
+            assert!(!certificate.belongs_to(&env));
+            assert!(certificate.belongs_to(&child.fork()));
+            child.reserve([&added.name]);
+            assert!(!certificate.belongs_to(child));
+        });
+        assert!(!env.kernel.inductives.contains_key("Color"));
     }
 
     /// An environment admitted in a library's store checks in stores
