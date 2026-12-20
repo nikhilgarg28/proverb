@@ -64,3 +64,5 @@ fn wrong_shadowed<I: Step>(source: I) {
 fn implicit(source: Values) { for x in source {} }
 fn borrowed(source: Values) { for x in &source {} }
 fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+fn temporary() { let xs = 0u32..2u32; for _n in &mut xs.iter() {} }
+fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }

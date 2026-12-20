@@ -7999,6 +7999,85 @@ fn read(item: Item) -> Item { using item.lend() as r { r.get() } }
     assert_eq!(log.matches("error[").count(), 1, "{log}");
 }
 
+#[test]
+fn exclusive_lending_blocks_conflicting_access_even_without_a_binding() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conflicts\"\n");
+    for body in [
+        "using x.lend_mut() { x = 2u32; }",
+        "using x.lend_mut() as _ { x = 2u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = &mut r.deref_mut(); a = 2u32; b = 3u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = r.freeze(); a = 2u32; let _n = b.get(); }",
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("fn bad() -> u32 {{ let mut x = 1u32; {body} x }}"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{body}: {log}");
+        assert!(log.contains("P0307"), "{body}: {log}");
+    }
+}
+
+#[test]
+fn in_place_cursor_cannot_be_replaced_while_stepping_the_field() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cursor\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"fn conflict() {
+            let mut pair = (40u32..43u32, 1u32);
+            for n in &mut pair.0 {
+                pair.0 = n..43u32;
+                break;
+            }
+        }"#,
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(log.contains("P0307") && log.contains("pair.0 ="), "{log}");
+}
+
+// Check the contract independently of Iterator's step and within laws.
+// The callee sees an abstract parameter, the caller a concrete own model.
+#[test]
+fn nested_item_model_survives_a_generic_postcondition() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"model_relay\"\n");
+    let source = r#"
+use std::logical::{Model, Snap};
+struct Flag { value: bool, ignored: bool }
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> bool { s.value }
+}
+fn relay<T>(x: Option<T>) -> (y: Option<T>)
+    gives(@(model!(x) === model!(y))) { x }
+fn check(x: Option<Flag>) -> (y: Option<Flag>)
+    gives(@(model!(x) === model!(y))) { relay(x) }
+"#;
+    w.write("src/lib.prvb", source);
+    success(w.run(&["check"]));
+    w.write("src/lib.prvb", source.replace("relay(x)", "relay(None)"));
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("relay(None)"),
+        "{log}"
+    );
+}
+
+#[test]
+fn direct_scope_calls_are_reserved_for_using() {
+    check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
+}
+
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
