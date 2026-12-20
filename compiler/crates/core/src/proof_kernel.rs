@@ -226,10 +226,12 @@ struct Kernel {
     /// judgement: a checked definition is never checked again.
     checked_defs: Arc<HashMap<String, DefinitionRef>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
-    /// type, and each constructor's type and index.
-    inductives: HashMap<String, inductive::Admitted>,
-    inductive_types: HashMap<String, Id>,
-    ctor_of: HashMap<String, (String, usize)>,
+    /// type, and each constructor's type and index. Worker forks read the
+    /// same tables. Extending a fork detaches each index at its first
+    /// write, including the provisional name for recursive fields.
+    inductives: Arc<HashMap<String, inductive::Admitted>>,
+    inductive_types: Arc<HashMap<String, Id>>,
+    ctor_of: Arc<HashMap<String, (String, usize)>>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
     reserved: HashSet<String>,
@@ -277,7 +279,7 @@ impl Kernel {
                 "the admitted definition {name} is not in the store the kernel works in"
             );
         }
-        for (name, t) in &self.inductive_types {
+        for (name, t) in self.inductive_types.iter() {
             assert!(
                 ok(t),
                 "the admitted inductive type {name} is not in the store the kernel works in"
@@ -3232,6 +3234,39 @@ mod store_tests {
             nat(r),
         );
         (refl, ty)
+    }
+
+    #[test]
+    fn forks_share_inductive_tables_until_admission() {
+        let marker = |name: &str| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: c(name),
+            }],
+        };
+        let mut st = Store::new();
+        let parent =
+            CheckedLogicEnv::with_inductives_in(&mut st, &[marker("Base")], vec![]).unwrap();
+        let mut child = parent.fork();
+        let shared = |a: &Kernel, b: &Kernel| {
+            assert!(Arc::ptr_eq(&a.inductives, &b.inductives));
+            assert!(Arc::ptr_eq(&a.inductive_types, &b.inductive_types));
+            assert!(Arc::ptr_eq(&a.ctor_of, &b.ctor_of));
+        };
+        shared(&parent.kernel, &child.kernel);
+        child.with_store(&mut st, |env| {
+            env.admit_inductive(marker("Added")).unwrap();
+            env.check(c("Base.mk"), c("Base")).unwrap();
+            env.check(c("Added.mk"), c("Added")).unwrap();
+        });
+        shared(&child.kernel, &child.fork().kernel);
+        for name in ["Added", "Added.mk", "Added.rec"] {
+            assert_eq!(child.kernel.inductive_of(name), Some("Added"));
+            assert_eq!(parent.kernel.inductive_of(name), None);
+        }
     }
 
     #[test]

@@ -1059,6 +1059,9 @@ stops and the linked program matches independent erasure.
 Changing the call in the edited body must reach the newly selected helper.
 
 The Core tests guard library admission independently of timings.
+`forks_share_inductive_tables_until_admission` requires sharing the
+admitted blocks, types and constructor index. Extending a child must
+keep the parent's view free of the new type, constructor and recursor.
 `library_extensions_share_the_checked_directory_but_not_the_namespace`
 requires pointer sharing of the checked name directory and definition
 list, and distinct certificate identities after a type or reservation

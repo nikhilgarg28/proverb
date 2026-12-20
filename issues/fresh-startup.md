@@ -290,3 +290,9 @@ regression. New language features are outside these gates.
   The [measurements](compile-time-log.md#m27--share-primitive-method-candidates-by-receiver)
   include the larger AOT tails. Restoring the prefix still builds
   this index and each client still copies the outer receiver map.
+- M28 shares admitted inductive tables on a proof environment fork.
+  Across 200 paired 10K edits per runner, combined median Core checking
+  fell by 0.62 ms AOT and 0.59 ms Jitter. Fresh AOT stayed level.
+  The [comparison](compile-time-log.md#m28--share-inductive-tables-across-proof-workers)
+  includes a slower 100K Jitter result. Checking implementation
+  termination and primitive obligations still traverses the library.
