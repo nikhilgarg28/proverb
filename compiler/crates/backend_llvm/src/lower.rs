@@ -504,7 +504,8 @@ impl Lower<'_> {
             }
             Value::Call(id, args) => {
                 let values = self.args(args);
-                let abi = Abi::function(self.p, self.layouts, *id, false);
+                let mut abi = Abi::function(self.p, self.layouts, *id, false);
+                abi.stack_borrows(self.f, self.layouts, args);
                 if self
                     .strategy
                     .byte_maps()
@@ -1501,6 +1502,31 @@ impl Lower<'_> {
             Stmt::Abort => {
                 self.abort(4);
                 return false;
+            }
+            Stmt::Order {
+                bits,
+                left,
+                strict,
+                right,
+            } => {
+                // Local invariants remain available to shared folding. An
+                // extra assume on a loop-carried slot can obstruct LLVM's
+                // store combining (see perf/runtime/ORDERS.md). Restrict
+                // residual export to relations over function inputs.
+                if [left, right].iter().any(|v| {
+                    matches!(v, Bound::Local(l) if !self.f.params.iter().any(|a| a.local == *l))
+                }) {
+                    return true;
+                }
+                let mut value = |term| match term {
+                    Bound::Literal(n) => n.to_string(),
+                    Bound::Local(l) => self.operand(&Operand::Read(Place::local(l))).v,
+                };
+                let a = value(left);
+                let b = value(right);
+                let op = if strict { "ult" } else { "ule" };
+                let fact = self.expr(format!("icmp {op} i{bits} {a}, {b}"));
+                self.ins(format!("call void @llvm.assume(i1 {fact})"));
             }
             Stmt::End(_) => (),
             Stmt::Assert(o) => {

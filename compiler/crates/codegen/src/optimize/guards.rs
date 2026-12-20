@@ -9,6 +9,7 @@ pub(super) fn candidate(f: &Function) -> bool {
             matches!(
                 s,
                 Stmt::Unreachable
+                    | Stmt::Order { .. }
                     | Stmt::Assign(
                         _,
                         Value::Prim(Op::Add | Op::Sub, Overflow::Proved, ..) | Value::Call(..)
@@ -137,7 +138,7 @@ fn exits(f: &Function, id: StmtId, fuel: u8) -> bool {
 
 // Core's short-circuit lowering can wrap the test in a single-trip loop.
 // Reject any backedge and require the test to be the entire loop body.
-fn branch(f: &Function, id: StmtId) -> Option<StmtId> {
+pub(super) fn branch(f: &Function, id: StmtId) -> Option<StmtId> {
     let Stmt::Loop(label, body) = &f.statements[id.0] else {
         return Some(id);
     };
@@ -168,7 +169,7 @@ fn impossible(f: &Function, id: StmtId) -> bool {
 
 // The verifier guarantees single-parent nonempty instructions. Empty the
 // discarded subtree so summaries and verification see precisely the live IR.
-fn select(f: &mut Function, id: StmtId, take: bool) {
+pub(super) fn select(f: &mut Function, id: StmtId, take: bool) {
     let Stmt::If(_, yes, no) = f.statements[id.0] else {
         return;
     };
@@ -227,6 +228,7 @@ pub(super) fn rewrite(p: &Program, f: &Function) -> Option<Function> {
             }
         }
     }
+    super::orders::rewrite(p, f, &mut out);
     out
 }
 

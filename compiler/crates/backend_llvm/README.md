@@ -322,6 +322,21 @@ speculative read permissions. Library builds, raw IR, foreign signatures
 and pointer-bearing representations retain the conservative ABI. See the
 [measurements and limitations](../../../perf/runtime/GUARDS.md).
 
+For these definitions, a leaf without calls, address formation, shared
+case bindings or slice formation also gets `nocapture` on the borrows.
+Independently, direct calls borrowing a whole, nonempty private stack
+slot can pass `noundef nonnull align 8 dereferenceable(N)`. The alloca
+establishes the alignment and N is the layout size. Projected fields and
+forwarded borrows do not inherit those attributes. A mutable argument can
+still be read, so its mode alone cannot justify `writeonly`.
+
+A packed `Order` over parameter slots and literals becomes an unsigned
+comparison and `llvm.assume` at its original program point. Relations on
+other locals remain available to shared folding only. Exporting every
+loop invariant disabled a packed store in the resizing map. The verifier checks widths and the form of the
+operands. As for proved arithmetic, the truth of the assertion comes
+from the producer. See [the comparison with Rust](../../../perf/runtime/ORDERS.md).
+
 Object accesses do not add `inbounds`. Aggregate
 assignments and MoveBytes use `memmove` because storage can overlap.
 CopyBytes has an explicit disjointness contract and uses `llvm.memcpy`.

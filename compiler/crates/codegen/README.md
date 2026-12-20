@@ -561,3 +561,17 @@ functions at unchanged slots. Recheck each one that uses a changed slot,
 including calls, function addresses and static places. Check all new or
 edited bodies. Parallel checks report errors in program order.
 The driver reports retained checks as `verified-ir-body`.
+
+### Scoped unsigned comparisons
+
+[Order propagation](src/optimize/orders.rs) uses the structured body during
+shared release planning, before packing. It folds unsigned comparisons and
+selects a known branch while retaining preceding effects. For example,
+`x < y` and `y <= 100` make `x >= 100` false, even through a local copy
+of x. A direct branch contributes its true and false inequalities to the
+corresponding arms. The analysis keeps at most 24 facts per path, descends
+at most 32 blocks and permits one transitive step. It generates no proof
+obligations. It kills overwritten locals and drops the environment at
+calls, indirect writes, joins and backedges. A loop may supply fresh
+checked facts on arrival. Residual annotations travel in packed bodies.
+See [the paired measurements](../../../perf/runtime/ORDERS.md).

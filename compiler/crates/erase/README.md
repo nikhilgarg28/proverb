@@ -334,3 +334,22 @@ A failed check preserves the previous revision. Dropping a successful
 admission before erasing it discards the previous IR because the next body
 delta will be relative to the newly admitted program. The ordinary
 `update_and_fill` entry performs both operations together.
+
+### Retaining unsigned facts
+
+[Order projection](src/chapter13/body/orders.rs) reads the already checked
+Core terms before proof bindings disappear. It recognizes unsigned integer
+projections, representable literals, natural order (including successor on
+the left), natural equality and bounded conjunctions. A fact becomes an
+`Order` statement at function entry, at the local proof binding, or on
+each arrival at a join, loop or loop exit. It has no executable effect.
+A listed variable describes the arriving place. An ordinary input name
+describes its entry snapshot. For a later use of that snapshot we discard
+the annotation if the input could be overwritten or its address exposed
+anywhere in the body. Generic bodies, foreign interfaces, borrowed inputs,
+unsupported terms and mismatched widths get no such fact.
+
+The Lean erasure comparison removes only these annotations from block
+lists. It checks executable structure, leaving the preservation of the
+annotations to [separate tests](../testkit/tests/backends.rs). A direct
+runtime IR producer must establish each annotation at its exact site.
