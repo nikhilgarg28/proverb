@@ -85,3 +85,17 @@ Build choices, also for review:
   it. An instance first written inside that record itself has none
   recorded, and one with none still meets its bounds by search until
   stage 6.
+- Stage 6 (no search): erasure and the Lean model's evaluator pick a
+  member call's function from its receiver's implementation evidence, and
+  build each member table with the type's evidence for its trait; a
+  table's thunks take that evidence. Erasure substitutes evidence by types
+  alone, since it makes no term and indices are erased. Core, erasure and
+  the Lean model then look for no implementation anywhere: a concrete type
+  implements a trait only by the evidence the program gives, a projection
+  or bounded instance without it stays abstract or is refused, and a
+  supertrait's dictionary is a declared bound's evidence followed along
+  the supertraits. Checking an implementation's member against its trait,
+  `Self` meets the trait by the implementation itself at its own
+  parameters. Elaboration's law search (`logic.hole.laws`) keeps its own
+  search for a logical type's dictionary; it now finds evidence, and the
+  checker never calls it.
