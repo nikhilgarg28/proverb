@@ -87,6 +87,12 @@ writes the conversion.
 | `elab.receiver.exit` | `litmus-packages/receiver-lending/chain.accept.json`, `litmus-packages/receiver-lending/escape.reject.json` |
 | `ops.for.consume` | `litmus/ops-for/for-consume.accept.prvb`, `litmus-packages/receiver-lending/implicit-conversion.reject.json` |
 | `ops.for.lend` | `litmus/ops-for/for-lend.accept.prvb`, `litmus/ops-for/for-lend-holds.reject.prvb`, `litmus-packages/receiver-lending/borrowed-head.reject.json`, `litmus-packages/receiver-lending/mutable-head.reject.json` |
+| `core.check.enter.tuple` | `litmus-packages/ops-using/generic-scope-tuple.accept.json`, `litmus-packages/ops-using/component-token-ended.reject.json` |
+| `ops.for.place` | `litmus-packages/loop-exits/for-place-kept.accept.json`, `litmus-packages/loop-exits/for-place-step-after-loop.reject.json` |
+| `gen.std.iter.within` | `litmus-packages/range-loops/within-named.accept.json`, `litmus-packages/range-loops/within-after-loop.reject.json` |
+
+The last three rows track the removal of shorthand from related chapters.
+Their scope entry, cursor identity and proof rules remain in force.
 
 ## Interactions
 
