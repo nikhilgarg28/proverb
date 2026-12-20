@@ -3163,7 +3163,10 @@ fn elaborate_program_over(
         }
         Ok(())
     })?;
-    p.inductives.extend(env.model_inductives.iter().cloned());
+    // the models of this build's own declarations: a library's are its
+    // program's already (`Env::freeze`)
+    p.inductives
+        .extend(env.model_inductives.layers().1.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
     let late = late_inductives(&p, &pending, base);

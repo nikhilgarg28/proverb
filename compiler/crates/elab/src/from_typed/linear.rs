@@ -1286,6 +1286,18 @@ fn nat_facts(
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
+    // A defined `Nat` variable itself (`core.ctx`), `x := v`: `v` as
+    // written, which is an atom of its own with its own facts.
+    if let c::TmTree::Var { x } = a
+        && let Some(c::LogicalTy::Defined { value, .. }) = c::kernel::lookup(l, x.as_str())
+    {
+        eq_facts(
+            a.clone(),
+            c::tree::tree(st, *value),
+            refl_nat(a.clone()),
+            taken,
+        );
+    }
     // A field of a defined variable's model (`core.ctx`), `rec .. x` with
     // `x := v`: the field of `v`, as the kernel reduces it, when that is a
     // number (`Eq.refl`).

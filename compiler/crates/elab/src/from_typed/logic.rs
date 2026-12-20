@@ -6534,6 +6534,15 @@ impl Types<'_> {
         };
         let t = self.term(from, s)?;
         let u = self.term(to, s)?;
+        // a `Nat` right side of an `Int` rewrite, as the typer accepted it
+        // where the left side's type was expected, is that `Int`
+        let u = match (
+            self.model_sort(from.node, from.ty),
+            self.model_sort(to.node, to.ty),
+        ) {
+            (Ok(Sort::Int), Ok(Sort::Nat)) => t_::app(t_::c("Int.ofNat", &[]), u),
+            _ => u,
+        };
         let h = match proof {
             Some(p) => self.term(p, s)?,
             None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
@@ -6957,7 +6966,14 @@ impl Types<'_> {
                     .tail
                     .as_ref()
                     .is_some_and(|t| matches!(self.d.ty(t.ty), t::Ty::Never));
-                let expect = (proof || never).then_some(&ret);
+                // Under a measure the body stands under the recursion's
+                // binder too (`f.body`), so the result type is due there
+                // shifted past it.
+                let due = match measure {
+                    Some(_) => super::holes::shift(&ret, 1),
+                    None => ret.clone(),
+                };
+                let expect = (proof || never).then_some(&due);
                 scope.goal_is_type = never && !proof;
                 let lower_body = |s: &mut Scope| {
                     s.openings.extend(return_openings);
