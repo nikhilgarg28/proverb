@@ -282,6 +282,15 @@ pub logic fn takes<K: Corp, T: Logical + Copy + Store>(
                     (w === v && K::books(view(m2, K::tag()), <<K as Corp>::Stake as Charter>::join(y, rest))))
 }
 
+// `stores` from its statement, for Corps outside this module.
+pub logic fn stores_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool, y: <K as Corp>::Stake,
+    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, K::tag()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === K::tag() && matches!(store(m, a, v, cp), Option::Some(_)) && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> K::books(view(m2, K::tag()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
+    -> @(stores<K, T>(x, a, v, cp, y))
+{
+    rewrite stores<K, T>(x, a, v, cp, y) => unfold!(stores<K, T>(x, a, v, cp, y)) by prove!(stores<K, T>(x, a, v, cp, y) === unfold!(stores<K, T>(x, a, v, cp, y)));
+    h
+}
+
 // The machine's `store` through a Share at a Corp's asset: `v` moves into
 // the cell `p` points to, and the Share's stake becomes `y`, as the Corp's
 // access rule allows. Its contract is the machine's (`core.check.intrinsic`).

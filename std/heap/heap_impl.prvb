@@ -1820,3 +1820,138 @@ logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, t: @(sa
     rewrite l => a by flip(a, l, same_eq(a, l, t));
     fits_none(bl, a, sz, e2)(f2)
 }
+
+// What the books say of the cell a stake holds whole.
+logic fn cell_facts(v: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, rest: HeapStake, hb: @(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))))
+    -> @(fits_at(v.blocks, a, sz) && (v.recs)(a) === s0)
+{
+    let hb2: @(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))) = hb;
+    rewrite hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) => (hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest)) === unfold!(hbooks(v, hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))));
+    let v0: @(hvalid(hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest))) = _;
+    let c0: @(forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(l))) = _;
+    let ra: @((rest.cell)(a) === CellPart::Nothing) = CellPart::oc_alone(a, sz, al, s0, rest, v0);
+    let j0a: @((hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a) === CellPart::Whole(sz, al, s0)) = CellPart::oc_same(a, CellPart::Whole(sz, al, s0), rest, a, same_refl(a), ra);
+    let ca: @(cell_ok(v, a, (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a))) = c0(a);
+    rewrite (hjoin(one_cell(a, CellPart::Whole(sz, al, s0)), rest).cell)(a) => CellPart::Whole(sz, al, s0) by j0a;
+    rewrite cell_ok(v, a, CellPart::Whole(sz, al, s0)) => (fits_at(v.blocks, a, sz) && (v.recs)(a) === s0) by prove!(cell_ok(v, a, CellPart::Whole(sz, al, s0)) === unfold!(cell_ok(v, a, CellPart::Whole(sz, al, s0))));
+    _
+}
+
+// A cell its Corp's view holds is in the Corp's own block.
+logic fn fits_own(m: Mem, t: Nat, a: Loc, sz: Nat, g: @((m.tags)(a.addr().blk) === t), f: @(fits_at(view(m, t).blocks, a, sz)))
+    -> @(fits_at(m.raw.blocks, a, sz))
+{
+    let f2: @(fits_at(view(m, t).blocks, a, sz)) = f;
+    rewrite fits_at(view(m, t).blocks, a, sz) => match (view(m, t).blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(view(m, t).blocks, a, sz) === unfold!(fits_at(view(m, t).blocks, a, sz)));
+    rewrite fits_at(m.raw.blocks, a, sz) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz) === unfold!(fits_at(m.raw.blocks, a, sz)));
+    rewrite (view(m, t).blocks)(a.addr().blk) => (m.raw.blocks)(a.addr().blk) by view_blocks_own(m, t, a.addr().blk, g);
+    f2
+}
+
+// A cell in a live block is alive.
+logic fn fits_alive_at(m: Mem, a: Loc, sz: Nat, ob: Option<Block>)
+    -> @((m.raw.blocks)(a.addr().blk) === ob ==> (match ob { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false }) ==> alive(m, a) === true)
+{
+    match ob {
+        Option::Some(b) => |e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b))| |k: @(b.live === true && a.addr().off + sz <= b.size)| {
+            let e2: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)) = e;
+            let k2: @(b.live === true && a.addr().off + sz <= b.size) = k;
+            let lv: @(b.live === true) = _;
+            alive_of(m, a, b, e2, lv)
+        },
+        Option::None => |e: @((m.raw.blocks)(a.addr().blk) === Option::None)| |k: @(true === false)| {
+            let k2: @(true === false) = k;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn fits_alive(m: Mem, a: Loc, sz: Nat, f: @(fits_at(m.raw.blocks, a, sz))) -> @(alive(m, a) === true) {
+    let f2: @(fits_at(m.raw.blocks, a, sz)) = f;
+    rewrite fits_at(m.raw.blocks, a, sz) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz) === unfold!(fits_at(m.raw.blocks, a, sz)));
+    fits_alive_at(m, a, sz, (m.raw.blocks)(a.addr().blk))(prove!((m.raw.blocks)(a.addr().blk) === (m.raw.blocks)(a.addr().blk)))(f2)
+}
+
+// `Some` is one to one.
+logic fn some_inj(x: Mem, y: Mem, e: @(Option::Some(x) === Option::Some(y))) -> @(x === y) {
+    let k: @(some_or(Option::Some(x), x) === some_or(Option::Some(y), x)) = {
+        rewrite Option::Some(x) => Option::Some(y) by e;
+        _
+    };
+    rewrite some_or(Option::Some(x), x) => x by prove!(some_or(Option::Some(x), x) === unfold!(some_or(Option::Some(x), x)));
+    rewrite some_or(Option::Some(y), x) => y by prove!(some_or(Option::Some(y), x) === unfold!(some_or(Option::Some(y), x)));
+    k
+}
+
+logic fn some_or(o: Option<Mem>, d: Mem) -> Mem {
+    match o {
+        Option::Some(z) => z,
+        Option::None => d,
+    }
+}
+
+impl Heap {
+    // After a store into an empty cell, the books hold with the cell's
+    // stake holding the stored value.
+    logic fn cell_store_post<T: Logical + Copy + Store>(m: Mem, m2: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
+        g: @((m.tags)(a.addr().blk) === <Heap as Corp>::tag()),
+        hv: @(hbooks(view(m, <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))),
+        st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))),
+        e: @(store(m, a, v, cp) === Option::Some(m2)))
+        -> @(<Heap as Corp>::books(view(m2, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
+    {
+        let e2: @(store(m, a, v, cp) === Option::Some(m2)) = e;
+        rewrite store(m, a, v, cp) => Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))) by st;
+        let q: @(with_rec(m, a, Option::Some(rec_of(v, cp))) === m2) = some_inj(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, e2);
+        rewrite m2 => with_rec(m, a, Option::Some(rec_of(v, cp))) by flip(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, q);
+        rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
+        rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) => hbooks(view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))));
+        let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()).recs)(l) === (view(m, <Heap as Corp>::tag()).recs)(l)) =
+            |l: Loc| |d: @(same(a, l) === false)| view_rec_other(m, a, Option::Some(rec_of(v, cp)), <Heap as Corp>::tag(), l, d);
+        swap_books(view(m, <Heap as Corp>::tag()), view(with_rec(m, a, Option::Some(rec_of(v, cp))), <Heap as Corp>::tag()), a, sz, al, Option::None, Option::Some(rec_of(v, cp)), rest, hv,
+            view_rec_blocks(m, a, Option::Some(rec_of(v, cp)), <Heap as Corp>::tag()), er, view_rec_same(m, a, Option::Some(rec_of(v, cp)), <Heap as Corp>::tag(), g))
+    }
+
+    // One step of a store into an empty cell: in a memory whose books hold
+    // with the empty cell's stake, the store is the Heap's, does not fault,
+    // and leaves books that hold with the full cell's stake.
+    logic fn cell_store_step<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
+        h: @(<Heap as Corp>::books(view(m, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))))
+        -> @((m.tags)(a.addr().blk) === <Heap as Corp>::tag()
+            && matches!(store(m, a, v, cp), Option::Some(_))
+            && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> <Heap as Corp>::books(view(m2, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
+    {
+        let h2: @(<Heap as Corp>::books(view(m, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))) = h;
+        rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest);
+        rewrite <Heap as Corp>::books(view(m, <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) => hbooks(view(m, <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) by prove!(<Heap as Corp>::books(view(m, <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) === unfold!(<Heap as Corp>::books(view(m, <Heap as Corp>::tag()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))));
+        let cf: @(fits_at(view(m, <Heap as Corp>::tag()).blocks, a, sz) && (view(m, <Heap as Corp>::tag()).recs)(a) === Option::None) = cell_facts(view(m, <Heap as Corp>::tag()), a, sz, al, Option::None, rest, h2);
+        let fa: @(fits_at(view(m, <Heap as Corp>::tag()).blocks, a, sz)) = _;
+        let ra: @((view(m, <Heap as Corp>::tag()).recs)(a) === Option::None) = _;
+        if decide!((m.tags)(a.addr().blk) === <Heap as Corp>::tag()) {
+            let g: @((m.tags)(a.addr().blk) === <Heap as Corp>::tag()) = _;
+            let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, fits_own(m, <Heap as Corp>::tag(), a, sz, g, fa));
+            rewrite (view(m, <Heap as Corp>::tag()).recs)(a) => (m.recs)(a) by view_recs_own(m, <Heap as Corp>::tag(), a, g);
+            let st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))) = store_fresh(m, a, v, cp, al1, ra);
+            let some: @(matches!(store(m, a, v, cp), Option::Some(_))) = {
+                rewrite store(m, a, v, cp) => Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))) by st;
+                _
+            };
+            let post: @(forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> <Heap as Corp>::books(view(m2, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))) =
+                |m2: Mem| |e: @(store(m, a, v, cp) === Option::Some(m2))| Heap::cell_store_post(m, m2, a, sz, al, v, cp, rest, g, h2, st, e);
+            _
+        } else {
+            let d: @((m.tags)(a.addr().blk) !== <Heap as Corp>::tag()) = _;
+            let n: @((view(m, <Heap as Corp>::tag()).blocks)(a.addr().blk) === Option::None) = view_blocks_other(m, <Heap as Corp>::tag(), a.addr().blk, d);
+            let z: @(true === false) = fits_none(view(m, <Heap as Corp>::tag()).blocks, a, sz, n)(fa);
+            unreachable(_)
+        }
+    }
+
+    // The Heap lets a store into an empty cell fill it.
+    logic fn cell_stores<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
+        -> @(stores<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp))))))
+    {
+        stores_of<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))),
+            |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, <Heap as Corp>::tag()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)))| Heap::cell_store_step(a, sz, al, v, cp, m, rest, h))
+    }
+}
