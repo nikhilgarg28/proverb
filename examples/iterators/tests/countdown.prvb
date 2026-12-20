@@ -1,0 +1,91 @@
+use std::logical::ModelOf;
+
+pub struct Countdown {
+    pub remaining: u32,
+}
+
+impl Countdown {
+    // Iterate a snapshot of the remaining sequence.
+    pub fn iter(&self) -> Self {
+        Countdown { remaining: self.remaining }
+    }
+}
+
+impl Iterator for Countdown {
+    type Item = u32;
+
+    type Needs = ();
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        if decide!(0 < b.remaining) {
+            item === Some(b.remaining) && a.remaining === b.remaining - 1
+        } else {
+            item === None && a === b
+        }
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: 0 < self.remaining {
+            let x = self.remaining;
+            self.remaining = self.remaining - 1;
+            Some(x)
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn custom_source_uses_std_defaults() needs(Abort) {
+    let x = Countdown { remaining: 6 };
+    assert(x.iter().map(|n| n.wrapping_add(n)).sum() == 42u32);
+    assert(x.iter().filter(|n| n > 3).take(2).sum() == 11u32);
+    assert(x.iter().max() == Some(6u32));
+    assert(!x.is_sorted());
+}
+
+#[test]
+fn custom_source_resumes_and_exhausts() needs(Abort) {
+    let mut x = Countdown { remaining: 3 };
+    assert(x.next() == Some(3u32));
+    let subtotal: u32 = x.iter().sum();
+    assert(subtotal == 3);
+    assert(x.next() == Some(2u32));
+    assert(x.next() == Some(1u32));
+    assert(x.next().is_none());
+    assert(x.next().is_none());
+    assert(x.max().is_none());
+}
+
+fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &Abort) {
+    it.map(|v| v.wrapping_add(v)).take(3).sum()
+}
+
+#[test]
+fn custom_source_through_generic_caller() needs(Abort) {
+    assert(first_three(Countdown { remaining: 0 }) == 0);
+    assert(first_three(Countdown { remaining: 2 }) == 6);
+    assert(first_three(Countdown { remaining: 6 }) == 30);
+}
