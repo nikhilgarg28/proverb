@@ -395,3 +395,8 @@ regression. New language features are outside these gates.
   58.87 / 90.19. The Jitter p95 increase repeated in isolation.
   Prioritize work on the critical path through startup and the 11.63 ms
   of production and test compilation.
+- M26 [runs recovery reads on inline Gravel owners](compile-time-log.md#m26--keep-recovery-reads-on-inline-gravel-owners).
+  At 10K Jitter first cache response fell from 1.17 to 0.68 ms.
+  Fresh Jitter first result 37.05 / 57.09 ms, warm 7.22 / 9.74,
+  fresh AOT 59.88 / 96.68. Cache response improved more consistently
+  than first result. The main costs remain startup and compilation.

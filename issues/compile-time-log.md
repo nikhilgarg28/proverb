@@ -6423,3 +6423,88 @@ and erasure 4.57 / 4.26 ms. These controls parse live sources.
 The parser scaling test for chained comparisons missed its 10× wall
 time limit once (402.765 µs vs 4.029943 ms), then passed ten pinned
 runs and the normal suite rerun without changing the gate.
+
+### M26 — Keep recovery reads on inline Gravel owners
+
+The compact store opted into inline run reads, but first access to a
+shard still scheduled individual metadata operations through Tokio.
+In a release pilot (70 pairs per runner) avoiding those handoffs
+reduced median first cache response from 1.08 to 0.60 ms in Jitter
+and 0.79 to 0.58 ms in AOT. Paired median first result improved
+0.48 ms Jitter and worsened 0.84 ms AOT.
+
+[Gravel #5](https://github.com/nikhilgarg28/gravel/pull/5) runs marker
+checks, directory locking, manifest and index reads, WAL reads and
+opening the append descriptor on the dedicated owner when explicitly
+configured for inline I/O. Keep truncation, sync, writes and table
+builds on Tokio. A cold page can stall other work on that owner.
+The lifecycle test covers torn tails, subsequent appends, switching
+backends and rejecting corrupted complete frames. Vendored source
+matches ca3dea6. No cache format or compiler acceptance changes.
+
+Compare 74f78270e with f9ac19b1b using the
+[startup worker protocol](#m25--share-the-startup-workers). Release
+builds, two jobs on CPUs 0–3, packaged LLVM, one prepared sysroot,
+separate populated stores, two modules and explicit method edits.
+Alternate order. Probe on CPU 4 on the repeat. Times in ms, median /
+nearest-rank p95, additional exit time once per session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 9.98 / 13.80 | 50.18 / 78.42 | 51.52 / 85.64 | 4.59 / 28.31 |
+| 100 | AOT | candidate | 8 | 12.14 / 80.87 | 51.57 / 535.21 | 53.01 / 543.80 | 4.50 / 22.25 |
+| 100 | Jitter | baseline | 8 | 12.32 / 15.46 | 33.05 / 41.51 | 34.40 / 42.72 | 5.27 / 6.78 |
+| 100 | Jitter | candidate | 8 | 12.80 / 19.46 | 35.64 / 46.27 | 36.95 / 48.27 | 4.93 / 7.14 |
+| 10,000 | AOT | baseline | 100 | 13.28 / 25.41 | 60.66 / 100.14 | 62.70 / 101.56 | 6.43 / 18.53 |
+| 10,000 | AOT | candidate | 100 | 12.82 / 21.61 | 60.73 / 94.47 | 63.23 / 96.00 | 6.05 / 19.46 |
+| 10,000 | Jitter | baseline | 100 | 12.91 / 21.69 | 38.53 / 60.66 | 39.92 / 62.09 | 6.22 / 12.31 |
+| 10,000 | Jitter | candidate | 100 | 13.18 / 18.94 | 37.94 / 70.14 | 39.54 / 71.82 | 6.10 / 12.54 |
+| 10,000 | AOT | baseline repeat | 100 | 12.82 / 21.06 | 59.78 / 83.31 | 61.56 / 84.86 | 5.94 / 12.71 |
+| 10,000 | AOT | candidate repeat | 100 | 12.74 / 18.53 | 59.67 / 98.43 | 61.20 / 99.86 | 5.66 / 12.49 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.04 / 19.34 | 37.09 / 67.01 | 38.50 / 68.38 | 5.98 / 12.45 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.82 / 17.91 | 35.91 / 49.52 | 37.38 / 52.96 | 5.77 / 9.72 |
+| 100,000 | AOT | baseline | 8 | 11.24 / 13.80 | 54.01 / 60.53 | 55.45 / 61.89 | 5.28 / 8.74 |
+| 100,000 | AOT | candidate | 8 | 10.43 / 32.46 | 52.79 / 501.22 | 54.33 / 513.23 | 5.21 / 23.22 |
+| 100,000 | Jitter | baseline | 8 | 10.50 / 17.02 | 30.74 / 38.71 | 32.07 / 39.93 | 3.69 / 5.05 |
+| 100,000 | Jitter | candidate | 8 | 9.83 / 14.90 | 32.86 / 35.38 | 34.77 / 36.68 | 4.05 / 4.62 |
+| 100 | AOT | baseline warm | 30 | — | 38.68 / 60.90 | 40.16 / 62.24 | 14.78 |
+| 100 | AOT | candidate warm | 30 | — | 38.01 / 88.50 | 39.36 / 90.54 | 12.74 |
+| 100 | Jitter | baseline warm | 30 | — | 7.48 / 12.15 | 8.95 / 13.22 | 14.32 |
+| 100 | Jitter | candidate warm | 30 | — | 7.56 / 12.62 | 9.03 / 14.19 | 16.19 |
+| 10,000 | AOT | baseline warm | 30 | — | 44.05 / 55.62 | 45.67 / 57.06 | 206.75 |
+| 10,000 | AOT | candidate warm | 30 | — | 43.57 / 64.61 | 45.12 / 65.86 | 230.89 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.09 / 13.87 | 8.09 / 14.11 | 161.91 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.22 / 9.74 | 8.41 / 10.90 | 190.20 |
+
+| 200 pairs per runner at 10K | Jitter before | Jitter after | AOT before | AOT after |
+|---|---:|---:|---:|---:|
+| First cache response | 1.17 / 5.35 | 0.68 / 2.58 | 0.86 / 2.66 | 0.65 / 1.66 |
+| Initialization | 12.97 / 19.82 | 12.86 / 18.83 | 13.02 / 24.05 | 12.79 / 21.60 |
+| First result | 37.91 / 62.19 | 37.05 / 57.09 | 60.45 / 98.00 | 59.88 / 96.68 |
+| Completion | 39.24 / 63.34 | 38.63 / 58.48 | 62.08 / 101.43 | 61.79 / 97.93 |
+| Through exit | 45.49 / 73.13 | 44.44 / 65.89 | 69.36 / 150.87 | 68.33 / 120.61 |
+| Process tree CPU | 71.49 / 107.92 | 71.39 / 103.88 | 90.05 / 173.95 | 88.24 / 154.38 |
+
+First response improved in 152/200 Jitter and 151/200 AOT pairs.
+Paired median first-result difference was −0.36 ms Jitter (106/200)
+and −1.12 ms AOT (111/200). The Jitter tail moved in opposite
+directions across the two runs and child p95 overall went from 10.19
+to 11.92 ms. The small scaling samples include Jitter slowdowns at
+both sizes. AOT maxima include a 535 ms candidate at 100 with 132 ms
+in production typing and a 501 ms candidate at 100K with 285 ms in
+linking. Retain all observations.
+
+Six separate 10K pairs per runner with initially empty project stores
+and alternating order gave median first result 1938.29 → 1734.94 ms
+Jitter, 2044.37 → 1961.35 AOT and process CPU 2993.55 → 2663.68 and
+3137.56 → 3025.83 respectively. These are noisy controls. The small
+recorded xtask control gave checking 127.82 / 103.47 → 105.63 / 82.99
+and erasure 6.93 / 5.29 → 3.89 / 2.99 ms serial / parallel. It does
+not use Gravel.
+
+Only 4/200 fresh candidate Jitter edits reached 30 ms. Median time
+outside the session was 2.52 ms, initialization 12.86 (including 11.35
+concurrent executable identity), request and manifest 1.72, combined
+production and test compilation 11.82, child phase 5.76 and residual
+1.83 ms. These are separate medians. Measure changes to the first two
+large costs against full first result.
