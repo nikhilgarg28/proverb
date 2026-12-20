@@ -1878,6 +1878,8 @@ impl Types<'_> {
             return unsupported(e.node, "a `match` in logic on the snapshot of a struct");
         };
         let result = self.logical_type(e.node, e.ty)?;
+        let whole = shape_type(shape.clone());
+        let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
         for (variant, payload) in variants {
             let c::ShapeTree::Record { fields, .. } = payload else {
@@ -1919,10 +1921,27 @@ impl Types<'_> {
             }
             let base = s.binders.len();
             s.binders.extend(binders.iter().copied());
+            // the arm's equation, `scrutinee === variant(payload)`, a fact
+            // its proofs may use (`logic.hole.fact`: the current arm of an
+            // explicit match)
+            s.binders.push(None);
             s.goal = None;
             let body = self.term(&arm.body, s);
             s.binders.truncate(base);
-            let mut minor = body?;
+            let nf = fields.len() as u32;
+            let at = c::TmTree::Variant {
+                s: shape.clone(),
+                v: variant.clone(),
+                values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
+            };
+            let mut minor = c::TmTree::Lam {
+                domain: Box::new(c::tree::eq(
+                    super::holes::shift(&whole, nf),
+                    super::holes::shift(&scrut, nf),
+                    at,
+                )),
+                body: Box::new(body?),
+            };
             for (_, field) in fields.iter().rev() {
                 minor = c::TmTree::Lam {
                     domain: Box::new(shape_type(field.clone())),
@@ -1931,13 +1950,27 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
-        Ok(c::TmTree::Cases {
-            t: Box::new(self.term(scrutinee, s)?),
-            r: Box::new(c::tree::lam(shape_type(shape.clone()), result)),
-            u: 1,
-            s: shape,
-            arms: minors,
-        })
+        let motive = c::tree::lam(
+            whole.clone(),
+            c::TmTree::Pi {
+                domain: Box::new(c::tree::eq(
+                    super::holes::shift(&whole, 1),
+                    super::holes::shift(&scrut, 1),
+                    c::TmTree::Bound { i: 0 },
+                )),
+                body: Box::new(super::holes::shift(&result, 2)),
+            },
+        );
+        Ok(c::tree::app(
+            c::TmTree::Cases {
+                t: Box::new(scrut.clone()),
+                r: Box::new(motive),
+                u: 1,
+                s: shape,
+                arms: minors,
+            },
+            c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
+        ))
     }
 
     /// `matches!(x, P if g)` on a snapshot `x` of an enum or union
