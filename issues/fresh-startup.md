@@ -1,0 +1,84 @@
+# Fresh compiler startup, M24–M31
+
+- **Kind:** task
+- **Status:** open
+
+## Contract and measurement
+
+A fresh process gets a checked base snapshot, the same Gravel store and
+an exact range edit. A warm process retains its previous revision. A cold
+build starts without project artifacts. Measure ordinary filesystem
+discovery separately from explicit revisions. Never assume that unannounced
+disk edits are impossible. Record the sysroot state and OS cache conditions.
+
+Use release builds, two jobs, the same CPU set and toolchain, both AOT and
+Jitter, and alternating baseline/candidate pairs. Use the two-module
+method edit in [the suite](../perf/README.md#incremental-regression-suite)
+at 100 and 10,000 functions, then 100,000 for scaling. Check an unrelated
+module fanout, a dependency change, rejection and recovery. Report client
+time to first result, completion and process exit separately, median and
+p95, with work counts alongside. Record evidence in the
+[compile-time log](compile-time-log.md). Track real packages as well as
+synthetic fixtures. Timings are engineering targets on comparable hardware.
+CI should enforce deterministic work limits and clean-compile agreement.
+
+The M23 baseline at 10,000 functions was 185 ms fresh and 17 ms warm for
+Jitter, 206 and 52 ms for AOT. First targets are 30 and 10 ms for Jitter
+and 60 ms fresh for AOT. Stretch targets are 12–15 and 5 ms for Jitter
+and 35–40 ms fresh for AOT.
+
+## Representation
+
+Share immutable views of finished work. Ship the target-specific compiler
+environment as a mapped image. Keep project revisions, derived indices,
+packed IR and relocatable objects in Gravel. An artifact handle owns or
+pins its bytes across replacement and compaction. Use stable identities,
+local coordinates and indexed tables where decoding is costly. Keep
+scheduling, temporary inference and proof state, working arenas, addresses,
+live linker state and hot views process-local. Avoid serializing Rust
+object layouts or adding a second compiler for restoration.
+
+Preserve the existing acceptance boundary. Structural validity, integrity,
+compiler and kernel identity, dependency validity and justification for
+reuse are separate checks. A cached verdict alone cannot establish a
+proof. Test stale, incomplete and damaged inputs. Rebuild or reject as
+required by the request contract. No new trusted shortcuts.
+
+## Exit criteria
+
+Close each item with a commit and measurement. Keep the old reader only
+for the duration of a migration. Reopen a closed item for a demonstrated
+regression. New language features are outside these gates.
+
+- [ ] **M24 — Attribution.** Partition the client timeline and show
+  overlapping worker intervals separately. Cover executable identity,
+  mapping, validation, prelude, decoding, admission, runtime and database
+  open, first shard access, queueing, copying, decoding and Jitter linking.
+  Record bytes touched, copied and allocated. Explain at least 95% of
+  the fresh critical path with no unexplained operation above 2 ms.
+  Establish repeatable fresh, warm and cold controls.
+- [ ] **M25 — Compiler image.** Avoid repeated frontend construction,
+  program and elaborator decoding and library admission. Preserve exact
+  identity and validation. Load on demand. Initialization below 10 ms,
+  stretch 3–5 ms, without moving work into the first request.
+- [ ] **M26 — Artifact access.** Pin shared values, batch independent
+  requests and measure shard routing and first touch. Aggregate reads
+  below 3 ms, bounded probes and zero full-value copies for eligible hits.
+- [ ] **M27 — Semantic revisions.** Persist declaration interfaces,
+  resolution and selection indices. Restore the changed declaration
+  and consulted interfaces only. Unrelated declarations and modules
+  must not increase semantic materialization counts.
+- [ ] **M28 — Verification and erasure.** Reuse dependency-qualified
+  results and environments. One checked and erased body per target on
+  the isolated edit. Combined premium below 5 ms over warm.
+- [ ] **M29 — Execution image.** Persist runtime catalogs, symbol metadata
+  and linker plans. Bind lazily. Fresh Jitter preparation below 5 ms,
+  stretch 1–2 ms, with no traversal of unrelated executable instances.
+- [ ] **M30 — Sources.** Persist module topology and source chunks.
+  Zero unrelated reads or traversal for explicit edits. Check filesystem
+  changes independently and measure the cost of establishing freshness.
+- [ ] **M31 — Integration.** Remove superseded paths. Gate allocations,
+  copies, reads, invalidation, interrupted publication and recovery.
+  Update AGENTS.md. Match clean results, preserve cold and AOT throughput
+  and check the instruction gate. Target at most 10 ms fresh premium
+  and at most 5 ms median growth from 100 to 100,000 functions.
