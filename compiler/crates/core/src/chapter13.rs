@@ -1467,7 +1467,7 @@ pub struct Program {
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
-    pub definitions: LayeredVec<Definition>,
+    pub definitions: crate::proof_kernel::Definitions,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
@@ -1569,12 +1569,14 @@ impl Program {
         };
         let mut out = self.without_body_terms(st);
         env.with_store(st, |env| {
-            for d in &mut out.definitions {
+            let mut defs = std::mem::take(&mut out.definitions).into_vec();
+            for d in &mut defs {
                 if env.is_proposition(&d.r#type)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 };
                     d.opaque_body = true;
                 }
             }
+            out.definitions = defs.into();
             Ok::<(), String>(())
         })?;
         Ok(out)
@@ -1589,10 +1591,7 @@ impl Program {
         Some(Program {
             pointer_width: self.pointer_width,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
-            definitions: self
-                .definitions
-                .into_suffix(base.definitions.len())
-                .collect(),
+            definitions: self.definitions.suffix(base.definitions.len()),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),

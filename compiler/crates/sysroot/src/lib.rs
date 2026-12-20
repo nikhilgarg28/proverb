@@ -130,11 +130,10 @@ impl Library {
     fn write(&self) -> Result<Vec<u8>, postcard::Error> {
         let terms = self.terms.write();
         let mut st = Store::over_sealed(self.terms.clone());
+        let mut header = self.program.clone();
+        let definitions = std::mem::take(&mut header.definitions).write_image()?;
         let (program, env) = c::terms::with_ids(&mut st, || {
-            Ok::<_, postcard::Error>((
-                postcard::to_allocvec(&self.program)?,
-                self.env.write_image()?,
-            ))
+            Ok::<_, postcard::Error>((postcard::to_allocvec(&header)?, self.env.write_image()?))
         })?;
         Ok(container::write(
             Header {
@@ -145,6 +144,7 @@ impl Library {
                 (kind::FLAGS, &postcard::to_allocvec(&self.target)?),
                 (kind::TERMS, &terms),
                 (kind::CORE_PROGRAM, &program),
+                (kind::CORE_DEFINITIONS, &definitions),
                 (kind::ELAB_ENV, &env),
                 (kind::RESOLVED_PREFIX, &prefix(self.target).encode()?),
             ],
@@ -469,6 +469,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         let start = file.offset(k)?;
         Some(start..start + file.section(k)?.len())
     };
+    let defs = at(kind::CORE_DEFINITIONS)?;
     let (terms, program, env) = (
         at(kind::TERMS)?,
         at(kind::CORE_PROGRAM)?,
@@ -493,11 +494,18 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         let worker = || std::thread::Builder::new().stack_size(1 << 30);
         let core = worker()
             .spawn_scoped(s, || {
-                trace.measure("decode-program", program.len(), || {
+                let mut header = trace.measure("decode-program", program.len(), || {
                     c::terms::with_ids(&mut st, || {
                         postcard::from_bytes::<c::Program>(&bytes[program]).ok()
                     })
-                })
+                })?;
+                if !header.definitions.is_empty() {
+                    return None;
+                }
+                header.definitions = trace.measure("index-definitions", defs.len(), || {
+                    proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
+                })?;
+                Some(header)
             })
             .ok()?;
         let view = worker()
@@ -580,6 +588,16 @@ mod tests {
         assert!(Prefix::read(library.target, &bytes, &Startup::default()).is_some());
         let back =
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
+        assert!(back.kernel.is_some());
+        let (defs, loaded) = back.program.definitions.image_work();
+        assert!(defs > 0);
+        assert_eq!(loaded, 0);
+        let (tables, loaded) = back.env.image_work();
+        assert!(tables > 0);
+        assert_eq!(loaded, 0);
+        let clone = back.program.clone();
+        assert_eq!(clone.definitions[0], library.program.definitions[0]);
+        assert_eq!(back.program.definitions.image_work(), (defs, 1));
         assert_eq!(back.program, library.program);
         assert_eq!(back.env, library.env);
         // written again from what was read: the same bytes
@@ -597,6 +615,11 @@ mod tests {
         // Rebuild a valid container with identical sections. A damaged
         // checksum would test corruption instead of stamp invalidation.
         let original = container::open(&bytes).unwrap();
+        for kind in [kind::CORE_DEFINITIONS, kind::ELAB_ENV] {
+            let mut bad = bytes.clone();
+            bad[original.offset(kind).unwrap() + 32] ^= 1;
+            assert!(decode(Bytes::from(bad), library.target).is_none());
+        }
         let mut stale = original.header;
         stale.key[0] ^= 1;
         let sections: Vec<_> = original

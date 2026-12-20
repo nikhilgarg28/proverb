@@ -79,34 +79,9 @@ pub struct Definition {
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
-/// A library definition already lives in immutable, shared storage.
-#[derive(Clone)]
-pub(crate) enum DefinitionRef {
-    Single(Arc<Definition>),
-    Frozen(Arc<Vec<Definition>>, usize),
-}
-
-impl DefinitionRef {
-    fn owned(d: Definition) -> Self {
-        Self::Single(Arc::new(d))
-    }
-}
-
-impl AsRef<Definition> for DefinitionRef {
-    fn as_ref(&self) -> &Definition {
-        match self {
-            Self::Single(d) => d,
-            Self::Frozen(rows, index) => &rows[*index],
-        }
-    }
-}
-
-impl std::ops::Deref for DefinitionRef {
-    type Target = Definition;
-    fn deref(&self) -> &Definition {
-        self.as_ref()
-    }
-}
+mod definitions;
+pub(crate) use definitions::DefinitionRef;
+pub use definitions::Definitions;
 
 /// Counts include the pinned library. Clients can reuse judgments after
 /// an opaque edit, but only an exact hit can retain the old environment.
@@ -1588,14 +1563,14 @@ impl Kernel {
     /// then, so only read in. A proof's value is not stored: the library
     /// keeps the statement, opaque, so nothing unfolds it.
     fn admit_checked(&mut self, d: DefinitionRef) -> Result<()> {
-        if self.definitions.contains_key(&d.name)
-            || self.checked_defs.contains_key(&d.name)
-            || prelude::arity(&d.name).is_some()
-            || self.inductive_of(&d.name).is_some()
+        if self.definitions.contains_key(d.name())
+            || self.checked_defs.contains_key(d.name())
+            || prelude::arity(d.name()).is_some()
+            || self.inductive_of(d.name()).is_some()
         {
-            return Err(format!("duplicate logical definition {}", d.name));
+            return Err(format!("duplicate logical definition {}", d.name()));
         }
-        self.checked_defs.insert(d.name.clone(), d);
+        self.checked_defs.insert(d.name().to_owned(), d);
         Ok(())
     }
     /// Read in the checked definition `name` if it is one and is not read
@@ -1867,13 +1842,16 @@ impl CheckedLogicEnv {
         self.fork_prefix(self.definitions.len())
     }
 
-    fn copy_admitted(&self, kernel: &mut Kernel, d: &Definition) {
-        if let Some(library) = self.kernel.checked_defs.get(&d.name) {
-            kernel.checked_defs.insert(d.name.clone(), library.clone());
-        } else {
+    fn copy_admitted(&self, kernel: &mut Kernel, d: &DefinitionRef) {
+        if let Some(library) = self.kernel.checked_defs.get(d.name()) {
             kernel
-                .definitions
-                .insert(d.name.clone(), self.kernel.definitions[&d.name].clone());
+                .checked_defs
+                .insert(d.name().to_owned(), library.clone());
+        } else {
+            kernel.definitions.insert(
+                d.name().to_owned(),
+                self.kernel.definitions[d.name()].clone(),
+            );
         }
     }
 

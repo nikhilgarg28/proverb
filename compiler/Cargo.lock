@@ -1197,6 +1197,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "postcard",
  "proverb-layered",
  "proverb-store",
  "proverb-unify",

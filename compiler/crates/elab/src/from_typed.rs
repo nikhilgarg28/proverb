@@ -2594,7 +2594,7 @@ fn elaborate_program_over(
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
     }
-    p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
+    p.definitions = in_dependency_order(mem::take(&mut p.definitions).into_vec()).into();
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -2710,7 +2710,7 @@ fn fill_definitions(
     let mut k = c::kernel::Admission::new_after(st, &search, base);
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
-    let ready = mem::take(p.definitions.make_mut());
+    let ready = mem::take(&mut p.definitions).into_vec();
     let names = ready
         .iter()
         .map(|d| d.name.as_str())

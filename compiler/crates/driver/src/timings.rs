@@ -82,6 +82,10 @@ impl Timings {
                     stage["tables_selected"],
                     stage["function_relocations"]
                 );
+            } else if let (Some(decoded), Some(rows)) =
+                (stage["decoded"].as_u64(), stage["rows"].as_u64())
+            {
+                eprintln!("  {name:<26} {decoded} of {rows} mapped rows decoded");
             } else if let Some(work) = stage["work_ms"].as_f64() {
                 eprintln!("  {name:<26} {work:>10.3} ms worker time");
             } else {

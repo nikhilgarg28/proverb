@@ -252,3 +252,39 @@ impl Env {
         .fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapped_lookups_are_shared_and_shadowing_is_visible() {
+        let mut source = Table::default();
+        source.insert("a".into(), 1u32);
+        source.insert("b".into(), 2);
+        let mut data = Vec::new();
+        source.write(&mut data).unwrap();
+        let end = data.len();
+        let bytes = Bytes::from(data);
+        let mut table = Table::<u32>::default();
+        assert!(table.open(&bytes, &mut 0, end - 1).is_none());
+        table.open(&bytes, &mut 0, end).unwrap();
+        let mut other = table.clone();
+        assert!(other.contains_key("b"));
+        assert_eq!(other.get("absent"), None);
+        assert_eq!(other, table);
+        assert_eq!(table.work(), (2, 0));
+        other.insert("a".into(), 3);
+        assert_eq!(other.get("a"), Some(&3));
+        assert_eq!(table.work(), (2, 0));
+        assert!(!other.same_where(&table, |v| *v == 1));
+        assert!(other.same_where(&table, |v| *v == 2));
+        assert_eq!(table.work(), (2, 1));
+        assert!(std::ptr::eq(
+            table.get("b").unwrap(),
+            other.get("b").unwrap()
+        ));
+        assert_eq!(table.work(), (2, 2));
+        assert_eq!(source, table);
+    }
+}

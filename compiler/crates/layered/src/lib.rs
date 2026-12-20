@@ -550,12 +550,6 @@ impl<T: Clone> LayeredVec<T> {
                 .eq(current.own.iter().filter(|row| select(row)))
     }
 
-    /// A stable handle to the frozen allocation. Mutating a layered
-    /// vector can never change entries already handed to another reader.
-    pub fn frozen_items(&self) -> &Arc<Vec<T>> {
-        &self.base
-    }
-
     /// Retain just the frozen layer for identity comparisons. The client
     /// rows can live in their consumer's own admitted representation.
     pub fn frozen_prefix(&self) -> Self {
