@@ -96,9 +96,10 @@ impl Anchored for Item {
 }
 
 /// Names are collected before a session publishes its first revision.
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct Items {
     rows: Vec<Item>,
+    #[serde(skip)]
     positions: Option<Arc<Positions<Item>>>,
 }
 impl Items {

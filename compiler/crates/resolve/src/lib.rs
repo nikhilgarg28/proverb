@@ -13,6 +13,7 @@
 pub mod codes;
 mod comparison_derives;
 mod exposure;
+mod image;
 mod imports;
 pub mod names;
 pub mod organization;
@@ -37,7 +38,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
 /// and admit the proof at the corresponding point in the checked body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AssumptionSite {
     pub expression: u32,
     pub declaration: u32,
@@ -45,7 +46,7 @@ pub struct AssumptionSite {
 }
 
 /// What resolution found in one file.
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
@@ -76,7 +77,7 @@ pub struct FileNames {
 /// An import of a trait that no name used (U1): it is used if a method call
 /// in its scope goes through the trait, which only type checking knows.
 /// Otherwise its warning is reported.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct TraitImport {
     pub file: FileId,
     /// the block it is imported in; none for a module-level import, whose
@@ -310,7 +311,7 @@ pub fn resolve_organized_beside(
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq, Eq)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,

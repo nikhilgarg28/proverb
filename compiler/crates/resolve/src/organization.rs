@@ -22,7 +22,7 @@ pub struct ModuleInput {
 }
 
 /// The two blocks of a module with a spec (`mod.spec`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Spec,
     Implementation,
@@ -42,7 +42,7 @@ pub struct SpecBlock {
     pub unloaded: Option<Unloaded>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unloaded {
     NoSpec,
     SecondImplementation,

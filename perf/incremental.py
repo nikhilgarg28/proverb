@@ -29,7 +29,10 @@ def check_timeline(row):
         required = {"identity", "prelude", "frontend-prefix", "instances"}
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
-                             "decode-program", "decode-env", "freeze-admit"))
+                             "decode-program", "decode-env", "freeze-admit",
+                             "restore-resolved", "restore-types"))
+            if names.intersection(("resolve-prefix", "types-prefix")):
+                raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:
             raise RuntimeError(f"incomplete startup trace {required - names}")
     for field in ("open_ns", "runtime_ns"):

@@ -5007,3 +5007,9 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
     };
     store.mk(kind)
 }
+
+impl Merged {
+    pub(crate) fn signatures(&self) -> &Sigs {
+        &self.sigs
+    }
+}

@@ -26,7 +26,7 @@ fn encode_mark(s: Identity) -> String {
 }
 
 /// The identity of every declaration of every file, by file and node.
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct Identities {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path

@@ -17,6 +17,7 @@ mod foreign;
 mod founded;
 mod function_table;
 pub mod identity;
+mod image;
 pub mod items;
 pub mod keys;
 pub mod logical_access;

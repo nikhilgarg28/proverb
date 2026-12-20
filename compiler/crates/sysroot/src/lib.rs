@@ -140,6 +140,7 @@ impl Library {
                 (kind::TERMS, &terms),
                 (kind::CORE_PROGRAM, &program),
                 (kind::ELAB_ENV, &env),
+                (kind::RESOLVED_PREFIX, &prefix(self.target).encode()?),
             ],
         ))
     }
@@ -148,12 +149,59 @@ impl Library {
 /// The standard library resolved and its signatures collected, for a
 /// target: the fixed prefix every program's resolution and type checking
 /// start from (`proverb_resolve::resolve_beside`,
-/// `proverb_types::check_beside_prefix`). Built once per process and
-/// target; building it costs about as little as loading it would, so it is
-/// not stored.
+/// `proverb_types::check_beside_prefix`). Stored with the checked library and
+/// shared by all clients of this target in a process.
 pub struct Prefix {
     pub resolved: proverb_resolve::StdPrefix,
     pub types: proverb_types::TypesPrefix,
+}
+
+impl Prefix {
+    // The resolver and type tables use the same closed numbering. Publish
+    // them together only in the trusted toolchain image, never a project KV.
+    fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
+        let mut out = vec![0; 32];
+        let resolved = postcard::to_allocvec(&self.resolved)?;
+        out.extend_from_slice(&(resolved.len() as u64).to_le_bytes());
+        out.extend(resolved);
+        out.extend(self.types.encode_library()?);
+        let digest = blake3::hash(&out[32..]);
+        out[..32].copy_from_slice(digest.as_bytes());
+        Ok(out)
+    }
+
+    fn read(target: Target, bytes: &[u8], trace: &Startup<'_>) -> Option<Self> {
+        let image = container::open(bytes)?;
+        if image.header
+            != (Header {
+                key: STAMP,
+                width: target.pointer_width.bits(),
+            })
+            || postcard::from_bytes::<Target>(image.section(kind::FLAGS)?).ok()? != target
+        {
+            return None;
+        }
+        let section = image.section(kind::RESOLVED_PREFIX)?;
+        let (digest, data) = section.split_at_checked(32)?;
+        if digest != blake3::hash(data).as_bytes() {
+            return None;
+        }
+        let (size, data) = data.split_at_checked(8)?;
+        let (names, signatures) = data
+            .split_at_checked(usize::try_from(u64::from_le_bytes(size.try_into().ok()?)).ok()?)?;
+        let resolved = trace
+            .measure("restore-resolved", names.len(), || {
+                postcard::from_bytes::<proverb_resolve::StdPrefix>(names)
+            })
+            .ok()?;
+        if resolved.target() != target {
+            return None;
+        }
+        let types = trace.measure("restore-types", signatures.len(), || {
+            proverb_types::TypesPrefix::decode_library(&resolved, signatures)
+        })?;
+        Some(Self { resolved, types })
+    }
 }
 
 /// The [`Prefix`] for `target`, built on first use in this process, of
@@ -175,6 +223,12 @@ pub fn prefix_observed(target: Target, trace: &Startup<'_>) -> Arc<Prefix> {
     built
         .entry(target)
         .or_insert_with(|| {
+            if let Some(dir) = dir()
+                && let Some(bytes) = Bytes::map(&file(&dir, target))
+                && let Some(prefix) = Prefix::read(target, &bytes, trace)
+            {
+                return Arc::new(prefix);
+            }
             let resolved = trace.measure("resolve-prefix", 0, || {
                 proverb_resolve::StdPrefix::organized(target, 0)
             });
@@ -295,6 +349,13 @@ fn made(target: Target) -> Result<(Store, c::Program, proverb_elab::from_typed::
 fn checked_source(
     target: proverb_target::Target,
 ) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
+    check_beside(target, &prefix(target))
+}
+
+fn check_beside(
+    target: Target,
+    prefix: &Prefix,
+) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
     // The library as every build resolves it (its own module tree), beside
     // one package: only a world with a package beside the library names
     // the library's declarations for elaboration.
@@ -304,7 +365,6 @@ fn checked_source(
         &Default::default(),
     )
     .map_err(|e| format!("the package beside the library: {e}"))?;
-    let prefix = prefix(target);
     let resolved = proverb_resolve::resolve_organized_beside(
         &prefix.resolved,
         vec![script.source],
@@ -463,8 +523,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restored_frontend_matches_clean_library_on_each_target() {
+        for target in TARGETS {
+            let resolved = proverb_resolve::StdPrefix::organized(target, 1);
+            let types = proverb_types::TypesPrefix::new(&resolved, 1);
+            let clean = Prefix { resolved, types };
+            let bytes = clean.encode().unwrap();
+            let header = Header {
+                key: STAMP,
+                width: target.pointer_width.bits(),
+            };
+            let flags = postcard::to_allocvec(&target).unwrap();
+            let packed = |section: &[u8]| {
+                container::write(
+                    header,
+                    &[(kind::FLAGS, &flags), (kind::RESOLVED_PREFIX, section)],
+                )
+            };
+            let image = packed(&bytes);
+            let restored = Prefix::read(target, &image, &Startup::default())
+                .expect("restore shipped frontend");
+            let emit = |p: &Prefix| {
+                let (r, c) = check_beside(target, p).expect("check every library body");
+                proverb_types::typed_out::emit_std_named(&r, &c)
+            };
+            assert_eq!(emit(&clean), emit(&restored));
+            let mut bad = bytes;
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(Prefix::read(target, &packed(&bad), &Startup::default()).is_none());
+            assert!(Prefix::read(target, &packed(&bad[..12]), &Startup::default()).is_none());
+        }
+    }
+
     fn round_trip(library: &Library) {
         let bytes = library.write().unwrap();
+        assert!(Prefix::read(library.target, &bytes, &Startup::default()).is_some());
         let back =
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert_eq!(back.program, library.program);
@@ -478,6 +572,7 @@ mod tests {
                     file(Path::new("."), other)
                 );
                 assert!(decode(Bytes::from(bytes.clone()), other).is_none());
+                assert!(Prefix::read(other, &bytes, &Startup::default()).is_none());
             }
         }
         // Rebuild a valid container with identical sections. A damaged
@@ -491,6 +586,7 @@ mod tests {
             .collect();
         let old = container::write(stale, &sections);
         assert!(container::open(&old).is_some());
+        assert!(Prefix::read(library.target, &old, &Startup::default()).is_none());
         assert!(decode(Bytes::from(old), library.target).is_none());
         let mut bad = bytes.clone();
         let n = bad.len();
