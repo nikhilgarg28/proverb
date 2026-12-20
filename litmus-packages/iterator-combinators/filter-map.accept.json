@@ -1,0 +1,12 @@
+{
+  "question": "May a mapper omit an item?",
+  "spec": [
+    "std.iter.adapter"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nuse std::option::Option;\nfn test() -> Option<u32> { (0u32..4u32).filter_map(|x| if x == 0u32 { None } else { Some(x) }).checked_sum() }\n"
+  }
+}

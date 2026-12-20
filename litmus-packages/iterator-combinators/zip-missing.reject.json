@@ -1,0 +1,16 @@
+{
+  "question": "May zip omit the right permission when its type is independent?",
+  "spec": [
+    "std.iter.needs"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test<I: Iterator, J: Iterator>(i: I, j: J) -> Option<usize> needs(&I::Needs) { i.zip(j).checked_count() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Needs"
+  }
+}
