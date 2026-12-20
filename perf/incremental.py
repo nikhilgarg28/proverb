@@ -184,8 +184,15 @@ def check(row, workload, full):
             if production["shared_bytes"] or not 0 <= shared <= tests["record_bytes"]:
                 raise RuntimeError(f"invalid shared archive work {production} {tests}")
             if row.get("ranges"):
-                if shared < (4 if n >= 10000 else 2) * 8192:
+                if shared < 2 * 8192:
                     raise RuntimeError(f"lost sibling page reuse {tests}")
+                # The initial body consults only names already in the
+                # directory. The alternate body adds right and x.
+                for stage in (production, tests):
+                    if not 0 <= stage["name_probes"] <= 2 * (row["sample"] % 2):
+                        raise RuntimeError(f"repeated full name lookup {stage}")
+                if cache["pinned_bytes"] > 80 * 1024:
+                    raise RuntimeError(f"excessive pinned archive reads {cache}")
             elif shared:
                 raise RuntimeError(f"unexpected unpinned page reuse {tests}")
             observed = production["record_bytes"] + tests["record_bytes"] - shared

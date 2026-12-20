@@ -278,3 +278,9 @@ regression. New language features are outside these gates.
   count stayed unchanged. The [measurements](compile-time-log.md#m26--bound-the-item-search-for-edits-in-large-files)
   include both layouts and the AOT tail regression. Next trace the
   independent name lookups and branch reads in the two-module case.
+- M26 retains bounded name-index answers in the component directory.
+  At 10K this reduced median pinned bytes from 93,322 to 61,026
+  and at 100K from 123,500 to 78,918. The 128-sibling control also
+  needs at most two full searches. See the [results](compile-time-log.md#m26--retain-exact-snapshot-name-lookups)
+  for the discarded batch experiment, warm AOT tails and fresh Jitter
+  regression. Aggregate reads and overall latency remain above target.

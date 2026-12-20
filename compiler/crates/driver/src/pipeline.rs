@@ -822,7 +822,7 @@ fn read_manifest_sources(
                     if let Ok(input) = projected
                         && input.modules.len() == slice.files.len()
                     {
-                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.available,slice.decoded));
+                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.name_probes,slice.available,slice.decoded));
                         if let Some(raw) = &raw {
                             let mut state = raw.0.borrow_mut();
                             if pinned.is_some() {
@@ -904,14 +904,14 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        if let Some((omitted, restored, record, lookups, available, decoded)) = work {
+        if let Some((omitted, restored, record, lookups, name_probes, available, decoded)) = work {
             if let Some((_, cache)) = restart {
                 cache.project_library = record.closed_library;
             }
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {

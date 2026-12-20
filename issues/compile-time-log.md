@@ -4706,3 +4706,105 @@ Using the preceding commit's after line as the before control,
 small xtask checking went from 104.78 / 99.78 to 103.61 / 115.18 ms
 serial / parallel and erasure from 5.17 / 3.19 to 4.39 / 1.84 ms.
 Available storage limited the control to small.
+
+### M26 — retain exact snapshot name lookups
+
+Compare d8261341c with version 10 of the component directory. The
+producer samples at most 64 references during the existing dependency
+walk of ordinary functions and impls. For each distinct hash it searches
+the complete sorted table. Save an empty result or the one target
+slot. Multiple matches always use the ordinary search. Both paths
+work on the same generation as the selected source. This filters the
+conservative candidate set only. The selected items still undergo
+normal resolution, typing and checking.
+
+An earlier experiment issued the first comparison in each nonempty
+bucket as one pinned Gravel batch. At 10K it still needed 93,322
+bytes per edit and 35 AOT / 41 Jitter reads. Across 100 pairs per
+runner, median / p95 AOT went from 69.01 / 92.29 to 69.85 / 235.17
+ms and Jitter from 54.36 / 83.52 to 55.13 / 79.10. Median aggregate
+reads went from 3.29 to 3.39 and 4.91 to 4.87 ms. Discard the extra
+API and scheduling code.
+
+An initial directory experiment sampled the first 64 declarations
+without regard to kind. Across 200 pairs at 10K, AOT went from
+73.30 / 110.55 to 72.83 / 137.89 ms and Jitter from 56.04 / 96.32
+to 56.11 / 129.53. The 128-sibling control used the whole sample
+for module names, leaving all six or seven searches. The final
+version skips those declarations and avoids a second syntax walk.
+
+Use the [M25 command](#m25--share-the-startup-workers) with release
+drivers, two jobs, CPUs 0–3, the same prepared sysroot, warm OS cache
+and independent Gravel stores. Alternate order for 100 pairs at 10K
+and eight pairs at the smaller and larger scales. The repeat adds
+the CPU 4 probe. Omit `--fresh` for 30 warm pairs. Cells are median /
+p95 ms. Exit is extra time after completion, once per warm process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 11.70 / 16.94 | 71.65 / 81.39 | 73.81 / 91.95 | 5.99 / 55.90 |
+| 100 | AOT | candidate | 8 | 14.65 / 91.56 | 73.48 / 505.17 | 75.26 / 509.65 | 6.85 / 8.77 |
+| 100 | Jitter | baseline | 8 | 13.85 / 17.82 | 56.81 / 62.22 | 58.04 / 63.35 | 6.62 / 11.57 |
+| 100 | Jitter | candidate | 8 | 14.16 / 19.79 | 54.20 / 66.86 | 55.51 / 67.98 | 6.69 / 10.12 |
+| 10,000 | AOT | baseline | 100 | 12.84 / 18.97 | 69.83 / 111.98 | 71.28 / 115.17 | 6.10 / 13.56 |
+| 10,000 | AOT | candidate | 100 | 13.54 / 19.70 | 69.85 / 99.37 | 71.64 / 100.99 | 6.29 / 10.27 |
+| 10,000 | Jitter | baseline | 100 | 12.85 / 16.45 | 51.17 / 86.05 | 52.34 / 89.92 | 6.40 / 11.59 |
+| 10,000 | Jitter | candidate | 100 | 12.68 / 19.13 | 51.60 / 74.06 | 52.99 / 75.42 | 6.44 / 10.53 |
+| 10,000 | AOT | baseline repeat | 100 | 15.14 / 22.16 | 78.77 / 109.87 | 80.42 / 111.49 | 7.07 / 12.41 |
+| 10,000 | AOT | candidate repeat | 100 | 15.29 / 24.10 | 79.10 / 124.63 | 81.07 / 125.79 | 7.05 / 21.00 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.99 / 18.49 | 54.74 / 86.55 | 56.04 / 90.22 | 6.67 / 9.95 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.70 / 18.89 | 56.08 / 74.84 | 57.62 / 76.20 | 7.10 / 9.94 |
+| 100,000 | AOT | baseline | 8 | 13.03 / 26.21 | 67.66 / 730.39 | 69.13 / 731.18 | 6.36 / 8.90 |
+| 100,000 | AOT | candidate | 8 | 13.87 / 15.89 | 67.54 / 72.40 | 68.80 / 73.99 | 6.34 / 9.52 |
+| 100,000 | Jitter | baseline | 8 | 14.86 / 20.43 | 57.74 / 78.33 | 59.09 / 79.43 | 6.39 / 6.97 |
+| 100,000 | Jitter | candidate | 8 | 13.52 / 17.02 | 53.10 / 54.76 | 54.39 / 55.93 | 6.94 / 14.18 |
+| 100 | AOT | baseline warm | 30 | — | 35.10 / 122.67 | 36.57 / 127.92 | 11.15 |
+| 100 | AOT | candidate warm | 30 | — | 34.38 / 303.76 | 36.05 / 327.97 | 16.78 |
+| 100 | Jitter | baseline warm | 30 | — | 6.99 / 10.98 | 8.00 / 12.02 | 10.12 |
+| 100 | Jitter | candidate warm | 30 | — | 7.06 / 9.86 | 8.04 / 10.92 | 10.64 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.97 / 52.16 | 38.64 / 53.64 | 153.18 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.15 / 489.74 | 40.56 / 490.91 | 171.67 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.21 / 36.16 | 9.47 / 37.28 | 192.20 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.74 / 22.91 | 10.09 / 24.01 | 203.90 |
+| 10,000 | AOT | baseline repeat warm | 60 | — | 41.72 / 55.08 | 43.25 / 56.77 | 216.69 |
+| 10,000 | AOT | candidate repeat warm | 60 | — | 42.83 / 65.32 | 44.31 / 67.00 | 169.40 |
+| 10,000 | Jitter | baseline repeat warm | 60 | — | 8.80 / 16.56 | 9.83 / 18.59 | 213.67 |
+| 10,000 | Jitter | candidate repeat warm | 60 | — | 8.39 / 18.34 | 9.62 / 19.92 | 165.72 |
+
+At 10K, median AOT / Jitter reads fell from 35 / 41 to 32 / 38.
+Pinned bytes fell from 93,322 to 52,834 or 69,218 depending on the
+body. The six names in the original body required no full searches.
+Only two of seven hashes in the alternate body needed them. The
+4K run with 128 sibling modules now meets the same search budget.
+Check both targets. Require at least two shared pages instead of four
+at 10K because skipping five previously shared pages leaves two on
+one edit. Also require at most 80 KiB pinned across both targets.
+The old reader exceeded that limit. Tests cover an empty answer that
+becomes a real binding in another generation, a newly referenced name
+and a hash with multiple targets.
+
+Aggregate median reads in the first 10K trial went from 3.25 to 3.05
+ms AOT and 4.35 to 4.36 Jitter. At 100K, median reads fell from 45 /
+51 to 40 / 46 and pinned bytes from 123,500 to 78,918. Times went
+from 4.95 to 4.19 ms AOT and 6.32 to 4.35 Jitter. The eight-pair p95
+is the maximum including a 730 ms AOT baseline sample. Six more 10K
+cold pairs with alternating order gave 1609 to 1863 ms AOT and 1789
+to 1582 Jitter. Process-tree CPU fell from 2861 to 2731 and 2852 to
+2574 ms respectively. Cold AOT remains a concern.
+
+Across the 200 fresh pairs per runner at 10K, first-result median /
+p95 went from 74.74 / 111.98 to 74.35 / 120.50 ms AOT and 52.82 /
+86.55 to 54.03 / 74.84 Jitter. Median time through exit went from
+82.89 to 82.54 and 60.54 to 62.59 respectively. Process-tree CPU
+went from 103.53 to 103.28 and 95.92 to 96.99. The first warm AOT
+run had a 489.74 ms p95. Repeating for 60 pairs with reversed binary
+arguments gave 65.32 vs 55.08 ms baseline. Keep both regressions
+visible. This change reduces physical reads without establishing an
+end-to-end speedup.
+
+The recorded small xtask serial / parallel check times were 103.61 /
+115.18 ms before, 128.58 / 87.85 for the initial directory design and
+122.03 / 109.70 for the final version. Erasure was 4.39 / 1.84,
+3.62 / 2.07 and 4.63 / 2.29 ms respectively. The previous commit's
+after measurement provides the baseline. Storage limited this control
+to small.

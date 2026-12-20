@@ -1187,7 +1187,17 @@ logical bytes visited in that target's archive. On projected fresh edits,
 `pinned_bytes` must cover their sum less `shared_bytes`, the validated
 pages already resident in production and used again by the test target.
 Only explicit revisions can share leaves. The two-module range suites
-require reuse of at least two pages at 4K and four pages at 10K.
+require reuse of at least two pages. Avoiding a lookup can remove the
+page from both targets. Gate physical reads as well as shared pages.
+
+The checked directory retains up to 64 prior name queries from ordinary
+functions and impls within that generation. It stores only absent and
+single-slot answers. New names and hashes with multiple matches use
+the full candidate index. `interface_lookups` counts every distinct
+name hash in the changed declaration. `name_probes` counts the subset
+requiring the full index. In the two-module range fixtures the original
+body should require no full probes and the alternate body at most two.
+The two targets together have an 80 KiB pinned input budget.
 The offset index stores one start per 256 slots across the archive.
 A lookup searches samples inside the edited module and then at most
 4 KiB of item rows. The driver test `offset_search_reads_only_the_selected_block`

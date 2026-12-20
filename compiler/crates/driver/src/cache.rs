@@ -179,7 +179,7 @@ impl TargetCache {
         {
             self.db?.gravel()?;
             let mut hash = blake3::Hasher::new();
-            hash.update(b"checked-components-v9");
+            hash.update(b"checked-components-v10");
             hash.update(&self.configuration_context);
             encode(
                 &mut hash,
