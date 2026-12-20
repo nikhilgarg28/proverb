@@ -742,30 +742,6 @@ pub fn read_embedded_script(
     Ok(out)
 }
 
-// Only the compiler's own clean parses are embedded. Keep file order,
-// exact text and parser version tied to the same build. Configuration
-// selection, module traversal and all diagnostics still run normally.
-mod shipped {
-    include!(concat!(env!("OUT_DIR"), "/syntax.rs"));
-
-    pub(super) fn parse(
-        name: &str,
-        i: usize,
-        path: &str,
-        text: &str,
-    ) -> Option<proverb_syntax::Parsed> {
-        let (sources, parses) = match name {
-            "foundation" => (proverb_std::FOUNDATION_FILES, FOUNDATION_FILES),
-            "std" => (proverb_std::FILES, FILES),
-            _ => return None,
-        };
-        if sources.get(i)? != &(path, text) {
-            return None;
-        }
-        proverb_syntax::Parsed::decode_clean(text, parses.get(i)?)
-    }
-}
-
 /// Read a standard library from its source texts, given by path relative to
 /// `package`, the directory they are shown under.
 pub(crate) fn read_embedded_standard(
@@ -780,15 +756,13 @@ pub(crate) fn read_embedded_standard(
     // for configuration, visibility and diagnostics. A user-supplied std
     // directory may contain files outside its module tree.
     let mut ready = BTreeMap::new();
-    if shipped {
+    if shipped && sources.len() > 1 {
         let mut order: Vec<_> = (0..sources.len()).collect();
         order.sort_unstable_by_key(|&i| std::cmp::Reverse(sources[i].1.len()));
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         for (path, parsed) in crate::in_parallel(order.len(), workers, |i| {
             let (path, text) = &sources[order[i]];
-            let parsed =
-                shipped::parse(name, order[i], path, text).unwrap_or_else(|| parse_module(text));
-            (package.join(path), parsed)
+            (package.join(path), parse_module(text))
         }) {
             ready.insert(path, parsed);
         }
@@ -856,23 +830,4 @@ fn load<'a>(
         None,
     )?;
     Ok(loader.out)
-}
-
-#[cfg(test)]
-mod image_tests {
-    #[test]
-    fn shipped_syntax_matches_fresh_parses_and_excludes_replacements() {
-        for (name, files) in [
-            ("foundation", proverb_std::FOUNDATION_FILES),
-            ("std", proverb_std::FILES),
-        ] {
-            for (i, &(path, text)) in files.iter().enumerate() {
-                let fresh = proverb_syntax::parse_module(text).encode_clean();
-                let image = super::shipped::parse(name, i, path, text);
-                assert!(fresh.is_some(), "{name}/{path}");
-                assert_eq!(image.and_then(|p| p.encode_clean()), fresh, "{name}/{path}");
-                assert!(super::shipped::parse(name, i, path, &format!("{text} ")).is_none());
-            }
-        }
-    }
 }
