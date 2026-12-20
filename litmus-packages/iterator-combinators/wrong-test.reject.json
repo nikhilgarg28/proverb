@@ -1,0 +1,16 @@
+{
+  "question": "Must the predicate return bool?",
+  "spec": [
+    "std.iter.callback"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test() -> Option<usize> { (0u32..8u32).filter(|x| 1u32).checked_count() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "bool"
+  }
+}

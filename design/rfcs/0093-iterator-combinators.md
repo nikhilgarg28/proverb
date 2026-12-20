@@ -1,0 +1,234 @@
+# RFC 0093: Iterator adapters and consumers in std
+
+- **Status:** draft
+- **Issue:** issues/iterator-combinators.md
+- **Supersedes:** none
+
+## Summary
+
+```
+use std::iter::Iterator;
+use std::perm::Abort;
+
+fn total(rate: u32) -> u32 needs(&Abort) {
+    (0u32..8u32).map([rate] |x| x.wrapping_mul(rate)).sum()
+}
+
+fn first_three() -> Option<u32> {
+    (0u32..8u32).filter(|x| x < 5u32).take(3usize).checked_sum()
+}
+```
+
+[Chapter 93](../../spec/93-proposed-iterator-combinators.md) proposes
+15 default methods on [std::iter::Iterator](../../std/iter/iter.prvb),
+six concrete adapter types and three ordinary public traits. The
+[prelude](../../spec/16-modules.md) already includes `Iterator`. The
+examples show its import for clarity. No new syntax, compiler recognition of
+method names, allocator, heap allocation by the combinators themselves
+or implicit collection conversion is needed.
+
+The examples describe APIs under review. This draft changes neither std
+nor existing example verdicts. It uses [RFC 0091](0091-direct-captures.md)
+for callbacks. Ranges can exercise the entire pull protocol before
+[receiver lending](0092-receiver-lending.md) and collection iterators
+are ready.
+
+## Motivation
+
+```
+xs.iter().map(|x| x.price).sum()
+```
+
+The result type follows from the price. The caller supplies abort authority
+for overflow. With `.checked_sum()`, a failed addition returns None.
+A borrowed numeric item needs an explicit read, for example
+`xs.iter().map(|x| x.get()).checked_sum()`. The ambient lifetime permission
+is borrowed during each read. The terminal result can leave the scope.
+
+A programmer also needs to know which calls retain a callback.
+
+```
+xs.iter().any([&allowed] |x| allowed.contains(&x.id))
+
+using allowed.lend() as a {
+    xs.iter().filter([a] |x| a.contains(&x.id)).checked_count()
+}
+```
+
+The first call finishes with the borrowed callback. The second adapter
+stores the handle and borrows its permission when stepped. A direct
+`[&allowed]` in `filter` would escape the constructor call. Explicit
+`using` also lets a programmer name an adapter across statements.
+There is no `.access` or capture conversion.
+
+## Design
+
+| Method | Argument | Result |
+|---|---|---|
+| `map` | Stored mapper consuming T | Iterator of U |
+| `filter` | Stored predicate borrowing T | Iterator of T |
+| `filter_map` | Stored mapper returning Option of U | Iterator of U |
+| `take` | usize pull budget | Iterator of T |
+| `zip` | Iterator of U | Iterator of pairs (T, U) |
+| `chain` | Iterator of T | Iterator of T |
+| `fold` | Initial A and immediate callback on A and T | A |
+| `for_each` | Immediate callback on T | Unit |
+| `any`, `all` | Immediate test consuming T | bool |
+| `find` | Immediate test borrowing T | Option of T |
+| `sum`, `checked_sum` | T implements SumItem | T or Option of T |
+| `count`, `checked_count` | Any supported item | usize or Option of usize |
+
+All fifteen defaults take `self` by value and require `Self: Discard`.
+A linear iterator can still implement the stepping protocol. An explicit `into_iter()` is enough
+for a collection on the right of a binary adapter. Keep the existing
+`for` conversion, direct iterator precedence and named iterator behavior.
+No blanket implementation over all types is needed.
+
+### What a call actually does
+
+```
+(0u32..8u32).map(|x| x.wrapping_mul(2u32)).take(3usize).checked_sum()
+```
+
+The expression constructs a range, moves it and a fieldless mapper into
+Map, then moves Map and a budget into Take. The sum starts at zero.
+Three successful pulls yield 0, 2 and 4. The fourth call to Take returns
+None without consulting Map. The expected result is Some(6). A fourth
+mapper call would be observable for a stateful callback, even if the
+consumer discarded its result.
+
+Use `map` for ownership transfer, `filter` to keep an original value,
+and `filter_map` to combine transformation and omission. Distinguish
+a mapper returning None from the source returning None. The former
+continues the search. `zip` pulls left first and can lose one unmatched
+left item. `chain` permanently switches sides on the first left None.
+These choices also define behavior for an iterator that resumes after
+None. See the [step table](../../spec/93-proposed-iterator-combinators.md#stepping).
+
+### Permissions and arithmetic
+
+Change the associated bound on `Iterator::Needs` to `?Discard + Fungible`.
+The existing implicit Discard constraint excludes [Alive](../../std/lifetime/lifetime.prvb).
+Audit generic clients that currently rely on discarding an owned
+`I::Needs`. Add an explicit Discard bound there if needed. No change to
+`Iterator::Item` is proposed. Inputs that cannot be discarded need a
+separate finish protocol before operations such as `take(0)` can own them.
+
+A mapped iterator with source requirements P and callback requirements Q
+has requirements (P, Q). A terminal method borrows those requirements even
+when no item will be produced. Use ordinary pair evidence, recursively
+project shared loans and reuse a shared leaf when both sides require it.
+An immediate callback borrows its own ambient requirements under RFC 0091.
+No adapter can manufacture a token or serialize it into the callback.
+Do not assume every Fungible argument erases.
+
+For integer sum, fix the accumulator to the item type. Use the library's
+`checked_add` and short-circuit on the first failed prefix. For example,
+summing 120, 10, -10 as i8 fails at the second item even though the final
+mathematical sum fits. The convenience forms require `&Abort`, consistent
+with [RFC 0003](../decisions/rfc-0003-accepted-allocator-at-each-call.md).
+The checked forms impose no additional abort requirement. Item producers
+can still require one. `fold` permits explicit wrapping, widening or a
+different identity. Defer floating-point reassociation and proofs of a
+bounded sum. Neither is implied by an arbitrary `Iterator::step`.
+
+### Implementation notes
+
+1. Start with a range and a checked reduction. Implement `SumItem` for
+   generated integer types through the integer template. Factor the two
+   failure policies through a private checked helper to avoid dispatch
+   through a potentially overridden default. Ensure both paths release
+   the same owned state before reporting failure. Drop behavior must be
+   observable in tests.
+2. Implement Map as a record containing I and F. A step takes a mutable
+   loan of the source, then a separate mutable loan of the callable on
+   Some. Filter uses a loop, ending the predicate's borrow before
+   returning or dropping the candidate. No recursive call per skip.
+   FilterMap carries B as a type argument determined by the output
+   equality. Zip and Chain need two inputs, Take a remaining budget,
+   Chain a phase bit. No intermediate collection is required.
+3. For each adapter supply the four logical members and prove `next`.
+   A useful invariant projects each input's `within` and adds the budget
+   or phase invariant. For many skipped steps, prove preservation for
+   **every** possible origin o. If `within(o, before)` then
+   `within(o, after)` follows by applying `within_step` after each pull,
+   including the final None. Compose these implications in the filter
+   loop. This does not require transitivity of `within`. An untouched
+   child keeps the same model. For Take, prove no step increases the
+   budget. For Chain, prove the right phase never returns to the left.
+4. Keep operational guarantees distinct from propositions available to
+   clients. Map can relate one output step to a source step with the
+   same Some/None shape. It cannot equate the result with a pure
+   mathematical function of the item without stronger mapper evidence.
+   A predicate may mutate state. No generic proof may assume that a
+   future invocation on the same item gives the same answer.
+5. Verify the default bodies once with abstract types. Compare ordinary
+   dictionary execution against specialization and a handwritten loop.
+   Check pull and drop traces before optimizing. Inlining and eliminating
+   temporary records must preserve call count, argument order, first
+   failure and cleanup. No fusion rule is required for correctness.
+
+### Observable behavior to test in the build
+
+Use a source and callback that record pull, call and drop events. These
+are proposed trace assertions, separate from the typing cases below.
+
+| Scenario | Required observation |
+|---|---|
+| `map(f).take(0).checked_count()` | No source pull or invocation. Drop both owned inputs once. |
+| `filter(p).take(1)` with two misses then a hit | Test three items, release both rejected items, skip a fourth pull. |
+| `zip` with a nonempty left and empty right | One pull per side on the first step. Release the unmatched left item. |
+| Left yields None then Some in `chain` | Only the right is polled after the first None. |
+| `any` with a hit before an infinite tail | Return immediately without observing the tail. |
+| `checked_sum` of 200, 201, 0 as u8 | Return None before requesting the third item. |
+| `find` with a scoped reference item | The matched handle retains its key. A copied scalar can leave the scope. |
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `std.iter.adapter` | `litmus-packages/iterator-combinators/zip.accept.json`, `litmus-packages/iterator-combinators/chain.accept.json`, `litmus-packages/iterator-combinators/mixed-chain.reject.json`, `litmus-packages/iterator-combinators/filter-map.accept.json` |
+| `std.iter.callback` | `litmus-packages/iterator-combinators/simple.accept.json`, `litmus-packages/iterator-combinators/owned.accept.json`, `litmus-packages/iterator-combinators/borrowed.reject.json`, `litmus-packages/iterator-combinators/predicate.accept.json`, `litmus-packages/iterator-combinators/wrong-test.reject.json` |
+| `std.iter.needs` | `litmus-packages/iterator-combinators/pass.accept.json`, `litmus-packages/iterator-combinators/zip-pass.accept.json`, `litmus-packages/iterator-combinators/missing.reject.json`, `litmus-packages/iterator-combinators/zip-missing.reject.json`, `litmus-packages/iterator-combinators/lazy.accept.json`, `litmus-packages/iterator-combinators/scoped.accept.json` |
+| `std.iter.consume` | `litmus-packages/iterator-combinators/update.accept.json`, `litmus-packages/iterator-combinators/fold.accept.json`, `litmus-packages/iterator-combinators/wrong-fold.reject.json`, `litmus-packages/iterator-combinators/empty.accept.json` |
+| `std.iter.sum` | `litmus-packages/iterator-combinators/sum-authority.accept.json`, `litmus-packages/iterator-combinators/sum-no-authority.reject.json`, `litmus-packages/iterator-combinators/count-authority.accept.json`, `litmus-packages/iterator-combinators/count-no-authority.reject.json`, `litmus-packages/iterator-combinators/checked.accept.json`, `litmus-packages/iterator-combinators/nonnumeric.reject.json` |
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | Default methods extend `gen.std.iter`. Review downstream name collisions and the weaker associated bound. `SumItem` is unrelated to `std::logical::Sum`. |
+| Contracts, logic and proofs | RFC 0041 laws apply to each adapter. An override is checked against its declared contract. Clients cannot infer default-body facts from the method name. |
+| Ownership and permissions | Immediate loans end with the call. Stored owned handles retain scope keys. Existing shared permission tuples suffice once pair evidence is supplied. |
+| Erasure and runtime behavior | Finite records and ordinary loops. Preserve runtime Fungible inputs and callback effects. |
+| Modules, compilation and caching | Export from `std::iter`. No prelude change. Record normal default method, associated type and implementation dependencies. |
+| C interoperability | No new extern layout or callback ABI. |
+| Diagnostics | Point to the borrowed capture stored in an adapter, the missing permission or the mismatched item type. Suggest an immediate method or a checked reduction where applicable. |
+| Trust model and Lean model | Reuse ordinary generic calls, matches, holds and loops. No trusted combinator primitive. |
+
+## Alternatives
+
+An eager map needs storage and changes callback order. A uniform stored
+callback makes simple updates through `[&mut n]` impossible in `for_each`.
+A result-selected sum leaves `.sum()` ambiguous without an expected type.
+Requiring a proof for every prefix would block generic inputs lacking a
+sequence contract. A silent wrapping default obscures overflow. More
+methods can follow separately. In particular, `collect` needs a destination,
+allocation policy and failure contract, and `enumerate` needs an index
+overflow policy.
+
+## Prior art
+
+[Rust Iterator](https://doc.rust-lang.org/std/iter/trait.Iterator.html)
+uses lazy by-value adapters and single-pass consumers. This proposal makes
+permission composition explicit and fixes the sum result to the item type.
+
+## Unresolved questions
+
+The [decision issue](../../issues/iterator-combinators.md) records API,
+overflow and verification choices. Before implementation, check all
+signatures with the selected library and closure rules. The package cases
+are design fixtures. Exercise empty, singleton, resumed, truncated and
+infinite sources with bounded consumers, plus zero-call cleanup and
+overflow on both target widths. Compare both build profiles and the
+Lean execution model before claiming conformance.
