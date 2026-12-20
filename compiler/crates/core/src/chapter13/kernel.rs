@@ -3407,10 +3407,7 @@ impl<'p> Kernel<'p> {
                 && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
             {
                 for n in &t.super_dicts {
-                    if let Some(c) = slots
-                        .iter()
-                        .position(|(_, c)| c.r#trait == n.r#trait)
-                    {
+                    if let Some(c) = slots.iter().position(|(_, c)| c.r#trait == n.r#trait) {
                         visit(k, slots, c, fuel - 1, out);
                     }
                 }

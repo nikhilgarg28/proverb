@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 794;
+const CORPUS_SIZE: usize = 795;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -335,7 +335,8 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &["pf"]).expect("a value");
+            let v =
+                prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &["pf"]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
@@ -367,21 +368,21 @@ fn a_wrapping_result_snapshot_checks() {
             op: ArithOp::Shr,
             mode: OpMode::Wrapping,
         };
-        let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+        let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
         assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "Shr width {w}");
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Shl] {
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Wrapping,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "{op:?} width {w}");
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Overflowing,
             };
             let pair = Ty::tuple(vec![t.clone(), Ty::Bool]);
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             let pair = k.snap(&mut st, &pair);
             assert_eq!(
                 k.check(&mut st, &l, &v, &pair),

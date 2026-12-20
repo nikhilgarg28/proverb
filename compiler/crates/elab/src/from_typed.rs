@@ -5004,6 +5004,31 @@ fn intrinsic_body(
     sig: &mut c::FnSig,
 ) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
     let i = sig.intrinsic.take().expect("an intrinsic");
+    // a memory operation (`size_of<T>()`, `mach.value`): the primitive is
+    // the declaration itself without its `gives`, at its own type
+    // parameters, and its result is what the kernel defines it to be
+    // (`core.check.prim`)
+    if let c::Intrinsic::Mem { .. } = i {
+        let Some(item) = f.attrs.lang.as_deref() else {
+            return unsupported(node, "a primitive operation without its language item");
+        };
+        if !matches!(sig.ret, c::FnResult::Owned { .. }) {
+            return unsupported(node, "a primitive operation that returns a place");
+        }
+        let g = format!("${item}");
+        let mut prim = sig.clone();
+        prim.intrinsic = Some(i);
+        prim.gives = vec![];
+        prim.results = 0;
+        let types = sig
+            .type_params
+            .iter()
+            .map(|q| c::Ty::Param {
+                name: q.name.clone(),
+            })
+            .collect();
+        return Ok(prim_call_body(st, sig, g, types, prim));
+    }
     let Some(key) = f
         .attrs
         .lang
@@ -5033,12 +5058,28 @@ fn intrinsic_body(
             "a primitive operation whose `needs` differ from its own",
         );
     }
+    Ok(prim_call_body(st, sig, g, vec![], prim))
+}
+
+/// `r := g(params; needs); return r`, each `gives` of `sig` a hole: the
+/// body of a function that is the primitive `g` at the types `types`, with
+/// what it gives proved from what the primitive computes.
+fn prim_call_body(
+    st: &mut Store,
+    sig: &c::FnSig,
+    g: String,
+    types: Vec<c::Ty>,
+    prim: c::FnSig,
+) -> (c::Stmt, BTreeMap<String, c::FnSig>) {
+    let c::FnResult::Owned { ty: ret } = &sig.ret else {
+        unreachable!("a primitive operation returns a value")
+    };
     let r = "$r".to_string();
     let local = |x: &str| c::Place::Loc { x: x.to_string() };
     let call = c::RVal::Call {
         f: c::Target {
             callee: c::Callee::Fn { g: g.clone() },
-            types: vec![],
+            types,
             indices: vec![],
         },
         args: sig
@@ -5076,7 +5117,7 @@ fn intrinsic_body(
             }),
         }),
     };
-    Ok((body, BTreeMap::from([(g, prim)])))
+    (body, BTreeMap::from([(g, prim)]))
 }
 
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names

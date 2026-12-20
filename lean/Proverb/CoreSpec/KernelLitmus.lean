@@ -2667,23 +2667,33 @@ def listCases : List TraitCase :=
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
 /-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
-`u64`'s snapshot type: the alignment is a power of two and divides the
-size by unfolding `Layout.align` and `Layout.size`; nothing else is known,
-as `Layout.of` is opaque. -/
+`u64`'s snapshot type at a 64-bit target (`max = 2^63 - 1`): the
+alignment is a power of two and divides the size by unfolding
+`Layout.align` and `Layout.size`, and both fit the target by
+`Layout.fits`; nothing else is known, as `Layout.of` is opaque. -/
 def layoutCases : List TraitCase :=
   let A := intTy 64 false
-  let parts := apps (c "Layout.of") [A]
-  let part (p : String) := apps (c p [1, 1]) [c "Nat", .lam (c "Nat") (c "Nat"), parts]
+  let max : KTm := .nat (2 ^ 63 - 1)
+  -- `fun k => Σ' m, m * 2^k <= max ∧ 2^k <= max + 1`
+  let fitsAt (k m : KTm) : KTm :=
+    apps (c "And") [natLe (apps (c "Nat.mul") [m, .app (c "pow2") k]) max,
+      natLe (.app (c "pow2") k) (.app (c "Nat.succ") max)]
+  let inner : KTm := .lam (c "Nat") (apps (c "PSigma" [1, 0])
+    [c "Nat", .lam (c "Nat") (fitsAt (.bound 1) (.bound 0))])
+  let parts := apps (c "Layout.of") [max, A]
+  let k := apps (c "PSigma.fst" [1, 1]) [c "Nat", inner, parts]
   let eqN (a b : KTm) := apps (c "Eq" [1]) [c "Nat", a, b]
   let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
     { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
       body := .ret (.const (.bool true)) [.term proof], expect }
-  let align := apps (c "Layout.align") [A]
-  let size := apps (c "Layout.size") [A]
-  [case "the alignment is a power of two" (eqN align (apps (c "pow2") [part "PSigma.fst"]))
-     (refl (c "Nat") align) "ok",
-   case "the size is a multiple of the alignment" (eqN size (apps (c "Nat.mul") [part "PSigma.snd", align]))
-     (refl (c "Nat") size) "ok",
+  let align := apps (c "Layout.align") [max, A]
+  let size := apps (c "Layout.size") [max, A]
+  let fits := apps (c "Layout.fits") [max, A]
+  let sizeFits := natLe size max
+  let alignFits := natLe align (.app (c "Nat.succ") max)
+  [case "the alignment is a power of two" (eqN align (.app (c "pow2") k)) (refl (c "Nat") align) "ok",
+   case "the size fits the target" sizeFits (apps (c "And.left") [sizeFits, alignFits, fits]) "ok",
+   case "the alignment fits the target" alignFits (apps (c "And.right") [sizeFits, alignFits, fits]) "ok",
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 

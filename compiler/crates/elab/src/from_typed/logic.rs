@@ -6335,6 +6335,13 @@ impl Types<'_> {
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
+                // a layout at the target's largest size of a value,
+                // `isize::MAX` (`mach.value`, layout-bound-by-target)
+                Some(name @ ("Layout.size" | "Layout.align")) => {
+                    let w = self.env.pointer_width;
+                    let max = (1u128 << (w - 1)) - 1;
+                    t_::app(t_::c(name, &[]), c::TmTree::Nat { n: max.to_string() })
+                }
                 Some(name) => t_::c(name, &[]),
                 None => return unsupported(node, "this language item in logic"),
             },
