@@ -1,0 +1,13 @@
+fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, _capacity: u32, _stride: u32) -> u32
+    needs(@(n <= 2097152))
+{
+    let mut i = 0u32;
+    let mut total = 0u32;
+    while i < n {
+        let j = i as usize;
+        let c = x[j];
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 43 || c == 47 { total = total.wrapping_add(1); }
+        i = i + 1;
+    }
+    total
+}

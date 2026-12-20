@@ -434,6 +434,24 @@ fn add(x:u32,y:u32) -> u32 needs(@(x<=100),@(y<=100)) {
 fn ring(i:u32,n:u32) -> u32 needs(@(i<n)) {
     (i%n).wrapping_add(i/n)
 }
+fn sized(i:u32,n:u32,c:u32)->usize needs(@(i<n),@(n<=c),@(0<c)) {
+    (i as usize) % (c as usize)
+}
+fn sized_free(i:u32,n:u32,c:u32)->usize needs(@(i<n),@(0<c)) {
+    (i as usize) % (c as usize)
+}
+fn trunc(i:u32,c:u32)->u8 needs(@(i<c),@(0<c)) {
+    let d=u8::truncate(c);
+    if d==0 {return 0;}
+    u8::truncate(i) % d
+}
+fn masks(i:u32,n:u32)->u32 needs(@(i<n),@(n<=256)) {
+    (i & 255).wrapping_add(i >> 8)
+}
+fn wide(i:u32,n:u32)->u32 needs(@(i<n),@(n<=257)) {
+    (i & 255).wrapping_add(i >> 8)
+}
+fn holes(i:u32)->u32 needs(@(i<128)) { i & 253 }
 fn ordinary(i:u32,n:u32) -> u32 needs(@(n>0)) {
     (i%n).wrapping_add(i/n)
 }
@@ -535,6 +553,18 @@ fn main()->u32 { extract(Some(42)) }
             };
             assert_eq!(divides("ring"), if level == Full { 0 } else { 2 });
             assert_eq!(divides("ordinary"), 2);
+            assert_eq!(divides("sized"), usize::from(level != Full));
+            assert_eq!(divides("sized_free"), 1);
+            assert_eq!(divides("trunc"), 1);
+            let bits = |name| {
+                body(name)
+                    .iter()
+                    .filter(|s| matches!(s, Stmt::Assign(_, Value::Prim(Op::BitAnd | Op::Shr, ..))))
+                    .count()
+            };
+            assert_eq!(bits("masks"), if level == Full { 0 } else { 2 });
+            assert_eq!(bits("wide"), 2);
+            assert_eq!(bits("holes"), 1);
             assert_eq!(divides("padded"), usize::from(level != Full));
             let loads = |name| {
                 body(name)

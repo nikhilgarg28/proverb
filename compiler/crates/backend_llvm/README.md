@@ -324,6 +324,14 @@ and pointer-bearing representations retain the conservative ABI. See the
 
 For these definitions, a leaf without calls, address formation, shared
 case bindings or slice formation also gets `nocapture` on the borrows.
+For a nonempty borrowed fixed array of u8 in such a leaf, the checked
+place also supplies a readable extent. Its N bytes are live at entry
+even when a search exits at the first element. The definition receives
+`dereferenceable(N)` with no extra alignment. This allows LLVM to compare
+several bytes at once. Other element types, empty arrays, raw IR and
+foreign entries get no such definition attribute. See the
+[assembly comparisons](../../../perf/runtime/streams/LANES.md).
+
 Independently, direct calls borrowing a whole, nonempty private stack
 slot can pass `noundef nonnull align 8 dereferenceable(N)`. The alloca
 establishes the alignment and N is the layout size. Projected fields and

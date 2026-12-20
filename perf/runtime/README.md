@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Ten handwritten kernels and replay on real inputs](streams/LANES.md)
+
 [Planning before proof erasure, compile costs and runtime controls](PLANNING.md)
 
 [Scoped Core facts and Rust pointer attributes](ORDERS.md)
