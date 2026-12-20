@@ -1159,6 +1159,15 @@ switch count alone cannot explain a stall. Compare paired CPU and
 wall times. Client latency still ends at the first result. These fields
 are absent from live requests because two sessions can overlap.
 
+The blank Jitter factory auto-reaps its template. Child accounting
+can miss that template's faults. For a Linux memory comparison, keep
+the same test session open after the revision completes. Follow the
+coordinator's child and its child with `ps --ppid`. Read field 10 of
+`/proc/<template-pid>/stat` for minor faults and `Private_Dirty` in
+`smaps_rollup` for private dirty pages. Compare the same workload,
+page size and allocator. The large slot stack should use demand-zero
+pages where the allocator supports them.
+
 ### Startup attribution
 
 See [M24–M31](../issues/fresh-startup.md) for budgets. With a prepared

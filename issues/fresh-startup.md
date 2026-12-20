@@ -306,3 +306,8 @@ regression. New language features are outside these gates.
   saved 3.15 ms AOT and 1.99 ms Jitter in median paired differences.
   Jitter p95 rose. Keep the tail and the 100K read budget open.
   Production and test still check and erase their own reduced programs.
+- M29 leaves the slot stack demand paged when the allocator supports it.
+  The [template measurement](compile-time-log.md#m29--leave-zeroed-image-storage-demand-paged)
+  saved 8 MiB private dirty and median image setup went from 3.89 to
+  1.14 ms. At 10K fresh Jitter took 47.58 ms with 13.26 ms startup.
+  Next prioritize initialization and the two semantic projections.

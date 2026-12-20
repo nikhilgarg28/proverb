@@ -5074,7 +5074,7 @@ From the preceding after control, serial / parallel checking went from
 100.36 and 4.53 / 3.01 ms. The request's median test erasure across
 300 pairs stayed near 2 ms. No change to erasure code.
 
-## M28 — Pipeline the test frontend behind production loading
+### M28 — Pipeline the test frontend behind production loading
 
 Production and tests select separate feature unions. Wait for the
 production frontend to populate its portable type candidates and pinned
@@ -5158,3 +5158,72 @@ on cold builds. Keep cold AOT open. Storage limited the xtask control
 to small. From the preceding after control, serial / parallel checking
 went from 109.44 / 95.77 to 129.68 / 98.82 ms, erasure from 7.03 /
 2.83 to 5.19 / 3.83 ms. Neither checker nor erasure code changed.
+
+### M29 — Leave zeroed image storage demand paged
+
+The template allocated 8 MiB of slot storage and touched every page
+before the first fork. Request zeroed bytes from the global allocator
+in one fallible operation. Keep the original checked padded length,
+alignment and Vec ownership. The optimization depends on the allocator.
+Correctness requires zero contents even when reusing dirty storage.
+
+Keep a 100-function method session open after its first test. On Linux
+with 4 KiB pages, the isolated template went from 2,507 to 459 minor
+faults and 8,612 to 420 KiB private dirty. The blank factory retained
+7,676 KiB anonymous in both versions. Process-tree accounting can
+miss the auto-reaped template. See the [measurement procedure](../perf/README.md#fresh-process-cpu-control).
+
+Compare f98ca43df with the same prepared sysroot, two jobs on CPUs
+0–3, release builds, warm OS cache, Gravel, two modules and explicit
+method edits. Alternate order within pairs. Repeat 10K with a probe
+on CPU 4. Times are median / p95 ms. Exit measures the additional
+wait after completion, once per session on warm runs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 14.48 / 30.96 | 66.15 / 693.72 | 67.58 / 696.57 | 6.88 / 33.89 |
+| 100 | AOT | candidate | 8 | 14.49 / 17.41 | 69.41 / 96.57 | 70.89 / 98.11 | 10.18 / 59.85 |
+| 100 | Jitter | baseline | 8 | 13.30 / 17.35 | 51.45 / 57.97 | 53.00 / 59.35 | 7.57 / 11.39 |
+| 100 | Jitter | candidate | 8 | 14.81 / 32.85 | 51.92 / 118.24 | 53.29 / 135.44 | 7.52 / 159.04 |
+| 10,000 | AOT | baseline | 100 | 14.99 / 23.58 | 75.12 / 368.65 | 77.03 / 369.67 | 7.41 / 21.32 |
+| 10,000 | AOT | candidate | 100 | 14.40 / 21.86 | 74.10 / 122.17 | 75.84 / 124.06 | 7.51 / 15.64 |
+| 10,000 | Jitter | baseline | 100 | 13.35 / 20.52 | 52.20 / 140.10 | 53.49 / 141.93 | 7.31 / 13.04 |
+| 10,000 | Jitter | candidate | 100 | 13.92 / 18.57 | 49.39 / 67.24 | 50.78 / 68.64 | 6.74 / 12.20 |
+| 10,000 | AOT | baseline repeat | 100 | 13.80 / 21.41 | 65.96 / 102.18 | 67.48 / 103.58 | 6.20 / 10.75 |
+| 10,000 | AOT | candidate repeat | 100 | 13.35 / 18.73 | 64.64 / 89.00 | 66.15 / 90.40 | 6.24 / 9.21 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.92 / 18.79 | 50.61 / 98.22 | 51.93 / 100.07 | 6.71 / 12.78 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.90 / 17.99 | 46.17 / 61.51 | 47.65 / 65.06 | 6.22 / 8.83 |
+| 100,000 | AOT | baseline | 8 | 17.78 / 22.87 | 79.91 / 107.02 | 81.40 / 108.49 | 6.28 / 11.48 |
+| 100,000 | AOT | candidate | 8 | 16.48 / 43.32 | 95.94 / 202.05 | 98.91 / 210.36 | 6.82 / 150.83 |
+| 100,000 | Jitter | baseline | 8 | 12.15 / 14.55 | 43.53 / 62.30 | 44.92 / 63.65 | 4.58 / 6.45 |
+| 100,000 | Jitter | candidate | 8 | 11.26 / 16.11 | 45.61 / 57.43 | 46.91 / 58.87 | 5.61 / 7.72 |
+| 100 | AOT | baseline warm | 30 | — | 31.48 / 47.15 | 32.81 / 48.44 | 9.81 |
+| 100 | AOT | candidate warm | 30 | — | 30.63 / 36.31 | 32.32 / 37.39 | 11.82 |
+| 100 | Jitter | baseline warm | 30 | — | 5.40 / 6.72 | 6.45 / 7.86 | 8.43 |
+| 100 | Jitter | candidate warm | 30 | — | 5.43 / 7.50 | 6.43 / 8.76 | 12.63 |
+| 10,000 | AOT | baseline warm | 30 | — | 37.86 / 50.79 | 39.25 / 52.55 | 151.26 |
+| 10,000 | AOT | candidate warm | 30 | — | 40.54 / 138.18 | 41.86 / 146.24 | 170.35 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.80 / 24.76 | 7.81 / 25.81 | 187.24 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.11 / 11.55 | 8.16 / 12.53 | 185.00 |
+
+Across both 10K trials median Jitter image setup went from 3.89 to
+1.14 ms, children from 7.84 to 7.33 ms. First result median / p95
+went from 51.43 / 114.81 to 47.58 / 65.52 ms. The median paired
+difference was −3.64 ms, faster in 140 of 200 pairs. Initialization
+was 13.23 to 13.26 ms. Through exit went from 60.37 / 134.45 to
+55.16 / 77.65 and reported process-tree CPU from 95.74 / 158.98 to
+95.02 / 125.51 ms. The large baseline outliers make the p95 savings
+uncertain. At 100K image setup fell from 3.60 to 0.97 ms but the
+first-result paired median difference was +0.16 ms.
+
+AOT never uses the Jitter allocation. Across 200 pairs, first result
+went from 69.91 / 154.82 to 68.64 / 115.46 ms, through exit from
+79.03 / 181.35 to 77.17 / 139.54 ms and CPU from 100.88 / 198.84
+to 99.64 / 149.08 ms. The 100K and 10K warm AOT results worsened.
+At 100K the worst candidate stalls included initialization and linking.
+Six alternating cold pairs gave 1678 to 1760 ms AOT and 1572 to
+1495 ms Jitter, CPU 2649 to 2697 and 2557 to 2477 ms respectively.
+Keep AOT tails and cold throughput open. With the same small-only
+storage constraint, xtask checking from the previous control went
+from 129.68 / 98.82 to 109.83 / 98.81 ms serial / parallel and
+erasure from 5.19 / 3.83 to 4.19 / 2.00 ms.

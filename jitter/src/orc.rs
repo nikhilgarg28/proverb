@@ -521,9 +521,18 @@ pub(crate) struct Allocation {
 impl Allocation {
     pub(crate) fn new(size: usize, align: usize) -> Result<Self> {
         let len = crate::revision::allocation_size(size, align)?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(len)?;
-        bytes.resize(len, 0u8);
+        // Reserve and zero in one fallible operation. For large regions
+        // the allocator can leave pages demand-zero across template forks.
+        // A separate resize writes every page even when no test uses it.
+        let layout = std::alloc::Layout::array::<u8>(len)?;
+        // SAFETY: allocation_size rejects zero. The global allocator
+        // initializes all len bytes. The Vec takes sole ownership with
+        // the same element alignment, byte length and allocation layout.
+        let bytes = unsafe {
+            let ptr = std::alloc::alloc_zeroed(layout);
+            ensure!(!ptr.is_null(), "cannot allocate image data");
+            Vec::from_raw_parts(ptr, len, len)
+        };
         let offset = bytes.as_ptr().align_offset(align);
         ensure!(offset < align, "cannot align image data");
         Ok(Self {
@@ -808,6 +817,21 @@ mod tests {
         assert_eq!(allocations.len(), 1);
         let at = addr as usize - allocations[0].as_ptr() as usize;
         assert_eq!(&allocations[0][at..at + 3], &[4, 5, 6]);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_storage_is_zero_even_after_repeated_writes() -> Result<()> {
+        for (size, align) in [(1, 1), (65, 64), ((8 << 20) + 1, 8192)] {
+            for _ in 0..2 {
+                let mut region = Allocation::new(size, align)?;
+                assert_eq!(region.address() % align as u64, 0);
+                let contents = region.contents();
+                assert_eq!(contents.len(), size);
+                assert!(contents.iter().all(|&b| b == 0));
+                contents.fill(0xff);
+            }
+        }
         Ok(())
     }
 
