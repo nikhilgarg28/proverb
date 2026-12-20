@@ -130,3 +130,12 @@ regression. New language features are outside these gates.
   dropped from about 90 ms to 25–29 ms. The [measurements](compile-time-log.md)
   include cold shutdown and outliers. Still open are first-shard costs,
   copies and the cost of reopening runs as the cache grows.
+- M24 in 04b0b6d4a reports the contributing stages by package load in
+  each slow sample. M25 in 27f6c3c05 checks finite generic instantiation
+  when making the shipped library. A session starts from those exact
+  frozen tables, reusing the existing comparison of generic signatures,
+  relevant body calls and member candidates. Client generics and changes
+  to dispatch tables still require checking. Ordinary project cache
+  records cannot seed this result. The incremental suite requires zero
+  graph rebuilds on the isolated method edit, while the live driver test
+  adds an unreachable growing cycle after a hit and checks recovery.

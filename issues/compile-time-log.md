@@ -3180,3 +3180,64 @@ the integration gate. The 10K controls published 20,270 / 20,277 rows.
 The threshold is a heuristic between the observed sizes. It does not
 bound WAL growth over many separate small sessions. Remaining work
 includes measuring shard setup and reducing response below 3 ms.
+
+### M24 and M25 — Fresh finite instantiation
+
+The M26 100K Jitter tail at 1,046 ms included 309 ms in generic growth
+and 209 ms in type checking. Run `python perf/startup.py --tails` on
+session JSONL to see these per load. The median growth check across both
+targets was about 7 ms at every size. The standard library contributed
+the whole generic graph for this workload.
+
+Compare 8ba46bf3a with 27f6c3c05. Use separate prepared sysroots, release
+Jitter builds, two jobs, CPUs 0–3, warm filesystem caches and Gravel.
+Alternate baseline and candidate on the two-module method range edit.
+Median / nearest-rank p95 in ms. The exit column measures shutdown.
+Only the 10K fresh runs have 40 pairs. Shorter runs check scaling.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 5 | 15.53 / 20.21 | 115.34 / 382.01 | 115.73 / 391.48 | 10.44 / 43.94 |
+| 100 | AOT | candidate | 5 | 14.20 / 15.42 | 100.34 / 106.80 | 101.65 / 108.33 | 11.00 / 12.84 |
+| 100 | Jitter | baseline | 5 | 13.24 / 17.59 | 100.32 / 114.65 | 101.59 / 115.76 | 10.83 / 13.26 |
+| 100 | Jitter | candidate | 5 | 14.35 / 15.96 | 98.87 / 138.44 | 100.64 / 138.50 | 12.01 / 15.66 |
+| 10,000 | AOT | baseline | 40 | 15.85 / 23.29 | 117.38 / 168.28 | 118.30 / 186.01 | 12.71 / 26.54 |
+| 10,000 | AOT | candidate | 40 | 15.13 / 18.18 | 113.47 / 295.99 | 114.81 / 300.97 | 12.32 / 22.78 |
+| 10,000 | Jitter | baseline | 40 | 15.16 / 19.43 | 118.38 / 144.32 | 119.65 / 145.46 | 13.57 / 16.51 |
+| 10,000 | Jitter | candidate | 40 | 14.99 / 18.94 | 109.76 / 361.12 | 111.13 / 362.27 | 13.10 / 16.52 |
+| 10,000 | AOT | baseline repeat | 40 | 16.12 / 30.12 | 125.85 / 579.61 | 127.09 / 582.62 | 13.99 / 19.58 |
+| 10,000 | AOT | candidate repeat | 40 | 15.82 / 19.70 | 119.17 / 147.53 | 120.38 / 148.77 | 14.47 / 24.57 |
+| 10,000 | Jitter | baseline repeat | 40 | 17.16 / 25.51 | 130.80 / 350.34 | 132.67 / 353.84 | 15.17 / 20.75 |
+| 10,000 | Jitter | candidate repeat | 40 | 17.02 / 24.27 | 117.69 / 220.18 | 118.81 / 225.14 | 14.57 / 19.01 |
+| 100,000 | AOT | baseline | 5 | 18.36 / 22.65 | 136.71 / 180.80 | 138.00 / 182.01 | 10.87 / 17.62 |
+| 100,000 | AOT | candidate | 5 | 17.41 / 125.07 | 131.44 / 587.93 | 133.01 / 589.60 | 11.50 / 53.04 |
+| 100,000 | Jitter | baseline | 5 | 18.46 / 19.64 | 156.50 / 187.23 | 157.84 / 188.49 | 13.76 / 22.81 |
+| 100,000 | Jitter | candidate | 5 | 19.22 / 373.92 | 154.77 / 1047.77 | 156.05 / 1048.74 | 15.29 / 29.33 |
+| 10,000 | AOT | baseline warm | 10 | — | 48.88 / 63.91 | 51.75 / 65.69 | 165.19 |
+| 10,000 | AOT | candidate warm | 10 | — | 52.85 / 64.19 | 54.04 / 65.47 | 172.09 |
+| 10,000 | Jitter | baseline warm | 10 | — | 15.43 / 48.02 | 16.47 / 49.28 | 152.75 |
+| 10,000 | Jitter | candidate warm | 10 | — | 15.72 / 44.74 | 16.78 / 46.06 | 155.87 |
+
+Pooled over both fresh 10K series
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline | 80 | 16.03 / 24.21 | 123.22 / 376.29 | 124.51 / 377.59 | 13.52 / 25.30 |
+| 10,000 | AOT | candidate | 80 | 15.38 / 19.33 | 116.91 / 295.99 | 118.26 / 300.97 | 13.40 / 24.57 |
+| 10,000 | Jitter | baseline | 80 | 16.32 / 22.73 | 124.11 / 171.83 | 125.26 / 173.04 | 13.90 / 19.17 |
+| 10,000 | Jitter | candidate | 80 | 15.42 / 24.27 | 115.47 / 277.34 | 116.73 / 277.94 | 14.00 / 19.01 |
+
+The candidate won 56/80 AOT pairs and 60/80 Jitter pairs. Median total
+growth checking in both targets fell from 7.40 / 7.08 ms to 0.007 ms,
+with 0.123 / 0.121 ms for capturing the frozen inputs at startup. Median
+process-tree CPU fell from 170 / 165 to 160 / 160 ms. The new work budget
+caught a forced graph rebuild on either target. The 100K controls also
+took 0.008 ms for growth. Warm Jitter stayed near 16 ms.
+
+Tail latency remains unresolved. Both p95s worsened in the first run
+and improved in the second. Pooled Jitter p95 worsened by 106 ms.
+The slowest first-series candidate Jitter edits spent 191 ms in test
+checking, 209 ms in test loading and 178 ms in production loading,
+respectively. All three used at least 420 ms of process-tree CPU.
+The 100K maximum for Jitter also exceeded one second. Do not attribute
+the spikes to any one stage from these samples.
