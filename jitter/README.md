@@ -177,3 +177,13 @@ A backend that recognizes an incompatible or malformed record can attach
 triggers a fresh compiler request. Jitter releases the codegen permit first.
 An error on fresh input, a regular backend error or a guest failure propagates
 without retry.
+
+### Native startup reads
+
+For a new image, call `Service::preload` with a stable entry digest before
+cloning clients. Call `finish_preload` after the first run. The previous
+launch supplies at most 16 native keys. One optional batch overlaps setup
+and retains at most 64 KiB per object until the launch ends. Demands never
+wait for that batch. They recompute the full current key and validate the
+object as usual. Missing, stale, late or invalid results use the ordinary
+scheduler. Prefetches and later runs use the scheduler directly.

@@ -99,3 +99,10 @@ A crash can lose recent entries. Keep the database out of guest processes.
 Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`
 for lock contention, partial batches, record validation, process exit
 and WAL recovery with a different number of owners.
+
+`Store::preload` is optional. Return matching positions, including misses
+and duplicates, for independent native keys. Gravel filters large objects
+before copying them into retained buffers. It may still read their full
+records. The separate `jitter/start/v1` key is a replaceable list of read
+hints with no authority over artifact selection. Writes may race or be
+lost. No snapshot or transaction ties a hint to the immutable objects.

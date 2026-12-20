@@ -5773,3 +5773,72 @@ from 6.73 / 12.96 to 6.58 / 12.25 ms. First result went from 42.19 /
 62.40 to 40.98 / 53.27, evenly split across pairs. Through exit went
 from 49.93 / 69.79 to 48.21 / 61.88 and CPU from 79.72 / 102.91
 to 76.94 / 96.05. Investigate serial native reads during execution.
+
+### M29 — overlap native reads with image setup
+
+An 80-pair Jitter probe on the host runtime reduced median child
+execution from 5.59 to 4.43 ms, faster in 69 pairs. First result
+went from 35.50 / 49.29 to 33.42 / 45.28 ms and median CPU from
+67.54 to 68.27. Retain one bounded Gravel batch, with ordinary
+demand fallback. Only a new image without a base starts the batch.
+The hint is disposable. Current instance keys, object validation,
+import checks and the frontend acceptance gate remain mandatory.
+
+Release against 0ec18ff9d including the host scheduler change, two
+jobs on CPUs 0–3, prepared sysroot, packaged ORC and populated
+Gravel, two-module method range edits. Median / p95 milliseconds.
+Repeat includes the independent CPU 4 probe. Exit is additional
+time after completion, once per warm process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.05 / 14.58 | 57.00 / 58.18 | 58.47 / 59.62 | 4.83 / 8.33 |
+| 100 | AOT | candidate | 8 | 12.27 / 15.90 | 54.04 / 64.69 | 55.48 / 65.98 | 5.20 / 7.57 |
+| 100 | Jitter | baseline | 8 | 12.04 / 95.76 | 35.66 / 424.44 | 36.37 / 425.06 | 5.68 / 12.94 |
+| 100 | Jitter | candidate | 8 | 12.36 / 16.53 | 36.48 / 75.33 | 37.74 / 79.54 | 6.26 / 18.18 |
+| 10,000 | AOT | baseline | 100 | 13.97 / 33.24 | 63.34 / 137.87 | 64.77 / 157.08 | 6.02 / 17.01 |
+| 10,000 | AOT | candidate | 100 | 12.98 / 17.77 | 60.94 / 80.33 | 62.41 / 84.73 | 5.71 / 9.37 |
+| 10,000 | Jitter | baseline | 100 | 12.85 / 18.00 | 39.89 / 70.47 | 41.07 / 71.83 | 5.81 / 8.35 |
+| 10,000 | Jitter | candidate | 100 | 13.20 / 18.83 | 38.81 / 49.47 | 40.10 / 50.78 | 5.83 / 12.65 |
+| 10,000 | AOT | baseline repeat | 100 | 13.20 / 18.90 | 57.91 / 85.83 | 59.46 / 88.23 | 5.51 / 10.40 |
+| 10,000 | AOT | candidate repeat | 100 | 12.57 / 19.84 | 57.43 / 79.03 | 58.97 / 80.23 | 5.43 / 9.15 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.81 / 17.02 | 38.59 / 47.38 | 39.87 / 49.98 | 4.77 / 8.50 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.33 / 19.88 | 37.64 / 58.47 | 38.95 / 59.77 | 5.20 / 8.31 |
+| 100,000 | AOT | baseline | 8 | 14.53 / 103.61 | 64.68 / 299.83 | 65.52 / 300.70 | 5.98 / 9.49 |
+| 100,000 | AOT | candidate | 8 | 15.00 / 24.33 | 70.60 / 86.01 | 72.09 / 92.45 | 6.28 / 29.37 |
+| 100,000 | Jitter | baseline | 8 | 14.13 / 20.55 | 45.04 / 62.24 | 46.28 / 63.58 | 5.48 / 5.87 |
+| 100,000 | Jitter | candidate | 8 | 12.92 / 14.64 | 37.58 / 45.72 | 38.92 / 47.09 | 5.13 / 7.68 |
+| 100 | AOT | baseline warm | 30 | — | 35.95 / 151.23 | 37.01 / 153.65 | 10.46 |
+| 100 | AOT | candidate warm | 30 | — | 36.82 / 278.73 | 37.55 / 306.60 | 12.42 |
+| 100 | Jitter | baseline warm | 30 | — | 6.44 / 11.65 | 7.50 / 12.83 | 12.62 |
+| 100 | Jitter | candidate warm | 30 | — | 6.98 / 12.19 | 8.20 / 13.39 | 12.25 |
+| 10,000 | AOT | baseline warm | 30 | — | 38.85 / 53.97 | 40.35 / 56.60 | 211.79 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.59 / 65.11 | 40.85 / 66.34 | 189.72 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.48 / 15.67 | 8.61 / 17.29 | 171.39 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.29 / 19.30 | 9.34 / 20.31 | 188.07 |
+
+All 200 candidate 10K fresh edits used nine of eleven requested
+objects. Total reads peaked at 46. Median / p95 child execution
+went from 6.38 / 10.91 to 5.07 / 8.36 ms, faster in 169 pairs.
+First result went from 39.39 / 54.21 to 38.13 / 52.94, faster in
+104 pairs with median paired change −0.46 ms. The repeat alone
+was evenly split with a higher p95. Through exit went from 46.40 /
+64.08 to 45.62 / 61.42 and CPU from 74.20 / 90.93 to 73.35 /
+98.10. Candidate initialization took 13.26 ms median and loading
+and checking both targets took 13.45 ms. Warm Jitter and AOT
+regressed at both sizes. Keep startup, tails and warm costs open.
+
+Pooled fresh 10K AOT first result went from 61.27 / 130.44 to
+59.22 / 80.33, through exit from 68.93 / 217.93 to 66.49 / 89.94
+and CPU from 90.48 / 229.77 to 88.08 / 121.35. AOT does not use
+this path. Its 100K median rose by 5.92 ms across just eight pairs.
+
+Six alternating cold 10K pairs gave median first result of 1756
+to 1774 ms Jitter and 1801 to 1794 AOT, CPU 2777 to 2725 and
+2823 to 2911 respectively. Storage limited xtask to small. Serial /
+parallel checking moved from 106.14 / 101.47 to 126.07 / 113.97 ms
+and erasure from 3.48 / 2.63 to 3.44 / 2.23. Neither runs Jitter.
+
+A separate warm Jitter repeat with reversed binary order over 100
+10K pairs went from 7.78 / 10.59 to 7.44 / 14.01 ms, faster in 48
+pairs. The higher median did not repeat. The higher p95 did.

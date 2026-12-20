@@ -150,6 +150,15 @@ def check(row, workload, full):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
+        preload_batches = 0
+        if cache["backend"] == "gravel" and row["mode"] == "jitter":
+            hint, = records(row, "jitter-preload", 1)
+            objects, = records(row, "jitter-object", 1)
+            if not (0 <= hint["requested"] <= 16 and 0 <= hint["hits"] <= objects["reused"]):
+                raise RuntimeError(f"invalid native preload work {hint} {objects}")
+            if n == 10000 and row.get("ranges") and not hint["requested"]:
+                raise RuntimeError(f"lost native startup batch {hint}")
+            preload_batches = int(hint["requested"] > 0)
         if cache["backend"] == "gravel" and not row.get("verify_incremental"):
             # Two independent processes, one checked source base per target.
             # Only the active method, test, helpers and fixed headers survive.
@@ -217,7 +226,7 @@ def check(row, workload, full):
             observed = production["record_bytes"] + tests["record_bytes"] - shared
             if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
                 raise RuntimeError(f"lost pinned archive views {observed} {cache}")
-            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2 + preload_batches:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
@@ -230,8 +239,13 @@ def check(row, workload, full):
             if (production["restart_matches"] != n - 2 or production["restart_writes"]
                     or production["restart_pages"] != pages):
                 raise RuntimeError(f"unexpected restart coverage {production}")
-            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
-                    and cache["reads"] <= pages + 24):
+            # Audit runs still allow no compiler batches. Charge one
+            # hint lookup and only speculative keys unused by demands.
+            extra = 0
+            if row["mode"] == "jitter":
+                extra = 1 + max(0, hint["requested"] - hint["hits"])
+            if not (cache["read_batches"] == preload_batches and cache["hits"] >= pages
+                    and cache["reads"] <= pages + 24 + extra):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
             # The many literal functions share one portable payload per
             # page, despite distinct source and signature dependencies.

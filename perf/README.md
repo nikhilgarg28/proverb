@@ -1426,3 +1426,13 @@ The fixture allows up to eight production and sixteen test instances.
 A large graph made entirely of hits still fails this check. The erasure
 suite also compares a new generic import with independent rooted
 collection and then requests the complete program in the same session.
+
+For fresh projected Gravel edits the compiler has two read batches.
+Jitter may additionally request one native batch of up to 16 keys for
+a new image. The total read limit still includes the hint and every
+speculative key. The 10K method fixture checks that the batch starts.
+Inspect `jitter-preload` requested and hits alongside `jitter-object`
+reused. Hit counts depend on how early the batch completes.
+For full replay under `--verify-incremental`, no compiler batch is
+allowed. Beyond the existing replay budget, allow the hint lookup and
+only the requested keys that did not replace a demand read.

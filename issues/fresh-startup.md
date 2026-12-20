@@ -348,3 +348,9 @@ regression. New language features are outside these gates.
   fell from 4.78 to 4.13 ms Jitter. First result was flat at about
   40 ms. Initialization still took 13.43 ms and child execution
   6.40 ms. The 10K AOT p95 regression remains open.
+- M29 now runs isolated Jitter queues on the host runtime and
+  [overlaps native reads with image setup](compile-time-log.md#m29--overlap-native-reads-with-image-setup).
+  Across 200 fresh 10K pairs child execution fell from 6.38 to
+  5.07 ms and first result from 39.39 to 38.13 ms. Warm Jitter
+  rose to 8.29 ms. Initialization and the two compiler projections
+  still cost over 13 ms each. Keep the milestone open.
