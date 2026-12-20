@@ -77,7 +77,12 @@ generation so the two share one target registry.
    different length from its declaration fails before transmission.
    On the first link that imports initialized bytes, ORC requests them from the
    pinned revision and publishes one aligned address in that process.
-   A promoted object makes the parent load any missing data independently.
+   After a child reports a successful link, the host can promote the
+   exact object it validated for that child. It passes a private socket
+   before streaming the symbol and object, so a large payload can drain
+   while the host writes. The template consumes the bytes only for that
+   symbol during synchronous prelink and reports the linked name before
+   accepting another fork. It loads missing data independently.
    Later children inherit the parent's allocations by copy on write.
    Table bytes and relocation lists travel only on first import. The worker
    builds a data-only ELF object whose relocations import lazy call gates.

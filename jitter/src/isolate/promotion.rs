@@ -71,16 +71,17 @@ impl Promoter {
                             let (sock, peer) = Socket::pair()?;
                             sock.set_nonblocking(true)?;
                             let mut io = UnixStream::from_std(sock)?;
-                            wire::write(&mut io, &name).await?;
                             control
                                 .async_io(Interest::WRITABLE, || {
                                     wire::pass(&*control, &peer, wire::PROMOTE)
                                 })
                                 .await?;
                             drop(peer);
-                            let (_, loaded, _) = pool
-                                .serve(&program, &mut io, Operation::Promote(&name, &bytes))
-                                .await?;
+                            // Pass the descriptor first. A large object can exceed the
+                            // socket buffer, so the template must be able to drain it.
+                            wire::write_payload(&mut io, &(&name, bytes.len()), &bytes).await?;
+                            let (_, loaded, _) =
+                                pool.serve(&program, &mut io, Operation::Promote).await?;
                             ensure!(
                                 loaded.len() == 1 && loaded[0] == name,
                                 "unexpected promotion response"

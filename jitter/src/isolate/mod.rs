@@ -11,7 +11,7 @@ use promotion::Promoter;
 pub use promotion::Promotions;
 mod wire;
 mod worker;
-use crate::{Bytes, Client, Origin, Priority, Snapshot, Timing, Timings};
+use crate::{Client, Origin, Priority, Snapshot, Timing, Timings};
 use anyhow::{Context, Result, bail, ensure};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncWriteExt, Interest, unix::AsyncFd},
+    io::{Interest, unix::AsyncFd},
     net::UnixStream,
     sync::Semaphore,
     time::timeout,
@@ -127,7 +127,7 @@ pub struct TestRun {
 enum Operation<'a> {
     Prelink,
     Test(&'a Image),
-    Promote(&'a str, &'a Bytes),
+    Promote,
 }
 impl Pool {
     /// Use the matching jitter executable, which implements --image-worker.
@@ -247,8 +247,8 @@ impl Pool {
                         .get(&name)
                         .context("unknown image data")?;
                     let bytes = data.bytes()?;
-                    wire::write(socket, &(bytes.len(), data.align, &data.functions)).await?;
-                    socket.write_all(bytes).await?;
+                    wire::write_payload(socket, &(bytes.len(), data.align, &data.functions), bytes)
+                        .await?;
                 }
                 Event::Need(name) => {
                     let private = match op {
@@ -266,18 +266,8 @@ impl Pool {
                         {
                             return Ok((bytes, vec![]));
                         }
-                        let bytes = match op {
-                            Operation::Promote(expected, bytes) => {
-                                // This exact object was admitted before its private link.
-                                ensure!(expected == name, "unexpected promotion dependency");
-                                return Ok((bytes.clone(), vec![]));
-                            }
-                            _ => {
-                                client
-                                    .request(program.get(&name).await?, Priority::Demand)
-                                    .await?
-                            }
-                        };
+                        ensure!(!matches!(op, Operation::Promote), "unexpected promotion dependency");
+                        let bytes = client.request(program.get(&name).await?, Priority::Demand).await?;
                         ensure!(bytes.len() <= wire::MAX, "object exceeds transport limit");
                         let imports = program
                             .check_imports(
@@ -296,16 +286,16 @@ impl Pool {
                         Ok(b) => (b, None),
                         Err(e) => (Default::default(), Some(e.to_string())),
                     };
-                    wire::write(
+                    wire::write_payload(
                         socket,
                         &Header {
                             size: bytes.len(),
                             stage,
                             error,
                         },
+                        &bytes,
                     )
                     .await?;
-                    socket.write_all(&bytes).await?;
                     if matches!(op, Operation::Test(image) if image.promoter.is_some())
                         && !bytes.is_empty()
                     {
@@ -335,7 +325,7 @@ impl Pool {
                     for row in &mut events {
                         row.origin = match op {
                             Operation::Prelink => Origin::Prelink,
-                            Operation::Promote(..) => Origin::Promotion,
+                            Operation::Promote => Origin::Promotion,
                             Operation::Test(_) => Origin::Lazy,
                         };
                     }
