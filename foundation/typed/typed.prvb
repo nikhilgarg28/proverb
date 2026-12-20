@@ -9,7 +9,7 @@
 use foundation::logical::Nat;
 use foundation::marker::{Copy, Logical, Store};
 use foundation::option::Option;
-use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, set, upd};
+use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
 use foundation::val::Val;
 use foundation::mem::layout_size;
@@ -46,9 +46,11 @@ pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
     Loc { addr: Addr { blk: blk, off: k * size }, cell: k }
 }
 
-// Two locations are the same.
+// Two locations are the same: same block, offset and cell.
 pub logic fn same(a: Loc, b: Loc) -> bool {
-    decide!(a.addr.blk === b.addr.blk && a.addr.off === b.addr.off && a.cell === b.cell)
+    if decide!(a.addr.blk === b.addr.blk) {
+        if decide!(a.addr.off === b.addr.off) { decide!(a.cell === b.cell) } else { false }
+    } else { false }
 }
 
 // What a location holds: the stored value's logical part, and whether it
@@ -162,10 +164,97 @@ pub logic fn retire(m: Mem, i: Nat) -> Mem {
     }
 }
 
+// Equal numbers decide equal.
+pub logic fn eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
+    prove!(decide!(i === j) === true) by { if decide!(i === j) { _ } else { unreachable(_) } }
+}
+
+// Unequal numbers decide unequal.
+logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
+    prove!(decide!(i === j) === false) by { if decide!(i === j) { unreachable(_) } else { _ } }
+}
+
 // A location is itself.
 pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
     rewrite same(a, a) => unfold!(same(a, a)) by prove!(same(a, a) === unfold!(same(a, a)));
-    prove!(decide!(a.addr.blk === a.addr.blk && a.addr.off === a.addr.off && a.cell === a.cell) === true)
+    rewrite decide!(a.addr.blk === a.addr.blk) => true by eq_decide(a.addr.blk, a.addr.blk, _);
+    rewrite decide!(a.addr.off === a.addr.off) => true by eq_decide(a.addr.off, a.addr.off, _);
+    eq_decide(a.cell, a.cell, _)
+}
+
+// A location is built from its parts.
+logic fn loc_eta(a: Loc) -> @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) {
+    match a {
+        Loc { addr: x, cell: i } => match x {
+            Addr { blk: p, off: o } => _,
+        },
+    }
+}
+
+// Locations built from equal parts are equal.
+logic fn loc_mk_eq(p: Nat, q: Nat, o: Nat, r: Nat, i: Nat, j: Nat, f1: @(p === q), f2: @(o === r), f3: @(i === j))
+    -> @(Loc { addr: Addr { blk: p, off: o }, cell: i } === Loc { addr: Addr { blk: q, off: r }, cell: j })
+{
+    rewrite p => q by f1;
+    rewrite o => r by f2;
+    rewrite i => j by f3;
+    _
+}
+
+// Locations that are the same are equal.
+pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
+    if decide!(a.addr.blk === b.addr.blk) {
+        let e1: @(a.addr.blk === b.addr.blk) = _;
+        if decide!(a.addr.off === b.addr.off) {
+            let e2: @(a.addr.off === b.addr.off) = _;
+            if decide!(a.cell === b.cell) {
+                let e3: @(a.cell === b.cell) = _;
+                let la: @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) = loc_eta(a);
+                let lb: @(b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }) = loc_eta(b);
+                rewrite a => Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell } by la;
+                rewrite b => Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell } by lb;
+                loc_mk_eq(a.addr.blk, b.addr.blk, a.addr.off, b.addr.off, a.cell, b.cell, e1, e2, e3)
+            } else {
+                let d3: @(a.cell !== b.cell) = _;
+                let f: @(same(a, b) === false) = {
+                    rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
+                    rewrite decide!(a.addr.blk === b.addr.blk) => true by eq_decide(a.addr.blk, b.addr.blk, e1);
+                    rewrite decide!(a.addr.off === b.addr.off) => true by eq_decide(a.addr.off, b.addr.off, e2);
+                    rewrite decide!(a.cell === b.cell) => false by ne_decide(a.cell, b.cell, d3);
+                    _
+                };
+                unreachable(_)
+            }
+        } else {
+            let d2: @(a.addr.off !== b.addr.off) = _;
+            let f: @(same(a, b) === false) = {
+                rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
+                rewrite decide!(a.addr.blk === b.addr.blk) => true by eq_decide(a.addr.blk, b.addr.blk, e1);
+                rewrite decide!(a.addr.off === b.addr.off) => false by ne_decide(a.addr.off, b.addr.off, d2);
+                _
+            };
+            unreachable(_)
+        }
+    } else {
+        let d1: @(a.addr.blk !== b.addr.blk) = _;
+        let f: @(same(a, b) === false) = {
+            rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
+            rewrite decide!(a.addr.blk === b.addr.blk) => false by ne_decide(a.addr.blk, b.addr.blk, d1);
+            _
+        };
+        unreachable(_)
+    }
+}
+
+// Two different locations are not the same.
+pub logic fn same_other(a: Loc, b: Loc, d: @(a !== b)) -> @(same(a, b) === false) {
+    if same(a, b) {
+        let t: @(same(a, b) === true) = _;
+        let e: @(a === b) = same_eq(a, b, t);
+        unreachable(_)
+    } else {
+        _
+    }
 }
 
 // What `with_rec` makes of the records.
@@ -174,6 +263,66 @@ pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>)
 {
     rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
+}
+
+// A record written elsewhere leaves this one as it was.
+pub logic fn with_rec_other(m: Mem, a: Loc, r: Option<Rec>, b: Loc, d: @(same(a, b) === false))
+    -> @((with_rec(m, a, r).recs)(b) === (m.recs)(b))
+{
+    rewrite with_rec(m, a, r).recs => |c: Loc| if same(a, c) { r } else { (m.recs)(c) }
+        by with_rec_recs(m, a, r);
+    rewrite (|c: Loc| if same(a, c) { r } else { (m.recs)(c) })(b) => if same(a, b) { r } else { (m.recs)(b) }
+        by prove!((|c: Loc| if same(a, c) { r } else { (m.recs)(c) })(b) === if same(a, b) { r } else { (m.recs)(b) });
+    rewrite same(a, b) => false by d;
+    _
+}
+
+// Writing a record changes no block and no tag.
+pub logic fn with_rec_raw(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).raw === m.raw) {
+    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    _
+}
+
+pub logic fn with_rec_tags(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).tags === m.tags) {
+    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    _
+}
+
+// A location in a live block is alive.
+pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), l: @(b.live === true))
+    -> @(alive(m, a) === true)
+{
+    let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
+    rewrite alive(m, a) => unfold!(alive(m, a)) by prove!(alive(m, a) === unfold!(alive(m, a)));
+    rewrite live(m.raw, a.addr.blk) => Option::Some(b) by live_some(m.raw, a.addr.blk, b, e2, l);
+    _
+}
+
+// A store into an empty, live location writes its record.
+pub logic fn store_fresh<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool,
+    al: @(alive(m, a) === true), n: @((m.recs)(a) === Option::None))
+    -> @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))))
+{
+    rewrite store(m, a, v, cp) => unfold!(store(m, a, v, cp)) by prove!(store(m, a, v, cp) === unfold!(store(m, a, v, cp)));
+    rewrite alive(m, a) => true by al;
+    rewrite (m.recs)(a) => Option::None by n;
+    _
+}
+
+// A take from a live location that holds `v` gives `v` and clears it.
+pub logic fn take_stored<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool, d: T,
+    al: @(alive(m, a) === true), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
+    -> @(take(m, a, d) === Option::Some((v, with_rec(m, a, Option::None))))
+{
+    rewrite take(m, a, d) => unfold!(take(m, a, d)) by prove!(take(m, a, d) === unfold!(take(m, a, d)));
+    rewrite alive(m, a) => true by al;
+    rewrite (m.recs)(a) => Option::Some(rec_of(v, cp)) by e;
+    rewrite rec_of(v, cp) => unfold!(rec_of(v, cp)) by prove!(rec_of(v, cp) === unfold!(rec_of(v, cp)));
+    let k: @(Option::Some((Val::decode(d, Val::of(v)), with_rec(m, a, Option::None))) === Option::Some((v, with_rec(m, a, Option::None)))) = {
+        rewrite Val::decode(d, Val::of(v)) => v by Val::decode_of(d, v);
+        _
+    };
+    k
 }
 
 // The record just written is the one read back.

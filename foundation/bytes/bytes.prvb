@@ -103,6 +103,24 @@ pub logic fn set_blocks(m: Mem, i: Nat, b: Block) -> @(set(m, i, b).blocks === u
     _
 }
 
+// A live block is live.
+pub logic fn live_some(m: Mem, i: Nat, b: Block, e: @((m.blocks)(i) === Option::Some(b)), l: @(b.live === true))
+    -> @(live(m, i) === Option::Some(b))
+{
+    rewrite live(m, i) => unfold!(live(m, i)) by prove!(live(m, i) === unfold!(live(m, i)));
+    rewrite (m.blocks)(i) => Option::Some(b) by e;
+    let r = prove!((match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) === if b.live { Option::Some(b) } else { Option::None });
+    rewrite (match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) => if b.live { Option::Some(b) } else { Option::None } by r;
+    rewrite b.live => true by l;
+    _
+}
+
 // Replacing block `i` with a live block makes it that block.
 pub logic fn set_same(m: Mem, i: Nat, b: Block, l: @(b.live === true))
     -> @(live(set(m, i, b), i) === Option::Some(b))
