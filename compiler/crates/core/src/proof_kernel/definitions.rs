@@ -110,6 +110,11 @@ impl Definitions {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Definition> {
         self.0.iter().map(AsRef::as_ref)
     }
+    /// Skip handles before dereferencing. Iterator::skip on a mapped
+    /// iterator may run the mapping function on every skipped element.
+    pub(crate) fn iter_after(&self, count: usize) -> impl Iterator<Item = &Definition> {
+        self.0.iter().skip(count).map(AsRef::as_ref)
+    }
     pub fn push(&mut self, d: Definition) {
         self.0.push(DefinitionRef::owned(d))
     }
@@ -239,6 +244,10 @@ mod tests {
         let original = Definitions::from(vec![row("first"), row("second")]);
         let bytes = Bytes::from(original.write_image().unwrap());
         let defs = Definitions::read_image(&bytes, 0..bytes.len()).unwrap();
+        let mut client = defs.clone();
+        client.push(row("client"));
+        assert_eq!(client.iter_after(2).next().unwrap().name, "client");
+        assert_eq!(defs.image_work(), (2, 0));
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
         for d in defs.0.iter() {
             env.admit_checked_shared(d.clone()).unwrap();

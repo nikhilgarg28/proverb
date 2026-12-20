@@ -1123,7 +1123,7 @@ fn extend_definitions(
         return Ok(env);
     }
     let admitted = env.with_store(st, |env| {
-        for d in program.definitions.iter().skip(nd) {
+        for d in program.definitions.iter_after(nd) {
             admit_definition(env, d)?;
         }
         Ok::<(), Unadmitted>(())
@@ -2302,7 +2302,7 @@ impl<'p> Kernel<'p> {
         };
         let env = match (retained, library) {
             (Some((logic, count)), _) => logic
-                .revise(st, count, program.definitions.iter().skip(count))
+                .revise(st, count, program.definitions.iter_after(count))
                 .map(|(env, result)| {
                     reused = result;
                     env

@@ -772,7 +772,8 @@ pub(super) fn prepare_types<'p>(
         let t = k.norm_ty(st, t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
-            if !defs.iter().any(|d| d.name == name) && !p.definitions.iter().any(|d| d.name == name)
+            if !defs.iter().any(|d| d.name == name)
+                && !p.definitions.0.iter().any(|d| d.name() == name)
             {
                 defs.push(any_definition(&skeleton, holes.len()));
             }
