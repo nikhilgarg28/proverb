@@ -217,6 +217,10 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
+    /// A logical constant (`const.logical`): a logic fn with no
+    /// parameters whose value logical code sees through, as a constant's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub constant: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -6051,6 +6051,56 @@ fn ctors_at(inds: &LayeredVec<Inductive>, r: &Term) -> Result<CtorsAt, String> {
     Ok((ctors, args))
 }
 
+/// The components of `r` where it is the type of a tuple's models, pairs
+/// ending in the tuple's marker (`runtime_model::product_type`), when no
+/// component's type depends on those before it; and the marker.
+fn tuple_parts(r: &Term) -> Option<(Vec<Term>, Term)> {
+    let mut parts = vec![];
+    let mut at = r.clone();
+    loop {
+        match spine(&at) {
+            (Term::Constant { name, levels }, args)
+                if name == "PSigma" && levels == &[1, 1] && args.len() == 2 =>
+            {
+                let Term::Lam { body, .. } = &args[1] else {
+                    return None;
+                };
+                let rest = runtime_model::unshift(body, 1, 0).ok()?;
+                parts.push(args[0].clone());
+                at = rest;
+            }
+            _ => break,
+        }
+    }
+    (!parts.is_empty() && is_marker(&at)).then_some((parts, at))
+}
+
+/// A marker type (`runtime_model::marker`): functions ending in `PUnit`.
+fn is_marker(t: &Term) -> bool {
+    match t {
+        Term::Pi { body, .. } => is_marker(body),
+        Term::Constant { name, levels } => name == "PUnit" && levels == &[1],
+        _ => false,
+    }
+}
+
+/// The one value of a marker type.
+fn marker_value(t: &Term) -> Result<Term, String> {
+    match t {
+        Term::Pi { domain, body } => Ok(Term::Lam {
+            domain: domain.clone(),
+            body: Box::new(marker_value(body)?),
+        }),
+        Term::Constant { name, levels } if name == "PUnit" && levels == &[1] => {
+            Ok(Term::Constant {
+                name: "PUnit.unit".into(),
+                levels: vec![1],
+            })
+        }
+        _ => Err("a marker that is not a marker type".into()),
+    }
+}
+
 /// The model of `value`, a snapshot of shape `x`, at the type `r`
 /// (`Tm::Model`).
 fn model_term(
@@ -6132,6 +6182,24 @@ fn model_term(
             _ => Ok(value),
         },
         LoweredKind::Record { fields, tail } => {
+            // a tuple of models (`Kernel::model_of_ty`): the product of its
+            // components' models, each the model of the component
+            if let Some((rs, rtail)) = tuple_parts(r) {
+                if r == &x.ty {
+                    return Ok(value);
+                }
+                if rs.len() != fields.len() {
+                    return Err("the model of a tuple with a different number of components".into());
+                }
+                let types = Lowered::types(fields);
+                let mut parts = Vec::with_capacity(fields.len());
+                for (i, (f, r)) in fields.iter().zip(&rs).enumerate() {
+                    let at = runtime_model::project(&types, tail, value.clone(), i)?;
+                    parts.push(model_term(inds, f, at, r)?);
+                }
+                let unit = marker_value(&rtail)?;
+                return Ok(runtime_model::product_value(&rs, rtail, &parts, unit)?);
+            }
             let (ctors, args) = ctors_at(inds, r)?;
             let [(ctor, rs)] = &ctors[..] else {
                 return Err(

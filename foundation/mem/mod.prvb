@@ -90,11 +90,8 @@ impl<T: ?Discard> Ptr<T> {
 }
 
 // The whole of a cell. The design writes it as the literal `1`; until
-// `Frac` has numerals it is this function (a constant of a logical struct
-// type is not elaborated yet).
-pub logic fn full() -> Frac {
-    Frac { num: 1, den: 1 }
-}
+// `Frac` has numerals it is this logical constant (`const.logical`).
+pub const FULL: Frac = Frac { num: 1, den: 1 };
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
 pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }

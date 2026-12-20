@@ -207,6 +207,10 @@ pub enum Kind {
     /// `Right<7>`. Two are the same argument when they are the same
     /// number.
     Numeral(u64),
+    /// A logical constant named as a logical type argument
+    /// (`const.logical`, `types.param.index`): `Grant<T, a, FULL>`. Two
+    /// are the same argument when they name the same constant.
+    Constant(ItemId),
     /// In a function's signature, its `i`th parameter written as a
     /// logical type argument (`types.param.index`): `share: &Share<C, at,
     /// value>` after `at: Asset<C>, value: C`. A call replaces it by its

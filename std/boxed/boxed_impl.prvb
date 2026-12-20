@@ -7,7 +7,7 @@
 
 use std::alloc::Raw;
 use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
-use foundation::mem::{full, Loc, layout_size};
+use foundation::mem::{FULL, Loc, Place, layout_size};
 use std::ops::{abort, unreachable};
 
 struct Box<T: ?Discard, A: Allocator = Global> {
@@ -15,7 +15,7 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
-    grant: Grant<T, a, {full()}>,
+    grant: Grant<T, a, FULL>,
     full: @(matches!(grant.slot, Slot::Init(_))),
     // the block it was made from, and the allocator that takes it back
     n: Nat,
@@ -27,11 +27,9 @@ struct Box<T: ?Discard, A: Allocator = Global> {
 }
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
+    // the value its cell holds, which is ready
     logic fn value(self: Snap<Self>) -> Snap<T> {
-        match self.grant.slot {
-            Slot::Init(v) => v,
-            Slot::Uninit => unreachable(_),
-        }
+        Grant::value(self.grant, Grant::ready_of(self.grant, self.full))
     }
 
     fn try_new_in(x: T) -> (r: Result<Self, T>)
@@ -82,7 +80,6 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
         let r = Grant::ready_of(snap!(self.grant), _);
-        let s = Grant::slot_of(snap!(self.grant), r);
         self.ptr.via(&self.grant)
     }
 

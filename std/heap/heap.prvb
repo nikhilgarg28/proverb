@@ -10,7 +10,7 @@
 
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, get, len, every_is, set, skip};
-use foundation::mem::{full, Frac, Loc, Place, PlaceMut, layout_align, layout_size};
+use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut, layout_align, layout_size};
 use std::alloc::{AllocId, is_pow2};
 use std::marker::Phantom;
 use std::perm::{Charter, Fungible};
@@ -190,7 +190,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
 }
 
 // The whole cell may be written.
-impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, {full()}> {
+impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
 
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
@@ -201,12 +201,12 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, {full()}> {
 }
 
 // Puts `x` in an empty cell.
-pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, {full()}>, x: T) -> (h: Grant<T, a, {full()}>)
+pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
     gives(@(h.slot === Slot::Init(snap!(x))));
 
 // Takes the value out of a full cell.
-pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, {full()}>) -> (x: T, h: Grant<T, a, {full()}>)
+pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit));
 
@@ -233,7 +233,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     pub logic fn origin(self: Snap<Self>) -> AllocId;
 
     // A cell of `T` over the whole block.
-    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, {full()}>, rest: Spent<a, n>)
+    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(g.slot === Slot::Uninit),
@@ -241,12 +241,12 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         );
 
     // The block back from its empty cell.
-    pub fn from_grant<T: ?Discard>(g: Grant<T, a, {full()}>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    pub fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(g.slot === Slot::Uninit))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 
     // `count` empty cells of `T` over the whole block (`heap.grants`).
-    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, {full()}>, rest: Spent<a, n>)
+    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
         needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(every_is(g.slots, snap!(Slot::Uninit))),
@@ -254,7 +254,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         );
 
     // The block back from its cells, all empty.
-    pub fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, {full()}>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    pub fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(every_is(g.slots, snap!(Slot::Uninit))))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 }
@@ -329,9 +329,9 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
     count: usize,
-    from: Grants<T, a, n, {full()}>,
-    to: Grants<T, b, n, {full()}>,
-) -> (emptied: Grants<T, a, n, {full()}>, filled: Grants<T, b, n, {full()}>)
+    from: Grants<T, a, n, FULL>,
+    to: Grants<T, b, n, FULL>,
+) -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
     needs(
         @(src.loc() === a && dst.loc() === b && count === n),
         @(every_is(to.slots, snap!(Slot::Uninit))),
@@ -345,7 +345,7 @@ impl<T: ?Discard> Ptr<T> {
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))));
 
-    pub fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, {full()}>, i: usize) -> (e: &mut T)
+    pub fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, FULL>, i: usize) -> (e: &mut T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(
             @(get(g.slots, i) === Slot::Init(snap!(e))),

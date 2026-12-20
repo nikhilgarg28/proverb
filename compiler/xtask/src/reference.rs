@@ -581,7 +581,9 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
         Kind::Component(d, i) => format!("component{d}.{i}"),
-        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) => "_".to_string(),
+        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) | Kind::Constant(_) => {
+            "_".to_string()
+        }
     }
 }
 

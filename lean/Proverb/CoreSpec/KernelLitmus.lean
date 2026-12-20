@@ -795,6 +795,30 @@ def proofFieldModelCases : List TraitCase := [
   proofFieldModel (.named "Tagged" [] []) (c "TaggedM") (.model (v "x") (c "TaggedM"))
     "ok" "a field whose snapshot names a field before it has a model"]
 
+/-- `struct Paired { t: (u8, bool) }`, whose model `PairedM` holds the
+tuple's model, the positional record of its components' models. -/
+def pairedDecl : StructDecl :=
+  { name := "Paired", fields := [("t", .tuple [u8, .bool])], plain := true }
+def pairedTupleM : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar (c "Bool")])
+
+/-- The model of a struct (or an enum's payload) with a tuple field: the
+tuple's model is the product of its components' models
+(`Kernel.modelOfTy`). -/
+def tupleFieldModelCases : List TraitCase :=
+  let M := c "PairedM"
+  let tuple := RuntimeModel.productType [.constant "Nat" [], .constant "Bool" []]
+    (RuntimeModel.marker { name := "()" }).1
+  let ind := modelInductive "PairedM" [tuple]
+  let case (rhs : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [pairedDecl], inductives := [ind], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, .named "Paired" [] [])], ret := .owned .bool
+               gives := [("pf", .ty (eq M m rhs))] } }
+  [case (.model (v "x") M) "ok" "a struct with a tuple field has a model",
+   case (.app (c "PairedM.mk") (.model (.field (v "x") "t") pairedTupleM))
+     "ok" "a tuple field's model is the model of the tuple"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -2101,7 +2125,7 @@ def depFieldCases : List TraitCase :=
     -- the proof is about the first component, not any number
     read "its proof field, at another number" "h" (eq nat (.nat 0) (.nat 0)) "core.syntax.terms" ]
 
-def depTupleCases : List TraitCase := depTupleCasesAt [2] ++ depFieldCases
+def depTupleCases : List TraitCase := depTupleCasesAt [2] ++ depFieldCases ++ tupleFieldModelCases
 
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,
