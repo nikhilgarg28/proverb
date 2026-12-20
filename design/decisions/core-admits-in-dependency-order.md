@@ -5,5 +5,5 @@
 - **Rules or area:** `core.syntax.decls`
 - **Source:** project thread "Build the sequential machine model up to Heap" (card)
 - **Serves:** `corp.trait`
-- **Recorded in:** spec/13-core.md `core.syntax.decls`
+- **Recorded in:** **notes only** (spec text for `core.syntax.decls` goes with RFC 0085)
 - **Audit:** —
