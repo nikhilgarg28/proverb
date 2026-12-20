@@ -387,3 +387,11 @@ regression. New language features are outside these gates.
   AOT alone repeated at 56.43 / 73.75. The earlier cold M28 Jitter
   regression repeated in ten of twelve pairs. Investigate test type
   checking and system CPU separately from erasure.
+- M25 [reads validated library syntax by node](compile-time-log.md#m25--read-standard-syntax-from-the-mapped-image).
+  Zero bulk expansions in 400 fresh edits at 10K. Jitter resolver
+  restoration fell from 4.38 to 2.17 ms but initialization still took
+  12.61 ms including concurrent executable identity at 11.30 ms.
+  Fresh Jitter was 36.80 / 58.74 ms, warm 7.61 / 14.93 and fresh AOT
+  58.87 / 90.19. The Jitter p95 increase repeated in isolation.
+  Prioritize work on the critical path through startup and the 11.63 ms
+  of production and test compilation.

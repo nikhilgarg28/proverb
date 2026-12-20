@@ -6306,3 +6306,120 @@ host control. Over 12 new alternating pairs, first result rose from
 were +77 ms wall, +134 ms CPU, +87 ms system CPU and +5 ms erasure.
 Test type checking alone went from 201 to 236 ms, paired +37 ms.
 Keep this regression open. The timings do not establish a cause.
+
+### M25 — Read standard syntax from the mapped image
+
+First, a control for the M28 cold result above. On the same host with
+a separate probe on CPU 4, run 24 more pairs with empty project stores
+and alternating order. For each pair give a throwaway copy of 805cc240d
+a distinct executable digest by appending 1–24 bytes outside the loaded
+ELF segments. Use the normal full identity check and matching prepared
+library throughout. For twelve pairs compare against unmodified
+805cc240d. For the other twelve compare against 27851c1fe. These are
+10K two-module method fixtures with the Jitter runner.
+
+- Identical machine code with different cache keys gave median first
+  results of 1749.88 and 1723.10 ms, paired median +12.58, slower
+  in 7/12. Process tree CPU was 2752.49 and 2777.93 ms, paired +12.72.
+- Across revisions the medians were 1848.74 and 1769.44 ms, paired
+  −29.13, slower in 3/12. CPU was 2823.23 and 2797.28 ms, paired
+  −10.52. Test type checking was 214.35 and 210.83 ms, paired −15.53.
+  The earlier slowdown did not repeat across this set of identities.
+  This does not establish its cause.
+
+Discarded a scheduling experiment that loaded standard Core separately
+during production loading. In 65 fresh 10K pairs Jitter initialization
+fell from 14.27 to 11.60 ms but the combined time through production
+loading rose from 21.79 to 24.21 ms. Jitter first result median / p95
+went from 41.43 / 62.56 to 43.25 / 78.64 ms, paired median +2.71.
+AOT median went from 65.30 to 62.87 ms.
+
+An isolated release allocator probe over the prepared 830af66ac prefix
+on CPU 1 measured 1.46 ms median for resolver decoding over 60 samples,
+1,362 allocations requesting 4,980,108 bytes. Decoding the clean syntax
+alone took 1.09 ms and 161 allocations requesting 3,871,668 bytes.
+Cloning the type signatures took 0.11 ms and 174,899 bytes.
+
+Keep the validated 13-byte rows in the original mapping. Each file owns
+a slice and indexed reads decode one node. Bulk operations can still
+request a flat array and edits detach. Every row still passes the same
+validation before use. A first run caught 1,557 of 241,253 rows expanded
+by a subtree error check. Walk just that subtree on mapped trees.
+
+Compare against 830af66ac with the
+[startup worker protocol](#m25--share-the-startup-workers). Two jobs on
+CPUs 0–3, release builds, packaged LLVM runtime, matching prepared
+sysroots, separate populated Gravel stores and explicit two-module
+method edits. Alternate order. The 10K repeat includes a probe on
+CPU 4. Median / nearest-rank p95 ms, exit measured from completion,
+once per warm session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.56 / 22.05 | 57.82 / 70.01 | 59.31 / 71.47 | 5.57 / 10.43 |
+| 100 | AOT | candidate | 8 | 12.89 / 15.94 | 56.76 / 80.42 | 58.21 / 81.92 | 5.41 / 5.93 |
+| 100 | Jitter | baseline | 8 | 14.56 / 196.36 | 37.23 / 747.14 | 38.87 / 748.04 | 6.63 / 47.96 |
+| 100 | Jitter | candidate | 8 | 12.45 / 16.83 | 40.25 / 43.84 | 41.54 / 45.27 | 4.84 / 6.33 |
+| 10,000 | AOT | baseline | 100 | 12.48 / 20.25 | 55.98 / 172.01 | 57.50 / 173.52 | 5.72 / 10.89 |
+| 10,000 | AOT | candidate | 100 | 12.23 / 18.20 | 56.10 / 79.69 | 57.60 / 81.23 | 5.50 / 11.02 |
+| 10,000 | Jitter | baseline | 100 | 12.79 / 18.52 | 35.76 / 53.26 | 37.37 / 55.03 | 5.45 / 9.76 |
+| 10,000 | Jitter | candidate | 100 | 12.28 / 18.21 | 34.98 / 55.48 | 36.80 / 56.85 | 4.90 / 11.49 |
+| 10,000 | AOT | baseline repeat | 100 | 13.49 / 21.24 | 61.06 / 79.73 | 62.50 / 81.18 | 5.98 / 11.81 |
+| 10,000 | AOT | candidate repeat | 100 | 12.92 / 19.64 | 60.11 / 118.24 | 61.93 / 120.50 | 5.83 / 9.81 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.21 / 19.34 | 38.15 / 49.55 | 39.38 / 51.02 | 6.13 / 9.83 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.16 / 20.11 | 38.63 / 61.79 | 39.99 / 63.50 | 5.75 / 12.22 |
+| 100,000 | AOT | baseline | 8 | 12.61 / 14.41 | 56.94 / 60.90 | 58.45 / 62.29 | 5.38 / 6.20 |
+| 100,000 | AOT | candidate | 8 | 11.23 / 13.79 | 54.28 / 59.81 | 55.52 / 61.49 | 5.57 / 6.24 |
+| 100,000 | Jitter | baseline | 8 | 15.03 / 28.67 | 48.01 / 58.21 | 49.91 / 59.73 | 7.72 / 15.28 |
+| 100,000 | Jitter | candidate | 8 | 13.82 / 22.00 | 47.93 / 61.52 | 50.03 / 63.30 | 6.81 / 8.88 |
+| 100 | AOT | baseline warm | 30 | — | 31.44 / 70.90 | 32.77 / 72.17 | 10.55 |
+| 100 | AOT | candidate warm | 30 | — | 33.00 / 45.94 | 34.44 / 47.28 | 22.41 |
+| 100 | Jitter | baseline warm | 30 | — | 5.99 / 9.59 | 7.16 / 10.84 | 16.25 |
+| 100 | Jitter | candidate warm | 30 | — | 6.12 / 9.58 | 7.28 / 10.75 | 8.47 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.59 / 49.70 | 37.89 / 50.87 | 155.19 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.26 / 47.61 | 38.58 / 48.92 | 170.83 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.73 / 16.73 | 8.78 / 18.17 | 228.54 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.61 / 14.93 | 8.64 / 15.98 | 345.29 |
+
+Across 200 pairs per runner at 10K every candidate edit left all 241,253
+rows mapped without bulk expansion. This also held at 100 and 100K.
+Jitter resolver restoration fell from 4.38 to 2.17 ms, minor faults
+from 6,963 to 6,028 and driver peak from 70,024 to 66,852 KiB. Executable
+identity took 11.30 ms concurrently. Initialization moved from 13.01 to
+12.61 ms. Compiler work through test checking took 11.63 ms and children
+5.33 ms. The 100 to 100K gap remains above the 5 ms goal in this small
+sample.
+
+| 10K median / p95 ms | Jitter before | Jitter after | AOT before | AOT after |
+|---|---:|---:|---:|---:|
+| First result | 36.91 / 51.32 | 36.80 / 58.74 | 58.07 / 100.69 | 58.87 / 90.19 |
+| Completion | 38.34 / 52.88 | 38.27 / 60.56 | 59.58 / 102.47 | 60.40 / 95.59 |
+| Through exit | 44.08 / 61.79 | 44.31 / 69.75 | 65.90 / 108.31 | 66.25 / 116.72 |
+| Process tree CPU | 71.33 / 91.00 | 69.51 / 105.37 | 85.37 / 144.88 | 84.55 / 139.05 |
+
+Median paired first-result differences were −0.08 ms Jitter (101/200
+wins) and −0.01 AOT (100/200). Keep the reduction in memory, copying
+and resolver work. No clear overall median win.
+
+In 14 more pairs per runner starting with empty project stores,
+alternate order and probe on the last eight. Median Jitter first result
+went from 1636.74 to 1487.06 ms (paired −99.76), CPU 2611.21 to
+2550.53 ms. AOT first result went from 1699.35 to 1719.75 ms (paired
+−4.34), CPU 2643.63 to 2766.72 ms. Test loading grew in both, paired
++40.04 and +28.72 ms respectively. Keep tracking cold variance.
+
+An isolated 160-pair Jitter repeat with the same probe gave 40.02 /
+66.68 → 38.91 / 76.17 ms first result, 75.30 / 109.03 → 73.81 /
+126.53 ms process CPU and 47.86 / 78.48 → 47.28 / 91.73 ms through
+exit. Initialization p95 rose from 22.36 to 23.42 and child p95 from
+10.69 to 13.08. The two slowest samples on each side overlapped
+independent probe slowdowns of at least 7×. The higher Jitter p95
+repeats. Its cause remains open.
+
+The small recorded xtask control (limited by disk space) gave serial /
+parallel checking 119.30 / 109.66 → 122.07 / 104.42 ms and erasure
+5.22 / 2.46 → 9.33 / 2.47 ms. Repeat checking was 146.39 / 106.33
+and erasure 4.57 / 4.26 ms. These controls parse live sources.
+The parser scaling test for chained comparisons missed its 10× wall
+time limit once (402.765 µs vs 4.029943 ms), then passed ten pinned
+runs and the normal suite rerun without changing the gate.
