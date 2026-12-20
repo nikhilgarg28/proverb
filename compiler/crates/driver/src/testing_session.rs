@@ -22,6 +22,12 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             let _ = std::thread::Builder::new()
                 .name("compiler-identity".into())
                 .spawn_scoped(scope, crate::cache::compiler);
+            // Frozen::open validates the stored terms independently. Decode
+            // the exported prelude while that runs, before the exact prefix
+            // check in sysroot. OnceLock also covers serial fallback.
+            let _ = std::thread::Builder::new()
+                .name("core-prelude".into())
+                .spawn_scoped(scope, proverb_core::chapter13::prelude_store);
             // The embedded frontend prefix and the checked library have
             // independent caches. A session will need both on first use.
             let target = options.target;
