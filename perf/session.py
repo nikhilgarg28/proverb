@@ -184,6 +184,7 @@ def check_leaf_replay(row):
         ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
         ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
+        ("external-projections", [(other_files, 0)] * 2),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
         ("priority-dispatch", [(False, True)]),

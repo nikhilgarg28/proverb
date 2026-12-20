@@ -40,7 +40,7 @@ pub struct Parsed {
     /// The identity ordinals of the declarations, counted before `cfg`
     /// selection (`identity::ordinals`), once a selection has been made.
     /// Without one, the tree is as parsed and is counted itself.
-    pub ordinals: Option<Vec<(u32, u32)>>,
+    pub ordinals: Option<std::sync::Arc<[(u32, u32)]>>,
 }
 
 impl Parsed {

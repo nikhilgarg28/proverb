@@ -740,6 +740,7 @@ fn read_manifest_sources(
         .as_ref()
         .and_then(|s| s.modules.0.borrow().pinned.clone());
     let mut projections = 0;
+    let mut external = (0, 0);
     if let Some(state) = &mut live {
         state.roots.resize_with(graph.units.len(), Default::default);
     }
@@ -874,14 +875,18 @@ fn read_manifest_sources(
                     } else {
                         &mut state.projection
                     };
-                    projection.read_with(
+                    let input = projection.read_with(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
                         |path| raw.as_ref().unwrap().source(path),
                         parse,
-                    )
+                    );
+                    let (hits, misses) = projection.external_work();
+                    external.0 += hits;
+                    external.1 += misses;
+                    input
                 } else {
                     proverb_resolve::organization::read_crate_with_parser(
                         dir,
@@ -943,6 +948,7 @@ fn read_manifest_sources(
             projections,
             graph.units.len() - projections,
         );
+        timings.reuse("external-projections", external.0, external.1);
         timings.reuse("module-revisions", parse_reused, splices);
     }
     timings.reuse("parse-files", parse_reused, parse_recomputed);

@@ -3705,3 +3705,68 @@ unchanged external module syntax in live filesystem discovery.
 All 35 workloads passed on both runners. The previous layout tripped
 the new four-shard limit for each. All 52 selected driver and 13 store
 tests passed, including reopens with a different owner count.
+
+### M30 — unchanged external syntax in live module discovery
+
+In the two-module fixture, production and test loads both repeated
+configuration selection, declaration ordinal collection and visibility
+validation on all helper declarations. Save the previous checked
+projection for ordinary external leaves. Refresh module registration
+including current parent visibility and declaration positions even on
+a hit. Share ordinal slices across clones and copy on position changes.
+No filesystem metadata shortcut. Live calls must still read and compare
+unannounced disk changes. The pinned fresh path uses its existing
+component records.
+
+Compare c0dc0ea8e with the new loader on CPUs 0–3. Prepare separate
+sysroots and independent stores. Use
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot BASE_ROOT --jobs 2 --edit-method --modules --ranges --functions N --samples COUNT`
+with PROVERB_SYSROOT set to the candidate root. Add `--fresh` for the
+10K fresh control. Each row gives median / nearest-rank p95 in ms.
+Live series have one exit after the last request.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline warm | 60 | — | 30.46 / 40.06 | 31.68 / 41.24 | 11.63 |
+| 100 | AOT | candidate warm | 60 | — | 30.46 / 41.83 | 31.74 / 49.80 | 11.45 |
+| 100 | Jitter | baseline warm | 60 | — | 7.12 / 10.63 | 8.12 / 11.71 | 14.48 |
+| 100 | Jitter | candidate warm | 60 | — | 7.33 / 12.52 | 8.38 / 13.56 | 17.47 |
+| 10,000 | AOT | baseline warm | 60 | — | 42.92 / 56.24 | 44.06 / 57.45 | 221.77 |
+| 10,000 | AOT | candidate warm | 60 | — | 37.03 / 44.60 | 38.25 / 55.25 | 187.01 |
+| 10,000 | Jitter | baseline warm | 60 | — | 13.82 / 21.32 | 14.91 / 22.39 | 157.95 |
+| 10,000 | Jitter | candidate warm | 60 | — | 8.02 / 10.13 | 9.04 / 11.31 | 167.91 |
+| 100,000 | AOT | baseline warm | 20 | — | 153.58 / 178.49 | 154.83 / 178.88 | 1741.70 |
+| 100,000 | AOT | candidate warm | 20 | — | 76.93 / 100.27 | 79.02 / 101.56 | 1701.92 |
+| 100,000 | Jitter | baseline warm | 20 | — | 91.67 / 117.40 | 92.96 / 118.56 | 1801.82 |
+| 100,000 | Jitter | candidate warm | 20 | — | 13.58 / 18.24 | 14.60 / 19.23 | 1798.84 |
+| 10,000 | AOT | baseline | 40 | 16.96 / 27.03 | 91.13 / 143.46 | 92.44 / 144.98 | 8.75 / 17.09 |
+| 10,000 | AOT | candidate | 40 | 16.74 / 23.77 | 89.50 / 152.75 | 90.77 / 154.06 | 9.11 / 15.82 |
+| 10,000 | Jitter | baseline | 40 | 17.16 / 24.11 | 77.89 / 100.13 | 79.79 / 105.87 | 10.50 / 17.44 |
+| 10,000 | Jitter | candidate | 40 | 16.55 / 24.04 | 72.71 / 93.46 | 73.91 / 96.84 | 10.12 / 15.31 |
+
+At 100 functions paired changes were −0.11 ms AOT and +0.40 ms
+Jitter. At 10K warm AOT won 54/60, Jitter 60/60. Median total module
+loading fell from 6.42 to 0.26 ms for AOT and 6.25 to 0.22 ms for
+Jitter. Both won all 20 pairs at 100K. Module loading fell from
+76.77 to 1.08 ms and 77.76 to 1.10 ms. At 100K Jitter median peak
+driver RSS was 2,272 versus 2,273 MiB. The two check phases together
+still grew about 4 ms from 10K to 100K, despite similar inner checker
+times. AOT object preparation took 43.91 ms at 100K. In particular
+`cranelift_objects` still indexes all declaration locations and hashes
+the complete function ABI directory. The 10K warm Jitter timing gate
+is met in this run. The scaling gate remains open.
+
+The fresh control uses the pinned path. AOT won 23/40 with a higher
+p95, Jitter 28/40. Median process-tree CPU changed from 131.13 to
+126.97 ms and 132.59 to 128.30 ms. The new leaf cache has no prior
+generation on fresh requests. These variations do not establish a
+fresh improvement. Median Jitter checking and erasure across targets
+were 12.07 and 12.49 ms versus 0.84 and 0.11 ms warm.
+
+The package fixture exhausted disk space while creating 200 copies
+of the corpus. Recorded `xtask bench --record --only small` on both
+sides after cleaning Cargo outputs. The single and parallel Chapter 13
+check times were 107.43 / 89.05 and 93.73 / 84.88 ms. This control
+does not exercise package discovery. All 69 syntax and resolver tests
+and 35 incremental workloads for both runners passed. Both old traces
+failed the new external projection work check as expected.

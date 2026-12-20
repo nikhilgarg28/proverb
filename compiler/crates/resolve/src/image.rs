@@ -17,7 +17,7 @@ impl Serialize for File {
             &self.path,
             self.text.as_str(),
             bytes,
-            ordinals,
+            ordinals.as_deref(),
             &self.expansion,
             &self.expanded_derives,
         )
@@ -38,7 +38,8 @@ impl<'de> Deserialize<'de> for File {
         ) = Deserialize::deserialize(deserializer)?;
         let mut parsed = Parsed::decode_clean(text, bytes)
             .ok_or_else(|| serde::de::Error::custom("invalid library syntax"))?;
-        parsed.ordinals = ordinals;
+        let ordinals: Option<Vec<_>> = ordinals;
+        parsed.ordinals = ordinals.map(Into::into);
         Ok(File {
             module,
             path,

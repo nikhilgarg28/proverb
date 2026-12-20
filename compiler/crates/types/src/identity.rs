@@ -102,7 +102,7 @@ impl Identities {
             let root = *hash.finalize().as_bytes();
             let counted;
             let table = match &file.parsed.ordinals {
-                Some(table) => table.as_slice(),
+                Some(table) => table.as_ref(),
                 None => {
                     counted = ordinals(&file.parsed.tree, &file.text);
                     counted.as_slice()

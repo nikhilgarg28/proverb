@@ -947,6 +947,14 @@ The fixed-width gate also checks that each warm edit reuses both root
 projections, package interfaces and source bridge indices. The filtered
 test must keep its scheduling index. One file is reparsed at declaration
 granularity and the second target reads that same raw revision.
+With `--modules`, `external-projections` must show one reused external
+file and zero recomputed files per target on each live edit. Each load
+still checks filesystem paths and contents. A clean external file can
+reuse its selected syntax and visibility checks when its logical path,
+physical path, configuration, exact text and raw tree layout match.
+The loader always registers the current parent declaration and checks
+for duplicates. External files with active submodules or spec blocks
+continue through ordinary discovery.
 
 To exercise byte position changes run
 `python3 perf/session.py /path/to/proverb --edit-width --functions 10000 --samples 10 --jobs 2`.

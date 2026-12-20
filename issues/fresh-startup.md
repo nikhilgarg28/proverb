@@ -184,3 +184,11 @@ regression. New language features are outside these gates.
   checkpoint policy. Earlier checkpointing alone hurt fresh latency in
   the wide layout. The read-time gate and long-running WAL growth across
   short sessions remain open.
+- M30 now keeps one generation of selected syntax for unchanged
+  external leaves in live discovery. The driver still checks physical
+  files and module topology. Both production and test targets reuse
+  the helper projection on the warm method workload. At 10K warm
+  Jitter reached 8.02 ms and at 100K it took 13.58 ms. See the
+  [log](compile-time-log.md) for the remaining scaling and fresh
+  controls. Explicit revisions still need independent checks for
+  unrelated module traversal before closing M30.

@@ -745,7 +745,7 @@ pub(crate) fn selection_kind(kind: Kind) -> bool {
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
     let ordinals = parsed
         .ordinals
-        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text).into());
     if !needs_selection(parsed.tree.root()) {
         let mut diags = parsed.diags;
         diags.sort_by_key(|d| d.primary.span.start);
