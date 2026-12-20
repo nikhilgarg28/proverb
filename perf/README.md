@@ -1335,6 +1335,15 @@ admission. Both workers use independent checked term ID decoders. The incrementa
 accounting for the complete section including the 40-byte envelope.
 `freeze` and `admit` are nested in `freeze-admit`.
 
+The first request reports `library-typed-functions` for the type checker's
+standard function headers. The prepared image stores names and source
+locations in the directory so method lookup and revision keys can use
+them without opening a header. Production and tests share the decoded
+rows. The fresh two-module method edit can open at most eight headers.
+The sysroot round-trip test checks that restoring the index opens zero
+headers and that checking the whole library agrees with a clean build
+on every target. This counter is separate from Core admission.
+
 The `library-signatures` record counts stored ordinary signatures, rows
 opened eagerly for admission, and all rows decoded through the request
 (including eager rows). On an explicit projected method edit the total

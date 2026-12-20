@@ -2,11 +2,11 @@
 //! Resolve declaration-relative positions when a caller asks for the
 //! signature. Bulk iteration and serialization still see current spans.
 use crate::items::FnSig;
-use crate::record::{FnKey, Table};
+use crate::record::{Dep, FnKey, Table, record};
 use proverb_resolve::FileId;
 use proverb_resolve::positions::{Anchored, Positions};
 use proverb_syntax::{Span, Tree};
-use std::ops::{Deref, DerefMut, Index, IndexMut};
+use std::ops::{Index, IndexMut};
 
 use std::sync::{Arc, OnceLock};
 
@@ -16,6 +16,8 @@ type Rows = Table<FnSig, FnKey>;
 #[serde(transparent)]
 pub struct Functions {
     rows: Rows,
+    #[serde(skip)]
+    image: Option<Arc<Image>>,
     #[serde(skip)]
     view: Option<Arc<View>>,
 }
@@ -40,9 +42,120 @@ impl Anchored for FnSig {
     }
 }
 
+// Only the checked standard image supplies a prefix. Project shards and
+// ordinary serde clients always use the flat sequence of signatures.
+struct Image {
+    bytes: bytes::Bytes,
+    entries: Vec<Entry>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+struct Entry {
+    name: std::ops::Range<usize>,
+    location: (FileId, u32),
+    body: std::ops::Range<usize>,
+    value: OnceLock<Box<FnSig>>,
+}
+
+impl Image {
+    fn read(&self, i: usize) -> &FnSig {
+        let e = &self.entries[i];
+        e.value.get_or_init(|| {
+            let f = postcard::from_bytes(&self.bytes[e.body.clone()])
+                .expect("checked toolchain function signature round-trips");
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::new(f)
+        })
+    }
+}
+
 impl Functions {
-    pub(crate) fn base(&self) -> &Rows {
-        &self.rows
+    pub(crate) fn write_image(&self, out: &mut Vec<u8>) -> Result<(), postcard::Error> {
+        out.extend_from_slice(&(self.len() as u64).to_le_bytes());
+        for f in self.iter() {
+            out.extend(postcard::to_allocvec(&(
+                &f.name,
+                f.location(),
+                postcard::to_allocvec(f)?,
+            ))?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn open(bytes: bytes::Bytes) -> Option<Self> {
+        let (n, mut rest) = bytes.split_at_checked(8)?;
+        let n = usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok()?;
+        if n > rest.len() / 4 {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(n);
+        for _ in 0..n {
+            let ((name, location, body), tail) =
+                postcard::take_from_bytes::<(&str, (FileId, u32), &[u8])>(rest).ok()?;
+            if body.is_empty() {
+                return None;
+            }
+            let range = |slice: &[u8]| {
+                let start = slice.as_ptr() as usize - bytes.as_ptr() as usize;
+                start..start + slice.len()
+            };
+            entries.push(Entry {
+                name: range(name.as_bytes()),
+                location,
+                body: range(body),
+                value: OnceLock::new(),
+            });
+            rest = tail;
+        }
+        if !rest.is_empty() {
+            return None;
+        }
+        Some(Self {
+            image: Some(Arc::new(Image {
+                bytes,
+                entries,
+                reads: Default::default(),
+            })),
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn image_work(&self) -> (usize, usize) {
+        self.image.as_ref().map_or((0, 0), |p| {
+            (
+                p.entries.len(),
+                p.reads.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        })
+    }
+
+    fn prefix(&self) -> usize {
+        self.image.as_ref().map_or(0, |p| p.entries.len())
+    }
+
+    pub(crate) fn locations(&self) -> impl Iterator<Item = (FileId, u32)> {
+        self.image
+            .iter()
+            .flat_map(|p| p.entries.iter().map(|e| e.location))
+            .chain(self.rows.unrecorded().iter().map(Anchored::location))
+    }
+
+    pub(crate) fn name(&self, i: usize) -> &str {
+        if let Some(p) = &self.image
+            && let Some(e) = p.entries.get(i)
+        {
+            record(Dep::Fn(crate::FnId(i as u32)));
+            return std::str::from_utf8(&p.bytes[e.name.clone()]).expect("validated name");
+        }
+        &self[i].name
+    }
+
+    pub(crate) fn original(&self, i: usize) -> Option<&FnSig> {
+        match i.checked_sub(self.prefix()) {
+            None => Some(self.image.as_ref()?.read(i)),
+            Some(j) => self.rows.unrecorded().get(j),
+        }
     }
 
     pub(crate) fn project(
@@ -56,7 +169,7 @@ impl Functions {
         // Filled defaults can refer to another file. Their sites follow
         // their own file independently of the function's start.
         for &(i, j) in filled {
-            let d = &mut self.rows.get_mut(i)?.filled[j];
+            let d = &mut self.rows.get_mut(i.checked_sub(self.prefix())?)?.filled[j];
             d.at = change.project(d.at)?;
         }
         let positions = Positions::advance(
@@ -81,17 +194,90 @@ impl Functions {
     }
 
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.prefix() + self.rows.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.len() == 0
+    }
+    pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut FnSig> {
+        (i < self.prefix() + self.rows.unrecorded().len()).then(|| &mut self[i])
     }
     pub fn get(&self, i: usize) -> Option<&FnSig> {
-        let f = self.rows.get(i)?;
-        let Some(view) = &self.view else {
-            return Some(f);
+        record(Dep::Fn(crate::FnId(i as u32)));
+        let f = self.original(i)?;
+        Some(match &self.view {
+            Some(v) if i >= self.prefix() => v.positions.get(i, f),
+            _ => f,
+        })
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &FnSig> {
+        self.indexed_from(0).map(|(_, f)| f)
+    }
+
+    // Start the range before mapping. Calling skip on a mapped iterator
+    // would still run the decoder for every skipped function.
+    pub(crate) fn indexed_from(
+        &self,
+        first: usize,
+    ) -> impl DoubleEndedIterator<Item = (usize, &FnSig)> {
+        record(Dep::Whole);
+        let rows = self.current().unrecorded();
+        let prefix = self.prefix();
+        (first..prefix + rows.len()).map(move |i| {
+            let f = match i.checked_sub(prefix) {
+                Some(j) => &rows[j],
+                None => self.image.as_ref().unwrap().read(i),
+            };
+            (i, f)
+        })
+    }
+
+    fn current(&self) -> &Rows {
+        let Some(v) = &self.view else {
+            return &self.rows;
         };
-        Some(view.positions.get(i, f))
+        v.all.get_or_init(|| {
+            let mut all = self.rows.clone();
+            for (j, f) in self.rows.unrecorded().iter().enumerate() {
+                let moved = v.positions.get(j + self.prefix(), f);
+                if !std::ptr::eq(f, moved) {
+                    all[j] = moved.clone();
+                }
+            }
+            all
+        })
+    }
+    fn edit(&mut self) -> &mut Rows {
+        if self.view.is_some() {
+            self.rows = self.current().clone();
+            self.view = None;
+        }
+        &mut self.rows
+    }
+    fn flatten(&mut self) -> &mut Rows {
+        if self.image.is_some() {
+            self.rows = self.iter().cloned().collect::<Vec<_>>().into();
+            self.image = None;
+            self.view = None;
+        }
+        self.edit()
+    }
+    /// Allocating a declaration number is not a query on all signatures.
+    /// Keep it outside the signature shard's recorded dependencies.
+    pub(crate) fn push(&mut self, f: FnSig) -> crate::FnId {
+        let id = crate::FnId((self.prefix() + self.rows.unrecorded().len()) as u32);
+        self.edit().push(f);
+        id
+    }
+    pub(crate) fn extend(&mut self, f: impl IntoIterator<Item = FnSig>) {
+        self.edit().extend(f)
+    }
+    pub(crate) fn freeze(&mut self) {
+        self.edit().freeze()
+    }
+    pub(crate) fn clients_mut(&mut self) -> std::slice::IterMut<'_, FnSig> {
+        self.edit().clients_mut()
     }
 }
 
@@ -103,60 +289,29 @@ impl Index<usize> for Functions {
 }
 impl IndexMut<usize> for Functions {
     fn index_mut(&mut self, i: usize) -> &mut FnSig {
-        &mut self.deref_mut()[i]
-    }
-}
-impl Deref for Functions {
-    type Target = Rows;
-    fn deref(&self) -> &Rows {
-        let Some(v) = &self.view else {
-            return &self.rows;
-        };
-        v.all.get_or_init(|| {
-            let mut all = self.rows.clone();
-            for (i, f) in self.rows.unrecorded().iter().enumerate() {
-                let moved = v.positions.get(i, f);
-                if !std::ptr::eq(f, moved) {
-                    all[i] = moved.clone();
-                }
-            }
-            all
-        })
-    }
-}
-impl DerefMut for Functions {
-    fn deref_mut(&mut self) -> &mut Rows {
-        if self.view.is_some() {
-            self.rows = Functions::deref(self).clone();
-            self.view = None;
+        match i.checked_sub(self.prefix()) {
+            Some(j) => &mut self.edit()[j],
+            None => &mut self.flatten()[i],
         }
-        &mut self.rows
     }
 }
 impl serde::Serialize for Functions {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.deref().serialize(s)
-    }
-}
-impl<'a> IntoIterator for &'a Functions {
-    type Item = &'a FnSig;
-    type IntoIter = <&'a Rows as IntoIterator>::IntoIter;
-    fn into_iter(self) -> Self::IntoIter {
-        self.deref().into_iter()
+        s.collect_seq(self.iter())
     }
 }
 impl<'a> IntoIterator for &'a mut Functions {
     type Item = &'a mut FnSig;
     type IntoIter = <&'a mut Rows as IntoIterator>::IntoIter;
     fn into_iter(self) -> Self::IntoIter {
-        self.deref_mut().into_iter()
+        self.flatten().into_iter()
     }
 }
 impl IntoIterator for Functions {
     type Item = FnSig;
     type IntoIter = <Rows as IntoIterator>::IntoIter;
     fn into_iter(mut self) -> Self::IntoIter {
-        self.deref_mut();
+        self.flatten();
         self.rows.into_iter()
     }
 }

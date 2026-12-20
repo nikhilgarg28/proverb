@@ -269,7 +269,9 @@ impl Prefix {
             },
             || {
                 trace.measure("restore-types", signatures.len(), || {
-                    proverb_types::LibrarySignatures::decode(signatures)
+                    proverb_types::LibrarySignatures::decode(
+                        bytes::Bytes::from_owner(bytes.clone()).slice_ref(signatures),
+                    )
                 })
             },
         )?;
@@ -725,6 +727,9 @@ mod tests {
             for file in &restored.resolved.resolved().world.files {
                 assert_eq!(file.parsed.tree.image_work(), (file.parsed.tree.len(), 0));
             }
+            let (functions, loaded) = restored.types.function_image_work();
+            assert!(functions > 0);
+            assert_eq!(loaded, 0);
             let (rows, decoded) = restored.resolved.use_image_work();
             assert!(rows > 0);
             assert_eq!(decoded, 0);
@@ -735,6 +740,7 @@ mod tests {
                 proverb_types::typed_out::emit_std_named(&r, &c)
             };
             assert_eq!(emit(&clean), emit(&restored));
+            assert_eq!(restored.types.function_image_work(), (functions, functions));
             let original = &clean.resolved.resolved().files;
             assert_eq!(original.len(), client.len());
             for (a, b) in original.iter().zip(&client) {

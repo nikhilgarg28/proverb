@@ -146,6 +146,8 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
                     timings.stages.push(
                         serde_json::json!({"stage":"library-syntax","rows":rows,"decoded":copied}),
                     );
+                    let (rows, decoded) = prefix.types.function_image_work();
+                    timings.stages.push(serde_json::json!({"stage":"library-typed-functions","rows":rows,"decoded":decoded}));
                     let (rows, decoded) = prefix.resolved.use_image_work();
                     timings.stages.push(
                         serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),

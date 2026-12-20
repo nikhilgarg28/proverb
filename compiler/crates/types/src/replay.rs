@@ -1113,9 +1113,9 @@ impl Revisions {
         for item in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
-        for f in sigs.fns.iter() {
-            hash.update(&f.file.0.to_le_bytes());
-            hash.update(&f.node.to_le_bytes());
+        for (file, node) in sigs.fns.locations() {
+            hash.update(&file.0.to_le_bytes());
+            hash.update(&node.to_le_bytes());
         }
         hash.update(&(sigs.fns.len() as u64).to_le_bytes());
         for d in sigs.impls.iter() {

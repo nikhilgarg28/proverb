@@ -78,6 +78,16 @@ def check_timeline(row):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
+            typed, = records(row, "library-typed-functions", 1)
+            # The independent elaboration oracle runs check_with_prefix
+            # with Bodies::All, including every library function.
+            if not 0 <= typed["decoded"] <= typed["rows"] or not typed["rows"]:
+                raise RuntimeError(f"invalid typed header counts {typed}")
+            if row.get("verify_incremental"):
+                if typed["decoded"] != typed["rows"]:
+                    raise RuntimeError(f"incomplete reference check {typed}")
+            elif typed["decoded"] == typed["rows"]:
+                raise RuntimeError(f"lost demand-driven typed headers {typed}")
             # This explicit edit uses primitive operations and no library
             # logic helpers. Allow a small fixed prelude for checking it.
             if (row["fresh"] and row["sample"] and row.get("modules")
@@ -88,6 +98,10 @@ def check_timeline(row):
                 # This projected closure needs no complete specialization
                 # graph. Do not decode the generic library to skip its roots.
                 budget(row, "library-signatures", (384,), "decoded")
+                # Three full typed headers today. Indexing names and locations
+                # must not deserialize all the standard methods.
+                if not row.get("verify_incremental"):
+                    budget(row, "library-typed-functions", (8,), "decoded")
                 if signatures["decoded"] - signatures["eager"] > 32:
                     raise RuntimeError(f"excess signature demand {signatures}")
                 budget(row, "library-elaboration", (0,), "decoded")

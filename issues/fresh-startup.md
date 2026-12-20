@@ -412,3 +412,9 @@ regression. New language features are outside these gates.
   98.54. Release driver rebuild time more than doubled. Further work
   needs to address both library restoration and the 10.62 ms of
   production and test compilation.
+- M27 [indexes typed standard function headers](compile-time-log.md#m27--decode-typed-library-functions-on-demand).
+  Three of 1,664 headers opened per fresh edit. Across 400 pairs
+  at 10K Jitter typed restoration fell 3.31 → 1.66 ms, initialization
+  11.79 → 11.03 and first result 34.21 / 59.72 → 33.19 / 53.13.
+  Warm Jitter 6.85 / 9.88. AOT first result 59.76 / 128.63. The
+  AOT p95 regression repeated in isolation despite faster startup.

@@ -6721,3 +6721,127 @@ With empty stores and prepared sysroots in 18 alternating pairs at
 respectively). CPU 2685.53 → 2799.67 and 2813.40 → 2868.65 ms.
 No consistent cold win. All 35 incremental scenarios passed along
 with the fresh 4096-function method, body and 128-sibling controls.
+
+### M27 — Decode typed library functions on demand
+
+On 1f8561a6f the previous allocation probe attributed 9,146 allocations
+and 967,230 requested bytes to typed function headers. Instrumented
+the table reads for one fresh 10K Jitter edit. Rebuilding the method
+index alone asked for a function 1,545 times to read its name.
+Declaration checks visited the entire table before filtering out library
+declarations, and revision keys visited it for file and node numbers.
+
+Store the name, file and node with each length-delimited function in the
+checked frontend image. Use those fields for method indexing, declaration
+locations and the exact export namespace. Share the mapped bytes and
+decoded headers across both projections. Keep ordinary serde and project
+cache records flat. Check the toolchain stamp and digest over both halves
+before exposing the directory. As with the Core tables, the matching
+toolchain writer is trusted to encode the rows. The prepared 64-bit
+little-endian image grew from 7,330,272 to 7,356,544 bytes.
+
+Start declaration passes at the logical boundary captured when the prefix
+finished. Continue to check mixed implementation groups including earlier
+methods. The first prototype called skip after mapping indices to rows,
+which decoded all 1,664 functions. Starting the range before mapping
+decoded three. Check absolute function dependencies on both sides of
+the boundary, truncation, serialization, all four target round trips and
+a budget of eight decodes on the projected edit.
+
+Alternate the unmodified and candidate release drivers on CPUs 0–3 with
+two jobs, packaged ORC, separate prepared sysroots and populated Gravel
+stores. Use explicit method ranges across two modules. Repeat at 10K
+with a CPU 4 host probe. Median / nearest-rank p95 in ms. Exit measures
+additional time after completion, once per session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.83 / 26.32 | 57.09 / 88.12 | 58.52 / 90.96 | 5.42 / 6.82 |
+| 100 | AOT | candidate | 8 | 12.37 / 15.15 | 60.33 / 79.24 | 62.78 / 80.99 | 5.47 / 6.77 |
+| 100 | Jitter | baseline | 8 | 11.53 / 24.10 | 36.14 / 461.19 | 37.47 / 471.41 | 9.05 / 40.97 |
+| 100 | Jitter | candidate | 8 | 12.94 / 84.30 | 34.47 / 370.11 | 35.95 / 373.70 | 5.72 / 12.97 |
+| 10,000 | AOT | baseline | 100 | 11.01 / 19.14 | 52.75 / 77.18 | 54.19 / 78.40 | 5.23 / 10.69 |
+| 10,000 | AOT | candidate | 100 | 10.71 / 15.09 | 52.37 / 97.89 | 53.91 / 106.78 | 4.90 / 13.26 |
+| 10,000 | Jitter | baseline | 100 | 10.79 / 16.77 | 30.17 / 42.86 | 31.35 / 44.38 | 4.27 / 8.92 |
+| 10,000 | Jitter | candidate | 100 | 9.93 / 15.00 | 29.97 / 52.52 | 31.24 / 54.12 | 4.18 / 9.78 |
+| 10,000 | AOT | baseline repeat | 100 | 13.37 / 20.73 | 65.63 / 102.43 | 66.86 / 103.54 | 7.02 / 18.28 |
+| 10,000 | AOT | candidate repeat | 100 | 12.51 / 22.60 | 63.60 / 122.28 | 65.28 / 169.31 | 5.94 / 14.07 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.14 / 18.35 | 35.48 / 53.95 | 36.96 / 55.25 | 5.74 / 10.91 |
+| 10,000 | Jitter | candidate repeat | 100 | 11.56 / 19.32 | 34.05 / 53.25 | 35.47 / 54.53 | 5.21 / 9.42 |
+| 100,000 | AOT | baseline | 8 | 12.99 / 14.74 | 61.31 / 78.01 | 62.29 / 82.48 | 7.27 / 13.95 |
+| 100,000 | AOT | candidate | 8 | 16.48 / 94.90 | 69.97 / 691.53 | 72.39 / 693.37 | 6.23 / 9.17 |
+| 100,000 | Jitter | baseline | 8 | 12.29 / 16.70 | 33.76 / 76.25 | 35.23 / 77.50 | 5.30 / 12.47 |
+| 100,000 | Jitter | candidate | 8 | 9.96 / 18.71 | 31.08 / 48.69 | 32.47 / 49.92 | 4.42 / 6.94 |
+| 100 | AOT | baseline warm | 30 | — | 31.56 / 51.06 | 32.89 / 52.18 | 9.59 |
+| 100 | AOT | candidate warm | 30 | — | 31.21 / 38.66 | 32.35 / 43.32 | 8.53 |
+| 100 | Jitter | baseline warm | 30 | — | 5.56 / 12.21 | 6.59 / 13.37 | 10.86 |
+| 100 | Jitter | candidate warm | 30 | — | 5.44 / 9.42 | 6.51 / 12.03 | 14.88 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.96 / 47.37 | 38.16 / 48.53 | 177.69 |
+| 10,000 | AOT | candidate warm | 30 | — | 36.63 / 54.77 | 37.74 / 55.97 | 156.98 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.71 / 9.46 | 7.79 / 10.59 | 172.03 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.85 / 9.88 | 7.99 / 12.52 | 180.86 |
+
+In the prototype the function collector obtained a fresh ID by querying
+the table length. Within the file's read scope that added a dependency
+on the entire program. Two existing signature reuse tests caught it.
+Now appending returns the ID without querying the table. Check that
+append records no dependency and later lookups record their absolute
+IDs. The independent elaboration oracle uses Bodies::All. Require it
+to open every header and keep the demand budget for ordinary requests.
+
+In the first 200 pairs at 10K candidate Jitter launch, initialization,
+request plus manifest, production and test compilation, children and
+residual medians were 2.29, 10.65, 1.47, 9.81, 5.02 and 1.48 ms.
+With 200 additional pairs of Jitter alone in reverse order, first
+result in that repeat was 34.82 / 64.65 → 33.91 / 52.40. Across
+all 400 pairs the candidate opened exactly three headers every time.
+Median / p95 results in ms follow.
+
+| Jitter at 10K | Before | After |
+|---|---:|---:|
+| Restore typed prefix | 3.31 / 7.18 | 1.66 / 4.96 |
+| Restore frontend | 7.88 / 12.27 | 5.62 / 9.63 |
+| Concurrent executable identity | 10.45 / 16.28 | 9.44 / 13.95 |
+| Initialization | 11.79 / 18.82 | 11.03 / 16.50 |
+| First result | 34.21 / 59.72 | 33.19 / 53.13 |
+| Completion | 35.54 / 60.98 | 34.59 / 54.42 |
+| Through exit | 41.37 / 65.88 | 40.02 / 62.29 |
+| Process CPU | 65.64 / 92.31 | 62.97 / 85.22 |
+
+First result improved in 231/400 pairs, paired median −0.88 ms.
+91/400 met 30 ms compared with 63 before. The 29.97 ms first
+series did not repeat. Warm paired median +0.02 ms over 30 pairs.
+The 100 and 100K controls each read three headers. With eight pairs
+their p95 is the maximum. The slowest candidate AOT at 100K spent
+331 ms loading production, 60 in request setup and 60 checking it.
+
+AOT in the first 200 pairs improved at median but regressed at p95.
+First result 59.30 / 95.19 → 58.82 / 122.28 ms, through exit 67.61 /
+110.76 → 65.89 / 234.00 and CPU 85.50 / 133.86 → 82.77 / 246.57.
+9 baseline and 14 candidate first results exceeded 100 ms. Link p95
+was 34.83 → 44.91, with a 490 ms link on candidate repeat edit 32.
+Other slow samples accumulated time in production loading and object
+preparation. Keep all observations.
+
+The AOT-only repeat of 200 pairs with reversed order reproduced the
+tail (62.34 / 82.64 → 61.19 / 128.63 ms). Across all 400 AOT pairs
+typed restore fell 3.41 / 8.03 → 1.66 / 5.23 and initialization
+11.87 / 20.35 → 11.51 / 18.47. First result 60.48 / 89.70 → 59.76 /
+128.63, paired median −0.85, 224 faster. Through exit 68.52 / 101.83
+→ 66.82 / 174.73 and CPU 87.02 / 129.76 → 83.77 / 187.90. Linking
+21.93 / 33.87 → 21.94 / 50.37. Of 15 candidate first results above
+100 ms in the isolated run, seven coincided with >3× CPU time for an
+unrelated CRC32 on CPU 4. Even the 159 pairs without that signal on
+either side showed p95 81.12 → 104.54. Host variation alone does not
+explain the tail. Keep it open for investigation.
+
+Six alternating cold pairs with prepared sysroots and empty stores
+gave AOT first result 1977.68 → 1886.13, CPU 2955.19 → 2918.58,
+Jitter first result 1817.38 → 1840.66 and CPU 2840.07 → 2807.57.
+Paired median first-result changes were −76.07 and −115.79 ms.
+
+Standalone small xtask serial / parallel checking 130.86 / 109.11 →
+143.33 / 114.26 (prototype) → 115.66 / 117.70 ms (corrected). Erasure
+4.33 / 3.15 → 5.13 / 2.34 → 6.13 / 3.84. The corrected parallel
+sample also took 506.7 ms parsing against 178.2 before. These wall
+times are noisy. This image is used only with a prepared library.

@@ -291,10 +291,7 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
         .collect();
     let mut errors = vec![];
     let mut held = FastMap::default();
-    for f in &sigs.fns {
-        if sigs.done(f.file) {
-            continue;
-        }
+    for f in sigs.pending_functions() {
         let decl = reader.node(f.file, f.node);
         if decl.child(K::TrustedNote).is_none() || decl.child(K::Block).is_some() {
             continue;

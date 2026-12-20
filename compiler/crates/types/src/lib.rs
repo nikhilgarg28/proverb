@@ -657,7 +657,7 @@ fn run(
                         .map(Job::Header),
                 );
             }
-            for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
+            for (i, f) in sigs.fns.indexed_from(start.fns) {
                 if !skipped(f.file) {
                     jobs.push(Job::Function(i));
                 }
@@ -1707,8 +1707,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
 fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut checked = FastMap::default();
     let mut out = Vec::new();
-    for f in &sigs.fns {
-        if f.contract_tys.is_empty() || sigs.done(f.file) {
+    for f in sigs.pending_functions() {
+        if f.contract_tys.is_empty() {
             continue;
         }
         for entry in &f.contract_tys {
@@ -1818,10 +1818,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
             pending.extend_from_slice(next);
         }
     }
-    for f in 0..sigs.fns.len() {
-        if sigs.done(sigs.fns[f].file) {
-            continue;
-        }
+    for f in sigs.done_fns..sigs.fns.len() {
         let mut todo: Vec<_> = sigs.fns[f]
             .bounds
             .iter()
@@ -2098,7 +2095,7 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
         .map(|a| (a.file, &a.generics))
         .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
         .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
-        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
+        .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
@@ -2292,7 +2289,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// A reference to a `Phantom` value erases with it (`erase.phantom`).
 fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for f in sigs.fns.iter().filter(|f| f.erase) {
+    for f in sigs.pending_functions().filter(|f| f.erase) {
         let runtime = |t: Ty| phantom(sigs, &f.generics, t) == Some(false);
         let mut parts: Vec<(String, Span, Ty)> = Vec::new();
         if let (Some(_), Some(t)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
@@ -2576,6 +2573,13 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         sigs.impls_of.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     for (adt, impls) in adts {
+        // Earlier methods still matter when a client adds another one.
+        if impls
+            .iter()
+            .all(|id| sigs.done(sigs.impls[id.0 as usize].file))
+        {
+            continue;
+        }
         let module = world.item(*adt).module;
         let mut seen: Vec<&items::FnSig> = Vec::new();
         for imp in impls {

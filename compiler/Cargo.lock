@@ -1430,6 +1430,7 @@ name = "proverb-types"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "bytes",
  "postcard",
  "proverb-layered",
  "proverb-resolve",
