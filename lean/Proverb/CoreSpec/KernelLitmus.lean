@@ -2080,7 +2080,28 @@ def depTupleCasesAt (positions : List Nat) : List TraitCase :=
     -- an opened component keeps its type
     take "an opened component moved to another type" false "Other" "logic.transport" ]
 
-def depTupleCases : List TraitCase := depTupleCasesAt [2]
+/-- A field of a dependent component read in logic (`types.tuple.dependent`):
+`struct Pf<; i> { b: bool, h: @(i = i) }` and `p: (k: Nat, Pf<; k>)`, whose
+second component's snapshot names the first. `fn main(p) { let v: A :=
+p.1.f; return () }` reads field `f` of it, at the first component of `p`. -/
+def depFieldCases : List TraitCase :=
+  let nat := c "Nat"
+  let pf : StructDecl :=
+    { name := "Pf", indices := ["i"], proofs := ["h"], plain := true
+      fields := [("b", .bool), ("h", .logical (.ty (eq nat (.var "i") (.var "i"))))] }
+  let tup : Ty := .tuple [.logical (.ty nat), .named "Pf" [] [.bound 0]] []
+  let p1 := KTm.field (.var "p") "1"
+  let read (name f : String) (A : KTm) (expect : String) : TraitCase :=
+    { name, structs := [pf], expect
+      sig := { params := [("p", .val, tup)] }
+      body := .letE "v" (.ty A) (.field p1 f) (.ret (.const .unit) []) }
+  let first := KTm.field (.var "p") "0"
+  [ read "a field of a component whose snapshot names the one before it" "b" boolTy "ok",
+    read "its proof field, at the component before it" "h" (eq nat first first) "ok",
+    -- the proof is about the first component, not any number
+    read "its proof field, at another number" "h" (eq nat (.nat 0) (.nat 0)) "core.syntax.terms" ]
+
+def depTupleCases : List TraitCase := depTupleCasesAt [2] ++ depFieldCases
 
 /-- A `Drop` implementation's `drop` (`core.check.drop-def`):
 `struct Hold<T: Flag> { v: T }` with `impl<T: Flag> Drop for Hold<T>`,

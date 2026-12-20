@@ -4900,11 +4900,14 @@ struct Lo<'a> {
     /// A record shape's field types and pair families at a binder depth,
     /// built once per lowering: a term reads many fields of one shape.
     products: RefCell<Products>,
+    /// The field values an [`At`] reads a shape at.
+    fills: RefCell<Vec<Rc<Vec<Term>>>>,
 }
 
 /// [`Lo::products`]: by the fields' shapes, the record's name and the
 /// binder depth.
-type Products = std::collections::HashMap<(Vec<Shape>, String, usize, u32, u32), Rc<Product>>;
+type Products =
+    std::collections::HashMap<(Vec<Shape>, String, usize, u32, u32, Option<u32>), Rc<Product>>;
 
 /// Where a shape was written, from here: `out` binders out, then under
 /// `under` binders of fields before it that it does not mention.
@@ -4912,20 +4915,19 @@ type Products = std::collections::HashMap<(Vec<Shape>, String, usize, u32, u32),
 struct At {
     out: u32,
     under: u32,
+    /// The values of the outermost of the `under` binders, lowered here,
+    /// outermost first, by their place in [`Lo::fills`]: a field whose
+    /// snapshot names the fields before it is read at those fields of its
+    /// struct value (`types.tuple.dependent`).
+    fill: Option<u32>,
 }
 
 impl At {
-    const HERE: At = At { out: 0, under: 0 };
-
-    /// A kernel type lowered where the shape was written, `depth` binders
-    /// in, as one here.
-    fn here(self, t: &Term, depth: u32) -> Result<Term, String> {
-        runtime_model::shift(
-            &runtime_model::unshift(t, self.under, depth)?,
-            self.out,
-            depth,
-        )
-    }
+    const HERE: At = At {
+        out: 0,
+        under: 0,
+        fill: None,
+    };
 }
 
 /// A record shape's product at a binder depth: its field types, the
@@ -4997,6 +4999,7 @@ pub(super) fn lower(
         l,
         names,
         products: RefCell::default(),
+        fills: RefCell::default(),
     }
     .tm(bound, t)
 }
@@ -5038,11 +5041,41 @@ fn lower_ty(
         l,
         names,
         products: RefCell::default(),
+        fills: RefCell::default(),
     }
     .ty(bound, a)
 }
 
 impl Lo<'_> {
+    /// A kernel type lowered where a shape was written at `k`, `depth`
+    /// binders in, as one here.
+    fn here(&self, k: At, t: &Term, depth: u32) -> Result<Term, String> {
+        let Some(at) = k.fill else {
+            return runtime_model::shift(
+                &runtime_model::unshift(t, k.under, depth)?,
+                k.out,
+                depth,
+            )
+            .map_err(|e| e.to_string());
+        };
+        let fill = Rc::clone(&self.fills.borrow()[at as usize]);
+        let (under, out, n) = (k.under, k.out, fill.len() as u32);
+        runtime_model::map_bound(t, depth, &|i, d| {
+            let r = i - d;
+            if r >= under {
+                return Ok(Term::Bound {
+                    index: r - under + out + d,
+                });
+            }
+            // an outer field the shape names: its value, here
+            if r + n < under {
+                return Err("runtime model: a field binder the shape names".into());
+            }
+            runtime_model::shift(&fill[(under - 1 - r) as usize], d, 0)
+        })
+        .map_err(|e| e.to_string())
+    }
+
     fn name(&self, s: Sym) -> &str {
         self.st.name(s)
     }
@@ -5075,6 +5108,7 @@ impl Lo<'_> {
                         At {
                             out: i + 1,
                             under: 0,
+                            fill: None,
                         },
                     )
                 })
@@ -5115,11 +5149,41 @@ impl Lo<'_> {
                     .position(|e| e.0 == f)
                     .ok_or_else(|| format!("no field {f}"))?;
                 // a field read as a struct or enum; one whose snapshot
-                // mentions the fields before it is not
+                // mentions the fields before it is read at those fields of
+                // the value (`types.tuple.dependent`)
                 let s = fields[i].1;
                 if super::terms::shape_bound_below(self.st, s, i as u32, 0) {
-                    return Err(format!(
-                        "the field {f}, whose snapshot type names the fields before it, read as a struct"
+                    // the binders it is under are those fields, after any
+                    // the record itself is read at
+                    let mut fill: Vec<Term> = match k.fill {
+                        Some(at) => self.fills.borrow()[at as usize].to_vec(),
+                        None => vec![],
+                    };
+                    if fill.len() != k.under as usize {
+                        return Err(format!(
+                            "the field {f}, whose snapshot type names the fields before it, read as a struct"
+                        ));
+                    }
+                    for (g, _) in &fields[..i] {
+                        fill.push(self.field(bound, t, g)?);
+                    }
+                    let s = match self.st.shape_view(s) {
+                        ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                            View::ShapeTy { s } => s,
+                            _ => s,
+                        },
+                        _ => s,
+                    };
+                    let mut fills = self.fills.borrow_mut();
+                    fills.push(Rc::new(fill));
+                    let at = (fills.len() - 1) as u32;
+                    return Ok((
+                        s,
+                        At {
+                            out: k.out,
+                            under: k.under + i as u32,
+                            fill: Some(at),
+                        },
                     ));
                 }
                 let s = match self.st.shape_view(s) {
@@ -5134,6 +5198,7 @@ impl Lo<'_> {
                     At {
                         out: k.out,
                         under: k.under + i as u32,
+                        fill: k.fill,
                     },
                 ))
             }
@@ -5183,7 +5248,7 @@ impl Lo<'_> {
         s: Shape,
     ) -> Result<Term, String> {
         let t = self.shape(&Self::under_fields(&Self::context(bound, k)?, j), s)?;
-        k.here(&runtime_model::unshift(&t, j, 0)?, 0)
+        self.here(k, &runtime_model::unshift(&t, j, 0)?, 0)
     }
 
     /// The binders where a shape written at `k` was written.
@@ -5237,7 +5302,7 @@ impl Lo<'_> {
         self.field_types(&Self::context(bound, k)?, fields)?
             .into_iter()
             .enumerate()
-            .map(|(j, (t, u))| Ok((k.here(&t, j as u32)?, u)))
+            .map(|(j, (t, u))| Ok((self.here(k, &t, j as u32)?, u)))
             .collect()
     }
 
@@ -5274,6 +5339,7 @@ impl Lo<'_> {
             bound.len(),
             k.out,
             k.under,
+            k.fill,
         );
         if let Some(p) = self.products.borrow().get(&key) {
             return Ok(Rc::clone(p));
@@ -5440,7 +5506,7 @@ impl Lo<'_> {
         r: Tm,
     ) -> Result<Term, String> {
         let Some(fields) = self.tuple_model(r) else {
-            let model = m.here(&self.tm(&Self::context(bound, m)?, r)?, 0)?;
+            let model = self.here(m, &self.tm(&Self::context(bound, m)?, r)?, 0)?;
             return self.struct_model(bound, k, None, source, value, &model);
         };
         let Some((name, sources)) = self.record(source) else {
@@ -5470,7 +5536,7 @@ impl Lo<'_> {
                 under: m.under + j as u32,
                 ..m
             };
-            let model = target.here(&self.tm(&Self::context(bound, target)?, r#type)?, 0)?;
+            let model = self.here(target, &self.tm(&Self::context(bound, target)?, r#type)?, 0)?;
             values.push(
                 if self.field_shape_at(bound, k, i as u32, source)? == model {
                     field
@@ -5519,7 +5585,7 @@ impl Lo<'_> {
         // a term lowered where the shape was written, `d` binders in, here
         let here = |t: &Term, d: u32| -> Result<Term, String> {
             match inst {
-                None => k.here(t, d),
+                None => self.here(k, t, d),
                 Some(inst) => runtime_model::map_bound(t, d, &|i, d| {
                     let j = i - d;
                     match inst.get(j as usize) {

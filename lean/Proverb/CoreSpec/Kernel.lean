@@ -2132,16 +2132,21 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     | some (.ty (.shapeTy s)) | some (.defined (.ty (.shapeTy s)) _) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   -- a field read as a struct or enum; one whose snapshot names the
-  -- fields before it is not
+  -- fields before it is read at those fields of the value
+  -- (`types.tuple.dependent`)
   | .field t f => do
     let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
     let fs := fs.toList
     let some i := fs.findIdx? (·.1 == f) | throw s!"no field {f}"
     let s := fs[i]!.2
-    if s.boundBelow i 0 then
-      throw s!"the field {f}, whose snapshot type names the fields before it, read as a struct"
-    -- outside the binders of the fields before it
-    match s.drop i 0 with
+    -- outside the binders of the fields before it: field `j` before it,
+    -- `i - 1 - j` binders out, is that field of `t`
+    let s := if s.boundBelow i 0 then
+        s.mapFree (fun j d =>
+          if j < i then (KTm.field t (fs[i - 1 - j]!).1).lift d 0
+          else .bound (j - i + d)) 0
+      else s.drop i 0
+    match s with
     | .scalar (.shapeTy inner) => pure inner
     | s => pure s
   | .setField t _ _ => shapeOf L bound t
