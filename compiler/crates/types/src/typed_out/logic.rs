@@ -643,6 +643,12 @@ impl<'a> Emit<'a> {
             {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
+            // a logical constant: a call of it (`const.logical`)
+            K::PathExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
+                callee: self.any_callee(n)?.1,
+                args: Vec::new(),
+                needs: Vec::new(),
+            },
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
                 None => return self.read(n),

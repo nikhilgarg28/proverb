@@ -7,7 +7,7 @@
 
 use foundation::logical;
 use foundation::logical::{every_is, skip};
-use foundation::mem::{full, Loc, layout_size};
+use foundation::mem::{FULL, Loc, layout_size};
 use std::alloc::Raw;
 use std::heap::{Bytes, Grants, Slot, Spent, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::abort;
@@ -30,7 +30,7 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     // the empty cells' count, named so no fact here subtracts
     spare: Nat,
     split: @(c === l + spare),
-    cells: Grants<T, a, c, {full()}>,
+    cells: Grants<T, a, c, FULL>,
     full: @(all_init(logical::take(cells.slots, l))),
     empty: @(every_is(skip(cells.slots, l), snap!(Slot::Uninit))),
     // the block they were made from, and the allocator that takes it back
@@ -240,7 +240,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
 
     // Gives back a block whose `cap` cells are all empty: to the allocator,
     // or, for a block of no bytes, nowhere.
-    fn give_back<a: Loc, c: Nat, n: Nat>(raw: Ptr<u8>, raw_at: @(raw.loc() === a), cap: usize, cells: Grants<T, a, c, {full()}>, rest: Spent<a, n>)
+    fn give_back<a: Loc, c: Nat, n: Nat>(raw: Ptr<u8>, raw_at: @(raw.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>)
         needs(
             alloc: &mut A,
             @(c === cap && n === c * layout_size<T>() && rest.origin() === A::id()),

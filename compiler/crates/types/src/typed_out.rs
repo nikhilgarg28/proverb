@@ -160,7 +160,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         && f.trait_owner.is_none()
         && let Some(item) = sigs.identities.item_at(f.file, f.node)
         && sigs.fn_of_item.get(&item) == Some(&id)
-        && resolved.world.item(item).kind == ItemKind::Fn
+        && matches!(resolved.world.item(item).kind, ItemKind::Fn | ItemKind::Const)
     {
         return item_path(resolved, sigs, item);
     }
@@ -820,6 +820,31 @@ impl<'a> Emit<'a> {
                     kind: t::ExprKind::Lit(t::Lit::Int(n.to_string())),
                 });
             }
+            // a logical constant: a call of it (`const.logical`)
+            Kind::Constant(id) => {
+                let Some(&fid) = self.sigs.fn_of_item.get(&id) else {
+                    return unsupported(at, "a constant that is not a logical constant as an index");
+                };
+                let ret = self.sigs.fns[fid.0 as usize].ret;
+                let ty = self.ty(at, ret)?;
+                let item = self.path(fn_path(self.resolved, self.sigs, fid));
+                return Ok(t::Expr {
+                    node: t::NodeId(at.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Call {
+                        callee: t::Callee {
+                            item,
+                            outputs: Vec::new(),
+                            types: Vec::new(),
+                            logical: Vec::new(),
+                            impls: Vec::new(),
+                        },
+                        args: Vec::new(),
+                        needs: Vec::new(),
+                    },
+                });
+            }
             Kind::Param(i) => {
                 self.generics
                     .get(i as usize)
@@ -914,7 +939,11 @@ impl<'a> Emit<'a> {
             Kind::Nat => t::Ty::Nat,
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
-            Kind::Numeral(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
+            Kind::Numeral(_)
+            | Kind::Constant(_)
+            | Kind::ValueParam(_)
+            | Kind::FieldParam(_)
+            | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
             Kind::Component(..) | Kind::ArgTerm(_) | Kind::FieldOf(..) => {
@@ -1471,24 +1500,45 @@ impl<'a> Emit<'a> {
             terms: self.terms.len(),
             locals: self.locals.len(),
         };
-        let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
-            // in a run-time body, a value's proof parts take their
-            // propositions from where it stands: the place it is written
-            // to, or the signature it came from (`types.tuple.dependent`)
-            Some(block) if !f.logic => {
-                let outer = self.proofs_at.replace(block);
-                let body = self.block(block);
-                self.proofs_at = outer;
-                Some(body?)
+        // a logical constant's body is its initializer (`const.logical`)
+        let body = if decl.kind() == K::ConstItem {
+            let Some(init) = decl
+                .children()
+                .skip_while(|c| c.kind() != K::Eq)
+                .find(|c| crate::check::is_expr(c.kind()))
+            else {
+                return unsupported(decl, "a constant without an initializer");
+            };
+            let was = std::mem::replace(&mut self.logic, true);
+            let value = self.value(init);
+            self.logic = was;
+            let value = value?;
+            Some(t::Block {
+                node: t::NodeId(init.index()),
+                ty: value.ty,
+                stmts: Vec::new(),
+                tail: Some(Box::new(value)),
+            })
+        } else {
+            match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
+                // in a run-time body, a value's proof parts take their
+                // propositions from where it stands: the place it is written
+                // to, or the signature it came from (`types.tuple.dependent`)
+                Some(block) if !f.logic => {
+                    let outer = self.proofs_at.replace(block);
+                    let body = self.block(block);
+                    self.proofs_at = outer;
+                    Some(body?)
+                }
+                // a logic fn's body is logical code: a term, or a proof
+                Some(block) => {
+                    let was = std::mem::replace(&mut self.logic, true);
+                    let body = self.block(block);
+                    self.logic = was;
+                    Some(body?)
+                }
+                None => None,
             }
-            // a logic fn's body is logical code: a term, or a proof
-            Some(block) => {
-                let was = std::mem::replace(&mut self.logic, true);
-                let body = self.block(block);
-                self.logic = was;
-                Some(body?)
-            }
-            None => None,
         };
         let function = t::FnDecl {
             type_params,
@@ -1520,6 +1570,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
+                constant: decl.kind() == K::ConstItem,
             },
             unwritten: self
                 .body
@@ -3581,6 +3632,14 @@ impl<'a> Emit<'a> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
+        // a logical constant has no run-time form: it is a term, as in
+        // logic (`const.logical`)
+        if n.kind() == K::PathExpr && self.calls_logic_fn(n) {
+            let was = std::mem::replace(&mut self.logic, true);
+            let term = self.term(n);
+            self.logic = was;
+            return term;
+        }
         // a numeral or arithmetic of a mathematical number type (`Nat`,
         // `Int`) has no run-time form: it is a term, as in logic
         // (`logic.classify`)
@@ -3652,6 +3711,18 @@ impl<'a> Emit<'a> {
                         if self.resolved.world.item(id).kind == ItemKind::Static =>
                     {
                         t::ExprKind::Static(self.path(item_path(self.resolved, self.sigs, id)))
+                    }
+                    // a logical constant: a call of it (`const.logical`)
+                    Some(Def::Item(id))
+                        if self.resolved.world.item(id).kind == ItemKind::Const
+                            && self.body.calls.contains_key(&n.index()) =>
+                    {
+                        let (_, callee) = self.any_callee(n)?;
+                        t::ExprKind::Call {
+                            callee,
+                            args: Vec::new(),
+                            needs: Vec::new(),
+                        }
                     }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
                         t::ExprKind::Lit(self.constant(n, id)?)

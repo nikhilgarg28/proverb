@@ -1491,6 +1491,10 @@ pub struct LogicDef {
     /// fn still to be written (`mod.std.pending`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
+    /// A logical constant (`const.logical`): its calls are its value,
+    /// which logical code sees through as a constant's (`const.use`).
+    #[serde(default)]
+    pub constant: bool,
     /// Parameter telescope, including generic binders and proof arguments.
     arity: usize,
     /// For structural recursion the one-step equation refolds the

@@ -2080,16 +2080,24 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       logical (discard <| expr c none)
       return .error
     let t ← withReader (fun cx : BCx => { cx with opening := some c }) (logical (expr c exp))
-    if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
+    -- a logical constant is a call with no arguments (`const.logical`)
+    let wNow := (← read).w
+    let last := (← get).lastCall
+    let constant := f.kind c == "PathExpr" && match last with
+      | some (m, sig) => m == c && wNow.files[sig.file]!.src.kind sig.node == "ConstItem"
+      | none => false
+    if f.kind c != "CallExpr" && f.kind c != "MethodCall" && !constant then
       report "P0249" c
       return .error
     if let some (m, sig) := (← get).lastCall then
       if m == c then
         -- a trait member's body is its implementation's, chosen by the
-        -- access rules (`logic.unfold.lookup`)
+        -- access rules (`logic.unfold.lookup`); a logical constant's is
+        -- its initializer
         let w := (← read).w
         let hasBody := sig.logic &&
-          (sig.traitOwner.isSome || (w.files[sig.file]!.src.child sig.node "Block").isSome)
+          (sig.traitOwner.isSome || (w.files[sig.file]!.src.child sig.node "Block").isSome
+            || w.files[sig.file]!.src.kind sig.node == "ConstItem")
         if !hasBody then
           report "P0249" c
           return .error
@@ -2383,6 +2391,12 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
               return readTy w (← scope) path
       return .unknown
   | .item key =>
+    -- a logical constant: a call of it (`const.logical`)
+    if let some i := w.fnOf[key]? then
+      let sig := w.fns[i]!
+      if sig.logic && w.files[sig.file]!.src.kind sig.node == "ConstItem" then
+        modify fun st => { st with lastCall := some (n, sig) }
+        return sig.ret
     match w.values[key]? with
     | some t => return t
     | none =>

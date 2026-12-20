@@ -1651,6 +1651,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         if let Some(n) = numeral_argument(self.reader.text(self.file), arg) {
             return self.mk(Kind::Numeral(n));
         }
+        // a logical constant, by its name (`const.logical`)
+        if arg.kind() == K::PathType
+            && let Some(Def::Item(id)) =
+                last_segment(arg).and_then(|tok| self.reader.def(self.file, tok.index()))
+            && self.reader.item(id).kind == ItemKind::Const
+            && logical_const(self.reader, id)
+        {
+            return self.mk(Kind::Constant(id));
+        }
         if let Some(decl) = index_binding(self.reader, self.file, arg) {
             if let Some((depth, i, hidden)) = self.binder(decl)
                 && hidden.is_none_or(|h| matches!(self.interner.kind(h), Kind::HiddenValue(_)))
@@ -2978,6 +2987,17 @@ fn logical_param(kind: Kind, generics: &[Generic]) -> bool {
     matches!(kind, Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical))
 }
 
+/// Whether the constant `id` is a logical constant: one whose declared
+/// type is logical (`const.logical`).
+pub(crate) fn logical_const(reader: &Reader<'_>, id: ItemId) -> bool {
+    let item = reader.item(id);
+    reader
+        .node(item.file, item.node)
+        .children()
+        .find(|c| is_type_node(c.kind()))
+        .is_some_and(|t| logical_type_node(reader, item.file, t))
+}
+
 /// Whether a type node is logical: a proof, or a name of a logical type.
 pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
     match n.kind() {
@@ -3989,6 +4009,46 @@ fn collect_file(
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
+        // a constant of a logical type is a logical constant
+        // (`const.logical`): a logic fn with no parameters, whose body is
+        // the initializer, so that logical code calls it and a proof
+        // unfolds it as any logic fn
+        if item.kind == ItemKind::Const && logical_type_node(&reader, item.file, tnode) {
+            let text = reader.text(item.file);
+            let name = decl.child(K::Ident);
+            sigs.fns.push(FnSig {
+                inherited_generics: 0,
+                needs: Vec::new(),
+                name: name.map_or_else(String::new, |n| n.text(text).to_string()),
+                file: item.file,
+                node: decl.index(),
+                name_span: name.map_or(decl.span(), |n| n.span()),
+                vis: reader.unrecorded().world.visibility_of(item.file, decl),
+                visibility_file: item.file,
+                generics: Vec::new(),
+                logical_results: Vec::new(),
+                logical_tys: Vec::new(),
+                receiver: None,
+                written_receiver: None,
+                params: Vec::new(),
+                unit_needs: Vec::new(),
+                contract_tys: Vec::new(),
+                ret: ty,
+                ret_mode: Mode::Val,
+                ret_places: Vec::new(),
+                ret_span: Some(tnode.span()),
+                logic: true,
+                erase: false,
+                owner: None,
+                self_ty: None,
+                trait_owner: None,
+                bounds: Vec::new(),
+                equalities: Vec::new(),
+                filled: Vec::new(),
+                restated_by: None,
+                restates: None,
+            });
+        }
     }
 
     // declared propositions and opaque permissions (a `perm` with no

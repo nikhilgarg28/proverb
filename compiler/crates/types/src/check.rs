@@ -848,7 +848,14 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    let written = block.filter(|b| !elided(*b));
+    // a logical constant's body is its initializer (`const.logical`)
+    let written = if decl.kind() == K::ConstItem {
+        decl.children()
+            .skip_while(|c| c.kind() != K::Eq)
+            .find(|c| is_expr(c.kind()))
+    } else {
+        block.filter(|b| !elided(*b))
+    };
     // a logic fn's body is logical code (`logic.fn`)
     let logic = f.logic;
     let names = |tok: u32| cx.reader.def(f.file, tok);
@@ -883,7 +890,15 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
         let ret = fcx.f.ret;
-        fcx.logical(|s| s.body(body, ret, why));
+        if decl.kind() == K::ConstItem {
+            // a logical constant's initializer, at its type (`const.logical`)
+            fcx.logical(|s| {
+                let exp = Exp { ty: ret, why };
+                s.check(body, Some(&exp));
+            });
+        } else {
+            fcx.logical(|s| s.body(body, ret, why));
+        }
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1910,6 +1925,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
             Kind::Numeral(n) => n.to_string(),
+            Kind::Constant(id) => self.cx.reader.item(id).name.clone(),
             Kind::LocalTerm(decl) => self
                 .locals
                 .get(&decl)
@@ -2707,6 +2723,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Whether `n` is a path naming a logical constant (`const.logical`).
+    fn names_logical_const(&self, n: Node<'r>) -> bool {
+        n.kind() == K::PathExpr
+            && last_segment(n)
+                .and_then(|tok| self.cx.reader.def(self.file, tok.index()))
+                .is_some_and(|d| {
+                    matches!(d, Def::Item(id)
+                        if self.cx.sigs.fn_of_item.get(&id)
+                            .is_some_and(|f| self.cx.sigs.fns[f.0 as usize].logic)
+                            && self.cx.reader.resolved().world.item(id).kind == ItemKind::Const)
+                })
+    }
+
     /// `unfold!(f(args))` (`logic.unfold.application`): the call is
     /// logical code, and `f` a logic function with a body; the term has
     /// the call's type. Where it is written decides nothing here: in a
@@ -2731,7 +2760,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // Register the exact target before checking its call. Nested
         // arguments are ordinary logical expressions, even in an opening.
-        let call = matches!(c.kind(), K::CallExpr | K::MethodCall);
+        // a logical constant is a call with no arguments (`const.logical`)
+        let call = matches!(c.kind(), K::CallExpr | K::MethodCall) || self.names_logical_const(c);
         let opening = self.unfolds.len();
         if call {
             self.unfolds.push((c.index(), c.span()));
@@ -2766,7 +2796,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .reader
                         .node(sig.file, sig.node)
                         .child(K::Block)
-                        .is_some());
+                        .is_some()
+                    || self.cx.reader.node(sig.file, sig.node).kind() == K::ConstItem);
             if !has_body {
                 // No body means no later access check. Any openings
                 // inside the arguments are independent of this one.
@@ -6561,6 +6592,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Def::Item(id)) => {
                 let item = self.cx.reader.resolved().world.item(id);
                 match item.kind {
+                    // a logical constant: a call of it (`const.logical`)
+                    ItemKind::Const
+                        if let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+                            && self.cx.sigs.fns[fid.0 as usize].logic =>
+                    {
+                        self.calls.push((n.index(), fid, Vec::new()));
+                        self.cx.sigs.fns[fid.0 as usize].ret
+                    }
                     ItemKind::Const | ItemKind::Static => self
                         .cx
                         .sigs
@@ -9732,6 +9771,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::ScopedIndex(..)
             | Kind::LocalIndex(..)
             | Kind::Numeral(_)
+            | Kind::Constant(_)
             | Kind::ValueParam(_)
             | Kind::FieldParam(_)
             | Kind::Component(..)

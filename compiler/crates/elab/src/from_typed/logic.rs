@@ -4840,6 +4840,11 @@ impl Types<'_> {
             filled = value.fill(&renamed);
             &filled
         };
+        // A logical constant already stands for its value wherever it is
+        // used (`const.use`), so opening it gives that value.
+        if def.constant && holes.is_empty() {
+            return Ok(value.clone());
+        }
         let lhs = self.term(call, s)?;
         // The call's own spine, its generic arguments included.
         let mut spine = vec![];
@@ -5404,6 +5409,14 @@ impl Types<'_> {
                 opaque: false,
                 ..
             }) => value.clone(),
+            // a logical constant is its value (`const.use`): evaluation,
+            // and so the search, sees through it
+            Some(super::LogicDef {
+                value,
+                constant: true,
+                holes,
+                ..
+            }) if holes.is_empty() => value.clone(),
             _ => t_::c(path, &[]),
         }
     }
@@ -7008,6 +7021,7 @@ impl Types<'_> {
             holes,
             fuel,
             elided: with_body && f.body.is_none(),
+            constant: f.attrs.constant,
             opaque: pending
                 || !own
                     && self

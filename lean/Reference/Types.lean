@@ -1890,7 +1890,16 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "ConstItem" | "StaticItem" =>
         let sc : TyScope := { file := fi, generics := #[], selfTy := none }
         if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
-          w := { w with values := w.values.insert (keyOf tf n) (readTy w sc t) }
+          let ty := readTy w sc t
+          w := { w with values := w.values.insert (keyOf tf n) ty }
+          -- a constant of a logical type is a logical constant
+          -- (`const.logical`): a logic fn with no parameters
+          if f.kind n == "ConstItem" && logicalTy w fi t then
+            let name := (f.child n "Ident").map f.text |>.getD ""
+            let sig : FnSig := { vis := visibility f n, visFile := fi, name, file := fi, node := n,
+                                 generics := #[], receiver := none, params := #[], ret := ty,
+                                 retMode := .val, logic := true, owner := none }
+            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push sig }
       | _ => pure ()
   for fi in [0:files.size] do
     let tf := files[fi]!
