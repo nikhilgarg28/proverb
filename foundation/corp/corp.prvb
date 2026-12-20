@@ -1,15 +1,15 @@
 // Corps (RFC 0082 `corp.trait`): a Corp owns the blocks born into it and
-// hands out the stakes in them as Shares at its own asset. Its books say
+// hands out the stakes in them as its own sealed claims (`Holding`). Its books say
 // which states its blocks may be in, given the stakes it has handed out.
 // The global invariant, proved once in the Lean model
 // (`lean/Proverb/Machine/Corp.lean`), is that every Corp's books hold of
-// its blocks and of the join of the stakes of its live Shares.
+// its blocks and of the join of the stakes of its live claims.
 
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
 use foundation::logical::{Nat, Snap};
-use foundation::marker::{Copy, Logical, Store, TypeId, Typed, typeid, id_eq, id_eq_of};
+use foundation::marker::{Copy, Logical, Phantom, Store, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
-use foundation::perm::{Asset, Charter, Share};
+use foundation::perm::{Charter, Fungible};
 use foundation::typed::{Loc, Mem, Rec, copyable, store, take, with_rec, with_rec_raw, with_rec_tags, with_rec_same, with_rec_other, same};
 
 // A Corp's view of memory: its own blocks and their records, nothing of
@@ -171,7 +171,7 @@ pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i))
 // born to (`typeid`), and different Corps have different keys, so each
 // Corp's books see only its own blocks.
 pub trait Corp: Typed where Self::Stake: Charter {
-    // What its Shares hold.
+    // What its claims hold.
     type Stake: Charter;
 
     // `v` is a state its blocks may be in when the stakes it has handed out
@@ -190,7 +190,7 @@ pub trait Corp: Typed where Self::Stake: Charter {
     logic fn books_valid(v: View, x: Self::Stake, h: @(Self::books(v, x)))
         -> @(<Self::Stake as Charter>::valid(x));
 
-    // A stake can be dropped (Shares are affine).
+    // A stake can be dropped (claims are affine).
     logic fn books_drop(v: View, x: Self::Stake, y: Self::Stake,
         h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))))
         -> @(Self::books(v, x));
@@ -212,11 +212,6 @@ pub trait Corp: Typed where Self::Stake: Charter {
         -> @(matches!((v.blocks)(i), Option::Some(_)));
 }
 
-// `c` is the asset at which `K`'s Shares are held (`corp.trait`): one per
-// Corp. PENDING: how foundation names it, and how `Share::update` is
-// refused there, waits on the owner's choice.
-pub logic fn is_corp_asset<K: Corp>(c: Asset<<K as Corp>::Stake>) -> Prop { .. }
-
 // A change of stake that every state of the books allows (the Lean model's
 // `exchange_step`): whatever the rest of the stakes out, books that hold
 // with `x` hold with `y`.
@@ -226,20 +221,51 @@ pub logic fn exchanges<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake) ->
             ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))
 }
 
-// Changes a Share at a Corp's asset by a change its books allow
-// (`corp.trait`), in place of `Share::update`. `S` is the Corp's stake
-// type, named so that the stakes can be logical parameters.
-#[attr(Erase)]
-pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
-fn exchange<S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S>(
-    share: Share<S, c, x>,
-    y: S,
-    at: @(is_corp_asset<K>(c)),
-    ok: @(exchanges<K>(x, y)),
-) -> Share<S, c, y>;
+// A Corp's permission: the exclusive claim to the stake `x` in `K`'s books,
+// `S` being `K`'s stake type, named so that stakes can be logical indices
+// (`corp.trait`). Its own sealed type, not a `Share`: only this module
+// builds one, so a Corp's stakes change only as its books allow, never by
+// `Share::update`. It holds nothing at run time; dropping one gives up the
+// claim, which the books allow (`books_drop`).
+#[derive(Phantom)]
+pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
+    _seal: (),
+}
+
+impl<S: Charter, K: Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
+impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
+    // Splits a claim into two whose stakes join to it.
+    #[attr(Erase)]
+    pub trusted "Split separates a Corp's combined stake"
+    fn split(a: S, b: S, h: Holding<S, K, x>) -> (
+        left: Holding<S, K, a>,
+        right: Holding<S, K, b>,
+    )
+        needs(whole: @(x === S::join(a, b)));
+
+    // Joins two claims into one to the join of their stakes.
+    #[attr(Erase)]
+    pub trusted "Join combines two claims in one Corp's books"
+    fn join<y: S>(first: Holding<S, K, x>, second: Holding<S, K, y>) -> (
+        j: S,
+        jt: @(j === S::join(x, y)),
+        h: Holding<S, K, j>,
+    );
+
+    // Changes a claim's stake by a change the books allow, for every rest
+    // of the stakes out (the Lean model's `exchange_step`).
+    #[attr(Erase)]
+    pub trusted "Exchange keeps the Corp's books for every rest of its stakes"
+    fn exchange(h: Holding<S, K, x>, y: S, ok: @(exchanges<K>(x, y))) -> Holding<S, K, y>;
+}
 
 // ---------------------------------------------------------------------
-// Access through a Corp's Shares (`corp.trait` access)
+// Access through a Corp's claims (`corp.trait` access)
 // ---------------------------------------------------------------------
 
 // `K` lets a store of `v` at `a` change its stake `x` to `y`: in every
@@ -297,24 +323,24 @@ pub logic fn takes_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake,
     h
 }
 
-// The machine's `store` through a Share at a Corp's asset: `v` moves into
-// the cell `p` points to, and the Share's stake becomes `y`, as the Corp's
+// The machine's `store` through a Corp's claim: `v` moves into
+// the cell `p` points to, and the claim's stake becomes `y`, as the Corp's
 // access rule allows. Its contract is the machine's (`core.check.intrinsic`).
 #[attr(Lang { item: "mem.store" })]
-pub fn store_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S, y: S>(
+pub fn store_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
     p: Ptr<T>,
     v: T,
-    share: Share<S, c, x>,
-) -> Share<S, c, y>
-    needs(@(is_corp_asset<K>(c)), @(stores<K, Snap<T>>(x, p.loc(), snap!(v), copyable<T>(), y)));
+    h: Holding<S, K, x>,
+) -> Holding<S, K, y>
+    needs(@(stores<K, Snap<T>>(x, p.loc(), snap!(v), copyable<T>(), y)));
 
-// The machine's `take` through a Share at a Corp's asset: the value in the
-// cell `p` points to moves out, it is `v`, and the Share's stake becomes
+// The machine's `take` through a Corp's claim: the value in the
+// cell `p` points to moves out, it is `v`, and the claim's stake becomes
 // `y`, as the Corp's access rule allows.
 #[attr(Lang { item: "mem.take" })]
-pub fn take_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, c: Asset<S>, x: S, v: Snap<T>, y: S>(
+pub fn take_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y: S>(
     p: Ptr<T>,
-    share: Share<S, c, x>,
-) -> (w: T, s: Share<S, c, y>)
-    needs(@(is_corp_asset<K>(c)), @(takes<K, Snap<T>>(x, p.loc(), v, y)))
+    h: Holding<S, K, x>,
+) -> (w: T, s: Holding<S, K, y>)
+    needs(@(takes<K, Snap<T>>(x, p.loc(), v, y)))
     gives(@(snap!(w) === v));
