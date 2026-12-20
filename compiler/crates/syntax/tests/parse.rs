@@ -840,3 +840,38 @@ fn a_tuple_type_names_components_for_the_later_ones() {
         check(wrong, &parsed);
     }
 }
+
+#[test]
+fn direct_capture_headers() {
+    use proverb_syntax::parse_direct_captures;
+    for (expr, expected) in [
+        ("[x, mut y, &z, &mut self] |p: u32| p", Some(4)),
+        ("[] || 0", Some(0)),
+        ("[x,] |v| [v] || v", Some(2)),
+        ("[x] | y", None),
+        ("([x]) | y | z", None),
+        ("[x; 3][0]", None),
+        ("a[x] | y | z", None),
+    ] {
+        let text = format!("fn f() {{ {expr} }}");
+        let parsed = parse_direct_captures(&text);
+        assert!(parsed.diags.is_empty(), "{expr}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        let count = |k| parsed.tree.all().filter(|n| n.kind() == k).count();
+        assert_eq!(count(Kind::CaptureList) > 0, expected.is_some(), "{expr}");
+        assert_eq!(count(Kind::Capture), expected.unwrap_or(0), "{expr}");
+    }
+    for expr in [
+        "[x = y] || x",
+        "[..] || x",
+        "[x: T] || x",
+        "[x.y] || x",
+        "move || x",
+        "[&mut] || x",
+    ] {
+        let text = format!("fn f() {{ {expr} }}");
+        let parsed = parse_direct_captures(&text);
+        check(&text, &parsed);
+        assert!(!parsed.diags.is_empty(), "{expr}");
+    }
+}

@@ -126,18 +126,25 @@ impl Parsed {
 
 /// Parse one source file.
 pub fn parse(text: &str) -> Parsed {
-    parse_file(text, false)
+    parse_file(text, false, false)
 }
 
 /// Parse a manifest crate's source, including explicit module declarations.
 pub fn parse_module(text: &str) -> Parsed {
-    parse_file(text, true)
+    parse_file(text, true, false)
 }
 
-fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
+/// Parse a module under RFC 0091 for migration tools and syntax tests.
+/// Keep the default grammar until runtime capture lowering is available.
+pub fn parse_direct_captures(text: &str) -> Parsed {
+    parse_file(text, true, true)
+}
+
+fn parse_file(text: &str, explicit_modules: bool, direct_captures: bool) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
     p.explicit_modules = explicit_modules;
+    p.direct_captures = direct_captures;
     p.file();
     let (tree, mut diags) = p.finish();
     diags.sort_by_key(|d| d.primary.span.start);
