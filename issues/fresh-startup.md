@@ -92,3 +92,16 @@ regression. New language features are outside these gates.
 - M25 started in c11b096dc. Prebuild clean syntax for the exact shipped
   sources. Decode validated sections concurrently with the prefix check.
   Resolved and typed indices still need construction.
+- M24 now supports isolated AOT trials and reports the slow requests with
+  their own phase times. Reproduce with the commands in
+  [the performance guide](../perf/README.md#diagnosing-tail-latency).
+- M25 in aeb8d5e2e through 52b85b88b supersedes the executable syntax
+  archive. Store resolved files, world and merged signatures together in
+  the toolchain's checked target image. Decode both halves concurrently,
+  resume the type interner and bind them to a fresh prefix identity.
+  The prepared path skips source resolution and signature collection.
+  It still allocates owned tables and indexes impls.
+- Next, separate freezing from admission in the trace. Measure how much
+  of each decoded table the first edit reads before changing the format.
+  Keep exact prelude, term lineage and toolchain identity checks. Measure
+  time to result alongside initialization so deferral alone cannot pass.

@@ -1145,3 +1145,17 @@ request time. Keep sample zero out of the comparison. As a control,
 run the same binary on both sides with independent project stores,
 then repeat with the candidate, holding CPU affinity and jobs fixed.
 Use at least 40 pairs so a single outlier cannot set p95.
+
+#### Shipped frontend work budget
+
+On a prepared toolchain, the first request in either runner must show
+`restore-resolved` and `restore-types` within `frontend-prefix`. Both
+measure owned decoding. They may overlap. Neither `resolve-prefix` nor
+`types-prefix` may appear. A cold build of the library can run both
+constructors. Use a distinct PROVERB_SYSROOT directory per compiler
+stamp when alternating binaries, since each can replace a stale image.
+
+The sysroot tests compare the emitted typed standard library after clean
+construction and restoration across targets. They also invalidate the
+target, stamp and payload independently. Run them from compiler/ with
+`cargo test --locked -p proverb-sysroot --lib`.

@@ -27,6 +27,8 @@ def check_timeline(row):
     if starts:
         names = {span["name"] for span in startup[0]["intervals"]}
         required = {"identity", "prelude", "frontend-prefix", "instances"}
+        if "build-library" in names and row["sample"]:
+            raise RuntimeError("rebuilt the shipped library on a fresh edit")
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "decode-program", "decode-env", "freeze-admit",
