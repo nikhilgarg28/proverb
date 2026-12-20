@@ -158,3 +158,12 @@ regression. New language features are outside these gates.
   The remaining catalog work includes the directory miss in
   `UnitCatalog::select`, which walks selected function roots and
   rebuilds their symbol map. M29 remains open.
+- M24 and M26 now record the response time of requests first reading a
+  shard, including mixed batches. On initial pinned edits only, probe
+  the 16 shards concurrently through the existing owners. Account for
+  probes separately from actual reads. Count the residual wait in the
+  end-to-end request. See the [log](compile-time-log.md) for the AOT
+  follow-up and the explicit revision comparisons. The remaining read
+  time is concentrated in first requests. Distinguish WAL replay, run
+  metadata, queueing and actual lookup next. Probe counts alone cannot
+  establish that recovery is independent of database size.

@@ -15,9 +15,14 @@ use tokio::sync::RwLock;
 // Per owner lifetime, independent of the request counters. Thousands of
 // small records per shard make WAL replay dominate subsequent fresh edits.
 // Checkpoint bulk builds once, without making a run per edit.
-const BULK_ROWS: u64 = 16 * 2048;
+const SHARDS: usize = 16;
+const BULK_ROWS: u64 = SHARDS as u64 * 2048;
 
 pub struct Gravel {
+    read_mask: AtomicU64,
+    prepared: AtomicU64,
+    prepare_ns: AtomicU64,
+    first_response_ns: AtomicU64,
     published: AtomicU64,
     // Only shutdown takes the write side. Reads and publications share it.
     db: RwLock<Option<ShardedDB>>,
@@ -36,6 +41,11 @@ pub struct Gravel {
 
 #[derive(Debug, Default)]
 pub struct GravelStats {
+    pub prepared: u64,
+    pub prepare_ns: u64,
+    pub first_response_ns: u64,
+    /// Distinct shards read over the owner lifetime, including misses.
+    pub read_shards: u32,
     pub read_batches: u64,
     pub reads: u64,
     pub hits: u64,
@@ -60,11 +70,15 @@ impl Gravel {
         dir.mode(0o700);
         dir.create(&path).await?;
         let mut options = ShardOptions::new(DBOptions::new(path, 3, 4 << 20, 8), workers);
-        options.shards = 16;
+        options.shards = SHARDS;
         options.lazy_open = true;
         let db = ShardedDB::open(options).await?;
         Ok(Self {
             db: RwLock::new(Some(db)),
+            read_mask: 0.into(),
+            prepared: 0.into(),
+            prepare_ns: 0.into(),
+            first_response_ns: 0.into(),
             published: 0.into(),
             read_batches: 0.into(),
             reads: 0.into(),
@@ -80,9 +94,56 @@ impl Gravel {
         })
     }
 
-    /// Consume counters at a quiescent request boundary. Work can overlap.
+    /// For wide restores only. Queue metadata probes on the existing owners.
+    /// Missing shards stay absent. An unsuccessful probe leaves normal
+    /// on-demand error handling and retry in charge.
+    pub async fn prepare(self: std::sync::Arc<Self>) {
+        let start = Instant::now();
+        let mut probes = tokio::task::JoinSet::new();
+        for shard in 0..SHARDS {
+            let cache = self.clone();
+            probes.spawn(async move {
+                let guard = cache.db.read().await;
+                if let Some(db) = guard.as_ref()
+                    && db.run_stats(shard).await.is_ok()
+                {
+                    cache.prepared.fetch_add(1, Relaxed);
+                }
+            });
+        }
+        while probes.join_next().await.is_some() {}
+        self.prepare_ns
+            .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
+    }
+
+    // Count the whole response once if any shard in this request was
+    // previously unread. Speculative probes never set these bits.
+    fn demand(&self, db: &ShardedDB, keys: &[Key]) -> bool {
+        // Once all shards have seen a read, skip diagnostic hashing even
+        // for wide batches on the cold publication path.
+        if self.read_mask.load(Relaxed) == (1 << SHARDS) - 1 {
+            return false;
+        }
+        let mask = keys.iter().fold(0u64, |m, k| m | (1 << db.shard_for(k)));
+        mask & !self.read_mask.fetch_or(mask, Relaxed) != 0
+    }
+
+    fn response(&self, sent: Instant, first: bool) {
+        let ns = sent.elapsed().as_nanos() as u64;
+        self.response_ns.fetch_add(ns, Relaxed);
+        if first {
+            self.first_response_ns.fetch_add(ns, Relaxed);
+        }
+    }
+
+    /// Consume request counters at a quiescent boundary. Work can overlap.
+    /// The owner lifetime read mask survives this reset.
     pub fn take_stats(&self) -> GravelStats {
         GravelStats {
+            prepared: self.prepared.swap(0, Relaxed),
+            prepare_ns: self.prepare_ns.swap(0, Relaxed),
+            first_response_ns: self.first_response_ns.swap(0, Relaxed),
+            read_shards: self.read_mask.load(Relaxed).count_ones(),
             read_batches: self.read_batches.swap(0, Relaxed),
             reads: self.reads.swap(0, Relaxed),
             hits: self.hits.swap(0, Relaxed),
@@ -179,10 +240,10 @@ impl Gravel {
                 .collect::<Vec<_>>();
             let guard = self.db.read().await;
             let db = guard.as_ref().context("Gravel cache closed")?;
+            let first = self.demand(db, keys);
             let sent = Instant::now();
             let records = db.get_many(&points).await;
-            self.response_ns
-                .fetch_add(sent.elapsed().as_nanos() as u64, Relaxed);
+            self.response(sent, first);
             let records = records?;
             ensure!(records.len() == keys.len(), "incomplete Gravel response");
             Ok(keys
@@ -217,11 +278,11 @@ impl Gravel {
             let guard = self.db.read().await;
             let db = guard.as_ref().context("Gravel cache closed")?;
             // get_key hashes once and queues directly on the shard owner.
+            let first = self.demand(db, &[key]);
             let lookup = Buffer::copy_from_slice(&key);
             let sent = Instant::now();
             let response = db.get_key(&lookup).await;
-            self.response_ns
-                .fetch_add(sent.elapsed().as_nanos() as u64, Relaxed);
+            self.response(sent, first);
             response?
                 .map(|record| self.decode(&key, &record))
                 .transpose()
@@ -254,6 +315,41 @@ impl Store for Gravel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn preparation_preserves_lazy_creation_and_demand_accounting() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cache = std::sync::Arc::new(Gravel::open(dir.path(), 2).await?);
+        cache.clone().prepare().await;
+        let stats = cache.take_stats();
+        assert_eq!(stats.prepared, SHARDS as u64);
+        assert_eq!((stats.read_shards, stats.reads, stats.puts), (0, 0, 0));
+        for shard in 0..SHARDS {
+            assert!(
+                !dir.path()
+                    .join(format!("gravel-v1/shard-{shard:05}"))
+                    .exists()
+            );
+        }
+        let key = [42; 32];
+        let value = Bytes::from(&b"record"[..]);
+        cache.put(key, value.clone()).await?;
+        cache.shutdown().await?;
+        let cache = std::sync::Arc::new(Gravel::open(dir.path(), 1).await?);
+        let keys = [key, key];
+        let (_, first) = tokio::join!(cache.clone().prepare(), cache.read_many(&keys));
+        assert_eq!(first?, vec![Some(value.to_vec()); 2]);
+        let stats = cache.take_stats();
+        assert_eq!((stats.read_shards, stats.reads, stats.hits), (1, 2, 2));
+        assert_eq!(stats.first_response_ns, stats.response_ns);
+        assert_eq!(cache.get(key).await?, Some(value));
+        let stats = cache.take_stats();
+        assert_eq!(
+            (stats.read_shards, stats.prepared, stats.first_response_ns),
+            (1, 0, 0)
+        );
+        cache.shutdown().await
+    }
+
     #[tokio::test]
     async fn checkpoint_bulk_across_stats_resets_but_keep_edits_in_wal() -> Result<()> {
         let dir = tempfile::tempdir()?;

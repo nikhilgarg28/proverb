@@ -1130,6 +1130,16 @@ conversion to owned bytes. Both are included in read_ns. payload_bytes
 counts verified value bytes delivered to the consumer, including
 duplicates. Compiler deserialization after delivery is separate.
 
+On a fresh explicit revision the driver queues one metadata probe per
+Gravel shard while the coordinator loads the package. `prepared` counts
+successful probes including absent shards. `prepare_ns` measures the
+overlapping probe group. The `cache-join` stage measures any residual wait
+before the summary. `read_shards` counts distinct shards with demand reads
+over the process lifetime. `first_response_ns` is the subset of
+`response_ns` for requests that first read at least one shard. A batch
+counts once, including time for any other keys. This includes queueing
+and can overlap recovery. It cannot isolate disk service time.
+
 Run `python3 perf/startup.py <fresh.jsonl` or pipe in the live file.
 Keep the workload and machine fixed per input. The report separates
 sample zero, subsequent edits, runners and paired compiler versions.

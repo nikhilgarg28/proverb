@@ -130,8 +130,20 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
                     factory.prestart("/proc/self/exe", &jitter::isolate::Limits::default(), false);
             });
         }
+        #[cfg(feature = "kv")]
+        // An explicit base snapshot usually needs most of the shards.
+        // Keep ordinary filesystem discovery and live edits lazy.
+        let recovery = if i == 0 && live.modules.pinned() {
+            crate::kv::prepare()
+        } else {
+            None
+        };
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        #[cfg(feature = "kv")]
+        if let Some(finish) = recovery {
+            timings.measure("cache-join", finish);
+        }
         if options.timings {
             if options.standard.is_none() {
                 let (rows, decoded) = proverb_core::chapter13::prelude().definitions.image_work();

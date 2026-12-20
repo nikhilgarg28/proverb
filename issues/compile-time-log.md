@@ -3369,3 +3369,65 @@ difference and p95 of 71.18 versus 68.21 ms. The 100K AOT control
 lost all five pairs by a median of 7.20 ms. Its median cache response
 was 29.74 versus 38.34 ms. AOT never requested a worker. These short
 controls and the variability across prior runs warrant further sampling.
+
+### M24 and M26 — first shard reads and concurrent recovery
+
+First repeat the prior blank-worker control. Use the release two-module
+method edit, two jobs on CPUs 0–3, prepared sysroot, populated Gravel,
+ordinary OS cache and alternating pairs. Compare 3244d5fd2 with 90140da5a
+at 100K, passing `--runner aot` to isolate the control. All timing cells
+are median / nearest-rank p95 in ms. Exit is additional time after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100,000 | AOT | baseline | 40 | 18.20 / 24.34 | 119.91 / 669.86 | 121.13 / 670.81 | 11.09 / 16.14 |
+| 100,000 | AOT | candidate | 40 | 17.69 / 22.09 | 120.23 / 154.64 | 121.48 / 156.16 | 11.42 / 15.66 |
+
+AOT split 20/40, with a +0.45 ms paired median. The earlier five losses
+did not repeat. Both versions used a median of 140 ms process-tree CPU.
+Three baseline samples above 600 ms spent 572 ms checking tests,
+627 ms loading tests and 344 ms checking production respectively.
+The candidate maximum spent 367 ms loading tests and 152 ms checking
+production. These spikes affect several stages. A cause remains open.
+
+Now compare 90140da5a with concurrent shard preparation. Use
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot SYSROOT --jobs 2 --edit-method --modules --fresh --ranges --functions N --samples COUNT`
+with PROVERB_SYSROOT set to the same prepared root. Drop `--fresh` for
+warm. The first pass below preceded a diagnostic fast path once all
+shards have seen reads and a switch from checking the validated request
+spelling to checking the pinned base directly.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 5 | 18.22 / 30.30 | 103.86 / 128.17 | 105.86 / 129.79 | 11.81 / 53.83 |
+| 100 | AOT | candidate | 5 | 18.37 / 22.14 | 98.54 / 102.06 | 100.52 / 103.57 | 12.96 / 17.51 |
+| 100 | Jitter | baseline | 5 | 16.90 / 17.81 | 75.27 / 162.69 | 76.39 / 169.95 | 12.13 / 154.58 |
+| 100 | Jitter | candidate | 5 | 16.49 / 23.25 | 80.31 / 96.51 | 83.36 / 97.80 | 12.45 / 17.58 |
+| 10,000 | AOT | baseline | 40 | 18.10 / 28.85 | 111.39 / 432.49 | 112.91 / 433.56 | 13.29 / 23.37 |
+| 10,000 | AOT | candidate | 40 | 17.74 / 36.54 | 103.91 / 144.40 | 105.23 / 145.67 | 13.18 / 26.25 |
+| 10,000 | Jitter | baseline | 40 | 16.93 / 26.04 | 91.85 / 297.37 | 93.29 / 298.45 | 13.55 / 29.56 |
+| 10,000 | Jitter | candidate | 40 | 17.16 / 22.51 | 81.30 / 110.42 | 82.56 / 111.67 | 12.86 / 18.48 |
+| 100,000 | AOT | baseline | 5 | 17.80 / 19.56 | 106.37 / 842.74 | 107.70 / 845.18 | 9.08 / 26.86 |
+| 100,000 | AOT | candidate | 5 | 16.40 / 21.87 | 96.04 / 111.60 | 97.34 / 112.85 | 9.86 / 12.89 |
+| 100,000 | Jitter | baseline | 5 | 17.65 / 21.18 | 99.97 / 116.20 | 101.14 / 117.41 | 11.99 / 13.37 |
+| 100,000 | Jitter | candidate | 5 | 18.65 / 21.82 | 96.26 / 732.60 | 97.54 / 737.75 | 10.51 / 35.94 |
+| 10,000 | AOT | baseline warm | 10 | — | 50.79 / 97.71 | 52.02 / 131.96 | 150.69 |
+| 10,000 | AOT | candidate warm | 10 | — | 50.62 / 460.89 | 51.43 / 461.52 | 186.99 |
+| 10,000 | Jitter | baseline warm | 10 | — | 18.67 / 65.12 | 19.88 / 88.45 | 161.58 |
+| 10,000 | Jitter | candidate warm | 10 | — | 18.17 / 311.34 | 19.17 / 312.28 | 185.61 |
+
+At 10K, AOT won 28/40 and Jitter 29/40. Median paired changes were
+−5.83 and −9.83 ms. Median process-tree CPU was unchanged at 160 and
+150 ms respectively. The median request setup grew about 0.6 ms
+including runtime and database open. Aggregate response fell from
+18.50 to 10.88 ms and 18.60 to 11.45 ms. The candidate spent 9.37 and
+9.75 ms of this in requests first reading at least one shard.
+Preparation overlapped those waits and took 9.70 and 10.34 ms.
+The two runners read 13 and 14 distinct shards at the median and
+probed all 16. Aggregate reads including conversion still took 11.24
+and 11.75 ms. At 100K both read 16 shards at the median.
+
+Keep the short controls in view. The 732.60 ms Jitter sample spent
+397 ms checking tests, 107 ms preparing the worker and 64 ms inside
+reads. Both warm candidate maxima were sample seven, including 296
+and 162 ms loading production and zero preparation probes.

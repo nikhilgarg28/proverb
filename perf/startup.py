@@ -60,7 +60,8 @@ def report_tails(rows):
                 "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
                 "request.aot-link", "jitter.prestart", "jitter.prepare_total", "request.jitter-image", "request.children",
-                "cache.open", "cache.read", "cache.response", "cache.decode")
+                "cache.open", "cache.prepare", "cache.read", "cache.response",
+                "cache.first_response", "cache.decode")
             if key in sample))
         for name, ms in sample.items():
             if name.startswith("load") and ms >= 2:

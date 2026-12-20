@@ -44,9 +44,15 @@ uses two owners and 16 logical shards. Per-shard recovery is lazy. The
 physical layout is versioned under `gravel-v1`. A second process cannot
 open the same directory while the first owns it.
 
-Share the handle across workers. A point read hashes a key once and
-submits directly to its owner. Routing through `shard_for` and then
-`ShardClient::send_get` currently hashes twice. Compiler reads decode
+A caller expecting a wide restore can run `Gravel::prepare` concurrently
+with its first reads. Each owner resolves its existing shards via metadata
+queries. An absent shard stays absent until publication. A failed probe
+leaves retry and errors to the actual read. Join before sampling counters
+or shutting down. The driver opts in on a session's initial explicit
+snapshot edit. This can recover some shards the edit never reads.
+
+Share the handle across workers. Until all shards have seen a read, the
+adapter also hashes keys for first-read accounting. Compiler reads decode
 directly into a vector. Jitter receives shared bytes. Both verify a
 checksum over the key and payload and enforce the same size limit.
 

@@ -81,6 +81,12 @@ def check_timeline(row):
         raise RuntimeError(f"incomplete timing coverage {phases}")
     cache = row["cache"]
     if cache["backend"] == "gravel":
+        prepare = row["fresh"] and row["sample"] and row.get("ranges")
+        records(row, "cache-join", int(bool(prepare)))
+        if (cache["prepared"] != (16 if prepare else 0)
+                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 16
+                or cache["first_response_ns"] > cache["response_ns"]):
+            raise RuntimeError(f"unexpected shard recovery {cache}")
         if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]
                 or (not cache["hits"] and cache["payload_bytes"])):
             raise RuntimeError(f"inconsistent cache breakdown {cache}")

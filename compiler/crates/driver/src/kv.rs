@@ -36,6 +36,8 @@ pub(crate) fn stats() -> serde_json::Value {
                 "backend":"gravel","read_batches":s.read_batches, "reads":s.reads, "hits":s.hits,
                 "puts":s.puts, "batches":s.batches, "errors":s.errors,
                 "response_ns":s.response_ns,"decode_ns":s.decode_ns,"payload_bytes":s.payload_bytes,
+                "read_shards":s.read_shards, "first_response_ns":s.first_response_ns,
+                "prepared":s.prepared, "prepare_ns":s.prepare_ns,
                 "read_ns":s.read_ns, "write_ns":s.write_ns,
             })
         }
@@ -164,4 +166,20 @@ impl proverb_elab::from_typed::PlanStore for LinearPlans {
         self.db
             .publish(vec![(address, [check.as_slice(), &plan].concat().into())]);
     }
+}
+
+/// Begin metadata recovery concurrently with package loading. Join before
+/// reporting stats or shutting down the session.
+pub(crate) fn prepare() -> Option<impl FnOnce()> {
+    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|s| s != "gravel") {
+        return None;
+    }
+    let db = database()?;
+    let Backend::Gravel(store) = &db.backend else {
+        return None;
+    };
+    let work = db.runtime.spawn(store.clone().prepare());
+    Some(move || {
+        let _ = db.runtime.block_on(work);
+    })
 }
