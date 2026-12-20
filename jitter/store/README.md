@@ -63,7 +63,12 @@ A failed batch may leave successful rows in the cache. This is a
 `Store` implementation. Guarded writes and atomic multi-key snapshots
 still require a compatible `Kv` implementation.
 
-After draining services call `shutdown` to sync the WAL and join owners.
+After draining services call `shutdown` to join owners. Small sessions sync
+the active write-ahead logs. After 32,768 successful row publications in
+one owner lifetime, shutdown also flushes open shards to immutable runs
+so the next process can skip replaying a bulk build. Request statistics
+resets leave this counter intact. This is a throughput heuristic. It
+does not affect visibility, key validity or the durability contract.
 A crash can lose recent entries. Keep the database out of guest processes.
 Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`
 for lock contention, partial batches, record validation, process exit

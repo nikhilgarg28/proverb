@@ -12,7 +12,13 @@ use std::{
 };
 use tokio::sync::RwLock;
 
+// Per owner lifetime, independent of the request counters. Thousands of
+// small records per shard make WAL replay dominate subsequent fresh edits.
+// Checkpoint bulk builds once, without making a run per edit.
+const BULK_ROWS: u64 = 16 * 2048;
+
 pub struct Gravel {
+    published: AtomicU64,
     // Only shutdown takes the write side. Reads and publications share it.
     db: RwLock<Option<ShardedDB>>,
     read_batches: AtomicU64,
@@ -59,6 +65,7 @@ impl Gravel {
         let db = ShardedDB::open(options).await?;
         Ok(Self {
             db: RwLock::new(Some(db)),
+            published: 0.into(),
             read_batches: 0.into(),
             reads: 0.into(),
             hits: 0.into(),
@@ -90,10 +97,14 @@ impl Gravel {
         }
     }
 
-    /// Drain and sync WALs without forcing a run per touched shard.
+    /// Checkpoint bulk publications. For small edits only sync active WALs.
     pub async fn shutdown(&self) -> Result<()> {
         if let Some(db) = self.db.write().await.take() {
-            db.shutdown().await?;
+            if self.published.load(Relaxed) >= BULK_ROWS {
+                db.close().await?;
+            } else {
+                db.shutdown().await?;
+            }
         }
         Ok(())
     }
@@ -119,12 +130,15 @@ impl Gravel {
                 record.extend_from_slice(&data);
                 rows.push((Buffer::copy_from_slice(&key), Buffer::from(record)));
             }
+            let count = rows.len() as u64;
             let guard = self.db.read().await;
             guard
                 .as_ref()
                 .context("Gravel cache closed")?
                 .put_many(rows)
                 .await?;
+            // Still holding the read guard, so shutdown observes this batch.
+            self.published.fetch_add(count, Relaxed);
             Ok(())
         }
         .await;
@@ -240,6 +254,40 @@ impl Store for Gravel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn checkpoint_bulk_across_stats_resets_but_keep_edits_in_wal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let key = [42; 32];
+        let value = Bytes::from(&b"retained"[..]);
+        let first = Gravel::open(dir.path(), 1).await?;
+        first.put(key, value.clone()).await?;
+        first.shutdown().await?;
+        let bulk = Gravel::open(dir.path(), 2).await?;
+        async fn has_run(cache: &Gravel, key: &Key) -> bool {
+            let guard = cache.db.read().await;
+            let db = guard.as_ref().unwrap();
+            !db.run_stats(db.shard_for(key)).await.unwrap().is_empty()
+        }
+        assert!(!has_run(&bulk, &key).await);
+        for start in [0, BULK_ROWS / 2] {
+            let rows = (start..start + BULK_ROWS / 2)
+                .map(|i| {
+                    let mut k = [0; 32];
+                    k[..8].copy_from_slice(&i.to_le_bytes());
+                    (k, value.clone())
+                })
+                .collect();
+            bulk.publish(rows).await?;
+            assert_eq!(bulk.take_stats().puts, BULK_ROWS / 2);
+        }
+        bulk.shutdown().await?;
+        let reopened = Gravel::open(dir.path(), 1).await?;
+        assert!(has_run(&reopened, &key).await);
+        assert_eq!(reopened.get(key).await?, Some(value.clone()));
+        assert_eq!(reopened.get([0; 32]).await?, Some(value));
+        reopened.shutdown().await
+    }
+
     #[tokio::test]
     async fn lazy_open_partial_batches_and_wal_handoff() -> Result<()> {
         let dir = tempfile::tempdir()?;
