@@ -1,0 +1,13 @@
+fn copy_run(y: &mut [u8; 2097152], out: u32, length: u32, distance: u32) {
+    let mut i = out as usize;
+    let end = out.wrapping_add(length) as usize;
+    let d = distance as usize;
+    if end <= 2097152 {
+        while i < end {
+            if i >= d {
+                y[i] = y[i - d];
+            }
+            i = i + 1;
+        }
+    }
+}

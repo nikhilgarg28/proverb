@@ -1,0 +1,12 @@
+// Eight bytes in little-endian order, independent of native byte order.
+// The callers separately check the logical end before skipping any input.
+fn word(x: &[u8; 2097152], i: usize) -> u64 {
+    if i < 2097145 {
+        let a = (x[i] as u64) | (x[i + 1] as u64).wrapping_shl(8);
+        let b = (x[i + 2] as u64) | (x[i + 3] as u64).wrapping_shl(8);
+        let c = (x[i + 4] as u64) | (x[i + 5] as u64).wrapping_shl(8);
+        let d = (x[i + 6] as u64) | (x[i + 7] as u64).wrapping_shl(8);
+        return a | b.wrapping_shl(16) | c.wrapping_shl(32) | d.wrapping_shl(48);
+    }
+    0
+}
