@@ -174,7 +174,7 @@ error[P0225]: cannot iterate over `NoIteration`
    |
 42 | fn missing(source: NoIteration) { for value in source {} }
    |                                                ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+help: implement `std::iter::Iterator` or `std::iter::IntoIterator` for the loop head
 
 warning[W0003]: `value` is never used
   --> app/main.prvb:44:44
@@ -190,7 +190,7 @@ error[P0225]: cannot iterate over `I`
    |
 44 | fn unrelated<I: Iterator>(source: I) { for value in source {} }
    |                                                     ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+help: implement `std::iter::Iterator` or `std::iter::IntoIterator` for the loop head
 
 error[P0225]: this implementation of `Iterator` is missing `step`, `within`, `within_start`, `within_step`
   --> app/main.prvb:50:1
@@ -238,7 +238,7 @@ error[P0225]: cannot iterate over `Conditional<NoIteration>`
    |
 56 | fn unmet(source: Conditional<NoIteration>) { for value in source {} }
    |                                                           ^^^^^^ this loop needs an iterator or a value that converts into one
-help: implement `std::iter::Iterator` or `std::iter::Consume` for the loop head
+help: implement `std::iter::Iterator` or `std::iter::IntoIterator` for the loop head
 
 warning[W0003]: `wrong` is never used
   --> app/main.prvb:62:36

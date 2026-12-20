@@ -1,7 +1,7 @@
 // An iterator states the permission required to take a step.
 use std::option::Option;
 use std::logical::ModelOf;
-use std::perm::Fungible;
+use std::perm::{Abort, Fungible};
 
 // The trait `for` steps through (`gen.std.iter`, `ops.for.iter`,
 // `ops.for.place`, RFC 0040). `step` states what one call of `next` does,
@@ -40,6 +40,36 @@ pub trait Iterator {
     fn next(&mut self) -> (item: Option<Self::Item>)
         needs(&Self::Needs)
         gives(@(Self::step(self, item, final!(self))));
+
+    fn checked_count(self) -> Option<usize> where Self: Discard needs(&Self::Needs) {
+        count_items(self)
+    }
+
+    fn count(self) -> usize where Self: Discard needs(&Self::Needs, &Abort) {
+        match count_items(self) {
+            Some(n) => n,
+            None => std::ops::abort(),
+        }
+    }
+}
+
+// Both policies stop on the first failed increment. Keep the helper
+// private so overriding checked_count cannot change count.
+fn count_items<I: Iterator>(input: I) -> Option<usize> needs(&I::Needs) {
+    let mut it = input;
+    let mut n = 0usize;
+    loop {
+        match it.next() {
+            None => return Some(n),
+            Some(_) => {
+                // Adding one wraps to zero exactly on overflow.
+                n = n.wrapping_add(1usize);
+                if n == 0usize {
+                    return None;
+                }
+            },
+        }
+    }
 }
 
 #[attr(Lang { item: "consume" })]
@@ -48,3 +78,7 @@ pub trait Consume {
 
     fn into_iter(self) -> Self::IntoIter;
 }
+
+// RFC 0093 migration. Keep the current prelude declaration until the
+// prelude table changes, with one trait identity through both paths.
+pub use self::Consume as IntoIterator;

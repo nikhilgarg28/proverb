@@ -6,7 +6,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::Iterator;
+use std::iter::{IntoIterator, Iterator};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -17,6 +17,14 @@ use std::logical::ModelOf;
 pub struct Range<T> {
     pub start: T,
     pub end: T,
+}
+
+impl IntoIterator for Range<u8> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
 }
 
 // A range of `u8`s counts up by one (`ops.range`): a step takes `start`
@@ -69,6 +77,14 @@ impl Iterator for Range<u8> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<u16> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
@@ -125,6 +141,14 @@ impl Iterator for Range<u16> {
     }
 }
 
+impl IntoIterator for Range<u32> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 // A range of `u32`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
@@ -175,6 +199,14 @@ impl Iterator for Range<u32> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<u64> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
@@ -231,6 +263,14 @@ impl Iterator for Range<u64> {
     }
 }
 
+impl IntoIterator for Range<u128> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 // A range of `u128`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
@@ -281,6 +321,14 @@ impl Iterator for Range<u128> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<usize> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
@@ -337,6 +385,14 @@ impl Iterator for Range<usize> {
     }
 }
 
+impl IntoIterator for Range<i8> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 // A range of `i8`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
@@ -387,6 +443,14 @@ impl Iterator for Range<i8> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<i16> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
@@ -443,6 +507,14 @@ impl Iterator for Range<i16> {
     }
 }
 
+impl IntoIterator for Range<i32> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 // A range of `i32`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
@@ -493,6 +565,14 @@ impl Iterator for Range<i32> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<i64> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
@@ -549,6 +629,14 @@ impl Iterator for Range<i64> {
     }
 }
 
+impl IntoIterator for Range<i128> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
 // A range of `i128`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
 // it, `start` only moves up and `end` stays. `next` and the laws restate
@@ -599,6 +687,14 @@ impl Iterator for Range<i128> {
         } else {
             None
         }
+    }
+}
+
+impl IntoIterator for Range<isize> {
+    type IntoIter = Self;
+
+    fn into_iter(self) -> Self {
+        self
     }
 }
 
