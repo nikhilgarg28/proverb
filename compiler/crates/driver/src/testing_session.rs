@@ -49,7 +49,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             let _ = std::thread::Builder::new()
                 .name("std-prefix".into())
                 .spawn_scoped(scope, move || {
-                    trace.measure("frontend-prefix", 0, || proverb_sysroot::prefix(target))
+                    trace.measure("frontend-prefix", 0, || {
+                        proverb_sysroot::prefix_observed(target, trace)
+                    })
                 });
         }
         crate::sysroot::load_observed(options.target, trace)

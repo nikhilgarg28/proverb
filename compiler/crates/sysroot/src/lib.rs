@@ -163,6 +163,11 @@ pub struct Prefix {
 /// for packages without), so that it and the stored library name each item
 /// the same way.
 pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
+    prefix_observed(target, &Startup::default())
+}
+
+/// Record resolution and type collection separately on first use.
+pub fn prefix_observed(target: Target, trace: &Startup<'_>) -> Arc<Prefix> {
     type Built = std::collections::HashMap<proverb_target::Target, Arc<Prefix>>;
     static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
     let built = BUILT.get_or_init(Default::default);
@@ -170,8 +175,12 @@ pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
     built
         .entry(target)
         .or_insert_with(|| {
-            let resolved = proverb_resolve::StdPrefix::organized(target, 0);
-            let types = proverb_types::TypesPrefix::new(&resolved, 0);
+            let resolved = trace.measure("resolve-prefix", 0, || {
+                proverb_resolve::StdPrefix::organized(target, 0)
+            });
+            let types = trace.measure("types-prefix", 0, || {
+                proverb_types::TypesPrefix::new(&resolved, 0)
+            });
             Arc::new(Prefix { resolved, types })
         })
         .clone()
@@ -395,10 +404,11 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
             })
             .ok()?,
     );
+    // Only the prefix check depends on the exported prelude. Decode
+    // against validated ids while that check runs. Neither result can
+    // reach admission until the check succeeds.
     let mut st = Store::over(frozen.clone());
-    if !trace.measure("prefix-check", 0, || st.extends(c::prelude_store())) {
-        return None;
-    }
+    let prefix = Store::over(frozen.clone());
     // Both decoders only accept ids in the same validated frozen layer.
     // Give each its own empty overlay and thread-local id codec. No term
     // produced while reading one section can validate the other section.
@@ -423,8 +433,10 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
                 })
             })
             .ok()?;
+        let matches = trace.measure("prefix-check", 0, || prefix.extends(c::prelude_store()));
         let program = core.join();
         let env = view.join();
+        matches.then_some(())?;
         Some((program.ok()??, env.ok()??))
     })?;
     Some(trace.measure("freeze-admit", 0, || Library::new(target, st, program, env)))
