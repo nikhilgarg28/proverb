@@ -863,7 +863,7 @@ pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x
 // Functions that agree at every argument are equal (`logic.funext`): the
 // kernel's `funext`, which Lean proves from its quotients.
 #[attr(Lang { item: "funext" })]
-pub logic fn funext<A: Logical + Copy, B: Logical + Copy>(
+pub logic fn funext<A: Logical, B: Logical>(
     f: A -> B,
     g: A -> B,
     h: @(forall |x: A| f(x) === g(x)),

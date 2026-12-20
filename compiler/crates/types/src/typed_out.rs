@@ -3876,7 +3876,12 @@ impl<'a> Emit<'a> {
                 }
             }
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
-            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+            // so is an application of a function of the logic, a value of
+            // an arrow type, which only the logic has (`types.logical`)
+            K::CallExpr | K::MethodCall
+                if self.calls_logic_fn(n)
+                    || (n.kind() == K::CallExpr && self.applies_function(n)) =>
+            {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;

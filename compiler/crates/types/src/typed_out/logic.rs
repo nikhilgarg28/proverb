@@ -748,7 +748,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n` applies a term of a logical function type.
-    fn applies_function(&self, n: Node<'a>) -> bool {
+    pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
         n.children()
             .find(|c| super::is_expr(c.kind()))
             .and_then(|callee| self.body.exprs.get(&callee.index()))

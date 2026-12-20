@@ -3,7 +3,7 @@
   "paths": [
     "patterns::Shape"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 12,
   "tys": [
@@ -60,7 +60,7 @@
     "patterns::sized",
     "patterns::Shape"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 43,
   "tys": [
@@ -272,7 +272,7 @@
   "paths": [
     "patterns::bucket"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 117,
   "tys": [
@@ -492,7 +492,7 @@
   "paths": [
     "patterns::letters"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 195,
   "tys": [
@@ -630,7 +630,7 @@
   "paths": [
     "patterns::ends"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 254,
   "tys": [
@@ -818,7 +818,7 @@
   "paths": [
     "patterns::head"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 310,
   "tys": [
@@ -1149,7 +1149,7 @@
     "patterns::unwrap_or",
     "foundation::option::Option"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 411,
   "tys": [
@@ -1315,7 +1315,7 @@
     "patterns::chained",
     "foundation::option::Option"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 472,
   "tys": [
@@ -1594,7 +1594,7 @@
     "patterns::drain",
     "foundation::option::Option"
   ],
-  "file": 47,
+  "file": 43,
   "module": "patterns",
   "node": 567,
   "tys": [
