@@ -1449,7 +1449,8 @@ impl Env {
     /// A value of the type exists only in checking.
     fn logical(&self, d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) => true,
+            // a snapshot is a logical value (`types.logical.snapshot`)
+            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) | t::Ty::Snap(_) => true,
             t::Ty::Adt { path, .. } => {
                 let path = d.path_of(*path);
                 self.perms.contains(path) || self.logical_adts.contains_key(path)
@@ -9266,8 +9267,10 @@ impl<'a> Body<'a> {
                 els: None,
                 name: None,
             } if e.role == t::Role::Proof
-                || (matches!(e.kind, t::ExprKind::Block(_) | t::ExprKind::If { .. })
-                    && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
+                || (matches!(
+                    e.kind,
+                    t::ExprKind::Block(_) | t::ExprKind::If { .. } | t::ExprKind::Match { .. }
+                ) && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
             {
                 let x = self.local(*local);
                 // a proof an `if` gives, perhaps as a block's result, is
@@ -12016,6 +12019,22 @@ impl<'a> Body<'a> {
                 let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
                     return unsupported(e.node, "a proof of this type");
                 };
+                // a proof by `match` proves the proposition written for it
+                // (`logic.match.refine`)
+                let due = match (&e.kind, written.map(|w| self.tys.d.ty(w))) {
+                    (t::ExprKind::Match { .. }, Some(t::Ty::Proof(w)))
+                        if !matches!(self.tys.d.term(*w).kind, t::ExprKind::Hole) =>
+                    {
+                        Some(self.logic_term(self.tys.d.term(*w))?)
+                    }
+                    _ => None,
+                };
+                if let Some(goal) = due {
+                    let (value, opened) = self.logic_with_goal(e, Some(goal.clone()))?;
+                    self.let_fact(x, &goal, &value);
+                    let _ = opened;
+                    return Ok(());
+                }
                 let value = self.logic_term(e)?;
                 // A lemma's call is typed with its proposition left open:
                 // the callee's result at the arguments. A trait member's
@@ -12189,8 +12208,19 @@ impl<'a> Body<'a> {
     }
 
     fn logic_with_openings(&mut self, e: &t::Expr) -> R<(c::TmTree, Vec<opening::Opening>)> {
+        self.logic_with_goal(e, None)
+    }
+
+    /// `e`'s term where `goal`, when known, is the proposition due: a
+    /// proof by `match` proves it at each arm (`logic.match.refine`).
+    fn logic_with_goal(
+        &mut self,
+        e: &t::Expr,
+        goal: Option<c::TmTree>,
+    ) -> R<(c::TmTree, Vec<opening::Opening>)> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        s.goal = goal;
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);

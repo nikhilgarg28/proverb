@@ -2846,9 +2846,11 @@ fn derive_reporting(
             body: Box::new(c::TmTree::Bound { i: 0 }),
         });
     }
-    // A `match` goal on a known value is its arm: the recursor reduces by
-    // iota, unfolding no definition.
-    if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+    // A `match` goal on a known value is its arm: the recursor, or the
+    // case analysis of a snapshot, reduces by iota, unfolding no
+    // definition.
+    if (spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        || matches!(goal, c::TmTree::Cases { t, .. } if matches!(**t, c::TmTree::Variant { .. })))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
         return required(st, &arm);

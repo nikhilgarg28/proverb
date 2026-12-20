@@ -89,7 +89,7 @@ pub(super) struct Scope<'s> {
     /// What the term about to be lowered proves, where a proof is due and
     /// its proposition is the one expected there (a `match`, a block):
     /// taken by the next term lowered, so it reaches only that one.
-    goal: Option<c::TmTree>,
+    pub(super) goal: Option<c::TmTree>,
     /// Set where [`Self::goal`] is a value's type, not a proposition: a
     /// logic fn's body that cannot finish (`match p {}` on `@False`) is
     /// due at the fn's result type.
@@ -3571,8 +3571,22 @@ impl Types<'_> {
             // a field of a snapshot is that field's snapshot: the shape's
             // field (`types.logical.snapshot`)
             K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Snap(_)) => {
+                let t = self.term(base, s)?;
+                // A field of a value the context does not describe (a
+                // call's result) is read from a `let` at its snapshot type,
+                // whose binder describes it (`core.syntax.terms`).
+                if matches!(t, c::TmTree::App { .. } | c::TmTree::Const { .. }) {
+                    return Ok(c::TmTree::LetE {
+                        ty: Box::new(self.logical_type(base.node, base.ty)?),
+                        value: Box::new(t),
+                        body: Box::new(c::TmTree::Field {
+                            t: Box::new(c::TmTree::Bound { i: 0 }),
+                            f: field.clone(),
+                        }),
+                    });
+                }
                 Ok(c::TmTree::Field {
-                    t: Box::new(self.term(base, s)?),
+                    t: Box::new(t),
                     f: field.clone(),
                 })
             }
@@ -4318,6 +4332,11 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
+            // a logical type is its own snapshot (`types.logical.snapshot`),
+            // as a run-time type's argument too (`Holding<HeapStake, ..>`)
+            t::Ty::Adt { .. } if self.env.logical(self.d, ty) => Ok(c::ShapeTree::Scalar {
+                r#type: Box::new(self.snapshot_type(node, ty)?),
+            }),
             t::Ty::Adt {
                 path,
                 args,
@@ -5508,6 +5527,8 @@ impl Types<'_> {
                     let r#type = self.entry_type(e.node, e.ty, s)?;
                     (r#type, 0)
                 }
+                // typed `!`, as in a run-time body's arm: what is due here
+                t::Ty::Never if let Some(g) = goal => (g, if s.goal_is_type { 1 } else { 0 }),
                 _ => (self.logical_type(e.node, e.ty)?, 1),
             };
             return Ok(t_::apps(t_::c("False.elim", &[level]), [ty, proof]));
@@ -7826,6 +7847,29 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
         }
         (K::Local(_) | K::Lit(_) | K::Field { .. }, K::Local(_) | K::Lit(_) | K::Field { .. }) => {
             Some(false)
+        }
+        // the same call at the same arguments (`FULL`, `cell_of(a, s)`):
+        // the same index; any other pair is left to the proof checker
+        (
+            K::Call {
+                callee: f,
+                args: xs,
+                ..
+            },
+            K::Call {
+                callee: g,
+                args: ys,
+                ..
+            },
+        ) if f.item == g.item
+            && f.types == g.types
+            && xs.len() == ys.len()
+            && xs
+                .iter()
+                .zip(ys)
+                .all(|(x, y)| same_index(x, y) == Some(true)) =>
+        {
+            Some(true)
         }
         _ => None,
     }
