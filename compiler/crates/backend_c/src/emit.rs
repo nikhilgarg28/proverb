@@ -477,7 +477,7 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
-            Stmt::End(_) => (),
+            Stmt::Order { .. } | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
                 self.operand(o)

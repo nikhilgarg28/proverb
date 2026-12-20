@@ -433,6 +433,12 @@ pub struct Arm {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StmtId(pub usize);
+/// Unsigned scalar snapshot at this exact instruction, never a pointer read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Bound {
+    Local(LocalId),
+    Literal(u64),
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stmt {
     Block(Vec<StmtId>),
@@ -473,6 +479,14 @@ pub enum Stmt {
     /// A normal return with a checked, strict upper bound on its u32 value.
     /// Like Overflow::Proved this is evidence from Core, never an assertion.
     ReturnBelow(Operand, std::num::NonZeroU32),
+    /// Checked unsigned left < right (strict) or left <= right.
+    /// Runtime no-op. Direct IR producers must justify this as for ReturnBelow.
+    Order {
+        bits: u32,
+        left: Bound,
+        strict: bool,
+        right: Bound,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -578,7 +592,7 @@ macro_rules! globals {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Order { .. } | Stmt::End(_) => {}
             }
             Ok(())
         }
@@ -650,6 +664,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Order { .. }
             | Stmt::End(_) => {}
         }
     }

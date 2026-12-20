@@ -285,3 +285,116 @@ fn main() -> u32 {
     })
     .unwrap();
 }
+
+#[test]
+fn unsigned_snapshots_survive_only_in_their_checked_scope() {
+    use proverb_codegen::{Interface, Prepared, packed::Policy};
+    use proverb_erase::{Bound, Stmt};
+    let ir = erase(
+        "
+fn entry(x:u32,y:u32) -> u32 needs(@(x < y), @(y <= 100)) {
+    let z=x;
+    if z >= 100 { return 99; }
+    z
+}
+fn local(x:u32) -> u32 needs(@(x < 8)) {
+    let _p: @(x < 12) = _;
+    if x < 12 { return x; }
+    77
+}
+fn equal(x:u32,y:u32) -> u32 needs(@(x < y && y <= 100), @(x === 2)) {
+    if x != 2 { return 99; }
+    y
+}
+fn nested(x:u32,y:u32) -> u32 needs(@(y <= 100)) {
+    if x < y { if x >= 100 { return 99; } return x; }
+    8
+}
+fn changed(mut x:u32,y:u32) -> u32 needs(@(x < 8)) {
+    x = y;
+    if x < 8 { return 99; }
+    x
+}
+fn alter(x:&mut u32) { x=88; }
+fn called(mut x:u32) -> u32 needs(@(x < 8)) {
+    alter(&mut x);
+    if x < 8 { return 99; }
+    x
+}
+fn counted(n:u32) -> u32 {
+    let mut i=0u32;
+    let mut _bound: @(i <= n) = _;
+    while i<n {
+        if i>n {return 77;}
+        i=i+1;
+        _bound=_;
+    }
+    i
+}
+fn main()->u32 { changed(3,42) }
+",
+    );
+    let opts = test_options();
+    let find = |name: &str| {
+        ir.functions
+            .iter()
+            .position(|f| f.name.ends_with(&format!("::{name}")))
+            .unwrap()
+    };
+    for (name, n) in [
+        ("entry", 0),
+        ("equal", 0),
+        ("local", 0),
+        ("nested", 1),
+        ("changed", 1),
+        ("called", 1),
+        ("counted", 1),
+    ] {
+        let id = find(name);
+        let original = &ir.functions[id];
+        assert!(
+            original
+                .statements
+                .iter()
+                .any(|s| matches!(s, Stmt::Order { .. })),
+            "{name}"
+        );
+        if name == "local" {
+            assert!(original.statements.iter().any(|s| matches!(
+                s,
+                Stmt::Order {
+                    right: Bound::Literal(12),
+                    ..
+                }
+            )));
+        }
+        let prep = Prepared::for_roots(Interface::new(&ir, 1).unwrap(), &opts, &[id])
+            .unwrap()
+            .with_scalar_fusion(true);
+        let selected = prep.plan_body(id, Policy::Scalar).pack().unwrap();
+        assert_eq!(
+            selected
+                .code()
+                .instructions()
+                .filter(|s| matches!(s, Stmt::If(..)))
+                .count(),
+            n,
+            "{name}: {:?}",
+            selected.header().statements
+        );
+        let mut after = ir.clone();
+        after.functions[id] = selected.header().clone();
+        Interface::new(&after, 1).unwrap();
+    }
+    let mut bad = ir.clone();
+    let f = &mut bad.functions[find("entry")];
+    let Some(Stmt::Order { bits, .. }) = f
+        .statements
+        .iter_mut()
+        .find(|s| matches!(s, Stmt::Order { .. }))
+    else {
+        panic!()
+    };
+    *bits = 16;
+    assert!(Interface::new(&bad, 1).is_err());
+}

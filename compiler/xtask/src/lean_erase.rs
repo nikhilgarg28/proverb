@@ -213,6 +213,7 @@ impl Canon<'_> {
             Stmt::Block(ss) => tagged(
                 "block",
                 ss.iter()
+                    .filter(|s| !matches!(f.statements[s.0], Stmt::Order { .. }))
                     .map(|s| self.stmt(f, *s))
                     .collect::<Result<Vec<_>, _>>()?
                     .into(),

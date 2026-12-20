@@ -10,6 +10,7 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+mod orders;
 mod postcondition;
 mod shared;
 
@@ -111,6 +112,7 @@ struct Fx<'a, 'p> {
     labels: FxMap<String, usize>,
     next_label: usize,
     result_limit: Option<std::num::NonZeroU32>,
+    orders: orders::Projection<'p>,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
     /// Witnesses are local to an open, never hoisted to the prologue.
@@ -1579,9 +1581,11 @@ impl Fx<'_, '_> {
     /// An error is located as the chapter 13 checker locates its own
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
-    fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+    fn block(&mut self, s: &c::Stmt) -> Result<StmtId> {
+        self.prefixed(s, vec![])
+    }
+    fn prefixed(&mut self, mut s: &c::Stmt, mut out: Vec<StmtId>) -> Result<StmtId> {
         let opened = self.opened.len();
-        let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
             match self.step(s, &mut out) {
@@ -1636,8 +1640,11 @@ impl Fx<'_, '_> {
                     body
                 }
                 // a step: nothing at run time
-                c::Stmt::LetE { rest, .. }
-                | c::Stmt::Unpack { rest, .. }
+                c::Stmt::LetE { ty, rest, .. } => {
+                    self.order(ty,&[],false,out);
+                    rest
+                }
+                c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
                 | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
@@ -1712,10 +1719,10 @@ impl Fx<'_, '_> {
                     out.push(id);
                     return Ok(None);
                 }
-                c::Stmt::Join { j, body, rest, .. } => {
+                c::Stmt::Join { j, body, rest, listed, params } => {
                     let label = self.label(j);
                     let saved = self.names.clone();
-                    let after = self.nested(0, body)?;
+                    let after = self.arrival(0,body,listed,params)?;
                     self.names = saved;
                     let first = self.nested(1, rest)?;
                     let looped = self.emit(Stmt::Loop(label, first));
@@ -1723,14 +1730,14 @@ impl Fx<'_, '_> {
                     out.push(after);
                     return Ok(None);
                 }
-                c::Stmt::Loop { l, body, rest, .. } => {
+                c::Stmt::Loop { l, body, rest, listed, params, exit_listed, exit_params, .. } => {
                     let label = self.label(l);
                     let saved = self.names.clone();
-                    let inner = self.nested(0, body)?;
+                    let inner = self.arrival(0,body,listed,params)?;
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
-                    let after = self.nested(1, rest)?;
+                    let after = self.arrival(1,rest,exit_listed,exit_params)?;
                     out.push(after);
                     return Ok(None);
                 }
@@ -2229,6 +2236,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             labels: FxMap::default(),
             next_label: 0,
             result_limit: None,
+            orders: Default::default(),
             shared: None,
             opened: vec![],
             scope: vec![],
@@ -2384,7 +2392,16 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => {
             fx.result_limit = postcondition::result_limit(cx.st, sig);
-            Some(fx.block(b)?)
+            let mut prefix = vec![];
+            if !sig.c_abi && sig.type_params.is_empty() && sig.generic.is_empty() {
+                fx.orders.sig = Some(sig);
+                for need in &sig.needs {
+                    fx.order(&need.ty, &[], true, &mut prefix);
+                }
+            }
+            let body = fx.prefixed(b, prefix)?;
+            fx.orders.finish(&mut fx.stmts, &params);
+            Some(body)
         }
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };

@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Scoped Core facts and Rust pointer attributes](ORDERS.md)
+
 [Checked guard folding and LLVM borrow attributes](GUARDS.md)
 
 [Matched JSON parsers, single-pass loops and DEFLATE bounds](streams/JSON.md)

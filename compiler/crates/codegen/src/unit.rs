@@ -770,6 +770,7 @@ fn eligible_body(
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
+            | Stmt::Order { .. }
             | Stmt::End(_)
             | Stmt::Abort
             | Stmt::Unreachable => {}

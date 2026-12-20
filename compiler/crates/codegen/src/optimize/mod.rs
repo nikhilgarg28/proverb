@@ -6,6 +6,7 @@ mod byte_map;
 mod facts;
 mod fuse;
 mod guards;
+mod orders;
 mod pipeline;
 mod progression;
 mod reduce;

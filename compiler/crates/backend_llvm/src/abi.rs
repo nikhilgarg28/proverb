@@ -154,15 +154,52 @@ impl Abi {
         {
             return;
         }
+        // With this pointer-free interface the only ways to expose a
+        // borrowed address are reborrowing, constructing an address or
+        // slice, and passing a place on to another function.
+        let leaf = !f.statements.iter().any(|s| {
+            matches!(
+                s,
+                Stmt::CaseShared(..)
+                    | Stmt::Assign(
+                        _,
+                        Value::Call(..) | Value::CallPtr(..) | Value::Address(_) | Value::Range(..)
+                    )
+            )
+        });
         for (a, ext) in f.params.iter().zip(&mut self.arg_ext) {
             // values.exclusive and values.exclusive.extent cover the call.
             // Two shared borrows may coincide. LLVM noalias constrains
             // locations modified during the call, so this remains legal.
             *ext = match a.mode {
                 Mode::Value => "",
+                Mode::Shared if leaf => "noalias readonly nocapture",
+                Mode::Mutable if leaf => "noalias nocapture",
                 Mode::Shared => "noalias readonly",
                 Mode::Mutable => "noalias",
             };
+        }
+    }
+    /// A direct borrow of a whole private stack slot inherits the exact
+    /// storage allocated by Lower::stack. A pointer to someone else's
+    /// storage or to a projected field does not inherit that guarantee.
+    pub(super) fn stack_borrows(&mut self, caller: &Function, layouts: &[Layout], args: &[Arg]) {
+        for (arg, pass) in args.iter().zip(&mut self.args) {
+            let (Arg::Shared(p) | Arg::Mutable(p), Pass::Scalar(ty)) = (arg, pass) else {
+                continue;
+            };
+            let Some(l) = p.as_local() else { continue };
+            if caller
+                .params
+                .iter()
+                .any(|a| a.local == l && a.mode != Mode::Value)
+            {
+                continue;
+            }
+            let bytes = layouts[caller.locals[l.0].ty.0].size;
+            if bytes > 0 {
+                *ty = format!("ptr noundef nonnull align 8 dereferenceable({bytes})");
+            }
         }
     }
     pub fn ret(&self) -> String {
@@ -249,7 +286,35 @@ mod tests {
             }
             abi.params()
         };
+        let mut call = Abi::new(
+            &p,
+            &layouts,
+            &[(Mode::Shared, TypeId(1)); 2],
+            f.result,
+            false,
+        );
+        f.locals.push(f.locals[0].clone());
+        call.stack_borrows(
+            &f,
+            &layouts,
+            &[
+                Arg::Shared(Place::local(LocalId(0))),
+                Arg::Shared(Place::local(LocalId(2))),
+            ],
+        );
+        assert_eq!(
+            call.params(),
+            ["ptr", "ptr noundef nonnull align 8 dereferenceable(1024)"]
+        );
         assert_eq!(attrs(&f, false), ["ptr", "ptr"]);
+        assert_eq!(
+            attrs(&f, true),
+            ["ptr noalias readonly nocapture", "ptr noalias nocapture"]
+        );
+        f.statements.push(Stmt::Assign(
+            Place::local(LocalId(1)),
+            Value::Call(0, vec![]),
+        ));
         assert_eq!(attrs(&f, true), ["ptr noalias readonly", "ptr noalias"]);
         f.linkage = Linkage::C;
         assert_eq!(attrs(&f, true), ["ptr", "ptr"]);
