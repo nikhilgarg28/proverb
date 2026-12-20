@@ -857,12 +857,13 @@ impl Env {
                             .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
                     } else {
                         inputs.structs.insert(path, &s.type_params);
-                        if s.indices.iter().all(|i| i.opaque) {
-                            env.models.insert(
-                                path.to_string(),
-                                LogicalAdt::of(&format!("{path}.model"), &s.type_params),
-                            );
-                        }
+                        // a struct's indices key its type, outside its
+                        // fields' values, so its model, which is of the
+                        // values, takes none of them (`types.param.index`)
+                        env.models.insert(
+                            path.to_string(),
+                            LogicalAdt::of(&format!("{path}.model"), &s.type_params),
+                        );
                     }
                 }
                 t::DeclKind::Enum(e) => {
@@ -910,6 +911,16 @@ impl Env {
                 env.own_models.insert(target, own);
             }
         }
+        // the models to come, before those whose fields do not lower yet
+        // are left out: a field's snapshot may be the shape of an aggregate
+        // elaborated below, and those are retried then
+        let declared: Vec<(String, LogicalAdt)> = aggregates
+            .iter()
+            .filter_map(|d| {
+                let path = d.path_of(d.path);
+                env.models.get(path).map(|m| (path.to_string(), m.clone()))
+            })
+            .collect();
         env.declare_models(&aggregates);
         // Each trait member, by its path: its type parameters start with
         // the trait's.
@@ -1126,36 +1137,74 @@ impl Env {
         // Drop checking needs the fields of runtime aggregates. Going
         // through every declaration here also lowers and discards bodies
         // before dispatch, even when a worker can reuse the whole result.
-        let mut adts = (vec![], vec![]);
-        for &d in &aggregates {
-            match &d.kind {
-                t::DeclKind::Struct(s) if !s.logical => {}
-                t::DeclKind::Enum(e) if !e.logical => {}
-                _ => continue,
-            }
-            match elaborate(st, &env, d) {
-                Ok(Elaborated::Struct(s)) => {
-                    let logical: Vec<(String, c::TmTree)> = s
-                        .fields
-                        .iter()
-                        .filter_map(|(f, u)| match u {
-                            c::Ty::Logical {
-                                ty: c::LogicalTy::Ty { r#type },
-                            } => Some((f.clone(), c::tree::tree(st, *r#type))),
-                            _ => None,
-                        })
-                        .collect();
-                    if !logical.is_empty() {
-                        env.logical_fields.insert(s.name.clone(), logical);
+        // A field's shape is its aggregate's as Core declares it, and a
+        // model's field may be such a shape: both are made in rounds, each
+        // taking those not made yet, until a round adds nothing.
+        let mut pending: Vec<&t::TypedDecl> = aggregates
+            .iter()
+            .copied()
+            .filter(|d| match &d.kind {
+                t::DeclKind::Struct(s) => !s.logical,
+                t::DeclKind::Enum(e) => !e.logical,
+                _ => false,
+            })
+            .collect();
+        loop {
+            let mut added = false;
+            let mut rest = vec![];
+            for d in pending {
+                match elaborate(st, &env, d) {
+                    Ok(Elaborated::Struct(s)) => {
+                        let logical: Vec<(String, c::TmTree)> = s
+                            .fields
+                            .iter()
+                            .filter_map(|(f, u)| match u {
+                                c::Ty::Logical {
+                                    ty: c::LogicalTy::Ty { r#type },
+                                } => Some((f.clone(), c::tree::tree(st, *r#type))),
+                                _ => None,
+                            })
+                            .collect();
+                        if !logical.is_empty() {
+                            env.logical_fields.insert(s.name.clone(), logical);
+                        }
+                        env.adts.0.push(s);
+                        added = true;
                     }
-                    adts.0.push(s)
+                    Ok(Elaborated::Enum(e)) => {
+                        env.adts.1.push(e);
+                        added = true;
+                    }
+                    Ok(_) => {}
+                    Err(_) => rest.push(d),
                 }
-                Ok(Elaborated::Enum(e)) => adts.1.push(e),
-                _ => {}
+            }
+            pending = rest;
+            // the models left out, again
+            let missing: Vec<&t::TypedDecl> = aggregates
+                .iter()
+                .copied()
+                .filter(|d| {
+                    let path = d.path_of(d.path);
+                    !env.models.contains_key(path) && declared.iter().any(|(p, _)| p == path)
+                })
+                .collect();
+            if !missing.is_empty() {
+                for d in &missing {
+                    let path = d.path_of(d.path);
+                    if let Some((_, m)) = declared.iter().find(|(p, _)| p == path) {
+                        env.models.insert(path.to_string(), m.clone());
+                    }
+                }
+                env.declare_models(&missing);
+                added |= missing
+                    .iter()
+                    .any(|d| env.models.contains_key(d.path_of(d.path)));
+            }
+            if !added || pending.is_empty() && missing.is_empty() {
+                break;
             }
         }
-        env.adts.0.extend(adts.0);
-        env.adts.1.extend(adts.1);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -2009,7 +2058,15 @@ fn elaborate_with_reads(
                 .map(|i| {
                     i.supers
                         .iter()
-                        .map(|(s, _)| c::Bound::new(env.core_trait(s)))
+                        .map(|(s, _)| {
+                            // a direct supertrait's application, else the
+                            // trait at `Self` alone
+                            supers
+                                .iter()
+                                .find(|b| b.r#trait == env.core_trait(s))
+                                .cloned()
+                                .unwrap_or_else(|| c::Bound::new(env.core_trait(s)))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -2352,7 +2409,7 @@ fn build_interface(
                     iface.params.push(q.name.clone());
                 }
             }
-            iface_supers(env, &path, &mut iface)?;
+            iface_supers(env, d, tr, &path, &mut iface)?;
             Some(iface)
         }
         _ => None,
@@ -2425,7 +2482,13 @@ fn where_super_dict(
 /// (`core.check.trait`): each after the supertraits its own interface
 /// takes, with its dictionary's type over `Self`'s model and theirs.
 /// `None` for a supertrait whose interface has other parameters.
-fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
+fn iface_supers(
+    env: &Env,
+    d: &t::TypedDecl,
+    tr: &t::TraitDecl,
+    path: &str,
+    iface: &mut Interface,
+) -> Option<()> {
     // every supertrait with an interface, transitively
     let mut closure: Vec<String> = vec![];
     let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
@@ -2460,6 +2523,22 @@ fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
     let me = c::TmTree::Var {
         x: c::kernel::model_name("Self"),
     };
+    // a direct supertrait applied to arguments, `PlaceMut<T, a>: Place<T, a>`
+    let applied: Vec<&t::TraitRef> = tr
+        .supertraits
+        .iter()
+        .filter(|b| {
+            let s = d.path_of(b.r#trait);
+            !(b.args.is_empty() && b.indices.is_empty())
+                && s != MODEL
+                && env.interfaces.contains_key(s)
+                && !chosen.iter().any(|c| c == s)
+                && iface.members.iter().any(|(_, ty)| {
+                    let x = c::kernel::dict_name("Self", &env.core_trait(s));
+                    ty.any_var(&|v| v == x)
+                })
+        })
+        .collect();
     for s in chosen {
         let si = &env.interfaces[&s];
         if si.params.len() != 1 + si.supers.len() {
@@ -2474,7 +2553,79 @@ fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
             .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
         iface.supers.push((s, ty));
     }
+    for b in applied {
+        let s = d.path_of(b.r#trait).to_string();
+        let ty = applied_super_dict(env, d, tr, iface, &s, b)?;
+        iface
+            .params
+            .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
+        iface.supers.push((s, ty));
+    }
     Some(())
+}
+
+/// The type of the dictionary of the supertrait `s`, applied as `b` to
+/// arguments over the trait's own parameters (`core.check.trait`): its
+/// interface at `Self`'s model, at the models of the arguments, and at
+/// their snapshot types for its hidden receiver and argument snapshots,
+/// which the trait's interface takes too. `None` for a supertrait whose
+/// interface takes other associated types or dictionaries.
+fn applied_super_dict(
+    env: &Env,
+    d: &t::TypedDecl,
+    tr: &t::TraitDecl,
+    iface: &mut Interface,
+    s: &str,
+    b: &t::TraitRef,
+) -> Option<c::TmTree> {
+    let si = &env.interfaces[s];
+    if !si.supers.is_empty() || si.params.len() != 1 + b.args.len() + si.assocs.len() {
+        return None;
+    }
+    let tys = Types::new(env, d);
+    // the snapshot type of an argument: a parameter's own, which the
+    // trait's interface then takes as its hidden argument snapshot
+    let mut needs: Vec<(String, String)> = vec![];
+    let snapshot = |u: t::TyId, needs: &mut Vec<(String, String)>| -> Option<c::TmTree> {
+        match d.ty(u) {
+            t::Ty::Param(n) => {
+                let i = tr.type_params.iter().position(|q| q.name == *n)?;
+                needs.push((format!("{ARGUMENT_SNAPSHOT}{i}"), n.clone()));
+                Some(c::TmTree::Var { x: n.clone() })
+            }
+            _ => tys.snapshot_type(d.node, u).ok(),
+        }
+    };
+    let mut vals = vec![me_model()];
+    for &u in &b.args {
+        vals.push(tys.image(d.node, u).ok()?);
+    }
+    for n in &si.assocs {
+        if n == RECEIVER_SNAPSHOT {
+            needs.push((RECEIVER_SNAPSHOT.into(), "Self".into()));
+            vals.push(c::TmTree::Var { x: "Self".into() });
+        } else if let Some(i) = argument_snapshot(n) {
+            vals.push(snapshot(*b.args.get(i)?, &mut needs)?);
+        } else {
+            return None;
+        }
+    }
+    // the hidden parameters the dictionary's type names, which this
+    // interface takes like its members' (`build_interface`)
+    for (assoc, param) in needs {
+        if !iface.assocs.contains(&assoc) {
+            let at = 1 + tr.type_params.len() + iface.assocs.len();
+            iface.assocs.push(assoc);
+            iface.params.insert(at, param);
+        }
+    }
+    Some(c::tree::apps(c::tree::c(&si.name, &[]), vals))
+}
+
+fn me_model() -> c::TmTree {
+    c::TmTree::Var {
+        x: c::kernel::model_name("Self"),
+    }
 }
 
 /// The logical family of a trait with no logical members or laws: over the
@@ -4068,6 +4219,11 @@ impl Types<'_> {
         if let t::ExprKind::Lit(lit) = &e.kind {
             return self.lit_at(e.node, e.ty, lit);
         }
+        if let t::ExprKind::Component { depth, index } = e.kind {
+            return Ok(c::TmTree::Var {
+                x: logic::component_name(depth, index),
+            });
+        }
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             // a call's logical argument that is no name (`R::empty()`):
             // the term, over the function's logical locals by their names
@@ -4082,6 +4238,14 @@ impl Types<'_> {
                         i < st.indices.len() || self.env.logical(self.d, st.locals[i].ty)
                     });
                 let mut s = logic::Scope::new(&logical, &modeled, &names);
+                return self.term(e, &mut s);
+            }
+            // in an implementation's head (`impl PlaceMut<T, a> for Grant<T,
+            // a, {full()}>`): over its logical parameters, by their names
+            if let t::DeclKind::Impl(i) = &self.d.kind {
+                let names: Vec<String> = i.locals.iter().map(|l| l.name.clone()).collect();
+                let logical: Vec<t::LocalId> = (0..i.locals.len() as u32).map(t::LocalId).collect();
+                let mut s = logic::Scope::new(&logical, &[], &names);
                 return self.term(e, &mut s);
             }
             let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
@@ -4840,7 +5004,7 @@ fn intrinsic_body(
     sig: &mut c::FnSig,
 ) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
     let i = sig.intrinsic.take().expect("an intrinsic");
-    let key = f
+    let Some(key) = f
         .attrs
         .lang
         .as_deref()
@@ -4853,7 +5017,9 @@ fn intrinsic_body(
                 k
             }
         })
-        .expect("an intrinsic's language item");
+    else {
+        return unsupported(node, "a primitive operation without its language item");
+    };
     let ins: Vec<c::Ty> = sig.params.iter().map(|p| p.1.1.clone()).collect();
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");

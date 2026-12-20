@@ -1009,7 +1009,10 @@ impl<'a> Emit<'a> {
                     if let Kind::Component(d, r) = self.view.kind(part)
                         && self.component(d, r).is_none()
                     {
-                        indices.push(self.result_part_hole(at, item, i, &full)?);
+                        let hole = self.result_part_hole(at, item, i, &full)?;
+                        self.terms[hole.0 as usize].kind =
+                            t::ExprKind::Component { depth: d, index: r };
+                        indices.push(hole);
                         continue;
                     }
                     // an index the typer keeps no term for, written as one
@@ -3652,6 +3655,21 @@ impl<'a> Emit<'a> {
                     }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
                         t::ExprKind::Lit(self.constant(n, id)?)
+                    }
+                    // `Type::NAME`: an implementation's constant, its value
+                    Some(Def::Member) => {
+                        let reader = crate::items::Reader::new(self.resolved);
+                        let Some((imp, k)) =
+                            crate::items::path_const(&reader, self.sigs, self.file, n)
+                        else {
+                            return unsupported(n, "this name as a value");
+                        };
+                        match crate::check::associated_value(&reader, self.sigs, imp, k) {
+                            Some(value) => t::ExprKind::Lit(literal(value)),
+                            None => {
+                                return unsupported(n, "a constant whose value is not a literal");
+                            }
+                        }
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = &self.sigs.adts[&id].variants[v as usize];

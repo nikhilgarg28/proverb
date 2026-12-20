@@ -1004,6 +1004,14 @@ pub enum ExprKind {
     /// `_` where a proof is expected: the proof is found later (the
     /// kernel fills it). Its type is the proof type expected.
     Hole,
+    /// In an index of a type inside a tuple type with no names of its
+    /// own, as a call's result (`types.tuple.dependent`): component
+    /// `index` of the tuple type `depth` tuple types out from the innermost
+    /// one around it.
+    Component {
+        depth: u32,
+        index: u32,
+    },
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {

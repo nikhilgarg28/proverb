@@ -826,13 +826,13 @@ pub logic fn set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> List<T> {
     }
 }
 
-// `n` copies of `x`
-#[decreases(n)]
-pub logic fn repeat<T: Logical + Copy>(x: T, n: Nat) -> List<T> {
-    if decide!(n === 0) {
-        List::Nil
-    } else {
-        List::Cons(x, repeat(x, n - 1))
+// Whether every element of `l` is `x`. (`n` copies of `x` are the list of
+// length `n` for which this holds; a generic fn with a measure does not
+// elaborate yet, so there is no `repeat`.)
+pub logic fn every_is<T: Logical + Copy>(l: List<T>, x: T) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(h, rest) => h === x && every_is(rest, x),
     }
 }
 

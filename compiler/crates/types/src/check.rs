@@ -24,7 +24,7 @@ use crate::ty::{
     Store, Ty, Types,
 };
 pub(crate) use by::operation;
-pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
+pub(crate) use patterns::{ConstValue, associated_value, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -6614,6 +6614,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
                 {
                     self.mk(Kind::Nat)
+                } else if let Some((imp, k)) =
+                    crate::items::path_const(&self.cx.reader, self.cx.sigs, self.file, n)
+                {
+                    // a constant is of the type it is declared with
+                    self.cx.sigs.impls[imp.0 as usize].consts[k].2
                 } else {
                     self.unknown()
                 }

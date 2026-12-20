@@ -6,7 +6,7 @@
 // functions of `std::heap` to be built.
 
 use foundation::logical;
-use foundation::logical::{repeat, skip};
+use foundation::logical::{every_is, skip};
 use foundation::mem::{full, Loc, layout_size};
 use std::alloc::Raw;
 use std::heap::{Bytes, Grants, Slot, Spent, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
@@ -32,7 +32,7 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     split: @(c === l + spare),
     cells: Grants<T, a, c, {full()}>,
     full: @(all_init(logical::take(cells.slots, l))),
-    empty: @(skip(cells.slots, l) === repeat(snap!(Slot::Uninit), spare)),
+    empty: @(every_is(skip(cells.slots, l), snap!(Slot::Uninit))),
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
@@ -67,11 +67,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
-        // GAP: associated constants of a primitive (`usize::MAX`) have no
-        // type yet (types: `Def::Member` paths are unknown); `!0usize` is
-        // the same value.
         let cap = if size_of<T>() == 0 {
-            !0usize
+            usize::MAX
         } else {
             0
         };
@@ -247,7 +244,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(
             alloc: &mut A,
             @(c === cap && n === c * layout_size<T>() && rest.origin() === A::id()),
-            @(cells.slots === repeat(snap!(Slot::Uninit), c)),
+            @(every_is(cells.slots, snap!(Slot::Uninit))),
         )
     {
         let bytes = Bytes::from_grants(cells, rest);

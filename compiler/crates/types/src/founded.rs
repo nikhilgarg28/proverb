@@ -955,6 +955,36 @@ pub(crate) fn relation_evidence(
         .then_some(crate::check::CallImpl::Bound(goal))
 }
 
+/// A trait's parameters are its receiver then its own, of which an
+/// application names only the types: a logical index is a hole of
+/// unknown type, since types never match on one (`TraitSig::generics`).
+pub(crate) fn trait_head(
+    store: &mut crate::ty::Types<'_>,
+    t: &crate::items::TraitSig,
+    receiver: Ty,
+    arguments: &[Ty],
+) -> Vec<Ty> {
+    let mut arguments = arguments.iter().copied();
+    std::iter::once(receiver)
+        .chain(t.generics.iter().map(|g| match g.kind {
+            GenericKind::Logical => store.mk(Kind::Unknown),
+            _ => arguments.next().unwrap_or_else(|| store.mk(Kind::Unknown)),
+        }))
+        .collect()
+}
+/// A bound names all of a trait's parameters; its application keeps
+/// the types.
+pub(crate) fn trait_types(t: &crate::items::TraitSig, arguments: Vec<Ty>) -> Vec<Ty> {
+    if arguments.len() != t.generics.len() {
+        return arguments;
+    }
+    arguments
+        .into_iter()
+        .zip(&t.generics)
+        .filter_map(|(a, g)| (g.kind != GenericKind::Logical).then_some(a))
+        .collect()
+}
+
 /// What meets each `where` bound of the trait an implementation
 /// implements (a bound whose receiver is not one of the trait's
 /// parameters), at the implementation's type and arguments, in the trait's
@@ -974,9 +1004,7 @@ pub(crate) fn where_evidence(
     let Some(tr) = sigs.traits.get(&app.interface) else {
         return Vec::new();
     };
-    let head: Vec<Ty> = std::iter::once(app.receiver)
-        .chain(app.arguments.iter().copied())
-        .collect();
+    let head = trait_head(store, tr, app.receiver, &app.arguments);
     let mut solver = Solver {
         sigs,
         own: Some(id),
@@ -1018,9 +1046,7 @@ pub(crate) fn super_evidence(
     let Some(tr) = sigs.traits.get(&app.interface) else {
         return Vec::new();
     };
-    let head: Vec<Ty> = std::iter::once(app.receiver)
-        .chain(app.arguments.iter().copied())
-        .collect();
+    let head = trait_head(store, tr, app.receiver, &app.arguments);
     let mut solver = Solver {
         sigs,
         own: Some(id),
@@ -1050,21 +1076,25 @@ pub(crate) fn super_evidence(
             .filter(|r| matches!(store.kind(r.receiver), Kind::Param(0)))
             .collect();
         for r in on_self {
-            let goal = TraitApplication {
-                interface: r.interface,
-                receiver: store.subst(r.receiver, &head),
-                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
-            };
-            if goals.iter().any(|g| g.interface == goal.interface) {
+            let receiver = store.subst(r.receiver, &head);
+            let arguments: Vec<Ty> = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
+            if goals.iter().any(|g| g.interface == r.interface) {
                 continue;
             }
-            if let Some(s) = sigs.traits.get(&goal.interface) {
-                let next = std::iter::once(goal.receiver)
-                    .chain(goal.arguments.iter().copied())
-                    .collect();
-                todo.push((s, next));
-            }
-            goals.push(goal);
+            let arguments = match sigs.traits.get(&r.interface) {
+                Some(s) => {
+                    let arguments = trait_types(s, arguments);
+                    let next = trait_head(store, s, receiver, &arguments);
+                    todo.push((s, next));
+                    arguments
+                }
+                None => arguments,
+            };
+            goals.push(TraitApplication {
+                interface: r.interface,
+                receiver,
+                arguments,
+            });
         }
     }
     goals.retain(|g| logical(sigs, store, &g.interface, 0));

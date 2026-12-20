@@ -409,6 +409,11 @@ pub struct ImplSig {
     /// space. Derived after merging files, never given fake syntax nodes.
     #[serde(default)]
     pub inherited: Vec<(String, Ty)>,
+    /// An implementation with no trait: its associated constants, each by
+    /// its name, its declaration's node and its declared type
+    /// (`Type::NAME`).
+    #[serde(default)]
+    pub consts: Vec<(String, u32, Ty)>,
 }
 
 impl TraitSig {
@@ -4112,6 +4117,9 @@ fn merge(
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
                 imp.self_ty = mv(imp.self_ty);
+                for (_, _, t) in &mut imp.consts {
+                    *t = mv(*t);
+                }
                 if let Some(args) = &mut imp.interface_args {
                     for arg in args {
                         *arg = mv(*arg);
@@ -4405,6 +4413,19 @@ fn implementation(
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
+    // its associated constants (`items.impl.const`), each by its name, its
+    // declaration and the type it is declared with
+    let consts: Vec<(String, u32, Ty)> = n
+        .child(K::ItemList)
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == K::ConstItem)
+        .filter_map(|c| {
+            let name = c.child(K::Ident)?.text(text).to_string();
+            let tnode = c.children().find(|t| is_type_node(t.kind()))?;
+            Some((name, c.index(), lower.ty(tnode)))
+        })
+        .collect();
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
     if let Some(i) = iface
@@ -4445,6 +4466,7 @@ fn implementation(
         methods: Vec::new(),
         associated,
         inherited: Vec::new(),
+        consts,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4468,6 +4490,59 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
+}
+
+/// The associated constant `name` of the type `base` names, `usize::MAX`:
+/// one an implementation with no trait for that type declares, and that
+/// implementation. Only an implementation with no parameters is looked in,
+/// so the constant's declared type is its type wherever it is named.
+pub(crate) fn associated_const(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    base: Def,
+    name: &str,
+) -> Option<(ImplId, usize)> {
+    sigs.impls.iter().enumerate().find_map(|(i, imp)| {
+        if imp.interface.is_some() || !imp.generics.is_empty() {
+            return None;
+        }
+        let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
+        // the type the implementation is written for, by what its name is
+        let head = reader
+            .node(imp.file, imp.node)
+            .children()
+            .find(|c| is_type_node(c.kind()))?;
+        let tok = head
+            .children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .last()?
+            .children()
+            .find(|c| c.kind() == K::Ident)?;
+        (reader.def(imp.file, tok.index()) == Some(base)).then_some((ImplId(i as u32), k))
+    })
+}
+
+/// The associated constant a value path `Type::NAME` in `file` names
+/// ([`associated_const`]).
+pub(crate) fn path_const(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<(ImplId, usize)> {
+    let names: Vec<Node<'_>> = path
+        .children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .filter_map(|seg| {
+            seg.children()
+                .find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
+        })
+        .collect();
+    let [.., qualifier, last] = names.as_slice() else {
+        return None;
+    };
+    let base = reader.def(file, qualifier.index())?;
+    associated_const(reader, sigs, base, last.text(reader.text(file)))
 }
 
 /// Each generic's type where it is a logical parameter that is not an

@@ -760,6 +760,17 @@ impl Types<'_> {
             {
                 Sort::Other(ty)
             }
+            // a run-time struct or enum without a model is seen by its
+            // snapshot (`types.logical.snapshot`)
+            t::Ty::Adt { path, .. }
+                if {
+                    let p = self.d.path_of(*path);
+                    self.env.adts.0.iter().any(|d| d.name == p)
+                        || self.env.adts.1.iter().any(|d| d.name == p)
+                } =>
+            {
+                Sort::Other(ty)
+            }
             _ => return unsupported(node, "a logical value of this type"),
         })
     }
@@ -857,6 +868,20 @@ impl Types<'_> {
             // a runtime struct whose indices are all of opaque logical
             // types (`Lifetime`) has a model that does not take them
             // (`types.logical.opaque`)
+            // a run-time struct or enum without a model is seen by its
+            // snapshot (`types.logical.snapshot`)
+            t::Ty::Adt { path, .. }
+                if !self.env.models.contains_key(self.d.path_of(*path))
+                    && !self.env.logical_adts.contains_key(self.d.path_of(*path))
+                    && !self.env.bound.contains_key(self.d.path_of(*path))
+                    && {
+                        let p = self.d.path_of(*path);
+                        self.env.adts.0.iter().any(|d| d.name == p)
+                            || self.env.adts.1.iter().any(|d| d.name == p)
+                    } =>
+            {
+                self.snapshot_type(node, ty)
+            }
             t::Ty::Adt { path, indices, .. }
                 if !indices.is_empty() && !self.env.models.contains_key(self.d.path_of(*path)) =>
             {
@@ -3901,6 +3926,14 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
+            // a pointer's snapshot names its target's snapshot type, as a
+            // field's shape does (`Kernel.shapeOfTy`)
+            t::Ty::Ptr(target) => Ok(t_::app(
+                t_::c("Ptr", &[]),
+                self.snapshot_type(node, *target)?,
+            )),
+            // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
+            t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
@@ -3934,10 +3967,17 @@ impl Types<'_> {
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
         match self.d.ty(ty) {
+            // each component under the binders of those before it, which
+            // an index inside it names as `$component0.j`, a tuple type
+            // further out as `$component{d+1}.j` (`types.tuple.dependent`)
             t::Ty::Tuple(ts) if !ts.is_empty() => {
                 let parts = ts
                     .iter()
-                    .map(|u| self.snapshot_shape(node, *u, active))
+                    .enumerate()
+                    .map(|(k, u)| {
+                        let shape = self.snapshot_shape(node, *u, active)?;
+                        Ok(component_binders(shape, k))
+                    })
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
@@ -3946,7 +3986,9 @@ impl Types<'_> {
                 args,
                 indices,
             } => {
-                let _ = indices;
+                // the index terms a logical field may mention; where one
+                // does not lower, a field that mentions it is not shaped
+                let indices = self.index_tms(node, indices).ok();
                 let shapes = args
                     .iter()
                     .map(|a| self.snapshot_shape(node, *a, active))
@@ -3961,7 +4003,14 @@ impl Types<'_> {
                             .ok()
                     })
                     .collect();
-                self.named_shape_at(node, &self.path(*path), &shapes, &models, active)
+                self.named_shape_at(
+                    node,
+                    &self.path(*path),
+                    &shapes,
+                    &models,
+                    indices.as_deref(),
+                    active,
+                )
             }
             _ => Ok(c::ShapeTree::Scalar {
                 r#type: Box::new(self.snapshot_type(node, ty)?),
@@ -3978,19 +4027,22 @@ impl Types<'_> {
         args: &[c::ShapeTree],
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
-        self.named_shape_at(node, name, args, &[], active)
+        self.named_shape_at(node, name, args, &[], None, active)
     }
 
     /// [`Self::named_shape`] with the type arguments' model types, which a
     /// logical field of a type parameter's model type (`ModelOf<a>`) has
-    /// (`Kernel.shapeOfTy`). A field's type that mentions an index is not
-    /// shaped here.
+    /// (`Kernel.shapeOfTy`), and its index terms, which a logical field's
+    /// type may mention (`Kernel.fieldsAt`). Without them, a field's type
+    /// that mentions an index is not shaped here: the shape of the other
+    /// fields does not depend on the indices.
     fn named_shape_at(
         &self,
         node: t::NodeId,
         name: &str,
         args: &[c::ShapeTree],
         models: &[Option<c::TmTree>],
+        indices: Option<&[c::TmTree]>,
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
         if active.iter().any(|a| a == name) {
@@ -4037,6 +4089,15 @@ impl Types<'_> {
                     .zip(models)
                     .filter_map(|(q, m)| Some((k::model_name(&q.name), m.clone()?))),
             );
+            let given = indices.is_some_and(|is| is.len() == d.indices.len());
+            if given {
+                terms.extend(
+                    d.indices
+                        .iter()
+                        .cloned()
+                        .zip(indices.unwrap().iter().cloned()),
+                );
+            }
             let logical = self.env.logical_fields.get(name);
             let fields = d
                 .fields
@@ -4046,7 +4107,7 @@ impl Types<'_> {
                     let written = logical.and_then(|fs| fs.iter().find(|(g, _)| g == f));
                     if let Some((_, ty)) = written {
                         let open = |x: &str| {
-                            d.indices.iter().any(|i| i == x)
+                            !given && d.indices.iter().any(|i| i == x)
                                 || d.type_params.iter().enumerate().any(|(j, q)| {
                                     k::model_name(&q.name) == x
                                         && models.get(j).is_none_or(Option::is_none)
@@ -4075,11 +4136,6 @@ impl Types<'_> {
                                 c::ShapeTree::Scalar { r#type: ty }
                             },
                         ));
-                    }
-                    if !d.indices.is_empty()
-                        && matches!(u, c::Ty::Named { indices, .. } if !indices.is_empty())
-                    {
-                        return unsupported(node, "the snapshot type of an indexed type");
                     }
                     Ok((f.clone(), self.core_shape(node, u, &sub, active)?))
                 })
@@ -4128,11 +4184,9 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
-            c::Ty::Named {
-                name,
-                args,
-                indices,
-            } if indices.is_empty() => {
+            // the shape of an indexed type's fields that do not mention
+            // its indices (`Self::named_shape_at`)
+            c::Ty::Named { name, args, .. } => {
                 let args = args
                     .iter()
                     .map(|a| self.core_shape(node, a, sub, active))
@@ -4676,7 +4730,7 @@ impl Types<'_> {
                 let Some(w) = w else { continue };
                 let h = self.d.term(h);
                 let same = match (&w.kind, &h.kind) {
-                    (t::ExprKind::Hole, _) => continue,
+                    (t::ExprKind::Hole | t::ExprKind::Component { .. }, _) => continue,
                     (t::ExprKind::Local(x), t::ExprKind::Local(y)) => x == y,
                     (t::ExprKind::Lit(x), t::ExprKind::Lit(y)) => x == y,
                     _ => {
@@ -6277,12 +6331,29 @@ impl Types<'_> {
         let mut proof_sites = None;
         let mut fuel = None;
         let mut recursive = false;
+        let mut pending = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
                 Some(name) => t_::c(name, &[]),
                 None => return unsupported(node, "this language item in logic"),
             },
+            // Declared in a standard crate with its body still to be
+            // written (`mod.std.pending`): an opaque definition, so that a
+            // proof sees its type and nothing else. Its value is any value
+            // of the type, which no proof can observe.
+            (None, None) if !self.env.source_logic.contains_key(path) => {
+                pending = true;
+                match self.inhabitant(&ret, 8) {
+                    Some(v) => v,
+                    None => {
+                        return unsupported(
+                            node,
+                            "a logic fn still to be written whose result type has no plain value",
+                        );
+                    }
+                }
+            }
             (None, None) => return unsupported(node, "a logic fn without a body"),
             (Some(b), _) => {
                 let mut scope = new_scope();
@@ -6429,11 +6500,12 @@ impl Types<'_> {
             holes,
             fuel,
             elided: with_body && f.body.is_none(),
-            opaque: !own
-                && self
-                    .env
-                    .source_logic
-                    .contains_key(self.d.path_of(self.d.path)),
+            opaque: pending
+                || !own
+                    && self
+                        .env
+                        .source_logic
+                        .contains_key(self.d.path_of(self.d.path)),
             arity: binders.len() + domains.len(),
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
@@ -6444,6 +6516,43 @@ impl Types<'_> {
                 2
             },
         })
+    }
+
+    /// A closed value of the logical type `ty`, for the opaque body of a
+    /// logic fn still to be written (`mod.std.pending`): `True` for a
+    /// proposition, `0`, `false`, a constant function, or the first
+    /// constructor of a logical struct or enum without parameters whose
+    /// fields all have one. `None` for a proof's type or anything else.
+    fn inhabitant(&self, ty: &c::TmTree, depth: u32) -> Option<c::TmTree> {
+        use c::TmTree as T;
+        let depth = depth.checked_sub(1)?;
+        match ty {
+            T::Sort { u: 0 } => Some(t_::c("True", &[])),
+            T::Pi { domain, body } => Some(T::Lam {
+                domain: domain.clone(),
+                body: Box::new(self.inhabitant(body, depth)?),
+            }),
+            T::Const { name, .. } => match name.as_str() {
+                "Nat" => Some(T::Nat { n: "0".into() }),
+                "Bool" => Some(t_::c("Bool.false", &[])),
+                "Int" => Some(t_::app(t_::c("Int.ofNat", &[]), T::Nat { n: "0".into() })),
+                _ => {
+                    let adt = self
+                        .env
+                        .logical_adts
+                        .values()
+                        .find(|a| a.name == *name && a.params.is_empty())?;
+                    adt.ctors.iter().find_map(|(ctor, fields)| {
+                        let values = fields
+                            .iter()
+                            .map(|(_, f)| self.inhabitant(f, depth))
+                            .collect::<Option<Vec<_>>>()?;
+                        Some(t_::apps(t_::c(&format!("{name}.{ctor}"), &[]), values))
+                    })
+                }
+            },
+            _ => None,
+        }
     }
 
     fn under_all<T>(
@@ -7113,4 +7222,38 @@ mod model_tests {
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
     }
+}
+
+/// The name an index term gives component `index` of the tuple type
+/// `depth` tuple types out (`t::ExprKind::Component`).
+pub(super) fn component_name(depth: u32, index: u32) -> String {
+    format!("$component{depth}.{index}")
+}
+
+/// The shape of component `k` of a tuple type: each mention of an earlier
+/// component of this tuple, the bound variable of that component (the
+/// nearest innermost), and each of a tuple further out, one tuple nearer.
+fn component_binders(shape: c::ShapeTree, k: usize) -> c::ShapeTree {
+    let before: Vec<(String, u32)> = (0..k)
+        .rev()
+        .enumerate()
+        .map(|(i, j)| (component_name(0, j as u32), i as u32))
+        .collect();
+    let shape = shape.bind_names(&before, 0);
+    let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    shape.any_var(&|x| {
+        seen.borrow_mut().insert(x.to_string());
+        false
+    });
+    let outer: Vec<(String, c::TmTree)> = seen
+        .into_inner()
+        .into_iter()
+        .filter_map(|x| {
+            let (d, j) = x.strip_prefix("$component")?.split_once('.')?;
+            let d: u32 = d.parse().ok().filter(|&d| d > 0)?;
+            let to = format!("$component{}.{j}", d - 1);
+            Some((x, c::TmTree::Var { x: to }))
+        })
+        .collect();
+    shape.subst(&outer)
 }
