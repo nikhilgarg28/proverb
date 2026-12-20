@@ -1,3 +1,4 @@
+mod callbacks;
 use crate::{build_options::Options, timings::Timings};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
 use std::path::{Path, PathBuf};
@@ -464,8 +465,20 @@ fn resolve_manifest_sources(
     mut parsed: Vec<proverb_syntax::Parsed>,
     mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
     edges: Vec<proverb_resolve::CrateEdges>,
+    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
 ) -> Result<proverb_resolve::Resolved> {
-    Ok(match prefix {
+    let callbacks = parsed.iter().any(|p| {
+        p.tree.all().any(|n| {
+            n.kind() == proverb_syntax::Kind::Args
+                && n.child(proverb_syntax::Kind::ClosureExpr).is_some()
+        })
+    });
+    let clients = parsed.len();
+    let packages = sources.len();
+    if prefix.is_none() {
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+    }
+    let resolve = |sources, parsed, organization, edges| match prefix {
         Some(prefix) => proverb_resolve::resolve_organized_beside(
             &prefix.resolved,
             sources,
@@ -474,17 +487,51 @@ fn resolve_manifest_sources(
             edges,
             options.threads,
         ),
-        None => {
-            add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
-            proverb_resolve::resolve_organized(
-                sources,
-                parsed,
-                organization,
-                edges,
-                options.threads,
-            )
+        None => proverb_resolve::resolve_organized(
+            sources,
+            parsed,
+            organization,
+            edges,
+            options.threads,
+        ),
+    };
+    // Infer contextual callback signatures from ordinary calls. This pass
+    // never admits code. Resolve and check the expanded package as usual.
+    if callbacks {
+        let provisional = resolve(
+            sources.clone(),
+            parsed.clone(),
+            organization.clone(),
+            edges.clone(),
+        );
+        if provisional.errors() == 0 {
+            let checked = match prefix {
+                Some(prefix) => proverb_types::check_beside_prefix(
+                    &prefix.types,
+                    &provisional,
+                    options.threads,
+                    true,
+                    options.target,
+                ),
+                None => proverb_types::check_for_target(
+                    &provisional,
+                    options.threads,
+                    true,
+                    options.target,
+                ),
+            };
+            let first = parsed.len() - clients;
+            let first_package = sources.len() - packages;
+            callbacks::lower(
+                &provisional,
+                &checked,
+                &mut sources[first_package..],
+                &mut parsed[first..],
+                wrappers,
+            );
         }
-    })
+    }
+    Ok(resolve(sources, parsed, organization, edges))
 }
 
 pub fn resolve_manifest(
@@ -507,6 +554,7 @@ pub fn resolve_manifest(
         parsed,
         organization,
         graph.edges,
+        &mut [],
     )
 }
 
@@ -603,6 +651,7 @@ pub fn load_in(
                 parsed,
                 organization,
                 graph.edges,
+                &mut report_wrappers,
             )
         })?;
         (resolved, inputs)

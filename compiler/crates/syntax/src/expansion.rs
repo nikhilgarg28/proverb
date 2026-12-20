@@ -191,3 +191,94 @@ mod tests {
         assert_eq!((tree.len(), text), before);
     }
 }
+
+/// Replace disjoint expressions without reparsing the selected module.
+/// Selection has already normalized attributes and removed inactive items.
+/// Remap both text and tree offsets, including pre-selection ordinals.
+pub fn expand_callbacks(
+    parsed: &mut crate::Parsed,
+    text: &mut String,
+    mut edits: Vec<(u32, Tokens, Tokens)>,
+    remap: impl FnOnce(&[u32], &dyn Fn(u32) -> u32),
+) -> bool {
+    if edits.is_empty() || !parsed.diags.is_empty() {
+        return false;
+    }
+    edits.sort_by_key(|e| e.0);
+    let mut source = String::new();
+    let mut suffix = Tokens::default();
+    let mut tree = Tree { elems: Vec::new() };
+    let mut shifts = vec![(0, 0i64)];
+    let mut indices = vec![0; parsed.tree.len() + 1];
+    let mut retained = Vec::new();
+    let mut prev = 0;
+    let mut edits = edits.into_iter().peekable();
+    let mut i = 0;
+    while i < parsed.tree.len() {
+        indices[i] = tree.len() as u32;
+        let node = parsed.tree.node(i as u32);
+        let Some((_, mut replacement, decl)) = edits.next_if(|e| e.0 == i as u32) else {
+            retained.push(i);
+            tree.elems.push(parsed.tree.elems[i]);
+            i += 1;
+            continue;
+        };
+        let span = node.span();
+        if span.start < prev || node.kind() != Kind::ClosureExpr {
+            return false;
+        }
+        source.push_str(&text[prev as usize..span.start as usize]);
+        let end = replacement.text_len();
+        replacement.tokens.push(lex::Tok {
+            kind: Kind::Eof,
+            start: end,
+            end,
+        });
+        let mut parser = P::new(&replacement.spellings, &replacement.tokens, vec![]);
+        parser.expr();
+        let (expr, errors) = parser.finish();
+        if !errors.is_empty() {
+            return false;
+        }
+        let base = tree.len() as u32;
+        for mut elem in expr.elems {
+            elem.next += base;
+            elem.start += source.len() as u32;
+            elem.end += source.len() as u32;
+            tree.elems.push(elem);
+        }
+        source.push_str(&replacement.spellings);
+        source.extend(text[span.start as usize..span.end as usize].matches('\n'));
+        prev = span.end;
+        shifts.push((prev, source.len() as i64 - i64::from(prev)));
+        suffix.splice(&decl);
+        i = node.end_index() as usize;
+    }
+    if edits.next().is_some() {
+        return false;
+    }
+    indices[i] = tree.len() as u32;
+    let translate = |at: u32| {
+        let k = shifts.partition_point(|s| s.0 <= at);
+        (i64::from(at) + shifts[k - 1].1) as u32
+    };
+    for i in retained {
+        let old = parsed.tree.elems[i];
+        let elem = &mut tree.elems[indices[i] as usize];
+        elem.start = translate(old.start);
+        elem.end = translate(old.end);
+        elem.next = indices[old.next as usize];
+    }
+    source.push_str(&text[prev as usize..]);
+    if suffix.append_items(&mut tree, &mut source).is_err() {
+        return false;
+    }
+    for (at, _) in parsed.ordinals.iter_mut().flatten() {
+        *at = translate(*at);
+    }
+    remap(&indices, &translate);
+    parsed.tree = tree;
+    parsed.comments.clear();
+    *text = source;
+    true
+}

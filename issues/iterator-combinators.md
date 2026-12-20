@@ -37,3 +37,29 @@ The owner chose IntoIterator as the canonical name. RFC 0093 records
 the generic adapter and projected output failures, the default method
 and blanket implementation probes, and a possible opt-in generation
 mechanism. The supertrait change remains open.
+
+### 2026-12-20, implementing a stored mapper
+
+The draft implementation uses the named-parameter pattern in RFC 0044,
+rule 1. An implementation bound containing `I::Item` can hide an
+arbitrarily large type. Introducing `A` only in the bounds leaves the
+same problem. Put it in the implemented type as well.
+
+```proverb
+impl<A, I: Iterator<Item = A>, F: Mapper<A>> Iterator for Map<I, F, A> {
+    type Item = A;
+    // ...
+}
+```
+
+The source and mapper are the only fields. The source fixes A for callers.
+Both trait obligations have smaller receivers than the implementation
+head. No change to termination checking or iterator-specific rule is
+needed. The same pattern works for other source and callback traits.
+
+For now the entry point is an inherent method on `Iter<I, A>`, with a
+second inherent method for chaining on `Map<I, F, A>`. A default method
+with `F: Mapper<Self::Item>` reached P0907 during Core checking in the
+prototype. Investigate generic bound elaboration before moving these
+methods to Iterator. The runnable subset takes a same-type mapper.
+Type-changing adapters still need a way to infer their output.
