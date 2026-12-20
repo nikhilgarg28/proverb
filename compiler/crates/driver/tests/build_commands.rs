@@ -2890,7 +2890,7 @@ fn into_iterator_preserves_progress_and_count_requires_abort() {
     let source = r#"
 use std::IntoIterator;
 fn convert<I: IntoIterator>(x: I) -> I::IntoIter {
-    <I as std::iter::IntoIterator>::into_iter(x)
+    <I as std::IntoIterator>::into_iter(x)
 }
 fn main() -> u32 {
     let mut it = 2u32..6u32;
