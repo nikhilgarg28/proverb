@@ -1,0 +1,15 @@
+// With all high bits clear, subtracting 32 in each byte raises a high bit
+// on the first control byte. XOR maps the two delimiters to zero, so
+// subtracting one also raises a high bit there. Any hit uses scalar parsing.
+fn plain(x: &[u8; 2097152], p: u32, n: u32) -> u32 {
+    if p.wrapping_add(8) <= n {
+        let w = word(&x, p as usize);
+        let controls = w.wrapping_sub(0x2020202020202020);
+        let quotes = (w ^ 0x2222222222222222).wrapping_sub(0x0101010101010101);
+        let escapes = (w ^ 0x5c5c5c5c5c5c5c5c).wrapping_sub(0x0101010101010101);
+        if ((w | controls | quotes | escapes) & 0x8080808080808080) == 0 {
+            return 8;
+        }
+    }
+    0
+}

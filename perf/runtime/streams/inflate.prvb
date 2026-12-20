@@ -1,0 +1,392 @@
+fn checksum_matches(x: &[u8; 2097152], n: u32, digest: u32) -> bool {
+    let end = n as usize;
+    if end >= 4 && end <= 2097152 {
+        return x[end - 4] == u8::truncate(digest >> 24) && x[end - 3] == u8::truncate(digest >> 16)
+            && x[end - 2] == u8::truncate(digest >> 8)
+            && x[end - 1] == u8::truncate(digest);
+    }
+    false
+}
+
+// RFC 1951. Table entries always store code length in the low four bits.
+// The caller supplies initialized buffers. Lookahead can see padding, but no bit
+// past the stream may be consumed (including in the final symbol).
+fn peek(x: &[u8; 2097152], pos: u32) -> u32 {
+    let i = (pos >> 3) as usize;
+    if i < 2097149 {
+        let a = (x[i] as u32) | ((x[i + 1] as u32).wrapping_shl(8));
+        let b = (x[i + 2] as u32) | ((x[i + 3] as u32).wrapping_shl(8));
+        return (a | b.wrapping_shl(16)) >> (pos & 7);
+    }
+    0
+}
+
+fn mask(bits: u32) -> u32 {
+    1u32.wrapping_shl(bits).wrapping_sub(1)
+}
+
+// Translate ranges once per symbol. Bits 4..7 hold the extra width
+// and the high bits hold the base. Lengths carry an offset of 256
+// to leave literals and the end marker distinguishable. Reserved
+// symbols keep an invalid zero entry.
+fn metadata(kind: u32, sym: u32, len: u32) -> u32 {
+    let mut base = sym;
+    let mut width = 0u32;
+    if kind == 1 && sym > 256 {
+        if sym > 285 {
+            return 0;
+        }
+        base = sym.wrapping_add(2);
+        if sym == 285 {
+            base = 514;
+        }
+        if sym >= 265 && sym < 285 {
+            width = sym.wrapping_sub(261) >> 2;
+            base = (sym.wrapping_sub(265) & 3).wrapping_add(4).wrapping_shl(width)
+                .wrapping_add(259);
+        }
+    }
+    if kind == 2 {
+        if sym >= 30 {
+            return 0;
+        }
+        base = sym.wrapping_add(1);
+        if sym >= 4 {
+            width = (sym >> 1).wrapping_sub(1);
+            base = (sym & 1).wrapping_add(2).wrapping_shl(width).wrapping_add(1);
+        }
+    }
+    base.wrapping_shl(8) | width.wrapping_shl(4) | len
+}
+
+fn decoded(kind: u32, entry: u32) -> u32 {
+    if predecode() || entry == 0 {
+        return entry;
+    }
+    metadata(kind, entry >> 4, entry & 15)
+}
+
+// kind 0 is the code-length alphabet, 1 literals and lengths, 2 distances.
+fn build(lens: &[u32; 320], start: usize, end: usize, table: &mut [u32; 32768], kind: u32) -> u32 {
+    let mut counts = [0u32; 16];
+    let mut next = [0u32; 16];
+    let mut width = 0u32;
+    let mut i = start;
+    while i < end {
+        if i < 320 {
+            let len = lens[i];
+            let k = len as usize;
+            if k < 16 {
+                if k > 0 {
+                    counts[k] = counts[k].wrapping_add(1);
+                    if len > width {
+                        width = len;
+                    }
+                }
+            } else {
+                return 4294967295;
+            }
+        }
+        i = i.wrapping_add(1);
+    }
+    let mut code = 0u32;
+    let mut j = 1usize;
+    while j < 16 {
+        code = code.wrapping_shl(1);
+        next[j] = code;
+        code = code.wrapping_add(counts[j]);
+        j = j + 1;
+    }
+    if code != 32768 {
+        if kind == 0 || width > 1 || code > 32768 {
+            return 4294967295;
+        }
+        table[0] = 0;
+        table[1] = 0;
+    }
+    let size = 1u32.wrapping_shl(width);
+    i = start;
+    while i < end {
+        if i < 320 {
+            let len = lens[i];
+            let k = len as usize;
+            if k > 0 && k < 16 {
+                let mut v = next[k];
+                next[k] = v.wrapping_add(1);
+                let mut r = 0u32;
+                let mut left = len;
+                while left > 0 {
+                    r = r.wrapping_shl(1) | (v & 1);
+                    v = v >> 1;
+                    left = left - 1;
+                }
+                let sym = u32::truncate(i.wrapping_sub(start));
+                let mut entry = sym.wrapping_shl(4) | len;
+                if predecode() && kind != 0 {
+                    entry = metadata(kind, sym, len);
+                }
+                while r < size {
+                    let idx = r as usize;
+                    if idx < 32768 {
+                        table[idx] = entry;
+                    }
+                    r = r.wrapping_add(1u32.wrapping_shl(len));
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+    }
+    size.wrapping_sub(1)
+}
+
+fn lookup(table: &[u32; 32768], bits: u32, m: u32) -> u32 {
+    let i = (bits & m) as usize;
+    if i < 32768 {
+        return table[i];
+    }
+    0
+}
+
+fn fixed(lens: &mut [u32; 320]) {
+    let mut i = 0usize;
+    while i < 144 {
+        lens[i] = 8;
+        i = i + 1;
+    }
+    while i < 256 {
+        lens[i] = 9;
+        i = i + 1;
+    }
+    while i < 280 {
+        lens[i] = 7;
+        i = i + 1;
+    }
+    while i < 288 {
+        lens[i] = 8;
+        i = i + 1;
+    }
+    while i < 320 {
+        lens[i] = 5;
+        i = i + 1;
+    }
+}
+
+// Decode a dynamic block's code lengths. Position zero signals failure.
+fn dynamic(
+    x: &[u8; 2097152],
+    pos: u32,
+    end: u32,
+    total: usize,
+    lens: &mut [u32; 320],
+    scratch: &mut [u32; 32768],
+) -> u32 {
+    let order = [16usize, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    let fields = ((peek(&x, pos) >> 10) & 15).wrapping_add(4) as usize;
+    let mut p = pos.wrapping_add(14);
+    let mut i = 0usize;
+    while i < 19 {
+        let k = order[i];
+        if k < 320 {
+            lens[k] = 0;
+            if i < fields {
+                lens[k] = peek(&x, p) & 7;
+                p = p.wrapping_add(3);
+            }
+        }
+        i = i + 1;
+    }
+    let m = build(&lens, 0, 19, &mut scratch, 0);
+    if m > 127 {
+        return 0;
+    }
+    let mut last = 0u32;
+    i = 0;
+    while i < total {
+        let entry = lookup(&scratch, peek(&x, p), m);
+        if entry == 0 || p >= end {
+            return 0;
+        }
+        p = p.wrapping_add(entry & 15);
+        let sym = entry >> 4;
+        let mut count = 1usize;
+        if sym < 16 {
+            last = sym;
+        }
+        if sym == 16 {
+            if i == 0 {
+                return 0;
+            }
+            count = ((peek(&x, p) & 3) as usize).wrapping_add(3);
+            p = p.wrapping_add(2);
+        }
+        if sym == 17 {
+            last = 0;
+            count = ((peek(&x, p) & 7) as usize).wrapping_add(3);
+            p = p.wrapping_add(3);
+        }
+        if sym == 18 {
+            last = 0;
+            count = ((peek(&x, p) & 127) as usize).wrapping_add(11);
+            p = p.wrapping_add(7);
+        }
+        while count > 0 {
+            if i >= total {
+                return 0;
+            }
+            if i < 320 {
+                lens[i] = last;
+            }
+            i = i.wrapping_add(1);
+            count = count - 1;
+        }
+    }
+    if lens[256] == 0 || p > end {
+        return 0;
+    }
+    p
+}
+
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u32) -> u32 {
+    if n > 2097145 || limit > 2097152 || mode > 1 {
+        return 4294967295;
+    }
+    let mut bytes = n;
+    let mut window = 32768u32;
+    if mode == 1 {
+        if n < 8 {
+            return 4294967295;
+        }
+        let cmf = x[0] as u32;
+        let flg = x[1] as u32;
+        if (cmf & 15) != 8 || cmf > 120 || (flg & 32) != 0
+            || (cmf.wrapping_shl(8) | flg) % 31 != 0 {
+            return 4294967295;
+        }
+        bytes = n - 4;
+        window = 256u32.wrapping_shl(cmf >> 4);
+    }
+    let end = bytes.wrapping_mul(8);
+    let mut lens = [0u32; 320];
+    let mut literals = [0u32; 32768];
+    let mut distances = [0u32; 32768];
+    let mut p = mode.wrapping_mul(16);
+    let mut out = 0u32;
+    let mut final_block = 0u32;
+    while final_block == 0 {
+        if p >= end {
+            return 4294967295;
+        }
+        let header = peek(&x, p);
+        final_block = header & 1;
+        let kind = (header >> 1) & 3;
+        p = p.wrapping_add(3);
+        if kind == 3 {
+            return 4294967295;
+        }
+        if kind == 0 {
+            p = p.wrapping_add(7) & 4294967288;
+            let pair = peek(&x, p);
+            let size = pair & 65535;
+            if (size ^ (pair >> 16)) != 65535 {
+                return 4294967295;
+            }
+            p = p.wrapping_add(32);
+            let mut src = (p >> 3) as usize;
+            p = p.wrapping_add(size.wrapping_mul(8));
+            let stop = out.wrapping_add(size);
+            if p > end || stop > limit {
+                return 4294967295;
+            }
+            while out < stop {
+                let j = out as usize;
+                if j < 2097152 && src < 2097152 {
+                    y[j] = x[src];
+                }
+                src = src.wrapping_add(1);
+                out = out.wrapping_add(1);
+            }
+        } else {
+            let mut split = 288usize;
+            let mut total = 320usize;
+            if kind == 1 {
+                fixed(&mut lens);
+            } else {
+                let sizes = peek(&x, p);
+                split = ((sizes & 31) as usize).wrapping_add(257);
+                if split > 286 {
+                    return 4294967295;
+                }
+                total = split.wrapping_add(((sizes >> 5) & 31) as usize).wrapping_add(1);
+                p = dynamic(&x, p, end, total, &mut lens, &mut literals);
+                if p == 0 {
+                    return 4294967295;
+                }
+            }
+            let lm = build(&lens, 0, split, &mut literals, 1);
+            let dm = build(&lens, split, total, &mut distances, 2);
+            if lm > 32767 || dm > 32767 {
+                return 4294967295;
+            }
+            let mut more = true;
+            while more {
+                if p >= end {
+                    return 4294967295;
+                }
+                let start = p;
+                let reservoir = window_bits(&x, p);
+                let bits = u32::truncate(reservoir);
+                let entry = decoded(1, lookup(&literals, bits, lm));
+                if entry == 0 {
+                    return 4294967295;
+                }
+                let used = entry & 15;
+                p = p.wrapping_add(used);
+                let sym = entry >> 8;
+                if sym < 256 {
+                    if out >= limit {
+                        return 4294967295;
+                    }
+                    let j = out as usize;
+                    if j < 2097152 {
+                        y[j] = u8::truncate(sym);
+                    }
+                    out = out.wrapping_add(1);
+                } else {
+                    if sym == 256 {
+                        more = false;
+                    }
+                    if sym > 256 {
+                        let extra = (entry >> 4) & 15;
+                        let len = sym.wrapping_sub(256).wrapping_add((bits >> used) & mask(extra));
+                        p = p.wrapping_add(extra);
+                        let dist =
+                            decoded(2, lookup(&distances, remaining(&x, reservoir, start, p), dm));
+                        if dist == 0 {
+                            return 4294967295;
+                        }
+                        p = p.wrapping_add(dist & 15);
+                        let width = (dist >> 4) & 15;
+                        let d =
+                            (dist >> 8)
+                                .wrapping_add(remaining(&x, reservoir, start, p) & mask(width));
+                        p = p.wrapping_add(width);
+                        if d > window || d > out || out.wrapping_add(len) > limit {
+                            return 4294967295;
+                        }
+                        copy_run(&mut y, out, len, d);
+                        out = out.wrapping_add(len);
+                    }
+                }
+            }
+        }
+    }
+    if p > end || (p.wrapping_add(7) >> 3) != bytes {
+        return 4294967295;
+    }
+    if mode == 1 {
+        if !checksum_matches(&x, n, adler(&y, out)) {
+            return 4294967295;
+        }
+    }
+    out
+}

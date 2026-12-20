@@ -27,7 +27,7 @@ def command(*args, **options):
     return subprocess.check_output(args, text=True, **options)
 
 
-def adapter(dest, before=None, debug=False, trials=False, portable=False):
+def adapter(dest, before=None, debug=False, trials=False, portable=False, harness=HERE / "adapter.rs"):
     # Reuse the locked dependencies of the current workspace. For A/B
     # measurements only the backend source changes. No edits to the checkout.
     if before:
@@ -50,7 +50,7 @@ def adapter(dest, before=None, debug=False, trials=False, portable=False):
         raise ValueError("expected a single pre-LLVM boundary")
     original = original.replace(".chain(entry)", ".chain(entry).chain([kernel(p).0])")
     src.write_text(original.replace(anchor, "expose(&mut ir, p);\n    " + anchor)
-                   + "\n" + (HERE / "adapter.rs").read_text())
+                   + "\n" + harness.read_text())
     extra = set()
     if portable:
         code = src.read_text()
