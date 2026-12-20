@@ -213,9 +213,10 @@ partial def KTm.toJson : KTm → Json
     tagged "variant" [("s", s.toJson), ("v", v), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
-  | .cases s t R arms =>
-    tagged "cases" [("s", s.toJson), ("t", t.toJson), ("r", R.toJson),
-      ("arms", Json.arr (arms.toList.map KTm.toJson).toArray)]
+  | .cases s t R u arms =>
+    tagged "cases" ([("s", s.toJson), ("t", t.toJson), ("r", R.toJson)] ++
+      (if u == 1 then [] else [("u", Json.num u)]) ++
+      [("arms", Json.arr (arms.toList.map KTm.toJson).toArray)])
   | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
   | .hole id => tagged "hole" [("id", id)]
@@ -260,7 +261,8 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "cases" =>
     let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
-    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") (.ofList arms)
+    let u := (v.getObjValAs? Nat "u").toOption.getD 1
+    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") u (.ofList arms)
   | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
   | "hole" => return .hole (← v.getObjValAs? Nat "id")

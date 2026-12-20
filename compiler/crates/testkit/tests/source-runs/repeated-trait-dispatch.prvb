@@ -1,0 +1,8 @@
+//~ exit 40
+trait Read<A> { fn read(&self) -> u32; }
+impl Read<u32> for bool { fn read(&self) -> u32 { 11 } }
+impl Read<bool> for bool { fn read(&self) -> u32 { 29 } }
+fn num<T: Read<u32>>(t: &T) -> u32 { t.read() }
+fn flag<T: Read<bool>>(t: &T) -> u32 { t.read() }
+fn both<T: Read<u32> + Read<bool>>(t: &T) -> u32 { num(&t).wrapping_add(flag(&t)) }
+fn main() -> u32 { let b = true; both(&b) }

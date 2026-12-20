@@ -53,6 +53,11 @@ pub fn check_coherence(impls: &[ImplDecl]) -> Result<(), String> {
             .ok_or_else(|| format!("{}: an implementation head is not structural", d.name))?;
         let previous = traits.entry(&d.application.name).or_default();
         for (name, other) in previous.iter() {
+            if let (Pattern::Constructor(a, _), Pattern::Constructor(b, _)) = (&head[0], &other[0])
+                && a != b
+            {
+                continue;
+            }
             if head.len() != other.len() {
                 continue;
             }
@@ -178,12 +183,10 @@ pub fn match_application(d: &ImplDecl, a: &TraitApplication) -> Option<Match> {
 }
 
 pub fn select<'a>(
-    impls: &'a [ImplDecl],
+    impls: impl Iterator<Item = &'a ImplDecl>,
     a: &TraitApplication,
 ) -> Result<(&'a ImplDecl, Match), String> {
-    let mut matches = impls
-        .iter()
-        .filter_map(|d| match_application(d, a).map(|m| (d, m)));
+    let mut matches = impls.filter_map(|d| match_application(d, a).map(|m| (d, m)));
     let candidate = matches.next().ok_or_else(|| {
         format!(
             "no implementation of {} matches the receiver and ordinary arguments",

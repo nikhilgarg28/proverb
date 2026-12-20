@@ -1,0 +1,9 @@
+//~ question: Is a parameter left undetermined when the term at its place mentions a variable bound inside the proposition?
+//~ spec: logic.call.infer.proposition
+//~ rfc: 0088
+
+logic fn some_le<a: Nat>(h: @(forall |i: Nat| a <= i + a)) -> @(0 <= a) { _ }
+logic fn use_it(p: @(forall |i: Nat| i <= i + i)) -> @(true) {
+    let _q = some_le(p); //~ error[P0281]: `a`
+    _
+}

@@ -27,6 +27,7 @@ pub(crate) enum Data {
 }
 
 pub(crate) struct Lowered {
+    pub(super) reads: Vec<Option<usize>>,
     pub(crate) function: Function,
     pub(crate) slots: LocalSlots,
 }
@@ -39,6 +40,7 @@ impl Lowered {
 
 /// Ordered local indices for one instance. Relocation reads these tables
 /// without changing them. Only the function needs a writable copy.
+#[derive(PartialEq, Eq)]
 pub(crate) struct LocalSlots {
     /// Computed once by the lowering worker and retained across live relinks.
     pub(crate) generated_symbol: Option<[u8; 32]>,
@@ -81,6 +83,7 @@ enum PlaceL {
 
 struct Fx<'a, 'p> {
     cx: &'a Cx<'p>,
+    reads: Vec<Option<usize>>,
     s: Subst,
     locals: Vec<Local>,
     stmts: Vec<Stmt>,
@@ -165,11 +168,7 @@ impl Fx<'_, '_> {
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>, evidence: Vec<c::Ev>) -> Result<usize> {
-        if self
-            .cx
-            .signature(name)
-            .is_some_and(|s| s.intrinsic.is_some())
-        {
+        if self.read_sig(name).is_some_and(|s| s.intrinsic.is_some()) {
             return Err(unsupported(
                 "a primitive operation used as a function value",
             ));
@@ -541,7 +540,7 @@ impl Fx<'_, '_> {
                 member_fn(self.cx, r#trait, &args, m, types, evs)?
             }
         };
-        let Some(sig) = self.cx.signature(g.as_str()) else {
+        let Some(sig) = self.read_sig(&g) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
@@ -632,7 +631,7 @@ impl Fx<'_, '_> {
     /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
     fn aborts(&self, f: &c::Target) -> bool {
         matches!(&f.callee, Callee::Fn { g }
-            if self.cx.signature(g.as_str()).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+            if self.cx.signature(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
     /// The call's value, or nothing for a call of an erased function.
@@ -2170,9 +2169,20 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
 }
 
 impl<'a, 'p> Fx<'a, 'p> {
+    // Track even calls with no relocation (erased targets and intrinsics).
+    // The instance's own declaration is checked separately by name.
+    fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
+        let i = self.cx.fn_id(name);
+        if self.cx.track_reads && self.reads.last() != Some(&i) {
+            self.reads.push(i);
+        }
+        self.cx.runtime_signature(i?)
+    }
+
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
         Fx {
             cx,
+            reads: vec![],
             s,
             locals: vec![],
             stmts: vec![],
@@ -2245,6 +2255,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         body: Option<StmtId>,
     ) -> Lowered {
         Lowered {
+            reads: self.reads,
             function: Function {
                 name,
                 linkage,
@@ -2295,7 +2306,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         InstanceKey::Function { .. } => {}
     }
     let sig = cx
-        .signature(inst.name.as_str())
+        .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);

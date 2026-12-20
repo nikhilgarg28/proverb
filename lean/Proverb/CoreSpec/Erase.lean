@@ -111,13 +111,22 @@ partial def RTy.show : RTy → String
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
+/-- Erasure selects implementations by receiver, trait and type arguments.
+Keep declaration order and coalesce repeated paths to the same application.
+Logical indices and associated equalities do not select implementations. -/
+def boundRefs (P : Kernel.Program) (p : Kernel.TyParam) : List Kernel.Bound :=
+  (p.bounds.flatMap (P.closureAt (.param p.name))).foldl (fun acc b =>
+    let args := b.args.map (normTy P)
+    if acc.any (fun a => a.trait == b.trait && a.args == args) then acc
+    else acc ++ [{ b with args, indices := [] }]) []
+
 /-- The same transitive member tables as a shared body's type parameters.
 For now, only bounds without arguments and closed payload layouts. -/
 def packageGroups (P : Kernel.Program) (bs : List (List (String × List Kernel.Ty) × Bool)) :
     Except String (List (List String)) := do
   let params := (P.inAny bs).scope.drop P.scope.length
   params.mapM fun p => do
-    let refs := broughtAt P p [] (.param p.name)
+    let refs := boundRefs P p
     if refs.any (fun b => !b.args.isEmpty) then throw (unsupported "a trait value")
     pure (refs.map (·.trait))
 
@@ -502,8 +511,8 @@ structure Shared where
   /-- The records made on entry for dynamic types that are not a type
   parameter, as byte pointers, by `tyKey`. -/
   built : List (String × IOperand) := []
-  /-- The member-table pointer of each bound: (type parameter, trait). -/
-  tables : List ((String × String) × Nat)
+  /-- The member-table pointer of each bound: (type parameter, trait, type arguments). -/
+  tables : List ((String × String × List Kernel.Ty) × Nat)
   /-- Where a dynamic result is written. -/
   out : Option (Nat × Kernel.Ty)
   /-- The slot stack's top on entry. -/
@@ -819,19 +828,8 @@ def traitDecl (I : String) : Except String Kernel.TraitDecl :=
   | some d => pure d
   | none => throw (unsupported "a trait the program does not declare")
 
-/-- The traits whose member tables a shared body takes for the type
-parameter `p`: each bound and, transitively, its supertraits, first
-occurrence first. -/
 def boundTables (p : Kernel.TyParam) : List String :=
-  (boundRefs p).map (·.trait)
-where
-  /-- The bounds whose member tables a shared body takes for `p`, as
-  `boundTables` lists them, each with its trait's arguments over the
-  declaration's type parameters, once per trait (`broughtAt`). -/
-  boundRefs (p : Kernel.TyParam) : List Kernel.Bound := broughtAt P p [] (.param p.name)
-
-/-- The bounds of `boundTables`, with their trait's arguments. -/
-def boundRefs (p : Kernel.TyParam) : List Kernel.Bound := boundTables.boundRefs P p
+  (boundRefs P p).map (·.trait)
 
 /-- The bound `b` with the type parameters of `s` replaced in its arguments,
 each normalized. -/
@@ -839,11 +837,11 @@ def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :
   { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id),
     bindings := b.bindings.map fun (n, t) => (n, normTy P (t.subst s id id)) }
 
-/-- The evidence for the bound of trait `J` that the type parameter `p`
-brings (`boundRefs`), from `es`, the evidence for its declared bounds:
-along the first path of supertraits to `J` (`core.check.evidence`). -/
-def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (J : String) : Option Kernel.Ev :=
-  P.broughtEv p es J
+/-- The evidence for the bound `b` that the type parameter `p` brings
+(`boundRefs`), from `es`, the evidence for its declared bounds: along the
+first path of supertraits to it (`core.check.evidence`). -/
+def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (b : Kernel.Bound) : Option Kernel.Ev :=
+  P.broughtEv p es fun c => c.trait == b.trait && c.args.map (normTy P) == b.args
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -1135,8 +1133,8 @@ def layoutOf (t : Kernel.Ty) : FxM (Option DynLayout) := do
 /-- The member table of the bound `I` of the type parameter `p`, and the
 position in it of the entries of its associated type `name`: its size, its
 alignment and the drop entry of its record. -/
-def assocEntry (p I name : String) : FxM (Nat × Nat) := do
-  let some table := (← sh).tables.lookup (p, I)
+def assocEntry (p I name : String) (args : List Kernel.Ty) : FxM (Nat × Nat) := do
+  let some table := (← sh).tables.lookup (p, I, args)
     | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
   let members ← liftM (runtimeMembers P I)
   let d ← liftM (traitDecl P I)
@@ -1152,10 +1150,10 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
     match (← sh).params.lookup n with
     | some w => return w
     | none => throw (EraseError.of (unsupported "a type parameter of another function"))
-  if let .assoc I name (.param p :: _) _ _ := t then
+  if let .assoc I name (.param p :: args) _ _ := t then
     if let some l ← layoutOf t then return (l.size, l.align)
     -- From the member table of the bound, read once on entry.
-    let (table, off) ← assocEntry P p I name
+    let (table, off) ← assocEntry P p I name args
     let size ← entryU64 (.use (.read ⟨table, [.deref, .field off]⟩))
     let align ← entryU64 (.use (.read ⟨table, [.deref, .field (off + 1)]⟩))
     modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, { size, align })] }
@@ -1312,7 +1310,7 @@ parameter's from its bound; a concrete type's static. -/
 def entryTable (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none) : FxM IOperand := do
   let v ← match u with
     | .param n => do
-      let some l := (← sh).tables.lookup (n, b.trait)
+      let some l := (← sh).tables.lookup (n, b.trait, b.args)
         | throw (EraseError.of (unsupported "a bound the caller does not have"))
       pure (IValue.use (.read ⟨l, []⟩))
     | _ => do
@@ -1336,8 +1334,8 @@ constructor, which reads its arguments' records from the record. -/
 def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
   if isPlain P t then return .function (← recordDropNoneCallee)
   match t with
-  | .assoc I name (.param p :: _) _ _ => do
-    let (table, off) ← assocEntry P p I name
+  | .assoc I name (.param p :: args) _ _ => do
+    let (table, off) ← assocEntry P p I name args
     entryRead ⟨table, [.deref, .field (off + 2)]⟩ recordDropAbi
   | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
   | .named .. | .tuple _ .. => do
@@ -1392,7 +1390,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
       let es := evidenceFor (declParams P t) (← held.mapM (closeEv P))
       for (p, u) in (declParams P t).zip args do
         for b in boundRefs P p do
-          let e := broughtEv P p ((es.lookup p.name).getD []) b.trait
+          let e := broughtEv P p ((es.lookup p.name).getD []) b
           recs := recs ++ [← entryTable P (boundAt P b s) u e]
       let drop ← recordDropDyn P t
       let n := recs.length
@@ -2085,17 +2083,17 @@ def staticRecord (t : Kernel.Ty) : LM IOperand := do
   emit (.assign ⟨tmp, []⟩ (.pointerCast a it))
   pure (.read ⟨tmp, []⟩)
 
-def boundTable (name I : String) : LM (Option Nat) := do
+def boundTable (name I : String) (args : List Kernel.Ty) : LM (Option Nat) := do
   let fx ← getThe Fx
-  if let some w := fx.opened.lookup name then return w.tables.lookup I
-  pure (fx.shared.bind fun sh => sh.tables.lookup (name, I))
+  if let some w := fx.opened.lookup name then return if args.isEmpty then w.tables.lookup I else none
+  pure (fx.shared.bind fun sh => sh.tables.lookup (name, I, args))
 
 /-- The member table of the bound `b` at `u` for a call: a type parameter's
 from its bound; a concrete type's static. -/
 def tableOf (b : Kernel.Bound) (u : Kernel.Ty) (e : Option Kernel.Ev := none) : LM IOperand := do
   match u with
   | .param name =>
-    let some table ← boundTable name b.trait
+    let some table ← boundTable name b.trait b.args
       | throwE (unsupported "a bound the caller does not have")
     pure (.read ⟨table, []⟩)
   | _ =>
@@ -2187,10 +2185,11 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
       out := out ++ [IArg.value (← liftM (record P u))]
     -- The drop takes the type's own parameters with its bounds
     -- (`core.check.drop-def`), whose tables the glue loaded.
+    let subst ← liftE (bindTypes' sig.typeParams args)
     for (p, u) in sig.typeParams.zip args do
-      for b in boundTables P p do
+      for b in boundRefs P p do
         let .param name := u | throwE (unsupported "a bound at a type argument that is not a parameter")
-        let some table := (← liftM (sh)).tables.lookup (name, b)
+        let some table := (← liftM (sh)).tables.lookup (name, b.trait, (boundAt P b subst).args)
           | throwE (unsupported "a bound the caller does not have")
         out := out ++ [.value (.read ⟨table, []⟩)]
     out := out ++ [.value (.read ⟨x, []⟩)]
@@ -2238,7 +2237,7 @@ def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg 
     out := out ++ [.value (← liftM (record P t))]
   for (p, t) in sig.typeParams.zip types do
     for b in boundRefs P p do
-      let e := broughtEv P p ((byParam.lookup p.name).getD []) b.trait
+      let e := broughtEv P p ((byParam.lookup p.name).getD []) b
       out := out ++ [.value (← tableOf P (boundAt P b s) t e)]
   if params.length != as.length then
     throwE (unsupported "a call with the wrong number of arguments")
@@ -2303,7 +2302,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let targs ← targs.mapM fun t => liftM (closeTy P t)
     let some (.param name) := targs.head? | return none
     if fx.shared.isNone && !types.isEmpty then throwE (unsupported "a trait value")
-    let some table ← boundTable name I
+    let some table ← boundTable name I targs.tail
       | throwE (unsupported "a member call through a bound not declared")
     let members ← liftE (runtimeMembers P I)
     let some k := members.findIdx? (·.1 == m)
@@ -2320,7 +2319,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let byParam := evidenceFor msig.typeParams own
     for (p, u) in msig.typeParams.zip types do
       for b in boundRefs P p do
-        let e := broughtEv P p ((byParam.lookup p.name).getD []) b.trait
+        let e := broughtEv P p ((byParam.lookup p.name).getD []) b
         out := out ++ [.value (← tableOf P (boundAt P b s) u e)]
     if params.length != as.length then
       throwE (unsupported "a call with the wrong number of arguments")
@@ -2500,7 +2499,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       fields := fields ++ [recPtr]
       for i in group do
         let e := match binders[k]?, perBinder[k]? with
-          | some p, some es => broughtEv P p es i
+          | some p, some es => broughtEv P p es { trait := i }
           | _, _ => none
         fields := fields ++ [← tableOf P { trait := i } u e]
     return some (.struct rt.show fields)
@@ -3102,10 +3101,10 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
       params := params ++ [(r, IMode.value)]
       records := records ++ [(p.name, r)]
     for p in sig.typeParams do
-      for b in boundTables P p do
-        let l ← newLocal s!"{p.name}.{b}" (.ptr (.table b))
+      for b in boundRefs P p do
+        let l ← newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait))
         params := params ++ [(l, IMode.value)]
-        tables := tables ++ [((p.name, b), l)]
+        tables := tables ++ [((p.name, b.trait, b.args), l)]
     let mut dynParams := []
     for (x, m, t) in sig.params do
       if mentionsParam t then
@@ -3153,7 +3152,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
     modify fun fx => { fx with shared := some state }
     entry (.assign ⟨mark, []⟩ .slotMark)
     let n := names.length
-    let bounds := (declParams P t).flatMap fun p => (boundTables P p).map (p.name, ·)
+    let bounds := (declParams P t).flatMap fun p => (boundRefs P p).map (p.name, ·)
     let rp ← temp (.ptr (.record (n + bounds.length)))
     let it ← typeOf P (.ptr (.record (n + bounds.length)))
     entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
@@ -3164,12 +3163,12 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
       loadWitness P p r
     -- The member tables of the declared bounds, after the records.
     for ((p, b), j) in bounds.zipIdx do
-      let tp : RTy := .ptr (.table b)
+      let tp : RTy := .ptr (.table b.trait)
       let tid ← typeOf P tp
-      let l ← newLocal s!"{p}.{b}" tp
+      let l ← newLocal s!"{p}.{b.trait}" tp
       let ent ← entryRead ⟨rp, [.deref, .field 3, .element (.literal (n + j))]⟩ bytePtr
       entry (.assign ⟨l, []⟩ (.pointerCast ent tid))
-      modifySh fun s => { s with tables := s.tables ++ [((p, b), l)] }
+      modifySh fun s => { s with tables := s.tables ++ [((p, b.trait, b.args), l)] }
     let (work, pre) ← (glueDyn P x t).run #[]
     let body := pre.toList ++ [work, .slotRelease (.read ⟨mark, []⟩), .ret .unit]
     pure ([(record, .value), (x, .value)], .block ((← sh).prologue.toList ++ body))
@@ -3184,7 +3183,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
   let some sig := sharedSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
-  let (closed, closedRet) := closeSig P sig s
+  -- its associated types close by the instance's evidence
+  let (closed, closedRet) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams inst.evidence)
   let go : LM (List (Nat × IMode) × RTy) := do
     let mut params := []
     for (x, m, t) in closed do
@@ -3195,7 +3195,7 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
     let byParam := evidenceFor sig.typeParams inst.evidence
     for (p, t) in sig.typeParams.zip inst.types do
       for b in boundRefs P p do
-        let e := broughtEv P p ((byParam.lookup p.name).getD []) b.trait
+        let e := broughtEv P p ((byParam.lookup p.name).getD []) b
         args := args ++ [.value (← tableAddress P (boundAt P b s) t e)]
     -- lent tuples passed whole: each copied into a tuple of its own and,
     -- where lent `&mut`, copied back after the call
@@ -3293,10 +3293,10 @@ def lowerGenericThunk (word : Nat) (inst : Instance) (I m : String) (sig : FnSig
       params := params ++ [(r, IMode.value)]
       records := records ++ [(p.name, r)]
     for p in sig.typeParams do
-      for b in boundTables P p do
-        let l ← liftM (newLocal s!"{p.name}.{b}" (.ptr (.table b)))
+      for b in boundRefs P p do
+        let l ← liftM (newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait)))
         params := params ++ [(l, IMode.value)]
-        tables := tables ++ [((p.name, b), l)]
+        tables := tables ++ [((p.name, b.trait, (boundAt P b s).args), l)]
     let mut binds : List (String × Bind) := []
     for ((x, mode, decl), (_, _, ct)) in sig.params.zip closed do
       if !mentionsParam decl then

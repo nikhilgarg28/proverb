@@ -358,7 +358,7 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
         edges.push(out);
         k += 1;
     }
-    let looping = on_cycle(&edges);
+    let looping = proverb_work::graph::on_cycle(&edges);
     match decls.iter().enumerate().find(|(i, _)| looping[*i]) {
         Some((_, (n, _, _))) => Err(CoreError::new(
             Rule::TypesDeclFinite,
@@ -367,64 +367,6 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
         .in_decl(n)),
         None => Ok(()),
     }
-}
-
-/// Which nodes lie on a cycle: in a strongly connected component of more
-/// than one node, or with an edge to themselves (Tarjan, iterative).
-fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
-    const NONE: usize = usize::MAX;
-    let n = edges.len();
-    let (mut index, mut low) = (vec![NONE; n], vec![0; n]);
-    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
-    let mut out = vec![false; n];
-    let mut next = 0;
-    for root in 0..n {
-        if index[root] != NONE {
-            continue;
-        }
-        let mut frames = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
-            if let Some(&w) = edges[v].get(*k) {
-                *k += 1;
-                out[v] |= w == v;
-                if index[w] == NONE {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    frames.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(u, _)) = frames.last() {
-                low[u] = low[u].min(low[v]);
-            }
-            if low[v] == index[v] {
-                let mut component = Vec::new();
-                loop {
-                    let w = stack.pop().expect("v is on the stack");
-                    on_stack[w] = false;
-                    component.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                if component.len() > 1 {
-                    component.into_iter().for_each(|w| out[w] = true);
-                }
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]

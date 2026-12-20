@@ -107,6 +107,7 @@ pub enum View {
         s: ShapeId,
         t: TmId,
         r: TmId,
+        u: u32,
         arms: Tms,
     },
     Model {
@@ -185,8 +186,9 @@ impl Terms for Store {
             }
             View::IsBool { t, value } => node(tag::IS_BOOL, [t.0.0, u32::from(value), 0]),
             View::ShapeTy { s } => node(tag::SHAPE_TY, [s.0.0, 0, 0]),
-            View::Cases { s, t, r, arms } => {
-                let mut items = vec![r];
+            View::Cases { s, t, r, u, arms } => {
+                let sort = self.tm(View::Sort { u });
+                let mut items = vec![sort, r];
                 items.extend(self.tms_items(arms));
                 let l = self.tms(&items);
                 node(tag::CASES, [s.0.0, t.0.0, l.list.0])
@@ -253,18 +255,22 @@ impl Terms for Store {
                 value: b == 1,
             },
             tag::SHAPE_TY => View::ShapeTy { s: ShapeId(Id(a)) },
-            tag::CASES => View::Cases {
-                s: ShapeId(Id(a)),
-                t: id(b),
-                r: id(*self
-                    .items(List(c))
-                    .first()
-                    .expect("a stored case analysis has its type")),
-                arms: Tms {
-                    list: List(c),
-                    skip: 1,
-                },
-            },
+            tag::CASES => {
+                let items = self.items(List(c));
+                let [sort, r, ..] = items[..] else {
+                    panic!("a stored case analysis has its sort and family")
+                };
+                View::Cases {
+                    s: ShapeId(Id(a)),
+                    t: id(b),
+                    r: id(r),
+                    u: self.node(Id(sort)).ops[0],
+                    arms: Tms {
+                        list: List(c),
+                        skip: 2,
+                    },
+                }
+            }
             tag::MODEL => View::Model { t: id(a), r: id(b) },
             tag::UNREPRESENTED => View::Unrepresented { what: Sym(a) },
             tag::HOLE => View::Hole { id: a },
@@ -414,9 +420,9 @@ pub mod mk {
     pub fn shape_ty(st: &mut Store, s: ShapeId) -> TmId {
         st.tm(View::ShapeTy { s })
     }
-    pub fn cases(st: &mut Store, s: ShapeId, t: TmId, r: TmId, arms: &[TmId]) -> TmId {
+    pub fn cases(st: &mut Store, s: ShapeId, t: TmId, r: TmId, u: u32, arms: &[TmId]) -> TmId {
         let arms = st.tms(arms);
-        st.tm(View::Cases { s, t, r, arms })
+        st.tm(View::Cases { s, t, r, u, arms })
     }
     pub fn model(st: &mut Store, t: TmId, r: TmId) -> TmId {
         st.tm(View::Model { t, r })
@@ -548,10 +554,17 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
             let sh = intern_shape(s, sh)?;
             s.tm(View::ShapeTy { s: sh })
         }
-        Tm::Cases { s: sh, t, r, arms } => {
+        Tm::Cases {
+            s: sh,
+            t,
+            r,
+            u,
+            arms,
+        } => {
             let sh = intern_shape(s, sh)?;
             let (t, r) = (intern(s, t)?, intern(s, r)?);
-            let mut items = vec![r];
+            let sort = s.tm(View::Sort { u: *u });
+            let mut items = vec![sort, r];
             for a in arms {
                 items.push(intern(s, a)?);
             }
@@ -560,7 +573,8 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
                 s: sh,
                 t,
                 r,
-                arms: Tms { list, skip: 1 },
+                u: *u,
+                arms: Tms { list, skip: 2 },
             })
         }
         Tm::Model { t, r } => {
@@ -671,10 +685,17 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
         View::ShapeTy { s: sh } => Tm::ShapeTy {
             s: unfold_shape(s, sh),
         },
-        View::Cases { s: sh, t, r, arms } => Tm::Cases {
+        View::Cases {
+            s: sh,
+            t,
+            r,
+            u,
+            arms,
+        } => Tm::Cases {
             s: unfold_shape(s, sh),
             t: bx(t),
             r: bx(r),
+            u,
             arms: all(arms),
         },
         View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
@@ -900,13 +921,14 @@ pub fn map_children<E>(
             t: f(st, t, false)?,
             value,
         },
-        View::Cases { s, t, r, arms } => {
+        View::Cases { s, t, r, u, arms } => {
             let t = f(st, t, false)?;
             let r = f(st, r, false)?;
             View::Cases {
                 s,
                 t,
                 r,
+                u,
                 arms: all(st, arms, f)?,
             }
         }
@@ -955,7 +977,8 @@ pub fn map_free(
             v,
             values,
         },
-        View::Cases { s, t, r, arms } => View::Cases {
+        View::Cases { s, t, r, u, arms } => View::Cases {
+            u,
             s: map_free_shape(st, s, d, f),
             t,
             r,
@@ -1208,6 +1231,17 @@ pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
 /// Whether ids are read and written as numbers ([`with_ids`]).
 pub fn as_ids() -> bool {
     SERDE_IDS.with(|c| c.get())
+}
+
+/// The default universe of a case analysis's family: `Sort 1`, types.
+pub fn sort_one() -> u32 {
+    1
+}
+
+/// Whether a case analysis's universe may be left out when written: it is
+/// the default, as [`omit_false`].
+pub fn omit_one(u: &u32) -> bool {
+    *u == 1 && !as_ids()
 }
 
 /// Whether a `false` field may be left out when written: only in the

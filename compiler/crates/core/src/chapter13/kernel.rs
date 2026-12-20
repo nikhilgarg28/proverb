@@ -18,7 +18,7 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::runtime_model::ModelOrigin;
 use proverb_store::terms::{Store, Sym};
@@ -284,13 +284,20 @@ pub fn fits_name(width: u32, signed: bool) -> String {
 /// [`runtime_model::integer_snapshot`]'s, so that a proof does not restate
 /// it at every projection.
 pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
-    let (domain, _) = runtime_model::integer_snapshot(width, signed)?;
+    let domain = kc(runtime_model::integer_domain(width, signed)?, &[]);
     Ok((domain, kc(&fits_name(width, signed), &[])))
 }
 
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
-    super::tree::id(st, &super::tree::int_ty(width, signed))
+    let domain = match runtime_model::integer_domain(width, signed) {
+        Ok(name) => name,
+        Err(why) => return mk::unrepresented(st, &why),
+    };
+    let sigma = c(st, "PSigma", &[1, 0]);
+    let ty = c(st, domain, &[]);
+    let range = c(st, &fits_name(width, signed), &[]);
+    apps(st, sigma, [ty, range])
 }
 
 /// `value <= max` for two numerals, by the recursor at `d := max - value`.
@@ -1115,6 +1122,16 @@ impl Ty {
 // ---------------------------------------------------------------------------
 // The program as the logic sees it
 
+/// Distinguish repeated applications before substituting actual types
+/// (`Kernel.slotTrait`). Keep the original name for a single application.
+pub fn slot_trait(i: &str, n: usize) -> String {
+    if n == 0 {
+        i.to_owned()
+    } else {
+        format!("{i}$bound{n}")
+    }
+}
+
 /// The logical variable for the bound `a: I`.
 pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
@@ -1159,7 +1176,7 @@ const FUEL: u32 = 64;
 pub struct Unadmitted {
     pub decl: String,
     pub why: String,
-    pub binding: Option<usize>,
+    pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
 fn admit_definition(
@@ -1236,7 +1253,9 @@ impl LibraryKernel {
         })
     }
 
-    pub(super) fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
+    /// Return the library declarations only for an exact extension in
+    /// the same store lineage. This does not check client declarations.
+    pub fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
         let same_store = st
             .lineage()
             .iter()
@@ -1256,15 +1275,26 @@ impl LibraryKernel {
         {
             return admit_after(st, program, nd);
         }
-        let mut env = self.env.fork();
-        let admitted = env.with_store(st, |env| {
-            for d in program.definitions.iter().skip(nd) {
-                admit_definition(env, d, false)?;
-            }
-            Ok::<(), Unadmitted>(())
-        });
-        admitted.map(|()| env)
+        extend_definitions(st, program, self.env.fork(), nd)
     }
+}
+
+fn extend_definitions(
+    st: &mut Store,
+    program: &Program,
+    mut env: CheckedLogicEnv,
+    nd: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    if nd == program.definitions.len() {
+        return Ok(env);
+    }
+    let admitted = env.with_store(st, |env| {
+        for d in program.definitions.iter().skip(nd) {
+            admit_definition(env, d, false)?;
+        }
+        Ok::<(), Unadmitted>(())
+    });
+    admitted.map(|()| env)
 }
 
 use super::functions::Functions;
@@ -2153,22 +2183,17 @@ impl<'p> Impls<'p, '_> {
             .collect()
     }
 
-    /// The bounds the type parameter `q` brings at the type arguments
-    /// `types`, `t` its own: its declared bounds and their supertraits, with
-    /// the arguments instantiated, once per trait (`Kernel.broughtAt`).
-    pub fn brought_at(
-        &self,
-        st: &mut Store,
-        q: &TyParam,
-        types: &[(String, Ty)],
-        t: &Ty,
-    ) -> Vec<Bound> {
-        let mut out: Vec<Bound> = vec![];
-        for b in &q.bounds {
-            for c in self.closure_at(st, t, &b.subst(types)) {
-                if !out.iter().any(|o| o.r#trait == c.r#trait) {
-                    out.push(c);
-                }
+    /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
+    fn bound_slots(&self, st: &mut Store, q: &TyParam) -> Vec<(String, Bound)> {
+        let me = Ty::Param {
+            name: q.name.clone(),
+        };
+        let inherited = q.bounds.iter().flat_map(|b| self.closure_at(st, &me, b));
+        let mut out: Vec<(String, Bound)> = vec![];
+        for b in q.bounds.iter().cloned().chain(inherited) {
+            let family = out.iter().filter(|(_, o)| o.r#trait == b.r#trait);
+            if !family.clone().any(|(_, o)| o.args == b.args) {
+                out.push((slot_trait(&b.r#trait, family.count()), b));
             }
         }
         out
@@ -2321,53 +2346,68 @@ impl<'p> Impls<'p, '_> {
         }
     }
 
-    /// The evidence for the bound of trait `j` that the type parameter `p`
-    /// brings, from `es`, the evidence for its declared bounds: along the
-    /// first path of supertraits from a declared bound to `j`
-    /// (`Kernel.Program.broughtEv`, `core.check.evidence`).
+    /// The position of a bound among `bs`, the bounds of the receiver
+    /// `recv`, and the positions of supertraits from it to the first bound
+    /// `found` picks, breadth first, each supertrait at its arguments as
+    /// [`Self::closure_types`] gives them: a trait applied at two argument
+    /// lists is two bounds. No implementation is consulted
+    /// (`Kernel.Program.pathTo`, `core.check.evidence`).
+    pub fn path_to(
+        &self,
+        recv: &Ty,
+        bs: &[Bound],
+        found: &dyn Fn(&Bound) -> bool,
+    ) -> Option<(usize, Vec<usize>)> {
+        let mut todo: std::collections::VecDeque<(Bound, usize, Vec<usize>)> = bs
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(k, b)| (b, k, vec![]))
+            .collect();
+        let mut seen: Vec<Bound> = vec![];
+        while let Some((b, k, via)) = todo.pop_front() {
+            if found(&b) {
+                return Some((k, via));
+            }
+            // a cycle of supertraits is refused where traits are declared,
+            // so each bound is expanded once
+            if seen.contains(&b) {
+                continue;
+            }
+            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == b.r#trait) {
+                let mut sigma = vec![("Self".to_string(), recv.clone())];
+                sigma.extend(tr.params.iter().cloned().zip(b.args.iter().cloned()));
+                for (n, sup) in tr.supers.iter().enumerate() {
+                    let mut via = via.clone();
+                    via.push(n);
+                    todo.push_back((sup.subst(&sigma), k, via));
+                }
+            }
+            seen.push(b);
+        }
+        None
+    }
+
+    /// The evidence for the first bound `found` picks among those the type
+    /// parameter `p` brings, from `es`, the evidence for its declared
+    /// bounds: along the first path of supertraits from a declared bound to
+    /// it (`Kernel.Program.broughtEv`, `core.check.evidence`).
     pub fn brought_ev(
         &self,
         st: &mut Store,
         p: &TyParam,
         es: &[super::Ev],
-        j: &str,
+        found: &dyn Fn(&Bound) -> bool,
     ) -> Option<super::Ev> {
-        let (k, via) = p
-            .bounds
-            .iter()
-            .enumerate()
-            .find_map(|(k, b)| self.super_path(&b.r#trait, j).map(|via| (k, via)))?;
+        let me = Ty::Param {
+            name: p.name.clone(),
+        };
+        let (k, via) = self.path_to(&me, &p.bounds, found)?;
         let mut e = es.get(k)?.clone();
         for j in via {
             e = self.follow_ev(st, &e, j)?;
         }
         Some(e)
-    }
-
-    /// The positions of supertraits from the trait `i` to the trait `j`,
-    /// one per step, along the first such path breadth first through the
-    /// traits' declarations: no implementation is consulted
-    /// (`Kernel.Program.superPath`). Empty when `i` is `j`.
-    pub fn super_path(&self, i: &str, j: &str) -> Option<Vec<usize>> {
-        let mut todo = std::collections::VecDeque::from([(i.to_string(), vec![])]);
-        let mut seen: Vec<String> = vec![];
-        while let Some((k, p)) = todo.pop_front() {
-            if k == j {
-                return Some(p);
-            }
-            if seen.contains(&k) {
-                continue;
-            }
-            if let Some(t) = self.program.traits.iter().find(|t| t.name == k) {
-                for (n, s) in t.supers.iter().enumerate() {
-                    let mut q = p.clone();
-                    q.push(n);
-                    todo.push_back((s.r#trait.clone(), q));
-                }
-            }
-            seen.push(k);
-        }
-        None
     }
 
     /// What `<recv as I<args..>>::N[e]` is by the implementation evidence
@@ -2515,8 +2555,8 @@ impl<'p> Impls<'p, '_> {
                         .iter()
                         .find(|q| &q.name == a)
                         .and_then(|q| {
-                            q.bounds.iter().enumerate().find_map(|(k, b)| {
-                                self.super_path(&b.r#trait, r#trait).map(|via| (k, via))
+                            self.path_to(&ts[0], &q.bounds, &|b| {
+                                b.r#trait == *r#trait && b.args[..] == args[1..]
                             })
                         })
                         .filter(|(k, _)| {
@@ -2853,11 +2893,24 @@ impl<'p> Admission<'p> {
     /// as it was. The checker's admission of the program stays independent
     /// of this one.
     pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
+        self.admit_definition_located(st, d).map_err(|e| e.why)
+    }
+
+    /// The same admission with source diagnostic evidence retained.
+    pub fn admit_definition_located(
+        &mut self,
+        st: &mut Store,
+        d: Definition,
+    ) -> Result<(), Unadmitted> {
         let name = d.name.clone();
-        self.0.with_env(st, |e| {
-            e.admit(d)
-                .map_err(|e| format!("`{name}` is not admitted: {e}"))
-        })
+        let mut binding = None;
+        self.0
+            .with_env(st, |env| env.admit_located(d, &mut binding))
+            .map_err(|e| Unadmitted {
+                why: format!("`{name}` is not admitted: {e}"),
+                decl: name,
+                binding,
+            })
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2877,22 +2930,34 @@ impl<'p> Kernel<'p> {
 
     /// The caller verified the library prefix before deriving any types.
     /// A live session may also supply a successful admission after matching
-    /// the store lineage, inductives, reserved names and all definition values.
+    /// the store lineage, inductives, reserved names and the exact ordered prefix of definitions.
     pub(super) fn new_over(
         st: &mut Store,
         program: &'p Program,
         library: Option<&LibraryKernel>,
-        retained: Option<&CheckedLogicEnv>,
+        retained: Option<(&CheckedLogicEnv, usize)>,
         functions: Functions<'p>,
-    ) -> Kernel<'p> {
-        if let Some(logic) = retained {
-            return Self::from_admission(program, Ok(logic.fork()), functions);
-        }
-        let env = match library {
-            Some(l) => l.extended(st, program),
-            None => admit(st, program),
+    ) -> (Kernel<'p>, AdmissionReuse) {
+        let mut reused = AdmissionReuse {
+            count: library.map_or(0, |l| l.prefix.definitions.len()),
+            ..Default::default()
         };
-        Self::from_admission(program, env, functions)
+        let env = match (retained, library) {
+            (Some((logic, count)), _) => logic
+                .revise(st, count, program.definitions.iter().skip(count))
+                .map(|(env, result)| {
+                    reused = result;
+                    env
+                })
+                .map_err(|(name, why, binding)| Unadmitted {
+                    decl: name.into(),
+                    why: format!("`{name}` is not admitted: {why}"),
+                    binding,
+                }),
+            (None, Some(l)) => l.extended(st, program),
+            (None, None) => admit(st, program),
+        };
+        (Self::from_admission(program, env, functions), reused)
     }
 
     fn from_admission(
@@ -3121,6 +3186,21 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx), &evs))
     }
 
+    /// The slot of the bound `a: i<args..>` in scope, its dictionary's
+    /// name (`Kernel.boundKey`).
+    fn bound_key(&self, st: &mut Store, a: &str, i: &str, args: &[Ty]) -> String {
+        self.scope
+            .iter()
+            .find(|q| q.name == a)
+            .and_then(|q| {
+                self.impls()
+                    .bound_slots(st, q)
+                    .into_iter()
+                    .find(|(_, b)| b.r#trait == i && b.args == args)
+            })
+            .map_or_else(|| i.to_owned(), |(key, _)| key)
+    }
+
     /// Elaboration's search for the evidence that `t` implements
     /// `i<args..>`, for the dictionaries the law search reads a logical type
     /// by (`logic.hole.laws`): a type parameter by the first of its bounds
@@ -3129,15 +3209,11 @@ impl<'p> Kernel<'p> {
     /// types and whose bounds are met in turn, at no indices. The checker
     /// never calls it: Core checks the evidence a program gives and looks
     /// for none (`core.check.evidence`).
-    fn search_evidence(&self, st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
+    fn search_evidence(&self, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
         let impls = self.impls();
         if let Ty::Param { name } = t {
             let q = self.scope.iter().find(|q| &q.name == name)?;
-            let (k, via) = q
-                .bounds
-                .iter()
-                .enumerate()
-                .find_map(|(k, b)| impls.super_path(&b.r#trait, i).map(|via| (k, via)))?;
+            let (k, via) = impls.path_to(t, &q.bounds, &|b| b.r#trait == i && b.args == args)?;
             return Some(super::Ev::Bound {
                 recv: t.clone(),
                 k,
@@ -3168,7 +3244,7 @@ impl<'p> Kernel<'p> {
                 for (q, u) in m.type_params.iter().zip(&types) {
                     for b in &q.bounds {
                         let b = b.subst(&s);
-                        reqs.push(self.search_evidence(st, u, &b.r#trait, &b.args)?);
+                        reqs.push(self.search_evidence(u, &b.r#trait, &b.args)?);
                     }
                 }
                 Some(super::Ev::Impl {
@@ -3196,7 +3272,7 @@ impl<'p> Kernel<'p> {
         let t = self.ty_of_image(st, x, i, FUEL);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
         // the dictionary of the evidence elaboration's search finds
-        let e = self.search_evidence(st, &t, i, &[])?;
+        let e = self.search_evidence(&t, i, &[])?;
         self.ev_dict(st, &image, true, &e)
     }
 
@@ -3282,12 +3358,19 @@ impl<'p> Kernel<'p> {
         m.ty.subst_types(&sigma)
     }
 
-    /// The dictionary of the supertrait `s` of the trait `t` an
-    /// implementation `i` gives: its evidence for the first supertrait on
-    /// the way to `s`, followed the rest of the way
+    /// The dictionary of the supertrait `s` of the trait an implementation
+    /// `i` gives: its evidence for the first supertrait on the way to `s`,
+    /// at its arguments, followed the rest of the way
     /// (`core.check.evidence`).
-    pub fn super_dict(&self, st: &mut Store, i: &super::Impl, t: &str, s: &str) -> Option<Tm> {
-        let path = self.impls().super_path(t, s)?;
+    pub fn super_dict(&self, st: &mut Store, i: &super::Impl, s: &Bound) -> Option<Tm> {
+        let me = Bound {
+            r#trait: i.r#trait.clone(),
+            args: i.args.clone(),
+            indices: vec![],
+            bindings: vec![],
+        };
+        let at = |c: &Bound| c.r#trait == s.r#trait && c.args == s.args;
+        let (_, path) = self.impls().path_to(&i.ty, &[me], &at)?;
         let (j, rest) = path.split_first()?;
         let mut e = i.supers.get(*j)?.clone();
         for &n in rest {
@@ -3316,7 +3399,8 @@ impl<'p> Kernel<'p> {
                     return None;
                 };
                 let b = self.impls().bound_along(st, recv, *k, via)?;
-                Some(mk::var(st, &dict_name(name, &b.r#trait)))
+                let key = self.bound_key(st, name, &b.r#trait, &b.args);
+                Some(mk::var(st, &dict_name(name, &key)))
             }
             super::Ev::Impl {
                 name, types, reqs, ..
@@ -3368,7 +3452,8 @@ impl<'p> Kernel<'p> {
                 continue;
             };
             let es: &[super::Ev] = lookup(evs, a.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
-            for b in self.impls().brought_at(st, q, types, t) {
+            for (key, formal) in self.impls().bound_slots(st, q) {
+                let b = formal.subst(types);
                 let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
                 // the dictionary of a brought bound: a declared bound's
                 // evidence's; a supertrait's that of a declared bound's
@@ -3376,24 +3461,26 @@ impl<'p> Kernel<'p> {
                 // type parameter with no evidence, the bound's one variable
                 // for the trait in scope. No implementation is looked for
                 // (`core.check.evidence`).
+                let at = |c: &Bound| c.r#trait == formal.r#trait && c.args == formal.args;
                 let declared = q
                     .bounds
                     .iter()
                     .zip(es)
-                    .find(|(d, _)| d.r#trait == b.r#trait && d.subst(types).args == b.args)
+                    .find(|(d, _)| at(d))
                     .map(|(_, e)| e.clone())
-                    .or_else(|| self.impls().brought_ev(st, q, es, &b.r#trait));
+                    .or_else(|| self.impls().brought_ev(st, q, es, &at));
                 let dict = match (&declared, t) {
                     (Some(e), _) => self.ev_dict(st, image, models, e),
                     (None, Ty::Param { name }) if self.implements(st, t, &b.r#trait, &b.args) => {
-                        Some(mk::var(st, &dict_name(name, &b.r#trait)))
+                        let key = self.bound_key(st, name, &b.r#trait, &b.args);
+                        Some(mk::var(st, &dict_name(name, &key)))
                     }
                     _ => None,
                 };
                 let (Some(tr), Some(w)) = (tr, dict) else {
                     continue;
                 };
-                out.push((dict_name(a, &tr.name), w));
+                out.push((dict_name(a, &key), w));
                 for n in &tr.assocs {
                     // the associated type of the bound, by its evidence
                     let assoc = Ty::Assoc {
@@ -3405,7 +3492,7 @@ impl<'p> Kernel<'p> {
                         indices: vec![],
                         evidence: super::Evidence(declared.iter().cloned().collect()),
                     };
-                    vars(st, &mut out, assoc_name(a, &tr.name, n), &assoc);
+                    vars(st, &mut out, assoc_name(a, &key, n), &assoc);
                 }
             }
         }
@@ -3443,6 +3530,7 @@ impl<'p> Kernel<'p> {
                 .all(|(e, (t, b))| self.impls().check_evidence(st, e, t, b))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fields_at(
         &self,
         st: &mut Store,
@@ -3622,7 +3710,8 @@ impl<'p> Kernel<'p> {
                     Some(recv @ Ty::Param { name: a })
                         if self.implements(st, recv, &r#trait, &args[1..]) =>
                     {
-                        let v = mk::var(st, &assoc_name(a, &r#trait, &name));
+                        let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                        let v = mk::var(st, &assoc_name(a, &key, &name));
                         scalar(st, v)
                     }
                     _ => None,
@@ -3740,7 +3829,8 @@ impl<'p> Kernel<'p> {
                     Some(recv @ Ty::Param { name: a })
                         if self.implements(st, recv, &r#trait, &args[1..]) =>
                     {
-                        Some(mk::var(st, &model_name(&assoc_name(a, &r#trait, &name))))
+                        let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                        Some(mk::var(st, &model_name(&assoc_name(a, &key, &name))))
                     }
                     _ => None,
                 },
@@ -3889,7 +3979,8 @@ impl<'p> Kernel<'p> {
                 let Some(Ty::Param { name: a }) = args.first() else {
                     unreachable!()
                 };
-                return mk::var(st, &model_fn_name(&assoc_name(a, &r#trait, &name)));
+                let key = self.bound_key(st, a, &r#trait, &args[1..]);
+                return mk::var(st, &model_fn_name(&assoc_name(a, &key, &name)));
             }
             // a struct's own model: its definition at the type arguments'
             // logical variables, applied to the snapshot
@@ -3958,21 +4049,28 @@ impl<'p> Kernel<'p> {
     /// interface takes (`TraitDecl::super_dicts`), otherwise in order, so
     /// that each dictionary's type names only dictionaries before it
     /// (`Kernel.dictOrder`).
-    fn dict_order(&self, bs: Vec<Bound>) -> Vec<Bound> {
-        fn visit(k: &Kernel<'_>, bs: &[Bound], b: &Bound, fuel: usize, out: &mut Vec<Bound>) {
-            if out.iter().any(|o| o.r#trait == b.r#trait) {
+    fn dict_order(&self, bs: Vec<(String, Bound)>) -> Vec<(String, Bound)> {
+        fn visit(
+            k: &Kernel<'_>,
+            bs: &[(String, Bound)],
+            b: &(String, Bound),
+            fuel: usize,
+            out: &mut Vec<(String, Bound)>,
+        ) {
+            if out.iter().any(|o| o.0 == b.0) {
                 return;
             }
             if fuel > 0
-                && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
+                && let Some(t) = k.program.traits.iter().find(|t| t.name == b.1.r#trait)
             {
+                // a super-dictionary is the trait's first slot
                 for n in &t.super_dicts {
-                    if let Some(c) = bs.iter().find(|c| c.r#trait == n.r#trait) {
+                    if let Some(c) = bs.iter().find(|c| c.0 == n.r#trait) {
                         visit(k, bs, c, fuel - 1, out);
                     }
                 }
             }
-            if !out.iter().any(|o| o.r#trait == b.r#trait) {
+            if !out.iter().any(|o| o.0 == b.0) {
                 out.push(b.clone());
             }
         }
@@ -3991,12 +4089,15 @@ impl<'p> Kernel<'p> {
             let me = Ty::Param {
                 name: a.name.clone(),
             };
-            let brought = self.impls().brought_at(st, a, &[], &me);
-            for b in self.dict_order(brought) {
+            let slots = self.impls().bound_slots(st, a);
+            for (key, b) in self.dict_order(slots.clone()) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
-                    let assocs: Vec<String> =
-                        t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
+                    let assocs: Vec<String> = t
+                        .assocs
+                        .iter()
+                        .map(|n| assoc_name(&a.name, &key, n))
+                        .collect();
                     for n in &assocs {
                         out.extend(type_var_context(st, n));
                     }
@@ -4012,13 +4113,20 @@ impl<'p> Kernel<'p> {
                             None => mk::var(st, &model_name(x)),
                         })
                         .collect();
+                    // each super-dictionary is the slot of its application
                     let dicts = super_dicts_at(t, &me, &b.args)
                         .iter()
-                        .map(|s| mk::var(st, &dict_name(&a.name, &s.r#trait)))
+                        .map(|s| {
+                            let key = slots
+                                .iter()
+                                .find(|(_, o)| o.r#trait == s.r#trait && o.args == s.args)
+                                .map_or(s.r#trait.as_str(), |(k, _)| k.as_str());
+                            mk::var(st, &dict_name(&a.name, key))
+                        })
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
                     out.push((
-                        dict_name(&a.name, i),
+                        dict_name(&a.name, &key),
                         LogicalTy::Ty {
                             r#type: dict_ty(st, t, model, args, assocs, dicts),
                         },
@@ -4113,10 +4221,15 @@ impl<'p> Kernel<'p> {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
+            let scope = super::lower::Scope {
+                inds,
+                l: &tele.full,
+                names: &tele.names,
+            };
+            if let Ok(t) = lower_type_id(st, &scope, a) {
                 let value = match a {
                     LogicalTy::Defined { value, .. } => {
-                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
+                        super::lower::lower_id(st, &scope, *value).ok()
                     }
                     _ => None,
                 };
@@ -4126,7 +4239,7 @@ impl<'p> Kernel<'p> {
         }
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_telescope(keep, &more) {
+            if let Err(why) = env.set_stored_telescope(keep, &more) {
                 bad = true;
                 return Err(why);
             }
@@ -4214,6 +4327,17 @@ impl<'p> Kernel<'p> {
 
     // -- `Logic` ----------------------------------------------------------
 
+    /// Does a value of this logical type prove a proposition in this context?
+    pub fn proof_type(&self, st: &mut Store, l: &[(String, LogicalTy)], a: &LogicalTy) -> bool {
+        let LogicalTy::Ty { r#type } = a else {
+            return false;
+        };
+        let prop = LogicalTy::Ty {
+            r#type: mk::sort(st, 0),
+        };
+        self.has_type(st, l, r#type, &prop)
+    }
+
     pub fn has_type(
         &self,
         st: &mut Store,
@@ -4281,13 +4405,13 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_opaque_here(&lowered)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_opaque_id_here(lowered)?;
                 Ok(((w != lowered).then_some(w), names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w?, &names))
+        Some(embed_named_id(st, w?.into(), &names, 0))
     }
 
     /// `t` as the kernel reads it, written back: a tuple's model as the
@@ -4298,12 +4422,19 @@ impl<'p> Kernel<'p> {
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
                 Ok((lowered, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
+    }
+
+    /// Search can try a single unfolding at a saturated transparent
+    /// predicate. This hint never establishes a judgment.
+    pub fn transparent_predicate(&self, st: &mut Store, name: &str, arity: usize) -> bool {
+        self.with_env(st, |env| Ok(env.transparent_predicate(name, arity)))
+            .unwrap_or(false)
     }
 
     /// `t`, the definition `name` applied, with `name` unfolded once and
@@ -4319,13 +4450,13 @@ impl<'p> Kernel<'p> {
     ) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let w = env.whnf_unfolding_here(&lowered, name)?;
+            .under(st, l, |l, names, ids, env| {
+                let lowered = interned(ids, env, inds, l, names, *t)?;
+                let w = env.whnf_unfolding_id_here(lowered, name)?;
                 Ok((w, names.to_vec()))
             })
             .ok()?;
-        Some(embed_named(st, &w, &names))
+        Some(embed_named_id(st, w.into(), &names, 0))
     }
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
@@ -4686,7 +4817,9 @@ impl<'p> Kernel<'p> {
                     arms.push(body);
                 }
                 let r = mk::shape_ty(st, s);
-                mk::cases(st, s, *t, r, &arms)
+                let body = super::terms::shift(st, r, 1);
+                let family = mk::lam(st, r, body);
+                mk::cases(st, s, *t, family, 1, &arms)
             }
             _ => mk::unrepresented(st, "a range with a part replaced"),
         }
@@ -4924,7 +5057,9 @@ impl<'p> Kernel<'p> {
             })
             .collect();
         let bool_ = c(st, "Bool", &[]);
-        let scrut = mk::cases(st, s, *t, bool_, &arms);
+        let snap = mk::shape_ty(st, s);
+        let family = mk::lam(st, snap, bool_);
+        let scrut = mk::cases(st, s, *t, family, 1, &arms);
         let tt = c(st, "Bool.true", &[]);
         LogicalTy::Ty {
             r#type: eq(st, bool_, scrut, tt),
@@ -5357,37 +5492,6 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 /// [`Telescope::ids`].
 type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
 
-/// Kernel syntax plus named variables can stay in the store. A shared
-/// variable under two different binders needs two different indices. Keep
-/// the memo local to this telescope and store. Snapshot operations need
-/// shape information from the full lowering below.
-fn lower_graph(
-    st: &mut Store,
-    names: &[String],
-    t: Tm,
-    depth: u32,
-    memo: &mut crate::intern::FxMap<(Tm, u32), Tm>,
-) -> Option<Tm> {
-    if !st.info(t.0).has_core() {
-        return Some(t);
-    }
-    if let Some(&out) = memo.get(&(t, depth)) {
-        return Some(out);
-    }
-    let out = match st.tm_view(t) {
-        View::Var { x } => mk::bound(st, var_index(names, depth, st.name(x)).ok()?),
-        View::App { .. } | View::Lam { .. } | View::Pi { .. } | View::LetE { .. } => {
-            super::terms::map_children(st, t, &mut |st, child, under| {
-                lower_graph(st, names, child, depth + u32::from(under), memo).ok_or(())
-            })
-            .ok()?
-        }
-        _ => return None,
-    };
-    memo.insert((t, depth), out);
-    Some(out)
-}
-
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
     ids: &mut Ids,
@@ -5400,15 +5504,8 @@ fn interned(
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let id = match env.input_graph_here(|st| {
-        lower_graph(st, names, t, 0, &mut Default::default()).map(|out| out.0)
-    }) {
-        Some(result) => result?,
-        None => {
-            let term = lower(env.store(), inds, l, names, &[], t)?;
-            env.input_here(&term)?
-        }
-    };
+    let scope = super::lower::Scope { inds, l, names };
+    let id = env.take_here(|st| super::lower::lower_id(st, &scope, t))?;
     ids.insert(t, id);
     Ok(id)
 }
@@ -5429,6 +5526,29 @@ pub(super) fn lower(
         products: RefCell::default(),
     }
     .tm(bound, t)
+}
+
+/// Scalar and proof snapshots already name the kernel type. A structured
+/// snapshot still needs the full product or sum lowering.
+fn lower_type_id(
+    st: &mut Store,
+    scope: &super::lower::Scope<'_>,
+    a: &LogicalTy,
+) -> Result<proverb_store::terms::Id, String> {
+    match a {
+        LogicalTy::Defined { r#type, .. } => return lower_type_id(st, scope, r#type),
+        LogicalTy::Ty { r#type } => return super::lower::lower_id(st, scope, *r#type),
+        LogicalTy::Snap { s } => {
+            if let ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } =
+                st.shape_view(*s)
+            {
+                return super::lower::lower_id(st, scope, r#type);
+            }
+        }
+        _ => {}
+    }
+    let ty = lower_ty(st, scope.inds, scope.l, scope.names, &[], a)?;
+    crate::proof_kernel::stored::intern(st, &ty)
 }
 
 fn lower_ty(
@@ -5547,7 +5667,14 @@ impl Lo<'_> {
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it
-            View::Model { r, .. } | View::Cases { r, .. } => match self.st.tm_view(r) {
+            View::Cases { r, .. } => match self.st.tm_view(r) {
+                View::Lam { body, .. } => match self.st.tm_view(body) {
+                    View::ShapeTy { s } => Ok((s, At::HERE)),
+                    _ => Err("the case family does not return a snapshot".into()),
+                },
+                _ => Err("the case family is not a lambda".into()),
+            },
+            View::Model { r, .. } => match self.st.tm_view(r) {
                 View::ShapeTy { s } => Ok((s, At::HERE)),
                 _ => Err("the type of this term is not a struct's snapshot type".into()),
             },
@@ -5799,7 +5926,7 @@ impl Lo<'_> {
                 ],
             ),
             View::ShapeTy { s } => self.shape(bound, s)?,
-            View::Cases { s, t, r, arms } => {
+            View::Cases { s, t, r, u, arms } => {
                 let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
@@ -5811,6 +5938,7 @@ impl Lo<'_> {
                 runtime_model::enum_cases(
                     &payloads,
                     &self.tm(bound, r)?,
+                    u,
                     &arms,
                     self.tm(bound, t)?,
                 )?
@@ -6362,7 +6490,13 @@ fn model_term(
                 arms.push(arm);
             }
             let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
-            Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
+            let family = Term::Lam {
+                domain: Box::new(x.ty.clone()),
+                body: Box::new(runtime_model::shift(r, 1, 0)?),
+            };
+            Ok(runtime_model::enum_cases(
+                &payloads, &family, 1, &arms, value,
+            )?)
         }
     }
 }
@@ -6474,7 +6608,6 @@ mod graph_tests {
             vec!["x".into(), "y".into(), "x".into()],
         ] {
             for &t in &terms {
-                assert!(lower_graph(st, &names, t, 0, &mut Default::default()).is_some());
                 compare(&mut env, st, &names, t);
             }
         }
@@ -6495,13 +6628,21 @@ mod graph_tests {
         for _ in 0..32 {
             t = mk::app(st, t, t);
         }
-        let mut memo = Default::default();
-        let out = lower_graph(st, &["x".into()], t, 0, &mut memo).unwrap();
-        assert_eq!(memo.len(), 33);
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let mut expected = st.bound(0);
+        for _ in 0..32 {
+            expected = st.app(expected, expected);
+        }
         env.with_store(st, |env| {
-            let result = env.input_graph_here(|_| Some(out.0));
-            assert_eq!(result, Some(Ok(out.0)));
+            let out = interned(
+                &mut Ids::new(),
+                env,
+                &LayeredVec::new(),
+                &[],
+                &["x".into()],
+                t,
+            );
+            assert_eq!(out, Ok(expected));
         });
     }
 

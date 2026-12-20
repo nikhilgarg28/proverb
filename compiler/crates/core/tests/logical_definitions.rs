@@ -186,3 +186,68 @@ fn inference_reuse_keeps_the_complete_binder_context() {
         .is_err()
     );
 }
+
+#[test]
+fn explicit_unfolding_reads_a_checked_body_on_first_use_and_respects_opacity() {
+    for opaque_body in [false, true] {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let definition = Definition {
+            name: "predicate".into(),
+            r#type: Term::Sort { level: 0 },
+            value: c("True"),
+            opaque_body,
+        };
+        CheckedLogicEnv::new(vec![definition.clone()]).unwrap();
+        env.admit_checked(definition).unwrap();
+        for _ in 0..2 {
+            let result = env.whnf_unfolding_here(&c("predicate"), "predicate");
+            if opaque_body {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), c("True"));
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_unfolding_preserves_argument_order_and_stops_at_the_next_definition() {
+    let app = |f, arg| Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(arg),
+    };
+    let pi = |body| Term::Pi {
+        domain: Box::new(c("Nat")),
+        body: Box::new(body),
+    };
+    let lam = |body| Term::Lam {
+        domain: Box::new(c("Nat")),
+        body: Box::new(body),
+    };
+    let mut env = CheckedLogicEnv::new(vec![
+        Definition {
+            name: "zero".into(),
+            r#type: c("Nat"),
+            value: Term::Nat { value: "0".into() },
+            opaque_body: false,
+        },
+        Definition {
+            name: "first".into(),
+            r#type: pi(pi(c("Nat"))),
+            value: lam(lam(Term::Bound { index: 1 })),
+            opaque_body: false,
+        },
+    ])
+    .unwrap();
+    let call = |arg| app(app(c("first"), c("zero")), arg);
+    let good = call(Term::Nat { value: "1".into() });
+    for _ in 0..2 {
+        assert!(env.whnf_unfolding_here(&good, "zero").is_err());
+        assert!(env.whnf_unfolding_here(&call(c("True")), "first").is_err());
+        assert!(
+            env.whnf_unfolding_here(&app(good.clone(), c("zero")), "first")
+                .is_err()
+        );
+        assert_eq!(env.whnf_unfolding_here(&good, "first").unwrap(), c("zero"));
+    }
+}

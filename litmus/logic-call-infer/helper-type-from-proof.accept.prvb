@@ -1,0 +1,11 @@
+//~ question: Does a logic call find a type parameter that only a proof argument's proposition fixes?
+//~ spec: logic.call.infer
+//~ rfc: 0088
+
+use std::logical::exact;
+logic fn at_nat(x: Nat, y: Nat, h: @(x == y)) -> @(x === y) {
+    exact(h)
+}
+logic fn at_pair(x: (Nat, bool), y: (Nat, bool), h: @(x == y)) -> @(x === y) {
+    exact(h)
+}

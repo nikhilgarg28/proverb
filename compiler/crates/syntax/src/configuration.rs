@@ -505,6 +505,10 @@ impl Selector<'_> {
         parent: Option<Kind>,
         grandparent: Option<Kind>,
     ) -> bool {
+        if parent_selected && parent == Some(Kind::File) && !needs_selection(node) {
+            node.append_to(&mut self.elems);
+            return true;
+        }
         let i = self.elems.len();
         let span = node.span();
         let attributed = node.kind() == Kind::AttributedForm;
@@ -725,12 +729,31 @@ impl Selector<'_> {
     }
 }
 
+/// Attribute validation, conditional removal and cfg! evaluation are
+/// local to their enclosing declaration. Scan a flat slice before
+/// descending through a file or one of its top-level items.
+fn needs_selection(node: Node<'_>) -> bool {
+    node.elements()
+        .iter()
+        .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
+}
+
 /// Produce a selected CST with source spans referring to the original text.
 /// Parser diagnostics remain visible even for forms that selection removes.
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
     let ordinals = parsed
         .ordinals
         .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
+    if !needs_selection(parsed.tree.root()) {
+        let mut diags = parsed.diags;
+        diags.sort_by_key(|d| d.primary.span.start);
+        return Parsed {
+            tree: parsed.tree,
+            diags,
+            comments: parsed.comments,
+            ordinals: Some(ordinals),
+        };
+    }
     let mut selector = Selector {
         text,
         configuration,

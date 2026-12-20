@@ -77,9 +77,12 @@ permission type and never mentions a permission variable, except to read
 its snapshot.
 
 Two terms are the core's own, because they read the snapshot encoding.
-`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
-type `R`: each arm `ai`, in variant order, is a function of the variant's
-payload components to `R`. `model t : R` is the structural model
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into
+`R`, a function of the enum's snapshots to types: each arm `ai`, in
+variant order, is a function of the variant's payload components to `R`
+at the snapshot made of them, and the case analysis is of type `R t`. A
+result of one type for every value is `fun _ => A`; a proof by cases on a
+run-time value is one where `R` is a proposition about it. `model t : R` is the structural model
 ([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
 struct or enum, as a value of `R`, an inductive type whose constructors
 are the variants in order (one for a struct), each taking the models of

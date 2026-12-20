@@ -293,16 +293,18 @@ impl Cx<'_> {
         Some(self.close_ev(d, &s, &evs, &m.type_params, &[]))
     }
 
-    /// The evidence for the bound of trait `j` that the type parameter `p`
-    /// brings, from `es`, the evidence for its declared bounds: along the
-    /// first path of supertraits to `j` (Erase.lean `broughtEv`).
-    pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], j: &str) -> Option<c::Ev> {
-        let impls = self.impls();
-        let (k, via) = p
-            .bounds
-            .iter()
-            .enumerate()
-            .find_map(|(k, b)| impls.super_path(&b.r#trait, j).map(|via| (k, via)))?;
+    /// The evidence for the bound `b` that the type parameter `p` brings
+    /// ([`super::bound_refs`], its arguments closed), from `es`, the
+    /// evidence for its declared bounds: along the first path of
+    /// supertraits to it (Erase.lean `broughtEv`).
+    pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], b: &c::Bound) -> Option<c::Ev> {
+        let me = Ty::Param {
+            name: p.name.clone(),
+        };
+        let at = |c: &c::Bound| {
+            c.r#trait == b.r#trait && super::bound_at(self, c, &vec![]).args == b.args
+        };
+        let (k, via) = self.impls().path_to(&me, &p.bounds, &at)?;
         let mut e = es.get(k)?.clone();
         for j in via {
             e = self.follow_ev(&e, j)?;

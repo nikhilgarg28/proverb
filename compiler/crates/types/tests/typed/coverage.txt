@@ -1,6 +1,6 @@
-trees: 5361
-40: this type
-14: a call whose implementations the compiler could not find
+trees: 5383
+37: this type
+16: a call whose implementations the compiler could not find
 10: a bound with a logical argument
 10: a proposition with its ways to prove it
 5: a call the compiler could not resolve to a function

@@ -162,8 +162,8 @@ private def sameSet [BEq α] (a b : Array α) : Bool := a.all b.contains && b.al
 
 /-- The `Drop` implementations that are not for their type at its own
 parameters, in order, each with exactly the bounds the type declares
-(`core.check.drop-def`): the file and type node of each. An argument count
-that differs from the type's is reported where the type is used. -/
+(`core.check.drop-def`): the file and type node of each. An omitted default fixes an argument.
+Only an arity error is left to the type use. -/
 def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for fi in [:w.files.size] do
@@ -181,9 +181,10 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       let some (.item key) := tf.names[last]? | continue
       let some a := w.adts[key]? | continue
       let written := argNodes f args ++ (((f.child selfPath "ValueArgs").map f.nodes).getD #[])
-      if written.size != a.generics.size then continue
+      if written.size > a.generics.size ||
+          (a.generics.extract written.size a.generics.size).any (·.default.isNone) then continue
       let generics := genericsOf w fi n
-      let own := generics.size == a.generics.size &&
+      let own := written.size == a.generics.size && generics.size == a.generics.size &&
         (generics.zip a.generics).all (fun (g, d) => g.kind == d.kind) &&
         (written.zip generics).all (fun (arg, g) => argumentParameter tf arg == some g.decl)
       let implScope : TyScope := {file := fi, generics, selfTy := none}

@@ -22,19 +22,31 @@ fn marked(name: &str) -> bool {
             | "core-semantics/linear-double-move.reject.prvb"
             | "core-semantics/plain-join-read.reject.prvb"
             | "fn-accessor/alias-of-local-returned.reject.prvb"
+            | "gen-impl/member-contract-matching.reject.prvb"
+            | "gen-impl/member-contract-matching-variant-3.reject.prvb"
             | "life-lend/captured-model.reject.prvb"
             | "logic-fn/create-is-not-a-term.reject.prvb"
+            | "logic-fn/higher-order-parameter-domains.reject.prvb"
+            | "logic-unreachable/runtime-empty-match-variant-3.reject.prvb"
+            | "perm-struct/entry-runtime-type.reject.prvb"
+            | "perm-struct/logic-reference-receiver.reject.prvb"
+            | "range-loops/restated-stronger.reject.prvb"
             | "type-numeric/accessor-dependent-parent.reject.prvb"
             | "type-numeric/accessor-forward.reject.prvb"
             | "type-numeric/accessor-replacement.reject.prvb"
             | "type-numeric/tuple-accessor.reject.prvb"
+            | "types-logical/model-observers-fixed.reject.prvb"
+            | "types-logical/model-observers-fixed-variant-2.reject.prvb"
+            | "types-logical/snapshot-not-runtime-result.reject.prvb"
             | "types-param/generic-discards-param.reject.prvb"
             | "types-param/param-used-twice.reject.prvb"
             | "unfold-term/open-through-callee.reject.prvb"
             | "unfold-term/open-wrong-application.reject.prvb"
+            | "unfold-term/restate-wrong-application.reject.prvb"
             | "values-alias/alias-left-moved-out.reject.prvb"
             | "values-alias/alias-shared-moved-out.reject.prvb"
             | "values-local/read-before-assigned.reject.prvb"
+            | "values-match/named-arm-proofs-variant-4.reject.prvb"
     )
 }
 
@@ -66,7 +78,7 @@ fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
     None
 }
 
-/// Every rejection is rejected. Checked in process, where the library is
+/// Check rejection files under the current rules. In process the library is
 /// loaded once; the marked sites and the case below also go through
 /// `proverb check`, its exit status and its JSON diagnostics.
 #[test]
@@ -104,28 +116,65 @@ fn chapter13_rejects_negative_inputs() {
             .is_none()
             .then(|| format!("{name} was accepted"))
     });
-    // A rejection whose rule is accepted but not built yet (an RFC's
-    // paper example) is accepted today; it is tracked until it rejects.
-    let gaps: Vec<&str> = include_str!("chapter13_rejection_gaps.txt")
-        .lines()
-        .filter(|l| !l.is_empty())
-        .collect();
-    let mut differences: Vec<_> = outcomes.into_iter().flatten().collect();
-    let mut accepted: Vec<String> = differences
-        .iter()
-        .filter_map(|d| d.strip_suffix(" was accepted").map(str::to_string))
-        .collect();
-    accepted.sort();
-    assert_eq!(
-        accepted.join("\n"),
-        gaps.join("\n"),
-        "rejections accepted today"
-    );
-    differences.retain(|d| !d.ends_with(" was accepted"));
+    let differences: Vec<_> = outcomes.into_iter().flatten().collect();
     assert!(
         differences.is_empty(),
         "unexpected source results: {differences:?}"
     );
+}
+
+/// The decided examples predate checking Fungible at the declaration
+/// and allowing repeated shared loans. Pin the actual failure separately
+/// until the examples are revised (M1-936 and M1-944).
+#[test]
+fn permission_diagnostics_identify_the_invalid_declaration_or_call() {
+    for (file, site, code) in [
+        (
+            "perm-fungible/record-requirement-fungible-variant-3.reject.prvb",
+            "needs(value: &CapturedRight<R, key>)",
+            "P0266",
+        ),
+        (
+            "perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb",
+            "needs(value: &CapturedRight<R, key>)",
+            "P0266",
+        ),
+        (
+            "perm-charter/opaque-keys-asset-variant-3.reject.prvb",
+            "Asset<Missing>",
+            "P0225",
+        ),
+        (
+            "perm-record/shared-permission-tuples-variant-3.reject.prvb",
+            "(Alive<j>, u32)",
+            "P0266",
+        ),
+        (
+            "perm-record/shared-permission-tuples.reject.prvb",
+            "pair<k, j>();",
+            "P0224",
+        ),
+        (
+            "perm-record/shared-permission-tuples-variant-4.reject.prvb",
+            "identity(41)",
+            "P0312",
+        ),
+    ] {
+        let path = litmus::root().join(file);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let line = source.lines().position(|s| s.contains(site)).unwrap() + 1;
+        let out = check(&path, &["--json"]);
+        assert!(!out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        let errors: Vec<_> = text
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter(|d| d["severity"] == "error")
+            .collect();
+        assert_eq!(errors.len(), 1, "{file}: {text}");
+        assert_eq!(errors[0]["code"], code, "{file}: {text}");
+        assert_eq!(errors[0]["primary"]["line"], line, "{file}: {text}");
+    }
 }
 
 /// Closing ordinary source definitions must preserve written openings,
@@ -317,4 +366,81 @@ fn a_proof_of_the_wrong_proposition_is_a_source_error() {
     );
     assert!(err.contains("main.prvb:2:1"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Both bounds follow in every arm. Neither an unknown constructor nor
+/// a nested payload authorizes search to enumerate those arms.
+#[test]
+fn holes_do_not_split_unknown_values() {
+    for (source, line) in [
+        (
+            r#"#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(s: Side, n: Nat,
+  h: @(match s { Side::Left => n === 1, Side::Right => n === 2 }))
+  -> @(n <= 2) { _ }
+fn main() -> u32 { 0 }
+"#,
+            5,
+        ),
+        (
+            r#"#[derive(Logical)]
+enum Side { Left, Right }
+logic fn bounded(o: Option<Option<Side>>, n: Nat,
+  h: @(match o {
+    Some(Some(Side::Left)) => n === 1,
+    Some(Some(Side::Right)) => n === 2,
+    Some(None) => n === 3,
+    None => n === 4,
+  })) -> @(n <= 4) { _ }
+fn main() -> u32 { 0 }
+"#,
+            9,
+        ),
+    ] {
+        let report = litmus::report(source);
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0312");
+        assert_eq!(errors[0].line, Some(line));
+    }
+}
+
+/// A visible tag predicate for Empty cannot justify selecting Full, even
+/// when replace returns the very same model.
+#[test]
+fn union_selection_requires_the_matching_tag() {
+    let report = litmus::report(
+        r#"use std::mem::{replace};
+union Slot<T> { Empty, Full(T) }
+fn take_full(s: &mut Slot<u32>) -> u32
+    needs(@(match s { Slot::Full(_) => false, Slot::Empty => true }))
+{
+    match replace(&mut s, Slot::Empty) {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
+    }
+}
+fn main() {}
+"#,
+    );
+    let errors = report.all().collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "P0312");
+    assert_eq!(errors[0].line, Some(7));
+}
+
+#[test]
+fn a_repeated_trait_cannot_borrow_another_applications_proof() {
+    let valid = include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb");
+    for source in [
+        valid.replace("result === <T as Read<u64>>", "result === <T as Read<u32>>"),
+        valid.replace("        29\n", "        28\n"),
+    ] {
+        assert_ne!(source, valid);
+        let report = litmus::report(&source);
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0312");
+    }
 }

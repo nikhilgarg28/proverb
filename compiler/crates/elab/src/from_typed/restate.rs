@@ -281,16 +281,24 @@ pub(super) fn logical(
     (ty, value)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Adapter {
+    pub sig: c::FnSig,
+    pub body: c::Stmt,
+    pub origins: super::ContractOrigins,
+}
+
 /// The concrete function keeps its contract. Only trait dispatch goes
 /// through this forwarding body, checked like any other Core function.
 pub(super) fn runtime(
     st: &mut super::Store,
     env: &super::Env,
     node: t::NodeId,
+    f: &t::FnDecl,
     path: &str,
     sig: &c::FnSig,
     opened: &Sites,
-) -> super::R<(c::FnSig, c::Stmt)> {
+) -> super::R<Adapter> {
     use c::{Arg, Mode, Operand, Place, Stmt};
     let c::FnResult::Owned { ty } = &sig.ret else {
         return super::unsupported(node, "an accessor with a restated contract");
@@ -332,6 +340,9 @@ pub(super) fn runtime(
     let mut binds = vec![];
     let mut gives = vec![];
     let mut casts = vec![];
+    // The wrapper declares the result and assigns the call before
+    // converting proofs. Only converted guarantees emit a let.
+    let mut statements = vec![None, None];
     for (i, (x, a)) in contract.gives.iter_mut().enumerate() {
         let c::LogicalTy::Ty { r#type } = a else {
             return super::unsupported(node, "a restated contract returning a permission");
@@ -356,6 +367,7 @@ pub(super) fn runtime(
             let ty = c::LogicalTy::Ty {
                 r#type: c::tree::id(st, &site.call.subst(&subst)),
             };
+            statements.push(Some(i));
             casts.push((id.clone(), ty, c::tree::id(st, &value)));
             Term::Var { x: id }
         } else {
@@ -438,5 +450,17 @@ pub(super) fn runtime(
             rest: Box::new(rest),
         }),
     };
-    Ok((contract, body))
+    Ok(Adapter {
+        sig: contract,
+        body,
+        origins: super::ContractOrigins {
+            name: name(path),
+            gives: f
+                .gives
+                .iter()
+                .map(|g| f.locals[g.local.0 as usize].node)
+                .collect(),
+            statements,
+        },
+    })
 }

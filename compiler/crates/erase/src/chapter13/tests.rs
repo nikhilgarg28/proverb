@@ -48,6 +48,8 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
+        | S::SelectVal { rest, .. }
+        | S::OpenAny { body: rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Bind { rest, .. }
@@ -55,7 +57,16 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::HoldCall { rest, .. }
         | S::Release { rest, .. }
         | S::Enter { rest, .. } => Some(rest),
-        _ => None,
+        S::Case { .. }
+        | S::CasePlace { .. }
+        | S::Join { .. }
+        | S::Loop { .. }
+        | S::Jump { .. }
+        | S::Continue { .. }
+        | S::Break { .. }
+        | S::Ret { .. }
+        | S::RetPlaces { .. }
+        | S::Absurd { .. } => None,
     }
 }
 
@@ -75,19 +86,19 @@ fn nested(s: &mut c::Stmt, i: u32) -> Option<&mut c::Stmt> {
 
 /// Every statement path of a chain: each statement, and those of its
 /// nested chains.
-fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
-    let mut s = s.clone();
+fn paths(mut s: &mut c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
     for n in 0.. {
         let mut here = prefix.to_vec();
         here.push(n);
         out.push(here.clone());
-        for i in 0..8 {
-            if let Some(b) = nested(&mut s.clone(), i) {
-                paths(b, &[here.clone(), vec![i]].concat(), out);
-            }
+        for i in 0.. {
+            let Some(b) = nested(s, i) else { break };
+            here.push(i);
+            paths(b, &here, out);
+            here.pop();
         }
-        match chain_rest(&mut s) {
-            Some(r) => s = r.clone(),
+        match chain_rest(s) {
+            Some(r) => s = r,
             None => return,
         }
     }
@@ -96,19 +107,42 @@ fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
 #[test]
 fn an_error_is_located_at_its_statement_in_every_chain() {
     let mut checked_paths = 0;
-    for name in ["generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"] {
+    for (name, function, expected) in [
+        (
+            "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json",
+            "get_or",
+            &[0, 0, 0][..],
+        ),
+        (
+            "unions-a-union-s-payload-moved-out-by-a-select-by-value.accept.json",
+            "main",
+            &[1][..],
+        ),
+    ] {
         let st = &mut c::new_store();
         let program = corpus_program(st, name);
-        // A generic function with a case whose arms are chains.
-        let main = program.bodies.iter().position(|b| b.0 == "get_or").unwrap();
+        let main = program.bodies.iter().position(|b| b.0 == function).unwrap();
         let mut all = vec![];
-        paths(&program.bodies[main].1, &[], &mut all);
-        assert!(all.iter().any(|p| p.len() > 1), "{name}: no nested chain");
+        paths(&mut program.bodies[main].1.clone(), &[], &mut all);
+        assert!(all.iter().any(|p| p == expected), "{name}: {all:?}");
+        // Both bodies have one type parameter. An all-roots link can
+        // skip them entirely when the fixture has no concrete caller.
+        let instance = Instance {
+            name: function.into(),
+            types: vec![c::Ty::Bool],
+            key: InstanceKey::Function {
+                name: function.into(),
+                arguments: vec![ty::RTy::Bool],
+            },
+            evidence: vec![],
+        };
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
-            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64).unwrap();
-            let e = link::link(&cx, Specialization::AlwaysSpecialize, 1, None).unwrap_err();
+            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64, None).unwrap();
+            let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize, &instance) else {
+                panic!("{name}: no error at {path:?}");
+            };
             assert_eq!(e.path, path, "{name}: {e}");
             checked_paths += 1;
         }
@@ -339,20 +373,24 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     assert!(!constraints.contains("id"));
     assert!(!constraints.contains("nest"));
 
-    // nest<T> calls id<GPair<T>>. Change only id's availability in the
-    // index, keeping the original caller summary across both transitions.
+    // nest<T> calls id<GPair<T>>. Keep the original caller summary
+    // while removing and restoring the callee definition.
     let mut without = p.clone();
-    without.bodies.retain(|(n, _)| n != "id");
-    cx.functions = c::Functions::new(&without);
+    without.bodies.retain(|(name, _)| name != "id");
+    let missing = Cx::new(cx.st, &without, cx.target, None).unwrap();
+    assert!(missing.body("id").is_none());
     assert_eq!(
-        constraints.update(&cx, std::iter::once("id")),
+        constraints.update(&missing, std::iter::once("id")),
         ["id".to_string(), "nest".to_string()].into()
     );
     assert!(constraints.contains("id"));
     assert!(constraints.contains("nest"));
     assert!(!constraints.contains("mk"));
-    assert!(constraints.update(&cx, std::iter::once("id")).is_empty());
-    cx.functions = c::Functions::new(&p);
+    assert!(
+        constraints
+            .update(&missing, std::iter::once("id"))
+            .is_empty()
+    );
     assert_eq!(
         constraints.update(&cx, std::iter::once("id")),
         ["id".to_string(), "nest".to_string()].into()

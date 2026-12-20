@@ -4,6 +4,6 @@
 
 use std::logical::{Equiv, exact};
 logic fn use_it<T: Copy + Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
-    rewrite a => b using exact(h); //~ error[P0225]: ExactEquiv
+    rewrite a => b by exact(h); //~ error[P0225]: ExactEquiv
     pa
 }

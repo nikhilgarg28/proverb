@@ -1,0 +1,9 @@
+//~ question: Does a call of the same logic fn in both propositions find the parameter at its argument?
+//~ spec: logic.call.infer.proposition
+//~ rfc: 0088
+
+logic fn pos(n: Int) -> Prop { 0 < n }
+logic fn keep<a: Int>(h: @(pos(a))) -> @(pos(a)) { h }
+logic fn use_keep(x: Int, p: @(pos(x))) -> @(pos(x)) {
+    keep(p)
+}
