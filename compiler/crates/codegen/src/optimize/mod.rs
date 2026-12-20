@@ -5,6 +5,7 @@ mod bounded;
 mod byte_map;
 mod facts;
 mod fuse;
+mod guards;
 mod pipeline;
 mod progression;
 mod reduce;
@@ -37,6 +38,7 @@ pub struct Plan {
     pub scalar: Option<Fusion>,
     pub without_repeat: Option<Arc<Function>>,
     pub rank: Option<Arc<Function>>,
+    guards: Option<Arc<Function>>,
     fills: Vec<(StmtId, Fill)>,
 }
 impl Plan {
@@ -53,6 +55,7 @@ impl Plan {
                     .and_then(Fusion::selected)
                     .or(self.rank.as_ref())
                     .or(self.without_repeat.as_ref())
+                    .or(self.guards.as_ref())
             } else {
                 None
             },
@@ -102,6 +105,17 @@ impl Plan {
                     plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
                 }
             }
+        }
+        if plan.rewrite(true).body().is_none()
+            && plan.scalar.is_none()
+            && plan.fills.is_empty()
+            && plan.reduction.is_none()
+            && plan.table.is_none()
+            && plan.byte_maps.is_empty()
+            && plan.dense.is_none()
+            && guards::candidate(f)
+        {
+            plan.guards = guards::rewrite(p, f).map(Arc::new);
         }
         plan
     }
@@ -179,10 +193,11 @@ impl Prepared<'_> {
     pub fn scalar_candidate(&self, id: usize) -> bool {
         self.scalar_fusion
             && self.program().functions.get(id).is_some_and(|f| {
-                f.statements.len() <= 192
-                    && f.statements
-                        .iter()
-                        .any(|s| matches!(s, Stmt::Assign(_, Value::ArrayRepeat(Operand::U32(_)))))
+                guards::candidate(f)
+                    || f.statements.len() <= 192
+                        && f.statements.iter().any(|s| {
+                            matches!(s, Stmt::Assign(_, Value::ArrayRepeat(Operand::U32(_))))
+                        })
             })
     }
 
@@ -208,7 +223,9 @@ impl Prepared<'_> {
         if f.body.is_none()
             || f.statements.len() > 512
             || f.params.len() > 128
-            || (!bounded::candidate(f) && !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..))))
+            || (!bounded::candidate(f)
+                && !guards::candidate(f)
+                && !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..))))
         {
             return None;
         }
@@ -320,6 +337,7 @@ mod tests {
             packed: OnceLock::new(),
             without_repeat: None,
             rank: None,
+            guards: None,
             table: None,
             byte_maps: vec![],
             dense: None,

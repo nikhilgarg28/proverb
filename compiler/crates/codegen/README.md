@@ -50,6 +50,29 @@ corresponding plan and follow its full dependency invalidation rules.
 Cranelift declines rewrites that would inspect a helper outside the
 current cacheable object.
 
+## Folding guards on the shared release path
+
+[Guard selection](src/optimize/guards.rs) uses the ordinary scalar plan
+before packing. The verified arena has single-parent nonempty statements.
+Keep a call and its effects, replace a decided comparison with its boolean
+value, select its reachable arm and empty the discarded subtree. A later
+short-circuit operand runs exactly when the source would evaluate it.
+The pass can look through a single-test loop wrapper only when every
+path exits and no continue targets it. An arm consisting solely of
+Core's `Unreachable` can also be discarded. An explicit abort or effects
+before an unreachable instruction rule out that shortcut.
+
+A proved unsigned subtraction implies the minuend is at least the
+subtrahend. A proved unsigned sum is at least either summand. A constant
+operand can also bound a u32 result. Use these facts only on adjacent,
+unchanged locals. A direct call returning below a literal on every exit
+supplies an interval starting at zero. A plain return cancels the bound.
+The normal direct-callee invalidation covers that dependency. A checked
+runtime operation, wrapping operation or guessed precondition supplies
+no such evidence. The pass declines other bodies with an existing
+specialized plan and uses the planner's size limits. It creates no new
+proofs. See the [measurements](../../../perf/runtime/GUARDS.md).
+
 ## Planning optimizations on verified runtime IR
 
 [Prepared::optimization](src/optimize/mod.rs) analyzes one selected function
