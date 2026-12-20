@@ -183,6 +183,36 @@ def memoryPrelude : List (String × Term) :=
 /-- The memory prelude's names: no request may declare one. -/
 def memoryNames : List String := memoryPrelude.map (·.1)
 
+/-! ### Function extensionality (`logic.funext`)
+
+Functions that agree everywhere are equal. Lean proves it from its
+quotients; the kernel admits it once, for functions between two types of
+the first universe, as a theorem whose proof is Lean's `funext`, so it adds
+nothing to what Lean trusts. A stake that is a map (the Heap's, RFC 0082)
+meets its charter's laws by it. -/
+
+/-- `(A B : Type) (f g : A → B), (∀ x, f x = g x) → f = g`. -/
+def funextType : Term :=
+  .pi tType (.pi tType (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
+    (.pi (.pi (.bound 3) (cEq (.bound 3) (.app (.bound 2) (.bound 0)) (.app (.bound 1) (.bound 0))))
+      (cEq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1))))))
+
+private def withExtensionality (initial : Environment) (known : List String) :
+    Except String (Environment × List String) := do
+  let ty ← expression known funextType
+  let one := Level.succ .zero
+  let body := mkAppN (.const ``funext [one, one])
+    #[.bvar 4, .lam `x (.bvar 4) (.bvar 4) .default, .bvar 2, .bvar 1, .bvar 0]
+  -- the binders' types, read off the admitted type
+  let rec lams : Expr → Nat → Expr → Expr
+    | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
+    | _, _, v => v
+  let value := lams ty 5 body
+  let decl := Declaration.thmDecl { name := declName "funext", levelParams := [], type := ty, value }
+  match initial.addDeclCore 0 0 decl none with
+  | .ok e => return (e, known ++ ["funext"])
+  | .error _ => throw "the kernel's `funext` is not admitted"
+
 private def withMemoryPrelude (initial : Environment) : Except String (Environment × List String) := do
   let mut env := initial
   let mut known := []
@@ -193,7 +223,7 @@ private def withMemoryPrelude (initial : Environment) : Except String (Environme
       | .ok e => pure e
       | .error _ => throw s!"the memory prelude's `{n}` is not admitted"
     known := known ++ [n]
-  return (env, known)
+  withExtensionality env known
 
 /-! ### Per-inductive closure facts (RFC 0085 `logic.store`)
 

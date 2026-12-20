@@ -2735,7 +2735,20 @@ def valCases : List TraitCase :=
    case "Val is not plain, so a predicate over Val is not storable" (store (.pi val (.sort 0)))
      (apps (c "Store.pi") [val, .lam val (.sort 0), c "Store.val", .lam val (apps (c "Plain.store") [.sort 0, c "Plain.prop"])])
      "core.check.join",
-   case "storability is not assumed" (store (.pi val (.sort 0))) (c "Store.val") "core.check.join"]
+   case "storability is not assumed" (store (.pi val (.sort 0))) (c "Store.val") "core.check.join",
+   case "functions equal everywhere are equal"
+     (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
+       (.pi (.pi (.bound 3) (eq (.bound 3) (apps (.bound 2) [.bound 0]) (apps (.bound 1) [.bound 0])))
+         (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1)))))))
+     (c "funext") "ok",
+   -- `fun x => x` and itself, pointwise by `Eq.refl`
+   case "funext applies to a pointwise proof" (eq (.pi nat nat) (.lam nat (.bound 0)) (.lam nat (.bound 0)))
+     (apps (c "funext") [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
+       .lam nat (apps (c "Eq.refl" [1]) [nat, .bound 0])]) "ok",
+   case "funext is for functions between types, not between universes"
+     (eq (.pi (.sort 1) (.sort 1)) (.lam (.sort 1) (.bound 0)) (.lam (.sort 1) (.bound 0)))
+     (apps (c "funext") [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
+       .lam (.sort 1) (apps (c "Eq.refl" [2]) [.sort 1, .bound 0])]) "core.check.join"]
 
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=

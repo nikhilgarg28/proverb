@@ -21,7 +21,7 @@ pub struct View { pub blocks: Nat -> Option<Block>, pub recs: Loc -> Option<Rec>
 pub logic fn view(m: Mem, t: Nat) -> View {
     View {
         blocks: |i: Nat| if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None },
-        recs: |a: Loc| if decide!((m.tags)(a.addr.blk) === t) { (m.recs)(a) } else { Option::None },
+        recs: |a: Loc| if decide!((m.tags)(a.addr().blk) === t) { (m.recs)(a) } else { Option::None },
     }
 }
 
@@ -42,7 +42,7 @@ pub logic fn put_fresh(v: View, i: Nat, n: Nat, al: Nat) -> View {
 pub logic fn drop_block(v: View, i: Nat) -> View {
     View {
         blocks: upd(v.blocks, i, Option::None),
-        recs: |a: Loc| if decide!(a.addr.blk === i) { Option::None } else { (v.recs)(a) },
+        recs: |a: Loc| if decide!(a.addr().blk === i) { Option::None } else { (v.recs)(a) },
     }
 }
 

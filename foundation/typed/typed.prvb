@@ -17,7 +17,7 @@ use foundation::mem::layout_size;
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
 #[derive(Logical, Copy)]
-pub struct Loc { pub addr: Addr, pub cell: Nat }
+pub struct Loc { addr: Addr, cell: Nat }
 
 impl Loc {
     pub logic fn addr(self) -> Addr {
