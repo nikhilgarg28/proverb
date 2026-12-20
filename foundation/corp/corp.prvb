@@ -10,7 +10,7 @@ use foundation::logical::{Nat, Snap};
 use foundation::marker::{Copy, Logical, Store};
 use foundation::option::Option;
 use foundation::perm::{Asset, Charter, Share};
-use foundation::typed::{Loc, Mem, Rec, copyable, store, take};
+use foundation::typed::{Loc, Mem, Rec, copyable, store, take, with_rec, with_rec_raw, with_rec_tags, with_rec_same, with_rec_other, same, eq_decide};
 
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
@@ -23,6 +23,67 @@ pub logic fn view(m: Mem, t: Nat) -> View {
         blocks: |i: Nat| if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None },
         recs: |a: Loc| if decide!((m.tags)(a.addr().blk) === t) { (m.recs)(a) } else { Option::None },
     }
+}
+
+// What a view holds: a block or record of the Corp's own, else nothing.
+pub logic fn view_blocks_at(m: Mem, t: Nat, i: Nat) -> @((view(m, t).blocks)(i) === if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None }) {
+    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
+    _
+}
+
+pub logic fn view_recs_at(m: Mem, t: Nat, l: Loc) -> @((view(m, t).recs)(l) === if decide!((m.tags)(l.addr().blk) === t) { (m.recs)(l) } else { Option::None }) {
+    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
+    _
+}
+
+// A Corp's own block and record are in its view.
+pub logic fn view_blocks_own(m: Mem, t: Nat, i: Nat, g: @((m.tags)(i) === t)) -> @((view(m, t).blocks)(i) === (m.raw.blocks)(i)) {
+    rewrite (view(m, t).blocks)(i) => if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None } by view_blocks_at(m, t, i);
+    rewrite decide!((m.tags)(i) === t) => true by eq_decide((m.tags)(i), t, g);
+    _
+}
+
+pub logic fn view_blocks_other(m: Mem, t: Nat, i: Nat, g: @((m.tags)(i) !== t)) -> @((view(m, t).blocks)(i) === Option::None) {
+    rewrite (view(m, t).blocks)(i) => if decide!((m.tags)(i) === t) { (m.raw.blocks)(i) } else { Option::None } by view_blocks_at(m, t, i);
+    rewrite decide!((m.tags)(i) === t) => false by ne_decide((m.tags)(i), t, g);
+    _
+}
+
+pub logic fn view_recs_own(m: Mem, t: Nat, l: Loc, g: @((m.tags)(l.addr().blk) === t)) -> @((view(m, t).recs)(l) === (m.recs)(l)) {
+    rewrite (view(m, t).recs)(l) => if decide!((m.tags)(l.addr().blk) === t) { (m.recs)(l) } else { Option::None } by view_recs_at(m, t, l);
+    rewrite decide!((m.tags)(l.addr().blk) === t) => true by eq_decide((m.tags)(l.addr().blk), t, g);
+    _
+}
+
+// Writing a record changes no block of any view.
+pub logic fn view_rec_blocks(m: Mem, a: Loc, r: Option<Rec>, t: Nat) -> @(view(with_rec(m, a, r), t).blocks === view(m, t).blocks) {
+    rewrite view(with_rec(m, a, r), t) => unfold!(view(with_rec(m, a, r), t)) by prove!(view(with_rec(m, a, r), t) === unfold!(view(with_rec(m, a, r), t)));
+    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
+    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
+    rewrite with_rec(m, a, r).raw => m.raw by with_rec_raw(m, a, r);
+    _
+}
+
+// Writing a record at `a` changes no other record of any view.
+pub logic fn view_rec_other(m: Mem, a: Loc, r: Option<Rec>, t: Nat, l: Loc, d: @(same(a, l) === false))
+    -> @((view(with_rec(m, a, r), t).recs)(l) === (view(m, t).recs)(l))
+{
+    rewrite (view(with_rec(m, a, r), t).recs)(l) => if decide!((with_rec(m, a, r).tags)(l.addr().blk) === t) { (with_rec(m, a, r).recs)(l) } else { Option::None } by view_recs_at(with_rec(m, a, r), t, l);
+    rewrite (view(m, t).recs)(l) => if decide!((m.tags)(l.addr().blk) === t) { (m.recs)(l) } else { Option::None } by view_recs_at(m, t, l);
+    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
+    rewrite (with_rec(m, a, r).recs)(l) => (m.recs)(l) by with_rec_other(m, a, r, l, d);
+    _
+}
+
+// The Corp that owns `a` sees the record written there.
+pub logic fn view_rec_same(m: Mem, a: Loc, r: Option<Rec>, t: Nat, g: @((m.tags)(a.addr().blk) === t))
+    -> @((view(with_rec(m, a, r), t).recs)(a) === r)
+{
+    rewrite (view(with_rec(m, a, r), t).recs)(a) => if decide!((with_rec(m, a, r).tags)(a.addr().blk) === t) { (with_rec(m, a, r).recs)(a) } else { Option::None } by view_recs_at(with_rec(m, a, r), t, a);
+    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
+    rewrite (with_rec(m, a, r).recs)(a) => r by with_rec_same(m, a, r);
+    rewrite decide!((m.tags)(a.addr().blk) === t) => true by eq_decide((m.tags)(a.addr().blk), t, g);
+    _
 }
 
 // The view of a Corp with no blocks.

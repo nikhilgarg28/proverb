@@ -9,7 +9,7 @@
 use foundation::logical::Nat;
 use foundation::marker::{Copy, Logical, Store};
 use foundation::option::Option;
-use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, set, upd};
+use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
 use foundation::val::Val;
 use foundation::mem::layout_size;
@@ -165,7 +165,7 @@ pub logic fn retire(m: Mem, i: Nat) -> Mem {
 }
 
 // Equal numbers decide equal.
-logic fn eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
+pub logic fn eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
     prove!(decide!(i === j) === true) by { if decide!(i === j) { _ } else { unreachable(_) } }
 }
 
@@ -275,6 +275,54 @@ pub logic fn with_rec_other(m: Mem, a: Loc, r: Option<Rec>, b: Loc, d: @(same(a,
         by prove!((|c: Loc| if same(a, c) { r } else { (m.recs)(c) })(b) === if same(a, b) { r } else { (m.recs)(b) });
     rewrite same(a, b) => false by d;
     _
+}
+
+// Writing a record changes no block and no tag.
+pub logic fn with_rec_raw(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).raw === m.raw) {
+    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    _
+}
+
+pub logic fn with_rec_tags(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).tags === m.tags) {
+    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    _
+}
+
+// A location in a live block is alive.
+pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), l: @(b.live === true))
+    -> @(alive(m, a) === true)
+{
+    let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
+    rewrite alive(m, a) => unfold!(alive(m, a)) by prove!(alive(m, a) === unfold!(alive(m, a)));
+    rewrite live(m.raw, a.addr.blk) => Option::Some(b) by live_some(m.raw, a.addr.blk, b, e2, l);
+    _
+}
+
+// A store into an empty, live location writes its record.
+pub logic fn store_fresh<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool,
+    al: @(alive(m, a) === true), n: @((m.recs)(a) === Option::None))
+    -> @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))))
+{
+    rewrite store(m, a, v, cp) => unfold!(store(m, a, v, cp)) by prove!(store(m, a, v, cp) === unfold!(store(m, a, v, cp)));
+    rewrite alive(m, a) => true by al;
+    rewrite (m.recs)(a) => Option::None by n;
+    _
+}
+
+// A take from a live location that holds `v` gives `v` and clears it.
+pub logic fn take_stored<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool, d: T,
+    al: @(alive(m, a) === true), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
+    -> @(take(m, a, d) === Option::Some((v, with_rec(m, a, Option::None))))
+{
+    rewrite take(m, a, d) => unfold!(take(m, a, d)) by prove!(take(m, a, d) === unfold!(take(m, a, d)));
+    rewrite alive(m, a) => true by al;
+    rewrite (m.recs)(a) => Option::Some(rec_of(v, cp)) by e;
+    rewrite rec_of(v, cp) => unfold!(rec_of(v, cp)) by prove!(rec_of(v, cp) === unfold!(rec_of(v, cp)));
+    let k: @(Option::Some((Val::decode(d, Val::of(v)), with_rec(m, a, Option::None))) === Option::Some((v, with_rec(m, a, Option::None)))) = {
+        rewrite Val::decode(d, Val::of(v)) => v by Val::decode_of(d, v);
+        _
+    };
+    k
 }
 
 // The record just written is the one read back.
