@@ -5,6 +5,8 @@
 // `Copy`, `Discard` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
+use foundation::logical::{sym, trans};
+
 #[attr(Lang { item: "drop" })]
 pub trait Drop {
     fn drop(&mut self);
@@ -21,3 +23,146 @@ pub trait Plain {}
 
 #[attr(Lang { item: "store" })]
 pub trait Store {}
+
+// `typeid` (`logic.typeid`): a key the compiler gives each type without
+// logical indices, different for different types, like Rust's `TypeId`.
+// It is computed from the type's path and type arguments, never from its
+// logical image, so two unit structs have different keys. `Typed` says a
+// type has one; the compiler decides it from the type's structure, and no
+// `impl` names it. A type with a logical index has no key, as Rust's
+// `TypeId` needs `'static`.
+
+// A type's key: a tree of numbers, so different trees are different keys.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "type_id" })]
+pub enum TypeId {
+    Atom(Nat),
+    App(TypeId, TypeId),
+}
+
+#[attr(Lang { item: "typed" })]
+pub trait Typed {
+    logic fn id() -> TypeId;
+}
+
+// The key of `T`.
+pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+    <T as Typed>::id()
+}
+
+// Whether two keys are equal, for logical code that branches on it
+// (`decide!` decides numbers only).
+pub logic fn id_eq(a: TypeId, b: TypeId) -> bool {
+    match a {
+        TypeId::Atom(m) => match b {
+            TypeId::Atom(n) => decide!(m === n),
+            TypeId::App(_, _) => false,
+        },
+        TypeId::App(f, x) => match b {
+            TypeId::Atom(_) => false,
+            TypeId::App(g, y) => if id_eq(f, g) { id_eq(x, y) } else { false },
+        },
+    }
+}
+
+// A key is equal to itself.
+pub logic fn id_eq_refl(a: TypeId) -> @(id_eq(a, a) === true) {
+    match a {
+        TypeId::Atom(m) => {
+            rewrite id_eq(a, a) => unfold!(id_eq(a, a));
+            _
+        },
+        TypeId::App(f, x) => {
+            let e: @(id_eq(a, a) === if id_eq(f, f) { id_eq(x, x) } else { false }) = {
+                rewrite id_eq(a, a) => unfold!(id_eq(a, a));
+                _
+            };
+            let r1: @(id_eq(f, f) === true) = id_eq_refl(f);
+            let r2: @(id_eq(x, x) === true) = id_eq_refl(x);
+            rewrite id_eq(a, a) => if id_eq(f, f) { id_eq(x, x) } else { false } by e;
+            rewrite id_eq(f, f) => true by r1;
+            rewrite id_eq(x, x) => true by r2;
+            _
+        },
+    }
+}
+
+// Keys `id_eq` calls equal are equal.
+pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(a === b) {
+    match a {
+        TypeId::Atom(m) => match b {
+            TypeId::Atom(n) => {
+                let e: @(id_eq(a, b) === decide!(m === n)) = {
+                    rewrite id_eq(a, b) => unfold!(id_eq(a, b));
+                    _
+                };
+                let k: @(decide!(m === n) === true) = trans(sym(e), h);
+                let mn: @(m === n) = if decide!(m === n) { _ } else { unreachable(_) };
+                rewrite m => n by mn;
+                _
+            },
+            TypeId::App(_, _) => {
+                let e: @(id_eq(a, b) === false) = {
+                    rewrite id_eq(a, b) => unfold!(id_eq(a, b));
+                    _
+                };
+                let k: @(false === true) = trans(sym(e), h);
+                unreachable(_)
+            },
+        },
+        TypeId::App(f, x) => match b {
+            TypeId::Atom(_) => {
+                let e: @(id_eq(a, b) === false) = {
+                    rewrite id_eq(a, b) => unfold!(id_eq(a, b));
+                    _
+                };
+                let k: @(false === true) = trans(sym(e), h);
+                unreachable(_)
+            },
+            TypeId::App(g, y) => {
+                let e: @(id_eq(a, b) === if id_eq(f, g) { id_eq(x, y) } else { false }) = {
+                    rewrite id_eq(a, b) => unfold!(id_eq(a, b));
+                    _
+                };
+                let k: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === true) = trans(sym(e), h);
+                if id_eq(f, g) {
+                    let ct: @(id_eq(f, g) === true) = _;
+                    let e2: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === id_eq(x, y)) = {
+                        rewrite id_eq(f, g) => true by ct;
+                        _
+                    };
+                    let c1: @(id_eq(x, y) === true) = trans(sym(e2), k);
+                    let r1: @(f === g) = id_eq_sound(f, g, ct);
+                    let r2: @(x === y) = id_eq_sound(x, y, c1);
+                    rewrite f => g by r1;
+                    rewrite x => y by r2;
+                    _
+                } else {
+                    let cf: @(id_eq(f, g) === false) = _;
+                    let e3: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === false) = {
+                        rewrite id_eq(f, g) => false by cf;
+                        _
+                    };
+                    let c2: @(false === true) = trans(sym(e3), k);
+                    unreachable(_)
+                }
+            },
+        },
+    }
+}
+
+// Equal keys compare equal.
+pub logic fn id_eq_of(a: TypeId, b: TypeId, e: @(a === b)) -> @(id_eq(a, b) === true) {
+    rewrite a => b by e;
+    id_eq_refl(b)
+}
+
+// Different keys compare unequal.
+pub logic fn id_ne_of(a: TypeId, b: TypeId, d: @(a !== b)) -> @(id_eq(a, b) === false) {
+    if id_eq(a, b) {
+        let e: @(a === b) = id_eq_sound(a, b, _);
+        unreachable(_)
+    } else {
+        _
+    }
+}

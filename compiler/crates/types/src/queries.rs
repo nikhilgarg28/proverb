@@ -1687,6 +1687,13 @@ pub(crate) fn ground_requirement(
     if sigs.met_by_every(bound.interface) {
         return Ok(true);
     }
+    // `Typed` by the type's structure (`logic.typeid`): a ground type's
+    // parts are its own
+    if Some(bound.interface) == sigs.typed_trait {
+        return Ok(sigs
+            .typed_parts(store, bound.receiver)
+            .is_some_and(|p| p.is_empty()));
+    }
     let mut b = Builder::new(reader, sigs, store);
     let goal = b.application(bound, false)?;
     b.finish()?;
@@ -1771,6 +1778,26 @@ pub(crate) fn parameter_requirements(
             // every type meets `Model` (`types.logical.model`): it asks
             // nothing of an implementation
             if sigs.met_by_every(required[i].interface) {
+                picked.push(Picked::Bound);
+                continue;
+            }
+            // `Typed` by the type's structure, its parameters by the
+            // caller's bounds (`logic.typeid`)
+            if Some(required[i].interface) == sigs.typed_trait {
+                let met = sigs
+                    .typed_parts(store, required[i].receiver)
+                    .is_some_and(|parts| {
+                        parts.into_iter().all(|t| {
+                            scope.bounds.contains(&TraitApplication {
+                                interface: required[i].interface,
+                                receiver: t,
+                                arguments: vec![],
+                            })
+                        })
+                    });
+                if !met {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+                }
                 picked.push(Picked::Bound);
                 continue;
             }

@@ -1873,6 +1873,18 @@ impl<'p> Impls<'p, '_> {
                                     })
                         })
                 }
+                // `Typed` by the type's structure, never by an
+                // implementation (`logic.typeid`)
+                _ if i == super::typeid::TYPED && args.is_empty() => {
+                    let typed: Vec<String> = super::typeid::params_of(t)
+                        .into_iter()
+                        .filter(|a| {
+                            let p = Ty::Param { name: a.clone() };
+                            self.implements_at(st, &p, i, &[], None)
+                        })
+                        .collect();
+                    super::typeid::typed_by(&|a| typed.iter().any(|b| b == a), t)
+                }
                 _ => {
                     let ts: Vec<Ty> = std::iter::once(t.clone())
                         .chain(args.iter().cloned())
@@ -2008,6 +2020,19 @@ impl<'p> Impls<'p, '_> {
                             .any(|c| c.r#trait == i && c.args == args)
                     })
             }),
+            // `Typed` by the type's structure (`logic.typeid`)
+            _ if i == super::typeid::TYPED && args.is_empty() => super::typeid::typed_by(
+                &|a| {
+                    self.implements_types(
+                        &Ty::Param {
+                            name: a.to_string(),
+                        },
+                        i,
+                        &[],
+                    )
+                },
+                t,
+            ),
             _ => {
                 let ts: Vec<Ty> = std::iter::once(t.clone())
                     .chain(args.iter().cloned())
@@ -2745,6 +2770,33 @@ impl<'p> Kernel<'p> {
                 let key = self.bound_key(st, name, i, args);
                 mk::var(st, &dict_name(name, &key))
             }),
+            // a key, computed from the type itself (`logic.typeid`)
+            _ if i == super::typeid::TYPED && args.is_empty() => {
+                if !self.implements(st, t, i, args) {
+                    return None;
+                }
+                let mut keys = vec![];
+                for a in super::typeid::params_of(t) {
+                    let slot = self.bound_key(st, &a, i, &[]);
+                    keys.push((a, slot));
+                }
+                let dict = |a: &str| {
+                    let slot = keys
+                        .iter()
+                        .find(|(b, _)| b == a)
+                        .map_or(i, |(_, s)| s.as_str());
+                    super::typeid::typed_key(&model_name(a), super::tree::var(&dict_name(a, slot)))
+                };
+                let k = super::typeid::type_id_of(&dict, t)?;
+                let me = if models {
+                    self.model_image(st, t)
+                } else {
+                    image(st, t)
+                };
+                let k = super::tree::id(st, &k);
+                let ctor = mk::c(st, "Typed.interface.mk", &[]);
+                Some(mk::apps(st, ctor, [me, k]))
+            }
             _ => {
                 let (m, sigma) = self.impl_at(st, t, i, args)?;
                 if m.type_params.is_empty() {
@@ -5051,12 +5103,8 @@ impl Lo<'_> {
     /// binders in, as one here.
     fn here(&self, k: At, t: &Term, depth: u32) -> Result<Term, String> {
         let Some(at) = k.fill else {
-            return runtime_model::shift(
-                &runtime_model::unshift(t, k.under, depth)?,
-                k.out,
-                depth,
-            )
-            .map_err(|e| e.to_string());
+            return runtime_model::shift(&runtime_model::unshift(t, k.under, depth)?, k.out, depth)
+                .map_err(|e| e.to_string());
         };
         let fill = Rc::clone(&self.fills.borrow()[at as usize]);
         let (under, out, n) = (k.under, k.out, fill.len() as u32);

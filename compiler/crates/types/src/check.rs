@@ -4137,6 +4137,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 picked.push(crate::queries::Picked::Bound);
                 continue;
             }
+            // `Typed` by the type's structure, its parameters by what is
+            // assumed (`logic.typeid`)
+            if Some(goal.interface) == sigs.typed_trait {
+                let parts = sigs.typed_parts(&self.tys, goal.receiver)?;
+                let met = parts.into_iter().all(|t| {
+                    assumed.contains(&TraitApplication {
+                        interface: goal.interface,
+                        receiver: t,
+                        arguments: vec![],
+                    })
+                });
+                if !met {
+                    return None;
+                }
+                picked.push(crate::queries::Picked::Bound);
+                continue;
+            }
             // the implementations of the goal's trait alone (RFC 0056):
             // a body reads that trait's set, not every implementation
             let candidates = sigs

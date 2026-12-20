@@ -3900,18 +3900,3 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
         }
     }
 }
-
-/// A Corp's tag is its implementation's path read as a number, distinct
-/// for distinct paths (`corp.trait`).
-#[test]
-fn a_corps_tag_encodes_its_implementations_path() {
-    use super::logic::path_tag;
-    // 1, then "a" (97): 1 * 256 + 97
-    assert_eq!(path_tag("a"), "353");
-    assert_eq!(path_tag(""), "1");
-    // 1, 0x61, 0x62 = 65536 + 97 * 256 + 98
-    assert_eq!(path_tag("ab"), (65536 + 97 * 256 + 98).to_string());
-    let paths = ["m::A", "m::B", "m::AB", "m::A\0", "n::A"];
-    let tags: std::collections::BTreeSet<_> = paths.iter().map(|p| path_tag(p)).collect();
-    assert_eq!(tags.len(), paths.len());
-}

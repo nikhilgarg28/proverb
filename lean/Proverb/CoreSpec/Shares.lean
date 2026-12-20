@@ -100,6 +100,37 @@ receiver. -/
 def charterTrait : TraitDecl :=
   { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) }
 
+/-! ## Type keys (`logic.typeid`)
+
+`foundation`'s `TypeId` and `Typed`, bound to these by their language
+items, must elaborate to them exactly (`core.check.bound`). -/
+
+/-- A type's key: a tree of numbers (`Kernel.typeIdOf`). -/
+def typeIdInductive : ProofKernel.Inductive :=
+  let K : KTerm := .constant "TypeId" []
+  { name := "TypeId", params := 0, type := .sort 1
+    ctors := [{ name := "TypeId.Atom", type := .pi (.constant "Nat" []) K },
+              { name := "TypeId.App", type := .pi K (.pi K K) }] }
+
+/-- `Typed`'s interface: one field, the receiver's key. -/
+def typedInductive : ProofKernel.Inductive :=
+  { name := "Typed.interface", params := 1, type := .pi (.sort 1) (.sort 1)
+    ctors := [{ name := "Typed.interface.mk"
+                type := .pi (.sort 1) (.pi (.constant "TypeId" [])
+                  (.app (.constant "Typed.interface" []) (.bound 1))) }] }
+
+/-- The `Typed` trait: its interface is `Typed.interface` at the receiver.
+Core gives its witness at a type from the type itself (`Kernel.witnessOf`);
+no implementation names it. -/
+def typedTrait : TraitDecl :=
+  { name := "Typed", interface := .lam (.sort 1) (.app (c "Typed.interface") (.bound 0)) }
+
+/-- A program with type keys: `TypeId` and `Typed`. -/
+def withTypeIds (P : Program) : Program :=
+  { P with
+    inductives := typeIdInductive :: typedInductive :: P.inductives
+    traits := typedTrait :: P.traits }
+
 /-- A program with the charter vocabulary: `Asset` and `Charter`. -/
 def withCharters (P : Program) : Program :=
   { P with

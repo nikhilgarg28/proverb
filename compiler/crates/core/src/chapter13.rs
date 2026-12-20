@@ -1858,6 +1858,7 @@ pub mod mentions;
 pub mod print;
 pub mod terms;
 pub mod tree;
+pub mod typeid;
 
 #[cfg(test)]
 mod tests;
