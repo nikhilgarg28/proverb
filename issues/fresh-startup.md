@@ -105,3 +105,15 @@ regression. New language features are outside these gates.
   of each decoded table the first edit reads before changing the format.
   Keep exact prelude, term lineage and toolchain identity checks. Measure
   time to result alongside initialization so deferral alone cannot pass.
+- M25 in c83784e5c and 94e5d654a separates closed logical definitions
+  and five elaboration tables from the eager program. Admission consumes
+  names in order. The kernel and program share the same definition handle.
+  The first reader materializes a type and value, and subsequent readers
+  share them. Elaboration uses a sorted path index over the mapped bytes.
+  The normal JSON program and the client checking route are unchanged.
+  Keep all store-relative term IDs on the validated path.
+- The two new sections use the existing trusted sysroot and compiler
+  stamp. Checksums catch damaged payloads before indexing. An arbitrary
+  producer of project artifacts cannot supply lazy rows. Loading still
+  hashes the sections and walks the directories. This is lazy allocation
+  and decoding, with no guarantee that unreferenced pages stay untouched.

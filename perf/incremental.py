@@ -31,8 +31,19 @@ def check_timeline(row):
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
-                             "decode-program", "decode-env", "freeze-admit",
+                             "decode-program", "index-definitions", "decode-env",
+                             "freeze-admit", "freeze", "admit",
                              "restore-resolved", "restore-types"))
+            for name in ("library-definitions", "library-elaboration"):
+                table, = records(row, name, 1)
+                if not 0 <= table["decoded"] < table["rows"]:
+                    raise RuntimeError(f"lost demand-driven loading {table}")
+            # This explicit edit uses primitive operations and no library
+            # logic helpers. Allow a small fixed prelude for checking it.
+            if (row["fresh"] and row["sample"] and row.get("modules")
+                    and row.get("ranges") and row.get("edit_method")):
+                budget(row, "library-definitions", (24,), "decoded")
+                budget(row, "library-elaboration", (0,), "decoded")
             if names.intersection(("resolve-prefix", "types-prefix")):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:

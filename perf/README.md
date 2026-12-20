@@ -1159,3 +1159,27 @@ The sysroot tests compare the emitted typed standard library after clean
 construction and restoration across targets. They also invalidate the
 target, stamp and payload independently. Run them from compiler/ with
 `cargo test --locked -p proverb-sysroot --lib`.
+
+#### Mapped library rows
+
+The `library-definitions` and `library-elaboration` records count indexed
+rows and distinct rows decoded by the end of a request. Counts accumulate
+within one process. They include work in the first request after startup.
+A toolchain built from source in this process has no mapped rows. The
+`index-definitions` startup interval covers verifying and indexing the
+closed definitions. `freeze` and `admit` are nested in `freeze-admit`.
+
+Run the library tests with
+`cargo test --release --locked -p proverb-core -p proverb-elab -p proverb-sysroot --lib`.
+These exercise first use and repeated lookups, client shadowing and
+mutation, prefix forks, the typed library and the stored image round trip.
+The separate `cargo test --release --locked -p proverb-core --test program_admission`
+covers changed definitions and rejection when a prefix cannot be reused.
+
+The explicit two-module method edit is limited to 24 decoded Core
+definitions and zero decoded elaborator rows. The observed 18 definitions
+leave room for a few additional primitive operations. All prepared
+starts in the suite, including logic predicates, must leave at least one
+row in each section unread. To test the guard on the earlier implementation,
+compare the predicate case before and after 31684c6b9. Mapping a row to
+its decoded definition before skipping the prefix forced every definition.
