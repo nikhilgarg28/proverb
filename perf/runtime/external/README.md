@@ -1,7 +1,8 @@
 # Fusing producers and narrowing reductions
 
-The [pipeline benchmarks](pipeline.py) exercise ten additional borrowed-array
-programs. See [instructions and assembly results](../PIPELINE.md).
+The [pipeline benchmarks](pipeline.py) exercise eleven borrowed-array programs.
+Pass `--holdouts` to compare eleven more against [independent assembly](holdouts.S).
+See the [full comparison](../COVERAGE.md) and the [earlier ten cases](../PIPELINE.md).
 
 These measurements compare against [7c6df1402](https://github.com/nikhilgarg28/proverb/commit/7c6df1402f9675c973c67eb788669323d31ff33a).
 The [matcher](../../../compiler/crates/codegen/src/optimize/reduce.rs) consumes

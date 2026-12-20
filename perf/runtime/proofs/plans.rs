@@ -45,12 +45,20 @@ fn main() {
     let mut diffusion = 0;
     let mut candidates = 0;
     let mut selected = 0;
+    let mut tables = 0;
+    let mut ranks = 0;
+    let mut rewritten = ir.clone();
     let (mut dot, mut sad, mut product) = (0, 0, 0);
     for &id in &ids {
         if let Some(a) = cached.optimization(id) {
             assert!(!a.reused && cached.optimization(id).unwrap().reused);
             assert!(!fresh.optimization(id).unwrap().reused);
             planned += 1;
+            tables += usize::from(a.plan.table.is_some());
+            ranks += usize::from(a.plan.rank.is_some());
+            if let Some(body) = a.plan.rewrite(true).body() {
+                rewritten.functions[id] = body.clone();
+            }
             fills += a.plan.fills().count();
             if let Some(fusion) = &a.plan.scalar {
                 candidates += 1;
@@ -67,8 +75,9 @@ fn main() {
             }
         }
     }
+    proverb_codegen::verify(&rewritten, 1).unwrap();
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{tables},{ranks},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)

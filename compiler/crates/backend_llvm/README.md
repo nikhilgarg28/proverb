@@ -6,6 +6,12 @@ bound across diffusion passes and the numerator and partial sums for
 a requested lane count. LLVM chooses the instruction set, lane count
 and size cutoffs. The shared scalar body also works on baseline x86-64.
 Its statement IDs cannot reuse fill sites from the original function.
+For a [small evaluated domain](../codegen/README.md#scalar-alternatives),
+release lowering appends the fallback to a private constant array and
+clamps the unsigned argument to that last slot before the load. The
+shared planner owns eligibility and evaluation. Search ranks arrive as
+ordinary scalar runtime IR and need no target strategy.
+
 See [portable array fusion](../codegen/README.md#portable-array-fusion).
 
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC

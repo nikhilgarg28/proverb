@@ -26,10 +26,24 @@ bench:
     movzx eax,WORD PTR [rdi+2]
     imul eax,eax,13
     vpbroadcastd zmm4,eax
+#elif defined(sparse)
+    mov eax,4095
+    vpbroadcastd zmm4,eax
+    mov eax,N
+    vpbroadcastd zmm5,eax
 #elif defined(filled) || defined(table)
     mov eax,N-1
     vpbroadcastd zmm4,eax
 #endif
+// Compare the two effective address forms with an otherwise identical loop.
+.macro gather reg
+#ifdef BYTE_OFFSETS
+    vpslld zmm13,zmm13,2
+    vpgatherdd zmm\reg{k2},[rdi+zmm13]
+#else
+    vpgatherdd zmm\reg{k2},[rdi+zmm13*4]
+#endif
+.endm
 .macro step off,acc,reg,tail=0
     .if \tail
         vmovdqu32 zmm\reg{k1}{z},[rdx+\off]
@@ -63,6 +77,11 @@ bench:
     .else
         vpxord zmm\reg,zmm\reg,zmm4
     .endif
+#elif defined(sparse)
+    vpandd zmm13,zmm4,zmm\reg
+    vpcmpud k2,zmm13,zmm5,1
+    vpxord zmm\reg,zmm\reg,zmm\reg
+    gather \reg
 #elif defined(filled) || defined(table) || defined(lookup)
 #ifdef lookup
     vpsrld zmm13,zmm\reg,19
@@ -70,7 +89,7 @@ bench:
     vpandd zmm13,zmm4,zmm\reg
 #endif
     kxnorw k2,k2,k2
-    vpgatherdd zmm\reg{k2},[rdi+zmm13*4]
+    gather \reg
 #ifndef filled
     vpsrld zmm\reg,zmm\reg,11
 #endif
@@ -122,6 +141,9 @@ bench:
 #elif defined(chain) || defined(filled)
     // Distribute the common multiplier over the modular sum.
     imul eax,eax,13
+#elif defined(sparse)
+    imul eax,eax,127
+    add eax,[rdi+8]
 #elif defined(table)
     add eax,[rdi]
 #elif defined(layers)

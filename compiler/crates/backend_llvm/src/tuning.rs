@@ -81,6 +81,9 @@ pub(super) struct Strategy<'a> {
     pub reduction: Option<Chosen<'a>>,
 }
 impl<'a> Strategy<'a> {
+    pub fn table(&self) -> Option<&'a proverb_codegen::optimize::Table> {
+        self.rewrite?.table
+    }
     pub fn scalar(&self) -> Option<&'a Function> {
         if self.reduction.is_some() {
             return None;

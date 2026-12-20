@@ -353,7 +353,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
         // Plan and emit on the same worker. No extra pool or module barrier.
-        let scalar = native.optimize && prepared.scalar_candidate(ids[i]);
+        let scalar = native.optimize
+            && (prepared.scalar_candidate(ids[i]) || prepared.table_candidate(ids[i]));
         let plan = windows || scalar;
         let start = plan.then(Instant::now);
         let analysis = if plan {

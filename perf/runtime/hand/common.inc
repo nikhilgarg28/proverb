@@ -1,3 +1,7 @@
+#ifndef STREAM_M
+#define STREAM_M 1664525
+#define STREAM_B 1013904223
+#endif
 // SysV x86-64. Only caller-saved registers. Each object exports one bench.
 .intel_syntax noprefix
 .text
@@ -61,8 +65,8 @@ bench:
 .set first_m, 1
 .set first_b, 0
 .macro advance
-    .set mul, (mul*1664525) & 0xffffffff
-    .set addend, (addend*1664525+1013904223) & 0xffffffff
+    .set mul, (mul*STREAM_M) & 0xffffffff
+    .set addend, (addend*STREAM_M+STREAM_B) & 0xffffffff
 .endm
 .macro coefficient table
     .ifc \table,M

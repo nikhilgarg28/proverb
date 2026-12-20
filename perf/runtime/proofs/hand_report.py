@@ -6,11 +6,13 @@ from pathlib import Path
 from statistics import median
 import sys
 
+import remaining
 from hand import CASES as GENERATED
 from compare import SUITE
 
 sys.path.insert(0, str(SUITE / "external"))
 from pipeline import CASES as PIPELINE
+from portable import HOLDOUTS
 from run import CASES as EXTERNAL
 
 
@@ -54,20 +56,44 @@ def samples(path, cases, repeats):
         yield name, peer, len(pv), median(pv), median(asm), ratio
 
 
+def check_inventory():
+    def require_equal(label, actual, expected):
+        if actual != expected:
+            raise ValueError(f"{label} coverage mismatch {sorted(actual ^ expected)}")
+
+    generated = {p.stem for p in (SUITE / "broad").glob("*.prvb")}
+    generated.update(p.parent.name for p in SUITE.glob("*/idiomatic.prvb"))
+    external = {p.stem for p in (SUITE / "external").glob("*.prvb")}
+    require_equal("generated", set(GENERATED) | set(remaining.NAMES), generated)
+    if set(GENERATED) & set(remaining.NAMES):
+        raise ValueError("duplicate generated benchmark")
+    require_equal("assembly groups", set(remaining.SOURCES), set(remaining.NAMES))
+    require_equal("external", set(EXTERNAL) | set(PIPELINE) | set(HOLDOUTS), external)
+    if len(EXTERNAL) + len(PIPELINE) + len(HOLDOUTS) != len(external):
+        raise ValueError("duplicate external benchmark")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("generated", type=Path)
     parser.add_argument("external", type=Path)
     parser.add_argument("pipeline", type=Path)
-    for label in ("generated", "external", "pipeline"):
+    parser.add_argument("--remaining", required=True, type=Path, help="include the full original and broad suites")
+    parser.add_argument("--holdouts", required=True, type=Path, help="include all portable holdouts")
+    for label in ("generated", "external", "pipeline", "remaining", "holdouts"):
         parser.add_argument(f"--repeat-{label}", type=Path, action="append", default=[],
                             help="pool an additional run of the same builds, including subsets")
-    parser.add_argument("--limit", type=float, default=1.15)
+    parser.add_argument("--limit", type=float, default=1.0)
     args = parser.parse_args()
+    if not math.isfinite(args.limit) or args.limit <= 0:
+        parser.error("--limit must be positive and finite")
+    check_inventory()
+    groups = [("generated", GENERATED), ("external", EXTERNAL), ("pipeline", PIPELINE),
+              ("remaining", remaining.CASES), ("holdouts", HOLDOUTS)]
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["suite", "case", "peer", "rounds", "proverb_ns", "hand_ns", "paired_ratio"])
     misses = []
-    for label, cases in [("generated", GENERATED), ("external", EXTERNAL), ("pipeline", PIPELINE)]:
+    for label, cases in groups:
         repeats = getattr(args, f"repeat_{label}")
         for name, peer, n, pv, hand, ratio in samples(getattr(args, label), cases, repeats):
             writer.writerow([label, name, peer, n, round(pv, 2), round(hand, 2), round(ratio, 4)])

@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[full handwritten comparison and remaining gaps](COVERAGE.md),
 [shared pipeline rewrites and per-case assembly comparisons](PIPELINE.md),
 [rolling reuse and LLVM object comparisons](ROLLING.md),
 [portable scalar rewrites across C, Cranelift and LLVM](PORTABLE.md),

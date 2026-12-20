@@ -73,8 +73,8 @@ decline every candidate and still lower the original body.
    plans. The other plan families retain their existing feature checks.
    Metadata-only unroll hints and recursive cost heuristics remain separate.
 
-Loop-free bodies and functions above 512 statements or 128 parameters
-skip planning. The scan allows 16 loop nodes, including control-flow
+Functions above 512 statements or 128 parameters skip planning.
+Loop-free functions need a small scalar guard to qualify. The scan allows 16 loop nodes, including control-flow
 loops introduced by erasure. Each block flattening follows at most 96
 child edges, even with shared subtrees. Closed reductions additionally
 require at most three parameters and 128 statements, except for the
@@ -87,7 +87,8 @@ lock. A verified patch with stable types, imports and publication names
 can retain completed entries. Drop edits, in-flight entries and every
 direct caller of an edited function, even on a body-only change.
 An unchanged wrapper signature says nothing about its arithmetic.
-Direct wrapping helpers are the only other bodies the rules read.
+Bounded evaluation also records every transitive function it inspects,
+including on failed attempts. A change to any of them evicts the plan.
 Any new cross-function rule must extend dependency tracking. There is
 no persistent cache across CLI processes.
 
@@ -96,6 +97,33 @@ C and Cranelift include planning in the corresponding emission and
 lowering times. The LLVM counter sums worker time for the eligibility scan, plan construction or lookup,
 and target selection. The wall time is already included in `codegen-llvm`.
 See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md).
+
+### Scalar alternatives
+
+[Bounded evaluation](src/optimize/bounded.rs) accepts a one-argument
+u32 wrapper with an unsigned upper guard, a literal fallback and a call
+to a directly recursive helper. Evaluate the erased low branch for **every**
+input through the limit (at most 256 entries). All calls must be internal
+and by value. The interpreter supports u32 arithmetic and comparisons,
+booleans, overflow pairs and local control flow. It distinguishes wrapping,
+overflow flags and operations that must fit. Any unsupported operation on
+an executed path, overflow on a checked or proved operation, or exhausted
+budget discards the entire table. Limits include 48,000 interpreter steps,
+64 calls deep, eight callees and 4,096 memo entries per plan. The shared
+summary includes the fallback. LLVM can emit it in release mode.
+
+[Progression search](src/optimize/progression.rs) requires a complete
+private fill with value `i * d`, a positive bounded stride, and a matched
+lower or upper bound search. Check that the length times the largest
+stride fits u32, that the midpoint cannot wrap and that the array and
+stride stay unchanged. Replace the search with the rank, leaving the
+query generation, both final bounds and the rest of the loop intact.
+For lower bound use `bias = d - 1`, for upper bound use `bias = d`.
+Compute `(min(key, length * d - bias) + bias) / d` so even the largest
+key cannot overflow. Use a fixed-point reciprocal only when multiplication
+fits and the worst rounding error is strictly less than one divisor unit
+(`1/d`). Otherwise keep checked division. Both alternatives consume
+existing verified runtime IR. Neither invokes Core or produces proofs.
 
 ### Portable array fusion
 
@@ -147,6 +175,10 @@ helper body. Development builds retain ordinary lowering.
 * A closed wrapping sum of a map ending in a wrapping multiplication
   by a constant can sum the unscaled values from zero, then multiply
   once and add the original seed. This is distributivity modulo 2^32.
+  Save an immutable u32 parameter or fixed shared element once, before
+  the loop. For a guarded gather, keep the branch and require the index
+  and guard to depend only on fresh values, inputs and the counter.
+  A partial sum that feeds the next index forbids factoring.
   Demand the exact accumulator update and return. Never move a proved
   or checked multiplication across a reduction.
 * When there is no other candidate, a leading private repeat followed

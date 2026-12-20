@@ -335,31 +335,113 @@ pub(super) fn remove_repeat(p: &Program, facts: &Facts<'_>) -> Option<Function> 
     Some(out)
 }
 
-// A closed wrapping sum is linear modulo 2^32. No checked operation is
-// reassociated. Demand the exact update and a terminal multiply so that
-// no other use can observe the unscaled value or the partial sum.
-pub(super) fn take_factor(p: &Program, map: &mut Map, c: &Counted<'_>, sum: &Place) -> Option<u32> {
+// The producer is removed, including its final counter and all its
+// private storage. Never initialize a consumer from those dead slots.
+pub(super) fn stable_seed(p: &Program, f: &Function, x: &Operand) -> bool {
+    match x {
+        Operand::U32(_) => true,
+        Read(src) => {
+            if let Some(id) = src.as_local() {
+                return f
+                    .params
+                    .iter()
+                    .any(|a| a.local == id && a.mode == Mode::Value)
+                    && p.types[f.locals[id.0].ty.0] == Type::U32;
+            }
+            matches!(shared(p, f, src), Some((Index::Literal(k), n)) if k < n)
+                && p.types[p.place_ty(f, src).0] == Type::U32
+        }
+        _ => false,
+    }
+}
+
+// A closed update has no observer of the partial sum. In particular,
+// neither the gather index nor the condition can depend on it, even via
+// a temporary carried from the previous iteration.
+fn closed_sum(
+    p: &Program,
+    facts: &Facts<'_>,
+    c: &Counted<'_>,
+    sum: &Place,
+    array: LocalId,
+) -> Option<()> {
+    let mut available = vec![c.index];
+    let mut ops = c.ops.clone();
+    // Erasure represents a guarded update as a single-entry loop with
+    // two breaks. Keep the branch, including its bounds check, in place.
+    if let [prefix @ .., Stmt::Loop(label, body)] = c.ops.as_slice() {
+        for stmt in prefix {
+            let Assign(place, value) = stmt else {
+                return None;
+            };
+            let id = place.as_local()?;
+            if place == sum || available.contains(&id) {
+                return None;
+            }
+            scalar(p, value, |x| {
+                if let Read(src) = x {
+                    let fresh = src.as_local().is_some_and(|id| available.contains(&id));
+                    let indexed = matches!(shared(p, facts.f, src),
+                        Some((Index::Local(i), _)) if available.contains(&i));
+                    if !fresh && !indexed && !stable_seed(p, facts.f, x) {
+                        return None;
+                    }
+                }
+                Some(x.clone())
+            })?;
+            available.push(id);
+        }
+        let branch = facts.flat(*body)?;
+        let [Stmt::If(Read(flag), yes, no)] = branch.as_slice() else {
+            return None;
+        };
+        if !available.contains(&flag.as_local()?)
+            || !matches!(facts.flat(*no)?.as_slice(), [Stmt::Break(l)] if l == label)
+        {
+            return None;
+        }
+        ops = facts.flat(*yes)?;
+        if !matches!(ops.pop()?, Stmt::Break(l) if l == label) {
+            return None;
+        }
+    }
     let [
         Assign(copy, Use(Read(acc))),
         Assign(tmp, add),
         Assign(dst, Use(Read(result))),
-    ] = c.ops.as_slice()
+    ] = ops.as_slice()
     else {
         return None;
     };
     let (Read(lhs), Read(rhs)) = wrapping(p, add, Op::Add)? else {
         return None;
     };
+    let [Proj::Element(Index::Local(at))] = rhs.path.as_slice() else {
+        return None;
+    };
     if copy.as_local().is_none()
         || tmp.as_local().is_none()
         || acc != sum
         || lhs != copy
-        || element(rhs, c.index)? != map.array
+        || !available.contains(at)
+        || element(rhs, *at)? != array
         || tmp != result
         || dst != sum
     {
         return None;
     }
+    Some(())
+}
+
+// Distributivity modulo 2^32 applies even if some iterations add
+// nothing. Neither checked nor proved operations may be reassociated.
+pub(super) fn take_factor(
+    p: &Program,
+    facts: &Facts<'_>,
+    map: &mut Map,
+    c: &Counted<'_>,
+    sum: &Place,
+) -> Option<u32> {
     let (id, step) = map.steps.last_mut()?;
     if *id != map.output {
         return None;
@@ -367,6 +449,7 @@ pub(super) fn take_factor(p: &Program, map: &mut Map, c: &Counted<'_>, sum: &Pla
     let Prim(Op::Mul, Overflow::Wrapping, x, Operand::U32(k)) = step else {
         return None;
     };
+    closed_sum(p, facts, c, sum, map.array)?;
     let factor = *k;
     *step = Use(x.clone());
     Some(factor)
