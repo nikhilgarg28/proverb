@@ -227,6 +227,21 @@ pub struct SignatureEnd {
     pub locals: usize,
 }
 
+// A method-only constraint on Self cannot be a prerequisite of every
+// implementation. Compile such defaults as statically called generic
+// functions. Reject overrides rather than silently bypassing dispatch.
+fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
+    !f.logic
+        && f.trait_owner.is_some()
+        && (!f.projected_copy.is_empty()
+            || f.bounds.iter().skip(1).any(|b| {
+                matches!(
+                    sigs.interner.global_kind(b.receiver),
+                    Kind::Associated(..) | Kind::Param(0)
+                )
+            }))
+}
+
 fn emit_function(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -246,6 +261,7 @@ fn emit_function(
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.owner = f.owner;
     e.equalities = &f.equalities;
+    e.projected_copy = &f.projected_copy;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
@@ -324,6 +340,21 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let assocs = tr.associated.iter().map(|a| a.name.clone()).collect();
     let mut members = Vec::new();
     for &m in &tr.methods {
+        let method = &sigs.fns[m.0 as usize];
+        if constrained(sigs, method) {
+            if resolved
+                .world
+                .file(method.file)
+                .parsed
+                .tree
+                .node(method.node)
+                .child(K::Block)
+                .is_none()
+            {
+                return unsupported(decl, "a required member with method-only receiver bounds");
+            }
+            continue;
+        }
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
@@ -454,6 +485,15 @@ pub fn emit_impl(
     let mut members = Vec::new();
     for &m in &imp.methods {
         let name = sigs.fns[m.0 as usize].name.clone();
+        if let Some((Def::Item(id), _)) = &imp.interface
+            && let Some(tr) = sigs.traits.get(id)
+            && tr.methods.iter().any(|id| {
+                let f = &sigs.fns[id.0 as usize];
+                f.name == name && constrained(sigs, f)
+            })
+        {
+            return unsupported(decl, "an override of a constrained default method");
+        }
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
     let mut where_impls = Vec::new();
@@ -549,6 +589,7 @@ struct Emit<'a> {
     return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    projected_copy: &'a [Ty],
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -664,6 +705,7 @@ impl<'a> Emit<'a> {
             returning: None,
             return_value: None,
             equalities: &[],
+            projected_copy: &[],
         }
     }
 
@@ -1210,6 +1252,7 @@ impl<'a> Emit<'a> {
             // a type a pattern opened (after the declaration's own
             // generics) is not `Copy`: a binder's `Copy` bound is not built
             Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
+            Kind::Associated(..) if self.projected_copy.contains(&ty) => true,
             // an abstract associated type declared `type Out: Copy`
             Kind::Associated(tr, token, _) => self
                 .sigs
@@ -1294,7 +1337,60 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let mut aliases = Vec::new();
+        for projection in crate::items::projected(self.sigs, f) {
+            let id = self.ty(decl, projection)?;
+            let t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } = &self.tys[id.0 as usize]
+            else {
+                return unsupported(decl, "a bound on a concrete projection");
+            };
+            let Some((first, rest)) = args.split_first() else {
+                return unsupported(decl, "a projection without a receiver");
+            };
+            let t::Ty::Param(owner) = &self.tys[first.0 as usize] else {
+                return unsupported(decl, "a nested projected bound");
+            };
+            let Some(source) = type_params
+                .iter_mut()
+                .find(|p| &p.name == owner)
+                .and_then(|p| {
+                    p.bounds
+                        .iter_mut()
+                        .find(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty())
+                })
+            else {
+                return unsupported(decl, "a projected bound without a direct owner bound");
+            };
+            if !indices.is_empty() || source.bindings.iter().any(|(key, _)| key == name) {
+                return unsupported(decl, "an indexed or already fixed projected bound");
+            }
+            source.bindings.push((name.clone(), id));
+            let param = format!("$where{}", aliases.len());
+            let mut bounds = Vec::new();
+            wheres.retain(|w| {
+                if w.ty == id {
+                    bounds.push(w.bound.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            type_params.push(t::TyParam {
+                name: param.clone(),
+                bounds,
+                default: None,
+                maybe_linear: false,
+                copy: f.projected_copy.contains(&projection),
+                logical: false,
+            });
+            aliases.push((id, param));
+        }
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -1435,6 +1531,11 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
+        // Finish interning before replacing the shared projection node:
+        // the signature and all body occurrences use the same TyId.
+        for (id, name) in aliases {
+            self.tys[id.0 as usize] = t::Ty::Param(name);
+        }
         let function = t::FnDecl {
             type_params,
             wheres,
@@ -2027,7 +2128,8 @@ impl<'a> Emit<'a> {
                 .is_some_and(|g| g.kind == GenericKind::Logical)
         };
         if sig.generics.iter().any(|g| g.kind == GenericKind::Const)
-            || (call.arguments.len() != sig.generics.len()
+            || (call.arguments.len()
+                != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
                 && sig.generics.iter().any(|g| g.kind != GenericKind::Type))
         {
             return unsupported(n, "a call of a function with a const parameter");

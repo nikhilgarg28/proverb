@@ -8570,3 +8570,72 @@ fn main() -> u32 {
         text(&result)
     );
 }
+
+#[test]
+fn projected_where_bounds_belong_to_the_method_and_follow_generic_calls() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_where\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Source {
+    type Value;
+    fn get(self) -> Self::Value;
+    fn pair(self) -> (Self::Value, Self::Value) where Self::Value: Copy {
+        let x = self.get();
+        (x, x)
+    }
+    fn greatest(self, other: Self::Value) -> Self::Value where Self::Value: Ord {
+        choose(self.get(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn get(self) -> u32 { 42 }
+}
+pub struct Unordered {}
+impl Source for Unordered {
+    type Value = Unordered;
+    fn get(self) -> Unordered { self }
+}
+fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
+    s.greatest(x)
+}
+fn main() -> u32 {
+    let _unused = Unordered {}.get();
+    let pair = Number {}.pair();
+    relay(Number {}, pair.1)
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    for (invalid, bound) in [
+        (source.replace("where S::Value: Ord", ""), "Ord"),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.greatest(Unordered {})"),
+            "Ord",
+        ),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.pair()"),
+            "Copy",
+        ),
+    ] {
+        w.write("src/main.prvb", &invalid);
+        let result = w.run(&["check"]);
+        let log = text(&result);
+        assert!(
+            !result.status.success()
+                && log.contains(bound)
+                && !log.contains("P0907")
+                && !log.contains("P0300"),
+            "{log}"
+        );
+    }
+}

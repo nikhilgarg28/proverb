@@ -94,3 +94,25 @@ keeps its same-type shortcut.
 Iterator now exposes 34 of Rust's 61 stable method names directly. See
 [the compatibility table](../std/iter/README.md) for the boundaries of
 the other 27 and the remaining behavioral differences.
+
+### 2026-12-20, projected where bounds and constrained defaults
+
+The compiler now lowers direct associated-type requirements on runtime
+functions to ordinary type parameters with associated bindings. One
+parameter carries all requirements on a projection. Calls infer the
+argument from the source, including tuple components for unzip and
+reference types for copied and cloned. Core checks the equality and
+the bounds. No iterator names participate in this transformation.
+
+All 61 stable names are declared directly on Iterator. The inventory
+checks the trait's own method list. The [default method tests](../examples/iterators/tests/defaults.prvb)
+and [generic source tests](../examples/iterators/tests/sources.prvb)
+exercise the additional methods independently of inherent lookup.
+
+Constrained default bodies use static calls. Supporting overrides would
+require carrying method-only assumptions through member dispatch.
+Required members with these constraints, nested or indexed receivers of
+where predicates, and projections already fixed by an equality remain
+outside this lowering. The structural restriction on implementation
+heads is unchanged. See [the compatibility table](../std/iter/README.md)
+for behavioral differences from Rust.
