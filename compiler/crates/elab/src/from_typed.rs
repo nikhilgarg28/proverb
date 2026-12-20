@@ -4804,7 +4804,26 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::tuple(self.tys_in(st, node, es, s)?),
+            // a component that names one before it, as an inferred type
+            // does (`$component0.j`): that component's binder
+            // (`types.tuple.dependent`), as [`Self::dependent`] binds the
+            // written names
+            t::Ty::Tuple(es) => {
+                let elems = self.tys_in(st, node, es, s)?;
+                let elems = elems
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, e)| {
+                        let named: Vec<(proverb_store::terms::Sym, u32)> = (0..k)
+                            .rev()
+                            .enumerate()
+                            .map(|(i, j)| (st.sym(&logic::component_name(0, j as u32)), i as u32))
+                            .collect();
+                        bind_ty(st, e, &named, 0)
+                    })
+                    .collect();
+                c::Ty::tuple(elems)
+            }
             t::Ty::Dependent { parts, names } => match s {
                 Some(s) => self.dependent(st, node, parts, names, s)?,
                 None => {

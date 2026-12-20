@@ -1780,6 +1780,12 @@ impl Types<'_> {
             s.binders = saved;
             return body;
         };
+        // A tuple column: its components, each the projection of the
+        // column, are columns of their own, each typed under those before
+        // it (`types.tuple.dependent`, `logic.match`).
+        if let t::PatKind::Tuple(_) = &p.kind {
+            return self.match_tuple_column(node, rows, pos, p, result, base, s);
+        }
         let (path, adt, args) = self.adt_at(p.node, p.ty)?;
         let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
         let whole_decl = t_::apps(
@@ -1854,6 +1860,89 @@ impl Types<'_> {
                     i: (depth - 1 - pos) as u32,
                 }]),
         ))
+    }
+
+    /// The rows of [`Self::match_rows`] at a column `pos` that a row tests
+    /// with a tuple pattern `p`: each component a column of its own,
+    /// bound to the column's projection. The rows go on over the
+    /// components, a function of them applied to the projections
+    /// `col.0, col.1, ..`, so a component's type may name those before it
+    /// (`types.tuple.dependent`): the application instantiates it.
+    #[allow(clippy::too_many_arguments)]
+    fn match_tuple_column(
+        &self,
+        node: t::NodeId,
+        rows: Vec<Row<'_>>,
+        pos: usize,
+        p: &t::Pat,
+        result: &c::TmTree,
+        base: usize,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let depth = s.binders.len();
+        let parts = self.tuple_component_types(p.node, p.ty)?;
+        let n = parts.len();
+        let mut cases = vec![];
+        for row in &rows {
+            let Some(at) = row.cols.iter().position(|(q, _)| *q == pos) else {
+                return unsupported(node, "this pattern in logic");
+            };
+            let q = row.cols[at].1;
+            let comps: Vec<Option<&t::Pat>> = match q.map(|q| &q.kind) {
+                None | Some(t::PatKind::Wild) | Some(t::PatKind::Bind { sub: None, .. }) => {
+                    vec![None; n]
+                }
+                Some(t::PatKind::Tuple(ps)) if ps.len() == n => ps.iter().map(Some).collect(),
+                Some(_) => return unsupported(q.map_or(node, |q| q.node), "this pattern in logic"),
+            };
+            // a binding of the column keeps naming it
+            let mut cols = row.cols.clone();
+            if q.is_some_and(tests_a_shape) {
+                cols.remove(at);
+            }
+            cols.extend(comps.into_iter().enumerate().map(|(j, q)| (depth + j, q)));
+            cases.push(Row { cols, arm: row.arm });
+        }
+        s.binders.extend(std::iter::repeat_n(None, n));
+        let body = self.match_rows(node, cases, result, base, s);
+        s.binders.truncate(depth);
+        let mut minor = body?;
+        for part in parts.into_iter().rev() {
+            minor = c::TmTree::Lam {
+                domain: Box::new(part),
+                body: Box::new(minor),
+            };
+        }
+        let col = c::TmTree::Bound {
+            i: (depth - 1 - pos) as u32,
+        };
+        Ok(t_::apps(
+            minor,
+            (0..n).map(|j| c::TmTree::Field {
+                t: Box::new(col.clone()),
+                f: j.to_string(),
+            }),
+        ))
+    }
+
+    /// The types of a tuple's components in logic, each under binders for
+    /// those before it (the innermost the one just before), as the
+    /// positional record of its model has them (`Kernel::model_of_ty`,
+    /// `types.tuple.dependent`).
+    fn tuple_component_types(&self, node: t::NodeId, ty: t::TyId) -> R<Vec<c::TmTree>> {
+        match self.model_type(node, ty)? {
+            c::TmTree::ShapeTy {
+                s: c::ShapeTree::Record { fields, .. },
+            } => Ok(fields
+                .into_iter()
+                .map(|(_, f)| match f {
+                    // a proof component: a proof of its proposition
+                    c::ShapeTree::Proof { prop } => *prop,
+                    f => shape_type(f),
+                })
+                .collect()),
+            _ => unsupported(node, "a tuple pattern of this type in logic"),
+        }
     }
 
     /// The binder a field's pattern gives: a binding, or none for `_`.

@@ -650,6 +650,10 @@ struct Fcx<'c, 'r> {
     /// (RFC 0044 T6): its arguments are found there, and its parts read
     /// at their models.
     model_expected: Option<Ty>,
+    /// The type a call about to be checked is expected to have, where its
+    /// arguments name a dependent tuple's components
+    /// (`types.tuple.dependent`): a variant written there takes them.
+    dependent_expected: Option<Ty>,
     /// the trait value type a call is expected to give, for bare `Any(e)`
     any_expected: Option<Ty>,
     /// each trait value built here (`gen.any.construct`): the call, its
@@ -971,6 +975,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             open_holes: Vec::new(),
             by_operands: false,
             model_expected: None,
+            dependent_expected: None,
             any_expected: None,
             constructions: Vec::new(),
             opened: Vec::new(),
@@ -5415,6 +5420,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn check_inner(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let result = std::mem::take(&mut self.result);
         if n.kind() == K::CallExpr {
+            self.dependent_expected = exp
+                .map(|e| self.shallow(e.ty))
+                .filter(|t| Self::mentions(&self.tys, *t, Named::Component));
             self.any_expected = exp
                 .map(|e| self.shallow(e.ty))
                 .filter(|t| matches!(self.kind(*t), Kind::Any(..)));
@@ -7002,6 +7010,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
+        let dependent_expected = self.dependent_expected.take();
         let any_expected = self.any_expected.take();
         let Some(callee) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
@@ -7058,7 +7067,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
                     return self.unchecked_args(&args);
                 };
-                let (targs, model) = self.adt_arguments(id, expected);
+                let (mut targs, model) = self.adt_arguments(id, expected);
+                // a dependent tuple argument of the type expected: the
+                // payload is checked against it, so a tuple written there
+                // is checked as that dependent tuple (`types.tuple.dependent`)
+                if model.is_none()
+                    && let Some(t) = dependent_expected
+                    && let Kind::Adt(of, l) = self.kind(t)
+                    && of == id
+                {
+                    targs = self.tys.list(l).to_vec();
+                }
                 let mut payload: Vec<Ty> = adt.variants[i as usize]
                     .payload
                     .iter()
