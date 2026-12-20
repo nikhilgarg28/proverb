@@ -842,10 +842,8 @@ def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :
 /-- The evidence for the bound of trait `J` that the type parameter `p`
 brings (`boundRefs`), from `es`, the evidence for its declared bounds:
 along the first path of supertraits to `J` (`core.check.evidence`). -/
-def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (J : String) : Option Kernel.Ev := do
-  let (k, via) ← p.bounds.zipIdx.findSome? fun (b, k) => (P.superPath b.trait J).map (k, ·)
-  let e ← es[k]?
-  via.foldlM (fun e j => P.followEv e j) e
+def broughtEv (p : Kernel.TyParam) (es : List Kernel.Ev) (J : String) : Option Kernel.Ev :=
+  P.broughtEv p es J
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/

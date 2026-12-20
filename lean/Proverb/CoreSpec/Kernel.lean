@@ -1353,6 +1353,13 @@ structure Impl where
   (`core.check.evidence`). -/
   assocEvidence : List (String × List Ev) := []
 
+/-- The evidence that an implementation's receiver meets its trait, at the
+implementation's own parameters and indices, each bound of a parameter by
+that bound: how its own declarations see `Self` (`core.check.evidence`). -/
+def Impl.selfEv (i : Impl) : Ev :=
+  .impl i.name (i.typeParams.map (.param ·.name)) (i.indices.map (.var ·.1))
+    (i.typeParams.flatMap fun q => q.bounds.zipIdx.map fun (_, k) => .bound (.param q.name) k [])
+
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
 types of the trait's arguments `args` and of its associated types
@@ -1558,10 +1565,12 @@ partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv :
       let b := b.subst (("Self", recv) :: t.params.zip args)
       some { b with args := b.args.map (normTy P), indices := b.indices.map (KTm.subst ι) }
 
-/-- `T` implements `I<args..; idx..>` (`core.check.trait`): a type parameter
-by a declared bound or one it brings, at the same indices, any other type by
-an implementation whose head matches and whose bounds and index constraints
-hold. Without `idx` the indices are not asked about. -/
+/-- `T` implements `I<args..; idx..>` by the bounds in scope
+(`core.check.trait`): a type parameter by a declared bound or one it
+brings, an associated type of one by a bound its trait declares on it, at
+the same indices. Without `idx` the indices are not asked about. No
+implementation is looked for: a concrete type implements a trait only by
+the evidence a program gives (`core.check.evidence`). -/
 partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := [])
     (idx : Option (List KTm) := none) : Bool :=
   -- a use gives every index of the trait
@@ -1576,25 +1585,7 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
       t.indices.isEmpty && t.params.length == js.length && implementsTy P recv J js (some []) &&
         (assocRequirements P t N recv js []).any fun b =>
           (P.closureAt T b).any fun c => c.trait == I && c.args == args && idx.all (c.indices == ·)
-  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
-
-/-- The types an implementation's parameters take for the receiver and
-arguments `ts`, and the terms its indices take, when its head matches them
-and its bounds and index constraints hold there (`implIndices`). -/
-partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (idx : Option (List KTm) := none) :
-    Option (List (String × Ty) × List (String × KTm)) := do
-  let vars := i.typeParams.map (·.name)
-  let σ ← matchTys vars [] (i.ty :: i.args) ts
-  let ι ← implIndices i ts idx
-  guard (i.typeParams.all fun q => q.bounds.all fun J =>
-    match σ.lookup q.name with
-    | some U => meets P U
-        { J with args := J.args.map (·.subst σ (KTm.subst ι) (KTy.subst ι))
-                 indices := J.indices.map (KTm.subst ι)
-                 bindings := J.bindings.map fun (n, u) => (n, u.subst σ (KTm.subst ι) (KTy.subst ι)) }
-        idx.isSome
-    | none => false)
-  pure (σ, ι)
+  | _ => false
 
 /-- `T` meets the bound `b`: it implements the trait, at the bound's indices
 when `indexed`, and each associated type the bound fixes is that type
@@ -1602,17 +1593,6 @@ when `indexed`, and each associated type the bound fixes is that type
 partial def meets (P : Program) (T : Ty) (b : Bound) (indexed : Bool := true) : Bool :=
   implementsTy P T b.trait b.args (if indexed then some b.indices else none) &&
     b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (T :: b.args) [] []) == normTy P u
-
-/-- The implementation of `I<args; idx>` for a concrete receiver: the
-unique one whose head matches by types (`core.check.trait`), with the types
-its parameters take and the terms its indices take; with `idx`, its index
-constraints hold. -/
-partial def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty)
-    (idx : Option (List KTm) := none) : Option (Impl × List (String × Ty) × List (String × KTm)) :=
-  match P.impls.filterMap fun i =>
-      if i.trait == I then (implMatch P i (recv :: args)).map (i, ·) else none with
-  | [(i, _)] => (implMatch P i (recv :: args) idx).map fun (σ, ι) => (i, σ, ι)
-  | _ => none
 
 /-- The type a bound in scope on the type parameter `recv` fixes its
 associated type `I<args>::N` to, through the supertraits the bound brings;
@@ -1659,16 +1639,9 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
           match P.evAssoc e recv I args N m types idx reqs with
           | some T => normTyIn P seen T
           | none => .assoc I N ts is es
-        -- a bound's stays abstract
-        | [.bound ..] => .assoc I N ts is es
-        | _ =>
-          -- without evidence, by the implementation whose head matches; the
-          -- build removes this once every projection carries its evidence
-          -- (RFC 0089, stage 6)
-          match (implAt P recv I args).bind (fun (i, σ, ι) =>
-              (i.assocTys.lookup N).map (·.subst σ (KTm.subst ι) (KTy.subst ι))) with
-          | some T => normTyIn P seen T
-          | none => .assoc I N ts is es
+        -- a bound's stays abstract, and so does one without evidence: no
+        -- implementation is looked for
+        | _ => .assoc I N ts is es
     | [] => .assoc I N ts is es
   | T => T
 
@@ -1683,8 +1656,6 @@ form rules (`core.check.impl.founded`, RFC 0044) and the `seen` list,
 which is not a measure Lean sees. -/
 partial def normTy (P : Program) (t : Ty) : Ty := normTyIn P [] t
 
-partial def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
-  (implAt P recv I args).map (·.1)
 
 
 /-- The bound `bound recv k via` stands for: the `k`-th bound of the type
@@ -1788,6 +1759,14 @@ partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
     P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
       (evidenceFor i.typeParams rs) s
 
+/-- The evidence for the bound of trait `J` that the type parameter `p`
+brings, from `es`, the evidence for its declared bounds: along the first
+path of supertraits from a declared bound to `J` (`core.check.evidence`). -/
+partial def Program.broughtEv (P : Program) (p : TyParam) (es : List Ev) (J : String) : Option Ev := do
+  let (k, via) ← p.bounds.zipIdx.findSome? fun (b, k) => (P.superPath b.trait J).map (k, ·)
+  let e ← es[k]?
+  via.foldlM (fun e j => P.followEv e j) e
+
 /-- What `<recv as I<args..>>::N[e]` is by the implementation evidence `e`
 names (`core.check.evidence`): its definition of `N`, at the evidence's
 types, indices and requirements, once `e` proves the receiver meets the
@@ -1847,18 +1826,6 @@ def broughtAt (P : Program) (q : TyParam) (types : List (String × Ty)) (T : Ty)
     (fun acc b => if acc.any (·.trait == b.trait) then acc else acc ++ [b]) []
 
 mutual
-/-- The dictionary of `T` for `I<args..>`: a bound's variable, or the
-witness of the implementation that applies, with its parameters' logical
-variables replaced as `vars` and the bounds give them
-(`core.check.trait`). -/
-partial def witnessOf (P : Program) (vars : String → Ty → List (String × KTm)) (T : Ty)
-    (I : String) (args : List Ty) : Option KTm :=
-  match T with
-  | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
-  | _ => (implAt P T I args).map fun (i, σ, _) =>
-    if i.typeParams.isEmpty then i.witness
-    else i.witness.subst (typeTermsWith P vars σ i.typeParams)
-
 /-- The dictionary evidence gives (`core.check.evidence`): a bound's one
 dictionary variable for its trait at the end of the path, whatever the
 path; or the implementation's witness with its parameters' logical
@@ -1891,22 +1858,28 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       | none => []
     let es := (evs.lookup a).getD []
     -- the dictionary of a brought bound: a declared bound's evidence's; a
-    -- supertrait's through a bound's evidence, a bound's one variable for
-    -- the trait; else as the implementation that applies gives it
-    let dictOf (b : Bound) : Option KTm :=
+    -- supertrait's that of a declared bound's evidence along the first path
+    -- of supertraits to it; at a type parameter with no evidence, the
+    -- bound's one variable for the trait in scope. No implementation is
+    -- looked for (`core.check.evidence`).
+    let evOf (b : Bound) : Option Ev :=
       let declared := match q? with
         | some q => (q.bounds.zip es).find? fun ((d : Bound), (_ : Ev)) => d.trait == b.trait && (d.subst types).args == b.args
         | none => none
-      match declared with
-      | some (_, e) => evDict P vars e
-      | none =>
-        match es.find? (fun (e : Ev) => match e with | .bound .. => true | _ => false), T with
-        | some _, .param a' => some (.var (dictName a' b.trait))
-        | _, _ => witnessOf P vars T b.trait b.args
+      match declared, q? with
+      | some (_, e), _ => some e
+      | none, some q => P.broughtEv q es b.trait
+      | none, none => none
+    let dictOf (b : Bound) : Option KTm :=
+      match evOf b, T with
+      | some e, _ => evDict P vars e
+      | none, .param a' => if implementsTy P T b.trait b.args then some (.var (dictName a' b.trait)) else none
+      | none, _ => none
     vars a T ++ brought.flatMap fun b =>
       match P.traits.find? (·.name == b.trait), dictOf b with
+      -- each associated type of the bound by its evidence
       | some t, some w => (dictName a b.trait, w) ::
-          t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [] [])
+          t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [] (evOf b).toList)
       | _, _ => []
 end
 
@@ -1918,14 +1891,11 @@ def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
 
 /-- A declaration's type parameters at `types` meet their bounds
 (`core.check.instance`): by the evidence `es` the type instance carries,
-one per bound in order (`core.check.evidence`); with none, by the
-implementation whose head matches, which the build removes once every
-bounded instance carries its evidence (RFC 0089, stage 6). -/
+one per bound in order (`core.check.evidence`). -/
 def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev) : Bool :=
   let σ := (params.map TyParam.name).zip types
   let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b => (T, b.subst σ)
-  if es.isEmpty then bounds.all fun (T, b) => meets P T b
-  else es.length == bounds.length && (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
+  es.length == bounds.length && (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
 
 def Shape.asType : Option Shape → KTm
   | some (.scalar A) | some (.proof A) => A
@@ -3704,8 +3674,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           -- function may name them differently.
           let own : List (String × Ty) :=
             (msig.typeParams.zip fs.typeParams).map fun e => (e.1.name, .param e.2.name)
+          -- `Self` meets the trait by this implementation, at its own
+          -- parameters; the member's own parameters by their bounds
+          -- (`core.check.evidence`)
+          let ownEv : List (String × List Ev) := (msig.typeParams.zip fs.typeParams).map fun (u, v) =>
+            (u.name, v.bounds.zipIdx.map fun (_, k) => .bound (.param v.name) k [])
           let exp := substSig Pi ((("Self", i.ty) :: t.params.zip i.args) ++ own)
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
+            (("Self", [i.selfEv]) :: ownEv)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]

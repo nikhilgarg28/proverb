@@ -5129,13 +5129,20 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             // Substitution also selects conditional witnesses, so the
             // implementation's bounds must already be in scope here.
             let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
+            // `Self` meets the trait by this implementation, at its own
+            // parameters; the member's own parameters by their bounds
+            // (`core.check.evidence`)
+            let mut evs = vec![("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
+            evs.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
+                (u.name.clone(), super::kernel::bound_evs(v))
+            }));
             let exp = under.subst_sig(
                 st,
                 &types,
                 &lead,
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
-                &[],
+                &evs,
             );
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params

@@ -103,6 +103,38 @@ pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound
     t.super_dicts.iter().map(|b| b.subst(&sigma)).collect()
 }
 
+/// The evidence that an implementation's receiver meets its trait, at the
+/// implementation's own parameters and indices, each bound of a parameter
+/// by that bound: how its own declarations see `Self`
+/// (`Kernel.Impl.selfEv`, `core.check.evidence`).
+pub fn self_ev(st: &mut Store, i: &super::Impl) -> super::Ev {
+    super::Ev::Impl {
+        name: i.name.clone(),
+        types: i
+            .type_params
+            .iter()
+            .map(|q| Ty::Param {
+                name: q.name.clone(),
+            })
+            .collect(),
+        indices: i.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+        reqs: i.type_params.iter().flat_map(bound_evs).collect(),
+    }
+}
+
+/// The evidence for each bound of the type parameter `q`: that bound.
+pub fn bound_evs(q: &TyParam) -> Vec<super::Ev> {
+    (0..q.bounds.len())
+        .map(|k| super::Ev::Bound {
+            recv: Ty::Param {
+                name: q.name.clone(),
+            },
+            k,
+            via: vec![],
+        })
+        .collect()
+}
+
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     let indices = t.indices.iter().map(|(x, _)| mk::var(st, x)).collect();
     lead_at(t, indices)
@@ -1928,11 +1960,11 @@ impl<'p> Impls<'p, '_> {
         self.implements_at(st, t, i, args, None)
     }
 
-    /// `T` implements `I<args..; idx..>` (`Kernel.implementsTy`): a type
-    /// parameter by a declared bound or one it brings, at the same indices,
-    /// any other type by an implementation whose head matches and whose
-    /// bounds and index constraints hold. Without `idx` the indices are not
-    /// asked about.
+    /// `T` implements `I<args..; idx..>` by the bounds in scope
+    /// (`Kernel.implementsTy`): a type parameter by a declared bound or one
+    /// it brings, an associated type of one by a bound its trait declares
+    /// on it, at the same indices. Without `idx` the indices are not asked
+    /// about.
     pub fn implements_at(
         &self,
         st: &mut Store,
@@ -1990,15 +2022,10 @@ impl<'p> Impls<'p, '_> {
                                     })
                         })
                 }
-                _ => {
-                    let ts: Vec<Ty> = std::iter::once(t.clone())
-                        .chain(args.iter().cloned())
-                        .collect();
-                    self.program
-                        .impls
-                        .iter()
-                        .any(|m| m.r#trait == i && self.impl_match_at(st, m, &ts, idx).is_some())
-                }
+                // no implementation is looked for: a concrete type
+                // implements a trait only by the evidence a program gives
+                // (`core.check.evidence`)
+                _ => false,
             }
     }
 
@@ -2114,73 +2141,6 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// [`Impls::implements`] by types alone, for erasure: implementations
-    /// are selected by types (`core.check.trait`), and indices are erased.
-    pub fn implements_types(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
-        match t {
-            Ty::Param { name } => self.scope.iter().any(|q| {
-                &q.name == name
-                    && q.bounds.iter().any(|b| {
-                        self.closure_types(t, b)
-                            .iter()
-                            .any(|c| c.r#trait == i && c.args == args)
-                    })
-            }),
-            _ => {
-                let ts: Vec<Ty> = std::iter::once(t.clone())
-                    .chain(args.iter().cloned())
-                    .collect();
-                self.program
-                    .impls
-                    .iter()
-                    .any(|m| m.r#trait == i && self.impl_match_types(m, &ts).is_some())
-            }
-        }
-    }
-
-    /// [`Impls::impl_match_at`] by types alone, with no index asked about.
-    pub fn impl_match_types(&self, m: &super::Impl, ts: &[Ty]) -> Option<TySubst> {
-        let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
-        let mut s = vec![];
-        let head: Vec<Ty> = std::iter::once(m.ty.clone())
-            .chain(m.args.iter().cloned())
-            .collect();
-        match_tys(&vars, &mut s, &head, ts)?;
-        let hold = m.type_params.iter().all(|q| {
-            q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
-                Some(u) => {
-                    let b = b.subst(&s);
-                    self.implements_types(u, &b.r#trait, &b.args)
-                }
-                None => false,
-            })
-        });
-        hold.then_some(s)
-    }
-
-    /// [`Impls::impl_at`] by types alone: the unique implementation whose
-    /// head matches, with the types its parameters take.
-    pub fn impl_at_types(
-        &self,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<(&'p super::Impl, TySubst)> {
-        let ts: Vec<Ty> = std::iter::once(recv.clone())
-            .chain(args.iter().cloned())
-            .collect();
-        let mut found = self
-            .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i)
-            .filter_map(|m| self.impl_match_types(m, &ts).map(|s| (m, s)));
-        match (found.next(), found.next()) {
-            (Some(one), None) => Some(one),
-            _ => None,
-        }
-    }
-
     /// The traits a bound on `i` brings, by name
     /// (`Kernel.Program.boundClosure`).
     pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<String> {
@@ -2212,62 +2172,6 @@ impl<'p> Impls<'p, '_> {
             }
         }
         out
-    }
-
-    /// The types an implementation's parameters take for the receiver and
-    /// arguments `ts`, when its head matches them and its bounds hold there
-    /// ([`Impls::impl_match_at`], its indices not asked about).
-    pub fn impl_match(
-        &self,
-        st: &mut Store,
-        m: &super::Impl,
-        ts: &[Ty],
-    ) -> Option<Vec<(String, Ty)>> {
-        self.impl_match_at(st, m, ts, None).map(|(s, _)| s)
-    }
-
-    /// The types an implementation's parameters take for the receiver and
-    /// arguments `ts`, and the terms its indices take, when its head matches
-    /// them and its bounds and index constraints hold there
-    /// (`Kernel.implMatch`, [`impl_indices`]).
-    pub fn impl_match_at(
-        &self,
-        st: &mut Store,
-        m: &super::Impl,
-        ts: &[Ty],
-        idx: Option<&[Tm]>,
-    ) -> Option<(TySubst, TmSubst)> {
-        let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
-        let mut s = vec![];
-        let head: Vec<Ty> = std::iter::once(m.ty.clone())
-            .chain(m.args.iter().cloned())
-            .collect();
-        match_tys(&vars, &mut s, &head, ts)?;
-        let iota = impl_indices(st, m, ts, idx)?;
-        self.impl_bounds_hold(st, m, &s, &iota, idx.is_some())
-            .then_some((s, iota))
-    }
-
-    /// The bounds of an implementation's parameters hold at the types `s`
-    /// and index terms `iota` they take, at the bounds' indices when
-    /// `indexed`.
-    fn impl_bounds_hold(
-        &self,
-        st: &mut Store,
-        m: &super::Impl,
-        s: &[(String, Ty)],
-        iota: &[(String, Tm)],
-        indexed: bool,
-    ) -> bool {
-        m.type_params.iter().all(|q| {
-            q.bounds.iter().all(|b| match lookup(s, q.name.as_str()) {
-                Some(u) => {
-                    let b = b.subst_all(st, s, iota);
-                    self.meets_at(st, u, &b, indexed)
-                }
-                None => false,
-            })
-        })
     }
 
     /// The implementation evidence names (`Kernel.Program.implNamed`,
@@ -2415,6 +2319,29 @@ impl<'p> Impls<'p, '_> {
                 self.subst_ev(st, &sigma, &iota, &evs, s)
             }
         }
+    }
+
+    /// The evidence for the bound of trait `j` that the type parameter `p`
+    /// brings, from `es`, the evidence for its declared bounds: along the
+    /// first path of supertraits from a declared bound to `j`
+    /// (`Kernel.Program.broughtEv`, `core.check.evidence`).
+    pub fn brought_ev(
+        &self,
+        st: &mut Store,
+        p: &TyParam,
+        es: &[super::Ev],
+        j: &str,
+    ) -> Option<super::Ev> {
+        let (k, via) = p
+            .bounds
+            .iter()
+            .enumerate()
+            .find_map(|(k, b)| self.super_path(&b.r#trait, j).map(|via| (k, via)))?;
+        let mut e = es.get(k)?.clone();
+        for j in via {
+            e = self.follow_ev(st, &e, j)?;
+        }
+        Some(e)
     }
 
     /// The positions of supertraits from the trait `i` to the trait `j`,
@@ -2849,21 +2776,9 @@ impl<'p> Impls<'p, '_> {
                                 None => kept(),
                             }
                         }
-                        // a bound's stays abstract
-                        [super::Ev::Bound { .. }] => kept(),
-                        // without evidence, by the implementation whose head
-                        // matches; the build removes this once every
-                        // projection carries its evidence (RFC 0089, stage 6)
-                        _ => match self
-                            .impl_at_indices(st, recv, r#trait, rest, None)
-                            .and_then(|(m, s, iota)| {
-                                lookup(&m.assoc_tys, name.as_str()).map(|u| (u, s, iota))
-                            })
-                            .map(|(u, s, iota)| u.subst(st, &s, &iota))
-                        {
-                            Some(u) => self.norm_in(st, &u, seen),
-                            None => kept(),
-                        },
+                        // a bound's stays abstract, and so does one without
+                        // evidence: no implementation is looked for
+                        _ => kept(),
                     },
                 }
             }
@@ -2906,57 +2821,6 @@ impl<'p> Impls<'p, '_> {
                 None
             }
         })
-    }
-
-    /// The implementation of `I<args>` for a concrete receiver: the unique
-    /// one (`core.check.trait`), with the types its parameters take
-    /// ([`Impls::impl_at_indices`], its indices not asked about).
-    pub fn impl_at(
-        &self,
-        st: &mut Store,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
-        self.impl_at_indices(st, recv, i, args, None)
-            .map(|(m, s, _)| (m, s))
-    }
-
-    /// The implementation of `I<args; idx>` for a concrete receiver: the
-    /// unique one whose head matches by types (`core.check.trait`), with the
-    /// types its parameters take and the terms its indices take; with
-    /// `idx`, its index constraints hold (`Kernel.implAt`).
-    pub fn impl_at_indices(
-        &self,
-        st: &mut Store,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-        idx: Option<&[Tm]>,
-    ) -> Option<(&'p super::Impl, TySubst, TmSubst)> {
-        let ts: Vec<Ty> = std::iter::once(recv.clone())
-            .chain(args.iter().cloned())
-            .collect();
-        let mut found = self
-            .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i)
-            .filter_map(|m| {
-                self.impl_match_at(st, m, &ts, None)
-                    .map(|(s, iota)| (m, s, iota))
-            });
-        let (m, s, iota) = match (found.next(), found.next()) {
-            (Some(one), None) => one,
-            _ => return None,
-        };
-        if idx.is_none() {
-            return Some((m, s, iota));
-        }
-        // the index step, on the selected implementation alone
-        let iota = impl_indices(st, m, &ts, idx)?;
-        self.impl_bounds_hold(st, m, &s, &iota, true)
-            .then_some((m, s, iota))
     }
 }
 
@@ -3167,37 +3031,6 @@ impl<'p> Kernel<'p> {
         self.impls().bound_closure(st, i)
     }
 
-    /// [`Impls::impl_match`].
-    pub fn impl_match(
-        &self,
-        st: &mut Store,
-        m: &super::Impl,
-        ts: &[Ty],
-    ) -> Option<Vec<(String, Ty)>> {
-        self.impls().impl_match(st, m, ts)
-    }
-
-    /// [`Impls::impl_at`].
-    pub fn impl_at(
-        &self,
-        st: &mut Store,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
-        self.impls().impl_at(st, recv, i, args)
-    }
-
-    pub fn impl_of(
-        &self,
-        st: &mut Store,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<&'p super::Impl> {
-        self.impl_at(st, recv, i, args).map(|m| m.0)
-    }
-
     /// [`Impls::norm_ty`].
     pub fn norm_ty(&self, st: &mut Store, t: &Ty) -> Ty {
         self.impls().norm_ty(st, t)
@@ -3288,31 +3121,66 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx), &evs))
     }
 
-    /// The dictionary of `T` for `I<args..>`: a bound's variable, or the
-    /// witness of the implementation that applies, with its parameters'
-    /// logical variables replaced as [`Self::type_terms`] gives them
-    /// (`Kernel.witnessOf`, `core.check.trait`).
-    pub(super) fn witness_of(
-        &self,
-        st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
-        models: bool,
-        t: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<Tm> {
-        match t {
-            Ty::Param { name } => self
-                .implements(st, t, i, args)
-                .then(|| mk::var(st, &dict_name(name, i))),
-            _ => {
-                let (m, sigma) = self.impl_at(st, t, i, args)?;
-                if m.type_params.is_empty() {
-                    return Some(m.witness);
+    /// Elaboration's search for the evidence that `t` implements
+    /// `i<args..>`, for the dictionaries the law search reads a logical type
+    /// by (`logic.hole.laws`): a type parameter by the first of its bounds
+    /// in scope that brings the trait, along the first path of supertraits;
+    /// any other type by the one implementation whose head matches by
+    /// types and whose bounds are met in turn, at no indices. The checker
+    /// never calls it: Core checks the evidence a program gives and looks
+    /// for none (`core.check.evidence`).
+    fn search_evidence(&self, st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
+        let impls = self.impls();
+        if let Ty::Param { name } = t {
+            let q = self.scope.iter().find(|q| &q.name == name)?;
+            let (k, via) = q
+                .bounds
+                .iter()
+                .enumerate()
+                .find_map(|(k, b)| impls.super_path(&b.r#trait, i).map(|via| (k, via)))?;
+            return Some(super::Ev::Bound {
+                recv: t.clone(),
+                k,
+                via,
+            });
+        }
+        let ts: Vec<Ty> = std::iter::once(t.clone())
+            .chain(args.iter().cloned())
+            .collect();
+        let mut found = self
+            .program
+            .impls
+            .iter()
+            .filter(|m| m.r#trait == i && m.indices.is_empty())
+            .filter_map(|m| {
+                let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+                let head: Vec<Ty> = std::iter::once(m.ty.clone())
+                    .chain(m.args.iter().cloned())
+                    .collect();
+                let mut s = vec![];
+                match_tys(&vars, &mut s, &head, &ts)?;
+                let types = m
+                    .type_params
+                    .iter()
+                    .map(|q| lookup(&s, q.name.as_str()).cloned())
+                    .collect::<Option<Vec<Ty>>>()?;
+                let mut reqs = vec![];
+                for (q, u) in m.type_params.iter().zip(&types) {
+                    for b in &q.bounds {
+                        let b = b.subst(&s);
+                        reqs.push(self.search_evidence(st, u, &b.r#trait, &b.args)?);
+                    }
                 }
-                let terms = self.type_terms(st, image, &sigma, &m.type_params, models);
-                Some(m.witness.subst(st, &terms))
-            }
+                Some(super::Ev::Impl {
+                    name: m.name.clone(),
+                    types,
+                    indices: vec![],
+                    reqs,
+                })
+            });
+        match (found.next(), found.next()) {
+            (Some(e), None) => Some(e),
+            _ => None,
         }
     }
 
@@ -3327,7 +3195,9 @@ impl<'p> Kernel<'p> {
     pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
         let t = self.ty_of_image(st, x, i, FUEL);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
-        self.witness_of(st, &image, true, &t, i, &[])
+        // the dictionary of the evidence elaboration's search finds
+        let e = self.search_evidence(st, &t, i, &[])?;
+        self.ev_dict(st, &image, true, &e)
     }
 
     /// The logical type `x`, as the kernel spells it, as programs write it:
@@ -3412,28 +3282,6 @@ impl<'p> Kernel<'p> {
         m.ty.subst_types(&sigma)
     }
 
-    /// Type arguments as terms for the logical variables of the type
-    /// parameters `params`: each one's snapshot type, by `image`, and its
-    /// dictionary and associated types for each bound it brings
-    /// (`Kernel.typeTerms`).
-    /// Type arguments as terms for the logical variables of the type
-    /// parameters `params` (`Kernel.typeTermsWith`): snapshot types, and with
-    /// `models` model types and model functions (`Kernel.typeModelTerms`),
-    /// for each parameter and each associated type of a bound it brings;
-    /// and the bounds' dictionaries. Without `models` they are what a
-    /// declaration's field and payload types need for their shapes
-    /// (`Kernel.typeTerms`).
-    fn type_terms(
-        &self,
-        st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
-        types: &[(String, Ty)],
-        params: &[TyParam],
-        models: bool,
-    ) -> Vec<(String, Tm)> {
-        self.type_terms_ev(st, image, types, params, models, &[])
-    }
-
     /// The dictionary of the supertrait `s` of the trait `t` an
     /// implementation `i` gives: its evidence for the first supertrait on
     /// the way to `s`, followed the rest of the way
@@ -3490,10 +3338,13 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// [`Self::type_terms`] with `evs`, the evidence of each parameter's
-    /// bounds (`Kernel.typeTermsWith`): a declared bound's dictionary is
-    /// its evidence's, and a supertrait's that of a bound's evidence along
-    /// the way.
+    /// Type arguments as terms for the logical variables of the type
+    /// parameters `params` (`Kernel.typeTermsWith`): snapshot types, and with
+    /// `models` model types and model functions (`Kernel.typeModelTerms`),
+    /// for each parameter and each associated type of a bound it brings;
+    /// and the bounds' dictionaries, by `evs`, the evidence of each
+    /// parameter's bounds: a declared bound's dictionary is its evidence's,
+    /// and a supertrait's that of a bound's evidence along the way.
     fn type_terms_ev(
         &self,
         st: &mut Store,
@@ -3520,29 +3371,31 @@ impl<'p> Kernel<'p> {
             for b in self.impls().brought_at(st, q, types, t) {
                 let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
                 // the dictionary of a brought bound: a declared bound's
-                // evidence's; a supertrait's through a bound's evidence, a
-                // bound's one variable for the trait; else as the
-                // implementation that applies gives it
+                // evidence's; a supertrait's that of a declared bound's
+                // evidence along the first path of supertraits to it; at a
+                // type parameter with no evidence, the bound's one variable
+                // for the trait in scope. No implementation is looked for
+                // (`core.check.evidence`).
                 let declared = q
                     .bounds
                     .iter()
                     .zip(es)
                     .find(|(d, _)| d.r#trait == b.r#trait && d.subst(types).args == b.args)
-                    .map(|(_, e)| e);
-                let dict = match (declared, t) {
+                    .map(|(_, e)| e.clone())
+                    .or_else(|| self.impls().brought_ev(st, q, es, &b.r#trait));
+                let dict = match (&declared, t) {
                     (Some(e), _) => self.ev_dict(st, image, models, e),
-                    (None, Ty::Param { name })
-                        if es.iter().any(|e| matches!(e, super::Ev::Bound { .. })) =>
-                    {
+                    (None, Ty::Param { name }) if self.implements(st, t, &b.r#trait, &b.args) => {
                         Some(mk::var(st, &dict_name(name, &b.r#trait)))
                     }
-                    _ => self.witness_of(st, image, models, t, &b.r#trait, &b.args),
+                    _ => None,
                 };
                 let (Some(tr), Some(w)) = (tr, dict) else {
                     continue;
                 };
                 out.push((dict_name(a, &tr.name), w));
                 for n in &tr.assocs {
+                    // the associated type of the bound, by its evidence
                     let assoc = Ty::Assoc {
                         r#trait: tr.name.clone(),
                         name: n.clone(),
@@ -3550,7 +3403,7 @@ impl<'p> Kernel<'p> {
                             .chain(b.args.iter().cloned())
                             .collect(),
                         indices: vec![],
-                        evidence: Default::default(),
+                        evidence: super::Evidence(declared.iter().cloned().collect()),
                     };
                     vars(st, &mut out, assoc_name(a, &tr.name, n), &assoc);
                 }
@@ -3562,9 +3415,7 @@ impl<'p> Kernel<'p> {
     /// A declaration's type parameters at `types` meet their bounds
     /// (`Kernel.boundsMetBy`, `core.check.instance`): by the evidence `es`
     /// the type instance carries, one per bound in order
-    /// (`core.check.evidence`); with none, by the implementation whose head
-    /// matches, which the build removes once every bounded instance
-    /// carries its evidence (RFC 0089, stage 6).
+    /// (`core.check.evidence`).
     fn bounds_met_by(
         &self,
         st: &mut Store,
@@ -3585,11 +3436,6 @@ impl<'p> Kernel<'p> {
                 q.bounds.iter().map(move |b| (t, b.subst(sigma)))
             })
             .collect();
-        if es.is_empty() {
-            return bounds
-                .iter()
-                .all(|(t, b)| self.implements(st, t, &b.r#trait, &b.args));
-        }
         es.len() == bounds.len()
             && es
                 .iter()

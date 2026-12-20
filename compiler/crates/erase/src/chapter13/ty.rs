@@ -413,36 +413,13 @@ impl Cx<'_> {
                             None => kept,
                         }
                     }
-                    Some((recv, rest)) => {
-                        let given = self.impl_at(recv, r#trait, rest).and_then(|(i, s)| {
-                            c::kernel::lookup(&i.assoc_tys, name.as_str())
-                                .map(|u| u.subst_types(&s))
-                        });
-                        match given {
-                            Some(u) => self.norm(&u, scope, seen),
-                            None => kept,
-                        }
-                    }
+                    // a bound's, or one without evidence, stays as it is:
+                    // no implementation is looked for
+                    Some(_) => kept,
                 }
             }
             _ => t.clone(),
         }
-    }
-
-    /// The one implementation of `i` at the concrete receiver and
-    /// arguments, with the types its parameters take there, as the checker
-    /// finds it (`Kernel::impl_at`).
-    pub(crate) fn impl_at(
-        &self,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<(&c::Impl, Vec<(String, Ty)>)> {
-        c::kernel::Impls {
-            program: self.p,
-            scope: &[],
-        }
-        .impl_at_types(recv, i, args)
     }
 
     /// Core's classes over the program's declarations, at closed types.
