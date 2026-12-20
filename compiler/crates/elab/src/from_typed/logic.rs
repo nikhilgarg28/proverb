@@ -3779,7 +3779,6 @@ impl Types<'_> {
             // a binder of the logic is solved with the binders around it
             // as locals (`elab.hole`).
             let Some(id) = s.next_id else {
-                eprintln!("PDBG bt {}", std::backtrace::Backtrace::force_capture());
                 return unsupported(node, "a proof left to find here");
             };
             if !callee.is_empty()
