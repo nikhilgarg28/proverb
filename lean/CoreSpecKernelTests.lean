@@ -201,6 +201,19 @@ def main : IO UInt32 := do
     let program := { P with impls := [
       { ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
       { ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
+    -- A caller cannot supply an unrelated type for a projection, even
+    -- if that type satisfies all of the method's own bounds.
+    let source : TraitDecl := { name := "Source", interface := .var "source", assocs := ["Value"], defaults := [("get", "defaultGet")] }
+    let get : FnSig KTm KTy := { typeParams := [
+      { name := "Self", maybeLinear := true, bounds := [
+        { trait := "Source", bindings := [("Value", .param "$where0")] }] },
+      { name := "$where0" }] }
+    let refined := { program with traits := [source], fns := [("defaultGet", get)] }
+    for actual in [value, worker] do
+      let target := { callee := .member "Source" [srcTy] "get" [], types := [actual] : Target KTm KTy }
+      unless (oracle refined).memberBounds target == (actual == value) do
+        IO.println s!"FAIL receiver equality at width {width}"
+        bad := bad + 1
     let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
       { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] []] }] }] }
     let applied := substSig program [("Self", srcTy)] [] member

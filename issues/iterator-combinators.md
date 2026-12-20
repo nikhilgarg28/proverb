@@ -116,3 +116,29 @@ where predicates, and projections already fixed by an equality remain
 outside this lowering. The structural restriction on implementation
 heads is unchanged. See [the compatibility table](../std/iter/README.md)
 for behavioral differences from Rust.
+
+### 2026-12-20, dispatch and nested projections
+
+Constrained defaults with owned results participate in member dispatch.
+A method can require `Self::Part: Boxed` and
+`<Self::Part as Boxed>::Value: Ord` in either order. Lowering visits the
+owner first and reuses one parameter per projection. Core checks the
+receiver equalities at the call, including when an override supplies
+the body. The override can spell the result as a concrete type. The
+member table adapts the implementation's arguments and result to the
+generic caller's representation.
+
+A generic function can still use other methods on a receiver missing
+an extra trait. For example, an iterator can provide `next` without
+implementing `ExactSize`. The table keeps its slot layout and uses an
+unreachable abort stub for a closed receiver requirement that has no
+implementation. Core rejects such calls before code generation.
+
+[Countdown](../examples/iterators/tests/countdown.prvb) overrides
+`Iterator::max` in constant time. The same dispatch works for traits
+outside std. Constrained accessors such as `by_ref` still use static
+calls because the member table cannot return places. Required methods
+with method-only receiver bounds, indexed projections and projections
+already fixed by an equality remain outside this lowering. The
+structural restriction on implementation heads is unchanged. See
+[the compatibility table](../std/iter/README.md) for differences from Rust.

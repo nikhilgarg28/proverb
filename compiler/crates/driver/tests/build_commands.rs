@@ -8601,6 +8601,7 @@ pub struct Unordered {}
 impl Source for Unordered {
     type Value = Unordered;
     fn get(self) -> Unordered { self }
+    fn greatest(self, other: Unordered) -> Unordered { other }
 }
 fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
     s.greatest(x)
@@ -8638,4 +8639,122 @@ fn main() -> u32 {
             "{log}"
         );
     }
+}
+
+#[test]
+fn nested_projected_bounds_dispatch_constrained_defaults() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_bounds\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Boxed {
+    type Value;
+    fn open(self) -> Self::Value;
+}
+pub trait Source {
+    type Part;
+    fn get(self) -> Self::Part;
+    fn greater(self, other: <Self::Part as Boxed>::Value) -> <Self::Part as Boxed>::Value
+    where <Self::Part as Boxed>::Value: Ord, Self::Part: Boxed {
+        choose(self.get().open(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Boxed for Number {
+    type Value = u32;
+    fn open(self) -> u32 { 42 }
+}
+pub struct Outer {}
+impl Source for Outer {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+}
+fn relay<S: Source>(s: S, x: <S::Part as Boxed>::Value) -> <S::Part as Boxed>::Value
+where S::Part: Boxed, <S::Part as Boxed>::Value: Ord { s.greater(x) }
+pub struct Custom {}
+impl Source for Custom {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+    fn greater(self, other: u32) -> u32 { other }
+}
+fn main() -> u32 {
+    if relay(Outer {}, 2u32) == 42u32 && (Custom {}).greater(3u32) == 3u32 {
+        relay(Custom {}, 2u32)
+    } else { 0u32 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace(", <S::Part as Boxed>::Value: Ord", ""),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Ord"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn constrained_defaults_require_receiver_evidence_only_when_called() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receiver_bound\"\n");
+    let source = r#"
+pub trait Extra {
+    fn value(self) -> u32;
+}
+pub trait Source {
+    fn get(self) -> u32;
+    fn special(self) -> u32 where Self: Extra { self.value() }
+}
+pub struct Plain {}
+impl Source for Plain {
+    fn get(self) -> u32 { 1 }
+}
+pub struct Inherited {}
+impl Source for Inherited {
+    fn get(self) -> u32 { 0 }
+}
+impl Extra for Inherited {
+    fn value(self) -> u32 { 2 }
+}
+pub struct Custom {}
+impl Source for Custom {
+    fn get(self) -> u32 { 0 }
+    fn special(self) -> u32 { 39 }
+}
+impl Extra for Custom {
+    fn value(self) -> u32 { 0 }
+}
+fn relay<S: Source>(s: S) -> u32 where S: Extra { s.special() }
+fn read<S: Source>(s: S) -> u32 { s.get() }
+fn main() -> u32 {
+    read(Plain {}).wrapping_add(relay(Custom {})).wrapping_add(relay(Inherited {}))
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace("read(Plain {})", "Plain {}.special()"),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Extra"),
+        "{}",
+        text(&output)
+    );
 }

@@ -227,9 +227,6 @@ pub struct SignatureEnd {
     pub locals: usize,
 }
 
-// A method-only constraint on Self cannot be a prerequisite of every
-// implementation. Compile such defaults as statically called generic
-// functions. Reject overrides rather than silently bypassing dispatch.
 fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
     !f.logic
         && f.trait_owner.is_some()
@@ -240,6 +237,11 @@ fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
                     Kind::Associated(..) | Kind::Param(0)
                 )
             }))
+}
+
+// The shared member-table ABI currently only returns owned values.
+fn static_accessor(sigs: &Sigs, f: &FnSig) -> bool {
+    (f.ret_mode != Mode::Val || !f.ret_places.is_empty()) && constrained(sigs, f)
 }
 
 fn emit_function(
@@ -341,8 +343,8 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let mut members = Vec::new();
     for &m in &tr.methods {
         let method = &sigs.fns[m.0 as usize];
-        if constrained(sigs, method) {
-            if resolved
+        if constrained(sigs, method)
+            && resolved
                 .world
                 .file(method.file)
                 .parsed
@@ -350,9 +352,10 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
                 .node(method.node)
                 .child(K::Block)
                 .is_none()
-            {
-                return unsupported(decl, "a required member with method-only receiver bounds");
-            }
+        {
+            return unsupported(decl, "a required member with method-only receiver bounds");
+        }
+        if static_accessor(sigs, method) {
             continue;
         }
         let name = sigs.fns[m.0 as usize].name.clone();
@@ -489,10 +492,10 @@ pub fn emit_impl(
             && let Some(tr) = sigs.traits.get(id)
             && tr.methods.iter().any(|id| {
                 let f = &sigs.fns[id.0 as usize];
-                f.name == name && constrained(sigs, f)
+                f.name == name && static_accessor(sigs, f)
             })
         {
-            return unsupported(decl, "an override of a constrained default method");
+            return unsupported(decl, "an override of a constrained default accessor");
         }
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
@@ -1353,19 +1356,35 @@ impl<'a> Emit<'a> {
             let Some((first, rest)) = args.split_first() else {
                 return unsupported(decl, "a projection without a receiver");
             };
-            let t::Ty::Param(owner) = &self.tys[first.0 as usize] else {
-                return unsupported(decl, "a nested projected bound");
+            let nested = aliases.iter().position(|(id, _)| id == first);
+            let owner = if let Some(index) = nested {
+                let offset = type_params.len() - aliases.len();
+                &mut type_params[offset + index]
+            } else if let t::Ty::Param(owner) = &self.tys[first.0 as usize]
+                && let Some(param) = type_params.iter_mut().find(|p| &p.name == owner)
+            {
+                param
+            } else {
+                return unsupported(decl, "a projected bound without a parameter owner");
             };
-            let Some(source) = type_params
-                .iter_mut()
-                .find(|p| &p.name == owner)
-                .and_then(|p| {
-                    p.bounds
-                        .iter_mut()
-                        .find(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty())
-                })
-            else {
-                return unsupported(decl, "a projected bound without a direct owner bound");
+            // An intermediate projection may carry the next trait bound
+            // on its declaration, instead of a separate where predicate.
+            let position = owner
+                .bounds
+                .iter()
+                .position(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty());
+            let source = match position {
+                Some(i) => &mut owner.bounds[i],
+                None if nested.is_some() => {
+                    owner.bounds.push(t::TraitRef {
+                        r#trait: *r#trait,
+                        args: rest.to_vec(),
+                        indices: vec![],
+                        bindings: vec![],
+                    });
+                    owner.bounds.last_mut().unwrap()
+                }
+                None => return unsupported(decl, "a projected bound without a direct owner bound"),
             };
             if !indices.is_empty() || source.bindings.iter().any(|(key, _)| key == name) {
                 return unsupported(decl, "an indexed or already fixed projected bound");
@@ -1390,6 +1409,28 @@ impl<'a> Emit<'a> {
                 logical: false,
             });
             aliases.push((id, param));
+        }
+        // Overrides take the same trailing projection arguments as the
+        // member. Their source signatures may already use concrete types.
+        if let Some(owner) = f.owner
+            && let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface
+            && let Some(tr) = self.sigs.traits.get(id)
+            && let Some(member) = tr
+                .methods
+                .iter()
+                .map(|id| &self.sigs.fns[id.0 as usize])
+                .find(|m| m.name == f.name)
+        {
+            for i in aliases.len()..crate::items::projected(self.sigs, member).len() {
+                type_params.push(t::TyParam {
+                    name: format!("$where{i}"),
+                    bounds: vec![],
+                    default: None,
+                    maybe_linear: true,
+                    copy: false,
+                    logical: false,
+                });
+            }
         }
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {

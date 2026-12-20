@@ -43,6 +43,11 @@ impl Iterator for Countdown {
         _
     }
 
+    // The first value is the largest, even for a very long countdown.
+    fn max(self) -> Option<u32> needs(&()) {
+        if self.remaining == 0u32 { None } else { Some(self.remaining) }
+    }
+
     fn next(&mut self) -> (item: Option<u32>)
         needs(&())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
@@ -55,6 +60,16 @@ impl Iterator for Countdown {
             None
         }
     }
+}
+
+fn largest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: std::cmp::Ord needs(&I::Needs) {
+    it.max()
+}
+
+#[test]
+fn custom_source_overrides_max() needs(Abort) {
+    assert(largest(Countdown { remaining: 0 }) == None);
+    assert(largest(Countdown { remaining: 100 }) == Some(100u32));
 }
 
 #[test]
