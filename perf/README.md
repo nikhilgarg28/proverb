@@ -1140,7 +1140,10 @@ Each row reports independent elapsed milliseconds, with nearest-rank p95.
 Pass `--runner aot` to session.py to isolate the AOT workload. Use
 `python3 perf/startup.py --tails <fresh.jsonl` to see the contributing
 phases of individual edits at or above each group's nearest-rank p95.
-The reported cache times are nested in the phases. Never add them to
+The report numbers package loads in trace order. For the two-module method
+fixture, `load1` is production and `load2` is the test target. Tail output
+lists individual loading stages taking at least 2 ms. The reported cache
+times are nested in the phases. Never add them to
 request time. Keep sample zero out of the comparison. As a control,
 run the same binary on both sides with independent project stores,
 then repeat with the candidate, holding CPU affinity and jobs fixed.
@@ -1167,7 +1170,9 @@ count indexed rows and distinct rows decoded by the end of a request.
 Counts accumulate within one process and include the first request.
 The prelude counts the compiler’s embedded Lean definitions separately from
 the mapped target library. The two-module fresh method edit must read zero
-embedded definitions. A target library built in this process has no mapped
+embedded definitions. The `growth-prefix` interval records the dependencies
+of the finite-instantiation check made when shipping the library. Neither
+target may rebuild the generic graph on that edit. A target library built in this process has no mapped
 rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `freeze` and `admit` are nested in `freeze-admit`.
 

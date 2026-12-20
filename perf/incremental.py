@@ -32,7 +32,7 @@ def check_timeline(row):
         if "build-library" not in names:
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "decode-program", "index-definitions", "decode-env",
-                             "freeze-admit", "freeze", "admit",
+                             "freeze-admit", "freeze", "admit", "growth-prefix",
                              "restore-resolved", "restore-types"))
             for name in ("library-definitions", "library-elaboration", "library-prelude"):
                 table, = records(row, name, 1)
@@ -42,6 +42,7 @@ def check_timeline(row):
             # logic helpers. Allow a small fixed prelude for checking it.
             if (row["fresh"] and row["sample"] and row.get("modules")
                     and row.get("ranges") and row.get("edit_method")):
+                budget(row, "finite-instantiation", (0, 0))
                 budget(row, "library-prelude", (0,), "decoded")
                 budget(row, "library-definitions", (24,), "decoded")
                 budget(row, "library-elaboration", (0,), "decoded")

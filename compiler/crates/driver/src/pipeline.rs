@@ -1084,7 +1084,7 @@ pub struct FrontendSession {
         std::sync::Arc<DeclarationIndex>,
     )>,
     resolution: proverb_resolve::ResolutionSession,
-    growth: proverb_core::generics::chapter13::GrowthSession,
+    growth: Option<proverb_core::generics::chapter13::GrowthSession>,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
@@ -1638,7 +1638,11 @@ pub fn load_in(
         Some((_, s)) => (
             &mut s.terms,
             Some(&mut s.elaboration),
-            Some(&mut s.growth),
+            Some(s.growth.get_or_insert_with(|| {
+                library
+                    .as_ref()
+                    .map_or_else(Default::default, |l| l.growth_session())
+            })),
             Some(&mut s.declarations),
         ),
         None => (&mut fresh, None, None, None),

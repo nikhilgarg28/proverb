@@ -64,6 +64,7 @@ pub const TARGETS: [Target; 4] = [
 
 /// The checked standard library for one target.
 pub struct Library {
+    growth: proverb_core::generics::chapter13::GrowthSession,
     target: Target,
     /// The store of the library's own terms, over the prelude's, sealed:
     /// what is stored.
@@ -107,6 +108,9 @@ impl Library {
             .ok()
             .map(Arc::new);
         Library {
+            growth: trace.measure("growth-prefix", 0, || {
+                proverb_core::generics::chapter13::GrowthSession::from_checked_library(&program)
+            }),
             target,
             terms,
             store: Arc::new(top),
@@ -114,6 +118,11 @@ impl Library {
             env,
             kernel,
         }
+    }
+
+    /// A private session sharing just the finite library graph inputs.
+    pub fn growth_session(&self) -> proverb_core::generics::chapter13::GrowthSession {
+        self.growth.clone()
     }
 
     /// A store for a build against the library: a layer over the
@@ -358,8 +367,15 @@ fn made(target: Target) -> Result<(Store, c::Program, proverb_elab::from_typed::
     let (resolved, checked) = checked_source(target)?;
     let mut st = c::new_store();
     let (program, env) = proverb_elab::from_source::std_library(&mut st, &resolved, &checked)?;
-    // Only erasure reads a library body again.
+    // Check the exact retained program before publishing it under this
+    // compiler's stamp. Growth reads no proof terms or store-relative IDs.
     let program = program.stored_library(&mut st)?;
+    if let Some(edge) = proverb_core::generics::chapter13::growing_call(&program) {
+        return Err(format!(
+            "unbounded generic instantiation in standard library function {}",
+            edge.function
+        ));
+    }
     Ok((st, program, env))
 }
 

@@ -7780,7 +7780,32 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         "report",
     ]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // A monomorphic client starts from the shipped graph. The first
+    // unreachable generic must invalidate that result even on a live edit.
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(),u32> { Err(7u32) }",
+    );
+    let (events, done) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 7)
+    );
+    let stages = done["stages"].as_array().unwrap();
+    assert_eq!(
+        revision_counts(stages, "finite-instantiation"),
+        [(1, 0), (1, 0)]
+    );
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s["stage"] == "verify-growth")
+            .count(),
+        2
+    );
     for (arg, code, expected) in [
+        ("Wrap { v: x }", 0, None),
         ("x", 1, Some((0, 1))),
         ("x", 2, Some((1, 0))),
         ("Wrap { v: x }", 3, None),
