@@ -4,7 +4,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::Iterator;
+use std::iter::{IntoIterator, Iterator};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -17,6 +17,11 @@ pub struct Range<T> {
     pub end: T,
 }
 //#each
+
+impl IntoIterator for Range<{T}> {
+    type IntoIter = Self;
+    fn into_iter(self) -> Self { self }
+}
 
 // A range of `{T}`s counts up by one (`ops.range`): a step takes `start`
 // and moves it on, until `start` reaches `end`; from where a loop starts
