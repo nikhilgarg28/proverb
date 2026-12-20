@@ -307,6 +307,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     if windows {
         ir.push_str("declare i32 @llvm.vector.reduce.add.v64i32(<64 x i32>)\n");
         ir.push_str("declare i64 @llvm.fshl.i64(i64, i64, i64)\n");
+        ir.push_str("!8 = distinct !{!8, !9}\n!9 = !{!\"llvm.loop.unroll.count\", i32 8}\n");
         ir.push_str("!4 = distinct !{!4, !5}\n!5 = !{!\"llvm.loop.unroll.disable\"}\n");
     }
     let loops = if avx512 {

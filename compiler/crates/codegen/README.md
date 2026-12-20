@@ -110,12 +110,15 @@ the target declines that specialization. Cranelift skips fusion across
 object boundaries when the caller could depend on another object's
 helper body. Development builds retain ordinary lowering.
 
-* A private array of at least 64 u32 elements is filled from index zero
+* [A pipeline](src/optimize/pipeline.rs) contains one to three maps.
+  Each private array has the same extent of at least 64 u32 elements.
+  A later stage can use any earlier output at exactly the current index,
+  even more than once. Require a complete fill from index zero
   through its full extent. The body has fresh scalar temporaries and a
   single indexed store that discards the previous element. No loop-carried
   producer state is allowed. The same counter is explicitly reset.
 * Each element is a total expression of the index, constants, by-value
-  scalar parameters and shared input elements at that index. Check the
+  scalar parameters and shared inputs at that index or a fixed index. Check the
   source length before forwarding. Allow wrapping arithmetic, bitwise
   operations, counts, copies, wrapping or proved conversions and proved
   addition, subtraction and multiplication. Each moved operation retains
@@ -123,6 +126,14 @@ helper body. Development builds retain ordinary lowering.
   element. Division, checked arithmetic that can abort and opaque
   calls prevent fusion. A direct wrapping helper needs the existing
   whole-body check.
+* Replace an immutable local struct or array of one to four u32 values
+  by its fields when every use projects a constant field or index.
+  Capture only constants, unchanged local values and immutable input
+  reads. A dynamic projection or whole-value use prevents replacement.
+* Partition each producer in order. A total step depending only on
+  constants, by-value arguments, fixed shared reads and prior invariant
+  steps can run once before the consumer. The producers were nonempty.
+  No call can mutate the inputs or observe the private storage.
 * The consumer can branch, compare, wrap, accumulate or perform checked
   scalar operations. It cannot change parameters, store through an address,
   expose the array or reuse producer temporaries. Each original read
@@ -131,6 +142,21 @@ helper body. Development builds retain ordinary lowering.
   at j. Cloning the steps just before that read preserves short-circuit
   control flow. Separate temporaries keep two reads of one instruction
   distinct. The original counter bounds and overflow modes stay in force.
+  Preserve reads of other shared arrays in place, including reads used
+  to compute a gather index.
+* A closed wrapping sum of a map ending in a wrapping multiplication
+  by a constant can sum the unscaled values from zero, then multiply
+  once and add the original seed. This is distributivity modulo 2^32.
+  Demand the exact accumulator update and return. Never move a proved
+  or checked multiplication across a reduction.
+* When there is no other candidate, a leading private repeat followed
+  by one complete counted overwrite can omit the repeat even if the
+  array survives. Preserve the displaced element as the original literal.
+  No other access to the array is permitted before the loop finishes.
+  The store expression stays in place. The verifier already checks
+  that each nonempty statement has a unique parent. As a cost guard,
+  restrict this standalone change to functions with top-level loops
+  only. A nested search slowed down after the frame layout changed.
 * [Rolling reuse](src/optimize/rolling.rs) additionally requires a
   straight-line consumer with reads at offsets zero and d, where d is
   the largest offset. Each nonzero offset must be a dominating, unchanged
@@ -143,12 +169,15 @@ helper body. Development builds retain ordinary lowering.
   from low to high before continuing restores the invariant for i+1.
   No element beyond the final window is evaluated. All computations are
   total and independent of the consumer state, including the initial seed.
-* Work is limited to 128 input statements, 96 locals and eight steps per
-  element. Direct substitution permits sixteen steps. Rolling candidates
-  have at most five seed values and one evaluation in the loop. Select
+* Work is limited to 192 input statements, 96 locals and eight steps per
+  producer. Direct substitution permits sixteen steps. Rolling candidates
+  have at most five seed values and at most 48 replicated steps
+  across the seed and loop. Select
   a single read site, two sites for a one-step map, or two sites for a
   longer map with a distance of one or two. Other candidates remain
   measurable. Read counts describe source sites.
+
+[Pipeline measurements and assembly comparisons](../../../perf/runtime/PIPELINE.md).
 
 [Rolling measurements and LLVM parity checks](../../../perf/runtime/ROLLING.md).
 

@@ -270,8 +270,22 @@ impl Lower<'_> {
         });
         self.ins(format!("%{next} = add i64 {i}, {WIDTH}"));
         let end = self.expr(format!("icmp eq i64 %{next}, {full}"));
+        // Direct byte comparisons produce one mask per block. Expose
+        // independent loads, compares and counts across adjacent blocks.
+        let hint = if direct
+            && matches!(op, WindowOp::Peaks)
+            && matches!(
+                self.strategy.policy,
+                super::LoopPolicy::Avx512 { bytes: true, .. }
+            )
+            && full.is_multiple_of(8 * WIDTH as u64)
+        {
+            8
+        } else {
+            4
+        };
         self.ins(format!(
-            "br i1 {end}, label %{done}, label %{body}, !llvm.loop !4"
+            "br i1 {end}, label %{done}, label %{body}, !llvm.loop !{hint}"
         ));
         self.label(&done);
         let mut sum = format!("%{total}");

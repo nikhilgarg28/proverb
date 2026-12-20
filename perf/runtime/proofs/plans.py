@@ -9,6 +9,7 @@ from compare import HERE, SUITE
 
 sys.path.insert(0, str(SUITE / "external"))
 from portable import HOLDOUTS
+from pipeline import CASES as PIPELINE
 from run import CASES, command, compile_probe, integers
 
 
@@ -18,7 +19,7 @@ def main():
     args = parser.parse_args()
     sources = {p.parent.name: p for p in SUITE.glob("*/idiomatic.prvb")}
     sources.update({p.stem: p for p in (SUITE / "broad").glob("*.prvb")})
-    sources.update({f"external-{case}": SUITE / "external" / f"{case}.prvb" for case in (*CASES, *HOLDOUTS)})
+    sources.update({f"external-{case}": SUITE / "external" / f"{case}.prvb" for case in (*CASES, *HOLDOUTS, *PIPELINE)})
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         probe = compile_probe(HERE / "plans.rs", root / "probe")

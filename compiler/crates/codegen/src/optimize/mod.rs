@@ -3,6 +3,7 @@
 mod affine;
 mod facts;
 mod fuse;
+mod pipeline;
 mod reduce;
 mod rolling;
 
@@ -24,6 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub struct Plan {
     pub reduction: Option<Reduction>,
     pub scalar: Option<Fusion>,
+    pub without_repeat: Option<Arc<Function>>,
     fills: Vec<(StmtId, Fill)>,
 }
 impl Plan {
@@ -33,7 +35,10 @@ impl Plan {
         Rewrite {
             original: self,
             body: if enabled {
-                self.scalar.as_ref().and_then(Fusion::selected)
+                self.scalar
+                    .as_ref()
+                    .and_then(Fusion::selected)
+                    .or(self.without_repeat.as_ref())
             } else {
                 None
             },
@@ -61,6 +66,16 @@ impl Plan {
         if !facts.loops.is_empty() {
             plan.reduction = reduce::recognize(p, &facts, &plan);
             plan.scalar = fuse::fuse(p, &facts);
+            // Do not detach an existing vector fill or override a prior
+            // decision about the cost of a multi-read alternative.
+            if f.statements.len() <= 192
+                && f.locals.len() <= 96
+                && plan.fills.is_empty()
+                && plan.reduction.is_none()
+                && plan.scalar.is_none()
+            {
+                plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
+            }
         }
         plan
     }
@@ -110,7 +125,7 @@ impl Prepared<'_> {
     pub fn scalar_candidate(&self, id: usize) -> bool {
         self.scalar_fusion
             && self.program().functions.get(id).is_some_and(|f| {
-                f.statements.len() <= 128
+                f.statements.len() <= 192
                     && f.statements
                         .iter()
                         .any(|s| matches!(s, Stmt::Assign(_, Value::ArrayRepeat(Operand::U32(_)))))
@@ -222,11 +237,15 @@ mod tests {
             statements: vec![Stmt::Return(Operand::U32(0))],
         };
         let plan = Plan {
+            without_repeat: None,
             scalar: Some(Fusion {
                 body: Arc::new(body),
                 reads: 1,
                 steps: 1,
                 distance: 0,
+                stages: 1,
+                promoted: 0,
+                hoisted: 0,
             }),
             fills: vec![(
                 site,

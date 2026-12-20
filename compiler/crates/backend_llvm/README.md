@@ -172,7 +172,10 @@ keeps ordinary lowering. No source names or benchmark constants select a rule.
     a fictitious rise. Shift that bit mask left with the previous block's
     high bit as carry and count bits set in the shifted mask and clear in
     the original. This counts the first point of a flat top exactly once.
-    No successor is appended to the last sample.
+    No successor is appended to the last sample. For direct byte peaks
+    on AVX-512BW, request eight-way unrolling when the number of full
+    blocks is divisible by eight. Keep the separate partial block.
+    See [unrolling measurements](../../../perf/runtime/PIPELINE.md).
   * For a filter of length `k` (2–7), lane `j` ends a window. Mask the
     first `k-1` lanes of block zero for generated or projected streams.
     Mask only the lower half as all the upper lanes are valid. Group equal

@@ -1,7 +1,8 @@
 //! Forward a complete, pure array map into scalar reads of a later loop.
 //! The consumer's computation, branches and checked operations stay in place.
-//! No target instructions, new proof obligations or reassociation.
-use super::facts::{Facts, element, word};
+//! Only a closed modular sum permits moving a common constant factor.
+use super::facts::{Facts, word};
+use super::pipeline::{self, Map};
 use Operand::Read;
 use Stmt::Assign;
 use Value::{Prim, Use};
@@ -37,6 +38,9 @@ pub struct Fusion {
     pub reads: usize,
     pub steps: usize,
     pub distance: usize,
+    pub stages: usize,
+    pub promoted: usize,
+    pub hoisted: usize,
 }
 
 impl Fusion {
@@ -49,18 +53,10 @@ impl Fusion {
     }
 }
 
-struct Map {
-    array: LocalId,
-    index: LocalId,
-    private: Vec<LocalId>,
-    steps: Vec<(LocalId, Value)>,
-    output: LocalId,
-}
-
 pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     let f = facts.f;
-    if facts.loops.len() != 2
-        || f.statements.len() > 128
+    if !(2..=4).contains(&facts.loops.len())
+        || f.statements.len() > 192
         || f.locals.len() > 96
         || p.types[f.result.0] != Type::U32
     {
@@ -68,10 +64,8 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     }
     let top = facts.flat(f.body?)?;
     let [
-        Assign(a, Value::ArrayRepeat(Operand::U32(_))),
-        Assign(i, Use(start)),
-        fill,
-        init @ Assign(sum, Use(Operand::U32(_))),
+        prefix @ ..,
+        init @ Assign(sum, Use(Operand::U32(seed))),
         reset @ Assign(j, Use(zero)),
         consumer,
         ret @ Stmt::Return(Read(result)),
@@ -79,125 +73,13 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     else {
         return None;
     };
-    let array = a.as_local()?;
-    let index = i.as_local()?;
-    let Type::Array(t, n) = p.types[f.locals[array.0].ty.0] else {
-        return None;
-    };
-    let producer = facts.counted(fill)?;
+    let index = j.as_local()?;
     let consume = facts.counted(consumer)?;
-    if p.types[t.0] != Type::U32
-        || n != producer.limit
-        || n < 64
-        || consume.limit > n
-        || producer.index != index
-        || consume.index != index
-        || word(start)? != 0
-        || i != j
-        || word(zero)? != 0
-        || result != sum
-    {
+    if consume.index != index || word(zero)? != 0 || result != sum {
         return None;
     }
-    let [
-        expr @ ..,
-        Assign(old, Use(Read(at))),
-        Assign(dst, Use(Read(value))),
-        Assign(discard, Use(Read(prev))),
-    ] = producer.ops.as_slice()
-    else {
-        return None;
-    };
-    if element(at, index)? != array || dst != at || prev != old || !(1..=8).contains(&expr.len()) {
-        return None;
-    }
-    // Every producer slot is fresh, including the displaced element
-    // discarded by an array store. Only the explicitly reset index and
-    // accumulator may be live in the consumer.
-    let mut taken: Vec<_> = f.params.iter().map(|a| a.local).collect();
-    let mut reserve = |slot| {
-        if taken.contains(&slot) {
-            return None;
-        }
-        taken.push(slot);
-        Some(slot)
-    };
-    for slot in [
-        array,
-        index,
-        sum.as_local()?,
-        producer.flag,
-        producer.increment,
-        old.as_local()?,
-        discard.as_local()?,
-    ] {
-        reserve(slot)?;
-    }
-    let mut steps = Vec::new();
-    for stmt in expr {
-        let Assign(place, v) = stmt else { return None };
-        let slot = reserve(place.as_local()?)?;
-        if p.types[f.locals[slot.0].ty.0] != Type::U32 {
-            return None;
-        }
-        let step = scalar(p, v, |x| {
-            if let Read(src) = x {
-                if let Some(id) = src.as_local() {
-                    if id != index
-                        && !steps.iter().any(|(k, _)| *k == id)
-                        && !f.params.iter().any(|a| {
-                            a.local == id
-                                && a.mode == Mode::Value
-                                && p.types[f.locals[id.0].ty.0] == Type::U32
-                        })
-                    {
-                        return None;
-                    }
-                } else {
-                    let id = element(src, index)?;
-                    let Type::Array(_, len) = p.types[f.locals[id.0].ty.0] else {
-                        return None;
-                    };
-                    if len < n
-                        || !f
-                            .params
-                            .iter()
-                            .any(|a| a.local == id && a.mode == Mode::Shared)
-                    {
-                        return None;
-                    }
-                }
-            }
-            Some(x.clone())
-        })?;
-        // Moving or skipping a possibly aborting operation is unsound.
-        match step {
-            Use(_)
-            | Value::Count(..)
-            | Value::Convert(Overflow::Wrapping | Overflow::Proved, ..)
-            | Prim(Op::Add | Op::Sub | Op::Mul, Overflow::Proved, ..)
-            | Prim(Op::BitAnd | Op::BitOr | Op::BitXor, ..)
-            | Prim(Op::Add | Op::Sub | Op::Mul | Op::Shr | Op::Shl, Overflow::Wrapping, ..) => (),
-            _ => return None,
-        }
-        steps.push((slot, step));
-    }
-    let output = value.as_local()?;
-    if !steps.iter().any(|(k, _)| *k == output) {
-        return None;
-    }
-    let private = taken
-        .into_iter()
-        .skip(f.params.len())
-        .filter(|&l| l != index && Some(l) != sum.as_local())
-        .collect();
-    let map = Map {
-        array,
-        index,
-        private,
-        steps,
-        output,
-    };
+    let mut map = pipeline::maps(p, facts, prefix, index, sum.as_local()?, consume.limit)?;
+    let factor = pipeline::take_factor(p, &mut map, consume, sum);
     let mut out = Function {
         name: f.name.clone(),
         linkage: f.linkage.clone(),
@@ -209,9 +91,17 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     };
     // Keep original parameter and consumer slots stable. No array storage
     // survives, even on a backend allocating a stack slot for every local.
-    out.locals[array.0].ty = t;
-    let window = super::rolling::Window::recognize(p, consume, array, n)
-        .filter(|w| map.steps.len() > 1 || w.reads > 2);
+    for &(slot, ty) in &map.storage {
+        out.locals[slot.0].ty = ty;
+    }
+    let hoisted = map.invariant.len();
+    let cost = map.steps.len() + hoisted;
+    let Type::Array(_, n) = p.types[f.locals[map.array.0].ty.0] else {
+        return None;
+    };
+    let window = super::rolling::Window::recognize(p, consume, map.array, n)
+        .filter(|w| cost > 1 || w.reads > 2);
+    let window = window.filter(|w| map.steps.len() * (w.distance + 1) <= 48);
     let distance = window.as_ref().map_or(0, |w| w.distance);
     let mut b = Builder {
         p,
@@ -222,7 +112,17 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         window,
         history: Vec::new(),
     };
-    let mut top = vec![b.push((*init).clone())];
+    let initial = if factor.is_some() {
+        Assign(sum.clone(), Use(Operand::U32(0)))
+    } else {
+        (*init).clone()
+    };
+    let mut top = vec![b.push(initial)];
+    // The original producer was nonempty. These total steps depend
+    // only on immutable arguments, literals and earlier invariants.
+    for (slot, step) in std::mem::take(&mut b.map.invariant) {
+        top.push(b.push(Assign(Place::local(slot), step)));
+    }
     // Preload exactly the first d mapped elements. Reuse the dead producer
     // counter for these literal indices, then restore the original reset.
     for k in 0..distance {
@@ -237,15 +137,35 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     }
     top.push(b.push((*reset).clone()));
     top.push(b.copy(consumer)?);
+    if let Some(k) = factor {
+        let mut update = |op, constant| {
+            top.push(b.push(Assign(
+                sum.clone(),
+                Prim(
+                    op,
+                    Overflow::Wrapping,
+                    Read(sum.clone()),
+                    Operand::U32(constant),
+                ),
+            )));
+        };
+        update(Op::Mul, k);
+        if *seed != 0 {
+            update(Op::Add, *seed);
+        }
+    }
     top.push(b.push((*ret).clone()));
     if b.reads == 0 || (distance != 0 && b.history.len() != distance + 1) {
         return None;
     }
     b.out.body = Some(b.push(Stmt::Block(top)));
-    let steps = b.map.steps.len();
+    let steps = cost;
     Some(Fusion {
         body: std::sync::Arc::new(b.out),
         reads: b.reads,
+        stages: b.map.stages,
+        promoted: b.map.storage.len() - b.map.stages,
+        hoisted,
         distance,
         steps,
     })
@@ -274,6 +194,14 @@ impl<'a> Builder<'a> {
         let Read(src) = x else { return Some(x.clone()) };
         if let Some(id) = src.as_local() {
             return (!self.map.private.contains(&id)).then(|| x.clone());
+        }
+        // Keep unrelated shared reads exactly where they were. A gather
+        // can compute its checked subscript from another input array.
+        if let Some((index, _)) = pipeline::shared(self.p, self.f, src) {
+            if matches!(index, Index::Local(i) if self.map.private.contains(&i)) {
+                return None;
+            }
+            return Some(x.clone());
         }
         let [Proj::Element(Index::Local(at))] = src.path.as_slice() else {
             return None;
@@ -313,7 +241,7 @@ impl<'a> Builder<'a> {
                         if let Some((_, new)) = slots.iter().find(|(old, _)| *old == id) {
                             *place = Place::local(*new);
                         }
-                    } else {
+                    } else if matches!(place.path[0], Proj::Element(Index::Local(_))) {
                         place.path[0] = Proj::Element(Index::Local(at));
                     }
                 }
@@ -324,8 +252,13 @@ impl<'a> Builder<'a> {
             slots.push((*slot, new));
             before.push(self.push(Assign(Place::local(new), step)));
         }
-        let (_, value) = slots.iter().find(|(slot, _)| *slot == self.map.output)?;
-        Some(*value)
+        // An invariant output already lives in its private preheader slot.
+        Some(
+            slots
+                .iter()
+                .find(|(slot, _)| *slot == self.map.output)
+                .map_or(self.map.output, |(_, slot)| *slot),
+        )
     }
 
     fn copy(&mut self, s: &'a Stmt) -> Option<StmtId> {

@@ -1,0 +1,22 @@
+#[derive(Copy)]
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn distance(x: &[u32; 4081]) -> u32 {
+    let mut data = [0u32; 4081];
+    let mut i = 0usize;
+    while i < 4081 {
+        let pair = Pair { a: x[i] >> 16, b: x[i] & 65535 };
+        data[i] = pair.a ^ pair.b;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 4081 {
+        sum = sum.wrapping_add(data[i]);
+        i = i + 1;
+    }
+    sum
+}
