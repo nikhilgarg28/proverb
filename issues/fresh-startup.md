@@ -418,3 +418,12 @@ regression. New language features are outside these gates.
   11.79 → 11.03 and first result 34.21 / 59.72 → 33.19 / 53.13.
   Warm Jitter 6.85 / 9.88. AOT first result 59.76 / 128.63. The
   AOT p95 regression repeated in isolation despite faster startup.
+- M29 [waits for Linux AOT child exit](compile-time-log.md#m29--wake-the-aot-runner-on-child-exit).
+  Over 400 pairs the child phase fell 5.72 → 1.40 ms and first result
+  51.73 / 90.60 → 47.81 / 66.36. Earlier AOT p95 regression did not
+  repeat across four fresh projects.
+- [Fresh Jitter median checkpoint](compile-time-log.md#fresh-jitter-median-checkpoint).
+  Across 700 release 10K edits, 28.92 / 52.19 ms fresh, 6.67 / 14.01
+  warm over 30 edits. Initialization 10.00 / 15.06. Three independent
+  100-edit repeats met 30 ms at median. The prior binary also met the
+  median in the paired run. M31's gap to warm remains open at 22.25 ms.

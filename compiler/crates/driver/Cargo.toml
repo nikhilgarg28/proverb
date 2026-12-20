@@ -70,4 +70,4 @@ optional = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rayon-core = "1"
 blake3 = { version = "1", features = ["mmap", "rayon"] }
-rustix = { version = "1", features = ["time"] }
+rustix = { version = "1", features = ["event", "process", "time"] }

@@ -1654,6 +1654,43 @@ struct ChildTimings {
     execution: Duration,
 }
 
+// A pidfd becomes readable on exit without taking ownership of the
+// status. Always go back through Child::try_wait, including after a
+// signal or timeout, so one path decides the result and reaps the child.
+#[cfg(target_os = "linux")]
+fn exit_notification(child: &std::process::Child, remaining: Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    let Ok(timeout) = remaining.try_into() else {
+        return false;
+    };
+    let Ok(fd) = pidfd_open(Pid::from_child(child), PidfdFlags::empty()) else {
+        return false;
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    match poll(&mut fds, Some(&timeout)) {
+        Ok(0) | Err(rustix::io::Errno::INTR) => true,
+        Ok(_) => fds[0].revents().contains(PollFlags::IN),
+        Err(_) => false,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn child_notification_leaves_status_for_the_runner() {
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let supported = exit_notification(&child, Duration::ZERO);
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    if supported {
+        assert!(exit_notification(&child, Duration::from_secs(5)));
+        assert!(child.try_wait().unwrap().unwrap().success());
+    } else {
+        assert!(child.wait().unwrap().success());
+    }
+}
+
 fn child(
     executable: &Path,
     selection: usize,
@@ -1712,13 +1749,19 @@ fn child(
                 ));
             }
         }
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
             timings.execution += since_spawn;
             return Ok(Some(TestFailure::Process("timeout".into())));
         }
-        thread::sleep(Duration::from_millis(5));
+        #[cfg(target_os = "linux")]
+        if exit_notification(&child, remaining) {
+            continue;
+        }
+        // Older kernels and hosts where pidfds are unavailable.
+        thread::sleep(remaining.min(Duration::from_millis(5)));
     };
     timings.execution += execution.elapsed();
     if !status.success() {

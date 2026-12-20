@@ -6845,3 +6845,120 @@ Standalone small xtask serial / parallel checking 130.86 / 109.11 →
 4.33 / 3.15 → 5.13 / 2.34 → 6.13 / 3.84. The corrected parallel
 sample also took 506.7 ms parsing against 178.2 before. These wall
 times are noisy. This image is used only with a prepared library.
+
+### M29 — Wake the AOT runner on child exit
+
+Repeat the previous 1f8561a6f vs 41bd4636e AOT comparison in four
+new projects of 100 pairs each. Alternate order within each project
+and reverse the first binary in two of them. On CPUs 0–3, with the
+CRC32 probe on CPU 4, 10K functions, two modules, explicit method
+edits, two jobs and matching prepared sysroots, first result was
+57.51 / 97.25 → 56.09 / 76.36 ms median / p95 over 400 pairs.
+Linking 20.73 / 32.71 → 20.52 / 31.55. The previous tail increase
+did not persist in these projects. Both observations stand. This
+does not identify the cause of the earlier outliers.
+
+AOT child time was stable at 5.79 / 6.74 → 5.79 / 6.49. On this
+host 80 launches of /bin/true with the 5 ms status loop took 5.44 /
+5.74 versus 0.85 / 1.37 ms with pidfd polling. On Linux wait for
+exit readiness within the time remaining, then check status as usual.
+A signal also returns control to the status and deadline checks.
+Retain the sleep fallback for unsupported platforms and bound it by
+the remaining time. This avoids a fixed delay for short tests. It
+does not change how either compiler target is checked or linked.
+
+Compare against 41bd4636e on the same four CPUs with the packaged
+ORC runtime, independent Gravel stores and the same prepared sysroot.
+Only the driver changes. Use the same method edit and alternate
+binaries. The second 10K run includes the host probe. Median /
+nearest-rank p95 in ms. Exit is extra time after completion and occurs
+once in a warm session.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 10.01 / 12.74 | 48.56 / 92.95 | 49.88 / 106.45 | 3.91 / 59.90 |
+| 100 | AOT | candidate | 8 | 9.67 / 12.55 | 41.43 / 46.96 | 42.82 / 48.28 | 2.91 / 4.66 |
+| 100 | Jitter | baseline | 8 | 8.65 / 9.51 | 27.59 / 28.84 | 27.89 / 29.88 | 3.87 / 4.51 |
+| 100 | Jitter | candidate | 8 | 10.12 / 12.16 | 26.41 / 28.17 | 27.61 / 30.61 | 3.59 / 4.62 |
+| 10,000 | AOT | baseline | 100 | 9.81 / 22.28 | 48.78 / 97.65 | 50.09 / 108.96 | 4.38 / 13.12 |
+| 10,000 | AOT | candidate | 100 | 10.34 / 14.85 | 43.98 / 62.61 | 45.34 / 64.39 | 4.19 / 8.71 |
+| 10,000 | Jitter | baseline | 100 | 9.58 / 15.14 | 28.13 / 35.21 | 29.22 / 36.47 | 3.96 / 6.09 |
+| 10,000 | Jitter | candidate | 100 | 9.76 / 13.45 | 28.01 / 47.98 | 29.42 / 49.22 | 3.96 / 11.01 |
+| 10,000 | AOT | baseline repeat | 100 | 9.64 / 13.86 | 48.56 / 62.55 | 49.96 / 63.93 | 4.21 / 7.19 |
+| 10,000 | AOT | candidate repeat | 100 | 10.23 / 12.60 | 45.92 / 58.90 | 47.28 / 60.20 | 4.58 / 8.41 |
+| 10,000 | Jitter | baseline repeat | 100 | 9.76 / 13.18 | 28.47 / 37.68 | 29.72 / 39.06 | 4.03 / 6.33 |
+| 10,000 | Jitter | candidate repeat | 100 | 9.64 / 13.49 | 28.49 / 38.41 | 29.77 / 39.60 | 4.12 / 6.96 |
+| 100,000 | AOT | baseline | 8 | 9.92 / 95.97 | 52.41 / 361.50 | 54.12 / 376.69 | 4.43 / 7.45 |
+| 100,000 | AOT | candidate | 8 | 9.36 / 13.00 | 44.18 / 168.80 | 45.62 / 179.62 | 4.28 / 35.46 |
+| 100,000 | Jitter | baseline | 8 | 9.05 / 10.35 | 26.57 / 40.05 | 28.56 / 41.31 | 4.49 / 9.34 |
+| 100,000 | Jitter | candidate | 8 | 11.18 / 15.39 | 30.56 / 40.20 | 31.79 / 42.24 | 3.88 / 7.22 |
+| 100 | AOT | baseline warm | 30 | — | 29.87 / 47.46 | 31.08 / 53.35 | 7.60 |
+| 100 | AOT | candidate warm | 30 | — | 25.66 / 78.62 | 26.92 / 79.70 | 9.42 |
+| 100 | Jitter | baseline warm | 30 | — | 5.30 / 8.50 | 6.32 / 9.56 | 7.99 |
+| 100 | Jitter | candidate warm | 30 | — | 5.44 / 8.80 | 6.50 / 9.85 | 8.34 |
+| 10,000 | AOT | baseline warm | 30 | — | 35.55 / 49.72 | 36.63 / 50.89 | 165.79 |
+| 10,000 | AOT | candidate warm | 30 | — | 32.12 / 46.69 | 33.45 / 47.90 | 175.23 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.19 / 11.24 | 7.26 / 13.22 | 148.90 |
+| 10,000 | Jitter | candidate warm | 30 | — | 6.67 / 14.01 | 7.94 / 15.37 | 171.69 |
+
+Reverse the order for 200 more pairs of each runner separately. For
+AOT the isolated repeat's first result was 54.02 / 99.56 → 50.47 /
+68.17. Across all 400 AOT pairs children fell 5.72 / 6.43 → 1.40 /
+2.68 (396 faster), first result 51.73 / 90.60 → 47.81 / 66.36
+(305 faster), completion 53.17 / 91.79 → 49.06 / 68.28 and through
+exit 57.95 / 106.06 → 53.43 / 74.53. Process CPU 72.29 / 123.74 →
+73.12 / 99.01. The main saving is waiting time. Warm AOT children
+also benefit, with first result down in 27 of 30 edits.
+
+Jitter does not use the AOT wait loop. Over the first 200 pairs,
+candidate launch, initialization, request plus manifest, compilation,
+children and residual medians were 2.05, 9.72, 1.40, 8.47, 4.51 and
+1.41 ms. The 200-pair isolated repeat was slower, 31.66 / 55.19 →
+32.07 / 78.86. Across all 400 pairs initialization 10.08 / 16.22 →
+10.30 / 17.49, first result 29.40 / 50.51 → 29.78 / 63.33 (187
+faster), completion 30.65 / 52.05 → 31.09 / 64.59, through exit
+35.10 / 62.83 → 35.76 / 77.31 and CPU 56.50 / 91.30 → 58.32 /
+107.75. 204 candidate edits at or below 30 ms versus 219 baseline.
+The fast medians relative to the preceding experiment are common to
+both versions. Jitter p95 increased in this comparison.
+
+In a separate 60-edit diagnostic run with PROVERB_JITTER_TIMINGS=1,
+11 lazy links took 3.37 ms combined per edit at median, including
+2.10 fetching and 1.21 in ORC. Fetching included 0.45 in codegen
+and 0.18 in cache writes. The 11 concurrent promotion callbacks
+took 1.23 ms. Do not add them to the lazy links.
+
+Six alternating cold 10K pairs, prepared library and empty stores,
+gave AOT first result 1565.06 → 1580.20, CPU 2486.32 → 2477.22,
+Jitter 1483.56 → 1582.81, CPU 2439.28 → 2439.26. Paired first
+result changes −30.06 and +151.24. No reliable cold improvement.
+The separate small xtask control measured serial / parallel
+checking 115.97 / 96.82 → 101.28 / 103.95 and erasure 4.47 / 2.82
+→ 3.47 / 1.78 ms. This change is confined to the driver.
+
+### Fresh Jitter median checkpoint
+
+Run the release candidate alone in three new projects, each with
+100 measured 10K edits and a CPU 4 probe. Same two-module method
+fixture, explicit byte ranges, two jobs, prepared sysroot, populated
+Gravel and warm OS caches. First result median / p95 was 28.71 /
+41.09, 27.66 / 32.38 and 27.65 / 41.37 ms. All three medians met
+30 ms. This is a measured threshold on this host, not a latency bound.
+
+| Candidate ms | Standalone 300 | All 700 including paired runs |
+|---|---:|---:|
+| Initialization | 9.70 / 13.52 | 10.00 / 15.06 |
+| Concurrent identity | 8.14 / 11.62 | 8.64 / 13.79 |
+| Children | 4.41 / 6.33 | 4.60 / 8.49 |
+| First result | 28.05 / 39.25 | 28.92 / 52.19 |
+| Completion | 29.32 / 40.64 | 30.25 / 53.55 |
+| Through exit | 33.41 / 44.64 | 34.59 / 64.51 |
+| Process CPU | 54.54 / 69.32 | 56.41 / 95.92 |
+
+412 of 700 first results came within 30 ms. The difference from warm
+median is 22.25 ms. The first-result targets are met for this workload,
+while the M31 premium and stretch goals remain open. Keep the slower
+isolated repeat in the data. The small 100 and 100K controls cover work
+counts and gross scaling only. Validation passed all 35 incremental
+scenarios, ten driver unit tests and 55 focused command tests including
+timeout, subsequent test execution and spooled failure output.
