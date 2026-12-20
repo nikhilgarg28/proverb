@@ -93,6 +93,10 @@ structure Item where
   /-- a tuple struct: its name is also its constructor, a value
   (`mod.names.struct`) -/
   ctor : Bool := false
+  /-- for an implementation's copy of an open declaration of a spec, the
+  spec's declaration, which writes its classes and attributes (`mod.spec`,
+  `mod.spec.fields`): its file and node -/
+  spec : Option (Nat × Nat) := none
   deriving Inhabited
 
 structure Module where
@@ -135,6 +139,11 @@ structure World where
   reexports : Array (Nat × String × Def) := #[]
   deriving Inhabited
 
+
+/-- The declaration that writes an item's classes and attributes: for an
+implementation's copy of a spec's open declaration, the spec's; else its
+own (`mod.spec.fields`). -/
+def Item.attributed (it : Item) : Nat × Nat := it.spec.getD (it.file, it.node)
 
 /-- A declaration belongs to exactly one source namespace. Proposition and
 permission families name types; their constructors are values. -/
@@ -227,9 +236,21 @@ partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
     else out := out.push n
   return out
 
+/-- Whether a declaration of a spec is open (`mod.spec`): a function
+without a body, a struct whose fields end `..`. The implementation
+completes it. -/
+def openDecl (f : SFile) (i : Nat) : Bool :=
+  (f.nodes 0).contains i &&
+  match f.kind i with
+  | "FnItem" => !f.has i "Block"
+  | "StructItem" => (f.child i "FieldList").any (fun l => f.has l "Elided")
+  | _ => false
+
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }
+  -- the spec declarations an implementation completed (`mod.spec`)
+  let mut completed : Array Nat := #[]
   for pi in [0:pkgs.size] do
     let p := pkgs[pi]!
     let root : Module := { pkg := pi, path := #[p.name], children := #[] }
@@ -247,6 +268,30 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
       for c in fileDecls f 0 do
         if itemKinds.contains (f.kind c) then
           if let some n := nameTokOf f c then
+            -- `mod.spec`: an implementation's copy of an open declaration
+            -- of the module's spec completes it, so the module has one
+            -- declaration, the copy, with the spec's visibility; any other
+            -- declaration of a name the spec declares is written again and
+            -- is not a name of the module (`mod.spec.final`)
+            if f.block == some "impl" then
+              let name := f.text n
+              let fromSpec (it : Item) : Bool :=
+                it.module == m && it.name == name && w.files[it.file]!.src.block == some "spec"
+              let open_ := (List.range w.items.size).find? fun i =>
+                let it := w.items[i]!
+                fromSpec it && it.kind == f.kind c && !completed.contains i &&
+                  openDecl w.files[it.file]!.src it.node
+              match open_ with
+              | some i =>
+                completed := completed.push i
+                w := { w with items := w.items.modify i fun it =>
+                  { it with file := fi, node := c, nameTok := n, ctor := false,
+                            spec := some (it.file, it.node) } }
+                continue
+              | none =>
+                if w.items.any (fun it => fromSpec it) ||
+                    completed.any (fun i => w.items[i]!.module == m && w.items[i]!.name == name) then
+                  continue
             let vs := variantsOf f c
             let it : Item :=
               { name := f.text n, kind := f.kind c, vis := visOf f c, file := fi, node := c,
@@ -336,6 +381,13 @@ def preludeDefs (w : World) : List (String × Def) :=
 def reexport (w : World) (m : Nat) (name : String) : Option Def :=
   (w.reexports.find? (fun (m', n, _) => m' == m && n == name)).map (·.2.2)
 
+/-- An import's path from a crate root: `self::` names the module the
+import is in (`mod.use`). -/
+def absolute (w : World) (m : Nat) (segs : List String) : List String :=
+  match segs with
+  | "self" :: rest => w.modules[m]!.path.toList ++ rest
+  | _ => segs
+
 /-- The leaves of a standard crate's `pub use` items: the module, the path
 from a crate root, and the bound name (`as` included). -/
 def reexportSites (w : World) : Array (Nat × List String × String) := Id.run do
@@ -345,29 +397,15 @@ def reexportSites (w : World) : Array (Nat × List String × String) := Id.run d
     let f := wf.src
     for it in f.nodes 0 do
       if f.kind it != "UseItem" || (f.child it "Vis").isNone then continue
-      let mut segs : List String := []
-      let mut alias := none
-      let mut afterAs := false
-      for t in f.children it do
-        if f.kind t == "As" then afterAs := true
-        else if f.kind t == "Ident" then
-          if afterAs then alias := some (f.text t) else segs := segs ++ [f.text t]
-      match f.child it "ImportList" with
+      let u := f.useParts it
+      let segs := w.absolute wf.module (u.segs.toList.map f.text)
+      match u.list with
       | none =>
         if let some last := segs.getLast? then
-          out := out.push (wf.module, segs, alias.getD last)
-      | some l =>
-        let ts := f.children l
-        let mut i := 0
-        while i < ts.size do
-          let t := ts[i]!
-          i := i + 1
-          if f.kind t != "Ident" then continue
-          let mut bound := f.text t
-          if i + 1 < ts.size && f.kind ts[i]! == "As" then
-            bound := f.text ts[i+1]!
-            i := i + 2
-          out := out.push (wf.module, segs ++ [f.text t], bound)
+          out := out.push (wf.module, segs, (u.alias.map f.text).getD last)
+      | some es =>
+        for (t, a) in es do
+          out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
   return out
 
 /-- Settle the re-exports in rounds: a target may itself be re-exported. -/
@@ -431,32 +469,26 @@ def packagePath (w : World) (fi : Nat) (words : List String) : Option Def := do
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
-  let f := wf.src
-  let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
+  -- the file's imports, then, in a module loaded from its module roots,
+  -- its other files' (`moduleImports`)
+  let sources := #[fi] ++ (if w.isLibrary wf.pkg then
+    ((List.range w.files.size).filter fun j => j != fi && w.files[j]!.module == wf.module).toArray
+    else #[])
+  let imported := sources.toList.findSome? fun j =>
+    let f := w.files[j]!.src
+    (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
-    let ts := f.children n
-    let mut source := []
-    let mut alias := none
-    let mut afterAs := false
-    for t in ts do
-      if f.kind t == "As" then afterAs := true
-      if f.kind t == "Ident" then
-        if afterAs then alias := some (f.text t) else source := source ++ [f.text t]
-    if let some l := f.child n "ImportList" then
-      let es := f.children l
-      let mut i := 0
-      while i < es.size do
-        let t := es[i]!
-        i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut dest := f.text t
-        if i + 1 < es.size && f.kind es[i]! == "As" then
-          dest := f.text es[i+1]!
-          i := i + 2
-        if dest == name then return w.packagePath fi (source ++ [f.text t])
+    let u := f.useParts n
+    let source := w.absolute w.files[j]!.module (u.segs.toList.map f.text)
+    match u.list with
+    | some es =>
+      for (t, a) in es do
+        if f.text (a.getD t) == name then return w.packagePath fi (source ++ [f.text t])
       return none
-    else if alias.getD (source.getLast?.getD "") == name then return w.packagePath fi source
-    else return none
+    | none =>
+      if ((u.alias.map f.text).getD (source.getLast?.getD "")) == name then
+        return w.packagePath fi source
+      else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
     ((w.preludeDefs.find? (·.1 == name)).map (·.2))
@@ -494,9 +526,12 @@ def logicalType (w : World) (d : Def) : Bool :=
     let it := w.items[i]!
     if it.kind == "TraitItem" then false else
     let f := w.files[it.file]!.src
+    -- its classes, where its declaration writes them
+    let (cf, cn) := it.attributed
+    let g := w.files[cf]!.src
     f.isPermRecord it.node ||
-    ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
-      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "marker" "Logical")).getD false
+    ((g.child cn "Bounds").map fun bs => (g.nodes bs).any fun b =>
+      (g.nodes b).any fun p => w.headerName cf (headerSegments g p) == some (.builtin "marker" "Logical")).getD false
   | .loc _ "generic" => true
   | _ => false
 
@@ -1407,15 +1442,19 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
           if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
             let item := c.w.items[i]!
             let file := c.w.files[item.file]!
+            let (af, an) := item.attributed
             if c.w.isLibrary file.pkg &&
-                ["logic.partial_equiv", "logic.equiv"].contains ((file.src.langAttr item.node).getD "") then
+                ["logic.partial_equiv", "logic.equiv"].contains ((c.w.files[af]!.src.langAttr an).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
                   if let some tok := (f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t)) then
                     if let some (_, d) := (← get).uses.reverse.find? (·.1 == tok) then owner := d
+          -- a crate loaded from its module roots is checked whole, by the
+          -- types (`mod.coherence`): the standard crates
           if let (some im, some tm) := (origin id, origin owner) then
-            if im != here && tm != here then report "P0109" ip
+            if im != here && tm != here && !c.w.isLibrary c.w.files[c.fi]!.pkg then
+              report "P0109" ip
       else if let some (tp, td) := heads[0]? then
         match c.w.canonical td with
         | .builtin "prim" _ =>
@@ -1799,17 +1838,17 @@ def imports : M Unit := do
   let f := c.f
   for it in f.nodes 0 do
     if f.kind it != "UseItem" then continue
-    let list := f.child it "ImportList"
-    let mut segs := #[]
-    let mut alias := none
-    let mut afterAs := false
-    for t in f.children it do
-      if f.kind t == "As" then afterAs := true
-      else if f.kind t == "Ident" then
-        if afterAs then alias := some t else segs := segs.push t
+    let u := f.useParts it
+    let list := u.list
+    let segs := u.segs
+    let alias := u.alias
     if segs.isEmpty then continue
-    let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-    let mut mod := c.w.roots[pkg]!
+    -- `self::` starts at the file's module
+    let here := c.w.files[c.fi]!.module
+    let some mod0 := (if f.text segs[0]! == "self" then some here
+      else (c.w.package (f.text segs[0]!)).map (c.w.roots[·]!))
+      | report "P0103" segs[0]!; continue
+    let mut mod := mod0
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1828,19 +1867,26 @@ def imports : M Unit := do
       let tok := alias.getD segs.back!
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
-    | some l =>
-      -- Entries remain tokens in the lossless CST: `name [as alias]`.
-      let ts := f.children l
-      let mut i := 0
-      while i < ts.size do
-        let t := ts[i]!
-        i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut target := t
-        if i + 1 < ts.size && f.kind ts[i]! == "As" then
-          target := ts[i+1]!
-          i := i + 2
-        for d in (← importTargets mod t) do bring target d
+    | some es =>
+      -- each entry, `name [as alias]`
+      for (t, a) in es do
+        for d in (← importTargets mod t) do bring (a.getD t) d
+
+/-- A module loaded from its module roots imports for all its files: a
+file there sees the imports its module's other files write (`mod.use`),
+as a spec's implementation sees the spec's (`mod.spec`). The standard
+crates are loaded so. Each is resolved where it is written, and reported
+there. -/
+def moduleImports : M Unit := do
+  let c ← read
+  let wf := c.w.files[c.fi]!
+  if !c.w.isLibrary wf.pkg then return
+  for (other, j) in c.w.files.zipIdx do
+    if j == c.fi || other.module != wf.module then continue
+    let s ← get
+    let (_, s') := (imports.run { c with fi := j, f := other.src }).run
+      { s with uses := #[], errors := #[], missing := #[] }
+    set { s with imports := s'.imports }
 
 /-! ## The rules about packages and modules -/
 
@@ -1851,7 +1897,7 @@ def packageCycles (w : World) : Array (Nat × String × Nat) := Id.run do
     let wf := w.files[fi]!
     for n in wf.src.nodes 0 do
       if wf.src.kind n != "UseItem" then continue
-      if let some t := wf.src.child n "Ident" then
+      if let some t := (wf.src.useParts n).segs[0]? then
         if let some p := w.package (wf.src.text t) then
           if p != wf.pkg then edges := edges.modify wf.pkg (·.push (p, fi, t))
   let mut out := #[]
@@ -1912,6 +1958,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let ctx : Ctx := { w, fi, f, prelude := pre }
   let run : M Unit := do
     imports
+    moduleImports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then
         if let some l := f.child c "ItemList" then
