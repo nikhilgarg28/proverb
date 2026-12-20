@@ -521,7 +521,7 @@ def isAny (w : World) (d : Def) : Bool := anyBuiltin (w.canonical d)
 def logicalType (w : World) (d : Def) : Bool :=
   match w.canonical d with
   | .builtin _ n | .planned _ n =>
-    ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
+    ["Nat", "Int", "Prop", "Set", "Seq", "Snap", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
   | .item i =>
     let it := w.items[i]!
     if it.kind == "TraitItem" then false else

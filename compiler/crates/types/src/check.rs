@@ -4125,7 +4125,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 receiver: self.final_type(goal.receiver),
                 arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
             };
-            if assumed.contains(&goal) {
+            // every type meets `Model`, `Plain` and `Store`: they ask
+            // nothing of an implementation (`types.logical.model`, RFC 0085
+            // `logic.store`)
+            if assumed.contains(&goal) || sigs.met_by_every(goal.interface) {
                 picked.push(crate::queries::Picked::Bound);
                 continue;
             }

@@ -599,7 +599,9 @@ pub enum ParamIndices {
 fn param_indices(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Option<ParamIndices>> {
     f.params
         .iter()
-        .map(|q| match d.ty(q.ty) {
+        // a receiver taken as its snapshot (`self: Snap<Self>`) has the
+        // indices of its type
+        .map(|q| match d.ty(unsnap(d, q.ty)) {
             t::Ty::Param(a) if a == "Self" => Some(ParamIndices::SelfType),
             t::Ty::Adt { indices, .. } if !indices.is_empty() => Some(ParamIndices::Logical(
                 indices
@@ -613,6 +615,14 @@ fn param_indices(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<Option<ParamIndices>> {
             _ => None,
         })
         .collect()
+}
+
+/// `T` for `Snap<T>`, else the type itself.
+pub(crate) fn unsnap(d: &t::TypedDecl, ty: t::TyId) -> t::TyId {
+    match d.ty(ty) {
+        t::Ty::Snap(u) => *u,
+        _ => ty,
+    }
 }
 
 /// Logic functions, permission steps and implementation witnesses all
