@@ -516,10 +516,14 @@ impl Index {
         if end > module.len {
             return None;
         }
-        String::from_utf8(self.archive.read(
-            self.sources + module.source + start,
-            end.checked_sub(start)?,
-        )?)
+        String::from_utf8(
+            self.archive
+                .read(
+                    self.sources + module.source + start,
+                    end.checked_sub(start)?,
+                )?
+                .into_owned(),
+        )
         .ok()
     }
 }
@@ -724,7 +728,7 @@ pub(crate) fn restore(
             let replacement = changed.then(|| (edit.start..edit.end, edit.text.clone()));
             let (text, offsets) = segments.remove(&module.path).unwrap_or_default();
             files.get_mut(&module.path)?.0 = SourceText::projected(text, offsets, move || {
-                let mut text = String::from_utf8(archive.read(at, old_len)?).ok()?;
+                let mut text = String::from_utf8(archive.read(at, old_len)?.into_owned()).ok()?;
                 if let Some((range, value)) = &replacement {
                     text.replace_range(range.clone(), value)
                 }
@@ -757,7 +761,10 @@ mod tests {
         let mut parts = archive::pack(key, record, [0; 32]);
         let head = parts.pop()?.1;
         let input = Archive::open(key, &head, None, move |id| {
-            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
         })?;
         super::restore(input, None, |_| Some(text.into()))
     }
@@ -808,7 +815,10 @@ mod tests {
         let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
         let head = parts.pop().unwrap().1;
         let archive = Archive::open(key, &head, None, move |id| {
-            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
         })
         .unwrap();
         let index = Index::decode(archive).unwrap();

@@ -1031,6 +1031,10 @@ records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
 
+Paired runs use separate project directories with equal byte lengths.
+The archive stores absolute paths, so even a one-byte difference can move
+a lookup across a page boundary and change the number of reads.
+
 For fresh-process free function and method edits at 100 and 1,024
 functions, Gravel must skip disconnected private functions before
 resolution. Both the production and test target report `checked-components`
@@ -1177,7 +1181,13 @@ For Gravel, response_ns includes queueing and any lazy shard work
 inside get_key or get_many. decode_ns covers envelope checks and
 conversion to owned bytes. Both are included in read_ns. payload_bytes
 counts verified value bytes delivered to the consumer, including
-duplicates. Compiler deserialization after delivery is separate.
+duplicates. `pinned_bytes` counts the subset returned as retained slices
+of Gravel response buffers. On projected fresh edits this must cover at
+least the sum of both targets’ `checked-components.record_bytes`.
+The archive borrows ranges within one page. It still copies ranges
+spanning pages and text that needs an owned string. These counters
+exclude copies inside the storage engine and compiler deserialization
+after delivery.
 
 On a fresh explicit revision the driver queues one metadata probe for
 each of four Gravel shards while the coordinator loads the package.

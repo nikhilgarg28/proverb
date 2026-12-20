@@ -35,6 +35,7 @@ pub struct Gravel {
     batches: AtomicU64,
     read_ns: AtomicU64,
     payload_bytes: AtomicU64,
+    pinned_bytes: AtomicU64,
     decode_ns: AtomicU64,
     response_ns: AtomicU64,
     write_ns: AtomicU64,
@@ -55,6 +56,7 @@ pub struct GravelStats {
     pub batches: u64,
     pub read_ns: u64,
     pub payload_bytes: u64,
+    pub pinned_bytes: u64,
     pub decode_ns: u64,
     pub response_ns: u64,
     pub write_ns: u64,
@@ -103,6 +105,7 @@ impl Gravel {
             batches: 0.into(),
             read_ns: 0.into(),
             payload_bytes: 0.into(),
+            pinned_bytes: 0.into(),
             decode_ns: 0.into(),
             response_ns: 0.into(),
             write_ns: 0.into(),
@@ -167,6 +170,7 @@ impl Gravel {
             batches: self.batches.swap(0, Relaxed),
             read_ns: self.read_ns.swap(0, Relaxed),
             payload_bytes: self.payload_bytes.swap(0, Relaxed),
+            pinned_bytes: self.pinned_bytes.swap(0, Relaxed),
             decode_ns: self.decode_ns.swap(0, Relaxed),
             response_ns: self.response_ns.swap(0, Relaxed),
             write_ns: self.write_ns.swap(0, Relaxed),
@@ -228,9 +232,9 @@ impl Gravel {
     }
     // Include checksum validation and conversion into the requested
     // owned type. Only successful rows contribute payload bytes.
-    fn decode<T: for<'a> From<&'a [u8]>>(&self, key: &Key, record: &[u8]) -> Result<T> {
+    fn decode<T>(&self, key: &Key, record: &Buffer, convert: impl FnOnce(&[u8]) -> T) -> Result<T> {
         let start = Instant::now();
-        let result = decode_record(key, record);
+        let result = decode_record::<&[u8]>(key, record).map(convert);
         self.decode_ns
             .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
         if result.is_ok() {
@@ -265,7 +269,7 @@ impl Gravel {
             Ok(keys
                 .iter()
                 .zip(records)
-                .map(|(k, r)| match self.decode(k, &r?) {
+                .map(|(k, r)| match self.decode(k, &r?, |bytes| bytes.to_vec()) {
                     Ok(data) => {
                         self.hits.fetch_add(1, Relaxed);
                         Some(data)
@@ -288,6 +292,24 @@ impl Gravel {
 
     /// Decode directly into the caller's owned buffer (Vec or Arc).
     pub async fn read<T: for<'a> From<&'a [u8]>>(&self, key: Key) -> Result<Option<T>> {
+        self.read_with(key, |_, bytes| T::from(bytes)).await
+    }
+
+    /// Retain the validated payload in the owner's response buffer.
+    /// The view can outlive both a replacement and database shutdown.
+    pub async fn read_pinned(&self, key: Key) -> Result<Option<Buffer>> {
+        self.read_with(key, |record, bytes| {
+            self.pinned_bytes.fetch_add(bytes.len() as u64, Relaxed);
+            record.slice_ref(bytes)
+        })
+        .await
+    }
+
+    async fn read_with<T>(
+        &self,
+        key: Key,
+        convert: impl FnOnce(&Buffer, &[u8]) -> T,
+    ) -> Result<Option<T>> {
         let start = Instant::now();
         self.reads.fetch_add(1, Relaxed);
         let result = async {
@@ -300,7 +322,7 @@ impl Gravel {
             let response = db.get_key(&lookup).await;
             self.response(sent, first);
             response?
-                .map(|record| self.decode(&key, &record))
+                .map(|record| self.decode(&key, &record, |bytes| convert(&record, bytes)))
                 .transpose()
         }
         .await;
@@ -331,6 +353,34 @@ impl Store for Gravel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn pinned_records_keep_the_validated_storage() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cache = Gravel::open(dir.path(), 1).await?;
+        let k = [17; 32];
+        let payload = b"original";
+        let record = Buffer::from([&hash(&[&k, payload])[..], payload].concat());
+        let view = cache.decode(&k, &record, |bytes| record.slice_ref(bytes))?;
+        assert_eq!(view.as_ptr(), record[32..].as_ptr());
+        assert!(
+            cache
+                .decode(&[18; 32], &record, |_| panic!("invalid payload exposed"))
+                .is_err()
+        );
+        cache.take_stats();
+        cache.put(k, Bytes::from(&payload[..])).await?;
+        let old = cache.read_pinned(k).await?.unwrap();
+        cache.put(k, Bytes::from(&b"new"[..])).await?;
+        assert_eq!(&cache.read_pinned(k).await?.unwrap()[..], b"new");
+        assert!(cache.read_pinned([18; 32]).await?.is_none());
+        let stats = cache.take_stats();
+        assert_eq!((stats.pinned_bytes, stats.payload_bytes), (11, 11));
+        assert_eq!(cache.take_stats().pinned_bytes, 0);
+        cache.shutdown().await?;
+        assert_eq!(&old[..], payload);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn preparation_preserves_lazy_creation_and_demand_accounting() -> Result<()> {
         let dir = tempfile::tempdir()?;

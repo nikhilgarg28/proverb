@@ -4090,3 +4090,75 @@ The repeat went from 1,786 + 169 to 1,837 + 174 for AOT and
 cold throughput. With limited disk space, recorded the small xtask
 control only. Serial / parallel Core check was 108.91 / 101.98 to
 109.09 / 77.15 ms and erase 3.45 / 2.68 to 3.30 / 3.29 ms.
+
+### M26 — retain validated archive pages
+
+The store now returns a slice of the response buffer after checking
+the key, size and checksum. Directory and page hashes are still checked
+before use. The archive can lend contiguous ranges directly to the
+reader. Spanning reads and owned strings can still allocate. A view can
+keep the larger backing allocation alive. The store tests cover pointer
+identity, misplaced records, replacement and shutdown. The driver tests
+cover single and split pages, missing branches and damage. Both runners
+rejected a one-byte deficit injected into the new pinned-byte counter.
+
+The initial 40-pair 10K comparison used different-length project paths.
+The baseline read 158,518 bytes and the candidate read 166,714. Reversing
+the tools for 100 pairs reversed the difference. The two modules store
+absolute paths in each target. A byte per module shifted one additional
+8 KiB page into the lookup set. This can affect prior comparisons of
+paged archives on this branch. Treat small timing deltas with caution.
+Commit 6bfa77a35 fixes the fixture and checks path lengths.
+
+The following runs compare d995cbba6 and the new driver using the fixed
+harness, separate stores, prepared sysroot and warm OS caches. Use
+`taskset -c 0-3 python3 perf/session.py CANDIDATE --baseline BASELINE --baseline-sysroot BASE_ROOT --jobs 2 --edit-method --modules --ranges --fresh --functions N --samples COUNT`
+with release builds, omitting `--fresh` for warm runs. Cells are
+median / p95 ms. Exit measures additional time after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 15.55 / 20.40 | 83.22 / 131.41 | 84.53 / 133.21 | 8.73 / 9.63 |
+| 100 | AOT | candidate | 8 | 16.21 / 25.69 | 97.04 / 104.73 | 98.41 / 106.76 | 8.54 / 11.53 |
+| 100 | Jitter | baseline | 8 | 17.34 / 26.51 | 74.63 / 91.79 | 75.90 / 93.59 | 11.15 / 21.81 |
+| 100 | Jitter | candidate | 8 | 15.28 / 21.46 | 67.99 / 97.66 | 69.34 / 98.70 | 9.39 / 18.70 |
+| 10,000 | AOT | baseline | 100 | 16.35 / 24.85 | 89.99 / 238.03 | 91.27 / 239.50 | 9.74 / 28.24 |
+| 10,000 | AOT | candidate | 100 | 16.62 / 29.67 | 92.06 / 131.03 | 93.86 / 132.50 | 8.90 / 12.41 |
+| 10,000 | Jitter | baseline | 100 | 15.51 / 22.09 | 67.29 / 203.55 | 68.65 / 213.03 | 9.41 / 13.76 |
+| 10,000 | Jitter | candidate | 100 | 15.66 / 22.01 | 68.70 / 85.16 | 69.99 / 86.67 | 9.50 / 13.98 |
+| 100,000 | AOT | baseline | 8 | 15.38 / 20.69 | 85.97 / 107.98 | 87.74 / 109.35 | 7.95 / 12.14 |
+| 100,000 | AOT | candidate | 8 | 17.75 / 29.42 | 93.10 / 1113.22 | 94.60 / 1114.33 | 8.75 / 11.02 |
+| 100,000 | Jitter | baseline | 8 | 14.50 / 19.79 | 66.17 / 72.78 | 67.33 / 74.06 | 8.85 / 13.36 |
+| 100,000 | Jitter | candidate | 8 | 15.30 / 20.30 | 66.92 / 79.16 | 68.19 / 80.48 | 8.39 / 10.84 |
+| 100 | AOT | baseline warm | 30 | — | 35.70 / 47.66 | 36.90 / 49.04 | 12.68 |
+| 100 | AOT | candidate warm | 30 | — | 36.76 / 107.69 | 38.63 / 121.08 | 13.50 |
+| 100 | Jitter | baseline warm | 30 | — | 8.75 / 13.33 | 9.88 / 14.48 | 11.23 |
+| 100 | Jitter | candidate warm | 30 | — | 8.72 / 12.87 | 9.88 / 14.88 | 19.28 |
+| 10,000 | AOT | baseline warm | 30 | — | 40.09 / 119.88 | 42.10 / 121.23 | 197.29 |
+| 10,000 | AOT | candidate warm | 30 | — | 40.88 / 56.32 | 42.66 / 57.88 | 793.61 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.27 / 22.07 | 9.49 / 23.18 | 171.87 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.63 / 17.28 | 9.67 / 23.35 | 206.67 |
+
+At 10K both drivers read 166,714 archive bytes on each edit. Median
+point counts held at 44 AOT and 50 Jitter. All archive bytes in the
+new driver came from pinned responses. Median envelope decoding and
+conversion fell from 0.204 to 0.148 ms AOT and 0.231 to 0.180 Jitter.
+Peak driver RSS stayed near 68.5 MiB. Median aggregate read time rose
+from 4.92 to 5.05 ms AOT and 5.43 to 5.87 Jitter. Waiting for responses
+alone took 4.86 and 5.63 ms respectively. Reduce round trips next.
+
+This is a copy reduction. Median first result regressed by 2.07 ms AOT
+and 1.41 Jitter, with 48 and 41 wins in 100 pairs. Median times through
+exit went from 103.34 to 102.58 and 79.08 to 80.62 ms. Median process
+tree CPU went from 127.01 to 125.18 and 117.35 to 119.29 ms. Keep
+latency and tail gates open despite lower p95 in this comparison.
+Cold 10K first result plus exit went from 2,004 + 171 to 2,349 + 200
+ms AOT and 1,877 + 188 to 2,172 + 176 ms Jitter. Each cold result is
+a single observation. Limited local space allowed the small xtask
+control. Serial / parallel Core check went from 125.09 / 95.03 to
+110.83 / 97.03 ms and erase from 3.77 / 2.03 to 3.21 / 2.54 ms.
+
+Archive byte counts matched per pair across all three sizes. The
+100K candidate AOT maximum of 1,113 ms included 672 ms production
+check and 204 ms test load. Aggregate cache reads took 55 ms. No major
+faults or store errors were recorded. The cause remains unresolved.

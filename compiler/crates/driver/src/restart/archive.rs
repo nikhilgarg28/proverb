@@ -9,7 +9,11 @@ use std::sync::OnceLock;
 const FANOUT: usize = 128;
 const PAGE: usize = 8 * 1024;
 type Digest = [u8; 32];
-type Fetch = dyn Fn(Digest) -> Option<Vec<u8>> + Send + Sync;
+#[cfg(feature = "kv")]
+type Page = jitter_store::GravelView;
+#[cfg(not(feature = "kv"))]
+type Page = Box<[u8]>;
+type Fetch = dyn Fn(Digest) -> Option<Page> + Send + Sync;
 pub(crate) struct Archive {
     pub len: usize,
     root: Directory,
@@ -25,7 +29,7 @@ struct Entry {
     value: OnceLock<Value>,
 }
 enum Value {
-    Page(Vec<u8>),
+    Page(Page),
     Branch(Directory),
 }
 
@@ -59,7 +63,7 @@ impl Directory {
     }
 }
 impl Entry {
-    fn load(&self, fetch: &Fetch, len: usize) -> Option<Vec<u8>> {
+    fn load(&self, fetch: &Fetch, len: usize) -> Option<Page> {
         let bytes = fetch(self.key)?;
         (bytes.len() == len && blake3::hash(&bytes).as_bytes() == &self.key).then_some(bytes)
     }
@@ -97,7 +101,7 @@ impl Archive {
         key: Digest,
         head: &[u8],
         expected: Option<&str>,
-        fetch: impl Fn(Digest) -> Option<Vec<u8>> + Send + Sync + 'static,
+        fetch: impl Fn(Digest) -> Option<Page> + Send + Sync + 'static,
     ) -> Option<Arc<Self>> {
         let (bytes, sum) = head.split_last_chunk::<32>()?;
         if blake3::keyed_hash(&key, bytes).as_bytes() != sum {
@@ -184,10 +188,18 @@ impl Archive {
         }
         Some(done)
     }
-    pub fn read(&self, mut at: usize, len: usize) -> Option<Vec<u8>> {
+    pub fn read(&self, mut at: usize, len: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+        use std::borrow::Cow;
         let end = at.checked_add(len)?;
         if end > self.len {
             return None;
+        }
+        if len == 0 {
+            return Some(Cow::Borrowed(&[]));
+        }
+        let offset = at % PAGE;
+        if len <= PAGE - offset {
+            return Some(Cow::Borrowed(&self.page(at / PAGE)?[offset..offset + len]));
         }
         let mut data = Vec::with_capacity(len);
         while at < end {
@@ -196,10 +208,10 @@ impl Archive {
             data.extend_from_slice(&self.page(i)?[at % PAGE..at % PAGE + n]);
             at += n;
         }
-        Some(data)
+        Some(Cow::Owned(data))
     }
     pub fn array<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
-        self.read(at, N)?.try_into().ok()
+        self.read(at, N)?.as_ref().try_into().ok()
     }
 }
 
@@ -219,13 +231,22 @@ mod tests {
         let missing = &header[8..40];
         parts.retain(|(k, _)| k != missing);
         let snapshot = Archive::open(key, &header, None, move |id| {
-            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
         })
         .unwrap();
         assert_eq!(snapshot.bytes_read(), header.len());
-        assert_eq!(snapshot.read(data.len() - 3, 3), Some(vec![1; 3]));
+        assert!(matches!(
+            snapshot.read(data.len() - 3, 3),
+            Some(std::borrow::Cow::Borrowed([1, 1, 1]))
+        ));
         assert_eq!(snapshot.bytes_read(), header.len() + 32 + 3);
-        assert_eq!(snapshot.read(data.len() - 4, 4), Some(vec![1; 4]));
+        assert!(
+            matches!(snapshot.read(data.len() - 4, 4), Some(std::borrow::Cow::Owned(bytes)) if bytes == [1;4])
+        );
+        assert_eq!(snapshot.read(data.len(), 0).unwrap().len(), 0);
         assert!(snapshot.read(0, 1).is_none());
     }
     #[test]
@@ -242,7 +263,7 @@ mod tests {
                 parts
                     .iter()
                     .find(|(k, _)| *k == id)
-                    .map(|(_, bytes)| bytes.clone())
+                    .map(|(_, bytes)| bytes.clone().into())
             }
         })
         .unwrap();
@@ -255,7 +276,7 @@ mod tests {
             Archive::open(key, &header, Some(&blake3::hash(&data).to_hex()), |_| None).is_none()
         );
         assert!(Archive::open([9; 32], &header, None, |_| None).is_none());
-        let bad = Archive::open(key, &header, None, |_| Some(vec![0; PAGE])).unwrap();
+        let bad = Archive::open(key, &header, None, |_| Some(vec![0; PAGE].into())).unwrap();
         assert!(bad.array::<1>(0).is_none());
     }
 }

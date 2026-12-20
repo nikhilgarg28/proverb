@@ -3,6 +3,8 @@
 mod gravel;
 mod kv;
 #[cfg(feature = "gravel")]
+pub use bytes::Bytes as GravelView;
+#[cfg(feature = "gravel")]
 pub use gravel::{Gravel, GravelStats};
 #[cfg(feature = "lmdb")]
 mod lmdb;

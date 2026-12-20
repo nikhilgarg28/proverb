@@ -221,3 +221,9 @@ regression. New language features are outside these gates.
   at 10K. The production target still lowers the library roots. The
   [log](compile-time-log.md) includes cold and warm controls and the
   Jitter tail increase.
+- M26 now retains validated Gravel responses for source archives.
+  The incremental suite accounts for every projected archive byte.
+  Paired runs now enforce equal fixture path lengths. At 10K the
+  conversion cost fell by about 0.05 ms, but both median first results
+  regressed. Aggregate reads remain over 5 ms. See the
+  [log](compile-time-log.md) for the fixture bias and corrected results.

@@ -58,9 +58,14 @@ or shutting down. The driver opts in on a session's initial explicit
 snapshot edit. This can recover some shards the edit never reads.
 
 Share the handle across workers. Until all shards have seen a read, the
-adapter also hashes keys for first-read accounting. Compiler reads decode
-directly into a vector. Jitter receives shared bytes. Both verify a
-checksum over the key and payload and enforce the same size limit.
+adapter also hashes keys for first-read accounting. Use `Gravel::read_pinned` to
+retain the validated payload as a slice of the response buffer. This
+view owns a reference to the allocation and can outlive a replacement
+or shutdown. It can keep more memory live than the payload itself.
+The compiler uses it for source archive heads, directories and pages.
+Other compiler reads can request a vector and Jitter receives shared
+bytes. All paths verify the checksum over the key and payload and
+enforce the same size limit.
 
 `Gravel::read_many` routes ordered point reads through Gravel's
 `get_many`. Duplicates keep their input positions. A damaged record

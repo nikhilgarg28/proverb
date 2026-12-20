@@ -35,7 +35,7 @@ pub(crate) fn stats() -> serde_json::Value {
             serde_json::json!({
                 "backend":"gravel","read_batches":s.read_batches, "reads":s.reads, "hits":s.hits,
                 "puts":s.puts, "batches":s.batches, "errors":s.errors,
-                "response_ns":s.response_ns,"decode_ns":s.decode_ns,"payload_bytes":s.payload_bytes,
+                "response_ns":s.response_ns,"decode_ns":s.decode_ns,"payload_bytes":s.payload_bytes,"pinned_bytes":s.pinned_bytes,
                 "read_shards":s.read_shards, "first_response_ns":s.first_response_ns,
                 "prepared":s.prepared, "prepare_ns":s.prepare_ns,
                 "read_ns":s.read_ns, "write_ns":s.write_ns,
@@ -112,6 +112,13 @@ impl Database {
         match &self.backend {
             Backend::Gravel(s) => Some(s),
             Backend::Lmdb(_) => None,
+        }
+    }
+
+    pub fn read_pinned(&self, key: Key) -> Option<jitter_store::GravelView> {
+        match &self.backend {
+            Backend::Gravel(s) => self.runtime.block_on(s.read_pinned(key)).ok().flatten(),
+            Backend::Lmdb(s) => s.read_blocking(&key).ok().flatten().map(Into::into),
         }
     }
 

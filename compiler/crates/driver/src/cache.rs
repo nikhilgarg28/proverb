@@ -217,9 +217,12 @@ impl TargetCache {
         #[cfg(feature = "kv")]
         {
             let db = self.db?;
-            crate::restart::archive::Archive::open(key, &db.read(key)?, expected, move |id| {
-                db.read(id)
-            })
+            crate::restart::archive::Archive::open(
+                key,
+                &db.read_pinned(key)?,
+                expected,
+                move |id| db.read_pinned(id),
+            )
         }
         #[cfg(not(feature = "kv"))]
         {

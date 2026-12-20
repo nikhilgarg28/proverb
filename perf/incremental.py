@@ -159,6 +159,9 @@ def check(row, workload, full):
                             or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
+            observed = sum(part["record_bytes"] for part in records(row, "checked-components"))
+            if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
+                raise RuntimeError(f"lost pinned archive views {observed} {cache}")
             if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
