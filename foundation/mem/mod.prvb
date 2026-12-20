@@ -4,16 +4,57 @@
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
 
-use foundation::logical::Nat;
+use foundation::logical::{Nat, pow};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the kernel's
 // opaque `Layout.size` and `Layout.align` of `T`'s snapshot type. All that
-// is known is that the alignment is a power of two and divides the size.
+// is known is that the alignment is a power of two and divides the size
+// (`layout_align_pow`, `layout_size_mul`).
 #[attr(Lang { item: "layout.size" })]
 pub logic fn layout_size<T: ?Discard>() -> Nat;
 
 #[attr(Lang { item: "layout.align" })]
 pub logic fn layout_align<T: ?Discard>() -> Nat;
+
+// The exponent of `T`'s alignment, and its size in units of its alignment:
+// the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
+// and `layout_size` are made.
+#[attr(Lang { item: "layout.log" })]
+pub logic fn layout_log<T: ?Discard>() -> Nat;
+
+#[attr(Lang { item: "layout.count" })]
+pub logic fn layout_count<T: ?Discard>() -> Nat;
+
+// `T`'s alignment is two to the power `layout_log<T>()`.
+pub logic fn layout_align_pow<T: ?Discard>() -> @(layout_align<T>() === pow(2, layout_log<T>())) {
+    _
+}
+
+// `T`'s size is a whole number of its alignments: the alignment divides it.
+pub logic fn layout_size_mul<T: ?Discard>() -> @(layout_size<T>() === layout_count<T>() * layout_align<T>()) {
+    prove!(layout_size<T>() === layout_count<T>() * layout_align<T>())
+}
+
+// `n` is a power of two: not every exponent misses it.
+pub logic fn is_pow2(n: Nat) -> Prop {
+    !(forall |k: Nat| n !== pow(2, k))
+}
+
+// Every power of two is one.
+pub logic fn pow2_is_pow2(k: Nat) -> @(is_pow2(pow(2, k))) {
+    rewrite is_pow2(pow(2, k)) => unfold!(is_pow2(pow(2, k))) by prove!(is_pow2(pow(2, k)) === unfold!(is_pow2(pow(2, k))));
+    |h: @(forall |j: Nat| pow(2, k) !== pow(2, j))| {
+        let all: @(forall |j: Nat| pow(2, k) !== pow(2, j)) = h;
+        let d: @(pow(2, k) !== pow(2, k)) = all(k);
+        unreachable(_)
+    }
+}
+
+// `T`'s alignment is a power of two.
+pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
+    rewrite layout_align<T>() => pow(2, layout_log<T>()) by layout_align_pow<T>();
+    pow2_is_pow2(layout_log<T>())
+}
 
 // The size and alignment of `T` on the target, in bytes: constants of the
 // target (`mach.value`), the machine's `size_of` and `align_of`.

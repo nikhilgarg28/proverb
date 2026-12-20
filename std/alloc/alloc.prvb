@@ -10,7 +10,7 @@
 // Heap's `adopt`/`release`, and `Global` waits for ambient entries
 // (`fn.contract.ambient`); see the notes at each.
 
-use foundation::logical::{Nat, Snap, bit_and};
+use foundation::logical::{Nat, Snap};
 use foundation::mem::{Loc, aligned};
 use foundation::perm::Fungible;
 use std::heap::Bytes;
@@ -23,10 +23,8 @@ pub struct AllocId {
     ..
 }
 
-// `n` is a power of two.
-pub logic fn is_pow2(n: Nat) -> Prop {
-    0 < n && bit_and(n, n - 1) === 0
-}
+// `n` is a power of two (foundation's).
+pub use foundation::mem::is_pow2;
 
 // What an allocator hands out: the block's pointer and its bytes.
 #[derive(!Discard)]
