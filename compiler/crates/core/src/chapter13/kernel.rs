@@ -3035,9 +3035,17 @@ impl<'p> Kernel<'p> {
                 let v = mk::var(st, name);
                 scalar(st, v)
             }
+            // a pointer names its target's model type, its snapshot type
+            // where it has no model: a logic fn's type parameter stands for
+            // the model, so `Ptr<T>` is one type in logic and in a field
             Ty::Ptr { target } if fuel > 0 => {
-                let inner = self.shape_of_ty_fuel(st, fuel - 1, target);
-                let inner = Shape::as_type(st, inner);
+                let inner = match self.model_of_ty_fuel(st, fuel - 1, target) {
+                    Some(m) => m,
+                    None => {
+                        let inner = self.shape_of_ty_fuel(st, fuel - 1, target);
+                        Shape::as_type(st, inner)
+                    }
+                };
                 let ptr = c(st, "Ptr", &[]);
                 let t = app(st, ptr, inner);
                 scalar(st, t)
