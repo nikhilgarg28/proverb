@@ -781,6 +781,15 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             );
         }
     }
+    // what the laws of `==` add to each (`logic.hole.laws`)
+    let laws = super::laws::Laws::of(st, l);
+    if !laws.is_empty() {
+        let mut more = vec![];
+        for (p, t) in &out {
+            laws.facts_of(p, t, &mut more);
+        }
+        out.extend(more);
+    }
     out
 }
 
@@ -1541,6 +1550,20 @@ fn solve_reporting(
         && ty == goal
     {
         return Some(c::tree::var(x));
+    }
+    // An `==` goal by one law step (`logic.hole.laws`), before the goal is
+    // read component by component.
+    if let Some(goal) = prop_of(st, a) {
+        let laws = super::laws::Laws::of(st, l);
+        if laws.concerns(&goal) {
+            // the known facts only: the full search comes after
+            let known = facts(st, l);
+            let mut equal =
+                |eq: &c::TmTree| known.iter().find(|(_, t)| t == eq).map(|(p, _)| p.clone());
+            if let Some(p) = laws.goal(&goal, &known, &mut equal) {
+                return Some(p);
+            }
+        }
     }
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
@@ -2785,6 +2808,14 @@ fn derive_reporting(
     let Some(goal) = &prop_of(st, a) else {
         return fact(k, st, l, a);
     };
+    // An `==` goal by one law step (`logic.hole.laws`).
+    let laws = super::laws::Laws::of(st, l);
+    if laws.concerns(goal) {
+        let known = facts(st, l);
+        if let Some(p) = laws.goal(goal, &known, &mut |eq| derive_t(k, st, l, eq)) {
+            return Some(p);
+        }
+    }
     // After a constructor rewrite an equivalence may reduce to a
     // reflexive equality. Unfold once and let conversion check the proof.
     if let Some(body) = predicate_body(k, st, l, goal)
@@ -2802,6 +2833,18 @@ fn derive_reporting(
     if let c::TmTree::LetE { value, body, .. } = goal {
         let goal = super::holes::instantiate(body, value);
         return required(st, &goal);
+    }
+    // `!p` where `p`, a `match` on a known value, is `False` there: a
+    // catch-all arm's fact that its value missed an earlier pattern
+    // (`logic.match.rest`).
+    if let c::TmTree::Pi { domain, body } = goal
+        && **body == konst("False")
+        && reduces_to_false(k, st, l, domain)
+    {
+        return Some(c::TmTree::Lam {
+            domain: domain.clone(),
+            body: Box::new(c::TmTree::Bound { i: 0 }),
+        });
     }
     // A `match` goal on a known value is its arm: the recursor reduces by
     // iota, unfolding no definition.
@@ -2843,6 +2886,9 @@ fn derive_reporting(
         .or_else(|| or_cases(k, st, l, goal))
         .or_else(|| if_split(k, st, l, goal))
     {
+        return Some(t);
+    }
+    if let Some(t) = open_matches(k, st, l, goal) {
         return Some(t);
     }
     // A computed proof of a closed goal is checked here: `compute`
@@ -3968,6 +4014,124 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
         c::TmTree::Const { name, levels } => Some((name, levels, args)),
         _ => None,
     }
+}
+
+/// The goal under the opened match facts. A fact that is a `match` on
+/// a value the enclosing cases matched (a relation's body, read on
+/// `self` where `self` is `V(a0, a1)`) is moved to that value and
+/// restated as the arm it computes to, by iota alone: no definition is
+/// opened (`logic.hole.fact`). The restated fact's proof is the moved
+/// fact, which conversion accepts. A match still stuck on a value
+/// computes nothing. One round only: opened facts are not opened again.
+fn open_matches(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    if l.iter().any(|(x, _)| x.starts_with("$open.")) {
+        return None;
+    }
+    let mut opened = Vec::new();
+    // the values the enclosing cases matched (`self` is `V(a0, a1)`)
+    let eqs = case_values(st, l);
+    for (x, a) in l {
+        let Some(p) = prop_of(st, a) else { continue };
+        if !spine(&p).is_some_and(|(h, _, _)| h.ends_with(".rec")) {
+            continue;
+        }
+        let (p, pf) = along_values(&p, c::tree::var(x), &eqs);
+        let mut t = p.clone();
+        while spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+            && let Some(r) = reduce_head(k, st, l, &t)
+        {
+            t = r;
+        }
+        // a snapshot's payload, read off the pair it is written as
+        let t = pair_parts(&t);
+        // a match left stuck on its value does not compute
+        if (t != p || pf != c::tree::var(x))
+            && !spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        {
+            opened.push((format!("$open.{}", opened.len()), t, pf));
+        }
+    }
+    if opened.is_empty() {
+        return None;
+    }
+    let mut inner = l.to_vec();
+    for (x, f, _) in &opened {
+        inner.push((x.clone(), prop(st, f)));
+    }
+    let mut p = solve_t(k, st, &inner, goal)?;
+    for (x, f, pf) in opened.iter().rev() {
+        p = c::TmTree::LetE {
+            ty: Box::new(f.clone()),
+            value: Box::new(pf.clone()),
+            body: Box::new(super::binding::var(p, x)?),
+        };
+    }
+    Some(p)
+}
+
+/// `t` with each `PSigma.fst`/`PSigma.snd` of a written pair read as the
+/// part it projects (iota on the pair; conversion agrees).
+fn pair_parts(t: &c::TmTree) -> c::TmTree {
+    let t = match t {
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: Box::new(pair_parts(f)),
+            a: Box::new(pair_parts(a)),
+        },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
+            domain: Box::new(pair_parts(domain)),
+            body: Box::new(pair_parts(body)),
+        },
+        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
+            domain: Box::new(pair_parts(domain)),
+            body: Box::new(pair_parts(body)),
+        },
+        t => return t.clone(),
+    };
+    if let Some((which @ ("PSigma.fst" | "PSigma.snd"), _, args)) = spine(&t)
+        && let [_, _, m] = args.as_slice()
+        && let Some(("PSigma.mk", _, parts)) = spine(m)
+        && let [_, _, x, y] = parts.as_slice()
+    {
+        return if which == "PSigma.fst" {
+            (*x).clone()
+        } else {
+            (*y).clone()
+        };
+    }
+    t
+}
+
+/// `p`, with proof `pf`, moved along the equations `eqs` it names, as
+/// [`along`] moves a fact; an equation whose value sits inside a proof is
+/// left alone.
+fn along_values(p: &c::TmTree, pf: c::TmTree, eqs: &[Equation]) -> (c::TmTree, c::TmTree) {
+    let (mut cur, mut pf) = (p.clone(), pf);
+    for _ in 0..eqs.len() {
+        let mut again = false;
+        for e in eqs {
+            let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
+                continue;
+            };
+            if at == cur {
+                continue;
+            }
+            let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
+                continue;
+            };
+            pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
+            cur = super::holes::instantiate(&at, &e.to);
+            again = true;
+        }
+        if !again {
+            break;
+        }
+    }
+    (cur, pf)
 }
 
 /// `Eq.refl.{1} Bool b`, the certificate that a decider returned `b`.
@@ -5327,13 +5491,49 @@ fn ex_falso(
         return None;
     }
     // directly, so that this step, tried at every goal, never searches
-    let p = known
-        .iter()
-        .find_map(|(h, u)| (u == &falsity).then(|| h.clone()))
+    let p = false_fact(k, st, l, known)
         .or_else(|| decided_both_ways(k, st, l, true, known))
         .or_else(|| constructors_differ(k, st, l, &falsity, known))
         .or_else(|| refuted(k, st, l, known))?;
     Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
+}
+
+/// A known fact that is `False`, or a `match` on a known value whose arm
+/// there is (iota, unfolding no definition): a fact a catch-all arm's
+/// refinement leaves of what an earlier arm would have matched
+/// (`logic.match.rest`).
+fn false_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Option<c::TmTree> {
+    let falsity = konst("False");
+    for (p, t) in known {
+        if *t == falsity {
+            return Some(p.clone());
+        }
+        if reduces_to_false(k, st, l, t) {
+            return Some(p.clone());
+        }
+    }
+    None
+}
+
+/// Whether `t`, its `let`s read through, is a `match` on a known value
+/// whose arm there is `False` (iota, unfolding no definition).
+fn reduces_to_false(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> bool {
+    let mut t = t.clone();
+    while let c::TmTree::LetE { value, body, .. } = &t {
+        t = super::holes::instantiate(body, value);
+    }
+    spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && reduce_head(k, st, l, &t).is_some_and(|r| r == konst("False"))
 }
 
 fn absurd(

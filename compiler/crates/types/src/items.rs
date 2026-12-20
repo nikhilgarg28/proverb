@@ -409,6 +409,11 @@ pub struct ImplSig {
     /// space. Derived after merging files, never given fake syntax nodes.
     #[serde(default)]
     pub inherited: Vec<(String, Ty)>,
+    /// An implementation with no trait: its associated constants, each by
+    /// its name, its declaration's node and its declared type
+    /// (`Type::NAME`).
+    #[serde(default)]
+    pub consts: Vec<(String, u32, Ty)>,
 }
 
 impl TraitSig {
@@ -3239,42 +3244,32 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         sigs.foreign_aliases.insert(id, target);
     }
     let done = sigs.done_files;
-    for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
-        if !f.logic {
-            continue;
+    // A logic definition is a kernel term, closed or, for an
+    // implementation's logic member, open over the implementation's
+    // parameters, which its witness is too. Unlike a runtime body it has
+    // no Core scope to supply the dictionaries of supertraits. Make simple
+    // inherited bounds explicit here, after merging shards, so calls and
+    // definitions agree on the binders: for a standalone logic fn, and for
+    // an implementation with logic members, its bounds and its members'
+    // alike (`core.check.trait`).
+    let model = resolved.world.lang_item("model");
+    let logical_impls: std::collections::BTreeSet<u32> = sigs
+        .fns
+        .unrecorded()
+        .iter()
+        .filter(|f| f.logic && f.file.0 >= done)
+        .filter_map(|f| f.owner.map(|o| o.0))
+        .collect();
+    for k in logical_impls {
+        if let Some(imp) = sigs.impls.get_mut(k as usize)
+            && imp.file.0 >= done
+        {
+            explicit_supers(&sigs.interner, &sigs.traits, model, &mut imp.bounds);
         }
-        // A standalone logic definition is a closed kernel term. Unlike a
-        // runtime body it has no Core scope to supply the dictionaries of
-        // supertraits. Make simple inherited bounds explicit here, after
-        // merging shards, so calls and definitions agree on the binders.
-        if f.owner.is_none() && f.trait_owner.is_none() {
-            let mut i = 0;
-            while i < f.bounds.len() {
-                let b = &f.bounds[i];
-                i += 1;
-                let receiver = b.receiver;
-                if !matches!(sigs.interner.global_kind(receiver), Kind::Param(_)) {
-                    continue;
-                }
-                let Some(tr) = sigs.traits.get(&b.interface) else {
-                    continue;
-                };
-                for parent in &tr.bounds {
-                    if !parent.arguments.is_empty()
-                        || !matches!(sigs.interner.global_kind(parent.receiver), Kind::Param(0))
-                        || Some(parent.interface) == resolved.world.lang_item("model")
-                    {
-                        continue;
-                    }
-                    let bound = TraitApplication {
-                        receiver,
-                        ..parent.clone()
-                    };
-                    if !f.bounds.contains(&bound) {
-                        f.bounds.insert(i, bound);
-                    }
-                }
-            }
+    }
+    for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
+        if f.logic && f.trait_owner.is_none() {
+            explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
@@ -3295,6 +3290,43 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
+/// `bounds` with, after each bound on a type parameter, the simple
+/// supertraits of its trait at that parameter, transitively, each once.
+fn explicit_supers(
+    interner: &crate::ty::Interner,
+    traits: &crate::record::ItemTable<TraitSig>,
+    model: Option<ItemId>,
+    bounds: &mut Vec<TraitApplication>,
+) {
+    let mut i = 0;
+    while i < bounds.len() {
+        let b = &bounds[i];
+        i += 1;
+        let receiver = b.receiver;
+        if !matches!(interner.global_kind(receiver), Kind::Param(_)) {
+            continue;
+        }
+        let Some(tr) = traits.get(&b.interface) else {
+            continue;
+        };
+        for parent in &tr.bounds {
+            if !parent.arguments.is_empty()
+                || !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+                || Some(parent.interface) == model
+            {
+                continue;
+            }
+            let bound = TraitApplication {
+                receiver,
+                ..parent.clone()
+            };
+            if !bounds.contains(&bound) {
+                bounds.insert(i, bound);
+            }
+        }
+    }
+}
+
 fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
     let mut found = Vec::new();
     for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
@@ -4109,6 +4141,9 @@ fn merge(
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
                 imp.self_ty = mv(imp.self_ty);
+                for (_, _, t) in &mut imp.consts {
+                    *t = mv(*t);
+                }
                 if let Some(args) = &mut imp.interface_args {
                     for arg in args {
                         *arg = mv(*arg);
@@ -4402,6 +4437,19 @@ fn implementation(
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
+    // its associated constants (`items.impl.const`), each by its name, its
+    // declaration and the type it is declared with
+    let consts: Vec<(String, u32, Ty)> = n
+        .child(K::ItemList)
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == K::ConstItem)
+        .filter_map(|c| {
+            let name = c.child(K::Ident)?.text(text).to_string();
+            let tnode = c.children().find(|t| is_type_node(t.kind()))?;
+            Some((name, c.index(), lower.ty(tnode)))
+        })
+        .collect();
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
     if let Some(i) = iface
@@ -4442,6 +4490,7 @@ fn implementation(
         methods: Vec::new(),
         associated,
         inherited: Vec::new(),
+        consts,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4465,6 +4514,59 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
+}
+
+/// The associated constant `name` of the type `base` names, `usize::MAX`:
+/// one an implementation with no trait for that type declares, and that
+/// implementation. Only an implementation with no parameters is looked in,
+/// so the constant's declared type is its type wherever it is named.
+pub(crate) fn associated_const(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    base: Def,
+    name: &str,
+) -> Option<(ImplId, usize)> {
+    sigs.impls.iter().enumerate().find_map(|(i, imp)| {
+        if imp.interface.is_some() || !imp.generics.is_empty() {
+            return None;
+        }
+        let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
+        // the type the implementation is written for, by what its name is
+        let head = reader
+            .node(imp.file, imp.node)
+            .children()
+            .find(|c| is_type_node(c.kind()))?;
+        let tok = head
+            .children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .last()?
+            .children()
+            .find(|c| c.kind() == K::Ident)?;
+        (reader.def(imp.file, tok.index()) == Some(base)).then_some((ImplId(i as u32), k))
+    })
+}
+
+/// The associated constant a value path `Type::NAME` in `file` names
+/// ([`associated_const`]).
+pub(crate) fn path_const(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<(ImplId, usize)> {
+    let names: Vec<Node<'_>> = path
+        .children()
+        .filter(|c| c.kind() == K::PathSeg)
+        .filter_map(|seg| {
+            seg.children()
+                .find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))
+        })
+        .collect();
+    let [.., qualifier, last] = names.as_slice() else {
+        return None;
+    };
+    let base = reader.def(file, qualifier.index())?;
+    associated_const(reader, sigs, base, last.text(reader.text(file)))
 }
 
 /// Each generic's type where it is a logical parameter that is not an

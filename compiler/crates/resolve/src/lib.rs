@@ -136,10 +136,8 @@ pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
         .filter(|p| embedded_crate(p, |_| ()).is_none())
         .flat_map(|p| p.files.iter().map(|(_, text)| text.as_str()))
         .collect();
-    let mut parsed = in_parallel(texts.len(), threads, |i| {
-        proverb_syntax::parse(texts[i])
-    })
-    .into_iter();
+    let mut parsed =
+        in_parallel(texts.len(), threads, |i| proverb_syntax::parse(texts[i])).into_iter();
     let mut out = Vec::new();
     for p in sources {
         match embedded_crate(p, |c| c.parsed.clone()) {
@@ -168,7 +166,9 @@ fn embedded_crate<R>(
         return Some(foundation_crate()).filter(|c| same(c)).map(read);
     }
     // a library supplied for a target was taken from `organized_standard`
-    let built = standard_variants().lock().expect("no build of the library panics");
+    let built = standard_variants()
+        .lock()
+        .expect("no build of the library panics");
     built.iter().map(|(_, c)| c).find(|c| same(c)).map(read)
 }
 
@@ -190,7 +190,8 @@ pub fn resolve_parsed(
             out.1.extend(given);
             continue;
         }
-        let organized = embedded_crate(&source, Clone::clone).unwrap_or_else(|| organize_standard(source));
+        let organized =
+            embedded_crate(&source, Clone::clone).unwrap_or_else(|| organize_standard(source));
         out.0.push(organized.source);
         out.1.extend(organized.parsed);
         out.2.extend(organized.modules.into_iter().map(Some));
@@ -435,7 +436,9 @@ fn foundation_crate() -> &'static organization::OrganizedCrate {
 /// `target` and organized from its module roots; built once per target in
 /// a process.
 pub fn organized_standard(target: proverb_target::Target) -> organization::OrganizedCrate {
-    let mut built = standard_variants().lock().expect("no build of the library panics");
+    let mut built = standard_variants()
+        .lock()
+        .expect("no build of the library panics");
     if let Some((_, c)) = built.iter().find(|(t, _)| *t == target) {
         return c.clone();
     }
@@ -452,8 +455,8 @@ pub fn organized_standard(target: proverb_target::Target) -> organization::Organ
 }
 
 /// The specializations of the shipped library built so far, by target.
-fn standard_variants(
-) -> &'static std::sync::Mutex<Vec<(proverb_target::Target, organization::OrganizedCrate)>> {
+fn standard_variants()
+-> &'static std::sync::Mutex<Vec<(proverb_target::Target, organization::OrganizedCrate)>> {
     static BUILT: std::sync::Mutex<Vec<(proverb_target::Target, organization::OrganizedCrate)>> =
         std::sync::Mutex::new(Vec::new());
     &BUILT

@@ -24,7 +24,7 @@ use crate::ty::{
     Store, Ty, Types,
 };
 pub(crate) use by::operation;
-pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
+pub(crate) use patterns::{ConstValue, associated_value, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -2930,6 +2930,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// parameter or a projection.
     fn head_of(&mut self, t: Ty) -> Option<crate::logical_access::Constructor> {
         let t = self.shallow(t);
+        // `ModelOf<S<..>>` for a runtime type with its structural model is
+        // that model's own constructor; a replaced model is a projection
+        if let Kind::Associated(tr, _, l) = self.tys.kind(t)
+            && Some(tr) == self.cx.sigs.model_trait
+            && self.tys.len(l) == 1
+        {
+            let carrier = self.shallow(self.tys.at(l, 0));
+            if let Kind::Adt(id, _) = self.tys.kind(carrier)
+                && self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical)
+                && !crate::projection::replaced_model(self.cx.sigs, &self.tys, carrier)
+            {
+                return Some(crate::logical_access::Constructor::StructuralModel(id.0));
+            }
+            return None;
+        }
         crate::logical_access::Constructor::of(self.tys.kind(t), |l| self.tys.len(l))
     }
 
@@ -3259,15 +3274,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logic_member(n, item, &[lt, rt])
     }
 
-    /// A call of the one member of the operator trait that is the language
-    /// item `item`, on operands of these types, each its model; `None`
-    /// when the standard library does not declare the trait.
+    /// A call of the member that the operator calls, of the operator trait
+    /// that is the language item `item`, on operands of these types, each
+    /// its model; `None` when the standard library does not declare the
+    /// trait. The member is found by its declared name, as for the other
+    /// members of a language-item trait: `PartialEquiv` also declares its
+    /// laws (`gen.std.logical.laws`), which no operator calls.
     fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
         let sigs = self.cx.sigs;
         let interface = self.cx.reader.std().lang_item(item)?;
-        let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
-            return None;
-        };
+        let member = logic_operator_member(item)?;
+        let fid = *sigs
+            .traits
+            .get(&interface)?
+            .methods
+            .iter()
+            .find(|fid| sigs.fns[fid.0 as usize].name == member)?;
         let f = &sigs.fns[fid.0 as usize];
         if f.params.len() != operands.len() {
             return None;
@@ -6592,6 +6614,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
                 {
                     self.mk(Kind::Nat)
+                } else if let Some((imp, k)) =
+                    crate::items::path_const(&self.cx.reader, self.cx.sigs, self.file, n)
+                {
+                    // a constant is of the type it is declared with
+                    self.cx.sigs.impls[imp.0 as usize].consts[k].2
                 } else {
                     self.unknown()
                 }
@@ -7362,6 +7389,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.call_trait_member(n, name, fid, args, &actual)
     }
 
+    /// Whether `t` is a type with no parameter, projection or unknown in
+    /// it, so that the implementations of a trait for it are all known.
+    fn known_exactly(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Str
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Never => true,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => (0..self.tys.len(l)).all(|i| {
+                let e = self.tys.at(l, i);
+                self.known_exactly(e)
+            }),
+            Kind::Array(e, _) | Kind::Slice(e) => self.known_exactly(e),
+            _ => false,
+        }
+    }
+
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
         let types = callee
             .children()
@@ -7395,7 +7444,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return self.error_ty();
         };
+        let receiver_node = *receiver;
         let receiver = self.lower(*receiver);
+        let receiver = self.projections_resolved(receiver);
         let Some(arguments) =
             self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
         else {
@@ -7469,6 +7520,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 candidates > 1,
             )
             .unwrap_or(false);
+        // a member of a trait the receiver, known exactly, does not
+        // implement: the missing implementation is the error
+        if member.is_some()
+            && !explicit
+            && !inherited
+            && candidates == 0
+            && self.known_exactly(receiver)
+        {
+            let shown = self.show(receiver);
+            let trait_name = self.cx.reader.item(interface).name.clone();
+            self.report(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{shown}` does not implement `{trait_name}`"),
+                    receiver_node.span(),
+                    format!("`{shown}: {trait_name}` is not satisfied"),
+                )
+                .help("implement the trait for the type, or call a member it implements"),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
                 Diagnostic::new(
@@ -12326,17 +12399,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Def::Item(id)) if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) => {
                 let (args, model) = self.adt_arguments(id, Some(ty));
                 let adt = &self.cx.sigs.adts[&id];
-                let mut fields: Vec<Ty> = adt
-                    .fields
-                    .iter()
-                    .map(|f| {
-                        if f.logical {
-                            self.unknown()
-                        } else {
-                            self.tys.subst(f.ty, &args)
-                        }
+                // as for a struct pattern by name: each field keeps its
+                // declared carrier, a field written as a later field's
+                // type argument being what its position binds
+                // (`types.param.index`)
+                let binder = |s: &Node<'r>| {
+                    (s.kind() == K::IdentPat)
+                        .then(|| s.child(K::Ident).map(|n| n.index()))
+                        .flatten()
+                };
+                // the binder at each field's position, those after a `..`
+                // counted from the end
+                let mut bound: Vec<Option<u32>> = vec![None; adt.fields.len()];
+                let rest = subs.iter().position(|s| s.kind() == K::RestPat);
+                for (i, s) in subs.iter().enumerate() {
+                    let at = match rest {
+                        Some(r) if i > r => (adt.fields.len() + i).checked_sub(subs.len()),
+                        Some(r) if i == r => None,
+                        _ => Some(i),
+                    };
+                    if let Some(slot) = at.and_then(|at| bound.get_mut(at)) {
+                        *slot = binder(s);
+                    }
+                }
+                let positions: Vec<String> = adt.fields.iter().map(|f| f.name.clone()).collect();
+                let field_values = self.field_values(adt, |field, s| {
+                    let at = positions.iter().position(|n| *n == field.name);
+                    match at.and_then(|i| bound.get(i).copied().flatten()) {
+                        Some(decl) => s.mk(Kind::LocalTerm(decl)),
+                        None => s.fresh(VarKind::Any),
+                    }
+                });
+                let adt = &self.cx.sigs.adts[&id];
+                let declared: Vec<Ty> = adt.fields.iter().map(|f| f.ty).collect();
+                let mut fields: Vec<Ty> = declared
+                    .into_iter()
+                    .map(|t| {
+                        let t = self.tys.subst(t, &args);
+                        self.tys.subst_fields(t, &field_values)
                     })
                     .collect();
+                let adt = &self.cx.sigs.adts[&id];
                 if let Some(view) = model {
                     fields = fields
                         .into_iter()
@@ -12665,4 +12768,24 @@ pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
     ["mem.size_of", "mem.align_of", "layout.size", "layout.align"]
         .into_iter()
         .any(|item| world.is_lang(id, item))
+}
+
+/// The member of a logical operator trait that its operator calls.
+fn logic_operator_member(item: &str) -> Option<&'static str> {
+    Some(match item {
+        "logic.partial_equiv" => "equiv",
+        "logic.sum" => "sum",
+        "logic.difference" => "difference",
+        "logic.product" => "product",
+        "logic.quotient" => "quotient",
+        "logic.remainder" => "remainder",
+        "logic.intersection" => "intersection",
+        "logic.union" => "unite",
+        "logic.symmetric_difference" => "symmetric_difference",
+        "logic.shift_left" => "shift_left",
+        "logic.shift_right" => "shift_right",
+        "logic.complement" => "complement",
+        "logic.negation" => "negation",
+        _ => return None,
+    })
 }

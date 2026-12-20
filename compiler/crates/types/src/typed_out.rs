@@ -360,6 +360,7 @@ pub fn emit_impl(
     let mut header = header.cloned().unwrap_or_default();
     let mut store = crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+    let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
         ..header
@@ -474,6 +475,17 @@ pub fn emit_impl(
         };
         where_impls.push(e.impl_ref(decl, found)?);
     }
+    let mut super_impls = Vec::new();
+    for (interface, found) in &supers {
+        let Some(found) = found else {
+            return unsupported(
+                decl,
+                "an implementation whose trait's supertraits are not met",
+            );
+        };
+        let at = e.path(item_path(resolved, sigs, *interface));
+        super_impls.push((at, e.impl_ref(decl, found)?));
+    }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -481,6 +493,7 @@ pub fn emit_impl(
         locals,
         wheres,
         where_impls,
+        super_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -996,7 +1009,10 @@ impl<'a> Emit<'a> {
                     if let Kind::Component(d, r) = self.view.kind(part)
                         && self.component(d, r).is_none()
                     {
-                        indices.push(self.result_part_hole(at, item, i, &full)?);
+                        let hole = self.result_part_hole(at, item, i, &full)?;
+                        self.terms[hole.0 as usize].kind =
+                            t::ExprKind::Component { depth: d, index: r };
+                        indices.push(hole);
                         continue;
                     }
                     // an index the typer keeps no term for, written as one
@@ -2820,7 +2836,7 @@ impl<'a> Emit<'a> {
                     if self.sigs.adts.get(&id).is_some_and(|a| a.tuple)) =>
             {
                 // `Name(p, ..)`: a struct pattern by position
-                let Kind::Adt(id, _) = self.view.kind(ty) else {
+                let Kind::Adt(id, _) = self.view.kind(self.carrier(ty)) else {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 };
                 let arity = self.sigs.adts[&id].fields.len();
@@ -2847,7 +2863,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::StructPat => {
-                if !matches!(self.view.kind(ty), Kind::Adt(..)) {
+                if !matches!(self.view.kind(self.carrier(ty)), Kind::Adt(..)) {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 }
                 let mut fields = Vec::new();
@@ -3141,16 +3157,21 @@ impl<'a> Emit<'a> {
     }
 
     /// The variant a variant pattern names, and how many values it holds.
-    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
-        // Structural models and snapshots have the variants of their
-        // runtime enum (`types.logical.snapshot`).
-        let carrier = match self.view.kind(ty) {
+    /// The type whose constructors a pattern of a `ty` value names:
+    /// structural models and snapshots have the variants and fields of
+    /// their runtime type (`types.logical.snapshot`).
+    fn carrier(&self, ty: Ty) -> Ty {
+        match self.view.kind(ty) {
             Kind::Associated(tr, _, args) if Some(tr) == self.sigs.model_trait => {
                 self.view.list(args)[0]
             }
             Kind::Std(Std::Snap, args) => self.view.list(args)[0],
             _ => ty,
-        };
+        }
+    }
+
+    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let carrier = self.carrier(ty);
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
             (self.variant_def(p), self.view.kind(carrier))
         else {
@@ -3634,6 +3655,21 @@ impl<'a> Emit<'a> {
                     }
                     Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
                         t::ExprKind::Lit(self.constant(n, id)?)
+                    }
+                    // `Type::NAME`: an implementation's constant, its value
+                    Some(Def::Member) => {
+                        let reader = crate::items::Reader::new(self.resolved);
+                        let Some((imp, k)) =
+                            crate::items::path_const(&reader, self.sigs, self.file, n)
+                        else {
+                            return unsupported(n, "this name as a value");
+                        };
+                        match crate::check::associated_value(&reader, self.sigs, imp, k) {
+                            Some(value) => t::ExprKind::Lit(literal(value)),
+                            None => {
+                                return unsupported(n, "a constant whose value is not a literal");
+                            }
+                        }
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = &self.sigs.adts[&id].variants[v as usize];

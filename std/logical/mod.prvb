@@ -8,6 +8,8 @@ pub use foundation::logical::{
     Model,
     PartialEquiv,
     Equiv,
+    ExactEquiv,
+    exact,
     pow,
     pow2,
     pow_int,

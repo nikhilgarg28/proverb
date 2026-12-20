@@ -54,13 +54,31 @@ impl Inst {
 /// parameters (`Kernel.TraitDecl.lead`).
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
-/// of the trait's arguments and of its associated types.
-pub fn dict_ty(st: &mut Store, t: &super::TraitDecl, me: Tm, args: Vec<Tm>, assocs: Vec<Tm>) -> Tm {
+/// of the trait's arguments and of its associated types, then the
+/// receiver's dictionaries `dicts` for the supertraits `t.super_dicts`
+/// lists.
+pub fn dict_ty(
+    st: &mut Store,
+    t: &super::TraitDecl,
+    me: Tm,
+    args: Vec<Tm>,
+    assocs: Vec<Tm>,
+    dicts: Vec<Tm>,
+) -> Tm {
     apps(
         st,
         t.interface,
-        std::iter::once(me).chain(args).chain(assocs),
+        std::iter::once(me).chain(args).chain(assocs).chain(dicts),
     )
+}
+
+/// The supertraits whose dictionaries `t`'s interface takes, at the
+/// receiver `recv` and the trait's arguments `args`
+/// (`TraitDecl.superDictsAt`).
+pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound> {
+    let mut sigma = vec![("Self".to_string(), recv.clone())];
+    sigma.extend(t.params.iter().cloned().zip(args.iter().cloned()));
+    t.super_dicts.iter().map(|b| b.subst(&sigma)).collect()
 }
 
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
@@ -1169,6 +1187,10 @@ pub struct Kernel<'p> {
     /// Which parameters each struct and enum holds inline, found when a
     /// trait value type first asks (`core.any.type`).
     held: Rc<std::cell::OnceCell<super::founded::Held>>,
+    /// Each implementation's head as the kernel spells its image, its
+    /// parameters free, by the implementation's index, found when the
+    /// search first reads a logical type by them ([`Kernel::logical_witness`]).
+    head_images: Rc<RefCell<std::collections::HashMap<usize, Option<Rc<super::TmTree>>>>>,
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
@@ -1451,6 +1473,89 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
         }
         _ => (p == t).then_some(()),
     }
+}
+
+/// Matches the image `p` of an implementation's head, its parameters free
+/// variables named by `vars`, against the logical type `t`, under `depth`
+/// binders: a parameter takes the subterm at its place, which names none of
+/// the binders, the same one at each place.
+fn match_image(
+    vars: &[&str],
+    s: &mut Vec<(String, super::TmTree)>,
+    p: &super::TmTree,
+    t: &super::TmTree,
+    depth: u32,
+) -> bool {
+    use super::TmTree as T;
+    match (p, t) {
+        (T::Var { x }, _) if vars.contains(&x.as_str()) => {
+            if !closed_under(t, depth) {
+                return false;
+            }
+            match s.iter().find(|(a, _)| a == x) {
+                Some((_, u)) => u == t,
+                None => {
+                    s.push((x.clone(), t.clone()));
+                    true
+                }
+            }
+        }
+        (T::App { f: f1, a: a1 }, T::App { f: f2, a: a2 }) => {
+            match_image(vars, s, f1, f2, depth) && match_image(vars, s, a1, a2, depth)
+        }
+        (
+            T::Lam {
+                domain: d1,
+                body: b1,
+            },
+            T::Lam {
+                domain: d2,
+                body: b2,
+            },
+        )
+        | (
+            T::Pi {
+                domain: d1,
+                body: b1,
+            },
+            T::Pi {
+                domain: d2,
+                body: b2,
+            },
+        ) => match_image(vars, s, d1, d2, depth) && match_image(vars, s, b1, b2, depth + 1),
+        _ => p == t,
+    }
+}
+
+/// `t` names none of the `depth` binders it sits under.
+fn closed_under(t: &super::TmTree, depth: u32) -> bool {
+    use super::TmTree as T;
+    fn go(t: &super::TmTree, depth: u32, d: u32) -> bool {
+        match t {
+            T::Bound { i } => *i < d || *i >= d + depth,
+            T::App { f, a } => go(f, depth, d) && go(a, depth, d),
+            T::Lam { domain, body } | T::Pi { domain, body } => {
+                go(domain, depth, d) && go(body, depth, d + 1)
+            }
+            T::LetE { ty, value, body } => {
+                go(ty, depth, d) && go(value, depth, d) && go(body, depth, d + 1)
+            }
+            T::Field { t, .. } => go(t, depth, d),
+            T::SetField { t, v, .. } => go(t, depth, d) && go(v, depth, d),
+            T::Record { values, .. } | T::Variant { values, .. } => {
+                values.iter().all(|v| go(v, depth, d))
+            }
+            T::IsBool { t, .. } => go(t, depth, d),
+            T::Var { .. }
+            | T::Sort { .. }
+            | T::Const { .. }
+            | T::Nat { .. }
+            | T::ShapeTy { .. } => true,
+            // anything else is taken as naming a binder
+            _ => depth == 0,
+        }
+    }
+    go(t, depth, 0)
 }
 
 pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
@@ -2362,6 +2467,7 @@ impl<'p> Kernel<'p> {
             env: Rc::new(RefCell::new(env)),
             signature_reads: None,
             held: Rc::default(),
+            head_images: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
         }
@@ -2417,6 +2523,7 @@ impl<'p> Kernel<'p> {
             env: Rc::new(RefCell::new(Ok(logic))),
             signature_reads: None,
             held: Rc::default(),
+            head_images: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
         }
@@ -2431,6 +2538,7 @@ impl<'p> Kernel<'p> {
             env: Rc::clone(&self.env),
             signature_reads: self.signature_reads.clone(),
             held: Rc::clone(&self.held),
+            head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             scope,
         }
@@ -2623,7 +2731,7 @@ impl<'p> Kernel<'p> {
     /// witness of the implementation that applies, with its parameters'
     /// logical variables replaced as [`Self::type_terms`] gives them
     /// (`Kernel.witnessOf`, `core.check.trait`).
-    fn witness_of(
+    pub(super) fn witness_of(
         &self,
         st: &mut Store,
         image: &dyn Fn(&mut Store, &Ty) -> Tm,
@@ -2646,6 +2754,102 @@ impl<'p> Kernel<'p> {
                 Some(m.witness.subst(st, &terms))
             }
         }
+    }
+
+    /// The dictionary of the logical type `x` for the trait `i`, which has
+    /// no parameters: the witness of the implementation that applies
+    /// (`logic.hole.laws`); `None` when none does.
+    /// The program being checked.
+    pub fn program(&self) -> &'p Program {
+        self.program
+    }
+
+    pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
+        let t = self.ty_of_image(st, x, i, FUEL);
+        let image = |st: &mut Store, u: &Ty| self.image(st, u);
+        self.witness_of(st, &image, true, &t, i, &[])
+    }
+
+    /// The logical type `x`, as the kernel spells it, as programs write it:
+    /// the image of the type [`Kernel::logical_witness`] finds it to be.
+    pub fn written_type(&self, st: &mut Store, x: Tm, i: &str) -> Tm {
+        match self.ty_of_image(st, x, i, FUEL) {
+            Ty::Logical {
+                ty: LogicalTy::Ty { r#type },
+            } => r#type,
+            t => self.image(st, &t),
+        }
+    }
+
+    /// The type whose image is the logical type `x`, as far as the heads of
+    /// `i`'s implementations without trait arguments spell it: the head of
+    /// the one implementation whose image matches `x`, at the types its
+    /// parameters' images match, found the same way; `x` itself as a
+    /// logical type where none or more than one matches.
+    fn ty_of_image(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
+        let logical = Ty::Logical {
+            ty: LogicalTy::Ty { r#type: x },
+        };
+        if fuel == 0 {
+            return logical;
+        }
+        let xt = super::tree::tree(st, x);
+        // a variable, or a type no implementation's head spells
+        if !matches!(
+            xt,
+            super::TmTree::App { .. } | super::TmTree::Const { .. } | super::TmTree::ShapeTy { .. }
+        ) {
+            return logical;
+        }
+        let mut found = None;
+        // `i`'s implementations first; then any other's, the type being
+        // the same whichever spells it
+        let all = self.program.impls.iter().enumerate();
+        let impls = all.clone().filter(|(_, m)| m.r#trait == i);
+        let others = all.filter(|(_, m)| m.r#trait != i);
+        for (at, m) in impls.chain(others) {
+            if !m.args.is_empty() || !m.indices.is_empty() || matches!(m.ty, Ty::Param { .. }) {
+                continue;
+            }
+            let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+            let cached = self.head_images.borrow().get(&at).cloned();
+            let head = match cached {
+                Some(h) => h,
+                None => {
+                    // the head's image as the kernel spells types, its
+                    // parameters types in its context
+                    let head = self.image(st, &m.ty);
+                    let sort = mk::sort(st, 1);
+                    let ctx: Vec<(String, LogicalTy)> = vars
+                        .iter()
+                        .map(|v| (v.to_string(), LogicalTy::Ty { r#type: sort }))
+                        .collect();
+                    let h = self
+                        .lowered(st, &ctx, head)
+                        .map(|h| Rc::new(super::tree::tree(st, h)));
+                    self.head_images.borrow_mut().insert(at, h.clone());
+                    h
+                }
+            };
+            let Some(head) = head else {
+                continue;
+            };
+            let mut s = vec![];
+            if !match_image(&vars, &mut s, &head, &xt, 0) || s.len() != vars.len() {
+                continue;
+            }
+            found = Some((m, s));
+            break;
+        }
+        let Some((m, s)) = found else {
+            return logical;
+        };
+        let mut sigma = vec![];
+        for (a, u) in s {
+            let u = super::tree::id(st, &u);
+            sigma.push((a, self.ty_of_image(st, u, i, fuel - 1)));
+        }
+        m.ty.subst_types(&sigma)
     }
 
     /// Type arguments as terms for the logical variables of the type
@@ -3225,12 +3429,53 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The bound slots `slots` ([`Impls::bound_slots`]) with each after the
+    /// slots of the applications whose dictionaries its trait's interface
+    /// takes (`TraitDecl::super_dicts`), otherwise in order, so that each
+    /// dictionary's type names only dictionaries before it
+    /// (`Kernel.slotOrder`).
+    fn slot_order(&self, slots: &[(String, Bound)]) -> Vec<(String, Bound)> {
+        fn visit(
+            k: &Kernel<'_>,
+            slots: &[(String, Bound)],
+            at: usize,
+            fuel: usize,
+            out: &mut Vec<(String, Bound)>,
+        ) {
+            let (key, b) = &slots[at];
+            if out.iter().any(|(o, _)| o == key) {
+                return;
+            }
+            if fuel > 0
+                && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
+            {
+                for n in &t.super_dicts {
+                    if let Some(c) = slots.iter().position(|(_, c)| c.r#trait == n.r#trait) {
+                        visit(k, slots, c, fuel - 1, out);
+                    }
+                }
+            }
+            if !out.iter().any(|(o, _)| o == key) {
+                out.push((key.clone(), b.clone()));
+            }
+        }
+        let mut out = vec![];
+        for at in 0..slots.len() {
+            visit(self, slots, at, slots.len(), &mut out);
+        }
+        out
+    }
+
     /// The logical variables of the type parameters in scope.
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
             out.extend(type_var_context(st, &a.name));
-            for (key, b) in self.impls().bound_slots(st, a) {
+            let me = Ty::Param {
+                name: a.name.clone(),
+            };
+            let slots = self.impls().bound_slots(st, a);
+            for (key, b) in self.slot_order(&slots) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
                     let assocs: Vec<String> = t
@@ -3253,11 +3498,23 @@ impl<'p> Kernel<'p> {
                             None => mk::var(st, &model_name(x)),
                         })
                         .collect();
-                    let me = mk::var(st, &model_name(&a.name));
+                    // a supertrait's dictionary is the slot of that
+                    // application among the parameter's bounds
+                    let dicts = super_dicts_at(t, &me, &b.args)
+                        .iter()
+                        .map(|s| {
+                            let slot = slots
+                                .iter()
+                                .find(|(_, o)| o.r#trait == s.r#trait && o.args == s.args)
+                                .map_or_else(|| s.r#trait.clone(), |(k, _)| k.clone());
+                            mk::var(st, &dict_name(&a.name, &slot))
+                        })
+                        .collect();
+                    let model = mk::var(st, &model_name(&a.name));
                     out.push((
                         dict_name(&a.name, &key),
                         LogicalTy::Ty {
-                            r#type: dict_ty(st, t, me, args, assocs),
+                            r#type: dict_ty(st, t, model, args, assocs, dicts),
                         },
                     ));
                 }
@@ -3590,15 +3847,26 @@ impl<'p> Kernel<'p> {
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
     /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
-    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+    /// `t` as the kernel spells it, snapshot types as their runtime models.
+    pub fn lowered(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
-        let (a, w, names) = self
+        let (a, names) = self
             .under(st, l, |l, names, _, env| {
-                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
-                let (a, w) = env.infer_sort_here(&lowered)?;
-                Ok((a, w, names.to_vec()))
+                let lowered = lower(env.store(), inds, l, names, &[], t)?;
+                Ok((lowered, names.to_vec()))
             })
             .ok()?;
+        Some(embed_named(st, &a, &names))
+    }
+
+    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+        let inds = &self.program.inductives;
+        let r = self.under(st, l, |l, names, _, env| {
+            let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+            let (a, w) = env.infer_sort_here(&lowered)?;
+            Ok((a, w, names.to_vec()))
+        });
+        let (a, w, names) = r.ok()?;
         Some((embed_named(st, &a, &names), w))
     }
 
@@ -4692,10 +4960,26 @@ impl Lo<'_> {
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
+            // a variable of a snapshot type, written as the type or as
+            // the term `ShapeTy s` naming it (`types.logical.snapshot`)
             View::Var { x } => {
                 let x = self.name(x);
+                let written = |a: &LogicalTy| match a {
+                    LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
+                        View::ShapeTy { s } => Some(s),
+                        _ => None,
+                    },
+                    LogicalTy::Defined { r#type, .. } => match &**r#type {
+                        LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
+                            View::ShapeTy { s } => Some(s),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 lookup(self.l, x)
-                    .and_then(LogicalTy::shape)
+                    .and_then(|a| a.shape().or_else(|| written(a)))
                     .map(|s| (s, At::HERE))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }

@@ -30,6 +30,17 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
 
+/// A value whose inferred type is not its claimed one, whose sort is
+/// `sort`: for a proof, one of another proposition ([`WRONG_PROOF`]),
+/// which the diagnostic tells apart.
+fn mismatch(sort: u32) -> String {
+    if sort == 0 {
+        WRONG_PROOF.into()
+    } else {
+        "inferred and claimed types differ".into()
+    }
+}
+
 /// Diagnostic evidence from a failed annotation. A nested let has no
 /// index in the leading chain. Export it only when admission fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1653,10 +1664,10 @@ impl Kernel {
         self.check_in(&mut Context::default(), term, ty)
     }
     fn check_in(&mut self, context: &mut Context, term: Id, ty: Id) -> Result<()> {
-        self.sort_of(context, ty)?;
+        let sort = self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(mismatch(sort));
         }
         Ok(())
     }
@@ -2446,10 +2457,10 @@ impl CheckedLogicEnv {
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
         self.in_telescope(&[], |k, c| {
-            k.sort_of(c, ty)?;
+            let sort = k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
-                return Err("inferred and claimed types differ".into());
+                return Err(mismatch(sort));
             }
             Ok(())
         })

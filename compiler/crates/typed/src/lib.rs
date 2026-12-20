@@ -421,6 +421,12 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// What meets each supertrait with logical members of the implemented
+    /// trait at this implementation's type and arguments, by the
+    /// supertrait's path: the witness of an interface that takes its
+    /// dictionary takes it too (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_impls: Vec<(PathId, ImplRef)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -998,6 +1004,14 @@ pub enum ExprKind {
     /// `_` where a proof is expected: the proof is found later (the
     /// kernel fills it). Its type is the proof type expected.
     Hole,
+    /// In an index of a type inside a tuple type with no names of its
+    /// own, as a call's result (`types.tuple.dependent`): component
+    /// `index` of the tuple type `depth` tuple types out from the innermost
+    /// one around it.
+    Component {
+        depth: u32,
+        index: u32,
+    },
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {

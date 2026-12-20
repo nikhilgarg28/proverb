@@ -89,14 +89,14 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, {full()}>, rest: Spent<a, n>)
         needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
-            @(g.slots === repeat(snap!(Slot::Uninit), count)),
+            @(every_is(g.slots, snap!(Slot::Uninit))),
             @(rest.origin() === self.origin() && rest.align() === self.align()),
         )
     { .. }
 
     // PENDING (RFC 0090): the inverse exchange.
     fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, {full()}>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
-        needs(@(g.slots === repeat(snap!(Slot::Uninit), count)))
+        needs(@(every_is(g.slots, snap!(Slot::Uninit))))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
     { .. }
 }
@@ -166,9 +166,9 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 ) -> (emptied: Grants<T, a, n, {full()}>, filled: Grants<T, b, n, {full()}>)
     needs(
         @(src.loc() === a && dst.loc() === b && count === n),
-        @(to.slots === repeat(snap!(Slot::Uninit), n)),
+        @(every_is(to.slots, snap!(Slot::Uninit))),
     )
-    gives(@(emptied.slots === repeat(snap!(Slot::Uninit), n) && filled.slots === from.slots))
+    gives(@(every_is(emptied.slots, snap!(Slot::Uninit)) && filled.slots === from.slots))
 { .. }
 
 impl<T: ?Discard> Ptr<T> {
