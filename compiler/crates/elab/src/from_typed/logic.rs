@@ -4595,6 +4595,19 @@ impl Types<'_> {
                 .iter()
                 .enumerate()
                 .map(|(j, (f, u))| {
+                    // field `j` is under the binders of the `j` fields
+                    // before it, which an index given from outside is not
+                    // (`Kernel.fieldsAt`)
+                    let shifted: Vec<(String, c::TmTree)>;
+                    let terms = if given && j > 0 {
+                        shifted = terms
+                            .iter()
+                            .map(|(x, v)| (x.clone(), super::holes::shift(v, j as u32)))
+                            .collect();
+                        &shifted
+                    } else {
+                        &terms
+                    };
                     let written = logical.and_then(|fs| fs.iter().find(|(g, _)| g == f));
                     if let Some((_, ty)) = written {
                         let open = |x: &str| {
@@ -4616,7 +4629,7 @@ impl Types<'_> {
                             .enumerate()
                             .map(|(i, (g, _))| (g.clone(), i as u32))
                             .collect();
-                        let ty = Box::new(ty.bind_names(&before, 0).subst(&terms));
+                        let ty = Box::new(ty.bind_names(&before, 0).subst(terms));
                         // a proof field's snapshot is the proof
                         // (`types.logical.snapshot`)
                         return Ok((
@@ -4628,9 +4641,42 @@ impl Types<'_> {
                             },
                         ));
                     }
+                    // a field of an indexed type, read at its index terms,
+                    // which may name the fields before it
+                    if let c::Ty::Named {
+                        name: inner,
+                        args,
+                        indices: is,
+                    } = u
+                        && !is.is_empty()
+                        && let Some(written) = self.env.logical_args.get(name)
+                        && let Some(trees) = is
+                            .iter()
+                            .map(|t| written.iter().find(|(u, _)| u == t).map(|(_, tr)| tr))
+                            .collect::<Option<Vec<_>>>()
+                    {
+                        let before: Vec<(String, u32)> = d.fields[..j]
+                            .iter()
+                            .rev()
+                            .enumerate()
+                            .map(|(i, (g, _))| (g.clone(), i as u32))
+                            .collect();
+                        let trees: Vec<c::TmTree> = trees
+                            .iter()
+                            .map(|t| t.bind_names(&before, 0).subst(terms))
+                            .collect();
+                        let shapes = args
+                            .iter()
+                            .map(|a| self.core_shape(node, name, a, &sub, terms, active))
+                            .collect::<R<Vec<_>>>()?;
+                        return Ok((
+                            f.clone(),
+                            self.named_shape_at(node, inner, &shapes, &[], Some(&trees), active)?,
+                        ));
+                    }
                     Ok((
                         f.clone(),
-                        self.core_shape(node, name, u, &sub, &terms, active)?,
+                        self.core_shape(node, name, u, &sub, terms, active)?,
                     ))
                 })
                 .collect::<R<Vec<_>>>()?;

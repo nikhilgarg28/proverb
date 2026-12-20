@@ -276,9 +276,10 @@ pub struct Env {
     /// model type the variable `a::model` (`types.logical.model`).
     #[serde(default)]
     pub logical_fields: LayeredMap<String, Vec<(String, c::TmTree)>>,
-    /// Each run-time struct's logical types written inside its fields'
-    /// types (`Holding<HeapStake, ..>`), as trees, by its path: the
-    /// snapshot types of those arguments (`Kernel.shapeOfTy`).
+    /// Each run-time struct's logical types and index terms written inside
+    /// its fields' types (`Holding<HeapStake, ..>`, `Grant<T, a, FULL>`),
+    /// as trees, by its path: the snapshot types of those arguments and the
+    /// indices a field's shape is read at (`Kernel.shapeOfTy`).
     #[serde(default)]
     pub logical_args: LayeredMap<String, Vec<(c::Tm, c::TmTree)>>,
     /// Each struct with its own model, by its path: the model type over its
@@ -381,8 +382,11 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
         c::Ty::Logical {
             ty: c::LogicalTy::Ty { r#type },
         } => f(*r#type),
-        c::Ty::Named { args, .. } | c::Ty::Assoc { args, .. } => {
-            args.iter().for_each(|a| logical_args_in(a, f))
+        // an index term too, which a field's shape reads its type's
+        // fields at (`Kernel.fieldsAt`)
+        c::Ty::Named { args, indices, .. } | c::Ty::Assoc { args, indices, .. } => {
+            args.iter().for_each(|a| logical_args_in(a, f));
+            indices.iter().for_each(|t| f(*t));
         }
         c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| logical_args_in(e, f)),
         c::Ty::Ptr { target } => logical_args_in(target, f),

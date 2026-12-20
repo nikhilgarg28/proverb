@@ -67,7 +67,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         needs(alloc: &mut A)
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
-        let Box { ptr, grant, rest, raw, raw_at, .. } = self;
+        let Box { ptr, a, grant, n, rest, raw, raw_at, .. } = self;
         let (x, grant) = take(ptr, grant);
         let bytes = Bytes::from_grant(grant, rest);
         if size_of<T>() == 0 {
