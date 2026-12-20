@@ -4699,8 +4699,42 @@ fn function(
             },
         },
     };
-    let bounds = lower.bounds(n);
-    let equalities = std::mem::take(&mut lower.equalities);
+    let mut bounds = lower.bounds(n);
+    let mut equalities = std::mem::take(&mut lower.equalities);
+    // Use a directly fixed input consistently in both a bound and its
+    // binding keys. For S: Source<Value = A>, F: Op<S::Value, Output = B>,
+    // the body and its dictionary must agree on Op<A> and <F as Op<A>>::Output.
+    if !equalities.is_empty() {
+        for bound in &mut bounds {
+            let fixed: Vec<_> = bound
+                .arguments
+                .iter()
+                .map(|&arg| {
+                    equalities
+                        .iter()
+                        .find(|e| e.projection == arg)
+                        .map_or(arg, |e| e.value)
+                })
+                .collect();
+            if fixed == bound.arguments {
+                continue;
+            }
+            for e in &mut equalities {
+                if let Kind::Associated(i, m, l) = lower.interner.kind(e.projection)
+                    && i == bound.interface
+                    && let Some((receiver, args)) = lower.interner.global_list(l).split_first()
+                    && *receiver == bound.receiver
+                    && args == bound.arguments
+                {
+                    let mut parts = vec![bound.receiver];
+                    parts.extend_from_slice(&fixed);
+                    let list = lower.interner.mk_list(&parts);
+                    e.projection = lower.interner.mk(Kind::Associated(i, m, list));
+                }
+            }
+            bound.arguments = fixed;
+        }
+    }
     // every permission entry's type; what is wrong with one is reported
     // where it is checked, not here
     let contract_tys: Vec<_> = [K::Needs, K::Gives]

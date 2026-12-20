@@ -98,8 +98,87 @@ fn mapped_sum<A: SumItem, I: Iterator<Item = A>, F: Mapper<A, Output = A>>(
     it.map(f).sum()
 }
 
+fn projected_sum<I: Iterator<Item = u32>, F: Mapper<I::Item, Output = u32>>(
+    it: I, f: F,
+) -> u32 needs(&I::Needs, &Abort) {
+    it.map(f).sum()
+}
+
 #[test]
 fn generic_mapper_bound() needs(Abort) {
     let r = 1u32..7u32;
     assert(mapped_sum(r.iter(), Double {}) == 42u32);
+    assert(projected_sum(r.iter(), Double {}) == 42u32);
+}
+
+// The input here is any iterator. Neither the concrete cursor nor the
+// mapper's input and output types are named at the definition site.
+fn first_mapped<I: Iterator, F: Mapper<I::Item>>(it: I, f: F) -> Option<F::Output>
+    needs(&I::Needs)
+{
+    let mut mapped = it.map(f);
+    mapped.next()
+}
+
+fn double_prefix<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &Abort) {
+    it.map(|n| n.wrapping_add(n)).take(3).sum()
+}
+
+#[test]
+fn generic_defaults() needs(Abort) {
+    assert(first_mapped(4u32..7u32, Double {}) == Some(8u32));
+    assert(first_mapped(4u32..4u32, Double {}).is_none());
+    assert(double_prefix(1u32..8u32) == 12u32);
+    assert((1u32..8u32).filter(|n| n > 3).take(3).sum() == 15u32);
+    let total: u32 = (1u32..7u32).sum();
+    assert(total == 21u32);
+    let product: u32 = (1u32..5u32).product();
+    assert(product == 24u32);
+    let mut r = 1u32..7u32;
+    assert(r.find(|n| n == 3) == Some(3u32));
+    assert(r.nth(1) == Some(5u32));
+    assert(r.last() == Some(6u32));
+}
+
+pub struct Total {
+    value: u32,
+}
+
+impl SumItem<u32> for Total {
+    fn zero() -> Self {
+        Total { value: 0 }
+    }
+
+    fn add_checked(self, x: u32) -> Option<Self> {
+        let (value, overflow) = self.value.overflowing_add(x);
+        if overflow {
+            None
+        } else {
+            Some(Total { value })
+        }
+    }
+}
+
+fn aggregate<I: Iterator, S: SumItem<I::Item>>(it: I) -> Option<S> needs(&I::Needs) {
+    it.checked_sum<S>()
+}
+
+#[test]
+fn independent_accumulator() needs(Abort) {
+    let total: Total = (1u32..5u32).sum();
+    assert(total.value == 10);
+    let overflow: Option<u8> = aggregate(250u8..253u8);
+    assert(overflow.is_none());
+    let empty: Option<u32> = aggregate(1u32..1u32);
+    assert(empty == Some(0));
+}
+
+#[test]
+fn defaults_resume_and_short_circuit() needs(Abort) {
+    let mut r = 1u32..10u32;
+    assert(r.any(|x| x == 2));
+    assert(!r.all(|x| x < 4));
+    assert(r.position(|x| x == 6) == Some(1));
+    assert(r.fold(0, |a, b| a.wrapping_add(b)) == 24);
+    assert((1u32..7u32).skip(1).step_by(2).sum() == 12u32);
 }

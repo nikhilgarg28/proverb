@@ -8507,3 +8507,66 @@ fn main() { let owner = Owner { x: 21u32 }; let _ = owner.get(); }
         text(&out)
     );
 }
+
+#[test]
+fn projected_callback_bounds_follow_the_selected_source() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_calls\"\n");
+    let source = r#"
+pub trait Op<A> {
+    type Output;
+    fn eval(&self, x: A) -> Self::Output;
+}
+pub trait Source {
+    type Value;
+    fn read(&self) -> Self::Value;
+    fn transform<F: Op<Self::Value>>(&self, f: F) -> F::Output {
+        f.eval(self.read())
+    }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn read(&self) -> u32 { 21 }
+}
+pub struct Times {}
+impl Op<u32> for Times {
+    type Output = u32;
+    fn eval(&self, x: u32) -> u32 { x.wrapping_add(x) }
+}
+fn apply<S: Source, F: Op<S::Value>>(s: S, f: F) -> F::Output {
+    s.transform(f)
+}
+fn main() -> u32 {
+    let n = Number {};
+    let a = n.transform(|x| x.wrapping_add(x));
+    let b = apply(Number {}, Times {});
+    if a == b { b } else { 0 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+
+    // Keep both implementations valid, but change the input required by
+    // Source. The unrelated Op<u32> dictionary must no longer apply.
+    w.write(
+        "src/main.prvb",
+        source
+            .replace("type Value = u32", "type Value = u8")
+            .replace("fn read(&self) -> u32", "fn read(&self) -> u8")
+            .replace(
+                "let a = n.transform(|x| x.wrapping_add(x));",
+                "let a = 42u32;",
+            ),
+    );
+    let result = w.run(&["check"]);
+    assert!(
+        !result.status.success()
+            && text(&result).contains("Op")
+            && !text(&result).contains("P0907"),
+        "{}",
+        text(&result)
+    );
+}

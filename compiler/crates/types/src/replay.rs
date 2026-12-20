@@ -1154,6 +1154,9 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
         .map(|(&index, call)| {
+            if call.callback_input.is_some() {
+                return None;
+            }
             let impls = match &call.impls {
                 Some(impls) => Some(
                     impls
@@ -1415,6 +1418,8 @@ pub(crate) fn decode_body(
                 Some((
                     node(index)?,
                     BodyCall {
+                        // Only unexpanded literals have provisional context.
+                        callback_input: None,
                         function,
                         arguments,
                         contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,

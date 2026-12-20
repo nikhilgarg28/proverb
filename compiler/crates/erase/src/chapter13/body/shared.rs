@@ -17,7 +17,8 @@
 //! dynamic place is read through a typed pointer at its offset.
 
 use super::super::{
-    RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, runtime_members, trait_decl,
+    RECORD_DROP_NONE, Table, bound_at, bound_at_in, bound_refs, bound_tables, runtime_members,
+    trait_decl,
 };
 use super::*;
 use std::collections::HashSet;
@@ -1050,7 +1051,7 @@ impl Fx<'_, '_> {
                 }
                 for (p, u) in decl.type_params.iter().zip(&types) {
                     for b in &bound_refs(self.cx, p) {
-                        let t = self.table_of(&bound_at(self.cx, b, &s), u)?;
+                        let t = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), u)?;
                         out.push(Arg::Value(t));
                     }
                 }
@@ -1122,7 +1123,7 @@ impl Fx<'_, '_> {
         }
         for (p, t) in sig.type_params.iter().zip(types) {
             for b in &bound_refs(self.cx, p) {
-                let table = self.table_of(&bound_at(self.cx, b, &s), t)?;
+                let table = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), t)?;
                 out.push(Arg::Value(table));
             }
         }
@@ -1485,7 +1486,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
-                bound: b,
+                bound: bound_at_in(cx, &b, &fx.s, &fx.scope),
                 local: l,
             });
         }
@@ -1666,7 +1667,7 @@ impl Fx<'_, '_> {
                 .collect();
             for (p, u) in ps.iter().zip(&args) {
                 for b in &bound_refs(self.cx, p) {
-                    recs.push(self.entry_table(&bound_at(self.cx, b, &s), u)?);
+                    recs.push(self.entry_table(&bound_at_in(self.cx, b, &s, &self.scope), u)?);
                 }
             }
             let drop = self.record_drop_dyn(t)?;
@@ -1832,7 +1833,7 @@ impl Fx<'_, '_> {
             let subst = bind(&sig.type_params, &args)?;
             for (p, u) in sig.type_params.iter().zip(&args) {
                 for b in bound_refs(self.cx, p) {
-                    let b = bound_at(self.cx, &b, &subst);
+                    let b = bound_at_in(self.cx, &b, &subst, &self.scope);
                     let Ty::Param { name } = u else {
                         unreachable!("an open constructor");
                     };

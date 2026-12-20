@@ -7048,6 +7048,28 @@ impl<'a> Body<'a> {
                 file: None,
             });
         }
+        // A caller cannot unpack a sealed aggregate to drop its fields.
+        // Pass the intact value to the ordinary checked drop operation.
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(owner) = self
+                .tys
+                .env
+                .adts
+                .0
+                .iter()
+                .find(|d| &d.name == name)
+                .and_then(|d| d.sealed.as_deref())
+            && (owner.is_empty()
+                || (self.tys.d.module != owner
+                    && !self
+                        .tys
+                        .d
+                        .module
+                        .strip_prefix(owner)
+                        .is_some_and(|rest| rest.starts_with("::"))))
+        {
+            return self.drop_call(p, ty);
+        }
         match ty {
             // The checker validates Discard on the projection under
             // the current bounds. The backend drops the selected type.
