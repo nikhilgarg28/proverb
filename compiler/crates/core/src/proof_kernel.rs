@@ -37,48 +37,8 @@ pub enum FailedBinding {
     Nested(Box<Term>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Term {
-    Sort {
-        level: u32,
-    },
-    Bound {
-        index: u32,
-    },
-    Constant {
-        name: String,
-        levels: Vec<u32>,
-    },
-    App {
-        r#fn: Box<Term>,
-        arg: Box<Term>,
-    },
-    Lam {
-        domain: Box<Term>,
-        body: Box<Term>,
-    },
-    Pi {
-        domain: Box<Term>,
-        body: Box<Term>,
-    },
-    LetE {
-        r#type: Box<Term>,
-        value: Box<Term>,
-        body: Box<Term>,
-    },
-    Nat {
-        value: String,
-    },
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Definition {
-    pub name: String,
-    pub r#type: Term,
-    pub value: Term,
-    #[serde(default, rename = "opaqueBody")]
-    pub opaque_body: bool,
-}
+mod syntax;
+pub use syntax::{Definition, Term};
 mod definitions;
 pub(crate) use definitions::DefinitionRef;
 pub use definitions::Definitions;

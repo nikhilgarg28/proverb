@@ -14,9 +14,14 @@ pub struct Bytes(Arc<Inner>);
 enum Inner {
     Mapped(memmap2::Mmap),
     Owned(Vec<u8>),
+    Embedded(&'static [u8]),
 }
 
 impl Bytes {
+    pub fn embedded(data: &'static [u8]) -> Self {
+        Self(Arc::new(Inner::Embedded(data)))
+    }
+
     /// The file at `path`, mapped. `None` when it cannot be opened.
     pub fn map(path: &Path) -> Option<Bytes> {
         let file = std::fs::File::open(path).ok()?;
@@ -43,6 +48,7 @@ impl std::ops::Deref for Bytes {
         match &*self.0 {
             Inner::Mapped(m) => m,
             Inner::Owned(v) => v,
+            Inner::Embedded(data) => data,
         }
     }
 }

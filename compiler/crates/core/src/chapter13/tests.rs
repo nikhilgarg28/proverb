@@ -1743,3 +1743,16 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
     }
 }
+
+#[test]
+fn embedded_prelude_matches_lean_including_store_numbering() {
+    let mut store = Store::new();
+    let source = std::fs::read_to_string(corpus().join("prelude.json")).unwrap();
+    let fresh: Program = terms::with_store(&mut store, || serde_json::from_str(&source)).unwrap();
+    assert_eq!(store.write(), super::prelude_store().write());
+    assert_eq!(
+        fresh.definitions.names().collect::<Vec<_>>(),
+        super::prelude().definitions.names().collect::<Vec<_>>()
+    );
+    assert_eq!(&fresh, super::prelude());
+}

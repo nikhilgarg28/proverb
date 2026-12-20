@@ -107,6 +107,10 @@ impl Definitions {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    /// Iterate the admitted names without forcing any definition trees.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(DefinitionRef::name)
+    }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Definition> {
         self.0.iter().map(AsRef::as_ref)
     }
@@ -150,17 +154,10 @@ impl Definitions {
     }
 
     pub fn write_image(&self) -> Result<Vec<u8>, postcard::Error> {
-        let mut out = vec![0; 32];
-        for d in self.iter() {
-            let payload = postcard::to_allocvec(&(&d.r#type, &d.value, d.opaque_body))?;
-            out.extend(postcard::to_allocvec(&(&d.name, payload))?);
-        }
-        let digest = blake3::hash(&out[32..]);
-        out[..32].copy_from_slice(digest.as_bytes());
-        Ok(out)
+        super::syntax::encode_definitions(self.iter())
     }
 
-    /// This is a section of the stamped, trusted sysroot only. Closed
+    /// For the embedded prelude and the stamped, trusted sysroot only. Closed
     /// terms contain no store ids. User definitions always enter through
     /// ordinary deserialization and are checked in declaration order.
     pub fn read_image(bytes: &Bytes, section: Range<usize>) -> Option<Self> {
