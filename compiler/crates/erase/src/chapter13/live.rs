@@ -301,7 +301,6 @@ impl Entry {
 
 struct Snapshot {
     index: link::Discovery,
-    functions: super::functions::Rows,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -548,9 +547,13 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         program: &'p mut c::Program,
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let retained = self.checker.check_and_fill(st, program, schedule)?;
+        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, schedule)?;
         Ok(self.link.prepare(
-            Checked13 { st, program },
+            Checked13 {
+                st,
+                program,
+                functions,
+            },
             retained,
             self.checker.admission_work(),
             self.checker.changes(),
@@ -730,13 +733,10 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let prior = last.as_mut().zip(local).map(|(old, delta)| {
-            (
-                std::mem::take(&mut old.constraints),
-                std::mem::take(&mut old.functions),
-                delta,
-            )
-        });
+        let prior = last
+            .as_mut()
+            .zip(local)
+            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
         let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
@@ -768,7 +768,6 @@ impl<'p> PendingRevision<'_, 'p> {
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints.into_complete();
-                    old.functions = plan.cx.functions.finish();
                     *publish = last;
                     return Ok(revision);
                 }
@@ -883,7 +882,6 @@ impl<'p> PendingRevision<'_, 'p> {
             target,
             policy,
             constraints: plan.cx.constraints.into_complete(),
-            functions: plan.cx.functions.finish(),
             slots,
             by_name,
             ir: ir.clone(),

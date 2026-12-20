@@ -6794,10 +6794,24 @@ pub fn check_parallel<'a>(
     library: Option<&super::kernel::LibraryKernel>,
     schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let fills = check_program_bodies(st, p, search, library, schedule.into(), None)?;
+    let (fills, _) = check_program_bodies(st, p, search, library, schedule.into(), None)?;
     Ok(named(p, fills))
 }
 
+/// Positions returned by the same successful check as the body judgments.
+/// An index carries no permission to reuse those judgments.
+pub type FunctionPositions = std::sync::Arc<super::functions::Directory>;
+
+pub fn check_indexed(
+    st: &mut Store,
+    p: &Program,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<FunctionPositions> {
+    check_program_bodies(st, p, None, library, threads.into(), None).map(|(_, directory)| directory)
+}
+
+type Indexed = (Answers, FunctionPositions);
 type Answers = Vec<(Slot, BodyFills)>;
 
 fn named(p: &Program, fills: Answers) -> super::Fills {
@@ -6823,9 +6837,20 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    let fills = check_program_bodies(st, p, Some(search), library, threads.into(), None)?;
+    check_and_fill_indexed(st, p, search, library, threads).map(drop)
+}
+
+pub fn check_and_fill_indexed(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<FunctionPositions> {
+    let (fills, directory) =
+        check_program_bodies(st, p, Some(search), library, threads.into(), None)?;
     apply_fills(st, p, fills);
-    Ok(())
+    Ok(directory)
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
@@ -6990,7 +7015,17 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        let fills = check_program_bodies(
+        self.check_and_fill_indexed(st, p, schedule)
+            .map(|(count, _)| count)
+    }
+
+    pub fn check_and_fill_indexed<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<(usize, FunctionPositions)> {
+        let (fills, directory) = check_program_bodies(
             st,
             p,
             Some(&self.search),
@@ -6999,7 +7034,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             Some(&mut self.session),
         )?;
         apply_fills(st, p, fills);
-        Ok(self.session.reused)
+        Ok((self.session.reused, directory))
     }
 
     pub fn admission_work(&self) -> AdmissionWork {
@@ -7055,8 +7090,17 @@ impl Session {
         p: &Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        check_program_bodies(st, p, None, None, schedule.into(), Some(self))?;
-        Ok(self.reused)
+        self.check_indexed(st, p, schedule).map(|(count, _)| count)
+    }
+
+    pub fn check_indexed<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<(usize, FunctionPositions)> {
+        let (_, directory) = check_program_bodies(st, p, None, None, schedule.into(), Some(self))?;
+        Ok((self.reused, directory))
     }
 }
 
@@ -7470,7 +7514,7 @@ impl Session {
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
         plan: BodySchedule<'_>,
-    ) -> Option<Chk<Answers>> {
+    ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
         // The library prefix has already been checked in this store.
@@ -7484,7 +7528,8 @@ impl Session {
             return None;
         }
         let edits = base.bodies.client_changes(&p.bodies)?;
-        let functions = Functions::retained(p, base.directory.clone());
+        let directory = base.directory.clone();
+        let functions = Functions::retained(p, directory.clone());
         let mut jobs = Vec::with_capacity(edits.len());
         let mut names = std::collections::HashSet::new();
         for &i in &edits {
@@ -7553,7 +7598,7 @@ impl Session {
         };
         self.runtime.as_mut().unwrap().bodies = p.bodies.clone();
         fills.append(&mut replay);
-        Some(Ok(fills))
+        Some(Ok((fills, directory)))
     }
 }
 
@@ -7564,7 +7609,7 @@ fn check_program_bodies(
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     mut session: Option<&mut Session>,
-) -> Chk<Answers> {
+) -> Chk<Indexed> {
     let base = match library {
         None => None,
         Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
@@ -7585,6 +7630,7 @@ fn check_program_bodies(
         defined,
     } = function_bodies(p, base)?;
     let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
+    let directory = functions.directory.clone();
     let runtime = (session.is_some()
         && base.is_some_and(|lib| lib.definitions.len() == p.definitions.len())
         && p.fns.shared_clients()
@@ -7799,9 +7845,9 @@ fn check_program_bodies(
         session.reused = reused;
         session.runtime = runtime;
         fills.append(&mut replay);
-        return Ok(fills);
+        return Ok((fills, directory));
     }
-    check_local(st, k, bodies, search, plan, None)
+    check_local(st, k, bodies, search, plan, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may

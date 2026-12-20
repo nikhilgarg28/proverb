@@ -138,7 +138,13 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
-            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64, None).unwrap();
+            let cx = Cx::new(
+                st,
+                &broken,
+                proverb_target::Target::LITTLE_64,
+                c::Functions::new(&broken).into_positions(),
+            )
+            .unwrap();
             let Err(e) = link::lower_one(&cx, Specialization::AlwaysSpecialize, &instance) else {
                 panic!("{name}: no error at {path:?}");
             };
@@ -396,7 +402,13 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     // while removing and restoring the callee definition.
     let mut without = p.clone();
     without.bodies.retain(|(name, _)| name != "id");
-    let missing = Cx::new(cx.st, &without, cx.target, None).unwrap();
+    let missing = Cx::new(
+        cx.st,
+        &without,
+        cx.target,
+        c::Functions::new(&without).into_positions(),
+    )
+    .unwrap();
     assert!(missing.body("id").is_none());
     assert_eq!(
         constraints.update(&missing, std::iter::once("id")),
@@ -496,4 +508,46 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
             "{spec:?}: keep still calls ghost"
         );
     }
+}
+
+#[test]
+fn erasure_shares_current_checked_positions_across_rejection_and_reordering() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "trait-values-a-closed-type-parameter-given-for-a-closed-parameter.accept.json",
+    );
+    let mut session = c::check::Session::default();
+    let check = |st: &mut _, p: &c::Program, session: &mut _| {
+        let (checked, _) = Checked13::in_session(st, p, session, 1).unwrap();
+        let plan = Erasure::new(
+            &checked,
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysShare,
+        )
+        .unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &checked.functions,
+            &plan.cx.functions
+        ));
+        for (i, name) in p.fns.names().enumerate() {
+            assert_eq!(plan.cx.fn_id(name), Some(i));
+            assert_eq!(
+                plan.cx.body_slot(name),
+                p.bodies.names().position(|n| n == name)
+            );
+        }
+        checked.functions
+    };
+    let first = check(&mut st, &p, &mut session);
+    let mut broken = p.clone();
+    broken.bodies.push(p.bodies[0].clone());
+    assert!(Checked13::in_session(&mut st, &broken, &mut session, 1).is_err());
+    let name = p.bodies.name(0).to_owned();
+    p.bodies.make_mut().swap(0, 1);
+    let second = check(&mut st, &p, &mut session);
+    assert_eq!(first.positions(&name).unwrap().1, Some(0));
+    assert_eq!(second.positions(&name).unwrap().1, Some(1));
+    let clean = Checked13::new(&mut st, &p).unwrap();
+    assert_eq!(clean.functions.positions(&name), second.positions(&name));
 }

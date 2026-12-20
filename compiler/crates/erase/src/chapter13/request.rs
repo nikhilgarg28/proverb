@@ -88,11 +88,7 @@ impl<'p> Erasure<'p> {
         checked: &Checked13<'p>,
         target: proverb_target::Target,
         policy: Specialization,
-        prior: Option<(
-            body::Constraints,
-            super::functions::Rows,
-            &c::check::Changes,
-        )>,
+        prior: Option<(body::Constraints, &c::check::Changes)>,
         projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
@@ -104,14 +100,12 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different pointer width",
             ));
         }
-        let (prior, rows) = match prior {
-            Some((graph, rows, edits)) => (
-                Some((graph, edits)),
-                edits.declarations_reused.then_some(rows),
-            ),
-            None => (None, None),
-        };
-        let mut cx = Cx::new(checked.st, checked.program, target, rows)?;
+        let mut cx = Cx::new(
+            checked.st,
+            checked.program,
+            target,
+            checked.functions.clone(),
+        )?;
         let mut changed = HashSet::new();
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {

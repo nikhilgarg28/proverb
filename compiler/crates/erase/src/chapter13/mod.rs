@@ -66,6 +66,7 @@ fn rejected(e: c::error::CoreError) -> Error {
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
+    functions: c::check::FunctionPositions,
     st: &'p proverb_store::terms::Store,
     program: &'p c::Program,
 }
@@ -79,13 +80,24 @@ impl<'p> Checked13<'p> {
         session: &mut c::check::Session,
         threads: usize,
     ) -> std::result::Result<(Self, usize), c::error::CoreError> {
-        let reused = session.check(st, program, threads)?;
-        Ok((Self { st, program }, reused))
+        let (reused, functions) = session.check_indexed(st, program, threads)?;
+        Ok((
+            Self {
+                st,
+                program,
+                functions,
+            },
+            reused,
+        ))
     }
 
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(st, program).map_err(rejected)?;
-        Ok(Checked13 { st, program })
+        let functions = c::check::check_indexed(st, program, None, 1).map_err(rejected)?;
+        Ok(Checked13 {
+            st,
+            program,
+            functions,
+        })
     }
 
     /// Recheck a serialized program. Supplied proofs must stand on
@@ -96,8 +108,12 @@ impl<'p> Checked13<'p> {
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        c::check::check_parallel(st, program, None, library, threads)?;
-        Ok(Self { st, program })
+        let functions = c::check::check_indexed(st, program, library, threads)?;
+        Ok(Self {
+            st,
+            program,
+            functions,
+        })
     }
 
     /// Check a program whose holes elaboration's `search` fills, in one
@@ -132,8 +148,12 @@ impl<'p> Checked13<'p> {
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        c::check::check_and_fill(st, program, search, library, threads)?;
-        Ok(Checked13 { st, program })
+        let functions = c::check::check_and_fill_indexed(st, program, search, library, threads)?;
+        Ok(Checked13 {
+            st,
+            program,
+            functions,
+        })
     }
 
     pub fn program(&self) -> &'p c::Program {
@@ -156,7 +176,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     // Positions are meaningful only within a Core-validated ordered namespace.
-    functions: functions::Functions,
+    functions: c::check::FunctionPositions,
     track_reads: bool,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
@@ -237,7 +257,7 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
-        prior: Option<functions::Rows>,
+        functions: c::check::FunctionPositions,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
@@ -246,7 +266,7 @@ impl<'p> Cx<'p> {
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
-            functions: functions::Functions::new(p, prior),
+            functions,
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),

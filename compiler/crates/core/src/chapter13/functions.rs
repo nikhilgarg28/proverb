@@ -17,10 +17,25 @@ pub(super) struct Function<'p> {
 /// The index owns positions, never references into a particular program.
 /// It can be used again after the checker proves the same name, signature
 /// and body positions. Ordinary construction still validates duplicates.
-pub(super) struct Directory {
+pub struct Directory {
     names: FxMap<String, usize>,
     slots: Vec<Option<Slot>>,
     order: Vec<usize>,
+}
+
+impl Directory {
+    /// Ordinary slots only. This requires neither a decoded signature
+    /// nor a body. Inline erased functions have no ordinary positions.
+    pub fn positions(&self, name: &str) -> Option<(usize, Option<usize>)> {
+        let &id = self.names.get(name)?;
+        let body = self.slots.get(id)?.map(|slot| {
+            let Slot::Ordinary(i) = slot else {
+                unreachable!()
+            };
+            i
+        });
+        Some((id, body))
+    }
 }
 
 pub struct Functions<'p> {
@@ -75,6 +90,10 @@ impl<'p> Functions<'p> {
             duplicate,
             body_error,
         }
+    }
+
+    pub fn into_positions(self) -> super::check::FunctionPositions {
+        self.directory
     }
 
     pub(super) fn retained(p: &'p Program, directory: std::sync::Arc<Directory>) -> Self {
