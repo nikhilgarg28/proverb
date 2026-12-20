@@ -4023,3 +4023,70 @@ to 1,489 / 1,853 ms. Through exit it was 1,791 / 2,173 to 1,797 / 2,033
 ms. Median paired cost through exit increased 50 ms with only 4/12
 wins. Median paired process tree CPU increased 36 ms. There is no
 demonstrated cold improvement.
+
+### M28 — replay retained instances before dispatch
+
+Compare 27c5da703 with replay after priority selection. Both use the
+same entries, dependencies and relocation. Misses still go to workers.
+The new scheduler test checks that hits can discover further hits and
+misses, including a promoted child. The existing sibling tests change
+real inputs and check fallback. The incremental suite limits lowering
+in the projected test target to 16 instances.
+
+Release driver with Jitter, prepared sysroots per binary, separate
+populated Gravel stores and warm OS caches. Use the M25 command above
+with two jobs on CPUs 0–3, two modules, method and range edits. Run
+eight fresh pairs for the endpoints and 40 at 10K, then another 100
+at 10K with the binaries reversed. Warm runs omit `--fresh`. Cells
+show median / p95 ms. Exit is additional time after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 15.77 / 18.68 | 86.19 / 94.83 | 88.41 / 96.12 | 8.24 / 17.75 |
+| 100 | AOT | candidate | 8 | 16.58 / 20.00 | 83.10 / 537.48 | 84.43 / 538.59 | 8.69 / 13.87 |
+| 100 | Jitter | baseline | 8 | 15.78 / 18.69 | 65.47 / 70.29 | 66.91 / 71.65 | 9.57 / 12.35 |
+| 100 | Jitter | candidate | 8 | 15.80 / 33.71 | 67.92 / 430.40 | 69.23 / 431.31 | 8.74 / 11.01 |
+| 10,000 | AOT | baseline | 40 | 15.62 / 22.22 | 84.50 / 313.21 | 85.23 / 319.31 | 8.00 / 12.54 |
+| 10,000 | AOT | candidate | 40 | 15.72 / 20.41 | 84.38 / 108.52 | 85.74 / 109.80 | 8.70 / 11.87 |
+| 10,000 | Jitter | baseline | 40 | 15.48 / 20.34 | 68.94 / 83.46 | 70.02 / 84.63 | 9.15 / 13.22 |
+| 10,000 | Jitter | candidate | 40 | 15.38 / 18.86 | 70.02 / 96.19 | 71.33 / 97.48 | 9.12 / 11.97 |
+| 10,000 | AOT | baseline repeat | 100 | 15.32 / 22.61 | 81.26 / 125.33 | 83.10 / 142.95 | 8.03 / 10.94 |
+| 10,000 | AOT | candidate repeat | 100 | 15.03 / 20.76 | 79.70 / 97.77 | 81.24 / 100.59 | 7.88 / 15.39 |
+| 10,000 | Jitter | baseline repeat | 100 | 14.82 / 18.09 | 66.64 / 84.77 | 68.02 / 85.90 | 8.63 / 12.24 |
+| 10,000 | Jitter | candidate repeat | 100 | 15.27 / 19.07 | 64.81 / 85.05 | 66.11 / 86.31 | 8.63 / 12.15 |
+| 100,000 | AOT | baseline | 8 | 17.44 / 26.96 | 87.94 / 118.68 | 89.38 / 120.59 | 7.60 / 11.49 |
+| 100,000 | AOT | candidate | 8 | 16.88 / 18.08 | 89.37 / 555.59 | 90.73 / 567.50 | 9.43 / 155.49 |
+| 100,000 | Jitter | baseline | 8 | 14.50 / 16.52 | 69.69 / 106.77 | 71.45 / 109.68 | 9.46 / 54.56 |
+| 100,000 | Jitter | candidate | 8 | 14.20 / 16.80 | 66.24 / 68.95 | 67.67 / 70.79 | 8.88 / 11.62 |
+| 100 | AOT | baseline warm | 30 | — | 32.97 / 63.57 | 34.29 / 64.70 | 11.14 |
+| 100 | AOT | candidate warm | 30 | — | 32.88 / 57.00 | 34.50 / 57.06 | 11.85 |
+| 100 | Jitter | baseline warm | 30 | — | 6.93 / 7.83 | 7.95 / 8.96 | 11.02 |
+| 100 | Jitter | candidate warm | 30 | — | 6.80 / 8.67 | 7.83 / 9.73 | 12.75 |
+| 10,000 | AOT | baseline warm | 30 | — | 36.22 / 40.63 | 37.58 / 41.99 | 178.71 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.31 / 54.10 | 38.52 / 55.16 | 154.68 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.35 / 9.16 | 8.43 / 10.44 | 166.40 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.59 / 11.11 | 8.87 / 12.21 | 164.62 |
+
+Across both launch orders, median combined erasure fell from 10.53
+to 9.14 ms for AOT (105/140 wins) and 10.95 to 9.39 for Jitter
+(119/140). The production pass remains a full miss. Median test check
+including erasure fell from 9.06 to 7.53 ms for AOT and 8.93 to
+7.49 for Jitter. The pooled AOT first result was 82.31 to 80.56 ms,
+p95 154.24 to 101.82. Median through exit was 92.55 to 90.07 and
+process tree CPU 115.05 to 112.98 ms.
+
+Jitter first result was 67.80 to 66.22 ms with just 74/140 wins.
+Median through exit was 78.30 to 76.72 and CPU 117.85 to 116.74 ms.
+First result p95 rose from 84.77 to 91.62 even as erasure p95 fell
+from 13.69 to 12.68. Within the slowest eight Jitter results, median
+image time rose from 4.92 to 29.61 ms, children from 10.27 to 16.38
+and test check from 11.74 to 24.89. The samples include large
+outliers on both binaries. Keep tail and warm AOT regressions open.
+
+Cold 10K first result plus additional exit in ms went from 1,783 + 200
+to 1,692 + 205 for AOT and 1,701 + 169 to 1,306 + 168 for Jitter.
+The repeat went from 1,786 + 169 to 1,837 + 174 for AOT and
+1,527 + 176 to 1,542 + 157 for Jitter. Two pairs cannot establish
+cold throughput. With limited disk space, recorded the small xtask
+control only. Serial / parallel Core check was 108.91 / 101.98 to
+109.09 / 77.15 ms and erase 3.45 / 2.68 to 3.30 / 3.29 ms.

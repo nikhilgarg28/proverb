@@ -63,7 +63,7 @@ pub fn discover<J: Send, T: Send, E>(
     work: impl Fn(J) -> T + Sync,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E> {
-    dispatch(roots, threads, route, || || &work, publish)
+    dispatch(roots, threads, route, |_| None, || || &work, publish)
 }
 
 /// As ordered, but fork a private state once per active worker. The
@@ -84,6 +84,7 @@ where
         0..count,
         threads,
         |i| owner(&key(*i)),
+        |_| None,
         fork,
         |i, r, _| publish(i, r),
     )
@@ -93,6 +94,7 @@ fn dispatch<J: Send, T: Send, E, Init, Worker>(
     mut roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
     route: impl Fn(&J) -> u8,
+    replay: impl FnMut(&J) -> Option<T>,
     fork: impl FnMut() -> Init,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -105,7 +107,7 @@ where
         threads,
         |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
         route,
-        |_| None,
+        replay,
         fork,
         publish,
     )

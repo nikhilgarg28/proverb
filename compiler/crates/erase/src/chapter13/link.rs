@@ -55,6 +55,7 @@ pub(crate) fn link(
         cx,
         Roots::All(foreign),
         threads.into(),
+        |_| None,
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
         |_, _, _| {},
@@ -93,11 +94,12 @@ impl From<Function> for Candidate<'_> {
 
 /// The collector determines discovery, relocation and diagnostic order.
 /// One-shot producers move their function and slots here. Live producers
-/// copy the function on a worker and lend the slots from the retained entry.
+/// replay hits in place and lend the slots from the retained entry.
 pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     plan: c::check::BodySchedule<'_>,
+    replay: impl FnMut(&Instance) -> Option<Result<(F, M)>>,
     produce: impl Fn(Instance) -> Result<(F, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
     mut retain: impl FnMut(M, Relocations, bool),
@@ -138,10 +140,11 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
-    plan.schedule.discover(
+    plan.schedule.discover_with_replay(
         instances.into_iter(),
         shard,
         |inst| inst.key.scheduling_key(plan),
+        replay,
         produce,
         |_, result, instances| {
             let (function, metadata) = result?;

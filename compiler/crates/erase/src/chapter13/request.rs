@@ -160,6 +160,7 @@ impl<'p> Erasure<'p> {
             &self.cx,
             link::Roots::Selected(roots),
             schedule,
+            |_| None,
             |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
             |slots| slots,
             |_, _, _| {},

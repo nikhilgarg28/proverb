@@ -215,3 +215,9 @@ regression. New language features are outside these gates.
   [Measurements](compile-time-log.md) include exact worker controls,
   both experiments and the AOT tail regression. Loading still rebuilds
   the runtime trees. The initialization and demand-loading gates stay open.
+- M28 replays retained instance hits after priority selection and before
+  dispatch. The same publisher discovers imports and relocates all
+  instances. Median combined erasure now takes 9.39 ms for fresh Jitter
+  at 10K. The production target still lowers the library roots. The
+  [log](compile-time-log.md) includes cold and warm controls and the
+  Jitter tail increase.

@@ -202,11 +202,11 @@ impl LibraryInstances {
             link::Roots::All(None),
             threads.into(),
             |input| {
-                if let Some(old) = instances.and_then(|r| r.get(&input.key))
-                    && old.input == input
-                {
-                    return Ok((old.body.function.clone(), Source::Hit(&old.body.slots)));
-                }
+                let old = instances?.get(&input.key)?;
+                (old.input == *input)
+                    .then(|| Ok((old.body.function.clone(), Source::Hit(&old.body.slots))))
+            },
+            |input| {
                 let body = link::lower_one(cx, policy, &input)?;
                 if instances.is_none() && Self::exportable(cx, base, &input, &body) {
                     Ok((
@@ -765,7 +765,7 @@ impl<'p> PendingRevision<'_, 'p> {
             link::Roots::All(None),
             schedule,
             |input| {
-                if let Some((snapshot, slot, old)) = prior(&input) {
+                if let Some((snapshot, slot, old)) = prior(input) {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
                         // Signature misses keep the snapshot intact. Body-only
@@ -780,14 +780,20 @@ impl<'p> PendingRevision<'_, 'p> {
                                 globals: &snapshot.ir.types,
                             }
                         };
-                        return Ok((candidate, (old.clone(), hit)));
+                        return Some(Ok((candidate, (old.clone(), hit))));
                     }
                 }
                 if let Some(entry) = instances.and_then(|r| r.get(&input.key))
-                    && entry.input == input
+                    && entry.input == *input
                 {
-                    return Ok((entry.body.function.clone().into(), (entry.clone(), true)));
+                    return Some(Ok((
+                        entry.body.function.clone().into(),
+                        (entry.clone(), true),
+                    )));
                 }
+                None
+            },
+            |input| {
                 let body = link::lower_one(cx, policy, &input)?;
                 let function = body.function.clone();
                 let entry = Arc::new(Entry { input, body });

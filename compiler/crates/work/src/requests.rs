@@ -265,8 +265,22 @@ impl Schedule<'_> {
         work: impl Fn(J) -> T + Sync,
         publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
     ) -> Result<(), E> {
+        self.discover_with_replay(roots, route, key, |_| None, work, publish)
+    }
+
+    /// Probe after priority selection, before queueing work. Replayed
+    /// results publish in the same bounded window and can discover jobs.
+    pub fn discover_with_replay<J: Send, T: Send, E>(
+        self,
+        roots: impl ExactSizeIterator<Item = J>,
+        route: impl Fn(&J) -> u8,
+        key: impl Fn(&J) -> Key,
+        replay: impl FnMut(&J) -> Option<T>,
+        work: impl Fn(J) -> T + Sync,
+        publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let Some(requests) = self.requests else {
-            return super::discover(roots, self.threads, route, work, publish);
+            return super::dispatch(roots, self.threads, route, replay, || || &work, publish);
         };
         let mut jobs: VecDeque<_> = roots.map(Some).collect();
         requested(
@@ -285,7 +299,7 @@ impl Schedule<'_> {
                 }
                 (i, lane, job)
             },
-            |_| None,
+            replay,
             || || &work,
             publish,
         )
@@ -911,6 +925,50 @@ mod tests {
         assert_eq!(queue.dispatched(), 3);
         assert_eq!(reads.get(), 4);
         assert_eq!(&observed.into_inner().unwrap()[..4], [9997, 9998, 0, 1]);
+    }
+
+    #[test]
+    fn replayed_roots_discover_both_hits_and_misses() {
+        for threads in [1, 4] {
+            let queue = Requests::default();
+            let _child = queue.request(key(65), Priority::Blocking);
+            for requests in [None, Some(&queue)] {
+                let mut probes = vec![];
+                let mut published = vec![];
+                Schedule { threads, requests }
+                    .discover_with_replay(
+                        0..64,
+                        |_| 0,
+                        |&i| key(i),
+                        |&i| {
+                            probes.push(i);
+                            (i != 64).then_some(i)
+                        },
+                        |i| {
+                            assert_eq!(i, 64);
+                            i
+                        },
+                        |i, result, pending| {
+                            assert_eq!(i, result);
+                            published.push(i);
+                            if i == 0 {
+                                pending.push(64);
+                                pending.push(65);
+                            }
+                            Ok::<_, ()>(())
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(published, (0..66).collect::<Vec<_>>());
+                if requests.is_some() {
+                    assert!(
+                        probes.iter().position(|i| *i == 65) < probes.iter().position(|i| *i == 64)
+                    );
+                }
+                probes.sort_unstable();
+                assert_eq!(probes, published);
+            }
+        }
     }
 
     #[test]
