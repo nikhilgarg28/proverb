@@ -92,7 +92,7 @@ def report_tails(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tails", action="store_true", help="show phases for the slowest 5% of edits")
+    parser.add_argument("--tails", action="store_true", help="show phases for the slowest 5%% of edits")
     args = parser.parse_args()
     rows = collections.defaultdict(list)
     groups = collections.defaultdict(lambda: collections.defaultdict(list))

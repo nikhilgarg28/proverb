@@ -371,6 +371,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler")
     args = parser.parse_args()
+    # argparse expands percent escapes only when rendering the help text.
+    subprocess.run([sys.executable, Path(__file__).with_name("startup.py"), "--help"],
+                   stdout=subprocess.DEVNULL, check=True)
     for workload in ("unchanged", "edit-many", "call-chain", "edit-caller",
                      "edit-predicates", "edit-signature", "edit-static",
                      "edit-generic-body", "edit-generic-edge"):
