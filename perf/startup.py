@@ -45,7 +45,8 @@ def report_tails(rows):
         print("sample", row["sample"], " ".join(
             f"{key}={sample[key]:.2f}" for key in (
                 "result_ms", "startup.total", "startup.outside_session_ms",
-                "request.production-load", "request.production-check",
+                "startup.launch_ms", "startup.dispatch_ms", "startup.first_input_ms",
+                "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
                 "request.aot-link", "request.jitter-image", "request.children",
                 "cache.open", "cache.read", "cache.response", "cache.decode")

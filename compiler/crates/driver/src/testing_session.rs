@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, Weak};
 
-pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
+pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u64>) -> ExitCode {
+    let session_ns = crate::timings::monotonic_ns();
     let startup = std::time::Instant::now();
     let intervals = std::sync::Mutex::new(Vec::new());
     let record =
@@ -79,6 +80,11 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     let mut intervals = intervals.into_inner().unwrap();
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
+        let request_ns = if i == 0 && options.timings {
+            crate::timings::monotonic_ns()
+        } else {
+            None
+        };
         let mut timings = Timings::new();
         if options.timings {
             timings.wall = Some(Vec::new());
@@ -86,6 +92,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
                 // Before the first request, outside the coordinator clock.
                 intervals.sort_unstable_by_key(|v| v.1);
                 timings.stages.push(serde_json::json!({"stage":"session-startup","ms":startup.as_secs_f64()*1000.,
+                   "main_ns":main_ns,"session_ns":session_ns,"request_ns":request_ns,
                    "intervals": intervals.iter().map(|&(name,start,end,bytes)|serde_json::json!({"name":name,"start_ns":start,"end_ns":end,"input_bytes":bytes})).collect::<Vec<_>>() }));
             }
         }

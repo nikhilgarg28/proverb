@@ -25,6 +25,12 @@ def check_timeline(row):
     starts = row["fresh"] or not row["sample"]
     startup = records(row, "session-startup", int(starts))
     if starts:
+        if sys.platform == "linux":
+            trace = row["startup"]
+            gaps = sum(trace[name] for name in (
+                "launch_ms", "dispatch_ms", "first_input_ms", "completion_gap_ms"))
+            if abs(gaps - trace["outside_session_ms"]) > 0.000002:
+                raise RuntimeError(f"unaccounted process time {trace}")
         names = {span["name"] for span in startup[0]["intervals"]}
         required = {"identity", "prelude", "frontend-prefix", "instances"}
         if "build-library" in names and row["sample"]:

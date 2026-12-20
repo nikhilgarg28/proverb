@@ -1190,3 +1190,15 @@ starts in the suite, including logic predicates, must leave at least one
 row in each section unread. To test the guard on the earlier implementation,
 compare the predicate case before and after 31684c6b9. Mapping a row to
 its decoded definition before skipping the prefix forced every definition.
+
+#### Linux launch attribution
+
+On Linux the client and the compiler use the same monotonic clock. The
+first request partitions `outside_session_ms` into four disjoint times.
+`launch_ms` starts before preparing the process and ends on entry to
+Rust main, including dynamic linking. `dispatch_ms` covers argument and
+option processing up to session entry. `first_input_ms` covers the gap
+after initialization up to the first request timer, including waiting for
+input. `completion_gap_ms` ends when the client sees the completion event,
+including serialization, delivery and the small clock sampling gaps. Older
+binaries and other platforms keep the aggregate measurement.

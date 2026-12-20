@@ -1264,6 +1264,7 @@ dependencies = [
  "proverb-types",
  "proverb-work",
  "rayon-core",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

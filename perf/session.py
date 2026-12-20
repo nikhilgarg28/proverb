@@ -12,6 +12,26 @@ import tempfile
 import time
 
 
+def clock_ns():
+    if sys.platform == "linux":
+        return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+    return time.perf_counter_ns()
+
+
+def launch_breakdown(stage, start, complete, wall):
+    """Disjoint portions outside the startup and request timers."""
+    if stage.get("main_ns") is None:
+        return {}  # Older baselines and platforms without a shared clock.
+    main, session, request = (stage[k] for k in ("main_ns", "session_ns", "request_ns"))
+    ready = session + round(stage["ms"] * 1e6)
+    if not start <= main <= session <= ready <= request <= request + wall <= complete:
+        raise RuntimeError("invalid process and session clock ordering")
+    return {"launch_ms": (main - start) / 1e6,
+            "dispatch_ms": (session - main) / 1e6,
+            "first_input_ms": (request - ready) / 1e6,
+            "completion_gap_ms": (complete - request - wall) / 1e6}
+
+
 def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
     if backend:
@@ -48,7 +68,7 @@ def request(process, revision, start, expected, jitter, command="run"):
     print(command, file=process.stdin, flush=True)
     report = None
     for line in process.stdout:
-        now = time.perf_counter_ns()
+        now = clock_ns()
         event = json.loads(line)
         if event.get("event") == "finished":
             if report is not None or event.get("code") != expected or event.get("name") != "report":
@@ -80,6 +100,7 @@ def request(process, revision, start, expected, jitter, command="run"):
                 for stage in stages:
                     if stage["stage"] == "session-startup" and "intervals" in stage:
                         row["startup"] = startup_breakdown(stage)
+                        row["startup"].update(launch_breakdown(stage, start, now, previous))
                         # Includes process launch, transport and coordinator gaps.
                         row["startup"]["outside_session_ms"] = row["outside_ms"] - stage["ms"]
             return row
@@ -348,7 +369,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 previous = replacement
             if args.fresh:
                 before = os.times()
-            start = time.perf_counter_ns()
+            start = clock_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
@@ -406,12 +427,12 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                     if line.startswith("VmHWM:"):
                         row["driver_peak_kib"] = int(line.split()[1])
             if args.fresh or i == args.samples:
-                exiting = time.perf_counter_ns()
+                exiting = clock_ns()
                 process.stdin.close()
                 # The guest deliberately returns the edited value via Err.
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
-                row["process_exit_ms"] = (time.perf_counter_ns()-exiting)/1e6
+                row["process_exit_ms"] = (clock_ns()-exiting)/1e6
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across

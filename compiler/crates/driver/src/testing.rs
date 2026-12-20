@@ -619,7 +619,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     Ok((options, flags))
 }
 
-pub fn command(args: &[String]) -> ExitCode {
+pub fn command(args: &[String], main_ns: Option<u64>) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         #[cfg(feature = "jitter")]
@@ -636,7 +636,7 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     };
     if flags.session {
-        return session::serve(&options, &flags);
+        return session::serve(&options, &flags, main_ns);
     }
     let mut timings = Timings::new();
     let result = run(&options, &flags, &mut timings, None);

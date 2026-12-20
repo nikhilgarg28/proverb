@@ -1,6 +1,19 @@
 use serde_json::{Value, json};
 use std::time::Instant;
 
+/// Linux sessions share CLOCK_MONOTONIC with the benchmark client. Do
+/// not use wall-clock timestamps to stitch together separate processes.
+pub fn monotonic_ns() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::time::{ClockId, clock_gettime};
+        let now = clock_gettime(ClockId::Monotonic);
+        Some(now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 pub struct Timings {
     started: Instant,
     pub wall: Option<Vec<(&'static str, u64)>>,
