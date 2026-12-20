@@ -72,6 +72,12 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// For each instance in `tys` of a struct or enum whose type parameters
+    /// have trait bounds, what meets each bound, in the order of the
+    /// parameters and then of the bounds on each, where this declaration
+    /// writes it (`core.check.instance`, `core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

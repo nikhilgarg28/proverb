@@ -769,6 +769,13 @@ impl Env {
                     env.bound_traits
                         .insert(path.to_string(), bound_traits(&i.type_params));
                 }
+                t::DeclKind::Struct(t::StructDecl { type_params, .. })
+                | t::DeclKind::Enum(t::EnumDecl { type_params, .. })
+                    if type_params.iter().any(|q| !q.bounds.is_empty()) =>
+                {
+                    env.bound_traits
+                        .insert(path.to_string(), bound_traits(type_params));
+                }
                 _ => {}
             }
             match &d.kind {
@@ -4277,11 +4284,19 @@ impl Types<'_> {
                         }),
                     });
                 }
+                // a bounded instance carries what meets its bounds
+                // (`core.check.instance`, `elab.evidence`)
+                let evidence = match self.d.type_impls.iter().find(|(t, _)| *t == id) {
+                    Some((_, impls)) => {
+                        self.evidence_for_bounds(st, node, self.d.path_of(*path), impls)?
+                    }
+                    None => vec![],
+                };
                 c::Ty::Named {
                     name: self.path(*path),
                     args: self.tys_in(st, node, args, s)?,
                     indices: self.index_ids(st, node, indices)?,
-                    evidence: Default::default(),
+                    evidence: c::Evidence(evidence),
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },

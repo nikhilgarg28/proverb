@@ -180,9 +180,11 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
         .chain(&f.logical_results)
         .cloned()
         .collect();
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.owner = f.owner;
     e.equalities = &f.equalities;
+    e.assumed = &f.bounds;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
@@ -194,6 +196,7 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     } else {
         t::DeclKind::Fn(kind)
     };
+    e.type_impls(decl, &extra)?;
     Ok(e.finish(path, f.file, f.node, kind))
 }
 
@@ -300,9 +303,11 @@ pub fn emit_impl(
         local: store.into_local(),
         ..Body::default()
     };
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
     e.equalities = &imp.equalities;
+    e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
@@ -444,6 +449,7 @@ pub fn emit_impl(
         members,
         assoc_values,
     });
+    e.type_impls(decl, &extra)?;
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
 
@@ -514,6 +520,14 @@ struct Emit<'a> {
     return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    /// the declaration's bounds, under which what meets a bounded type
+    /// instance's bounds is found
+    assumed: &'a [crate::items::TraitApplication],
+    /// The instances of bounded structs and enums emitted, each with its
+    /// declaration and its arguments: [`Self::type_impls`] finds what
+    /// meets their bounds once the declaration is emitted.
+    bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -629,6 +643,9 @@ impl<'a> Emit<'a> {
             returning: None,
             return_value: None,
             equalities: &[],
+            assumed: &[],
+            bounded: Vec::new(),
+            type_impls: Vec::new(),
         }
     }
 
@@ -650,7 +667,53 @@ impl<'a> Emit<'a> {
             tys: self.tys,
             terms: self.terms,
             kind,
+            type_impls: self.type_impls,
         }
+    }
+
+    /// What meets the bounds of each bounded struct or enum instance the
+    /// declaration wrote (`TypedDecl.type_impls`, `core.check.evidence`):
+    /// found under its bounds, in its types and the more the search makes,
+    /// which `extra` holds and the view then reads. An instance first
+    /// written by that evidence itself has none recorded.
+    fn type_impls(
+        &mut self,
+        at: Node<'_>,
+        extra: &'a std::cell::OnceCell<crate::ty::Interner>,
+    ) -> R<()> {
+        if self.bounded.is_empty() {
+            return Ok(());
+        }
+        let bounded = std::mem::take(&mut self.bounded);
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let found: Vec<_> = bounded
+            .iter()
+            .map(|(_, item, args)| {
+                crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    args,
+                )
+            })
+            .collect();
+        let _ = extra.set(store.into_local());
+        self.view.local = extra.get().expect("set above");
+        for ((id, _, _), met) in bounded.iter().zip(found) {
+            let id = *id;
+            let mut refs = vec![];
+            for m in &met {
+                let Some(m) = m else {
+                    return unsupported(at, "a bounded type whose bounds are not met");
+                };
+                refs.push(self.impl_ref(at, m)?);
+            }
+            self.type_impls.push((id, refs));
+        }
+        self.bounded.clear();
+        Ok(())
     }
 
     // ---- tables ------------------------------------------------------
@@ -838,6 +901,9 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
+        // a bounded struct or enum instance, with its declaration and
+        // arguments (`Self::type_impls`)
+        let mut bounded = None;
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -909,6 +975,17 @@ impl<'a> Emit<'a> {
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
+                // a bounded instance carries what meets its bounds, found
+                // once the declaration is emitted (`core.check.instance`)
+                if args.is_none()
+                    && self
+                        .sigs
+                        .adts
+                        .get(&item)
+                        .is_some_and(|a| !a.bounds.is_empty())
+                {
+                    bounded = Some((item, parts.clone()));
+                }
                 // a logical parameter's argument is an index term,
                 // outside type identity (`types.logical.opaque`,
                 // `types.param.index`)
@@ -1021,7 +1098,13 @@ impl<'a> Emit<'a> {
             Kind::Unknown => return unsupported(at, "this type"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
-        Ok(self.intern(out))
+        let id = self.intern(out);
+        if let Some((item, parts)) = bounded
+            && !self.bounded.iter().any(|(t, ..)| *t == id)
+        {
+            self.bounded.push((id, item, parts));
+        }
+        Ok(id)
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -5994,6 +6077,7 @@ pub fn emit_adt(
     let decl = file.parsed.tree.node(it.node);
     require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(
         resolved,
         sigs,
@@ -6001,6 +6085,7 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
@@ -6123,6 +6208,7 @@ pub fn emit_adt(
             })
         }
     };
+    e.type_impls(decl, &extra)?;
     Ok(e.finish(path, adt.file, it.node, kind))
 }
 
