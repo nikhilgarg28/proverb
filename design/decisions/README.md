@@ -106,6 +106,7 @@ when it is out of date.
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
+| [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [Language subset end to end first; then every change as a vertical slice parser → Core; `str` in Core; `Seq` a plain std type](language-subset-end-to-end-first.md) | 2026-12-09 | plan | D10 |
