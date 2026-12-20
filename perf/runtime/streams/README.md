@@ -1,5 +1,7 @@
 # Whole-buffer codecs, JSON and a resizing map
 
+See [verified byte classifiers](CLASSIFY.md) for Base64, URL forms, MessagePack and UTF-8.
+
 See the [follow-up codec study](CODECS.md) for the current DEFLATE and zlib results.
 The measurements below describe [the original version](https://github.com/nikhilgarg28/proverb/tree/f85c9a3ce3ef3a934b21f678949850eb45fac6fc/perf/runtime/streams).
 

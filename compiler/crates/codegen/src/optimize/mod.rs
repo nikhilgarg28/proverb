@@ -2,6 +2,7 @@
 //! mutate the IR or make a candidate mandatory. A backend may decline any plan.
 mod affine;
 mod bounded;
+mod byte_map;
 mod facts;
 mod fuse;
 mod pipeline;
@@ -11,7 +12,8 @@ mod rolling;
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
-pub use bounded::Table;
+pub use bounded::{ByteMap, Table};
+pub use byte_map::DenseMap;
 pub use facts::{Projection, wrapping_constant};
 pub use fuse::Fusion;
 use proverb_erase::*;
@@ -27,6 +29,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Default)]
 pub struct Plan {
     pub table: Option<Table>,
+    byte_maps: Vec<ByteMap>,
+    dense: Option<DenseMap>,
     dependencies: Vec<usize>,
     pub reduction: Option<Reduction>,
     pub scalar: Option<Fusion>,
@@ -40,6 +44,7 @@ impl Plan {
     pub fn rewrite(&self, enabled: bool) -> Rewrite<'_> {
         Rewrite {
             original: self,
+            enabled,
             table: if enabled { self.table.as_ref() } else { None },
             body: if enabled {
                 self.scalar
@@ -68,6 +73,12 @@ impl Plan {
         };
         if bounded::candidate(f) {
             plan.table = bounded::table(p, &facts, &mut plan.dependencies);
+        }
+        if bounded::scan_candidate(p, f) {
+            plan.dense = byte_map::recognize(p, &facts);
+            if plan.dense.is_none() {
+                plan.byte_maps = bounded::byte_maps(p, f);
+            }
         }
         for info in &facts.loops {
             if let Some(fill) = affine::recognize(p, f, info) {
@@ -100,10 +111,24 @@ impl Plan {
 #[derive(Clone, Copy)]
 pub struct Rewrite<'a> {
     original: &'a Plan,
+    enabled: bool,
     pub table: Option<&'a Table>,
     body: Option<&'a Arc<Function>>,
 }
 impl<'a> Rewrite<'a> {
+    pub fn dense(self, site: StmtId) -> Option<&'a DenseMap> {
+        self.original
+            .dense
+            .as_ref()
+            .filter(|d| self.enabled && self.body.is_none() && d.site == site)
+    }
+    pub fn byte_maps(self) -> &'a [ByteMap] {
+        if self.enabled && self.body.is_none() {
+            &self.original.byte_maps
+        } else {
+            &[]
+        }
+    }
     pub fn body(self) -> Option<&'a Function> {
         self.body.map(Arc::as_ref)
     }
@@ -162,11 +187,9 @@ impl Prepared<'_> {
 
     pub fn table_candidate(&self, id: usize) -> bool {
         self.scalar_fusion
-            && self
-                .program()
-                .functions
-                .get(id)
-                .is_some_and(bounded::candidate)
+            && self.program().functions.get(id).is_some_and(|f| {
+                bounded::candidate(f) || bounded::scan_candidate(self.program(), f)
+            })
     }
 
     pub fn scalar_body(&self, id: usize) -> Option<Arc<Function>> {
@@ -296,6 +319,8 @@ mod tests {
             without_repeat: None,
             rank: None,
             table: None,
+            byte_maps: vec![],
+            dense: None,
             dependencies: vec![],
             scalar: Some(Fusion {
                 body: Arc::new(body),

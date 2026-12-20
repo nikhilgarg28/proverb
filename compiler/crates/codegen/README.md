@@ -112,6 +112,33 @@ budget discards the entire table. Limits include 48,000 interpreter steps,
 64 calls deep, eight callees and 4,096 memo entries per plan. The shared
 summary includes the fallback. LLVM can emit it in release mode.
 
+[Byte classifiers](src/optimize/bounded.rs) use the same evaluator over
+all 256 values of a verified by-value u8. Keep bytes distinct from words
+until the actual widening operation. Require an internal, call-free helper
+returning u32. Every path taken must terminate in the budget and return a
+byte-sized result. A single outlier, unsupported effect or possible trap
+discards the candidate. No input distribution or user-supplied contract
+licenses omitting an entry.
+
+There are two consumers. Both are tied to original statement IDs and
+disabled when a different scalar body is selected.
+
+* Inside a loop containing a backedge and a return, group direct calls by
+  callee. Offer at most four tables with a shared 48,000-step budget.
+  The loop shape and cost filter (five conditionals, at least one proved
+  arithmetic operation, up to 48 locals and 192 statements per helper)
+  concern profitability only. A separate 2,048-step walk bounds the
+  search for call sites. Other calls keep their original semantics.
+* For a [complete byte map](src/optimize/byte_map.rs), require the guarded
+  dynamic length, exact array capacities, same-index read and write,
+  pure narrowing, a zero start, the proved unit increment and no other
+  live state. A backend may process whole blocks if it preserves memory
+  dependencies and resumes the original loop at the first untouched byte.
+
+Both forms depend only on the caller and its direct callees. The existing
+patch invalidation covers the narrowing wrapper and classifier, even on
+a failed match. See the [workloads](../../../perf/runtime/streams/CLASSIFY.md).
+
 [Progression search](src/optimize/progression.rs) requires a complete
 private fill with value `i * d`, a positive bounded stride, and a matched
 lower or upper bound search. Check that the length times the largest

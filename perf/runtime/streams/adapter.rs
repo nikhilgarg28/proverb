@@ -49,7 +49,11 @@ fn main() {
         optimize: true,
         retain_ir: true,
     };
+    let prepared = prepared.with_scalar_fusion(args.get(4).is_none_or(|arg| arg != "control"));
     let out = emit_for_cpu(&prepared, &opt, None, args[3].parse().unwrap()).unwrap();
+    if args.len() > 4 {
+        println!("{}", out.analysis_ms);
+    }
     std::fs::write(&args[2], out.object).unwrap();
     std::fs::write(format!("{}.ll", args[2]), out.ir.unwrap()).unwrap();
 }

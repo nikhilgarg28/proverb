@@ -1,0 +1,15 @@
+// Map the input to a byte tape, including invalid symbols.
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 {
+        return 4294967295;
+    }
+    let mut i = 0usize;
+    while i < (n as usize) {
+        if i >= 2097152 {
+            break;
+        }
+        y[i] = u8::truncate(classify(x[i]));
+        i = i + 1;
+    }
+    n
+}
