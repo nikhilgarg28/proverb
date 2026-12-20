@@ -71,12 +71,15 @@ def check(row, workload, full):
                                               records(row, "checked-components"), strict=True):
                 saved = (base["reused"] + base["recomputed"]
                          - now["reused"] - now["recomputed"])
-                if saved < projection["omitted"]:
+                # A skipped file also omits its parent mod declaration.
+                if saved < projection["omitted"] - row.get("siblings", 0):
                     raise RuntimeError(f"only saved {saved} instances for {projection}")
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
-                    if not stage["paged"] or stage["modules"] != 2 or stage["interface_lookups"] > 8:
+                    if (not stage["paged"] or stage["modules"] != 2
+                            or stage["available_modules"] != 2 + row.get("siblings", 0)
+                            or stage["module_records"] > 4 or stage["interface_lookups"] > 8):
                         raise RuntimeError(f"lost cross-module interface selection {stage}")
                 for source in records(row, "snapshot-source"):
                     if (source["flattened"] or source["read_bytes"] >= source["total_bytes"] * 3 // 4
@@ -226,6 +229,8 @@ def main():
         for workload in ("edit-method", "edit-body"):
             run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
         run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
+        run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
+            "--siblings", "128")
     # Exercise both shared payloads and functions with distinct callee
     # identities under an independent fresh compiler comparison.
     for workload in ("edit-method", "call-chain"):

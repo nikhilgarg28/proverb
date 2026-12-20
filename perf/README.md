@@ -1045,6 +1045,11 @@ pages loaded through reporting. The 4,096-function cases and the
 archive and at most 96 KiB per target.
 At most eight distinct name lookups are allowed per target. Unchanged
 declarations follow saved edges without querying the name table.
+The `--siblings 128` variant adds 128 unrelated modules that each define
+another function named `caller`. Only two modules may be loaded and at
+most four path records decoded across the 130 files per target. Each
+skipped module accounts for one non-executable declaration in the
+omitted count. Its function must still save a full erasure.
 
 ```sh
 python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5

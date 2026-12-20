@@ -303,6 +303,13 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                           .replace("right(", "self::helpers::right(") + source[end:])
                 if not i:
                     (root / "src/helpers.prvb").write_text(helpers)
+                if args.siblings:
+                    source = "".join(f"mod peer{k};\n" for k in range(args.siblings)) + source
+                    if not i:
+                        for k in range(args.siblings):
+                            # A homonym of the unchanged test's actual target.
+                            (root / f"src/peer{k}.prvb").write_text(
+                                f"pub fn caller() -> u32 {{ {k}u32 }}\n")
             if args.ranges:
                 header = "fn read(&self) -> u32 { " if args.edit_method else "fn leaf() -> u32 { "
                 offset = source.index(header) + len(header)
@@ -329,6 +336,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                     raise RuntimeError("expected a checked source snapshot")
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.siblings:
+                row["siblings"] = args.siblings
             if args.callbacks:
                 row["callbacks"] = True
                 if jitter:
@@ -488,7 +497,11 @@ def main():
     parser.add_argument("--verify-incremental", action="store_true",
                         help="also check incremental results against fresh compiler work")
     parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--siblings", type=int, default=0,
+                        help="extra module files with identically named unrelated functions")
     args = parser.parse_args()
+    if args.siblings < 0 or args.siblings and not args.modules:
+        parser.error("--siblings needs --modules and a nonnegative file count")
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)

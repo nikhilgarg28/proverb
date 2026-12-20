@@ -432,8 +432,8 @@ run {"base":0,"snapshot":"<ID>","path":"src/lib.prvb","start":19,"end":20,"text"
 ```
 
 This request pins **all** module contents, including files that have since
-changed on disk. Manifests and module paths must still resolve. An obsolete
-ID, missing required page or unsupported edit fails the request. Use a
+changed on disk. Manifests and the paths of selected modules must still
+resolve. An obsolete ID, missing required page or unsupported edit fails the request. Use a
 plain `run` to compile the current disk state. The ID names the last complete
 base, so further fresh processes can propose independent edits against it.
 
@@ -611,8 +611,12 @@ can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
 On session startup the driver can hash the running executable and
-prepare the embedded frontend prefix alongside loading the checked
-library. The first timing report records the combined wall time as
+prepare the embedded frontend prefix and exported Core prelude alongside
+loading the checked library. Bundled source files parse concurrently
+before ordered module discovery. Core and elaboration decode in separate
+overlays over one validated frozen term store. The exact prelude prefix
+and every decoded term ID are still checked. The first timing report
+records the combined wall time as
 `session-startup`, outside the request clock.
 
 ### Checked declarations on restart
@@ -627,24 +631,34 @@ cache as for other build artifacts.
 
 The directory records module paths in loader order, declaration boundaries,
 the end of each eligible function header, roots and a sorted lookup table
-of name fingerprints. At publication the driver saves outgoing candidate
-slots for each declaration. Empty lists take no extra reads. On restart
-unchanged declarations follow those edges directly. Only the edited
+of name fingerprints. After resolution the driver translates direct function
+and module uses into declaration slots. Indirect uses retain a conservative
+set of matching candidates. Production and test graphs can differ because
+the production configuration excludes test bodies. Their common source ID
+covers ordered paths and bytes. Each target binds the ID to its own page
+hashes and configuration. Empty edge lists take no extra reads. On restart
+unchanged declarations follow their saved edges directly. Only the edited
 declaration probes the name table, once per distinct identifier fingerprint.
 A packed array of bucket boundaries narrows each probe to a contiguous
 range of about 128 names on average. Hash collisions retain all candidates.
 A slot has meaning only in that revision. A fresh
-request verifies module discovery and order and reuses the parser's
+request verifies selected module discovery and order and reuses the parser's
 single-body edit check. No header can change. An ordinary runtime caller
 sees the same declared interface and need not be restored solely because
 it called the edited function. The driver always visits the edited item,
 including an uncalled private function. It follows references from each
-active declaration's signature and current body. Every matching function
-is activated, including homonyms and fingerprint collisions. The ordinary
-resolver still decides what each occurrence denotes and checks visibility.
+active declaration's signature and current body. New uses activate every
+matching function, including homonyms and fingerprint collisions. The
+ordinary resolver still decides what each occurrence denotes and checks visibility.
 
 The roots include test declarations, other attributed functions, generics,
-types, inherent implementations and module declarations. Public functions
+types and inherent implementations. Pinned edits locate a module by
+path hash and exact path comparison. Ordered indexes locate declarations
+and parent module bindings. The driver reconstructs ancestor paths and
+referenced modules in loader order, leaving unrelated module records
+unopened. The `checked-components` timing reports `available_modules`,
+loaded `modules` and decoded `module_records`. Ordinary disk requests
+still check all files and module declarations. Public functions
 can be omitted only because these consumers produce no public library
 artifact. Logic, trait implementations, nested functions, imports, derives,
 conditional compilation and foreign declarations use the complete path.
