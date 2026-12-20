@@ -2113,3 +2113,33 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         "{errors}"
     );
 }
+
+#[test]
+fn extending_one_primitive_shares_other_receivers_and_isolates_siblings() {
+    use proverb_types::{IntTy, Kind};
+    use std::sync::Arc;
+
+    let (_, first) = after_prefix(PackageSource::from_example("fn main() -> u32 { 0 }"));
+    let (resolved, extended) = after_prefix(PackageSource::from_example(
+        "trait Read { fn read_local(self) -> u32; }
+         impl Read for u32 { fn read_local(self) -> u32 { self } }
+         fn main() -> u32 { 42u32.read_local() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(extended.errors(), 0, "{}", extended.render(&resolved));
+    let (_, sibling) = after_prefix(PackageSource::from_example("fn main() -> u32 { 1 }"));
+    let u32_key = Kind::Int(IntTy::U32);
+    let u64_key = Kind::Int(IntTy::U64);
+    let before = &first.sigs.primitive_methods;
+    let after = &extended.sigs.primitive_methods;
+    assert!(Arc::ptr_eq(&before[&u64_key], &after[&u64_key]));
+    assert!(Arc::ptr_eq(
+        &before[&u32_key],
+        &sibling.sigs.primitive_methods[&u32_key]
+    ));
+    assert!(!before[&u32_key].contains_key("read_local"));
+    assert_eq!(after[&u32_key]["read_local"].len(), 1);
+    for (name, candidates) in before[&u32_key].iter() {
+        assert_eq!(&after[&u32_key][name], candidates);
+    }
+}

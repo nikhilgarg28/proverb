@@ -447,6 +447,10 @@ impl ImplSig {
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
+/// Clients inherit the library's overloads. A local trait implementation
+/// extends only the affected receiver, preserving candidate order.
+type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
+
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
@@ -524,8 +528,7 @@ pub struct Sigs {
     #[serde(skip)]
     pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, Vec<ImplId>>,
     #[serde(skip)]
-    pub primitive_methods:
-        crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
+    pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -4324,9 +4327,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                         .or_default()
                         .push((implementation, (f, owner)));
                 } else {
-                    out.primitive_methods
-                        .entry(head)
-                        .or_default()
+                    std::sync::Arc::make_mut(out.primitive_methods.entry(head).or_default())
                         .entry(name)
                         .or_default()
                         .push((f, owner));

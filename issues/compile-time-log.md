@@ -4808,3 +4808,92 @@ The recorded small xtask serial / parallel check times were 103.61 /
 3.62 / 2.07 and 4.63 / 2.29 ms respectively. The previous commit's
 after measurement provides the baseline. Storage limited this control
 to small.
+
+### M27 — share primitive method candidates by receiver
+
+Compare 6450f5249 with copy-on-write overload tables. In a local probe
+of the organized library, cloning and dropping all merged signatures
+took 208 µs per iteration over 200 iterations. The primitive method
+index alone took 185 µs and the interner 4 µs in separate loops.
+The table still records its existing dependency on lookup. Clients
+clone handles per receiver. Indexing the first method of an added
+implementation detaches just that receiver. A module spec fold can
+still rebuild the index. No changes to the persistent representation.
+
+Use the [startup worker protocol](#m25--share-the-startup-workers)
+with alternating release binaries, separate prepared roots and Gravel
+stores, warm OS cache and two jobs on CPUs 0–3. Repeat at 10K with
+the host probe. Warm trials use 100 and 10K functions. Cells give
+median / p95 ms. Exit is additional time once per process. The
+eight-pair p95 is the maximum.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.73 / 19.20 | 66.19 / 88.62 | 68.15 / 90.22 | 7.53 / 11.49 |
+| 100 | AOT | candidate | 8 | 13.90 / 24.28 | 72.42 / 703.15 | 73.77 / 711.36 | 5.22 / 13.97 |
+| 100 | Jitter | baseline | 8 | 15.44 / 28.63 | 58.07 / 516.35 | 59.46 / 520.27 | 8.35 / 15.67 |
+| 100 | Jitter | candidate | 8 | 13.21 / 16.64 | 51.62 / 61.84 | 52.93 / 63.01 | 6.37 / 7.25 |
+| 10,000 | AOT | baseline | 100 | 13.47 / 18.31 | 67.42 / 91.75 | 68.73 / 93.52 | 6.38 / 10.54 |
+| 10,000 | AOT | candidate | 100 | 12.88 / 19.44 | 65.42 / 96.94 | 66.86 / 101.14 | 5.50 / 8.52 |
+| 10,000 | Jitter | baseline | 100 | 12.98 / 16.93 | 51.28 / 71.61 | 52.56 / 72.85 | 6.69 / 10.53 |
+| 10,000 | Jitter | candidate | 100 | 12.20 / 16.93 | 49.44 / 63.57 | 50.70 / 64.81 | 5.93 / 8.21 |
+| 10,000 | AOT | baseline repeat | 100 | 14.00 / 24.70 | 73.21 / 108.67 | 74.56 / 109.98 | 6.78 / 10.98 |
+| 10,000 | AOT | candidate repeat | 100 | 12.84 / 22.84 | 70.71 / 216.03 | 72.21 / 226.14 | 6.00 / 10.08 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.18 / 22.99 | 52.53 / 74.99 | 53.93 / 76.16 | 6.86 / 9.34 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.75 / 17.88 | 52.10 / 67.80 | 53.45 / 69.42 | 6.37 / 16.19 |
+| 10,000 | AOT | baseline repeat reversed | 100 | 12.65 / 18.10 | 66.12 / 113.21 | 67.74 / 114.50 | 6.25 / 10.24 |
+| 10,000 | AOT | candidate repeat reversed | 100 | 12.11 / 18.91 | 64.21 / 87.04 | 65.71 / 89.27 | 5.37 / 8.64 |
+| 10,000 | Jitter | baseline repeat reversed | 100 | 13.05 / 22.00 | 52.13 / 80.00 | 53.68 / 81.53 | 7.11 / 23.71 |
+| 10,000 | Jitter | candidate repeat reversed | 100 | 12.38 / 18.91 | 50.13 / 94.49 | 51.47 / 95.10 | 6.42 / 13.64 |
+| 100,000 | AOT | baseline | 8 | 14.20 / 214.51 | 71.71 / 348.30 | 73.12 / 349.06 | 6.35 / 6.88 |
+| 100,000 | AOT | candidate | 8 | 13.11 / 16.89 | 68.89 / 76.81 | 70.15 / 78.52 | 5.34 / 6.58 |
+| 100,000 | Jitter | baseline | 8 | 13.12 / 33.24 | 67.62 / 95.48 | 68.93 / 96.95 | 6.82 / 18.54 |
+| 100,000 | Jitter | candidate | 8 | 16.16 / 29.31 | 65.76 / 1021.33 | 67.81 / 1029.45 | 8.97 / 23.45 |
+| 100 | AOT | baseline warm | 30 | — | 33.85 / 54.26 | 35.01 / 55.67 | 9.65 |
+| 100 | AOT | candidate warm | 30 | — | 35.30 / 118.99 | 36.92 / 141.24 | 12.40 |
+| 100 | Jitter | baseline warm | 30 | — | 6.53 / 13.52 | 7.63 / 14.53 | 11.78 |
+| 100 | Jitter | candidate warm | 30 | — | 6.59 / 16.72 | 7.68 / 17.69 | 9.25 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.04 / 44.42 | 40.29 / 45.93 | 173.93 |
+| 10,000 | AOT | candidate warm | 30 | — | 37.87 / 58.04 | 39.27 / 59.39 | 177.60 |
+| 10,000 | Jitter | baseline warm | 30 | — | 8.47 / 14.44 | 9.72 / 15.45 | 169.29 |
+| 10,000 | Jitter | candidate warm | 30 | — | 8.71 / 20.88 | 9.99 / 20.99 | 174.84 |
+
+The first two 10K trials gave combined median type checking times of
+5.23 to 4.68 ms AOT and 5.35 to 4.67 Jitter across both targets.
+Resolution stayed within 0.01 ms and peak driver RSS within 0.1 MiB.
+The sharing test requires pointer identity for an unchanged receiver
+after a client adds a trait method to another receiver. It checks
+candidate order, actual use and isolation from two sibling checks.
+Run from `compiler/` with
+`cargo test --release --locked -p proverb-types --test types -- extending_one_primitive`.
+
+In the second trial AOT p95 rose from 108.67 to 216.03 ms. The six
+slowest candidate edits overlapped independent fixed work on CPU 4
+taking 6.04–25.24 times its median CPU time. The slowest three
+baseline edits also overlapped slow probes. Keep every observation.
+In the eight-pair 100K trial one Jitter edit spent 501 ms running
+children, 150 checking the test target including erasure and 115
+preparing the image. All other candidate edits were below 75 ms for
+that runner. This trial had no probe.
+
+Six cold pairs at 10K alternating argument order gave median first
+results of 1620 to 1512 ms AOT and 1671 to 1587 Jitter. Process-tree
+CPU went from 2660 to 2488 and 2583 to 2485 ms respectively. Warm
+10K Jitter median stayed below 10 ms but p95 rose on both runners.
+
+Reverse binary arguments and corresponding sysroots with the probe
+for the third trial. AOT p95 then fell and Jitter p95 rose. Pooling
+all 300 pairs per runner, AOT first-result median / p95 went from
+68.57 / 107.52 to 66.76 / 108.58 ms and Jitter from 51.88 / 77.34
+to 50.88 / 69.54. Median time through exit fell from 76.77 to 74.21
+and 60.39 to 58.42 ms. Median process-tree CPU fell from 95.97 to
+92.63 and 95.03 to 92.98 ms. Combined type checking went from 5.13
+to 4.58 and 5.31 to 4.66 ms. Sharing begins when the client imports
+the prefix. Attribute no initialization improvement to this mechanism.
+
+Use the preceding commit's after control as the baseline for
+`cargo xtask bench --record --only small`. Limited storage allowed the
+small control. Serial / parallel check times went from 122.03 / 109.70
+to 110.08 / 91.39 ms and erasure from 4.63 / 2.29 to 3.23 / 1.85.
+All 131 type tests, seven sysroot tests, eight restart tests, 52
+driver tests and 35 incremental workloads passed.

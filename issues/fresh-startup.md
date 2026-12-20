@@ -284,3 +284,9 @@ regression. New language features are outside these gates.
   needs at most two full searches. See the [results](compile-time-log.md#m26--retain-exact-snapshot-name-lookups)
   for the discarded batch experiment, warm AOT tails and fresh Jitter
   regression. Aggregate reads and overall latency remain above target.
+- M27 shares primitive overloads per receiver across clients of a
+  library prefix. The first 200 pairs at 10K saved 0.56 ms AOT and
+  0.68 ms Jitter in median type checking across both targets.
+  The [measurements](compile-time-log.md#m27--share-primitive-method-candidates-by-receiver)
+  include the larger AOT tails. Restoring the prefix still builds
+  this index and each client still copies the outer receiver map.

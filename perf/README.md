@@ -1011,6 +1011,11 @@ through AOT and Jitter. Every request checks its guest result. A separate
 verification pass compares with fresh compilation across edits that move
 positions, change calls, reverse declarations and edit methods.
 
+Check library method sharing directly from `compiler/` with
+`cargo test --release --locked -p proverb-types --test types -- extending_one_primitive`.
+A new implementation on one primitive must leave an unrelated receiver's
+table shared. A sibling client still sees the original overloads.
+
 Work budgets run on warm requests. They check the production and test
 targets separately. A repeated unchanged request must reuse its work.
 Changing a leaf, caller, generic edge, predicate, signature, static or many
