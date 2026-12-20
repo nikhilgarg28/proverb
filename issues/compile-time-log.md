@@ -6123,3 +6123,99 @@ cold AOT regression.
 The recorded small standalone xtask benchmark measured serial / parallel
 checking 109.00 / 103.25 → 106.13 / 93.77 ms and erasure 5.11 / 2.44 →
 3.85 / 1.84 ms. These standalone stages do not measure restoration.
+
+### M24 — Isolate compiler identity cost
+
+On 27851c1fe use a release probe on CPUs 0–3 with the same prepared
+sysroot. Shuffle six modes for 80 rounds, one process per sample.
+Time `prepare_session` with an empty callback, the driver's BLAKE3
+`update_mmap_rayon` on a pinned hard link alone on four scoped workers,
+and both together. Median internal wall times were 7.61, 6.90 and
+12.96 ms. Whole process user / system CPU was 12.65 / 7.31,
+14.05 / 5.41 and 25.72 / 10.97 ms. Replacing the hash input with
+sparse files of 4, 16 and 28 MiB gave 8.00, 9.33 and 10.79 ms
+combined. Those inputs estimate sensitivity only.
+
+Setting opt-level to s for proverb-driver alone shrank the release
+binary from 40,712,088 to 38,304,104 bytes. In 50 alternating 10K
+pairs Jitter first result went from 36.66 / 63.71 to 38.17 / 86.28
+ms median / p95. AOT moved from 59.26 / 81.01 to 58.85 / 73.86.
+Discard that setting. Keep exact hashing of the running image.
+
+### M28 — Share checked function positions with erasure
+
+The previous release built ordinary signature and body positions in
+Core and again in erasure, twice per projected edit across the two
+targets. Erasure could also build another table after moving a body.
+Pass the successful check's immutable positions through Checked13
+to the erasure plan. A sparse check already verifies names and slots
+before retaining the directory. A full check supplies its new directory
+even if the specialization graph survived the edit. Remove erasure's
+old index, its repair path and the direct hashbrown dependency.
+
+Compare 27851c1fe and 8575a1423 using the
+[startup worker protocol](#m25--share-the-startup-workers), release,
+two jobs on CPUs 0–3, separate prepared sysroots and Gravel stores,
+two-module explicit method edits and the packaged LLVM 19 runtime.
+Alternate within pairs. Probe CPU 4 on the fresh 10K repeat.
+Median / nearest-rank p95 in ms. Exit is the additional wait after
+completion, once per session for warm runs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.48 / 29.54 | 54.06 / 112.82 | 55.52 / 114.21 | 5.31 / 8.89 |
+| 100 | AOT | candidate | 8 | 11.45 / 21.98 | 61.81 / 388.60 | 63.14 / 405.40 | 4.89 / 104.87 |
+| 100 | Jitter | baseline | 8 | 11.58 / 16.59 | 32.44 / 37.17 | 34.81 / 38.39 | 3.81 / 6.42 |
+| 100 | Jitter | candidate | 8 | 11.59 / 15.21 | 33.97 / 39.62 | 36.05 / 40.90 | 3.95 / 5.74 |
+| 10,000 | AOT | baseline | 100 | 12.09 / 22.24 | 53.54 / 86.75 | 55.04 / 88.02 | 5.39 / 8.85 |
+| 10,000 | AOT | candidate | 100 | 12.20 / 17.14 | 53.26 / 67.47 | 54.64 / 68.69 | 5.21 / 9.81 |
+| 10,000 | Jitter | baseline | 100 | 12.38 / 17.83 | 35.08 / 68.98 | 36.34 / 70.60 | 4.68 / 15.27 |
+| 10,000 | Jitter | candidate | 100 | 12.11 / 21.47 | 33.94 / 62.23 | 35.31 / 63.71 | 4.72 / 8.25 |
+| 10,000 | AOT | baseline repeat | 100 | 11.89 / 16.53 | 53.93 / 78.30 | 55.22 / 82.94 | 5.29 / 11.76 |
+| 10,000 | AOT | candidate repeat | 100 | 11.92 / 17.91 | 53.07 / 76.35 | 54.72 / 77.88 | 5.18 / 10.10 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.36 / 21.07 | 38.41 / 62.10 | 40.29 / 63.56 | 6.22 / 11.23 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.82 / 19.60 | 37.15 / 58.63 | 38.59 / 59.91 | 6.00 / 13.41 |
+| 100,000 | AOT | baseline | 8 | 9.80 / 12.72 | 49.63 / 59.57 | 51.52 / 61.00 | 5.11 / 17.03 |
+| 100,000 | AOT | candidate | 8 | 11.63 / 14.17 | 51.28 / 61.86 | 52.70 / 63.15 | 5.03 / 5.91 |
+| 100,000 | Jitter | baseline | 8 | 10.69 / 16.73 | 34.87 / 46.34 | 36.25 / 47.51 | 4.11 / 8.45 |
+| 100,000 | Jitter | candidate | 8 | 11.53 / 14.86 | 32.83 / 47.32 | 34.12 / 48.50 | 4.50 / 7.20 |
+| 100 | AOT | baseline warm | 30 | — | 35.65 / 47.70 | 37.00 / 48.90 | 14.36 |
+| 100 | AOT | candidate warm | 30 | — | 37.25 / 48.74 | 38.47 / 50.19 | 22.83 |
+| 100 | Jitter | baseline warm | 30 | — | 6.03 / 10.16 | 7.27 / 11.42 | 13.10 |
+| 100 | Jitter | candidate warm | 30 | — | 6.28 / 13.07 | 7.51 / 14.64 | 9.09 |
+| 10,000 | AOT | baseline warm | 30 | — | 40.00 / 55.32 | 41.33 / 56.06 | 191.78 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.31 / 45.82 | 39.70 / 47.20 | 203.88 |
+| 10,000 | Jitter | baseline warm | 30 | — | 6.94 / 11.52 | 8.35 / 12.88 | 198.50 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.52 / 14.06 | 8.70 / 15.27 | 237.21 |
+
+Across the 200 fresh 10K pairs, combined Jitter erasure fell from
+0.76 / 2.35 to 0.54 / 1.02 ms, faster in 177 pairs. AOT erasure fell
+from 0.72 / 1.37 to 0.52 / 1.09, faster in 182 pairs. First result
+improved in 106 and 109 pairs respectively. The stage improvement
+is clearer than the total.
+
+Jitter first result 36.28 / 68.98 → 35.59 / 58.69 ms, through exit
+44.20 / 84.93 → 42.75 / 70.03 and process tree CPU 71.74 / 111.76 →
+69.73 / 101.75. Initialization took 12.42 / 21.19 and the two compiler
+passes together took 11.14 / 19.07. AOT first result 53.81 / 86.75 →
+53.10 / 75.37, through exit 61.04 / 95.65 → 59.91 / 84.76 and CPU
+79.19 / 125.35 → 77.69 / 113.26. Warm Jitter rose from 6.94 / 11.52
+to 7.52 / 14.06 with a paired median change of +0.07 ms. The 100
+function AOT sample included a 389 ms first result. Keep tails open.
+
+Cold 10K first result in six pairs rose from 1,501 to 1,804 ms Jitter
+and 1,546 to 1,616 ms AOT. Eight more pairs with the CPU 4 control
+gave 1,687 → 1,706 Jitter and 1,781 → 1,747 AOT. Across all 14 pairs
+Jitter median first result rose from 1,568 to 1,783 ms and CPU from
+2,502 to 2,716 ms. Median paired changes were +170 and +8 ms. AOT
+first result went from 1,644 to 1,708 ms and CPU from 2,696 to 2,601 ms
+with paired medians −58 and +43 ms. Cold Jitter needs further study.
+Its median paired erasure change was +3.52 ms. The two load intervals
+alone showed paired changes of +27 and +40 ms.
+
+The recorded small xtask standalone serial / parallel checks took
+119.71 / 116.64 → 128.12 / 128.22 ms, erasure 4.24 / 2.80 → 4.28 /
+2.33. Repeat the same two optimized xtask binaries with
+`bench-run --only small` for six alternating pairs on CPUs 0–3.
+Median checking 120.33 / 108.45 → 114.71 / 95.34 and erasure
+3.78 / 2.68 → 3.81 / 2.60 ms. These measure standalone stages.

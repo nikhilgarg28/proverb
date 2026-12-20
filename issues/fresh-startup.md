@@ -373,3 +373,10 @@ regression. New language features are outside these gates.
   erasure from 1.53 to 0.86 ms Jitter. First result improved from 40.22
   to 38.64 ms but p95 rose to 72.68. Initialization remained at 13.54 ms
   with 12.15 ms spent concurrently on executable identity.
+- M28 [passes the checked function directory to erasure](compile-time-log.md#m28--share-checked-function-positions-with-erasure).
+  Across 200 paired 10K edits, erasure went from 0.76 to 0.54 ms
+  Jitter. First result was 35.59 / 58.69 ms median / p95, warm
+  7.52 / 14.06 and fresh AOT 53.10 / 75.37. Initialization took
+  12.42 ms and compiler passes 11.14 ms. Keep cold Jitter open.
+  [Reducing driver size](compile-time-log.md#m24--isolate-compiler-identity-cost)
+  failed to improve the end-to-end Jitter comparison.

@@ -1146,10 +1146,10 @@ cargo --config 'profile.release.package.proverb-driver.strip="none"' build --rel
 That produces a different cache identity. Use separate populated caches
 when comparing these executables.
 
-On Linux the session startup budget leaves room for the two Core
-decoders. The identity pool uses at most four workers, with two on a
-four-CPU affinity set. A single CPU keeps the serial reader. Other
-commands hash with up to four workers. The driver unit test compares
+On Linux a prepared session hashes the running executable on the same
+scoped pool as the frontend and Core readers, with at most four workers.
+Other commands use up to four workers and fall back to a serial reader
+on a single CPU. The driver unit test compares
 both pool sizes with the serial digest and changes bytes at fixed size.
 
 ### Fresh process CPU control
@@ -1334,6 +1334,13 @@ names and generic membership do not decode a signature. A projected
 build follows the relevant generic calls on first demand for an ABI.
 It solves the same sharing constraints over the reachable graph. Retained
 revisions keep the full graph for subsequent invalidation.
+
+Core hands erasure the ordinary signature and body positions from
+the successful check. The release unit test
+`erasure_shares_current_checked_positions_across_rejection_and_reordering`
+requires the plan and checked revision to share one allocation. It
+rejects a duplicate, moves bodies without moving signatures and checks
+both the new positions and the still-pinned original directory.
 
 The `library-bodies` record counts mapped rows, distinct rows decoded
 through the end of the request, and rows loaded eagerly. Fresh Gravel
