@@ -16,7 +16,8 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
         match self.slot {
             Slot::Init(v) => v,
-            Slot::Uninit => unreachable(h),
+            // a ready cell holds a value
+            Slot::Uninit => unreachable(_),
         }
     }
 }

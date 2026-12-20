@@ -3657,6 +3657,29 @@ impl Types<'_> {
         if let Some((_, depth, ty)) = s.recursive_types.iter().rev().find(|(n, ..)| *n == e.node) {
             return Ok(super::holes::shift(ty, (s.binders.len() - depth) as u32));
         }
+        // a proof field of a snapshot: the proposition its shape states,
+        // at the snapshot's fields before it (`types.logical.snapshot`)
+        if let t::ExprKind::Field { base, field } = &e.kind
+            && let t::Ty::Snap(u) = self.d.ty(base.ty)
+            && let c::TmTree::Field { t: at, .. } = value
+            && let c::ShapeTree::Record { fields, .. } =
+                self.snapshot_shape(e.node, *u, &mut vec![])?
+            && let Some(j) = fields.iter().position(|(f, _)| f == field)
+            && let c::ShapeTree::Proof { prop } = &fields[j].1
+        {
+            let j = j as u32;
+            let before: Vec<String> = fields[..j as usize].iter().map(|(f, _)| f.clone()).collect();
+            return Ok(super::holes::map_free(prop, 0, &|k, d| {
+                if k < j {
+                    c::TmTree::Field {
+                        t: Box::new(super::holes::shift(at, d)),
+                        f: before[(j - 1 - k) as usize].clone(),
+                    }
+                } else {
+                    c::TmTree::Bound { i: k - j + d }
+                }
+            }));
+        }
         match &e.kind {
             t::ExprKind::Call { callee, .. } => self
                 .call_result_at(
@@ -4548,12 +4571,46 @@ impl Types<'_> {
         if !holes.is_empty() && matches!(self.d.ty(call.ty), t::Ty::Proof(_)) {
             return self.term(call, s);
         }
-        if !holes.is_empty() {
-            return unsupported(
-                call.node,
-                "`unfold!` of a logic fn whose body has proofs to find",
-            );
+        // The proofs the body leaves to find are left to find here, each
+        // at its own proposition, which the body states where it stands
+        // (`holes::written`): the search meets them under the same
+        // binders, and the kernel checks what it finds (`elab.hole`).
+        let mut renamed = vec![];
+        for h in holes {
+            let procedure = super::holes::procedure(h.id);
+            let id = match &mut s.holes {
+                Some(here) => {
+                    if here.len() >= super::holes::LIMIT as usize {
+                        return unsupported(call.node, "too many proof slots in one declaration");
+                    }
+                    let id = super::holes::request(here.len() as u32, procedure);
+                    here.push(super::holes::Hole {
+                        id,
+                        node: call.node,
+                        callee: h.callee.clone(),
+                    });
+                    id
+                }
+                None => {
+                    let Some(n) = s.next_id else {
+                        return unsupported(
+                            call.node,
+                            "`unfold!` of a logic fn whose body has proofs to find",
+                        );
+                    };
+                    s.next_id = Some(n + 1);
+                    super::holes::request(n, procedure)
+                }
+            };
+            renamed.push((h.id, c::TmTree::Hole { id }));
         }
+        let filled;
+        let value = if renamed.is_empty() {
+            value
+        } else {
+            filled = value.fill(&renamed);
+            &filled
+        };
         let lhs = self.term(call, s)?;
         // The call's own spine, its generic arguments included.
         let mut spine = vec![];
