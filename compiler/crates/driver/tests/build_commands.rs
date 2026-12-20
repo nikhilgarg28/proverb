@@ -7826,8 +7826,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
 /// library check does not ask the launcher to grant any permissions.
 #[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
     for (name, executable, code) in [
         (
             "impl-termination/derive-field-without.reject",
@@ -7875,44 +7873,97 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0250"),
         ),
     ] {
-        let w = Workspace::new();
-        let fixture: Value =
-            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
-                .unwrap();
-        let entry = proverb_testkit::package_fixture::materialize(
-            &w.0.join("case"),
-            fixture["entry"].as_str().unwrap(),
-            &serde_json::from_value(fixture["files"].clone()).unwrap(),
-        )
-        .unwrap();
-        let mut command = w.command(&["check", "--threads", "1", "--json"]);
-        command.current_dir(entry);
-        if executable {
-            command.arg("--executable");
-        }
-        let out = command.output().unwrap();
-        let Some(code) = code else {
-            assert!(out.status.success(), "{name}: {}", text(&out));
-            continue;
-        };
-        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
-        let diagnostic: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
-        let expected = &fixture["error"];
-        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
-        assert!(
-            std::path::Path::new(diagnostic["file"].as_str().unwrap())
-                .ends_with(expected["path"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
-        assert!(
-            diagnostic["message"]
-                .as_str()
-                .unwrap()
-                .contains(expected["contains"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
+        check_package_case(name, executable, code);
     }
+}
+
+/// RFC 0092's shared receiver cases. Exclusive fallback and chains
+/// carrying a fresh key beyond the first call are still pending.
+#[test]
+fn shared_receiver_lending_litmus() {
+    for (case, code) in [
+        ("shared.accept", None),
+        ("capture-free.accept", None),
+        ("direct-wins.accept", None),
+        ("earlier.accept", None),
+        ("siblings.accept", None),
+        ("no-retry.reject", Some("P0201")),
+        ("argument.reject", Some("P0200")),
+    ] {
+        check_package_case(&format!("receiver-lending/{case}"), false, code);
+    }
+}
+
+/// The same receiver adjustment must still check Ref::get's Copy bound.
+#[test]
+fn shared_receiver_lending_requires_copy_for_get() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_get\"\n");
+    let source = r#"
+struct Item { n: u32 }
+fn read(item: Item) -> Item { item.get() }
+"#;
+    w.write("src/lib.prvb", format!("#[derive(Copy)]{source}"));
+    success(w.run(&["check"]));
+
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0225") && log.contains("Copy") && log.contains("get"),
+        "{log}"
+    );
+    assert_eq!(log.matches("error[").count(), 1, "{log}");
+}
+
+fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    let w = Workspace::new();
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap()).unwrap();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    if executable {
+        command.arg("--executable");
+    }
+    let out = command.output().unwrap();
+    let Some(code) = code else {
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+    // A fixture may also warn about an unused argument.
+    let errors: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{name}: expected exactly one error, got {errors:?}");
+    };
+    let expected = &fixture["error"];
+    assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+    assert!(
+        std::path::Path::new(diagnostic["file"].as_str().unwrap())
+            .ends_with(expected["path"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected["contains"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
 }
 
 #[test]
