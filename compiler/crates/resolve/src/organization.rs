@@ -710,7 +710,24 @@ pub(crate) fn read_embedded_standard(
     package: PathBuf,
     sources: Vec<(String, String)>,
     cfg: &Configuration,
+    shipped: bool,
 ) -> io::Result<OrganizedCrate> {
+    // The bundled file set is fixed and complete. Parse independent files
+    // concurrently, then use the ordinary deterministic module traversal
+    // for configuration, visibility and diagnostics. A user-supplied std
+    // directory may contain files outside its module tree.
+    let mut ready = BTreeMap::new();
+    if shipped && sources.len() > 1 {
+        let mut order: Vec<_> = (0..sources.len()).collect();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(sources[i].1.len()));
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        for (path, parsed) in crate::in_parallel(order.len(), workers, |i| {
+            let (path, text) = &sources[order[i]];
+            (package.join(path), parse_module(text))
+        }) {
+            ready.insert(path, parsed);
+        }
+    }
     let embedded = sources
         .into_iter()
         .map(|(path, text)| (package.join(path), text))
@@ -721,7 +738,7 @@ pub(crate) fn read_embedded_standard(
         name,
         Some(embedded),
         cfg,
-        &mut |_, text| parse_module(text),
+        &mut |path, text| ready.remove(path).unwrap_or_else(|| parse_module(text)),
         false,
         None,
         None,

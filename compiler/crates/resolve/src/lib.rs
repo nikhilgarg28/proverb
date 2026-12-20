@@ -439,6 +439,7 @@ pub fn organized_foundation() -> organization::OrganizedCrate {
                 "foundation".into(),
                 files,
                 &Default::default(),
+                true,
             )
             .expect("the compiler embeds a complete foundation module tree")
         })
@@ -458,8 +459,14 @@ pub fn organized_standard(target: proverb_target::Target) -> organization::Organ
                 .map(|(path, text)| (path.to_string(), text.to_string()))
                 .collect();
             proverb_std::specialize(&mut files, target);
-            organization::read_embedded_standard("std", "std".into(), files, &Default::default())
-                .expect("the compiler embeds a complete standard module tree")
+            organization::read_embedded_standard(
+                "std",
+                "std".into(),
+                files,
+                &Default::default(),
+                true,
+            )
+            .expect("the compiler embeds a complete standard module tree")
         })
         .clone()
 }
@@ -496,7 +503,7 @@ pub fn organized_standard_at(
     walk(&directory, &directory, &mut files)?;
     files.sort();
     proverb_std::specialize(&mut files, target);
-    organization::read_embedded_standard("std", directory, files, &Default::default())
+    organization::read_embedded_standard("std", directory, files, &Default::default(), false)
 }
 
 /// The standard library the compiler was built with (`mod.std`).
