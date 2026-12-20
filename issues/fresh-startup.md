@@ -82,3 +82,13 @@ regression. New language features are outside these gates.
   Update AGENTS.md. Match clean results, preserve cold and AOT throughput
   and check the instruction gate. Target at most 10 ms fresh premium
   and at most 5 ms median growth from 100 to 100,000 functions.
+
+## Log
+
+- M24 started in bb71e4fab and a3e08ce52. The [startup report](../perf/README.md#startup-attribution)
+  separates overlapping initialization work from requests and database
+  response time from payload conversion. Still missing are detailed
+  first-shard and queue times, allocation counts and launch attribution.
+- M25 started in c11b096dc. Prebuild clean syntax for the exact shipped
+  sources. Decode validated sections concurrently with the prefix check.
+  Resolved and typed indices still need construction.
