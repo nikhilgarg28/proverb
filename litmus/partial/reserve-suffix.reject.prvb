@@ -1,0 +1,15 @@
+//~ question: Can commit discard a live ticket beyond the prefix?
+//~ spec: partial.reserve
+//~ rfc: 0077
+
+use std::vec::{Vec, spare_len};
+use std::alloc::AllocId;
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+fn f<a: AllocId>(v: Vec<a, Ticket>, t: Ticket) -> Vec<a, Ticket>
+    needs(@(spare_len(snap!(v)) > 0))
+{
+    let mut r = v.reserve_spare();
+    r.slots()[0].write(t);
+    r.commit(0) //~ error[P0312]: slot zero still owns a ticket
+}

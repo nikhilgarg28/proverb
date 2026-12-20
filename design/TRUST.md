@@ -84,3 +84,28 @@ does not claim them proved or production-rechecked. Both strategies must preserv
 contracts, logical equalities, declaration identity and runtime layouts.
 Proof erasure and agreement on differential tests do not prove preservation.
 These obligations remain open in core-generics-reconciliation.md.
+
+## Partial initialization (RFCs 0075–0077)
+
+The owner approved these rules on 2026-12-13. As with other rules, acceptance
+does not imply an implementation. The checked structural relation is closed.
+The kernel must establish fullness at elimination, including borrows and
+cell conversions. It admits only identity, the standard slot, arrays,
+tuples and designated companions subject to the original visibility and
+constructor restrictions. An empty value may be forgotten only in the
+absence of remaining destruction, permission or linear obligations. No
+source implementation, generated code or matching layout supplies evidence.
+
+Erasure and each backend must preserve the storage layout, active payloads
+and order of the checked conversion. An empty slot has no readable payload.
+In particular a move cannot load an inactive scalar as a value of its type.
+The logical resource transfer is exact, even at size zero.
+
+In the chapter 9 heap charter, the trusted accessors become
+`storage_ref`, `storage_mut`, `storage_slice` and `storage_slice_mut`.
+Their contracts connect the logical identities and fractions to the same
+physical slots, returning the exact final state on exclusive restoration.
+The initialized accessors, init and take then follow from slot operations.
+Retyping a full cell requires the checked structural relation and exclusive
+authority with no surviving loans. Reservations introduce no extra trusted
+operation. Commit must account for the entire suffix.

@@ -1,0 +1,10 @@
+//~ question: May a full slot of a linear payload end?
+//~ spec: partial.empty
+//~ rfc: 0075
+
+use std::partial::Slot;
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+fn f(value: Ticket) {
+    let slot: Slot<Ticket> = Slot::Full(value); //~ error[P0311]: the ticket still needs to be consumed
+}

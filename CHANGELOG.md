@@ -111,6 +111,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-13
 
+### Partial initialization (RFCs 0075–0077)
+
+The owner approved `Slot`, `Partial<T>` and its trait `Partible`, including
+designated product companions and the obligation check for empty values.
+Chapter 9 storage and vector reservations use the same slot states. See
+[chapter 75](spec/75-partial.md) for the rules and [the trust
+model](design/TRUST.md#partial-initialization-rfcs-00750077) for the boundary.
+
 ### Arguments choose among the implementations of one trait (RFC 0073)
 
 - When every same-named candidate of a call is a member of one trait at

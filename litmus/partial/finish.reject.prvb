@@ -1,0 +1,12 @@
+//~ question: May a hole be left in a finished product?
+//~ spec: partial.finish
+//~ rfc: 0075
+
+use std::partial::{Partible, finish};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+fn f() -> Point {
+    let mut p = Point::uninit();
+    p.x.write(3);
+    finish<std::partial::Partial<Point>, Point>(p) //~ error[P0312]: y has no value
+}

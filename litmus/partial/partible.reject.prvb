@@ -1,0 +1,11 @@
+//~ question: Does a lookalike authorize structural conversion?
+//~ spec: partial.partible
+//~ rfc: 0075
+
+use std::partial::{Partible, finish};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+struct Other { x: u32, y: u32 }
+fn f(v: Other) -> Point {
+    finish<Other, Point>(v) //~ error[P0225]: no conversion to Point
+}

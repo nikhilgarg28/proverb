@@ -61,6 +61,7 @@ predate numbered RFCs without changing their status.
 | [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |
 | [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
+| [75-partial](75-partial.md) | Slots, structural partial values, heap storage and vector reservations (RFCs 0075–0077) |
 
 ## Conventions
 
