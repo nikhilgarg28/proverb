@@ -139,3 +139,13 @@ regression. New language features are outside these gates.
   records cannot seed this result. The incremental suite requires zero
   graph rebuilds on the isolated method edit, while the live driver test
   adds an unreachable growing cycle after a hit and checks recovery.
+- M24 in f1904f0c1 measures Linux launch, dispatch, first input and
+  completion separately on one monotonic clock. The timing gate checks
+  their sum against the coordinator's uncovered interval. The first
+  launch included the dynamic linker loading LLVM even on Cranelift AOT.
+- M29 in 66a89a981 resolves LLVM 19 on first use by ORC. The Linux
+  incremental suite checks both coordinator processes after executing a
+  test. Only the isolated worker needs LLVM for these workloads. The
+  demo compiler retains its direct linkage. Next measure how much of
+  the blank worker's startup can safely overlap client compilation.
+  A worker must never receive guest code or bindings before acceptance.

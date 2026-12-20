@@ -3241,3 +3241,69 @@ checking, 209 ms in test loading and 178 ms in production loading,
 respectively. All three used at least 420 ms of process-tree CPU.
 The 100K maximum for Jitter also exceeded one second. Do not attribute
 the spikes to any one stage from these samples.
+
+### M24 and M29 — Coordinator launch and LLVM loading
+
+Linux monotonic stamps separate time to Rust main from dispatch, first
+input and completion delivery. With the old linkage an empty C program
+took 0.90 ms to start and exit. The same source linked with
+`-Wl,--no-as-needed -lLLVM-19` took 15.28 ms. The original compiler's
+`--version` took 16.17 ms (medians, 32 interleaved runs each). The
+dynamic linker mapped LLVM in both the compiler and its ORC worker.
+The library is now loaded once in each process that constructs ORC.
+
+Compare f1904f0c1 (timers, eager linkage) with 66a89a981 (lazy ORC).
+Use two jobs, CPUs 0–3, release builds with Jitter, separate prepared
+sysroots, warm OS caches and Gravel. Alternate versions within each
+series on the two-module method range edit. Median / nearest-rank p95
+in ms. Initialization runs inside the session and excludes process
+launch. Exit runs from EOF to shutdown. Short series check scaling.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 5 | 16.83 / 27.19 | 102.76 / 119.85 | 104.02 / 121.10 | 11.64 / 12.46 |
+| 100 | AOT | candidate | 5 | 14.50 / 16.55 | 86.01 / 109.54 | 87.33 / 119.65 | 9.11 / 54.80 |
+| 100 | Jitter | baseline | 5 | 16.75 / 31.96 | 107.84 / 238.90 | 111.05 / 240.06 | 12.89 / 17.97 |
+| 100 | Jitter | candidate | 5 | 16.66 / 17.51 | 90.46 / 130.43 | 91.53 / 131.59 | 10.98 / 15.00 |
+| 10,000 | AOT | baseline | 40 | 17.52 / 29.60 | 146.23 / 410.04 | 147.54 / 410.59 | 17.71 / 30.57 |
+| 10,000 | AOT | candidate | 40 | 18.99 / 33.72 | 125.91 / 162.28 | 127.32 / 165.61 | 14.87 / 34.42 |
+| 10,000 | Jitter | baseline | 40 | 15.83 / 18.72 | 112.64 / 128.96 | 113.75 / 130.04 | 13.48 / 17.47 |
+| 10,000 | Jitter | candidate | 40 | 16.45 / 22.77 | 96.02 / 356.23 | 97.14 / 357.29 | 12.90 / 18.14 |
+| 10,000 | AOT | baseline repeat | 40 | 16.48 / 23.99 | 121.95 / 560.35 | 123.12 / 565.70 | 14.82 / 30.45 |
+| 10,000 | AOT | candidate repeat | 40 | 19.10 / 26.21 | 110.27 / 132.44 | 112.23 / 133.71 | 13.54 / 19.71 |
+| 10,000 | Jitter | baseline repeat | 40 | 16.54 / 25.95 | 122.92 / 393.67 | 124.30 / 394.56 | 14.75 / 21.31 |
+| 10,000 | Jitter | candidate repeat | 40 | 17.41 / 20.35 | 107.06 / 248.06 | 108.28 / 249.75 | 13.35 / 18.16 |
+| 100,000 | AOT | baseline | 5 | 17.74 / 32.26 | 148.19 / 259.39 | 149.60 / 302.20 | 14.50 / 312.75 |
+| 100,000 | AOT | candidate | 5 | 18.15 / 38.24 | 130.11 / 174.44 | 131.42 / 175.63 | 10.58 / 12.00 |
+| 100,000 | Jitter | baseline | 5 | 22.72 / 32.97 | 167.76 / 356.46 | 169.39 / 397.58 | 16.34 / 323.11 |
+| 100,000 | Jitter | candidate | 5 | 19.90 / 23.50 | 129.05 / 155.31 | 130.12 / 158.45 | 15.11 / 16.39 |
+| 10,000 | AOT | baseline warm | 10 | — | 44.78 / 58.81 | 45.99 / 60.07 | 205.68 |
+| 10,000 | AOT | candidate warm | 10 | — | 45.10 / 53.01 | 46.39 / 54.28 | 172.81 |
+| 10,000 | Jitter | baseline warm | 10 | — | 18.26 / 46.36 | 19.32 / 47.62 | 153.28 |
+| 10,000 | Jitter | candidate warm | 10 | — | 19.60 / 28.61 | 20.78 / 30.61 | 154.19 |
+
+Pooled fresh 10K series
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | AOT | baseline | 80 | 17.06 / 28.19 | 128.93 / 429.01 | 130.15 / 431.80 | 15.13 / 30.57 |
+| 10,000 | AOT | candidate | 80 | 18.99 / 28.61 | 116.46 / 162.28 | 117.79 / 165.61 | 14.16 / 34.42 |
+| 10,000 | Jitter | baseline | 80 | 16.27 / 22.73 | 117.76 / 153.93 | 118.95 / 155.43 | 14.51 / 19.78 |
+| 10,000 | Jitter | candidate | 80 | 16.75 / 20.53 | 102.02 / 323.18 | 103.25 / 324.57 | 13.12 / 18.16 |
+
+The candidate won 67 of 80 AOT pairs and 64 of 80 Jitter pairs.
+Median time to main fell from 18.58 to 2.15 ms for AOT and 16.52 to
+1.99 ms for Jitter. In the Jitter series median dispatch, first input
+and completion gaps were 0.083, 0.015 and 0.120 ms. Process-tree CPU
+fell from 170 to 160 ms for AOT and 160 to 140 ms for Jitter. Median
+image preparation went from 20.67 to 21.74 ms. The worker still needs
+LLVM. Warm Jitter changed from 18.26 to 19.60 ms, with a paired median
+difference of −0.17 ms. At 100K both runners won all five pairs.
+
+Pooled Jitter p95 worsened from 154 to 323 ms. Launch p95 improved from
+21.87 to 2.81 ms, but image preparation p95 rose from 30.96 to 49.75 ms.
+The first series included 244 ms in test loading on sample 8, 186 ms
+in test checking on sample 16 and 223 ms in production loading on
+sample 24. The repeat improved Jitter p95 over its paired baseline.
+Keep the regression open. Session initialization also remains above
+target and was slower on these samples despite the earlier entry to main.
