@@ -21,6 +21,9 @@ pub struct Gravel {
     puts: AtomicU64,
     batches: AtomicU64,
     read_ns: AtomicU64,
+    payload_bytes: AtomicU64,
+    decode_ns: AtomicU64,
+    response_ns: AtomicU64,
     write_ns: AtomicU64,
     errors: AtomicU64,
 }
@@ -33,6 +36,9 @@ pub struct GravelStats {
     pub puts: u64,
     pub batches: u64,
     pub read_ns: u64,
+    pub payload_bytes: u64,
+    pub decode_ns: u64,
+    pub response_ns: u64,
     pub write_ns: u64,
     pub errors: u64,
 }
@@ -59,6 +65,9 @@ impl Gravel {
             puts: 0.into(),
             batches: 0.into(),
             read_ns: 0.into(),
+            payload_bytes: 0.into(),
+            decode_ns: 0.into(),
+            response_ns: 0.into(),
             write_ns: 0.into(),
             errors: 0.into(),
         })
@@ -73,6 +82,9 @@ impl Gravel {
             puts: self.puts.swap(0, Relaxed),
             batches: self.batches.swap(0, Relaxed),
             read_ns: self.read_ns.swap(0, Relaxed),
+            payload_bytes: self.payload_bytes.swap(0, Relaxed),
+            decode_ns: self.decode_ns.swap(0, Relaxed),
+            response_ns: self.response_ns.swap(0, Relaxed),
             write_ns: self.write_ns.swap(0, Relaxed),
             errors: self.errors.swap(0, Relaxed),
         }
@@ -123,6 +135,20 @@ impl Gravel {
         }
         result
     }
+    // Include checksum validation and conversion into the requested
+    // owned type. Only successful rows contribute payload bytes.
+    fn decode<T: for<'a> From<&'a [u8]>>(&self, key: &Key, record: &[u8]) -> Result<T> {
+        let start = Instant::now();
+        let result = decode_record(key, record);
+        self.decode_ns
+            .fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
+        if result.is_ok() {
+            self.payload_bytes
+                .fetch_add((record.len() - 32) as u64, Relaxed);
+        }
+        result
+    }
+
     /// Submit one request per owner. A bad envelope invalidates only its
     /// row. A failed transport leaves the caller free to retry point reads.
     pub async fn read_many(&self, keys: &[Key]) -> Result<Vec<Option<Vec<u8>>>> {
@@ -138,16 +164,17 @@ impl Gravel {
                 .map(|k| (Buffer::copy_from_slice(k), 0))
                 .collect::<Vec<_>>();
             let guard = self.db.read().await;
-            let records = guard
-                .as_ref()
-                .context("Gravel cache closed")?
-                .get_many(&points)
-                .await?;
+            let db = guard.as_ref().context("Gravel cache closed")?;
+            let sent = Instant::now();
+            let records = db.get_many(&points).await;
+            self.response_ns
+                .fetch_add(sent.elapsed().as_nanos() as u64, Relaxed);
+            let records = records?;
             ensure!(records.len() == keys.len(), "incomplete Gravel response");
             Ok(keys
                 .iter()
                 .zip(records)
-                .map(|(k, r)| match decode_record(k, &r?) {
+                .map(|(k, r)| match self.decode(k, &r?) {
                     Ok(data) => {
                         self.hits.fetch_add(1, Relaxed);
                         Some(data)
@@ -176,9 +203,13 @@ impl Gravel {
             let guard = self.db.read().await;
             let db = guard.as_ref().context("Gravel cache closed")?;
             // get_key hashes once and queues directly on the shard owner.
-            db.get_key(&Buffer::copy_from_slice(&key))
-                .await?
-                .map(|record| decode_record(&key, &record))
+            let lookup = Buffer::copy_from_slice(&key);
+            let sent = Instant::now();
+            let response = db.get_key(&lookup).await;
+            self.response_ns
+                .fetch_add(sent.elapsed().as_nanos() as u64, Relaxed);
+            response?
+                .map(|record| self.decode(&key, &record))
                 .transpose()
         }
         .await;
@@ -237,7 +268,9 @@ mod tests {
                 .is_err()
         );
         assert_eq!(cache.get(good).await?, Some(value.clone()));
-        assert_eq!(cache.take_stats().errors, 1);
+        let stats = cache.take_stats();
+        assert_eq!((stats.errors, stats.payload_bytes), (1, 4));
+        assert_eq!(cache.take_stats().payload_bytes, 0);
         cache.shutdown().await?;
         assert!(cache.get(good).await.is_err());
         std::fs::remove_file(blocked)?;
@@ -270,6 +303,8 @@ mod tests {
             [Some(b"valid".to_vec()), None, None, Some(b"valid".to_vec())]
         );
         let s = cache.take_stats();
+        assert_eq!(s.payload_bytes, 10);
+        assert!(s.decode_ns + s.response_ns <= s.read_ns);
         assert_eq!((s.read_batches, s.reads, s.hits, s.errors), (1, 4, 2, 1));
         cache.shutdown().await
     }

@@ -52,6 +52,10 @@ def check_timeline(row):
     if required - phases.keys() or row["outside_ms"] < 0:
         raise RuntimeError(f"incomplete timing coverage {phases}")
     cache = row["cache"]
+    if cache["backend"] == "gravel":
+        if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]
+                or (not cache["hits"] and cache["payload_bytes"])):
+            raise RuntimeError(f"inconsistent cache breakdown {cache}")
     if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
             cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
         raise RuntimeError(f"unexpected persistence path {cache}")

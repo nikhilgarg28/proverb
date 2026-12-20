@@ -35,6 +35,7 @@ pub(crate) fn stats() -> serde_json::Value {
             serde_json::json!({
                 "backend":"gravel","read_batches":s.read_batches, "reads":s.reads, "hits":s.hits,
                 "puts":s.puts, "batches":s.batches, "errors":s.errors,
+                "response_ns":s.response_ns,"decode_ns":s.decode_ns,"payload_bytes":s.payload_bytes,
                 "read_ns":s.read_ns, "write_ns":s.write_ns,
             })
         }
