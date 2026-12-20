@@ -27,7 +27,7 @@ def command(*args, **options):
     return subprocess.check_output(args, text=True, **options)
 
 
-def adapter(dest, before=None, debug=False, trials=False):
+def adapter(dest, before=None, debug=False, trials=False, portable=False):
     # Reuse the locked dependencies of the current workspace. For A/B
     # measurements only the backend source changes. No edits to the checkout.
     if before:
@@ -51,16 +51,32 @@ def adapter(dest, before=None, debug=False, trials=False):
     original = original.replace(".chain(entry)", ".chain(entry).chain([kernel(p).0])")
     src.write_text(original.replace(anchor, "expose(&mut ir, p);\n    " + anchor)
                    + "\n" + (HERE / "adapter.rs").read_text())
-    return compile_probe(src, dest / "adapter", debug)
+    extra = set()
+    if portable:
+        code = src.read_text()
+        # Compare the ordinary LLVM pipeline at both CPU levels with its
+        # target-specific Proverb strategies suppressed in both arms.
+        anchor = "let mut strategy = tuning::select("
+        if code.count(anchor) != 1 or code.count("let opt = NativeOptions {") != 1:
+            raise ValueError("unexpected LLVM selection boundary")
+        code = code.replace(anchor, 'let loops = if std::env::args().nth(7).as_deref() == Some("portable") '
+                            '{lower::LoopPolicy::Default} else {loops};\n' + anchor)
+        code = code.replace("let opt = NativeOptions {",
+                            'if args[7] == "portable" {return portable(prepared, id, &args); }\n'
+                            'let prepared = prepared.with_scalar_fusion(true);\nlet opt = NativeOptions {')
+        src.write_text(code + (HERE / "portable.rs").read_text())
+        extra = {"proverb_backend_c", "proverb_backend_cranelift"}
+    return compile_probe(src, dest / "adapter", debug, extra)
 
 
-def compile_probe(src, exe, debug=False):
+def compile_probe(src, exe, debug=False, extra=()):
     artifacts = command("cargo", "build", "--locked", *([] if debug else ["--release"]), "-p", "proverb-driver",
                         "--message-format=json", cwd=ROOT / "compiler")
     cmd = ["rustc", "--edition=2024", src, "-o", exe]
     if not debug:
         cmd.append("-O")
     deps = {"libloading", "proverb_codegen", "proverb_target", "proverb_erase", "serde_json"}
+    deps.update(extra)
     for item in map(json.loads, artifacts.splitlines()):
         if item["reason"] != "compiler-artifact":
             continue

@@ -573,7 +573,8 @@ fn emit(
                 .measure("backend-prepare", || {
                     proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
-                .map_err(|error| preparation_error(error, loaded, options))?;
+                .map_err(|error| preparation_error(error, loaded, options))?
+                .with_scalar_fusion(options.release);
             let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]

@@ -1480,7 +1480,12 @@ impl Lower<'_, '_> {
         self.return_(value)
     }
 }
-pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) -> Result<()> {
+pub(super) fn function(
+    func: &mut ir::Function,
+    shared: &Shared<'_>,
+    job: &Job,
+    scalar: Option<&proverb_erase::Function>,
+) -> Result<()> {
     let id = match job.kind {
         Kind::Core(id)
         | Kind::Trusted(id)
@@ -1488,7 +1493,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         | Kind::Entry(id)
         | Kind::Report(id) => id,
     };
-    let f = &shared.p.functions[id];
+    let f = scalar.unwrap_or(&shared.p.functions[id]);
     let mut context = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(func, &mut context);
     let entry = b.create_block();

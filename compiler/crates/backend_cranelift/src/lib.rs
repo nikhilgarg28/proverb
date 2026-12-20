@@ -799,7 +799,19 @@ fn emit_input(
             ir::UserFuncName::user(0, job.decl.id.as_u32()),
             job.decl.abi.sig.clone(),
         );
-        lower::function(&mut context.func, &shared, job)?;
+        // Imports can change without invalidating this object's key.
+        // Only inspect helper bodies that belong to the same object.
+        let scalar = if let (Some(a), Kind::Core(id)) = (prepared, job.kind)
+            && a.scalar_candidate(id)
+            && p.functions[id].statements.iter().all(|s| match s {
+                proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(k, _)) => defines(*k),
+                _ => true,
+            }) {
+            a.scalar_body(id)
+        } else {
+            None
+        };
+        lower::function(&mut context.func, &shared, job, scalar.as_deref())?;
         let text = retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();

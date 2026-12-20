@@ -1,5 +1,10 @@
 # Cranelift prototype
 
+The release driver can supply a fused scalar body for a private array map.
+Only core definitions can use it. A partition keeps the original body if
+any direct call crosses its object boundary.
+See [portable array fusion](../codegen/README.md#portable-array-fusion).
+
 `emit` verifies erased IR through `proverb-codegen` and produces an ELF object
 on Linux x86-64. `emit_prepared` reuses shared preparation. The object is PIC
 and can be linked into an executable or shared library by the system linker.

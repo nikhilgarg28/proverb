@@ -383,7 +383,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         if !prepared.emits(id) {
             Ok(String::new())
         } else if f.body.is_some() {
-            Ok(emit::function(p, id))
+            let scalar = prepared.scalar_body(id);
+            Ok(emit::function(p, id, scalar.as_deref().unwrap_or(f)))
         } else {
             let binding = options
                 .bindings

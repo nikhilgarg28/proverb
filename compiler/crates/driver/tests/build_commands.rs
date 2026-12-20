@@ -10627,3 +10627,86 @@ fn llvm_diffusion_requires_identical_rounded_passes_and_fixed_boundaries() {
         "--target-cpu=native",
     ]));
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn scalar_fusion_preserves_the_consumer_across_backends() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn fold(scale:u32) -> u32 {
+        let mut data = [0u32; 193];
+        let mut i = 0usize;
+        while i < 193 {
+            data[i] = (i as u32).wrapping_mul(scale) >> 7;
+            i = i + 1;
+        }
+        let mut sum = 11u32;
+        i = 0;
+        while i < 193 {
+            let v = data[i];
+            sum = sum.wrapping_mul(33) ^ v;
+            i = i + 1;
+        }
+        sum
+    }"#;
+    let emit = |src: &str, backend: &str, kind: &str, profile: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend",
+            backend,
+            "--profile",
+            profile,
+            "--emit",
+            kind,
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for stride in [0, 1, 127, 0x83941527, u32::MAX] {
+        let answer = (0..193u32).fold(11u32, |total, i| {
+            total.wrapping_mul(33) ^ (i.wrapping_mul(stride) >> 7)
+        });
+        program.push_str(&format!(
+            "if fold({stride}u32) != {answer}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    for (backend, kind, bound) in [
+        ("c", "c", "UINT64_C(193)"),
+        ("cranelift", "clif", "iconst.i64 193"),
+        ("llvm", "llvm-ir", "alloca [776 x i8]"),
+    ] {
+        let dev = emit(source, backend, kind, "dev");
+        let release = emit(source, backend, kind, "release");
+        if backend == "llvm" {
+            assert!(dev.contains(bound) && !release.contains(bound));
+        } else {
+            assert_eq!(dev.matches(bound).count(), 2, "{backend}");
+            assert_eq!(release.matches(bound).count(), 1, "{backend}");
+        }
+        w.write("fold.prvb", &program);
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
+    }
+    for changed in [
+        source.replacen("i < 193", "i < 192", 1),
+        source.replace("i = 0usize", "i = 1usize"),
+        source.replace("i = 0;", "i = 1;"),
+        source.replace("let v = data[i];", "let v = data[i] ^ data[i];"),
+        source.replace("let v = data[i];", "data[i] = 0; let v = data[i];"),
+        source.replace("        sum\n", "        sum ^ data[0]\n"),
+        source.replace("(i as u32).wrapping_mul(scale)", "scale / 2"),
+    ] {
+        assert_ne!(changed, source);
+        let c = emit(&changed, "c", "c", "release");
+        assert!(c.contains("pv_i < UINT32_C(193)"), "{changed}");
+    }
+}

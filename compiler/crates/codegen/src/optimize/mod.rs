@@ -2,11 +2,13 @@
 //! mutate the IR or make a candidate mandatory. A backend may decline any plan.
 mod affine;
 mod facts;
+mod fuse;
 mod reduce;
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
 pub use facts::{Projection, wrapping_constant};
+pub use fuse::Fusion;
 use proverb_erase::*;
 pub use reduce::{
     Diffusion, Dot, Input, Reduction, Sad, Sample, Stream, Threshold, ThresholdOp, Window,
@@ -15,11 +17,12 @@ pub use reduce::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// All IDs refer to the input function. Keep both a whole-function choice
-/// and its constituent fills so the target can choose a cheaper alternative.
+/// Reduction and fill IDs refer to the input function. Scalar alternatives
+/// are self-contained replacement bodies with their own statement IDs.
 #[derive(Default)]
 pub struct Plan {
     pub reduction: Option<Reduction>,
+    pub scalar: Option<Fusion>,
     fills: Vec<(StmtId, Fill)>,
 }
 impl Plan {
@@ -44,6 +47,7 @@ impl Plan {
         }
         if !facts.loops.is_empty() {
             plan.reduction = reduce::recognize(p, &facts, &plan);
+            plan.scalar = fuse::fuse(p, &facts);
         }
         plan
     }
@@ -55,6 +59,36 @@ pub struct Analysis {
 }
 
 impl Prepared<'_> {
+    /// Release builds opt in. Verification, roots and the selected call graph
+    /// always refer to the original functions.
+    pub fn with_scalar_fusion(mut self, enabled: bool) -> Self {
+        self.scalar_fusion = enabled;
+        self
+    }
+
+    /// Avoid planning unrelated functions on scalar-only paths.
+    pub fn scalar_candidate(&self, id: usize) -> bool {
+        self.scalar_fusion
+            && self.program().functions.get(id).is_some_and(|f| {
+                f.statements.len() <= 128
+                    && f.statements
+                        .iter()
+                        .any(|s| matches!(s, Stmt::Assign(_, Value::ArrayRepeat(Operand::U32(_)))))
+            })
+    }
+
+    pub fn scalar_body(&self, id: usize) -> Option<Arc<Function>> {
+        if !self.scalar_candidate(id) {
+            return None;
+        }
+        self.optimization(id)?
+            .plan
+            .scalar
+            .as_ref()?
+            .selected()
+            .cloned()
+    }
+
     /// Only call for a selected function in a profile that consumes plans.
     /// No allocation for a loop-free function or a body beyond the work cap.
     pub fn optimization(&self, id: usize) -> Option<Analysis> {

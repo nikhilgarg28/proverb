@@ -43,6 +43,8 @@ fn main() {
     let mut threshold = 0;
     let mut window = 0;
     let mut diffusion = 0;
+    let mut candidates = 0;
+    let mut selected = 0;
     let (mut dot, mut sad, mut product) = (0, 0, 0);
     for &id in &ids {
         if let Some(a) = cached.optimization(id) {
@@ -50,6 +52,10 @@ fn main() {
             assert!(!fresh.optimization(id).unwrap().reused);
             planned += 1;
             fills += a.plan.fills().count();
+            if let Some(fusion) = &a.plan.scalar {
+                candidates += 1;
+                selected += usize::from(fusion.selected().is_some());
+            }
             match &a.plan.reduction {
                 Some(Reduction::Diffusion(_)) => diffusion += 1,
                 Some(Reduction::Window(_)) => window += 1,
@@ -62,7 +68,7 @@ fn main() {
         }
     }
     println!(
-        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{},{}",
+        "{},{planned},{fills},{dot},{sad},{product},{threshold},{window},{diffusion},{candidates},{selected},{},{}",
         ids.len(),
         sample(&fresh, &ids),
         sample(&cached, &ids)

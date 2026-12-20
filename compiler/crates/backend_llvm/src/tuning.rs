@@ -89,8 +89,19 @@ pub(super) struct Strategy<'a> {
     pub policy: LoopPolicy,
     plan: Option<&'a Plan>,
     pub reduction: Option<Chosen<'a>>,
+    pub scalar: Option<&'a Function>,
 }
 impl<'a> Strategy<'a> {
+    pub fn use_scalar_fallback(&mut self) {
+        if self.reduction.is_none()
+            && let Some(body) = self.plan.and_then(|p| p.scalar.as_ref()?.selected())
+        {
+            self.scalar = Some(body);
+            // The replacement has its own statement IDs.
+            self.plan = None;
+        }
+    }
+
     // A prefix may fall through into the original scalar loop for its tail.
     pub fn prefix(&self, site: StmtId) -> Option<&'a Fill> {
         let LoopPolicy::Avx512 { .. } = self.policy else {
@@ -174,6 +185,7 @@ pub(super) fn select(policy: LoopPolicy, plan: Option<&Plan>) -> Strategy<'_> {
         policy,
         plan,
         reduction: None,
+        scalar: None,
     };
     s.reduction = s.choose();
     s

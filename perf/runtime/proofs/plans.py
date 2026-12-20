@@ -7,8 +7,9 @@ import tempfile
 
 from compare import HERE, SUITE
 
-sys.path.insert(0, str(SUITE))
-from external.run import CASES, command, compile_probe, integers
+sys.path.insert(0, str(SUITE / "external"))
+from portable import HOLDOUTS
+from run import CASES, command, compile_probe, integers
 
 
 def main():
@@ -17,11 +18,11 @@ def main():
     args = parser.parse_args()
     sources = {p.parent.name: p for p in SUITE.glob("*/idiomatic.prvb")}
     sources.update({p.stem: p for p in (SUITE / "broad").glob("*.prvb")})
-    sources.update({f"external-{case}": SUITE / "external" / f"{case}.prvb" for case in CASES})
+    sources.update({f"external-{case}": SUITE / "external" / f"{case}.prvb" for case in (*CASES, *HOLDOUTS)})
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         probe = compile_probe(HERE / "plans.rs", root / "probe")
-        print("case,functions,planned,fills,dot,sad,byte_product,threshold,window,diffusion,fresh_ns,reused_ns")
+        print("case,functions,planned,fills,dot,sad,byte_product,threshold,window,diffusion,scalar_candidates,scalar_selected,fresh_ns,reused_ns")
         for name, source in sorted(sources.items()):
             core, ir = root / "core.json", root / "ir.json"
             core.write_text(command(args.driver, "elab", source, "--core"))
