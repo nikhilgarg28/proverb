@@ -2771,7 +2771,16 @@ impl Types<'_> {
         let Some(generics) = self.env.logic_generics.get(path) else {
             return out;
         };
+        let runtime = self.env.runtime_params.get(path);
         for (a, _) in generics {
+            // an implementation's run-time parameter: its three variables
+            // (`Env::runtime_params`)
+            if runtime.is_some_and(|r| r.contains(a)) {
+                out.push(a.clone());
+                out.push(k::model_name(a));
+                out.push(k::model_fn_name(a));
+                continue;
+            }
             out.push(k::model_name(a));
         }
         for (a, bounds) in generics {
@@ -5237,11 +5246,14 @@ impl Types<'_> {
     fn logical_constant(&self, path: &str) -> c::TmTree {
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
-        // definition, so the search meets one constant for it.
+        // definition, so the search meets one constant for it. A fn still
+        // to be written (`mod.std.pending`) is opaque: its value is only
+        // some inhabitant of its type, which no proof may see.
         match self.env.logic_fns.get(path) {
             Some(super::LogicDef {
                 value,
                 elided: true,
+                opaque: false,
                 ..
             }) => value.clone(),
             _ => t_::c(path, &[]),
@@ -5551,17 +5563,26 @@ impl Types<'_> {
         }
         // a type argument only proofs fix is found with the logical
         // arguments (`logical_args`)
-        let mut out = callee
-            .types
-            .iter()
-            .enumerate()
-            .map(|(i, u)| match self.d.ty(*u) {
-                t::Ty::Infer => Ok(c::TmTree::Var {
+        // an implementation's run-time parameter takes the argument's
+        // snapshot type, model type and model function
+        // (`Env::runtime_params`)
+        let runtime = self.env.runtime_params.get(path);
+        let mut out = vec![];
+        for (i, (u, (name, _))) in callee.types.iter().zip(generics.iter()).enumerate() {
+            if runtime.is_some_and(|r| r.contains(name)) {
+                if matches!(self.d.ty(*u), t::Ty::Infer) {
+                    return unsupported(node, "a call that leaves an implementation's parameter to be found");
+                }
+                out.extend(self.type_arg_terms(node, *u)?);
+                continue;
+            }
+            out.push(match self.d.ty(*u) {
+                t::Ty::Infer => c::TmTree::Var {
                     x: format!("{OPEN_TYPE}{i}"),
-                }),
-                _ => self.image(node, *u),
-            })
-            .collect::<R<Vec<_>>>()?;
+                },
+                _ => self.image(node, *u)?,
+            });
+        }
         let mut impls = callee.impls.iter();
         for (_, bounds) in generics {
             // each bound's arguments, then in the binders' order
@@ -5657,10 +5678,20 @@ impl Types<'_> {
             }
             return Ok(out);
         }
-        let mut out: Vec<(String, c::TmTree)> = params
-            .iter()
-            .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
-            .collect();
+        // an implementation's run-time parameters: each one's snapshot
+        // type, model type and model function (`Env::runtime_params`)
+        let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
+        let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
+        let var = |x: String| c::TmTree::Var { x };
+        let mut out: Vec<(String, c::TmTree)> = vec![];
+        for q in params {
+            out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
+            if is_runtime(q) {
+                let m = k::model_name(&q.name);
+                out.push((m.clone(), c::TmTree::Sort { u: 1 }));
+                out.push((k::model_fn_name(&q.name), pi(var(q.name.clone()), var(m))));
+            }
+        }
         for q in params {
             let trs: Vec<&str> = q.bounds.iter().map(|b| self.d.path_of(b.r#trait)).collect();
             for j in self.dict_order(&trs) {
@@ -6643,9 +6674,12 @@ impl Types<'_> {
                 Some(name @ ("Layout.size" | "Layout.align")) => {
                     let w = self.env.pointer_width;
                     let max = (1u128 << (w - 1)) - 1;
+                    // of the snapshot type (`mach.value`): each type
+                    // parameter's own binder, not its model's
+                    let snapshots = f.type_params.iter().map(|q| c::TmTree::Var { x: q.name.clone() });
                     t_::apps(
                         t_::app(t_::c(name, &[]), c::TmTree::Nat { n: max.to_string() }),
-                        binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
+                        snapshots,
                     )
                 }
                 Some(name) => t_::apps(

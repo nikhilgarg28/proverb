@@ -201,6 +201,13 @@ pub struct Env {
     /// types alone, which do not depend on them (`core.check.trait`), so
     /// these logic fns do not take them.
     pub member_indices: LayeredMap<String, Vec<String>>,
+    /// The type parameters of an implementation that its logic fns take
+    /// as a run-time function takes them, by each logic fn's path: a
+    /// snapshot type, a model type and a model function, as the trait's
+    /// interface sees the receiver's and arguments' snapshots apart from
+    /// their models (`core.check.trait`). A parameter that is logical, or
+    /// has bounds, stays one variable standing for its model.
+    pub runtime_params: LayeredMap<String, Vec<String>>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
@@ -331,6 +338,7 @@ impl Env {
         self.logic_decls.freeze();
         self.impl_members.freeze();
         self.member_indices.freeze();
+        self.runtime_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
@@ -648,6 +656,16 @@ pub(crate) fn unsnap(d: &t::TypedDecl, ty: t::TyId) -> t::TyId {
 
 /// Logic functions, permission steps and implementation witnesses all
 /// pass the same named bounds and fixed associated types.
+/// The type parameters a logic fn takes as a run-time function takes
+/// them (`Env::runtime_params`): those neither logical nor bounded.
+fn runtime_type_params(params: &[t::TyParam]) -> Vec<String> {
+    params
+        .iter()
+        .filter(|q| !q.logical && q.bounds.is_empty())
+        .map(|q| q.name.clone())
+        .collect()
+}
+
 fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
     params
         .iter()
@@ -748,6 +766,7 @@ impl Env {
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
+            runtime_params: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
@@ -784,6 +803,9 @@ impl Env {
     ) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
+        // each logic fn's run-time type parameters (`Env::runtime_params`),
+        // its trait's left out once the trait members are known
+        let mut runtime_params: Vec<(String, Vec<String>, Vec<String>)> = vec![];
         let mut dependent: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         let mut with_results: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         // Preserve declaration order within each dependent pass. Ordinary
@@ -873,6 +895,11 @@ impl Env {
                     }
                     let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
+                    let runtime = runtime_type_params(&f.type_params);
+                    if !runtime.is_empty() {
+                        let names = f.type_params.iter().map(|q| q.name.clone()).collect();
+                        runtime_params.push((path.clone(), names, runtime));
+                    }
                     let indices = param_indices(d, f);
                     if indices.iter().any(Option::is_some) {
                         env.param_indices.insert(path.clone(), indices);
@@ -900,6 +927,11 @@ impl Env {
                         for f in members.values() {
                             env.member_indices.insert(f.clone(), fixed.clone());
                         }
+                    }
+                    // its witness, open over its run-time parameters
+                    let runtime = runtime_type_params(&i.type_params);
+                    if !runtime.is_empty() {
+                        env.runtime_params.insert(path.clone(), runtime);
                     }
                     env.impl_members.insert(path, members);
                 }
@@ -1024,6 +1056,17 @@ impl Env {
                         trait_indices: tr.indices.len(),
                     },
                 );
+            }
+        }
+        // A trait member's first type parameters are the trait's, which
+        // its interface takes.
+        for (path, names, mut runtime) in runtime_params {
+            if let Some(m) = env.members.get(&path) {
+                let lead = &names[..m.trait_arity.min(names.len())];
+                runtime.retain(|x| !lead.contains(x));
+            }
+            if !runtime.is_empty() {
+                env.runtime_params.insert(path, runtime);
             }
         }
         // A trait's logical members, from their declarations; a trait one
@@ -1443,7 +1486,8 @@ pub struct LogicDef {
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
     /// Declared with its body elided: a language item, `value` the
-    /// prelude definition it names (`logic_lang_item`). Nothing to open.
+    /// prelude definition it names (`logic_lang_item`), or, `opaque`, a
+    /// fn still to be written (`mod.std.pending`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
     /// Parameter telescope, including generic binders and proof arguments.
@@ -4522,10 +4566,16 @@ impl Types<'_> {
             }
             // a trait member's first parameters are the trait's
             t::DeclKind::LogicFn(f) => {
-                let own = match self.env.members.get(self.d.path_of(self.d.path)) {
+                let path = self.d.path_of(self.d.path);
+                let own = match self.env.members.get(path) {
                     Some(m) => m.trait_arity,
                     None => 0,
                 };
+                // an implementation's run-time parameters
+                // (`Env::runtime_params`)
+                if self.env.runtime_params.get(path).is_some_and(|r| r.iter().any(|x| x == a)) {
+                    return false;
+                }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
             t::DeclKind::Struct(s) => s.logical || self.model_binders,
@@ -12267,6 +12317,10 @@ impl<'a> Body<'a> {
             let Some(v) = snapshot else {
                 return unsupported(node, "an argument a dependent result names");
             };
+            // the argument's content here, named before the call, as the
+            // type of the result's place is read after it
+            // (`logic.capture`)
+            let v = self.capture_now(&v, node)?;
             values.push((x.clone(), self.id(&v)));
         }
         Ok(ret.subst(self.st, &types, &values))
