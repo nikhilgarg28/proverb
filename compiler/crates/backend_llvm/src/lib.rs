@@ -336,7 +336,20 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ir.push_str("declare <8 x i64> @llvm.x86.avx512.psad.bw.512(<64 x i8>, <64 x i8>)\ndeclare i64 @llvm.vector.reduce.add.v8i64(<8 x i64>)\n");
             ir.push_str("!6 = distinct !{!6, !7}\n!7 = !{!\"llvm.loop.unroll.count\", i32 4}\n");
         }
-        lower::LoopPolicy::Avx512 { bytes, vnni }
+        #[cfg(target_arch = "x86_64")]
+        let vbmi = bytes && cpu == TargetCpu::Native && std::is_x86_feature_detected!("avx512vbmi");
+        #[cfg(not(target_arch = "x86_64"))]
+        let vbmi = false;
+        if vbmi {
+            // LLVM 19 takes an explicit alignment. LLVM 23 upgrades
+            // these declarations and calls when parsing the module.
+            ir.push_str("declare <64 x i8> @llvm.masked.load.v64i8.p0(ptr, i32 immarg, <64 x i1>, <64 x i8>)\n");
+            ir.push_str(
+                "declare void @llvm.masked.store.v64i8.p0(<64 x i8>, ptr, i32 immarg, <64 x i1>)\n",
+            );
+            ir.push_str("declare <64 x i8> @llvm.x86.avx512.vpermi2var.qi.512(<64 x i8>, <64 x i8>, <64 x i8>)\n");
+        }
+        lower::LoopPolicy::Avx512 { bytes, vnni, vbmi }
     } else if avx2 {
         lower::LoopPolicy::Avx2
     } else if native.optimize && cpu == TargetCpu::X86_64 {

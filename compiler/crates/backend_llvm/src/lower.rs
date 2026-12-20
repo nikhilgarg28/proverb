@@ -1,6 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
+mod byte_map;
 mod diffusion;
 mod threshold;
 mod window;
@@ -26,7 +27,7 @@ struct Val {
 pub(crate) enum LoopPolicy {
     Default,
     Avx2,
-    Avx512 { bytes: bool, vnni: bool },
+    Avx512 { bytes: bool, vnni: bool, vbmi: bool },
     UnrollFills,
 }
 
@@ -435,7 +436,7 @@ impl Lower<'_> {
             Pass::Stack(_) => unreachable!(),
         }
     }
-    fn value(&mut self, v: &Value, expected: TypeId) -> Val {
+    fn value(&mut self, site: StmtId, v: &Value, expected: TypeId) -> Val {
         match v {
             Value::Use(o) => self.operand(o),
             Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
@@ -503,6 +504,19 @@ impl Lower<'_> {
             Value::Call(id, args) => {
                 let values = self.args(args);
                 let abi = Abi::function(self.p, self.layouts, *id, false);
+                if self
+                    .strategy
+                    .byte_maps()
+                    .iter()
+                    .any(|map| map.callee == *id && map.sites.contains(&site))
+                {
+                    return self.call(
+                        &format!("@pv_map{}_{id}", self.function),
+                        &abi,
+                        expected,
+                        &values,
+                    );
+                }
                 let mut suffix = String::new();
                 if let Some(rank) = self.ranks.get(id) {
                     let level = if *id == self.function {
@@ -1301,7 +1315,7 @@ impl Lower<'_> {
                 // Type lookup must not load a destination index or assert
                 // its bound before evaluating the right-hand side.
                 let t = self.p.place_ty(self.f, &p);
-                let v = self.value(&v, t);
+                let v = self.value(site, &v, t);
                 let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
             }
@@ -1407,6 +1421,9 @@ impl Lower<'_> {
                 self.label(&join);
             }
             Stmt::Loop(id, body) => {
+                if let Some(map) = self.strategy.dense(site) {
+                    self.dense_map(map);
+                }
                 if let Some(fill) = self.strategy.prefix(site) {
                     self.affine(fill, None);
                 }
@@ -1602,6 +1619,37 @@ pub(crate) fn function(
         } else if optimize && super::tuning::expand_siblings(p, layouts, id) {
             copy(".step", None, false);
             l.expand = true;
+        }
+        for map in strategy.byte_maps() {
+            let name = format!("pv_map{id}_{}", map.callee);
+            let data = map
+                .values
+                .iter()
+                .map(|n| format!("i8 {n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            // Preserve a cheap first half when the next address can
+            // depend on this result. Avoid serial loads on that path.
+            let fast = if map.values[..128].iter().all(|n| *n == map.values[0]) {
+                format!(
+                    "  %low = icmp ult i8 %b, 128\n  br i1 %low, label %hit, label %lookup\nhit:\n  ret i32 {}\nlookup:\n",
+                    map.values[0]
+                )
+            } else {
+                String::new()
+            };
+            // GEP sign-extends a byte index. Zero-extend first.
+            expansion.push_str(&format!(
+                "@{name}.data = private unnamed_addr constant [256 x i8] [{data}], align 64
+define internal i32 @{name}(i8 %b) {{
+{fast}  %slot = zext i8 %b to i32
+  %p = getelementptr [256 x i8], ptr @{name}.data, i32 0, i32 %slot
+  %byte = load i8, ptr %p, align 1
+  %result = zext i8 %byte to i32
+  ret i32 %result
+}}
+"
+            ));
         }
         if let Some(table) = strategy.table() {
             // A final sentinel makes unsigned min a total, in-bounds index.

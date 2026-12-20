@@ -1,0 +1,46 @@
+fn classify(byte: u8) -> u32 {
+    let c = byte as u32;
+    if c >= 65 && c <= 90 {
+        return c - 65;
+    }
+    if c >= 97 && c <= 122 {
+        return c - 71;
+    }
+    if c >= 48 && c <= 57 {
+        return c + 4;
+    }
+    if c == 43 {
+        return 62;
+    }
+    if c == 47 {
+        return 63;
+    }
+    255
+}
+
+// Complete unpadded quartets. Stop before writing an invalid group.
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || (n & 3) != 0 {
+        return 4294967295;
+    }
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < (n as usize) {
+        if i >= 2097149 || j >= 2097150 {
+            return 4294967295;
+        }
+        let a = classify(x[i]);
+        let b = classify(x[i + 1]);
+        let c = classify(x[i + 2]);
+        let d = classify(x[i + 3]);
+        if (a | b | c | d) > 63 {
+            return 4294967295;
+        }
+        y[j] = u8::truncate(a.wrapping_shl(2) | (b >> 4));
+        y[j + 1] = u8::truncate(b.wrapping_shl(4) | (c >> 2));
+        y[j + 2] = u8::truncate(c.wrapping_shl(6) | d);
+        i = i + 4;
+        j = j + 3;
+    }
+    u32::truncate(j)
+}

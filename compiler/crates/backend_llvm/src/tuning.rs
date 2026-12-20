@@ -81,6 +81,15 @@ pub(super) struct Strategy<'a> {
     pub reduction: Option<Chosen<'a>>,
 }
 impl<'a> Strategy<'a> {
+    pub fn dense(&self, site: StmtId) -> Option<&'a proverb_codegen::optimize::DenseMap> {
+        if !matches!(self.policy, LoopPolicy::Avx512 { vbmi: true, .. }) {
+            return None;
+        }
+        self.rewrite?.dense(site)
+    }
+    pub fn byte_maps(&self) -> &'a [proverb_codegen::optimize::ByteMap] {
+        self.rewrite.map_or(&[], Rewrite::byte_maps)
+    }
     pub fn table(&self) -> Option<&'a proverb_codegen::optimize::Table> {
         self.rewrite?.table
     }
@@ -106,7 +115,7 @@ impl<'a> Strategy<'a> {
     // independently of profitability, even for a previously cached plan.
     fn choose(&self) -> Option<Chosen<'a>> {
         let (bytes, vnni) = match self.policy {
-            LoopPolicy::Avx512 { bytes, vnni } => (bytes, vnni),
+            LoopPolicy::Avx512 { bytes, vnni, .. } => (bytes, vnni),
             LoopPolicy::Avx2 => (true, false),
             _ => return None,
         };
@@ -554,6 +563,7 @@ mod tests {
         let bw = LoopPolicy::Avx512 {
             bytes: true,
             vnni: false,
+            vbmi: false,
         };
         for n in [0, 128, 255, 257, 320, 383] {
             assert_eq!(choose(n, bw), None);
@@ -564,7 +574,8 @@ mod tests {
                 256,
                 LoopPolicy::Avx512 {
                     bytes: false,
-                    vnni: false
+                    vnni: false,
+                    vbmi: false
                 }
             ),
             None
@@ -575,7 +586,8 @@ mod tests {
                 384,
                 LoopPolicy::Avx512 {
                     bytes: true,
-                    vnni: true
+                    vnni: true,
+                    vbmi: false
                 }
             ),
             Some(true)

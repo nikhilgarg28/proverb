@@ -98,6 +98,24 @@ builds keep all bodies for inspection.
   The wrapping arithmetic recognizer in proverb-codegen is shared with
   Cranelift and checks the wrapper body independently of its name.
 
+### Verified byte maps
+
+The [shared plan](../codegen/src/optimize/byte_map.rs) separates a
+complete, independent byte map from calls inside early-exit loops.
+A scalar lookup widens the unsigned index before GEP. If the entire
+low half is constant, a branch avoids a dependent load on that path.
+The original helper remains available at other call sites.
+
+Only native builds with AVX-512BW and VBMI can select the
+[64-byte prefix](src/lower/byte_map.rs). Fixed x86-64-v4 lacks that
+guarantee. Two register lookups use seven index bits and a select uses
+the high bit. A constant half needs no lookup. The generated code checks
+address order and distance before entering the prefix. The last 1–63
+bytes use masked reads and writes. A possible forward dependence
+keeps the entire original loop. It adds no
+alias, alignment or extra readability promise. See the
+[comparison with hand assembly](../../../perf/runtime/streams/CLASSIFY.md).
+
 ### Closed reductions
 
 The [post-verification invariant](../codegen/README.md) applies here.
