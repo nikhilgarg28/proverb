@@ -1,0 +1,31 @@
+// First of three delimiter bytes in [start, end). Repeat a delimiter for
+// single-byte search. A zero byte in the XOR means that lane matched.
+fn contains(w: u64, c: u8) -> bool {
+    let a = w ^ (c as u64).wrapping_mul(0x0101010101010101);
+    // Each masked byte is <= 127. Adding 127 cannot carry to its neighbor.
+    let b = (a & 0x7f7f7f7f7f7f7f7f).wrapping_add(0x7f7f7f7f7f7f7f7f);
+    ((a | b) & 0x8080808080808080) != 0x8080808080808080
+}
+
+fn find(x: &[u8; 2097152], start: usize, end: usize, a: u8, b: u8, c: u8) -> (r: usize)
+needs(@(start <= end), @(end <= 2097152)) gives(@(start <= r), @(r <= end)) {
+    let mut p = start;
+    let mut bound: @(p <= end) = _;
+    let mut lower: @(start <= p) = _;
+    while p < end {
+        if p + 8 > end { break; }
+        let w = word(&x, p);
+        if contains(w, a) || contains(w, b) || contains(w, c) { break; }
+        p = p + 8;
+        bound = _;
+        lower = _;
+    }
+    while p < end {
+        let v = x[p];
+        if v == a || v == b || v == c { break; }
+        p = p + 1;
+        bound = _;
+        lower = _;
+    }
+    p
+}

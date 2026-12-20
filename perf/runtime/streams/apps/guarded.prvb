@@ -1,0 +1,14 @@
+// Same outer validation and failure behavior. Check each offset in the loop.
+fn transfer(x: &[u8; 2097152], y: &mut [u8; 2097152], src: usize, dst: usize, len: usize) -> usize {
+    if src > 2097152 || dst > 2097152 || len > 2097152 { return 2097153; }
+    if src + len > 2097152 || dst + len > 2097152 { return 2097153; }
+    let mut i = 0usize;
+    while i < len {
+        let from = src + i;
+        let to = dst + i;
+        if from >= 2097152 || to >= 2097152 { return 2097153; }
+        y[to] = x[from];
+        i = i + 1;
+    }
+    dst + len
+}
