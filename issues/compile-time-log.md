@@ -2896,3 +2896,54 @@ The small Core control (single thread / automatic in ms) gave 107.15 /
 automatic wall time increased on both runs. This fixture does not
 exercise live library rebinding. Check the independent CI instruction
 gate before drawing a conclusion about Core throughput.
+
+### M24–M25 · first startup attribution and bundled syntax
+
+See the [plan](fresh-startup.md) and [reproduction steps](../perf/README.md#startup-attribution).
+Compared bb71e4fab (attribution only) with 54459ecb4 (also splits the
+adapter timers, prebuilds clean module syntax and overlaps decoding
+with the prelude check). Release Linux on CPUs 0–3, two jobs, prepared
+sysroots, Gravel, two modules, pinned range edit to a method. No OS
+cache eviction. Ten alternating pairs per runner and size, excluding
+the empty project store. Five subsequent live edits in a separate
+process. Times are median milliseconds to result, with initialization
+reported separately inside that total.
+
+| Functions | Runner | Init before | Init after | Fresh before | Fresh after | Wins | Warm after |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | AOT | 72.04 | 65.09 | 184.82 | 178.67 | 5/10 | 35.03 |
+| 100 | Jitter | 70.42 | 61.44 | 170.35 | 155.57 | 9/10 | 6.56 |
+| 10,000 | AOT | 67.20 | 60.64 | 175.78 | 168.68 | 7/10 | 44.80 |
+| 10,000 | Jitter | 67.63 | 61.27 | 170.08 | 169.36 | 5/10 | 15.48 |
+
+In the larger Jitter run, resolution including syntax and module loading
+took 38.38 ms and type prefix construction 22.91 ms. In parallel,
+identity took 23.52 ms, prelude 30.82 ms, program and environment
+decoding 30.51 and 27.75 ms, then freezing and admission 15.25 ms.
+Opening the frozen terms took 1.00 ms. Overlap increased individual
+decoder durations. The executable grew from 53,000,288 to 58,527,416
+bytes. Avoiding compilation of embedded source at startup still
+leaves the cost of reconstructing resolution and signature tables.
+
+Median uncovered time within initialization was 0.23 ms. Outside both
+initialization and the coordinator there was another 16.60 ms including
+launch and transport. Exit after completion took 16.75 ms separately.
+The lazy database open took 0.40 ms. Of 17.13 ms aggregate read time,
+16.84 ms was in Gravel requests and 0.25 ms in adapter validation and
+conversion for 183,081 verified payload bytes. These timers do not
+separate queueing, first shard access or downstream deserialization.
+Measure those before choosing a storage change.
+
+The unchanged xtask small Core control gave 101.71 / 75.46 ms before
+and 95.05 / 72.64 ms after (single thread / automatic). It does not
+exercise the startup changes. The first 10,000-function run had higher
+candidate p95 (AOT 230 → 421 ms and Jitter 223 → 318 ms). With just
+ten samples this is the maximum. Repeated for 15 more pairs.
+
+Across all 25 pairs at 10,000 functions, median Jitter initialization
+fell from 69.05 to 63.19 ms and AOT from 67.95 to 63.81 ms. Jitter
+time to result fell from 178.71 to 167.93 ms (18/25 wins, p95 240.14
+→ 201.53 ms). AOT moved from 175.46 to 173.78 ms (14/25 wins, p95
+229.64 → 352.92 ms). The two slowest candidate AOT rows spent 127 and
+105 ms in aggregate database responses. The third spent 188 ms in
+initialization. Investigate these tails separately. No robust AOT win.
