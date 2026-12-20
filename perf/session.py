@@ -469,11 +469,16 @@ def compare(args, root, jitter):
     versions = {"candidate": (args.compiler, None)}
     if args.baseline:
         versions["baseline"] = (args.baseline, args.baseline_sysroot)
+    # Absolute source paths are serialized in the archive. One extra
+    # character can push a lookup onto another page in just one run.
+    projects = {name: root / f"version-{i}" for i, name in enumerate(versions)}
+    if len({len(os.fsencode(path)) for path in projects.values()}) != 1:
+        raise RuntimeError("unequal fixture path lengths can change archive page counts")
     times = {name: [] for name in versions}
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, root / name, jitter, compiler, sysroot,
+            run = measure(args, projects[name], jitter, compiler, sysroot,
                           args.baseline_backend if name == "baseline" else None)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
@@ -482,7 +487,7 @@ def compare(args, root, jitter):
                 try:
                     row = next(runs[name])
                 except Exception:
-                    log = root / name / "stderr"
+                    log = projects[name] / "stderr"
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
