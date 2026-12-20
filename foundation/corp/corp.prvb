@@ -239,13 +239,6 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
 }
 
 impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
-    // A claim's snapshot at another stake. A claim holds nothing at run
-    // time, so its snapshot says only its type: this makes no claim, as a
-    // snapshot is never a value at run time.
-    pub logic fn retag<y: S>(h: Snap<Holding<S, K, x>>) -> Snap<Holding<S, K, y>> {
-        Holding { _seal: h._seal }
-    }
-
     // Splits a claim into two whose stakes join to it.
     #[attr(Erase)]
     pub trusted "Split separates a Corp's combined stake"
@@ -328,6 +321,13 @@ pub logic fn takes_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake,
 {
     rewrite takes<K, T>(x, a, v, y) => unfold!(takes<K, T>(x, a, v, y)) by prove!(takes<K, T>(x, a, v, y) === unfold!(takes<K, T>(x, a, v, y)));
     h
+}
+
+// A claim's snapshot at another stake. A claim holds nothing at run
+// time, so its snapshot says only its type: this makes no claim, as a
+// snapshot is never a value at run time.
+pub logic fn retag<S: Charter, K: Corp<Stake = S>>(x: S, h: Snap<Holding<S, K, x>>, y: S) -> Snap<Holding<S, K, y>> {
+    Holding { _seal: h._seal }
 }
 
 // The machine's `store` through a Corp's claim: `v` moves into

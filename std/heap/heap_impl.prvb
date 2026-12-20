@@ -1,7 +1,7 @@
 // The Heap's cells: the implementation of heap.prvb.
 
 
-struct Grant<T: ?Discard, a: Loc, f: Frac> {
+struct Grant<T: ?Discard + Store, a: Loc, f: Frac> {
     slot: Snap<Slot<T>>,
     // the claim to the cell, at the stake its slot gives. PENDING: a part
     // of the cell for a fraction below `FULL` (whole cells first).
@@ -9,7 +9,7 @@ struct Grant<T: ?Discard, a: Loc, f: Frac> {
 }
 
 // What the Heap's books record of a cell of `T` holding `s`.
-logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
+logic fn rec_in<T: ?Discard + Store>(s: Snap<Slot<T>>) -> Option<Rec> {
     match s {
         Slot::Uninit => Option::None,
         Slot::Init(v) => Option::Some(rec_of(v, copyable<T>())),
@@ -17,16 +17,16 @@ logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
 }
 
 // A slot that holds `v`, and an empty one, as logical values.
-logic fn filled<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Init(v) }
+logic fn filled<T: ?Discard + Store>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Init(v) }
 
-logic fn emptied<T: ?Discard>() -> Snap<Slot<T>> { Slot::Uninit }
+logic fn emptied<T: ?Discard + Store>() -> Snap<Slot<T>> { Slot::Uninit }
 
 // The stake of the whole cell of `T` at `a` holding `s`.
-logic fn cell_of<T: ?Discard>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
+logic fn cell_of<T: ?Discard + Store>(a: Loc, s: Snap<Slot<T>>) -> HeapStake {
     one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(s)))
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
+impl<T: ?Discard + Store, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     logic fn ready(self: Snap<Self>) -> Prop {
         matches!(self.slot, Slot::Init(_))
     }
@@ -41,7 +41,7 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
     }
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+impl<T: ?Discard + Store, a: Loc, f: Frac> Grant<T, a, f> {
     logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
         -> @(<Self as Place<T, a>>::ready(self))
     {
@@ -57,13 +57,22 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
     }
 }
 
-impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
+impl<T: ?Discard + Store, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
-        Grant { slot: filled<T>(v), claim: Holding::retag(self.claim) }
+        Grant { slot: filled<T>(v), claim: corp::retag(cell_of(a, self.slot), self.claim, cell_of(a, filled<T>(v))) }
     }
 
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
-        _
+        let e: @(Self::set(self, v).slot === Slot::Init(v)) = {
+            rewrite Self::set(self, v) => unfold!(Self::set(self, v));
+            rewrite filled<T>(v) => unfold!(filled<T>(v));
+            _
+        };
+        let h: @(matches!(Self::set(self, v).slot, Slot::Init(_))) = {
+            rewrite Self::set(self, v).slot => Slot::Init(v) by e;
+            _
+        };
+        Grant::ready_of(Self::set(self, v), h)
     }
 
     logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
@@ -75,7 +84,7 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
 
 // A store into the empty cell: the Heap lets it fill the cell
 // (`Heap::cell_stores`).
-fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+fn init<T: ?Discard + Store, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
     gives(@(h.slot === Slot::Init(snap!(x))))
 {
@@ -90,31 +99,44 @@ fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
         Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
     };
     let claim = store_at<T, HeapStake, Heap, {cell_of(a, slot)}, {cell_of(a, Slot::Init(v))}>(p, x, claim);
-    Grant { slot: filled<T>(v), claim }
+    let slot: Snap<Slot<T>> = filled<T>(v);
+    Grant { slot, claim }
 }
 
 // A take from the full cell: the Heap lets it empty the cell, giving the
 // value it holds (`Heap::cell_takes`).
-fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+fn take<T: ?Discard + Store, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit))
 {
     let Grant { slot, claim } = g;
-    match slot {
-        Slot::Init(v) => {
-            let here: @(slot === Slot::Init(v)) = _;
-            let full: @(cell_of(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = _;
-            let empty: @(cell_of(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
-            let ok: @(takes<Heap, Snap<T>>(cell_of(a, slot), p.loc(), v, cell_of(a, Slot::Uninit))) = {
-                rewrite p.loc() => a;
-                rewrite cell_of(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
-                rewrite cell_of(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
-                Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
-            };
-            let (x, claim) = take_at<T, HeapStake, Heap, {cell_of(a, slot)}, v, {cell_of(a, Slot::Uninit)}>(p, claim);
-            (x, Grant { slot: emptied<T>(), claim })
-        }
-        // the cell holds a value
+    let v = contents<T>(slot);
+    let here: @(slot === Slot::Init(v)) = match slot {
+        Slot::Init(w) => _,
+        Slot::Uninit => unreachable(_),
+    };
+    let full: @(cell_of(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = {
+        rewrite slot => Slot::Init(v) by here;
+        _
+    };
+    let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+    let ok: @(takes<Heap, Snap<T>>(cell_of(a, slot), p.loc(), v, cell_of<T>(a, Slot::Uninit))) = {
+        rewrite p.loc() => a;
+        rewrite cell_of(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+        rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+        Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
+    };
+    let (x, claim) = take_at<T, HeapStake, Heap, {cell_of(a, slot)}, v, {cell_of<T>(a, Slot::Uninit)}>(p, claim);
+    let slot: Snap<Slot<T>> = emptied<T>();
+    (x, Grant { slot, claim })
+}
+
+// The value a full cell holds.
+logic fn contents<T: ?Discard + Store>(s: Snap<Slot<T>>) -> Snap<T>
+    needs(@(matches!(s, Slot::Init(_))))
+{
+    match s {
+        Slot::Init(v) => v,
         Slot::Uninit => unreachable(_),
     }
 }
@@ -141,7 +163,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     }
 
     // PENDING (RFC 0090): an exchange in the Heap's books.
-    fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+    fn into_grant<T: ?Discard + Store>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(g.slot === Slot::Uninit),
@@ -150,13 +172,13 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     { .. }
 
     // PENDING (RFC 0090): the inverse exchange.
-    fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    fn from_grant<T: ?Discard + Store>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(g.slot === Slot::Uninit))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
     { .. }
 
     // PENDING (RFC 0090): an exchange in the Heap's books.
-    fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
+    fn into_grants<T: ?Discard + Store>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
         needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(every_is(g.slots, snap!(Slot::Uninit))),
@@ -165,7 +187,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     { .. }
 
     // PENDING (RFC 0090): the inverse exchange.
-    fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    fn from_grants<T: ?Discard + Store, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(@(every_is(g.slots, snap!(Slot::Uninit))))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
     { .. }
@@ -181,7 +203,7 @@ impl<a: Loc, n: Nat> Spent<a, n> {
     }
 }
 
-struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
+struct Grants<T: ?Discard + Store, a: Loc, n: Nat, f: Frac> {
     slots: List<Snap<Slot<T>>>,
     count: @(len(slots) === n),
     // PENDING (RFC 0090): one Share at stake `cells<T>(a, n, f, slots)`.
@@ -189,7 +211,7 @@ struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
 }
 
 // PENDING (RFC 0090): exchanges in the Heap's books, proved once.
-fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
+fn split_at<T: ?Discard + Store, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
     b: Loc,
     m: Nat,
     l: Grants<T, a, k, f>,
@@ -202,7 +224,7 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     )
 { .. }
 
-fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
+fn join<T: ?Discard + Store, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
     k: Nat,
     g: Grants<T, a, k, f>,
 )
@@ -210,11 +232,11 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
     gives(@(k === n + m && g.slots === append(l.slots, r.slots)))
 { .. }
 
-fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
+fn single<T: ?Discard + Store, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
     gives(@(List::Cons(c.slot, List::Nil) === g.slots))
 { .. }
 
-fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
+fn range<T: ?Discard + Store, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
     gives(@(g.slots === List::Cons(c.slot, List::Nil)))
 { .. }
 
@@ -227,7 +249,7 @@ fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>
 fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0)) { .. }
 
 // PENDING (RFC 0082 layer 1): typed `move` of `count` elements.
-fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+fn move_cells<T: ?Discard + Store, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
     count: usize,
@@ -241,7 +263,7 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     gives(@(every_is(emptied.slots, snap!(Slot::Uninit)) && filled.slots === from.slots))
 { .. }
 
-impl<T: ?Discard> Ptr<T> {
+impl<T: ?Discard + Store> Ptr<T> {
     // PENDING (RFC 0090): built in, like `via`.
     fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
