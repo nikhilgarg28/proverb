@@ -167,7 +167,25 @@ impl Abi {
                     )
             )
         });
-        for (a, ext) in f.params.iter().zip(&mut self.arg_ext) {
+        for ((a, ext), pass) in f.params.iter().zip(&mut self.arg_ext).zip(&mut self.args) {
+            // The whole fixed byte array is a live borrowed place at
+            // entry, including bytes after a possible early loop exit.
+            // This is independent of exclusivity. No extra alignment.
+            if leaf
+                && a.mode != Mode::Value
+                && let Pass::Scalar(ptr) = pass
+                && let Type::Array(elem, bytes) = p.types[f.locals[a.local.0].ty.0]
+                && bytes > 0
+                && matches!(
+                    p.types[elem.0],
+                    Type::Integer {
+                        bits: 8,
+                        signed: false
+                    }
+                )
+            {
+                *ptr = format!("ptr dereferenceable({bytes})");
+            }
             // values.exclusive and values.exclusive.extent cover the call.
             // Two shared borrows may coincide. LLVM noalias constrains
             // locations modified during the call, so this remains legal.
@@ -243,6 +261,12 @@ mod tests {
                 Type::U32,
                 Type::Array(TypeId(0), 256),
                 Type::Pointer(TypeId(0)),
+                Type::Integer {
+                    bits: 8,
+                    signed: false,
+                },
+                Type::Array(TypeId(3), 73),
+                Type::Array(TypeId(3), 0),
             ],
             ..Default::default()
         };
@@ -311,6 +335,22 @@ mod tests {
             attrs(&f, true),
             ["ptr noalias readonly nocapture", "ptr noalias nocapture"]
         );
+        f.locals[0].ty = TypeId(4);
+        f.locals[1].ty = TypeId(4);
+        assert_eq!(attrs(&f, false), ["ptr", "ptr"]);
+        assert_eq!(
+            attrs(&f, true),
+            [
+                "ptr dereferenceable(73) noalias readonly nocapture",
+                "ptr dereferenceable(73) noalias nocapture"
+            ]
+        );
+        f.locals[0].ty = TypeId(5);
+        assert_eq!(
+            attrs(&f, true),
+            ["ptr dereferenceable(73) noalias nocapture"]
+        );
+        f.locals[0].ty = TypeId(4);
         f.statements.push(Stmt::Assign(
             Place::local(LocalId(1)),
             Value::Call(0, vec![]),

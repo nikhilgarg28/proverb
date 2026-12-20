@@ -177,6 +177,20 @@ impl Fx<'_, '_> {
             _ => None,
         }
     }
+    fn unsigned_width(&self, l: LocalId) -> Option<u32> {
+        match self.types[self.locals[l.0].ty.0] {
+            RTy::Int {
+                bits,
+                signed: false,
+            }
+            | RTy::Size {
+                bits,
+                signed: false,
+            } if matches!(bits, 8 | 16 | 32 | 64) => Some(bits),
+            _ => None,
+        }
+    }
+
     fn cell_key(&self, p: &c::Place) -> Option<(LocalId, Bound)> {
         let c::Place::Elem { p, index, .. } = p else {
             return None;
@@ -292,9 +306,42 @@ impl Fx<'_, '_> {
                     self.path = Path::default();
                     return None;
                 }
+                // Orders compare mathematical unsigned values. A widening
+                // cast preserves them even when Core calls it wrapping.
+                // Narrowing needs an exact conversion or an existing bound.
+                if let Intrinsic::Convert { mode } = intrinsic {
+                    if level == Planning::Full
+                        && !self.path.facts.is_empty()
+                        && mode != OpMode::Overflowing
+                        && let [CArg::Val { o }] = args.as_slice()
+                        && let Some(Local(src)) = self.unsigned(o)
+                        && let (Some(from), Some(to)) =
+                            (self.unsigned_width(src), self.unsigned_width(d))
+                        && (from <= to
+                            || mode == OpMode::Proved
+                            || decide(&self.path.facts, Op::Lt, Local(src), Literal(1u64 << to))
+                                == Some(true))
+                    {
+                        self.path.copy(src, d);
+                    }
+                    return None;
+                }
                 let [CArg::Val { o: a }, CArg::Val { o: b }] = args.as_slice() else {
                     return None;
                 };
+                // Avoid two slot lookups for arithmetic without a rule.
+                match intrinsic {
+                    Intrinsic::Cmp { .. } => (),
+                    Intrinsic::Arith {
+                        op: ArithOp::Add | ArithOp::Sub,
+                        mode: OpMode::Proved,
+                    } if level >= Planning::Semantic => (),
+                    Intrinsic::Arith {
+                        op: ArithOp::Rem | ArithOp::Div | ArithOp::And | ArithOp::Shr,
+                        ..
+                    } if level == Planning::Full && !self.path.facts.is_empty() => (),
+                    _ => return None,
+                }
                 let (x, y) = (self.unsigned(a)?, self.unsigned(b)?);
                 let known = |op| decide(&self.path.facts, op, x, y);
                 match intrinsic {
@@ -321,24 +368,39 @@ impl Fx<'_, '_> {
                             }
                         }
                     }
-                    Intrinsic::Arith {
-                        op,
-                        mode: OpMode::Proved,
-                    } if level == Planning::Full
-                        && matches!(op, ArithOp::Rem | ArithOp::Div)
-                        && known(Op::Lt) == Some(true) =>
+                    Intrinsic::Arith { op, mode }
+                        if level == Planning::Full && mode != OpMode::Overflowing =>
                     {
-                        // A normalized unsigned coordinate is its own
-                        // remainder, and the quotient is zero. x<y forces y>0.
-                        if op == ArithOp::Div {
-                            let (_, Ty::Int { width, .. }) = self.slot(p)? else {
-                                return None;
-                            };
-                            return Some(if *width == 32 {
+                        // See lean/PlanningBounds.lean. Shift counts must
+                        // be in range even for a wrapping shift.
+                        let width = self.unsigned_width(d)?;
+                        let zero = match (op, y) {
+                            (ArithOp::Div | ArithOp::Rem, _)
+                                if mode == OpMode::Proved && known(Op::Lt) == Some(true) =>
+                            {
+                                op == ArithOp::Div
+                            }
+                            (ArithOp::Shr, Literal(k))
+                                if k < u64::from(width)
+                                    && decide(&self.path.facts, Op::Lt, x, Literal(1 << k))
+                                        == Some(true) =>
+                            {
+                                true
+                            }
+                            (ArithOp::And, Literal(mask))
+                                if mask.wrapping_add(1).is_power_of_two()
+                                    && decide(&self.path.facts, Op::Le, x, y) == Some(true) =>
+                            {
+                                false
+                            }
+                            _ => return None,
+                        };
+                        if zero {
+                            return Some(if width == 32 {
                                 Operand::U32(0)
                             } else {
                                 Operand::Integer {
-                                    bits: *width,
+                                    bits: width,
                                     signed: false,
                                     value: IntegerValue::Unsigned(0),
                                 }

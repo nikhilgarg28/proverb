@@ -36,7 +36,26 @@ fn expose(ir: &mut String, p: &Program) {
     let sig = "ptr %a0, ptr %a1, i32 %a2, i32 %a3, i32 %a4";
     let header = format!("define internal i32 @pv_f{id}({sig})");
     assert_eq!(ir.matches(&header).count(), 1);
-    *ir = ir.replace(&header, &format!("define i32 @bench({sig})"));
+    // The lanes harness supplies two complete disjoint fixed arrays.
+    // Exercise the real private-definition attributes just for that ABI.
+    // Keep the default raw entry for all other measurements.
+    let abi_mode = std::env::args().nth(5);
+    let signature = match abi_mode.as_deref() {
+        Some("old" | "new") => {
+            let layouts = proverb_codegen::native_layout::layouts(p).unwrap();
+            let mut abi = abi::Abi::function(p, &layouts, id, false);
+            abi.checked_borrows(p, &p.functions[id]);
+            let args = abi.params().into_iter().enumerate()
+                .map(|(i, ty)| format!("{ty} %a{i}")).collect::<Vec<_>>().join(", ");
+            if abi_mode.as_deref() == Some("old") {
+                args.replace(" dereferenceable(2097152)", "")
+            } else {
+                args
+            }
+        }
+        _ => sig.to_owned(),
+    };
+    *ir = ir.replace(&header, &format!("define i32 @bench({signature})"));
 }
 fn main() {
     let args: Vec<_> = std::env::args().collect();

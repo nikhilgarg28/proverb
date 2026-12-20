@@ -1,5 +1,7 @@
 # Whole-buffer codecs, JSON and a resizing map
 
+See [handwritten scans, digit conversion and mixed-width indexing](LANES.md).
+
 See [matched JSON parsers and checked bounds](JSON.md) for the latest
 JSON tests and DEFLATE match extension measurements.
 

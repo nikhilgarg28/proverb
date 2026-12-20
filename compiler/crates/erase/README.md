@@ -391,6 +391,12 @@ The cumulative policies expose these boundaries for differential tests.
   and forwards adjacent accesses to the same element of a private fixed
   array. Both the root and index must match. A replace still executes.
   Unknown calls and aliases invalidate the remembered element.
+  Unsigned order facts survive widening, checked exact conversion, or a
+  narrowing whose input already fits. If the value is below 2^k, its
+  low k bits equal the original value and a right shift by k yields zero.
+  The shift count must fit the operation, including for wrapping shifts.
+  [PlanningBounds.lean](../../../lean/PlanningBounds.lean) checks these
+  arithmetic identities separately from the implementation.
 
 The planner handles concrete internal functions. Generic bodies, explicit
 foreign interfaces and unrecognized logical shapes keep the existing path.
