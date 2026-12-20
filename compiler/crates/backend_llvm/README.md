@@ -1,8 +1,11 @@
 # LLVM backend
 
-Release builds try specialized reductions first. The shared scalar fallback
-also works on baseline x86-64. It carries its own statement IDs, so it
-cannot reuse fill sites from the original function.
+Release builds start with a shared rewrite and can specialize its
+whole-function reduction for the target. Shared code checks the byte
+bound across diffusion passes and the numerator and partial sums for
+a requested lane count. LLVM chooses the instruction set, lane count
+and size cutoffs. The shared scalar body also works on baseline x86-64.
+Its statement IDs cannot reuse fill sites from the original function.
 See [portable array fusion](../codegen/README.md#portable-array-fusion).
 
 This backend lowers verified runtime IR directly to LLVM IR and emits PIC

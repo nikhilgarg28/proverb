@@ -56,7 +56,7 @@ def adapter(dest, before=None, debug=False, trials=False, portable=False):
         code = src.read_text()
         # Compare the ordinary LLVM pipeline at both CPU levels with its
         # target-specific Proverb strategies suppressed in both arms.
-        anchor = "let mut strategy = tuning::select("
+        anchor = "let strategy = tuning::select("
         if code.count(anchor) != 1 or code.count("let opt = NativeOptions {") != 1:
             raise ValueError("unexpected LLVM selection boundary")
         code = code.replace(anchor, 'let loops = if std::env::args().nth(7).as_deref() == Some("portable") '
@@ -66,6 +66,14 @@ def adapter(dest, before=None, debug=False, trials=False, portable=False):
                             'let prepared = prepared.with_scalar_fusion(true);\nlet opt = NativeOptions {')
         src.write_text(code + (HERE / "portable.rs").read_text())
         extra = {"proverb_backend_c", "proverb_backend_cranelift"}
+    elif not before:
+        # Match the release driver. A historical backend remains the
+        # LLVM-only control, with shared rewrites disabled.
+        code = src.read_text()
+        anchor = "let opt = NativeOptions {"
+        if code.count(anchor) != 1:
+            raise ValueError("unexpected entry point")
+        src.write_text(code.replace(anchor, "let prepared = prepared.with_scalar_fusion(true);\n    " + anchor))
     return compile_probe(src, dest / "adapter", debug, extra)
 
 
@@ -282,6 +290,8 @@ def time_calls(name, bins, rounds, writer, a, b, expected):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("driver", type=Path)
+    p.add_argument("--require-identical", action="store_true",
+                   help="require identical LLVM object bytes with --before (same LLVM and CPU)")
     p.add_argument("--before", help="git revision with a compatible backend")
     p.add_argument("--window-controls", action="store_true",
                    help="compare the original mask, loading and coefficient choices")
@@ -295,6 +305,8 @@ def main():
     p.add_argument("--compile-only", action="store_true")
     p.add_argument("--validate-only", action="store_true")
     args = p.parse_args()
+    if args.require_identical and not args.before:
+        p.error("--require-identical needs --before")
     if args.rounds <= 0:
         p.error("rounds must be positive")
     if args.assembly_dir:
@@ -325,6 +337,10 @@ def main():
             dest = root / name
             dest.mkdir()
             jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags, args.target_cpu)
+            if args.require_identical:
+                if (dest / "proverb.o").read_bytes() != (dest / "before.o").read_bytes():
+                    raise ValueError(f"{name} LLVM object changed")
+                print(f"Identical object for {name}", file=sys.stderr)
         if not args.compile_only:
             os.sched_setaffinity(0, {args.cpu})
             for name, bins in jobs.items():

@@ -4,6 +4,7 @@ mod affine;
 mod facts;
 mod fuse;
 mod reduce;
+mod rolling;
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
@@ -26,6 +27,18 @@ pub struct Plan {
     fills: Vec<(StmtId, Fill)>,
 }
 impl Plan {
+    /// Select the shared body before any target decision. Closed reductions
+    /// describe the entire function and remain valid for either body.
+    pub fn rewrite(&self, enabled: bool) -> Rewrite<'_> {
+        Rewrite {
+            original: self,
+            body: if enabled {
+                self.scalar.as_ref().and_then(Fusion::selected)
+            } else {
+                None
+            },
+        }
+    }
     pub fn fill(&self, stmt: StmtId) -> Option<&Fill> {
         self.fills
             .binary_search_by_key(&stmt.0, |(id, _)| id.0)
@@ -50,6 +63,33 @@ impl Plan {
             plan.scalar = fuse::fuse(p, &facts);
         }
         plan
+    }
+}
+
+/// A backend can consume the shared body as is, or specialize a closed
+/// reduction. A statement ID can only name a fill in the original arena.
+#[derive(Clone, Copy)]
+pub struct Rewrite<'a> {
+    original: &'a Plan,
+    body: Option<&'a Arc<Function>>,
+}
+impl<'a> Rewrite<'a> {
+    pub fn body(self) -> Option<&'a Function> {
+        self.body.map(Arc::as_ref)
+    }
+    pub fn fill(self, site: StmtId) -> Option<&'a Fill> {
+        if self.body.is_some() {
+            return None;
+        }
+        self.original.fill(site)
+    }
+    pub fn reduction(self) -> Option<&'a Reduction> {
+        self.original.reduction.as_ref()
+    }
+    /// Producer references inside a closed reduction always belong to the
+    /// original plan, independent of how its scalar implementation was built.
+    pub fn producer(self, id: StmtId) -> Option<&'a Fill> {
+        self.original.fill(id)
     }
 }
 
@@ -81,12 +121,7 @@ impl Prepared<'_> {
         if !self.scalar_candidate(id) {
             return None;
         }
-        self.optimization(id)?
-            .plan
-            .scalar
-            .as_ref()?
-            .selected()
-            .cloned()
+        self.optimization(id)?.plan.rewrite(true).body.cloned()
     }
 
     /// Only call for a selected function in a profile that consumes plans.
@@ -173,6 +208,51 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewritten_body_cannot_inherit_original_statement_ids() {
+        let site = StmtId(0);
+        let body = Function {
+            name: "scalar".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            locals: vec![],
+            result: TypeId(0),
+            body: Some(site),
+            statements: vec![Stmt::Return(Operand::U32(0))],
+        };
+        let plan = Plan {
+            scalar: Some(Fusion {
+                body: Arc::new(body),
+                reads: 1,
+                steps: 1,
+                distance: 0,
+            }),
+            fills: vec![(
+                site,
+                Fill {
+                    index: LocalId(0),
+                    state: LocalId(1),
+                    limit: 1024,
+                    step: Step { mul: 1, add: 1 },
+                    outputs: vec![(LocalId(2), 24)],
+                },
+            )],
+            reduction: Some(Reduction::Dot(Dot {
+                producer: site,
+                seed: LocalId(1),
+            })),
+        };
+        assert!(plan.rewrite(false).body().is_none());
+        assert!(plan.rewrite(false).fill(site).is_some());
+        let rewrite = plan.rewrite(true);
+        assert!(rewrite.body().is_some());
+        assert!(rewrite.fill(site).is_none());
+        let Some(Reduction::Dot(dot)) = rewrite.reduction() else {
+            panic!()
+        };
+        assert!(rewrite.producer(dot.producer).is_some());
+    }
 
     #[test]
     fn patch_rechecks_callers_even_for_a_cached_miss() {

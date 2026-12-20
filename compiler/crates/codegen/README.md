@@ -100,9 +100,13 @@ See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md
 ### Portable array fusion
 
 The release driver opts into scalar fusion on the prepared image. It
-preserves the policy when LLVM selects roots. LLVM first tries an
-applicable vector reduction. Selecting a replacement body detaches
-the original statement-indexed plans. Cranelift skips fusion across
+preserves the policy when LLVM selects roots. [Plan::rewrite](src/optimize/mod.rs)
+selects a portable scalar implementation before target selection.
+A replacement hides the original statement-indexed fills. It retains
+the whole-function reduction summary, including references to its own
+producers. A backend can specialize this summary without recovering
+the pattern from transformed code. LLVM consumes the shared body when
+the target declines that specialization. Cranelift skips fusion across
 object boundaries when the caller could depend on another object's
 helper body. Development builds retain ordinary lowering.
 
@@ -112,9 +116,11 @@ helper body. Development builds retain ordinary lowering.
   producer state is allowed. The same counter is explicitly reset.
 * Each element is a total expression of the index, constants, by-value
   scalar parameters and shared input elements at that index. Check the
-  source length before forwarding. Only wrapping arithmetic, bitwise
-  operations, counts, copies and wrapping or previously proved conversions
-  are eligible. Division, checked arithmetic that can abort and opaque
+  source length before forwarding. Allow wrapping arithmetic, bitwise
+  operations, counts, copies, wrapping or proved conversions and proved
+  addition, subtraction and multiplication. Each moved operation retains
+  its overflow mode and gets precisely the original operands for that
+  element. Division, checked arithmetic that can abort and opaque
   calls prevent fusion. A direct wrapping helper needs the existing
   whole-body check.
 * The consumer can branch, compare, wrap, accumulate or perform checked
@@ -125,10 +131,26 @@ helper body. Development builds retain ordinary lowering.
   at j. Cloning the steps just before that read preserves short-circuit
   control flow. Separate temporaries keep two reads of one instruction
   distinct. The original counter bounds and overflow modes stay in force.
-* Work is limited to 128 input statements, 96 locals, eight steps per
-  element and sixteen substituted steps. Selection accepts a single read
-  site or two sites for a one-step map. More expensive candidates can be
-  measured independently. Read counts describe source sites.
+* [Rolling reuse](src/optimize/rolling.rs) additionally requires a
+  straight-line consumer with reads at offsets zero and d, where d is
+  the largest offset. Each nonzero offset must be a dominating, unchanged
+  proved addition to the counter. Reject counter changes before the
+  canonical increment. Require a nonempty loop and limit + d at most
+  the producer extent. There is exactly one backedge.
+* Seed d scalar locals with map(0) through map(d−1). On entry to
+  iteration i, local j holds map(i+j). The first read at offset d
+  computes map(i+d) once, using the existing proved index. Copying
+  from low to high before continuing restores the invariant for i+1.
+  No element beyond the final window is evaluated. All computations are
+  total and independent of the consumer state, including the initial seed.
+* Work is limited to 128 input statements, 96 locals and eight steps per
+  element. Direct substitution permits sixteen steps. Rolling candidates
+  have at most five seed values and one evaluation in the loop. Select
+  a single read site, two sites for a one-step map, or two sites for a
+  longer map with a distance of one or two. Other candidates remain
+  measurable. Read counts describe source sites.
+
+[Rolling measurements and LLVM parity checks](../../../perf/runtime/ROLLING.md).
 
 [Cross-backend measurements and negative results](../../../perf/runtime/PORTABLE.md).
 
