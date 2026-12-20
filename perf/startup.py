@@ -1,4 +1,5 @@
 """Summarize session.py JSONL without summing overlapping timers."""
+import argparse
 import collections
 import json
 import math
@@ -24,14 +25,44 @@ def measurements(row):
         yield "request." + name, ms
 
 
+def report_tails(rows):
+    """Keep the timers from the actual slow requests together."""
+    measured = [dict(measurements(row)) for row in rows]
+    cutoff = sorted(x["result_ms"] for x in measured)[math.ceil(.95 * len(rows)) - 1]
+    for row, sample in zip(rows, measured):
+        if sample["result_ms"] < cutoff:
+            continue
+        print("sample", row["sample"], " ".join(
+            f"{key}={sample[key]:.2f}" for key in (
+                "result_ms", "startup.total", "startup.outside_session_ms",
+                "request.production-load", "request.production-check",
+                "request.test-load", "request.test-check", "request.aot-objects",
+                "request.aot-link", "request.jitter-image", "request.children",
+                "cache.open", "cache.read", "cache.response", "cache.decode")
+            if key in sample))
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tails", action="store_true", help="show phases for the slowest 5% of edits")
+    args = parser.parse_args()
+    rows = collections.defaultdict(list)
     groups = collections.defaultdict(lambda: collections.defaultdict(list))
     for line in sys.stdin:
         row = json.loads(line)
         kind = "cold" if not row["sample"] else "fresh" if row["fresh"] else "warm"
         key = (row.get("version", "candidate"), row["mode"], row["functions"], kind)
+        if args.tails:
+            if kind != "cold":
+                rows[key].append(row)
+            continue
         for name, value in measurements(row):
             groups[key][name].append(value)
+    if args.tails and rows:
+        for key, samples in sorted(rows.items()):
+            print(*key)
+            report_tails(samples)
+        return
     if not groups:
         sys.exit("expected session.py JSON lines on stdin")
     for key, metrics in sorted(groups.items()):

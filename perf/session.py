@@ -473,6 +473,7 @@ def compare(args, root, jitter):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--runner", choices=("aot", "jitter"), help="isolate one runner for paired controls")
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
     parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
                         help="select a different KV engine for the baseline process")
@@ -557,7 +558,7 @@ def main():
         parser.error("the untaken calls plus four functions must fit in --functions")
     if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
         parser.error("--callbacks needs --untaken and room for two extra helpers")
-    for jitter in [False, True]:
+    for jitter in ([False, True] if args.runner is None else [args.runner == "jitter"]):
         with tempfile.TemporaryDirectory() as directory:
             compare(args, Path(directory), jitter)
 

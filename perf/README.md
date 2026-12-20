@@ -1134,3 +1134,14 @@ Run `python3 perf/startup.py <fresh.jsonl` or pipe in the live file.
 Keep the workload and machine fixed per input. The report separates
 sample zero, subsequent edits, runners and paired compiler versions.
 Each row reports independent elapsed milliseconds, with nearest-rank p95.
+
+#### Diagnosing tail latency
+
+Pass `--runner aot` to session.py to isolate the AOT workload. Use
+`python3 perf/startup.py --tails <fresh.jsonl` to see the contributing
+phases of individual edits at or above each group's nearest-rank p95.
+The reported cache times are nested in the phases. Never add them to
+request time. Keep sample zero out of the comparison. As a control,
+run the same binary on both sides with independent project stores,
+then repeat with the candidate, holding CPU affinity and jobs fixed.
+Use at least 40 pairs so a single outlier cannot set p95.
