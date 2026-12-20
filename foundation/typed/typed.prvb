@@ -7,7 +7,7 @@
 // only on a block that is not live.
 
 use foundation::logical::Nat;
-use foundation::marker::{Copy, Logical, Store};
+use foundation::marker::{Copy, Logical, Store, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
@@ -65,7 +65,7 @@ pub logic fn rec_of<T: Logical + Copy + Store>(v: T, copyable: bool) -> Rec {
 
 // Typed memory.
 #[derive(Logical, Copy)]
-pub struct Mem { pub raw: Raw, pub tags: Nat -> Nat, pub recs: Loc -> Option<Rec> }
+pub struct Mem { pub raw: Raw, pub tags: Nat -> TypeId, pub recs: Loc -> Option<Rec> }
 
 // `m` with the record at `a` replaced by `r`.
 pub logic fn with_rec(m: Mem, a: Loc, r: Option<Rec>) -> Mem {
@@ -132,14 +132,14 @@ pub logic fn copyable<T: ?Discard>() -> bool { .. }
 pub logic fn empty() -> Mem {
     Mem {
         raw: Raw { blocks: |_i: Nat| Option::None, next: 0 },
-        tags: |_i: Nat| 0,
+        tags: |_i: Nat| TypeId::Atom(0),
         recs: |_a: Loc| Option::None,
     }
 }
 
 // The next block is born with `n` bytes, alignment `al`, into the Corp
 // whose tag is `tag` (`env.birth`). Its address is `next_block(m)`.
-pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: Nat) -> Mem {
+pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: TypeId) -> Mem {
     Mem {
         raw: grow(m.raw, Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
         tags: upd(m.tags, m.raw.next, tag),

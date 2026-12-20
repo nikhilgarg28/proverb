@@ -25,13 +25,6 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
             out.push((imp.file, d));
         }
-        if sigs.corp_trait == Some(*interface) {
-            out.extend(
-                corp_tag(reader, sigs, imp)
-                    .into_iter()
-                    .map(|d| (imp.file, d)),
-            );
-        }
         let Some(arguments) = &imp.interface_args else {
             continue;
         };
@@ -99,13 +92,8 @@ fn required(
             ));
         }
     }
-    let corp = imp.interface.as_ref().map(|(d, _)| d) == sigs.corp_trait.map(Def::Item).as_ref();
     for &id in &tr.methods {
         let m = &sigs.fns[id.0 as usize];
-        // the compiler gives a Corp its tag (`corp.trait`)
-        if corp && m.name == CORP_TAG {
-            continue;
-        }
         if m.restated_by.is_none()
             && !imp
                 .methods
@@ -155,42 +143,6 @@ fn required(
     Some(d.help(format!(
         "provide a definition for {names} in this implementation"
     )))
-}
-
-/// The member of `Corp` the compiler fills: each implementation's own
-/// tag, which marks the blocks born to it (RFC 0082 `corp.trait`).
-pub const CORP_TAG: &str = "tag";
-
-/// An implementation of `Corp` writes no `tag`, which the compiler gives
-/// it, and is for one type, so that its tag is its own.
-fn corp_tag(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Vec<Diagnostic> {
-    let mut out = vec![];
-    if !imp.generics.is_empty() {
-        out.push(
-            Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                "an implementation of `Corp` cannot be generic".to_string(),
-                crate::founded::header(reader, imp.file, imp.node),
-                "each implementation of `Corp` has a tag of its own".to_string(),
-            )
-            .help("implement `Corp` for one type".to_string()),
-        );
-    }
-    for &f in &imp.methods {
-        let own = &sigs.fns[f.0 as usize];
-        if own.name == CORP_TAG {
-            out.push(
-                Diagnostic::new(
-                    codes::GENERIC_REQUIREMENT,
-                    "a `Corp`'s `tag` is given by the compiler".to_string(),
-                    own.name_span,
-                    "written here".to_string(),
-                )
-                .help("remove this definition".to_string()),
-            );
-        }
-    }
-    out
 }
 
 struct Member<'a, 'r> {

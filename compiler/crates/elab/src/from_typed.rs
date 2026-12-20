@@ -267,11 +267,6 @@ pub struct Env {
     /// hypothesis of the predicate; the declarations emit nothing.
     #[serde(default)]
     pub opaque: LayeredMap<String, String>,
-    /// The traits a member of which the compiler fills in each
-    /// implementation, with that member: `Corp`'s `tag` (RFC 0082
-    /// `corp.trait`, language item `corp`).
-    #[serde(default)]
-    pub filled: LayeredMap<String, String>,
     /// Each run-time struct's logical fields' types as trees, by its path:
     /// what its snapshot's shape reads them at, a type parameter `a`'s
     /// model type the variable `a::model` (`types.logical.model`).
@@ -768,7 +763,6 @@ impl Env {
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
             opaque: LayeredMap::new(),
-            filled: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
@@ -829,9 +823,6 @@ impl Env {
             }
             if let Some(core) = d.lang.as_deref().and_then(opaque_name) {
                 env.opaque.insert(path.to_string(), core.to_string());
-            }
-            if d.lang.as_deref() == Some("corp") {
-                env.filled.insert(path.to_string(), "tag".to_string());
             }
             // a language item the tree names with no tree of its own
             // (`Share`)

@@ -2149,8 +2149,7 @@ impl Types<'_> {
                     if let Some((ctor, _, fields)) = super::opening::spine(&dict)
                         && ctor == format!("{}.mk", iface.name)
                         && let Some(field) = fields.get(iface.params.len() + at)
-                        && (iface.defaults.contains_key(&m.name)
-                            || self.env.filled.get(&m.r#trait) == Some(&m.name))
+                        && iface.defaults.contains_key(&m.name)
                     {
                         let ty = self.call_result(self.d.path_of(callee.item), field);
                         return Ok(((*field).clone(), ty));
@@ -2753,14 +2752,6 @@ impl Types<'_> {
                     Some(w) => fields.push(w.clone()),
                     None => return unsupported(node, "a `where` bound met without a witness"),
                 }
-                continue;
-            }
-            // a member the compiler fills: a Corp's tag, its own because
-            // it encodes the implementation's path (`corp.trait`)
-            if self.env.filled.get(self.d.path_of(tr.r#trait)) == Some(m) {
-                fields.push(c::TmTree::Nat {
-                    n: path_tag(self.d.path_of(self.d.path)),
-                });
                 continue;
             }
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
@@ -7658,32 +7649,6 @@ mod model_tests {
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
     }
-}
-
-/// A natural number only `path` encodes: its bytes in base 256 after a
-/// leading 1, in decimal. Two implementations of `Corp` have different
-/// paths, so different tags (`corp.trait`).
-pub(super) fn path_tag(path: &str) -> String {
-    // base-256 digits, most significant first
-    let mut digits: Vec<u32> = std::iter::once(1)
-        .chain(path.bytes().map(u32::from))
-        .collect();
-    let mut decimal = vec![];
-    while !digits.is_empty() {
-        let mut rem = 0u32;
-        let mut quotient = Vec::with_capacity(digits.len());
-        for d in &digits {
-            let cur = rem * 256 + d;
-            let q = cur / 10;
-            rem = cur % 10;
-            if !(quotient.is_empty() && q == 0) {
-                quotient.push(q);
-            }
-        }
-        decimal.push(char::from(b'0' + rem as u8));
-        digits = quotient;
-    }
-    decimal.iter().rev().collect()
 }
 
 /// The name an index term gives component `index` of the tuple type
