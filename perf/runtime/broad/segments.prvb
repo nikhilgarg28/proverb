@@ -9,7 +9,9 @@ pub extern fn bench(n: u32) -> u32 {
         seed = seed.wrapping_mul(22695477).wrapping_add(1);
         if (seed >> 24) > cutoff {
             run = run.wrapping_add(1);
-            if best < run { best = run; }
+            if best < run {
+                best = run;
+            }
         } else {
             run = 0;
         }

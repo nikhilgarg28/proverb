@@ -4,9 +4,17 @@ fn distance(x: &[u32; 8192]) -> u32 {
     let mut i = 0usize;
     while i < 8192 {
         let v = x[i];
-        let weight = if v < 536870912 { 17u32 } else {
-            if v < 2147483648 { 4294967291u32 } else {
-                if v < 3758096384 { 53u32 } else { 9u32 }
+        let weight = if v < 536870912 {
+            17u32
+        } else {
+            if v < 2147483648 {
+                4294967291u32
+            } else {
+                if v < 3758096384 {
+                    53u32
+                } else {
+                    9u32
+                }
             }
         };
         sum = sum.wrapping_add(weight);

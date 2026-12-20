@@ -1,5 +1,7 @@
 fn circular_slot(i: usize, len: usize) -> usize {
-    if len == 0 { return 0; }
+    if len == 0 {
+        return 0;
+    }
     i % len
 }
 
@@ -30,7 +32,9 @@ pub extern fn bench(n: u32) -> u32 {
     let mut xs = [0u32; 1024];
     let mut i = 0usize;
     let len = (n & 1023) as usize;
-    if len > 1024 { return 4294967295; }
+    if len > 1024 {
+        return 4294967295;
+    }
     while i < len {
         xs[i] = (i as u32).wrapping_mul(n);
         i = i + 1;

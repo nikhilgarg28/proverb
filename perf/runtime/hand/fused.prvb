@@ -7,7 +7,11 @@ pub extern fn bench(n: u32) -> u32 {
     while i < 8192 {
         x = x.wrapping_add(n);
         let y = (x ^ (x >> 13)) >> 24;
-        let d = if previous >= y { previous - y } else { y - previous };
+        let d = if previous >= y {
+            previous - y
+        } else {
+            y - previous
+        };
         sum = sum.wrapping_add(d);
         previous = y;
         i = i + 1;

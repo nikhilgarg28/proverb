@@ -10,7 +10,8 @@ fn distance(x: &[u32; 8192]) -> u32 {
     i = 0;
     while i < 8189 {
         let pair = data[i + 1].wrapping_add(data[i + 3]);
-        let y = data[i].wrapping_add(pair.wrapping_mul(2)).wrapping_add(data[i + 2].wrapping_mul(3));
+        let y =
+            data[i].wrapping_add(pair.wrapping_mul(2)).wrapping_add(data[i + 2].wrapping_mul(3));
         sum = sum.wrapping_add(y >> 3);
         i = i + 1;
     }

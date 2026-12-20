@@ -9,7 +9,9 @@ pub extern fn bench(n: u32) -> u32 {
         let mut x = 0usize;
         while x < 128 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            if cost[x] < left { left = cost[x]; }
+            if cost[x] < left {
+                left = cost[x];
+            }
             left = left.wrapping_add(seed >> 24);
             cost[x] = left;
             x = x + 1;

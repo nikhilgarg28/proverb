@@ -8,10 +8,15 @@ fn blocks(groups: u32) -> u32 needs(@(groups <= 16384)) {
     }
     h
 }
+
 pub extern fn bench(n: u32) -> u32 {
-    if n > 65536 { return 4294967295; }
+    if n > 65536 {
+        return 4294967295;
+    }
     let groups = n >> 2;
-    if groups > 16384 { return 4294967295; }
+    if groups > 16384 {
+        return 4294967295;
+    }
     let mut h = blocks(groups);
     let mut i = groups * 4;
     while i < n {

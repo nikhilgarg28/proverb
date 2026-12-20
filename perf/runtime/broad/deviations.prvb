@@ -19,7 +19,11 @@ pub extern fn bench(n: u32) -> u32 {
     sum = 0;
     while i < 3072 {
         let v = data[i];
-        let d = if v >= mean { v - mean } else { mean - v };
+        let d = if v >= mean {
+            v - mean
+        } else {
+            mean - v
+        };
         sum = sum.wrapping_add(d);
         i = i + 1;
     }

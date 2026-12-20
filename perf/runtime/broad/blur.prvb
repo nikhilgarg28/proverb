@@ -13,7 +13,8 @@ pub extern fn bench(n: u32) -> u32 {
     while i < 8188 {
         let edge = data[i].wrapping_add(data[i + 4]);
         let mid = data[i + 3].wrapping_add(data[i + 1]);
-        let pixel = edge.wrapping_add(mid.wrapping_mul(4)).wrapping_add(data[i + 2].wrapping_mul(6));
+        let pixel =
+            edge.wrapping_add(mid.wrapping_mul(4)).wrapping_add(data[i + 2].wrapping_mul(6));
         sum = sum.wrapping_add(pixel >> 4);
         i = i + 1;
     }

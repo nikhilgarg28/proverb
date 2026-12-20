@@ -1,12 +1,18 @@
 // Apply a configurable number of layers of a repeated transform.
 // Each layer uses the previous output as the next iteration count.
 fn apply(n: u32, level: u32) -> u32 {
-    if level == 0 { return n.wrapping_add(2); }
-    if n == 0 { return 1; }
+    if level == 0 {
+        return n.wrapping_add(2);
+    }
+    if n == 0 {
+        return 1;
+    }
     apply(apply(n - 1, level), level - 1)
 }
 
 pub extern fn bench(n: u32) -> u32 {
-    if n > 16 { return 4294967295; }
+    if n > 16 {
+        return 4294967295;
+    }
     apply(n, 2)
 }

@@ -12,7 +12,11 @@ pub extern fn bench(n: u32) -> u32 {
     while i < 8191 {
         let a = data[i];
         let b = data[i + 1];
-        let d = if a >= b { a - b } else { b - a };
+        let d = if a >= b {
+            a - b
+        } else {
+            b - a
+        };
         sum = sum.wrapping_add(d);
         i = i + 1;
     }
