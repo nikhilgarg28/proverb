@@ -79,6 +79,35 @@ pub struct Definition {
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
+/// A library definition already lives in immutable, shared storage.
+#[derive(Clone)]
+pub(crate) enum DefinitionRef {
+    Single(Arc<Definition>),
+    Frozen(Arc<Vec<Definition>>, usize),
+}
+
+impl DefinitionRef {
+    fn owned(d: Definition) -> Self {
+        Self::Single(Arc::new(d))
+    }
+}
+
+impl AsRef<Definition> for DefinitionRef {
+    fn as_ref(&self) -> &Definition {
+        match self {
+            Self::Single(d) => d,
+            Self::Frozen(rows, index) => &rows[*index],
+        }
+    }
+}
+
+impl std::ops::Deref for DefinitionRef {
+    type Target = Definition;
+    fn deref(&self) -> &Definition {
+        self.as_ref()
+    }
+}
+
 /// Counts include the pinned library. Clients can reuse judgments after
 /// an opaque edit, but only an exact hit can retain the old environment.
 #[derive(Default)]
@@ -260,7 +289,7 @@ struct Kernel {
     /// terms taken into `definitions`) only when first used, since a
     /// program uses few of a library's definitions. Reading in changes no
     /// judgement: a checked definition is never checked again.
-    checked_defs: HashMap<String, Arc<Definition>>,
+    checked_defs: HashMap<String, DefinitionRef>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: HashMap<String, inductive::Admitted>,
@@ -1558,7 +1587,7 @@ impl Kernel {
     /// (`proverb std build`): its type and value are taken as checked
     /// then, so only read in. A proof's value is not stored: the library
     /// keeps the statement, opaque, so nothing unfolds it.
-    fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
+    fn admit_checked(&mut self, d: DefinitionRef) -> Result<()> {
         if self.definitions.contains_key(&d.name)
             || self.checked_defs.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
@@ -1659,7 +1688,7 @@ impl Kernel {
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    definitions: Arc<Vec<DefinitionRef>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
@@ -1673,7 +1702,7 @@ pub struct CheckedLogicEnv {
 /// of the caller's original request.
 pub struct CheckedTerm {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    definitions: Arc<Vec<DefinitionRef>>,
     reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
@@ -1783,7 +1812,7 @@ impl CheckedLogicEnv {
         }
         env.kernel.lineage = env.kernel.store.lineage();
         env.inductives = Arc::new(inductives.to_vec());
-        env.definitions = Arc::new(definitions.into_iter().map(Arc::new).collect());
+        env.definitions = Arc::new(definitions.into_iter().map(DefinitionRef::owned).collect());
         Ok(env)
     }
     /// An environment admitted in `st`, a store the caller keeps: the
@@ -1811,7 +1840,7 @@ impl CheckedLogicEnv {
         admitted?;
         Ok(Self {
             inductives: Arc::new(inductives),
-            definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
+            definitions: Arc::new(definitions.into_iter().map(DefinitionRef::owned).collect()),
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
@@ -1982,18 +2011,18 @@ impl CheckedLogicEnv {
     ) -> Result<()> {
         self.own();
         self.kernel.admit_located(&definition, binding)?;
-        Arc::make_mut(&mut self.definitions).push(Arc::new(definition));
+        Arc::make_mut(&mut self.definitions).push(DefinitionRef::owned(definition));
         Ok(())
     }
     /// Admit a definition of a library checked when it was built, without
     /// checking it again: trusted, as the library's build checked it.
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
-        self.admit_checked_shared(Arc::new(definition))
+        self.admit_checked_shared(DefinitionRef::owned(definition))
     }
-    pub(crate) fn definitions_shared(&self) -> &[Arc<Definition>] {
+    pub(crate) fn definitions_shared(&self) -> &[DefinitionRef] {
         &self.definitions
     }
-    pub(crate) fn admit_checked_shared(&mut self, definition: Arc<Definition>) -> Result<()> {
+    pub(crate) fn admit_checked_shared(&mut self, definition: DefinitionRef) -> Result<()> {
         self.own();
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);

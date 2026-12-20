@@ -992,11 +992,11 @@ pub struct Unadmitted {
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
-    checked: bool,
+    checked: Option<crate::proof_kernel::DefinitionRef>,
 ) -> Result<(), Unadmitted> {
     let mut binding = None;
-    let result = if checked {
-        env.admit_checked(d.clone())
+    let result = if let Some(row) = checked {
+        env.admit_checked_shared(row)
     } else {
         env.admit_located(d.clone(), &mut binding)
     };
@@ -1041,7 +1041,16 @@ fn admit_after(
     let mut env = admit_types(st, program)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
-            admit_definition(env, d, index < prefix_len)?;
+            let checked = (index < prefix_len).then(|| {
+                use crate::proof_kernel::DefinitionRef;
+                let frozen = program.definitions.frozen_items();
+                if index < frozen.len() {
+                    DefinitionRef::Frozen(frozen.clone(), index)
+                } else {
+                    DefinitionRef::Single(std::sync::Arc::new(d.clone()))
+                }
+            });
+            admit_definition(env, d, checked)?;
         }
         Ok::<(), Unadmitted>(())
     })?;
@@ -1120,7 +1129,7 @@ fn extend_definitions(
     }
     let admitted = env.with_store(st, |env| {
         for d in program.definitions.iter().skip(nd) {
-            admit_definition(env, d, false)?;
+            admit_definition(env, d, None)?;
         }
         Ok::<(), Unadmitted>(())
     });
