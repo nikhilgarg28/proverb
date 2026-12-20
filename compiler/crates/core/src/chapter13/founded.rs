@@ -110,7 +110,13 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
 /// implementation.
 pub fn founded_ok(p: &Program) -> Chk<()> {
-    for i in &p.impls {
+    check_impls(p.impls.iter())
+}
+
+// The only input to this judgment is the implementation itself. In
+// particular it cannot resolve associated types against later impls.
+pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a super::Impl>) -> Chk<()> {
+    for i in impls {
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
         let owner = i
@@ -413,6 +419,40 @@ mod tests {
         assocs: serde_json::Value,
     ) -> serde_json::Value {
         json!({"typeParams": params, "ty": ty, "trait": tr, "witness": {"var": {"x": "w"}}, "assocTys": assocs})
+    }
+
+    #[test]
+    fn shared_termination_checks_preserve_prefix_and_client_errors() {
+        let good = imp(
+            wrap(param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let bad = imp(
+            assoc("Src", "Item", param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let base = program(json!({"impls":[good]}));
+        let mut extended = base.clone();
+        let invalid = program(json!({"impls":[bad]}));
+        extended.impls.push(invalid.impls[0].clone());
+        let admit = |p: &Program| {
+            super::super::kernel::LibraryKernel::admit(&mut crate::chapter13::new_store(), p)
+                .ok()
+                .unwrap()
+        };
+        let checks = admit(&base);
+        assert!(checks.founded_ok(&base).is_ok());
+        for client in [&extended, &invalid, &base] {
+            assert_eq!(checks.founded_ok(client), founded_ok(client));
+        }
+        let bad_prefix = admit(&invalid);
+        for _ in 0..2 {
+            assert_eq!(bad_prefix.founded_ok(&invalid), founded_ok(&invalid));
+        }
     }
 
     #[test]

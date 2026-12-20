@@ -1056,6 +1056,7 @@ fn admit_after(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
+    founded: std::sync::OnceLock<super::check::Chk<()>>,
     body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
@@ -1067,6 +1068,7 @@ impl LibraryKernel {
     /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
+            founded: Default::default(),
             body_types: Default::default(),
             env: admit_after(st, library, library.definitions.len())?,
             prefix: library.clone(),
@@ -1084,6 +1086,19 @@ impl LibraryKernel {
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial));
         (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
+    }
+
+    pub(super) fn founded_ok(&self, client: &Program) -> super::check::Chk<()> {
+        // Each termination judgment reads one implementation. Reuse
+        // only the decisions derived from this exact immutable prefix.
+        // The finite-type graph still needs the whole client program.
+        if !client.impls.starts_with(&self.prefix.impls) {
+            return super::founded::founded_ok(client);
+        }
+        self.founded
+            .get_or_init(|| super::founded::founded_ok(&self.prefix))
+            .clone()?;
+        super::founded::check_impls(client.impls.iter().skip(self.prefix.impls.len()))
     }
 
     /// Only for an extension accepted by `prefix`. The index is derived

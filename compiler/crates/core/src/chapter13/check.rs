@@ -7300,10 +7300,17 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
-fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
+fn declaration_checks(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    library: Option<&super::kernel::LibraryKernel>,
+) -> Chk<()> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
-    super::founded::founded_ok(p)?;
+    match library {
+        Some(lib) => lib.founded_ok(p)?,
+        None => super::founded::founded_ok(p)?,
+    }
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
@@ -7595,7 +7602,7 @@ fn check_program_bodies(
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
     if !declarations_reused {
-        declaration_checks(&k, st)?;
+        declaration_checks(&k, st, library)?;
     }
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
     if !erased_graph_reused {
