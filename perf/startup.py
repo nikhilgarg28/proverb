@@ -16,10 +16,13 @@ def measurements(row):
     # The session fixture has two package loads. Number actual loads in
     # trace order. Optional stages can be absent from either target.
     load = 0
+    prestart = prepare = 0.0
     for stage in row["stages"]:
         name = stage["stage"]
         if name == "jitter-prestart":
-            yield "jitter.prestart", stage["ms"]
+            prestart += stage["ms"]
+        if name == "jitter-prepare":
+            prepare += stage["ms"]
         if name == "load-modules":
             load += 1
         if load and name in ("load-modules", "resolve", "typecheck", "snapshot-index",
@@ -30,6 +33,12 @@ def measurements(row):
             yield "startup.total", stage["ms"]
             for span in stage.get("intervals", []):
                 yield "startup." + span["name"], (span["end_ns"] - span["start_ns"]) / 1e6
+    if row["mode"] == "jitter":
+        # Both run on the coordinator, on opposite sides of checking.
+        # The worker's concurrent initialization is never added to them.
+        yield "jitter.prestart", prestart
+        yield "jitter.prepare", prepare
+        yield "jitter.prepare_total", prestart + prepare
     for name, ns in (row.get("cache") or {}).items():
         if name.endswith("_ns"):
             yield "cache." + name[:-3], ns / 1e6
@@ -50,7 +59,7 @@ def report_tails(rows):
                 "startup.launch_ms", "startup.dispatch_ms", "startup.first_input_ms",
                 "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
-                "request.aot-link", "jitter.prestart", "request.jitter-image", "request.children",
+                "request.aot-link", "jitter.prestart", "jitter.prepare_total", "request.jitter-image", "request.children",
                 "cache.open", "cache.read", "cache.response", "cache.decode")
             if key in sample))
         for name, ms in sample.items():

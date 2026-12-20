@@ -149,3 +149,12 @@ regression. New language features are outside these gates.
   demo compiler retains its direct linkage. Next measure how much of
   the blank worker's startup can safely overlap client compilation.
   A worker must never receive guest code or bindings before acceptance.
+- M29 in 7795c6cb6 and 08aa30430 starts a blank ORC factory on the
+  first valid Jitter session request. The coordinator sends no guest
+  inputs until acceptance. Tests cover incompatible settings, rejection
+  and recovery, and the suite verifies consumption of the early worker.
+  Median preparation including dispatch now takes 4.30 ms at 10K.
+  See the [log](compile-time-log.md) for CPU, exit and scaling.
+  The remaining catalog work includes the directory miss in
+  `UnitCatalog::select`, which walks selected function roots and
+  rebuilds their symbol map. M29 remains open.

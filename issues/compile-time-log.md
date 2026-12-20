@@ -3307,3 +3307,65 @@ in test checking on sample 16 and 223 ms in production loading on
 sample 24. The repeat improved Jitter p95 over its paired baseline.
 Keep the regression open. Session initialization also remains above
 target and was slower on these samples despite the earlier entry to main.
+
+### M29 — Overlap blank ORC setup with compilation
+
+Compare 3244d5fd2 with 08aa30430, release with Jitter, same prepared
+sysroot, warm OS caches, independent Gravel stores, CPUs 0–3 and two
+jobs. Alternate versions on the two-module method range edit. Median /
+nearest-rank p95 in ms. Exit measures shutdown. The AOT path is an
+unchanged control. Small sets check scaling and have few tail samples.
+
+The first valid session request launches a blank worker for Jitter.
+No client, revision, roots, bindings or guest code are sent ahead.
+An unused launch consumes CPU and memory even if checking fails. The
+factory owns the process and reaps it on drop. On acceptance only a
+matching worker can be consumed. The first factory acquisition still
+counts as a miss. Only subsequent acquisitions count as factory reuse.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 5 | 16.08 / 17.02 | 87.07 / 90.01 | 88.31 / 91.33 | 9.93 / 12.22 |
+| 100 | AOT | candidate | 5 | 15.24 / 20.58 | 87.76 / 104.62 | 89.10 / 106.11 | 10.30 / 11.39 |
+| 100 | Jitter | baseline | 5 | 17.48 / 21.35 | 90.88 / 104.40 | 91.99 / 105.48 | 10.86 / 14.87 |
+| 100 | Jitter | candidate | 5 | 14.59 / 35.40 | 67.46 / 106.13 | 68.64 / 107.21 | 9.78 / 9.94 |
+| 10,000 | AOT | baseline | 40 | 16.72 / 21.33 | 99.73 / 300.86 | 100.72 / 302.09 | 11.85 / 14.90 |
+| 10,000 | AOT | candidate | 40 | 16.43 / 21.72 | 100.22 / 113.49 | 101.56 / 114.72 | 11.50 / 14.58 |
+| 10,000 | Jitter | baseline | 40 | 16.66 / 21.07 | 97.16 / 228.75 | 98.32 / 229.27 | 12.32 / 18.35 |
+| 10,000 | Jitter | candidate | 40 | 16.53 / 28.26 | 80.49 / 106.05 | 81.75 / 107.46 | 12.61 / 15.38 |
+| 10,000 | Jitter | baseline repeat | 40 | 17.69 / 31.33 | 111.22 / 609.93 | 112.59 / 610.88 | 13.80 / 19.78 |
+| 10,000 | Jitter | candidate repeat | 40 | 17.21 / 24.60 | 89.24 / 117.25 | 90.42 / 118.53 | 13.90 / 20.22 |
+| 100,000 | AOT | baseline | 5 | 15.72 / 20.76 | 125.99 / 138.19 | 127.23 / 141.55 | 11.84 / 14.88 |
+| 100,000 | AOT | candidate | 5 | 19.78 / 21.07 | 127.83 / 192.81 | 129.15 / 201.84 | 12.31 / 73.50 |
+| 100,000 | Jitter | baseline | 5 | 18.62 / 27.05 | 120.30 / 535.67 | 121.40 / 548.61 | 11.29 / 85.06 |
+| 100,000 | Jitter | candidate | 5 | 16.26 / 20.58 | 92.87 / 101.38 | 94.21 / 102.70 | 9.85 / 12.23 |
+| 10,000 | AOT | baseline warm | 10 | — | 43.81 / 80.00 | 45.08 / 81.46 | 162.04 |
+| 10,000 | AOT | candidate warm | 10 | — | 48.58 / 617.70 | 49.94 / 625.70 | 161.18 |
+| 10,000 | Jitter | baseline warm | 10 | — | 17.35 / 57.63 | 18.42 / 58.73 | 172.09 |
+| 10,000 | Jitter | candidate warm | 10 | — | 15.85 / 28.43 | 16.98 / 29.54 | 159.21 |
+| 10,000 | AOT | baseline warm | 40 | — | 45.91 / 71.18 | 47.19 / 71.22 | 162.86 |
+| 10,000 | AOT | candidate warm | 40 | — | 46.31 / 68.21 | 47.59 / 69.55 | 165.90 |
+
+Pooled fresh Jitter runs at 10K
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 10,000 | Jitter | baseline | 80 | 16.95 / 25.20 | 103.27 / 346.32 | 104.36 / 347.44 | 12.86 / 19.16 |
+| 10,000 | Jitter | candidate | 80 | 16.85 / 25.26 | 86.32 / 111.26 | 87.48 / 112.53 | 13.37 / 17.99 |
+
+Jitter won 35/40 and 37/40 fresh pairs. Median coordinator preparation
+including prestart fell from 21.69 to 4.30 ms (p95 39.74 to 7.10 ms).
+Measure this as `jitter.prepare_total` in `perf/startup.py`. The early
+send took 0.29 ms and the later preparation call took 3.98 ms at their
+individual medians. Worker CPU overlaps the frontend. Total process-tree
+CPU was 130 versus 140 ms in the first series and 140 ms for both across
+the pooled 80 samples. The preparation medians at 100 and 100K were
+4.01 and 4.14 ms. This meets the median timing target in the fixture.
+Persistent runtime metadata and the catalog miss path remain open.
+
+The warm AOT maximum of 618 ms included 144 ms in objects and 442 ms
+in linking. The repeat of 40 pairs had 20 wins, 0.04 ms median paired
+difference and p95 of 71.18 versus 68.21 ms. The 100K AOT control
+lost all five pairs by a median of 7.20 ms. Its median cache response
+was 29.74 versus 38.34 ms. AOT never requested a worker. These short
+controls and the variability across prior runs warrant further sampling.

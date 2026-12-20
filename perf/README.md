@@ -1212,7 +1212,10 @@ The check runs outside the timed request. Benchmarks omit this flag.
 On the first valid request of a Jitter session, `jitter.prestart` measures
 dispatch of the blank worker inside the request phase. Worker setup
 overlaps compilation. `request.jitter-image` includes the remaining wait
-for readiness plus image preparation. The incremental suite checks that
+for readiness plus image preparation. `jitter.prepare_total` adds early
+dispatch and the entire later `jitter.prepare` call per sample, including
+service startup, catalog setup and the image phase. It excludes background
+work overlapping compilation. The incremental suite checks that
 the first acquisition consumed the early worker, subsequent revisions
 never launch speculatively again, and AOT never launches it. Compare
 process-tree CPU alongside elapsed time to account for overlap.
