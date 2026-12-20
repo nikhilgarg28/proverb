@@ -1047,11 +1047,11 @@ fn check(
     // Both consumers must finish checking, erasure and interface
     // validation before future requests can reuse disconnected components.
     if let Some(state) = target {
-        let verified = state.check(input, loaded, options, timings, flags, validate)?;
+        let (verified, closed) = state.check(input, loaded, options, timings, flags, validate)?;
         let id = loaded
             .cache
             .as_ref()
-            .and_then(|cache| cache.publish_components());
+            .and_then(|cache| cache.publish_components(closed));
         state.frontend.modules.published(id, options.test_build);
         return Ok(verified);
     }
@@ -1094,7 +1094,7 @@ fn check(
         .map_err(backend_error)
         .inspect(|_| {
             if let Some(cache) = &loaded.cache {
-                cache.publish_components();
+                cache.publish_components(false);
             }
         })
 }

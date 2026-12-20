@@ -320,3 +320,18 @@ A failed check preserves the previous revision. Dropping a successful
 admission before erasing it discards the previous IR because the next body
 delta will be relative to the newly admitted program. The ordinary
 `update_and_fill` entry performs both operations together.
+
+### Client roots on a restored body edit
+
+A full link can establish that every concrete library root and its
+transitive imports belong to the frozen library. Starting at those
+roots, walk the filtered instance map, requiring identical inputs at
+every edge. A missing entry, a client read or a witness recipe prevents
+this proof. A shared instance can still be useful without proving the
+whole graph closed.
+
+After the driver validates a saved body projection and the current
+library extension, start discovery at **all** surviving client roots.
+Keep the complete source static order. The normal queue still discovers
+new library imports, generic instances and tables. No projected graph
+seeds a full snapshot or consumes a previous full graph as a patch.

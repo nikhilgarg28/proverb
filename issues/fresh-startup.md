@@ -243,3 +243,11 @@ regression. New language features are outside these gates.
   for Linux tail investigations. All nine AOT edits over 175 ms in a
   separate comparison coincided with slow independent work on CPU 4.
   Report unadjusted timings, including every tail sample.
+- M28 now records when the complete, verified target established that
+  every concrete library root has a closed set of imports. Version 8
+  of the checked component index binds this evidence to its directory.
+  Fresh body projections link all surviving client roots and follow
+  their imports. The 10K case links 3 production and 14 test instances,
+  down from 561 and 569. Combined median erasure is 3.45 ms AOT and
+  3.57 ms Jitter. See the [log](compile-time-log.md) for paired results.
+  Checking and erasure still exceed the one-body and premium gates.

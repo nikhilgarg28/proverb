@@ -1796,6 +1796,24 @@ fn share_only_frozen_roots_between_sibling_targets() {
         value: "longer string".into(),
     };
     assert_eq!(collect(&batch, &client, AlwaysSpecialize), 0);
+    // Even an explicit projection request must fall back when the
+    // library static read by the root now has a different length.
+    {
+        let mut st = Store::over_sealed(sealed.clone());
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let mut changed = client.clone();
+        let rev = session
+            .check_and_fill(&mut st, &mut changed, 2)
+            .unwrap()
+            .project_client()
+            .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
+            .unwrap();
+        assert_eq!(rev.lowered_instances, roots + 1);
+        assert_eq!(
+            **rev.ir(),
+            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
+        );
+    }
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
     let (other, independent) = fixture();
     assert_eq!(
@@ -1872,6 +1890,7 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
             **rev.ir(),
             erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
         );
+        assert!(!rev.closed_library);
         if i == 1 {
             assert!(rev.retained_instances > 0);
             assert_eq!(rev.lowered_instances, 1);
@@ -2044,6 +2063,59 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
         let (warm, hits) = cache.collect(rev.checked(), target, policy, 2).unwrap();
         assert_eq!(warm, cold);
         assert_eq!(hits, rev.retained_instances);
+        if policy == AlwaysShare {
+            // The shared adapter requires a table recipe, for which
+            // there is no closed-root evidence yet.
+            assert!(!rev.closed_library);
+            continue;
+        }
+        assert!(rev.closed_library);
+        // Simulate a restored edit that now calls a generic library
+        // function. The reachable adapter and specialization must survive,
+        // even with an empty process-local instance cache.
+        let fresh = LibraryInstances::new(kernel.clone(), target, policy);
+        let sig = base
+            .fns
+            .iter()
+            .find(|(n, _)| n == "main")
+            .unwrap()
+            .1
+            .clone();
+        let body = base
+            .bodies
+            .iter()
+            .find(|(n, _)| n == "main")
+            .unwrap()
+            .1
+            .clone();
+        program.fns.push(("client".into(), sig));
+        program.bodies.push(("client".into(), body));
+        let projected = session
+            .check_and_fill(&mut sibling, &mut program, 2)
+            .unwrap()
+            .project_client()
+            .erase_with_library(target, policy, 2, Some(&fresh))
+            .unwrap();
+        let expected = Erasure::new(projected.checked(), target, policy)
+            .unwrap()
+            .collect_roots(&["client"], 1)
+            .unwrap();
+        assert_eq!(**projected.ir(), expected);
+        assert!(!projected.closed_library);
+        assert_eq!(projected.lowered_instances, 1 + extra);
+        proverb_codegen::VerifiedProgram::new(expected, 1).unwrap();
+
+        // No edit. A normal request must still rediscover all roots.
+        let full = session
+            .check_and_fill(&mut sibling, &mut program, 2)
+            .unwrap()
+            .erase_with_library(target, policy, 2, Some(&fresh))
+            .unwrap();
+        assert_eq!(
+            **full.ir(),
+            erase_with(full.checked(), target, policy, 1).unwrap()
+        );
+        assert_eq!(full.ir().functions.len(), cold.functions.len() + 1);
     }
 }
 

@@ -66,6 +66,7 @@ pub(crate) fn link(
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     All(Option<&'a super::Foreign>),
+    Client(usize),
     Selected(&'a [Instance]),
 }
 
@@ -114,7 +115,11 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             }
         }
     } else {
-        for (name, sig) in &cx.p.fns {
+        let start = match roots {
+            Roots::Client(n) => n,
+            _ => 0,
+        };
+        for (name, sig) in cx.p.fns.iter().skip(start) {
             let Some(instance) = Instance::root(name, sig) else {
                 continue;
             };
@@ -132,7 +137,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     // A rooted request shares one dense space for reachable definitions,
     // including tables, without gaps for unreferenced source statics.
     let mut data = match roots {
-        Roots::All(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
+        Roots::All(_) | Roots::Client(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
         Roots::Selected(_) => Vec::new(),
     };
     let mut sources = FxMap::default();
@@ -198,7 +203,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .insert(types.program.functions.len(), symbol);
                 }
                 let source_slot = |id| match roots {
-                    Roots::All(_) => id,
+                    Roots::All(_) | Roots::Client(_) => id,
                     Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
                         let slot = data.len();
                         data.push(DataSlot::Source(id));

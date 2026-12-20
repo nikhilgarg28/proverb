@@ -1097,7 +1097,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         if let Ok(loaded) = &loaded
             && let Some(cache) = &loaded.metadata.cache
         {
-            cache.publish_components();
+            cache.publish_components(false);
         }
         eprintln!(
             "Checked {}",

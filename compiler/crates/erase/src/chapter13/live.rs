@@ -38,6 +38,7 @@ struct Published {
     structs: Vec<c::StructDecl>,
     enums: Vec<c::EnumDecl>,
     entries: FxMap<InstanceKey, Arc<Entry>>,
+    closed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +47,32 @@ struct Extension<'a> {
     program: &'a c::Program,
     cache: &'a LibraryInstances,
     prior: Option<&'a Published>,
+}
+
+impl Published {
+    // A closed library needs no client to lower any of its concrete
+    // roots. Check the complete import graph in the filtered publication,
+    // including exact logical inputs. Decline witness recipes for now.
+    fn covers(base: &c::Program, entries: &FxMap<InstanceKey, Arc<Entry>>) -> bool {
+        let mut pending: Vec<_> = base
+            .fns
+            .iter()
+            .filter_map(|(name, sig)| Instance::root(name, sig))
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some(input) = pending.pop() {
+            let Some(entry) = entries.get(&input.key) else {
+                return false;
+            };
+            if entry.input != input || !entry.body.slots.tables.is_empty() {
+                return false;
+            }
+            if seen.insert(input.key) {
+                pending.extend(entry.body.slots.callees.iter().cloned());
+            }
+        }
+        true
+    }
 }
 
 impl Extension<'_> {
@@ -70,10 +97,14 @@ impl Extension<'_> {
         })
     }
     fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Entry>>) {
-        self.cache.instances.get_or_init(|| Published {
-            structs: self.structs().cloned().collect(),
-            enums: self.enums().cloned().collect(),
-            entries: entries(),
+        self.cache.instances.get_or_init(|| {
+            let entries = entries();
+            Published {
+                structs: self.structs().cloned().collect(),
+                enums: self.enums().cloned().collect(),
+                closed: Published::covers(self.base, &entries),
+                entries,
+            }
         });
     }
 }
@@ -430,6 +461,8 @@ pub struct Revision<'p> {
     pub lowered_instances: usize,
     /// Functions relocated on this revision, including full rediscovery.
     pub linked_instances: usize,
+    /// Positive evidence from a complete link, before interface verification.
+    pub closed_library: bool,
 }
 
 impl<'p> Revision<'p> {
@@ -540,6 +573,7 @@ pub struct PendingRevision<'s, 'p> {
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
+    projected: bool,
 }
 
 /// Compare parameters separately. Elsewhere only logical term payloads
@@ -607,6 +641,7 @@ impl LinkSession {
             edits,
             last: self.last.take(),
             publish: &mut self.last,
+            projected: false,
         }
     }
 }
@@ -625,6 +660,15 @@ impl<'p> PendingRevision<'_, 'p> {
         self.erase_with_library(target, policy, schedule, None)
     }
 
+    /// Collect every client root and its imports. Only for a body
+    /// projection of a previously verified target with a closed library.
+    /// Never apply or publish a whole-program patch across that boundary.
+    pub fn project_client(mut self) -> Self {
+        self.last = None;
+        self.projected = true;
+        self
+    }
+
     /// Offer the same immutable library instances to independent client targets.
     /// The normal collector still visits and relocates every reachable import.
     pub fn erase_with_library<'a>(
@@ -641,6 +685,7 @@ impl<'p> PendingRevision<'_, 'p> {
             edits,
             last,
             publish,
+            projected,
             ..
         } = self;
         let mut last =
@@ -676,6 +721,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 lowered_instances: 0,
                 linked_instances: 0,
                 relinked_from: None,
+                closed_library: false,
                 patch: Some((
                     base,
                     LinkedPatch {
@@ -722,6 +768,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         lowered_instances: lowered,
                         linked_instances: linked.functions.len(),
                         relinked_from: None,
+                        closed_library: false,
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;
@@ -760,9 +807,13 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
         let mut relocated = 0;
+        let roots = match shared {
+            Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
+            _ => link::Roots::All(None),
+        };
         let (ir, index) = link::link_with(
             cx,
-            link::Roots::All(None),
+            roots,
             schedule,
             |input| {
                 if let Some((snapshot, slot, old)) = prior(input) {
@@ -810,7 +861,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
-        if let Some(extension) = shared {
+        if let Some(extension) = shared.filter(|_| !projected) {
             extension.publish(|| {
                 slots
                     .iter()
@@ -830,7 +881,7 @@ impl<'p> PendingRevision<'_, 'p> {
             .filter(|(_, decl)| !matches!(decl.init, c::Const::Str { .. }))
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
-        *publish = Some(Snapshot {
+        *publish = (!projected).then(|| Snapshot {
             index,
             scalars,
             target,
@@ -848,6 +899,8 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_instances,
             lowered_instances,
             linked_instances: relocated,
+            closed_library: !projected
+                && shared.is_some_and(|ext| ext.cache.instances.get().is_some_and(|p| p.closed)),
             patch: None,
             relinked_from: last
                 .filter(|old| !signatures.is_empty() && Arc::weak_count(&old.ir) != 0)

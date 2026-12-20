@@ -1323,3 +1323,10 @@ recording. A dash means no overlap. A high ratio can flag a slowdown
 affecting independent work. Long requests have more chances to overlap
 one. The probe also consumes CPU and memory bandwidth. Never filter,
 adjust or replace ordinary p95 measurements using these results.
+
+For a fresh Gravel body projection, count the **total** of reused and
+recomputed instances at erasure, linking and interface verification.
+The fixture allows up to eight production and sixteen test instances.
+A large graph made entirely of hits still fails this check. The erasure
+suite also compares a new generic import with independent rooted
+collection and then requests the complete program in the same session.

@@ -763,7 +763,7 @@ mod tests {
     }
     fn restore(record: &[u8], text: &str) -> Option<Projection> {
         let key = [1; 32];
-        let mut parts = archive::pack(key, record, [0; 32]);
+        let mut parts = archive::pack(key, record, [0; 32], false);
         let head = parts.pop()?.1;
         let input = Archive::open(key, &head, None, None, move |id| {
             parts
@@ -817,7 +817,12 @@ mod tests {
                 .push((path.into(), (text.as_str().into(), parse_module(&text))));
         }
         let key = [3; 32];
-        let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
+        let mut parts = archive::pack(
+            key,
+            &builder.record(&[], None, true).unwrap(),
+            [0; 32],
+            false,
+        );
         let head = parts.pop().unwrap().1;
         let archive = Archive::open(key, &head, None, None, move |id| {
             parts

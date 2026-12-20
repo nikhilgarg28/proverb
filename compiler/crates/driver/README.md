@@ -989,3 +989,18 @@ untouched and return 1 if changes are needed. Success returns 0. Errors
 return 2 and leave the affected file alone. Other files can still be formatted.
 
 See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
+
+### Library roots in a saved test revision
+
+Version 8 of the checked component index binds one closure flag to the
+checksummed directory of each target. Only a complete live link followed
+by successful interface verification can publish positive evidence.
+The test session consumes it only after validating the corresponding
+body projection. Compiler image, target, package configuration, consumer,
+release policy and backend participate in the key. Sibling targets may
+share immutable source pages but never inherit the other's flag.
+
+When erasure validates the library prefix and extension again, it can
+omit disconnected library roots. Otherwise it collects every root.
+Complete outputs and incremental verification continue to use the full
+path. A projected request cannot publish a new base from a partial graph.

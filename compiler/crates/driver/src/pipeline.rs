@@ -905,6 +905,9 @@ fn read_manifest_sources(
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         if let Some((omitted, restored, record, lookups, available, decoded)) = work {
+            if let Some((_, cache)) = restart {
+                cache.project_library = record.closed_library;
+            }
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,

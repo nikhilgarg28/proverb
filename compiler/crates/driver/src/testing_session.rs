@@ -354,7 +354,7 @@ impl Target<'_> {
         timings: &mut Timings,
         flags: &HarnessOptions,
         validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
-    ) -> Result<VerifiedProgram> {
+    ) -> Result<(VerifiedProgram, bool)> {
         // Return the store even when admission rejects the revision.
         self.frontend.terms = Some(std::mem::take(&mut input.store));
         let st = self.frontend.terms.as_mut().unwrap();
@@ -443,6 +443,11 @@ impl Target<'_> {
         });
         let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("test-erase", || {
+            let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
+                admitted.project_client()
+            } else {
+                admitted
+            };
             admitted.erase_with_library(
                 options.target,
                 options.specialization(),
@@ -539,7 +544,7 @@ impl Target<'_> {
                 timings,
             )?;
         }
-        Ok(verified)
+        Ok((verified, revision.closed_library))
     }
 }
 

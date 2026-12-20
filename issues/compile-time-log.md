@@ -4317,3 +4317,64 @@ repeat went from 82.89 / 169.30 ms on eff31bae1 to 82.73 / 135.99 on
 the new compiler. The observation is consistent with a shared host
 slowdown. It cannot distinguish scheduling, frequency and other causes
 or explain all differences. No sample was dropped or corrected.
+
+### M28 — restore closed library roots with the checked source projection
+
+Compare 17f098f68 with the new collector. Use the same prepared
+sysroot, release compiler with Jitter, warm OS cache, two jobs and
+CPUs 0–3. Alternate equal-length independent project paths. Run
+`perf/session.py` with `--baseline`, `--edit-method --modules --ranges`
+and the indicated function and sample counts, adding `--fresh` for
+new processes. Each executable populates its own Gravel store. Figures
+are median / p95 in ms. Exit measures the additional wait after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 17.88 / 21.52 | 93.55 / 115.82 | 95.29 / 117.32 | 9.80 / 12.46 |
+| 100 | AOT | candidate | 8 | 20.80 / 25.32 | 94.36 / 640.04 | 95.57 / 641.55 | 8.36 / 11.58 |
+| 100 | Jitter | baseline | 8 | 13.19 / 17.55 | 67.61 / 193.50 | 68.93 / 197.62 | 8.26 / 14.80 |
+| 100 | Jitter | candidate | 8 | 16.97 / 26.36 | 62.12 / 85.86 | 63.43 / 87.26 | 6.54 / 8.35 |
+| 10,000 | AOT | baseline | 100 | 16.26 / 28.37 | 89.51 / 166.89 | 90.74 / 169.00 | 9.53 / 15.03 |
+| 10,000 | AOT | candidate | 100 | 15.88 / 21.31 | 77.26 / 99.27 | 79.01 / 100.61 | 7.36 / 12.96 |
+| 10,000 | Jitter | baseline | 100 | 15.72 / 22.22 | 71.43 / 115.10 | 73.07 / 121.49 | 9.86 / 13.47 |
+| 10,000 | Jitter | candidate | 100 | 15.28 / 21.36 | 61.74 / 87.90 | 63.05 / 89.45 | 8.09 / 12.49 |
+| 100,000 | AOT | baseline | 8 | 15.91 / 23.69 | 88.65 / 989.76 | 89.99 / 990.24 | 9.17 / 15.92 |
+| 100,000 | AOT | candidate | 8 | 16.07 / 19.13 | 73.98 / 86.65 | 75.60 / 87.88 | 7.30 / 13.26 |
+| 100,000 | Jitter | baseline | 8 | 14.71 / 44.14 | 68.44 / 979.11 | 69.97 / 980.27 | 8.77 / 14.79 |
+| 100,000 | Jitter | candidate | 8 | 18.02 / 22.00 | 61.49 / 76.06 | 62.74 / 77.30 | 6.57 / 9.01 |
+| 100 | AOT | baseline warm | 30 | — | 36.59 / 324.75 | 38.26 / 332.11 | 24.00 |
+| 100 | AOT | candidate warm | 30 | — | 35.97 / 158.78 | 37.23 / 166.81 | 156.03 |
+| 100 | Jitter | baseline warm | 30 | — | 7.94 / 9.60 | 9.19 / 10.68 | 11.29 |
+| 100 | Jitter | candidate warm | 30 | — | 7.96 / 12.15 | 9.00 / 13.33 | 11.45 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.64 / 51.02 | 41.02 / 51.44 | 210.45 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.89 / 54.63 | 41.17 / 56.31 | 208.16 |
+| 10,000 | Jitter | baseline warm | 30 | — | 9.78 / 14.68 | 11.06 / 16.51 | 180.55 |
+| 10,000 | Jitter | candidate warm | 30 | — | 10.88 / 13.60 | 12.41 / 14.89 | 203.07 |
+
+At 10K the candidate won 88 AOT and 80 Jitter pairs. Combined erasure
+fell from 10.71 to 3.45 ms AOT and 10.70 to 3.57 Jitter, winning 98
+pairs for each. Production and test linked 3 and 14 instances instead
+of 561 and 569. The test target lowers three more functions locally
+after losing the production graph. Both still collect newly reachable
+library instances. Combined Core checking took 7.63 and 8.03 ms.
+The benchmark checks total instance counts across erasure, linking
+and verification, including reused entries.
+
+Through process exit, AOT went from 101.27 / 181.28 to 87.11 / 108.50 ms,
+Jitter from 83.15 / 281.08 to 72.36 / 98.11. Process-tree CPU went from
+127.89 to 106.83 ms AOT and 124.10 to 107.91 Jitter. Peak driver RSS was
+about 68.5 MiB for both. Median aggregate cache reads were 3.60 and
+5.34 ms. The initial cold runs went from 1,751 to 1,634 ms AOT and
+2,396 to 2,143 ms Jitter. A single cold run per binary is inconclusive.
+
+Warm Jitter at 10K missed the 10 ms gate. Median paired difference was
++0.28 ms with 15 of 30 wins. The projected path is inactive there.
+Warm exit is one observation per session. At 100 functions AOT had
+a 640 ms candidate outlier and lost 4 of 8 pairs. At 100K both baseline
+p95s exceeded 970 ms. These eight-pair controls use the maximum for
+p95. Keep the outliers and avoid conclusions about tail scaling.
+
+The recorded small xtask control went from 113.88 / 91.92 to
+111.19 / 88.38 ms serial / parallel checking. Erasure went from
+4.35 / 4.17 to 3.49 / 1.68 ms. Available storage precluded a larger
+xtask control.
