@@ -1129,3 +1129,8 @@ inside get_key or get_many. decode_ns covers envelope checks and
 conversion to owned bytes. Both are included in read_ns. payload_bytes
 counts verified value bytes delivered to the consumer, including
 duplicates. Compiler deserialization after delivery is separate.
+
+Run `python3 perf/startup.py <fresh.jsonl` or pipe in the live file.
+Keep the workload and machine fixed per input. The report separates
+sample zero, subsequent edits, runners and paired compiler versions.
+Each row reports independent elapsed milliseconds, with nearest-rank p95.
