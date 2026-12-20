@@ -12844,9 +12844,16 @@ fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
 /// Whether a function is one of the layout queries of `foundation::mem`
 /// (`mach.value`), by its language item.
 pub(crate) fn is_layout_fn(world: &proverb_resolve::World, id: ItemId) -> bool {
-    ["mem.size_of", "mem.align_of", "layout.size", "layout.align"]
-        .into_iter()
-        .any(|item| world.is_lang(id, item))
+    [
+        "mem.size_of",
+        "mem.align_of",
+        "layout.size",
+        "layout.align",
+        "layout.log",
+        "layout.count",
+    ]
+    .into_iter()
+    .any(|item| world.is_lang(id, item))
 }
 
 /// The member of a logical operator trait that its operator calls.

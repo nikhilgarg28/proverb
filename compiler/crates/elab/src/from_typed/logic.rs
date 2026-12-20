@@ -7077,7 +7077,7 @@ impl Types<'_> {
             (None, Some(item)) => match logic_lang_item(item) {
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
-                Some(name @ ("Layout.size" | "Layout.align")) => {
+                Some(name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count")) => {
                     let w = self.env.pointer_width;
                     let max = (1u128 << (w - 1)) - 1;
                     // of the snapshot type (`mach.value`): each type
@@ -7662,6 +7662,8 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         // the opaque layout of a snapshot type (`mach.value`)
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
+        "layout.log" => "Layout.log",
+        "layout.count" => "Layout.count",
         // the memory prelude (RFC 0085 `logic.val`)
         "val.of" => "Val.of",
         "val.decode" => "Val.decode",

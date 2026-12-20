@@ -221,6 +221,21 @@ def layoutSize : ProofKernel.Definition :=
       ap (.c "Nat.mul") [ap (.c "PSigma.fst" [1, 0]) [nat, layoutMid (.v "max") (.v "A"), layoutRest (.v "max") (.v "A")],
         ap (.c "Layout.align") [.v "max", .v "A"]]
 
+/-- The exponent `k` of a layout's alignment `2^k`: `Layout.align max A`
+is `pow2 (Layout.log max A)` by definition, so that a proof can state that
+the alignment is a power of two. -/
+def layoutLog : ProofKernel.Definition :=
+  defn "Layout.log" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) (layoutK (.v "max") (.v "A"))
+
+/-- The count `m` of a layout's size `m * 2^k`: `Layout.size max A` is
+`Layout.count max A * Layout.align max A` by definition, so that a proof
+can state that the alignment divides the size. -/
+def layoutCount : ProofKernel.Definition :=
+  defn "Layout.count" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) <|
+      ap (.c "PSigma.fst" [1, 0]) [nat, layoutMid (.v "max") (.v "A"), layoutRest (.v "max") (.v "A")]
+
 /-- `Layout.size max A <= max` and `Layout.align max A <= max + 1`. -/
 def layoutFitsProof : ProofKernel.Definition :=
   let max : N := .v "max"
@@ -739,7 +754,7 @@ def definitions : List ProofKernel.Definition :=
   fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
-   beqSound, zeroLe, succLeSucc, layoutOf, layoutAlign, layoutSize, layoutFitsProof, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
+   beqSound, zeroLe, succLeSucc, layoutOf, layoutAlign, layoutSize, layoutLog, layoutCount, layoutFitsProof, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
    intOrderComplete false, intOrderComplete true,
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),
