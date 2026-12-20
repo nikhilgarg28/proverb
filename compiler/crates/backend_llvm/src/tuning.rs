@@ -84,6 +84,10 @@ impl<'a> Strategy<'a> {
     pub fn table(&self) -> Option<&'a proverb_codegen::optimize::Table> {
         self.rewrite?.table
     }
+    pub fn readable_bytes(&self, input: LocalId) -> Option<u64> {
+        self.scalar()?;
+        self.rewrite?.readable_words(input)?.checked_mul(4)
+    }
     pub fn scalar(&self) -> Option<&'a Function> {
         if self.reduction.is_some() {
             return None;

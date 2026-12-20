@@ -1,6 +1,10 @@
 # Fusing producers and narrowing reductions
 
-The [pipeline benchmarks](pipeline.py) exercise eleven borrowed-array programs.
+The [pipeline benchmarks](pipeline.py) exercise eleven borrowed-array
+programs and six more workloads covering early exits, multiple results,
+state transitions, routing and histograms. Pass `--languages` for C and Rust
+peers or `--distributions` for additional stress inputs. See the
+[full language comparison](../LANGUAGES.md).
 Pass `--holdouts` to compare eleven more against [independent assembly](holdouts.S).
 See the [full comparison](../COVERAGE.md) and the [earlier ten cases](../PIPELINE.md).
 

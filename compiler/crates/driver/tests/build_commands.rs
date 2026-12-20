@@ -10996,3 +10996,91 @@ pub extern fn fold(n: u32) -> u32 {
     w.write("table.prvb", &program);
     success(w.run(&["run", "table.prvb", "--backend=llvm", "--profile=release"]));
 }
+
+#[test]
+fn scalar_fusion_preserves_multiple_results_and_early_exits() {
+    let w = Workspace::new();
+    let src = r#"pub extern fn stats(n: u32) -> u32 {
+    let mut data = [0u32; 137];
+    let mut i = 0usize;
+    while i < 137 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    let mut total = n;
+    let mut squares = 1u32;
+    i = 0;
+    while i < 137 {
+        let v = data[i];
+        total = total.wrapping_add(v);
+        squares = squares.wrapping_add(v.wrapping_mul(v));
+        i = i + 1;
+    }
+    squares ^ total
+}
+"#;
+    let early = r#"pub extern fn find(n: u32) -> u32 {
+    let mut data = [0u32; 137];
+    let mut i = 0usize;
+    while i < 137 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 137 {
+        if data[i] == n {
+            return i as u32;
+        }
+        i = i + 1;
+    }
+    137
+}
+"#;
+    let emit = |code: &str| {
+        w.write("fold.prvb", code);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    for code in [src, early] {
+        let c = emit(code);
+        assert_eq!(c.matches(" < UINT64_C(137)").count(), 1);
+        assert!(!c.contains(".data[pv_l"));
+    }
+    // A finalizer observing the array, a partial fill, or a write through
+    // the consumer cannot silently lose the private storage.
+    for code in [
+        src.replace("squares ^ total", "squares ^ total ^ data[0]"),
+        early.replacen("i < 137", "i < 136", 1),
+        src.replace("let v = data[i];", "let v = data[i]; data[i] = total;"),
+    ] {
+        assert!(emit(&code).contains(".data[pv_l"));
+    }
+    let mut program = format!("{src}\n{early}\nfn main() -> u32 {{");
+    for n in [0, 1, 17, 85, 2312, 2329, u32::MAX] {
+        let mut total = n;
+        let mut squares = 1u32;
+        let mut at = 137;
+        for i in 0..137u32 {
+            let v = i * 17;
+            total = total.wrapping_add(v);
+            squares += v * v;
+            if v == n {
+                at = i;
+            }
+        }
+        for (name, value) in [("stats", squares ^ total), ("find", at)] {
+            program.push_str(&format!("if {name}({n}u32) != {value}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    success(w.run(&["run", "fold.prvb", "--backend=llvm", "--profile=release"]));
+}

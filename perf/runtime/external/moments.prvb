@@ -1,0 +1,19 @@
+// Two moments of a packed 12-bit sensor channel.
+fn distance(x: &[u32; 4096]) -> u32 {
+    let mut samples = [0u32; 4096];
+    let mut i = 0usize;
+    while i < 4096 {
+        samples[i] = x[i] & 4095;
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    let mut squares = 0u32;
+    i = 0;
+    while i < 4096 {
+        let v = samples[i];
+        total = total.wrapping_add(v);
+        squares = squares.wrapping_add(v.wrapping_mul(v));
+        i = i + 1;
+    }
+    squares.wrapping_add(total >> 3)
+}

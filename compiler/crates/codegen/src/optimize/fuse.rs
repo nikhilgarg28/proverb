@@ -41,6 +41,7 @@ pub struct Fusion {
     pub stages: usize,
     pub promoted: usize,
     pub hoisted: usize,
+    pub(super) readable: Vec<(LocalId, u64)>,
 }
 
 impl Fusion {
@@ -55,7 +56,7 @@ impl Fusion {
 
 pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     let f = facts.f;
-    if !(2..=4).contains(&facts.loops.len())
+    if !(1..=4).contains(&facts.loops.len())
         || f.statements.len() > 192
         || f.locals.len() > 96
         || p.types[f.result.0] != Type::U32
@@ -63,26 +64,59 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         return None;
     }
     let top = facts.flat(f.body?)?;
-    let [
-        prefix @ ..,
-        init @ Assign(sum, Use(seed)),
-        reset @ Assign(j, Use(zero)),
-        consumer,
-        ret @ Stmt::Return(Read(result)),
-    ] = top.as_slice()
-    else {
+    // Only the producers require complete traversal. An early exit in
+    // the final loop may put its increment inside the fallthrough arm.
+    let mut loops = top
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(i, s)| matches!(s, Stmt::Loop(..)).then_some(i));
+    let boundary = loops.next()?;
+    let (prefix, rest) = top[..boundary].split_at(loops.next()? + 1);
+    let [seeds @ .., reset @ Assign(j, Use(zero))] = rest else {
+        return None;
+    };
+    let [consumer, finish @ .., ret @ Stmt::Return(_)] = &top[boundary..] else {
         return None;
     };
     let index = j.as_local()?;
-    let consume = facts.counted(consumer)?;
-    if consume.index != index || word(zero)? != 0 || result != sum {
+    let consume = facts.counted(consumer);
+    let (counter, limit) = if let Some(c) = consume {
+        (c.index, c.limit)
+    } else {
+        let guard = facts.guard(consumer)?;
+        (guard.index, guard.limit)
+    };
+    if counter != index
+        || word(zero)? != 0
+        || pipeline::nested_loop(f, &top)
+        || seeds.len() > 8
+        || finish.len() > 16
+        || !finish.iter().all(|s| matches!(s, Assign(..)))
+    {
         return None;
     }
-    let mut map = pipeline::maps(p, facts, prefix, index, sum.as_local()?, consume.limit)?;
-    if !pipeline::stable_seed(p, f, seed) {
-        return None;
+    let mut map = pipeline::maps(p, facts, prefix, index, limit)?;
+    for s in seeds {
+        let Assign(dst, Use(x)) = s else { return None };
+        if dst.as_local()? == index || !pipeline::stable_seed(p, f, x) {
+            return None;
+        }
     }
-    let factor = pipeline::take_factor(p, facts, &mut map, consume, sum);
+    // Distributivity still requires a *single* closed sum. In particular
+    // no finalization or early return can observe the unscaled accumulator.
+    let factor = match (consume, seeds, finish, *ret) {
+        (Some(consume), [Assign(sum, Use(seed))], [], Stmt::Return(Read(result)))
+            if result == sum =>
+        {
+            let id = sum.as_local()?;
+            if map.private.contains(&id) || f.params.iter().any(|a| a.local == id) {
+                return None;
+            }
+            pipeline::take_factor(p, facts, &mut map, consume, sum).map(|k| (k, sum, seed))
+        }
+        _ => None,
+    };
     let mut out = Function {
         name: f.name.clone(),
         linkage: f.linkage.clone(),
@@ -102,7 +136,8 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     let Type::Array(_, n) = p.types[f.locals[map.array.0].ty.0] else {
         return None;
     };
-    let window = super::rolling::Window::recognize(p, consume, map.array, n)
+    let window = consume
+        .and_then(|c| super::rolling::Window::recognize(p, c, map.array, n))
         .filter(|w| cost > 1 || w.reads > 2);
     let window = window.filter(|w| map.steps.len() * (w.distance + 1) <= 48);
     let distance = window.as_ref().map_or(0, |w| w.distance);
@@ -118,19 +153,22 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     // Keep a nonconstant seed in its own slot at the original point of
     // evaluation. The accumulator starts at zero only for a factored sum.
     let mut top = Vec::new();
-    let mut restore = seed.clone();
-    let initial = if factor.is_some() {
+    let restore = if let Some((k, sum, seed)) = factor {
+        let mut value = seed.clone();
         if matches!(seed, Read(_)) {
             let saved = LocalId(b.out.locals.len());
             b.out.locals.push(f.locals[sum.as_local()?.0].clone());
             top.push(b.push(Assign(Place::local(saved), Use(seed.clone()))));
-            restore = Read(Place::local(saved));
+            value = Read(Place::local(saved));
         }
-        Assign(sum.clone(), Use(Operand::U32(0)))
+        top.push(b.push(Assign(sum.clone(), Use(Operand::U32(0)))));
+        Some((k, sum, value))
     } else {
-        (*init).clone()
+        for s in seeds {
+            top.push(b.copy(s)?);
+        }
+        None
     };
-    top.push(b.push(initial));
     // The original producer was nonempty. These total steps depend
     // only on immutable arguments, literals and earlier invariants.
     for (slot, step) in std::mem::take(&mut b.map.invariant) {
@@ -150,7 +188,7 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     }
     top.push(b.push((*reset).clone()));
     top.push(b.copy(consumer)?);
-    if let Some(k) = factor {
+    if let Some((k, sum, restore)) = restore {
         let mut update = |op, constant| {
             top.push(b.push(Assign(
                 sum.clone(),
@@ -162,8 +200,13 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
             update(Op::Add, restore);
         }
     }
-    top.push(b.push((*ret).clone()));
-    if b.reads == 0 || (distance != 0 && b.history.len() != distance + 1) {
+    // Finalization can consume scalar results, never the discarded
+    // array or rolling history. Use the same exhaustive operand visitor.
+    let reads = b.reads;
+    for s in finish.iter().chain([ret]) {
+        top.push(b.copy(s)?);
+    }
+    if b.reads != reads || b.reads == 0 || (distance != 0 && b.history.len() != distance + 1) {
         return None;
     }
     b.out.body = Some(b.push(Stmt::Block(top)));
@@ -172,6 +215,7 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         body: std::sync::Arc::new(b.out),
         reads: b.reads,
         stages: b.map.stages,
+        readable: b.map.readable,
         promoted: b.map.storage.len() - b.map.stages,
         hoisted,
         distance,
@@ -294,6 +338,7 @@ impl<'a> Builder<'a> {
                 s.clone()
             }
             Stmt::Break(_) | Stmt::End(_) => s.clone(),
+            Stmt::Return(x) => Stmt::Return(self.read(x, &mut before)?),
             Assign(dst, v) => {
                 let slot = dst.as_local()?;
                 if self.map.private.contains(&slot) || self.f.params.iter().any(|a| a.local == slot)
