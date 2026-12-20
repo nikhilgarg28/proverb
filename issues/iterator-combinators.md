@@ -74,3 +74,23 @@ Iter wrapper at each step avoids duplicating method definitions. The
 with Rust. In particular, the generic default-method elaboration problem,
 pairing permissions from independent sources and borrowed callback storage
 remain open. The additional methods are experimental.
+
+### 2026-12-20, generic method bounds
+
+The P0907 failure above reproduced with an unrelated Source trait and
+`F: Op<Self::Value>`. Core now substitutes the enclosing trait arguments
+in method bounds and normalizes projected arguments before looking for
+evidence. Erasure resolves the same arguments in the caller's scope.
+The [generic tests](../examples/iterators/tests/std_chain.prvb) exercise
+both a named `F: Mapper<I::Item>` and a closure on a generic source.
+
+This leaves the structural termination rule for implementation heads
+unchanged (P0236). Map still names A and B separately. The default sum
+uses `S: SumItem<Self::Item>` because the compiler cannot yet represent
+`where Self::Item: SumItem` on that method (P0300). This lets the caller
+select a distinct accumulator through the result type. The Iter wrapper
+keeps its same-type shortcut.
+
+Iterator now exposes 34 of Rust's 61 stable method names directly. See
+[the compatibility table](../std/iter/README.md) for the boundaries of
+the other 27 and the remaining behavioral differences.

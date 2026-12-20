@@ -79,21 +79,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn checked_sum(self) -> Option<A> where A: SumItem needs(&I::Needs) {
-        let mut n = <A as SumItem>::zero();
-        let mut it = self.source;
-        loop {
-            match it.next() {
-                None => return Some(n),
-                Some(x) => {
-                    match n.add_checked(x) {
-                        None => return None,
-                        Some(next) => {
-                            n = next;
-                        },
-                    }
-                },
-            }
-        }
+        sum_items<I, A>(self.source)
     }
 
     fn filter_map<F: Select<A>>(self, f: F) -> Iter<FilterMap<I, A, F>, A> {
@@ -333,21 +319,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn checked_product(self) -> Option<A> where A: ProductItem needs(&I::Needs) {
-        let mut n = <A as ProductItem>::one();
-        let mut it = self.source;
-        loop {
-            match it.next() {
-                None => return Some(n),
-                Some(x) => {
-                    match n.mul_checked(x) {
-                        None => return None,
-                        Some(next) => {
-                            n = next;
-                        },
-                    }
-                },
-            }
-        }
+        product_items<I, A>(self.source)
     }
 
     fn chain<J: Iterator<Item = A, Needs = ()>>(self, second: J) -> Iter<Chain<I, A, J>, A> {
@@ -1349,4 +1321,36 @@ fn copied_value<A: Copy>(x: &A) -> A {
 
 fn increment(index: usize) -> usize {
     index.wrapping_add(1usize)
+}
+
+fn sum_items<I: Iterator, S: SumItem<I::Item>>(input: I) -> Option<S> needs(&I::Needs) {
+    let mut n = <S as SumItem<I::Item>>::zero();
+    let mut it = input;
+    loop {
+        match it.next() {
+            None => return Some(n),
+            Some(x) => match n.add_checked(x) {
+                None => return None,
+                Some(next) => {
+                    n = next;
+                },
+            },
+        }
+    }
+}
+
+fn product_items<I: Iterator, S: ProductItem<I::Item>>(input: I) -> Option<S> needs(&I::Needs) {
+    let mut n = <S as ProductItem<I::Item>>::one();
+    let mut it = input;
+    loop {
+        match it.next() {
+            None => return Some(n),
+            Some(x) => match n.mul_checked(x) {
+                None => return None,
+                Some(next) => {
+                    n = next;
+                },
+            },
+        }
+    }
 }

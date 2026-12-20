@@ -2424,7 +2424,17 @@ impl<'p> Kernel<'p> {
 
     /// `T` meets the bound `b`.
     pub fn meets(&self, st: &mut Store, t: &Ty, b: &Bound) -> bool {
-        self.impls().meets(st, t, b)
+        // Like Kernel.meetsInstantiated, reduce projections left in the
+        // arguments by call substitution before matching an impl head.
+        // Do this at the boundary, outside recursive impl selection.
+        if b.args.is_empty() {
+            return self.impls().meets(st, t, b);
+        }
+        let normalized = Bound {
+            args: b.args.iter().map(|a| self.norm_ty(st, a)).collect(),
+            ..b.clone()
+        };
+        self.impls().meets(st, t, &normalized)
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
@@ -2486,6 +2496,22 @@ impl<'p> Kernel<'p> {
             self.norm_ty(st, &u)
         };
         let mut out = sig.clone();
+        // Member type parameters are still binders. Their bounds, like
+        // value parameter types, can mention the enclosing trait's Self,
+        // type parameters and logical indices (Kernel.substSig).
+        for param in &mut out.type_params {
+            for bound in &mut param.bounds {
+                for arg in &mut bound.args {
+                    *arg = ty(st, arg);
+                }
+                for index in &mut bound.indices {
+                    *index = index.subst(st, &s);
+                }
+                for (_, value) in &mut bound.bindings {
+                    *value = ty(st, value);
+                }
+            }
+        }
         out.generic = sig
             .generic
             .iter()

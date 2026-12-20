@@ -191,6 +191,27 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  -- A substituted method bound can still contain a projection. Only
+  -- the implementation at the projected argument supplies evidence.
+  let srcTy : Ty := .named "Origin" [] []
+  let worker : Ty := .named "Worker" [] []
+  let proj : Ty := .assoc "Source" "Value" [srcTy] []
+  for width in [8, 16, 32, 64] do
+    let value : Ty := .int width false false
+    let program := { P with impls := [
+      { ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
+      { ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
+    let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
+      { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] []] }] }] }
+    let applied := substSig program [("Self", srcTy)] [] member
+    unless (applied.typeParams.flatMap (·.bounds) |>.flatMap (·.args)) == [value] do
+      IO.println s!"FAIL member substitution at width {width}"
+      bad := bad + 1
+    for arg in [proj, .int width true false] do
+      let accepted := (oracle program).implements worker { trait := "Operation", args := [arg] }
+      unless accepted == (arg == proj) do
+        IO.println s!"FAIL projected method bound at width {width}"
+        bad := bad + 1
   -- termination by form (RFC 0044) and finite types (RFC 0045), each
   -- check on its own: not exported, since the compiler's chapter 13
   -- checker does not run them yet
