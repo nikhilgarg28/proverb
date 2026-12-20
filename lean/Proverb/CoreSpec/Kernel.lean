@@ -1526,6 +1526,28 @@ def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     guard (pairs.all fun (p, t) => p.subst σ == t)
     pure σ
 
+/-- The implementation evidence names (`core.check.evidence`). -/
+def Program.implNamed (P : Program) (m : String) : Option Impl :=
+  P.impls.find? (·.name == m)
+
+/-- The positions of supertraits from the trait `I` to the trait `J`, one
+per step, along the first such path breadth first through the traits'
+declarations: no implementation is consulted. Empty when `I` is `J`. -/
+def Program.superPath (P : Program) (I J : String) : Option (List Nat) :=
+  go (P.traits.length + 1) [(I, [])] []
+where
+  go : Nat → List (String × List Nat) → List String → Option (List Nat)
+    | 0, _, _ => none
+    | _, [], _ => none
+    | n + 1, (K, p) :: todo, seen =>
+      if K == J then some p
+      else if seen.contains K then go (n + 1) todo seen
+      else
+        let next := match P.traits.find? (·.name == K) with
+          | some t => t.supers.zipIdx.map fun (S, j) => (S.trait, p ++ [j])
+          | none => []
+        go n (todo ++ next) (K :: seen)
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -1616,13 +1638,13 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .externFn ps r => .externFn (ps.map (normTyIn P seen)) (normTyIn P seen r)
   | .any bs ls body => .any bs ls (normTyIn P seen body)
-  | .assoc I N ts is _ =>
+  | .assoc I N ts is es =>
     let ts := ts.map (normTyIn P seen)
     match ts with
     | recv :: args =>
       match recv with
       | .param _ =>
-        let me : Ty := .assoc I N ts is []
+        let me : Ty := .assoc I N ts is es
         if seen.contains me then me
         else
           let seen := seen ++ [me]
@@ -1630,11 +1652,24 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
           | some T => normTyIn P seen T
           | none => me
       | _ =>
-        match (implAt P recv I args).bind (fun (i, σ, ι) =>
-            (i.assocTys.lookup N).map (·.subst σ (KTm.subst ι) (KTy.subst ι))) with
-        | some T => normTyIn P seen T
-        | none => .assoc I N ts is []
-    | [] => .assoc I N ts is []
+        match es with
+        -- by its evidence (`core.check.evidence`): the implementation's
+        -- definition, once the evidence proves the receiver meets the trait
+        | [e@(.impl m types idx reqs)] =>
+          match P.evAssoc e recv I args N m types idx reqs with
+          | some T => normTyIn P seen T
+          | none => .assoc I N ts is es
+        -- a bound's stays abstract
+        | [.bound ..] => .assoc I N ts is es
+        | _ =>
+          -- without evidence, by the implementation whose head matches; the
+          -- build removes this once every projection carries its evidence
+          -- (RFC 0089, stage 6)
+          match (implAt P recv I args).bind (fun (i, σ, ι) =>
+              (i.assocTys.lookup N).map (·.subst σ (KTm.subst ι) (KTy.subst ι))) with
+          | some T => normTyIn P seen T
+          | none => .assoc I N ts is es
+    | [] => .assoc I N ts is es
   | T => T
 
 /-- A type with each associated type of a concrete receiver replaced by
@@ -1647,14 +1682,10 @@ implementation and normalizing call on each other, and they end by the
 form rules (`core.check.impl.founded`, RFC 0044) and the `seen` list,
 which is not a measure Lean sees. -/
 partial def normTy (P : Program) (t : Ty) : Ty := normTyIn P [] t
-end
 
-def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
+partial def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
   (implAt P recv I args).map (·.1)
 
-/-- The implementation evidence names (`core.check.evidence`). -/
-def Program.implNamed (P : Program) (m : String) : Option Impl :=
-  P.impls.find? (·.name == m)
 
 /-- The bound `bound recv k via` stands for: the `k`-th bound of the type
 parameter `recv` in scope, or the `k`-th bound its trait declares on the
@@ -1725,7 +1756,6 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
       c.trait == b.trait && c.args.map (normTy P) == args && c.indices == b.indices &&
         b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (T :: b.args) [] []) == normTy P u
 
-mutual
 /-- Evidence with the type parameters of `σ` replaced, each carrying the
 evidence `evs` of its bounds, and the indices of `ι` (`core.check.evidence`):
 substitution carries evidence. A bound of a replaced parameter becomes that
@@ -1757,25 +1787,53 @@ partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
     let s ← i.supers[j]?
     P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
       (evidenceFor i.typeParams rs) s
-end
 
-/-- The positions of supertraits from the trait `I` to the trait `J`, one
-per step, along the first such path breadth first through the traits'
-declarations: no implementation is consulted. Empty when `I` is `J`. -/
-def Program.superPath (P : Program) (I J : String) : Option (List Nat) :=
-  go (P.traits.length + 1) [(I, [])] []
-where
-  go : Nat → List (String × List Nat) → List String → Option (List Nat)
-    | 0, _, _ => none
-    | _, [], _ => none
-    | n + 1, (K, p) :: todo, seen =>
-      if K == J then some p
-      else if seen.contains K then go (n + 1) todo seen
-      else
-        let next := match P.traits.find? (·.name == K) with
-          | some t => t.supers.zipIdx.map fun (S, j) => (S.trait, p ++ [j])
-          | none => []
-        go n (todo ++ next) (K :: seen)
+/-- What `<recv as I<args..>>::N[e]` is by the implementation evidence `e`
+names (`core.check.evidence`): its definition of `N`, at the evidence's
+types, indices and requirements, once `e` proves the receiver meets the
+trait there. -/
+partial def Program.evAssoc (P : Program) (e : Ev) (recv : Ty) (I : String) (args : List Ty) (N : String)
+    (m : String) (types : List Ty) (idx : List KTm) (reqs : List Ev) : Option Ty := do
+  let i ← P.implNamed m
+  let ι := (i.indices.map (·.1)).zip idx
+  guard (checkEvidence P e recv { trait := I, args, indices := i.traitIndices.map (KTm.subst ι) })
+  let D ← i.assocTys.lookup N
+  let σ := (i.typeParams.map (·.name)).zip types
+  pure (P.substTyEv σ ι (evidenceFor i.typeParams reqs) i.typeParams D)
+
+/-- A type with the type parameters of `σ` replaced and the indices of `ι`,
+substitution carrying evidence (`core.check.evidence`): each projection of
+one of `params` first takes the evidence of the bound it projects from, and
+that evidence then becomes the replacing type's, from `evs`. -/
+partial def Program.substTyEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
+    (evs : List (String × List Ev)) (params : List TyParam) (T : Ty) : Ty :=
+  (P.annotateEv params T).subst σ (KTm.subst ι) (KTy.subst ι) (fun e => (P.substEv σ ι evs e).getD e)
+
+/-- A type with each projection `a::N` of one of `params` that carries no
+evidence given the evidence of the bound of `a` it projects from: the first
+of `a`'s bounds whose trait is or has the projection's trait, along the
+first path of supertraits (`Program.superPath`). -/
+partial def Program.annotateEv (P : Program) (params : List TyParam) : Ty → Ty
+  | .ptr T => .ptr (P.annotateEv params T)
+  | .array T n => .array (P.annotateEv params T) n
+  | .slice T => .slice (P.annotateEv params T)
+  | .tuple Ts ps => .tuple (Ts.map (P.annotateEv params)) ps
+  | .named n ts is es => .named n (ts.map (P.annotateEv params)) is es
+  | .fnPtr ms ps r => .fnPtr ms (ps.map (P.annotateEv params)) (P.annotateEv params r)
+  | .externFn ps r => .externFn (ps.map (P.annotateEv params)) (P.annotateEv params r)
+  | .any bs ls body => .any bs ls (P.annotateEv params body)
+  | .assoc I N ts is es =>
+    let ts := ts.map (P.annotateEv params)
+    match ts, es with
+    | (.param a) :: _, [] =>
+      let found := (params.find? (·.name == a)).bind fun q =>
+        q.bounds.zipIdx.findSome? fun (b, k) => (P.superPath b.trait I).map (k, ·)
+      match found with
+      | some (k, via) => .assoc I N ts is [.bound (.param a) k via]
+      | none => .assoc I N ts is es
+    | _, _ => .assoc I N ts is es
+  | T => T
+end
 
 /-- The bounds a type parameter brings at the type arguments `types`: its
 declared bounds and their supertraits, with the arguments instantiated,
@@ -2720,6 +2778,8 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .none
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params σ.evidence ++ σ.terms)
+  annotateEv ps T := P.annotateEv ps T
+  substEv σ e := (P.substEv σ.types σ.terms σ.evidence e).getD e
   mentionsFinal A := A.anyVar isFinal
   occurs x A := A.anyVar (· == x)
   occursTm x t := t.anyVar (· == x)
@@ -3049,7 +3109,8 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) (indices : List (String × KTm) := [])
     (evs : List (String × List Ev) := []) : FnSig KTm KTy :=
   let σ := typeModelTerms P (image P) types params evs ++ indices
-  let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
+  let ty (T : Ty) : Ty := normTy P ((P.annotateEv params T).subst types (KTm.subst σ) (KTy.subst σ)
+    (fun e => (P.substEv types indices evs e).getD e))
   let lt (A : KTy) : KTy := A.subst σ
   { sig with
     needs := sig.needs.map fun n => { n with ty := lt n.ty }

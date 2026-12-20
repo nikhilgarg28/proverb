@@ -271,8 +271,9 @@ def concreteSig : Sig := { params := [("p", .val, pair)], ret := .owned .bool }
 /-- `fn main<T: Flag>(x: &T) -> bool { Flag::get<T>(&x) }` -/
 def boundSig (bounds : List Bound) : Sig :=
   { typeParams := [{ name := "T", bounds }], params := [("x", .shr, .param "T")], ret := .owned .bool }
-/-- `fn main() -> Flag::Out<Pair> { true }` -/
-def outSig : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] [] []) }
+/-- `fn main() -> <Pair as Flag>::Out[e] { true }`: a projection at a concrete
+receiver, normalized by its evidence (`core.check.evidence`). -/
+def outSig (e : Ev := flagEv pair) : Sig := { params := [], ret := .owned (.assoc "Flag" "Out" [pair] [] [e]) }
 
 /-- `T::Out` for the bound `T: Flag`. -/
 def outOf (T : Ty) : Ty := .assoc "Flag" "Out" [T] [] []
@@ -880,6 +881,11 @@ def traitCases : List TraitCase := [
     body := getOf (.param "T") "x", expect := "core.check.evidence" },
   { name := "an associated type is the implementation's", sig := outSig, body := retBool true, expect := "ok" },
   { name := "an associated type given as another type", impls := [flagImpl (.int 8 false false)], sig := outSig,
+    body := retBool true, expect := "core.check.return" },
+  { name := "an associated type whose evidence names an implementation of another trait",
+    traits := [flagTrait, strictTrait], impls := [flagImpl, strictImpl], sig := outSig (.impl "strict_pair" [] [] []),
+    body := retBool true, expect := "core.check.return" },
+  { name := "an associated type whose evidence is a bound at a concrete type", sig := outSig (.bound pair 0 []),
     body := retBool true, expect := "core.check.return" },
   { name := "an implementation's function with another signature",
     fns := [("pair_get", { pairGetSig with params := [("x", .val, pair)] })],
