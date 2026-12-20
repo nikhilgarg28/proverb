@@ -9,6 +9,7 @@ anyhow = "1"
 async-trait = "0.1"
 blake3 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "macros", "net", "io-util"] }
+libloading = "0.8"
 llvm-sys = { version = "191", features = ["no-llvm-linking", "disable-alltargets-init"] }
 object = { version = "0.40", default-features = false, features = ["read", "elf", "std", "write_std"] }
 serde = { version = "1", features = ["derive"] }

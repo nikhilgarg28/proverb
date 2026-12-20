@@ -1202,3 +1202,9 @@ after initialization up to the first request timer, including waiting for
 input. `completion_gap_ms` ends when the client sees the completion event,
 including serialization, delivery and the small clock sampling gaps. Older
 binaries and other platforms keep the aggregate measurement.
+
+The incremental suite passes `--check-lazy-llvm` on the Linux unchanged
+fixture. After each runner's first result the harness inspects the living
+coordinator's mappings. Neither Cranelift AOT nor isolated Jitter needs
+LLVM in the coordinator. The separate ORC worker loads it at initialization.
+The check runs outside the timed request. Benchmarks omit this flag.

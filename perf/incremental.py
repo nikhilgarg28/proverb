@@ -237,6 +237,8 @@ def run(compiler, workload, size, samples=2, *extra):
     cmd = [sys.executable, str(Path(__file__).with_name("session.py")), compiler,
            "--" + workload, *extra, "--functions", str(size), "--samples", str(samples),
            "--jobs", "2"]
+    if sys.platform == "linux" and workload == "unchanged":
+        cmd.append("--check-lazy-llvm")
     print(" ".join(cmd), flush=True)
     rows = [json.loads(line) for line in subprocess.check_output(cmd, text=True).splitlines()]
     for mode in ("aot", "jitter"):

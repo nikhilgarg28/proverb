@@ -829,6 +829,7 @@ dependencies = [
  "blake3",
  "jitter-store",
  "libc",
+ "libloading",
  "llvm-sys",
  "object",
  "rustix",

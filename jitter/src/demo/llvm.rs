@@ -5,6 +5,10 @@ use std::{
     ffi::{CStr, c_char},
     ptr::null_mut,
 };
+// The optional demo compiler calls LLVM directly to emit objects.
+#[link(name = "LLVM-19")]
+unsafe extern "C" {}
+
 struct Builder {
     context: LLVMContextRef,
     module: LLVMModuleRef,
@@ -37,7 +41,7 @@ fn check(status: i32, msg: *mut c_char) -> Result<()> {
     Ok(())
 }
 pub fn object(text: &str) -> Result<Vec<u8>> {
-    crate::orc::initialize();
+    crate::orc::initialize()?;
     unsafe {
         let mut b = Builder {
             context: LLVMContextCreate(),

@@ -7,7 +7,12 @@ independently. Neither crate depends on the Proverb compiler.
 ## Build and test
 
 From this directory, use stable Rust with the LLVM 19 shared library on the
-linker and loader paths. The engine links libLLVM-19.so directly.
+loader path. The engine loads LLVM when it creates its first ORC session
+in a process. It tries `libLLVM.so.19.1` and then `libLLVM-19.so`. It resolves
+the required symbols and checks the major version before registering the
+target. In isolated mode only the worker needs ORC. The optional demo
+compiler and unit tests also require `libLLVM-19.so` on the linker path
+because the demo emits LLVM objects directly.
 
 ```sh
 cargo build --locked -p jitter
