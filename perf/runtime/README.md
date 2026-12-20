@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Planning before proof erasure, compile costs and runtime controls](PLANNING.md)
+
 [Scoped Core facts and Rust pointer attributes](ORDERS.md)
 
 [Checked guard folding and LLVM borrow attributes](GUARDS.md)

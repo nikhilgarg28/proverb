@@ -35,6 +35,22 @@ mod functions;
 mod link;
 mod live;
 pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
+/// Cumulative policies for comparing optimization stages against plain
+/// erasure on the same checked input. Only Full is used by release builds.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Planning {
+    #[default]
+    Reference,
+    Guards,
+    Semantic,
+    Compact,
+    Full,
+}
+impl Planning {
+    pub fn for_release(release: bool) -> Self {
+        if release { Self::Full } else { Self::Reference }
+    }
+}
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -158,6 +174,7 @@ pub(crate) struct Cx<'p> {
     // Positions are meaningful only within a Core-validated ordered namespace.
     functions: functions::Functions,
     track_reads: bool,
+    planning: Planning,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -220,6 +237,7 @@ impl<'p> Cx<'p> {
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
+            planning: Planning::Reference,
             functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),

@@ -76,6 +76,7 @@ impl Fx<'_, '_> {
         listed: &[c::Listed],
         params: &[(String, c::LogicalTy)],
     ) -> Result<StmtId> {
+        self.arrive();
         let mut prefix = vec![];
         for (_, ty) in params {
             self.order(ty, listed, false, &mut prefix);
@@ -228,6 +229,22 @@ impl Fx<'_, '_> {
                 .any(|v| matches!(v,Bound::Literal(n) if bits<64 && *n>=1u64<<bits))
         {
             return;
+        }
+        let level = self.planning();
+        if level != super::super::Planning::Reference
+            && (entry || level >= super::super::Planning::Semantic)
+        {
+            if entry || self.path.entry_snapshot || (!x && !y) {
+                self.path.add(crate::relations::Order(left, strict, right));
+            }
+            // Only residual parameter relations have a backend consumer.
+            if level >= super::super::Planning::Compact
+                && [(left, x), (right, y)]
+                    .iter()
+                    .any(|(v, input)| matches!(v, Bound::Local(_)) && !input)
+            {
+                return;
+            }
         }
         let id = self.emit(Stmt::Order {
             bits,

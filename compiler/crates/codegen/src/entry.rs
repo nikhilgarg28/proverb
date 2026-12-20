@@ -79,8 +79,19 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         threads: usize,
         foreign: &Foreign,
     ) -> std::result::Result<Executable, proverb_erase::Error> {
-        let program =
-            Erasure::new(self.checked, target, policy)?.collect_foreign(threads, foreign)?;
+        self.erase_planned(target, policy, threads, foreign, Default::default())
+    }
+    pub fn erase_planned(
+        self,
+        target: proverb_target::Target,
+        policy: Specialization,
+        threads: usize,
+        foreign: &Foreign,
+        planning: proverb_erase::chapter13::Planning,
+    ) -> std::result::Result<Executable, proverb_erase::Error> {
+        let program = Erasure::new(self.checked, target, policy)?
+            .with_planning(planning)
+            .collect_foreign(threads, foreign)?;
         let id = program
             .functions
             .iter()

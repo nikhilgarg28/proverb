@@ -398,3 +398,162 @@ fn main()->u32 { changed(3,42) }
     *bits = 16;
     assert!(Interface::new(&bad, 1).is_err());
 }
+
+#[test]
+fn core_plans_are_scoped_before_packing() {
+    use proverb_erase::{Op, Stmt, Value, chapter13::Planning::*};
+    let source = "
+fn bounded(x:u32) -> (r:u32) gives(@(r < 64)) { if x < 64 { return x; } 0 }
+fn use_bound(x:u32) -> u32 { let r=bounded(x); if r>=64 {return 77;} r }
+fn extract(o:Option<u32>) -> u32 needs(@(matches!(o,Some(_)))) {
+    match o { Some(x)=>x, None=>unreachable(_), }
+}
+fn either(o:Option<u32>) -> u32 {
+    match o { Some(x)=>x, None=>0, }
+}
+fn guard(x:u32,y:u32) -> u32 needs(@(x<y),@(y<=100)) {
+    if x>=100 { return 77; }
+    x
+}
+fn stale(mut x:u32, y:u32) -> u32 needs(@(x<20)) {
+    x=y;
+    if x>=20 {return x;}
+    7
+}
+fn update(x:&mut u32){x=44;}
+fn called(mut x:u32) -> u32 needs(@(x<20)) {
+    update(&mut x);
+    if x>=20 {return x;}
+    7
+}
+fn add(x:u32,y:u32) -> u32 needs(@(x<=100),@(y<=100)) {
+    let s=x+y;
+    if s<x { return 77; }
+    s
+}
+fn ring(i:u32,n:u32) -> u32 needs(@(i<n)) {
+    (i%n).wrapping_add(i/n)
+}
+fn ordinary(i:u32,n:u32) -> u32 needs(@(n>0)) {
+    (i%n).wrapping_add(i/n)
+}
+fn forward(i:usize,v:u32)->u32 needs(@(i<16)) {
+    let mut buf=[0u32;16];
+    buf[i]=v;
+    let result=buf[i];
+    result
+}
+fn other(i:usize,j:usize,v:u32)->u32 needs(@(i<16),@(j<16)) {
+    let mut buf=[0u32;16];
+    buf[i]=v;
+    let result=buf[j];
+    result
+}
+fn looped(n:u32)->u32 {
+    let mut i=0u32;
+    let mut _p:@(i<=n)=_;
+    while i<n { if i>n {return 77;} i=i+1; _p=_; }
+    i
+}
+fn changing(mut x:u32, n:u32)->u32 needs(@(x<5)) {
+    let mut i=0u32;
+    while i<n {
+        if x>=5 {return 42;}
+        x=6;
+        i=i+1;
+    }
+    0
+}
+// Sum a prefix using circular addressing into a buffer with spare capacity.
+fn padded(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, capacity: u32, _stride: u32) -> u32
+    needs(@(n <= capacity), @(capacity <= 2097152))
+{
+    let mut i = 0u32;
+    let mut total = 0u32;
+    while i < n {
+        let j = i % capacity;
+        if j >= 2097152 { return 88; }
+        total = total.wrapping_add(x[j as usize] as u32);
+        i = i + 1;
+    }
+    total
+}
+fn main()->u32 { extract(Some(42)) }
+";
+    let target = Target::host();
+    let inspect = |checked: proverb_erase::chapter13::Checked13<'_>, _: String| {
+        let before = checked.program().clone();
+        for level in [Reference, Guards, Semantic, Compact, Full] {
+            let plan = Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+                .unwrap()
+                .with_planning(level);
+            let ir = plan.collect(1).unwrap();
+            assert_eq!(ir, plan.collect(4).unwrap());
+            proverb_codegen::Interface::new(&ir, 1).unwrap();
+            let body = |name: &str| {
+                &ir.functions
+                    .iter()
+                    .find(|f| f.name.ends_with(&format!("::{name}")))
+                    .unwrap()
+                    .statements
+            };
+            let branches = |name| {
+                body(name)
+                    .iter()
+                    .filter(|s| matches!(s, Stmt::If(..) | Stmt::CasePlace(..) | Stmt::Case(..)))
+                    .count()
+            };
+            assert_eq!(branches("changing"), 2);
+            assert_eq!(branches("guard"), usize::from(level == Reference));
+            for name in ["called", "stale", "either"] {
+                assert_eq!(branches(name), 1, "{name} {level:?}");
+            }
+            for name in ["add", "extract", "use_bound"] {
+                assert_eq!(
+                    branches(name),
+                    usize::from(level < Semantic),
+                    "{name} {level:?}"
+                );
+            }
+            assert!(
+                body("use_bound")
+                    .iter()
+                    .any(|s| matches!(s, Stmt::Assign(_, Value::Call(..))))
+            );
+            assert_eq!(branches("looped"), if level >= Semantic { 1 } else { 2 });
+            assert_eq!(
+                body("looped")
+                    .iter()
+                    .any(|s| matches!(s, Stmt::Order { .. })),
+                level < Compact
+            );
+            let divides = |name| {
+                body(name)
+                    .iter()
+                    .filter(|s| matches!(s, Stmt::Assign(_, Value::Prim(Op::Mod | Op::Div, ..))))
+                    .count()
+            };
+            assert_eq!(divides("ring"), if level == Full { 0 } else { 2 });
+            assert_eq!(divides("ordinary"), 2);
+            assert_eq!(divides("padded"), usize::from(level != Full));
+            let loads = |name| {
+                body(name)
+                    .iter()
+                    .filter(|s| {
+                        matches!(
+                            s,
+                            Stmt::Assign(_, Value::Use(proverb_erase::Operand::Read(p)))
+                                if p.as_local().is_none()
+                        )
+                    })
+                    .count()
+            };
+            assert_eq!(
+                loads("forward") + usize::from(level == Full),
+                loads("other")
+            );
+        }
+        assert_eq!(&before, checked.program());
+    };
+    checked::with_program(source, target, inspect).unwrap();
+}

@@ -575,3 +575,10 @@ obligations. It kills overwritten locals and drops the environment at
 calls, indirect writes, joins and backedges. A loop may supply fresh
 checked facts on arrival. Residual annotations travel in packed bodies.
 See [the paired measurements](../../../perf/runtime/ORDERS.md).
+
+The [checked Core planner](../erase/README.md#planning-before-erasure)
+now decides eligible branches and normalized coordinates upstream.
+The runtime order pass remains a fallback for independently supplied IR,
+reference erasure and residual annotations. Both consume the same bounded
+order rules. Packing, shared fusion and target selection still operate
+on the resulting runtime body.

@@ -353,3 +353,46 @@ The Lean erasure comparison removes only these annotations from block
 lists. It checks executable structure, leaving the preservation of the
 annotations to [separate tests](../testkit/tests/backends.rs). A direct
 runtime IR producer must establish each annotation at its exact site.
+
+### Planning before erasure
+
+`Erasure::new` uses reference erasure. A caller can select
+`with_planning(Planning::Full)` before issuing requests. The driver does
+so for release builds, including executable entries and projected tests.
+The existing live revision API keeps the reference policy. Plans belong
+to one checked revision and are never shared across revisions.
+
+The [planner](src/chapter13/body/plan.rs) borrows the original Core
+statement and consumes its decision immediately, before building the
+corresponding instruction or traversing a discarded arm. A local ID
+identifies a slot already allocated for a binder. No second body or set
+of logical terms is built. All declarations are still checked, including
+code whose execution the plan rules out. The ordinary eraser and the
+planner share the same signature read tracking.
+
+**Invariant.** Planning must never invoke proof search, elaborate terms,
+synthesize evidence, or recheck a rewritten Core program. It has only
+the immutable checked store. If an operation cannot be justified from a
+recognized fact, retain the original computation. The only order
+deductions are bounded [integer rules](src/relations.rs) shared with the
+runtime fallback. No normalization, saturation or loop fixpoint is needed.
+
+The cumulative policies expose these boundaries for differential tests.
+
+* Guards uses projected needs and local copies to decide comparisons.
+* Semantic adds proof bindings, listed arrival facts, arm-local comparisons,
+  exact unsigned arithmetic, bounded call results and branches where every
+  discarded arm immediately supplies a checked proof of False. A body scan
+  allows entry relations to survive backedges only when inputs are stable.
+  Otherwise each arrival starts with its listed proofs alone.
+* Compact keeps local facts in the planner and suppresses their runtime
+  annotations. Relations on parameter slots still reach the LLVM exporter.
+* Full replaces quotient and remainder of a normalized unsigned coordinate
+  and forwards adjacent accesses to the same element of a private fixed
+  array. Both the root and index must match. A replace still executes.
+  Unknown calls and aliases invalidate the remembered element.
+
+The planner handles concrete internal functions. Generic bodies, explicit
+foreign interfaces and unrecognized logical shapes keep the existing path.
+The Lean comparison checks reference erasure. The optimization rules are
+tested separately in [backends.rs](../testkit/tests/backends.rs).

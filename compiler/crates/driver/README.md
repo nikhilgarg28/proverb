@@ -664,6 +664,12 @@ return 2 and leave the affected file alone. Other files can still be formatted.
 
 See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
 
+Release builds select [checked Core planning](../erase/README.md#planning-before-erasure).
+Development builds and plain `proverb erase` retain reference erasure.
+Use `proverb erase --plan full FILE` for release IR before packing.
+The intermediate policies `guards`, `semantic` and `compact` allow
+comparisons with `--plan reference` using the same checked source.
+
 ## Standard library tests
 
 From the checkout or any subdirectory, `proverb test --std` loads
