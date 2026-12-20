@@ -26,37 +26,21 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
                 bytes,
             ));
         };
-    let trace = &proverb_sysroot::Startup(options.timings.then_some(&record));
+    let trace = &proverb_sysroot::Startup::new(options.timings.then_some(&record));
     // Read and hash the running executable once, in parallel with loading
     // the standard library. Never trust path, size or timestamp as identity.
-    let library = match std::thread::scope(|scope| {
-        if options.standard.is_none() {
-            let _ = std::thread::Builder::new()
-                .name("compiler-identity".into())
-                .spawn_scoped(scope, || {
-                    trace.measure("identity", 0, crate::cache::session_identity)
-                });
-            // Frozen::open validates the stored terms independently. Decode
-            // the exported prelude while that runs, before the exact prefix
-            // check in sysroot. OnceLock also covers serial fallback.
-            let _ = std::thread::Builder::new()
-                .name("core-prelude".into())
-                .spawn_scoped(scope, || {
-                    trace.measure("prelude", 0, proverb_core::chapter13::prelude_store)
-                });
-            // The embedded frontend prefix and the checked library have
-            // independent caches. A session will need both on first use.
-            let target = options.target;
-            let _ = std::thread::Builder::new()
-                .name("std-prefix".into())
-                .spawn_scoped(scope, move || {
-                    trace.measure("frontend-prefix", 0, || {
-                        proverb_sysroot::prefix_observed(target, trace)
-                    })
-                });
-        }
-        crate::sysroot::load_observed(options.target, trace)
-    }) {
+    if options.standard.is_none()
+        && !proverb_sysroot::prepare_session(options.target, trace, || {
+            trace.measure("identity", 0, crate::cache::session_identity);
+        })
+    {
+        trace.measure("identity", 0, crate::cache::compiler);
+        trace.measure("prelude", 0, proverb_core::chapter13::prelude_store);
+        trace.measure("frontend-prefix", 0, || {
+            proverb_sysroot::prefix_observed(options.target, trace)
+        });
+    }
+    let library = match crate::sysroot::load_observed(options.target, trace) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);

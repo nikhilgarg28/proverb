@@ -7,6 +7,7 @@ description = "The toolchain's checked standard library, built once per compiler
 build = "build.rs"
 
 [dependencies]
+rayon-core = "1"
 blake3 = "1"
 proverb-core = { path = "../core" }
 proverb-store = { path = "../store" }

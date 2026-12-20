@@ -1233,6 +1233,12 @@ measure owned decoding. They may overlap. Neither `resolve-prefix` nor
 constructors. Use a distinct PROVERB_SYSROOT directory per compiler
 stamp when alternating binaries, since each can replace a stale image.
 
+The prepared session maps the image once. Its `prepared-image` interval
+includes executable identity, the frontend, prelude and Core readers on
+one scoped pool of at most four workers. The suite checks their containment
+and input sizes. Measure full initialization to include worker creation,
+shutdown, publication and instance setup. Never sum nested intervals.
+
 The sysroot tests compare the emitted typed standard library after clean
 construction and restoration across targets. They also invalidate the
 target, stamp and payload independently. Run them from compiler/ with

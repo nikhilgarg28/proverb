@@ -78,49 +78,41 @@ fn parallel_image(path: &Path, workers: usize) -> Option<Digest> {
         .num_threads(workers.min(4))
         .build_scoped(
             |worker| worker.run(),
-            |pool| {
-                pool.install(|| {
-                    let mut hash = blake3::Hasher::new();
-                    hash.update_mmap_rayon(path).ok()?;
-                    Some(*hash.finalize().as_bytes())
-                })
-            },
+            |pool| pool.install(|| mapped_identity(path)),
         )
         .ok()?
 }
 
-pub(crate) fn compiler() -> Option<Digest> {
-    compiler_identity(0)
-}
-
-/// Two Core decoders run alongside the identity calculation during
-/// session startup. Leave them room on small machines without changing
-/// the digest or limiting ordinary, non-overlapping callers.
-pub(crate) fn session_identity() -> Option<Digest> {
-    compiler_identity(2)
-}
-
 #[cfg(target_os = "linux")]
-fn image_workers(available: usize, reserved: usize) -> usize {
-    available
-        .saturating_sub(reserved)
-        .max(available.min(2))
-        .min(4)
+fn mapped_identity(path: &Path) -> Option<Digest> {
+    let mut hash = blake3::Hasher::new();
+    hash.update_mmap_rayon(path).ok()?;
+    Some(*hash.finalize().as_bytes())
 }
 
-fn compiler_identity(_reserved: usize) -> Option<Digest> {
+pub(crate) fn compiler() -> Option<Digest> {
+    compiler_identity(false)
+}
+
+/// Called only on a scoped startup worker, before Jitter may fork.
+pub(crate) fn session_identity() -> Option<Digest> {
+    compiler_identity(true)
+}
+
+fn compiler_identity(_pooled: bool) -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
         #[cfg(target_os = "linux")]
         let path = Path::new("/proc/self/exe");
         #[cfg(target_os = "linux")]
-        if let Some(digest) = parallel_image(
-            path,
-            image_workers(
+        if let Some(digest) = if _pooled {
+            mapped_identity(path)
+        } else {
+            parallel_image(
+                path,
                 std::thread::available_parallelism().map_or(1, usize::from),
-                _reserved,
-            ),
-        ) {
+            )
+        } {
             return Some(digest);
         }
         #[cfg(not(target_os = "linux"))]
@@ -138,14 +130,6 @@ fn parallel_identity_matches_reader_and_detects_replacement() {
     let path = dir.path().join("image");
     let mut data = vec![42u8; 3 * 1024 * 1024 + 123];
     fs::write(&path, &data).unwrap();
-    assert_eq!(
-        [1, 2, 3, 4, 5, 6, 8].map(|n| image_workers(n, 2)),
-        [1, 2, 2, 2, 3, 4, 4]
-    );
-    assert_eq!(
-        [1, 2, 3, 4, 5].map(|n| image_workers(n, 0)),
-        [1, 2, 3, 4, 4]
-    );
     let first = parallel_image(&path, 4).unwrap();
     assert_eq!(parallel_image(&path, 2), Some(first));
     assert_eq!(first, *blake3::hash(&data).as_bytes());

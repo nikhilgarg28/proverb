@@ -259,3 +259,10 @@ regression. New language features are outside these gates.
   Executable identity still took over 12 ms. The [log](compile-time-log.md)
   records the cold controls, warm AOT regression and 100K outlier.
   Keep the initialization gate open.
+- M25 now maps the checked image once per prepared session and shares
+  up to four scoped workers across executable identity, frontend and
+  Core restoration. The [comparison](compile-time-log.md#m25--share-the-startup-workers)
+  includes the higher CPU and memory costs. Across 200 pairs per runner
+  at 10K, median initialization reached 12.32 ms AOT and 12.12 Jitter.
+  Keep M25 open. Reducing owned decoding and admission work should help
+  more than further changes to worker assignment.

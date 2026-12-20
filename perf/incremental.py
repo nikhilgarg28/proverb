@@ -55,6 +55,17 @@ def check_timeline(row):
                 if len(sizes) != 1 or sizes[0] <= 0:
                     raise RuntimeError(f"unexpected {name} input sizes {sizes}")
                 return sizes[0]
+            if section("prepared-image") != section("container"):
+                raise RuntimeError("prepared session did not use the mapped library")
+            spans = startup[0]["intervals"]
+            if sum(s["name"] == "map" for s in spans) != 1:
+                raise RuntimeError("mapped the prepared library more than once")
+            image = next(s for s in spans if s["name"] == "prepared-image")
+            for name in ("identity", "frontend-prefix", "freeze-admit", "prelude"):
+                jobs = [s for s in spans if s["name"] == name]
+                if len(jobs) != 1 or not (
+                        image["start_ns"] <= jobs[0]["start_ns"] <= jobs[0]["end_ns"] <= image["end_ns"]):
+                    raise RuntimeError(f"expected one {name} job inside prepared startup")
             if section("validate-program") != 40 + section("decode-program") + section("decode-bodies"):
                 raise RuntimeError("unaccounted Core program input")
             for name in ("library-definitions", "library-elaboration", "library-prelude"):

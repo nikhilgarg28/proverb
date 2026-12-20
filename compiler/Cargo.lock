@@ -1379,6 +1379,7 @@ dependencies = [
  "proverb-store",
  "proverb-target",
  "proverb-types",
+ "rayon-core",
  "serde",
  "serde_json",
  "tempfile",

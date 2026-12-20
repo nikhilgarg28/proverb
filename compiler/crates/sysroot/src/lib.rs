@@ -38,11 +38,43 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub type Observer<'a> =
     dyn Fn(&'static str, std::time::Instant, std::time::Instant, usize) + Sync + 'a;
 #[derive(Default)]
-pub struct Startup<'a>(pub Option<&'a Observer<'a>>);
+pub struct Startup<'a> {
+    observer: Option<&'a Observer<'a>>,
+    pool: Option<&'a rayon_core::ThreadPool>,
+}
 
-impl Startup<'_> {
+impl<'a> Startup<'a> {
+    pub fn new(observer: Option<&'a Observer<'a>>) -> Self {
+        Self {
+            observer,
+            pool: None,
+        }
+    }
+
+    // Reuse the session's large stacks. Standalone loaders may run on
+    // a small caller stack and must also handle deeply nested Core trees.
+    fn join<A: Send, B: Send>(
+        &self,
+        left: impl FnOnce() -> A + Send,
+        right: impl FnOnce() -> B + Send,
+    ) -> Option<(A, B)> {
+        if let Some(pool) = self.pool {
+            return Some(pool.join(left, right));
+        }
+        std::thread::scope(|scope| {
+            let worker = || std::thread::Builder::new().stack_size(1 << 30);
+            let a = worker().spawn_scoped(scope, left).ok()?;
+            let b = worker().spawn_scoped(scope, right).ok()?;
+            let a = a.join();
+            let b = b.join();
+            Some((a.ok()?, b.ok()?))
+        })
+    }
+
     pub fn measure<T>(&self, name: &'static str, bytes: usize, f: impl FnOnce() -> T) -> T {
-        let Some(record) = self.0 else { return f() };
+        let Some(record) = self.observer else {
+            return f();
+        };
         let start = std::time::Instant::now();
         let value = f();
         record(name, start, std::time::Instant::now(), bytes);
@@ -223,30 +255,100 @@ impl Prefix {
         }
         let section = image.section(kind::RESOLVED_PREFIX)?;
         let (names, signatures) = split_pair(section)?;
-        let (resolved, decoded) = std::thread::scope(|scope| {
-            let decode = || {
+        let (names, signatures) = trace.join(
+            || {
+                trace.measure("restore-resolved", names.len(), || {
+                    postcard::from_bytes::<proverb_resolve::StdPrefix>(names).ok()
+                })
+            },
+            || {
                 trace.measure("restore-types", signatures.len(), || {
                     proverb_types::LibrarySignatures::decode(signatures)
                 })
-            };
-            let worker = std::thread::Builder::new().spawn_scoped(scope, decode);
-            let names = trace
-                .measure("restore-resolved", names.len(), || {
-                    postcard::from_bytes::<proverb_resolve::StdPrefix>(names)
-                })
-                .ok();
-            let tables = match worker {
-                Ok(job) => job.join().ok()?,
-                Err(_) => decode(),
-            };
-            Some((names?, tables?))
-        })?;
+            },
+        )?;
+        let (resolved, decoded) = (names?, signatures?);
         if resolved.target() != target {
             return None;
         }
         let types = decoded.bind(&resolved)?;
         Some(Self { resolved, types })
     }
+}
+
+static BUILT: OnceLock<Mutex<HashMap<Target, Arc<Prefix>>>> = OnceLock::new();
+static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
+
+/// Prepare a fresh session alongside caller work such as reading the
+/// compiler identity. Only independent reads of one immutable image run
+/// inside the pool. In particular no worker waits on the library locks
+/// or enters the cold builder, which can itself request the prefix.
+/// Return false when the caller must run its work on the ordinary path.
+pub fn prepare_session(target: Target, trace: &Startup<'_>, work: impl FnOnce() + Send) -> bool {
+    let Some(bytes) = trace.measure("map", 0, || Bytes::map(&file(&dir()?, target))) else {
+        return false;
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let Some((library, prefix)) = restore_session(bytes, target, trace, threads, work) else {
+        return false;
+    };
+    // Publish only after both readers succeed and all workers have exited.
+    // Preserve the identity of any rows already returned to another caller.
+    BUILT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(target)
+        .or_insert_with(|| Arc::new(prefix));
+
+    LOADED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry(target)
+        .or_insert_with(|| Arc::new(library));
+    true
+}
+
+fn restore_session(
+    bytes: Bytes,
+    target: Target,
+    trace: &Startup<'_>,
+    threads: usize,
+    work: impl FnOnce() + Send,
+) -> Option<(Library, Prefix)> {
+    let (library, prefix) = rayon_core::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(1 << 30)
+        .build_scoped(
+            |thread| thread.run(),
+            |pool| {
+                let trace = &Startup {
+                    observer: trace.observer,
+                    pool: Some(pool),
+                };
+                trace.measure("prepared-image", bytes.len(), || {
+                    pool.join(
+                        || {
+                            pool.join(
+                                || decode_observed(bytes.clone(), target, trace),
+                                || {
+                                    trace.measure("frontend-prefix", 0, || {
+                                        Prefix::read(target, &bytes, trace)
+                                    })
+                                },
+                            )
+                        },
+                        work,
+                    )
+                    .0
+                })
+            },
+        )
+        .ok()?;
+    Some((library?, prefix?))
 }
 
 /// The [`Prefix`] for `target`, built on first use in this process, of
@@ -261,8 +363,6 @@ pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
 
 /// Record resolution and type collection separately on first use.
 pub fn prefix_observed(target: Target, trace: &Startup<'_>) -> Arc<Prefix> {
-    type Built = std::collections::HashMap<proverb_target::Target, Arc<Prefix>>;
-    static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
     let built = BUILT.get_or_init(Default::default);
     let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
     built
@@ -331,7 +431,6 @@ pub fn ensure_observed(
     warn: &mut dyn FnMut(String),
     trace: &Startup<'_>,
 ) -> Result<Arc<Library>, String> {
-    static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
     // one target at a time: two threads never make the same library
     let mut loaded = loaded.lock().unwrap_or_else(|p| p.into_inner());
@@ -529,45 +628,39 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
     // Both decoders only accept ids in the same validated frozen layer.
     // Give each its own empty overlay and thread-local id codec. No term
     // produced while reading one section can validate the other section.
-    let (program, env) = std::thread::scope(|s| {
-        let worker = || std::thread::Builder::new().stack_size(1 << 30);
-        let core = worker()
-            .spawn_scoped(s, || {
-                let mut header = trace.measure("decode-program", program.len(), || {
-                    c::terms::with_ids(&mut st, || decode_table::<c::Program>(program))
-                })?;
-                if !header.definitions.is_empty() || !header.bodies.is_empty() {
-                    return None;
-                }
-                header.definitions = trace.measure("index-definitions", defs.len(), || {
-                    proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
-                })?;
-                // Restore the two smaller tables together. No term from
-                // the header can validate an ID in the elaborator's view.
-                let mut ids = Store::over(frozen.clone());
-                let env = trace.measure("decode-env", env.len(), || {
-                    c::terms::with_ids(&mut ids, || {
-                        proverb_elab::from_typed::Env::read_image(&bytes, env)
-                    })
-                })?;
-                Some((header, env))
-            })
-            .ok()?;
-        let runtime = worker()
-            .spawn_scoped(s, || {
-                trace.measure("decode-bodies", bodies.len(), || {
-                    c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
+    let (tables, runtime) = trace.join(
+        || {
+            let mut header = trace.measure("decode-program", program.len(), || {
+                c::terms::with_ids(&mut st, || decode_table::<c::Program>(program))
+            })?;
+            if !header.definitions.is_empty() || !header.bodies.is_empty() {
+                return None;
+            }
+            header.definitions = trace.measure("index-definitions", defs.len(), || {
+                proverb_core::proof_kernel::Definitions::read_image(&bytes, defs)
+            })?;
+            Some(header)
+        },
+        || {
+            let mut ids = Store::over(frozen.clone());
+            let env = trace.measure("decode-env", env.len(), || {
+                c::terms::with_ids(&mut ids, || {
+                    proverb_elab::from_typed::Env::read_image(&bytes, env)
                 })
-            })
-            .ok()?;
-        let matches = trace.measure("prefix-check", 0, || prefix.extends(c::prelude_store()));
-        let tables = core.join();
-        let bodies = runtime.join();
-        matches.then_some(())?;
-        let (mut program, env) = tables.ok()??;
-        program.bodies = bodies.ok()??;
-        Some((program, env))
-    })?;
+            })?;
+            let bodies = trace.measure("decode-bodies", bodies.len(), || {
+                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &frozen)
+            })?;
+            Some((bodies, env))
+        },
+    )?;
+    let prelude = trace.measure("prelude", 0, c::prelude_store);
+    trace
+        .measure("prefix-check", 0, || prefix.extends(prelude))
+        .then_some(())?;
+    let mut program = tables?;
+    let (bodies, env) = runtime?;
+    program.bodies = bodies;
     Some(trace.measure("freeze-admit", 0, || {
         Library::new(target, st, program, env, trace)
     }))
@@ -719,6 +812,30 @@ mod tests {
         let old = container::write(stale, &sections);
         assert!(container::open(&old).is_some());
         assert!(Prefix::read(library.target, &old, &Startup::default()).is_none());
+        for threads in [1, 4] {
+            let observe = |name, _, _, _| {
+                if name != "prepared-image" {
+                    assert!(rayon_core::current_thread_index().is_some());
+                    assert_eq!(rayon_core::current_num_threads(), threads);
+                }
+            };
+            let trace = Startup::new(Some(&observe));
+            for (image, valid) in [(&bytes, true), (&old, false)] {
+                let mut ran = false;
+                let loaded = restore_session(
+                    Bytes::from(image.clone()),
+                    library.target,
+                    &trace,
+                    threads,
+                    || {
+                        assert!(rayon_core::current_thread_index().is_some());
+                        ran = true;
+                    },
+                );
+                assert!(ran);
+                assert_eq!(loaded.is_some(), valid);
+            }
+        }
         assert!(decode(Bytes::from(old), library.target).is_none());
         let mut bad = bytes.clone();
         let n = bad.len();

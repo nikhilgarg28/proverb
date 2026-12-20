@@ -4464,3 +4464,87 @@ on real packages.
 The small recorded xtask control went from 140.08 / 135.21 to
 105.58 / 91.19 ms serial / parallel checking and 3.59 / 3.13 to
 3.59 / 2.36 ms erasure. Disk space limited xtask to small.
+
+### M25 — share the startup workers
+
+Compare 16fe4e6ef with a single mapped library and at most four scoped
+workers. Both readers still check the stamp and target. All workers exit
+before publication or a cold rebuild. Linux still hashes every executable
+byte. Use the same release, affinity, prepared sysroots, warm OS caches,
+independent Gravel projects and alternating pairs as above. Reproduce
+from the repository root with matching images and two jobs.
+
+```sh
+taskset -c 0-3 python3 perf/session.py "$compiler" --baseline "$base" --baseline-sysroot "$base_root" --jobs 2 --edit-method --modules --ranges --fresh --functions 10000 --samples 100
+```
+
+Repeat with 8 pairs at 100 and 100K, then omit `--fresh` for 30 warm
+pairs. The second 10K fresh series adds the CPU 4 host probe from
+[the guide](../perf/README.md#diagnosing-periodic-host-slowdowns).
+Cells are median / p95 milliseconds. For eight pairs p95 is the maximum.
+Exit is additional time after completion, once per warm process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.18 / 18.37 | 68.78 / 74.52 | 70.09 / 76.04 | 5.87 / 13.10 |
+| 100 | AOT | candidate | 8 | 14.29 / 17.17 | 71.47 / 77.92 | 73.04 / 79.61 | 5.74 / 8.95 |
+| 100 | Jitter | baseline | 8 | 13.91 / 17.08 | 55.20 / 63.57 | 56.38 / 64.89 | 6.59 / 7.82 |
+| 100 | Jitter | candidate | 8 | 14.06 / 27.53 | 55.06 / 575.49 | 56.52 / 577.01 | 6.48 / 11.98 |
+| 10,000 | AOT | baseline | 100 | 12.49 / 16.19 | 60.89 / 81.34 | 62.29 / 82.61 | 5.18 / 7.99 |
+| 10,000 | AOT | candidate | 100 | 11.16 / 15.74 | 60.54 / 120.04 | 62.01 / 121.40 | 5.03 / 8.19 |
+| 10,000 | Jitter | baseline | 100 | 12.20 / 15.35 | 49.43 / 66.17 | 50.61 / 68.38 | 6.15 / 10.40 |
+| 10,000 | Jitter | candidate | 100 | 11.70 / 14.66 | 46.69 / 58.90 | 47.84 / 60.19 | 5.30 / 8.44 |
+| 10,000 | AOT | baseline repeat | 100 | 13.57 / 25.31 | 72.73 / 130.72 | 74.10 / 132.13 | 6.81 / 24.86 |
+| 10,000 | AOT | candidate repeat | 100 | 13.32 / 20.43 | 70.09 / 114.85 | 71.45 / 116.80 | 6.30 / 17.88 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.24 / 19.37 | 54.08 / 68.65 | 55.23 / 69.86 | 6.99 / 12.05 |
+| 10,000 | Jitter | candidate repeat | 100 | 12.71 / 17.88 | 53.32 / 73.16 | 54.50 / 78.63 | 6.62 / 15.01 |
+| 100,000 | AOT | baseline | 8 | 13.20 / 16.06 | 65.92 / 80.68 | 67.31 / 81.96 | 5.48 / 18.90 |
+| 100,000 | AOT | candidate | 8 | 13.61 / 22.09 | 67.03 / 491.48 | 68.47 / 502.82 | 5.17 / 29.50 |
+| 100,000 | Jitter | baseline | 8 | 12.30 / 22.35 | 58.51 / 828.02 | 59.99 / 839.13 | 7.54 / 34.25 |
+| 100,000 | Jitter | candidate | 8 | 12.19 / 20.26 | 53.43 / 73.78 | 54.71 / 75.08 | 6.71 / 8.18 |
+| 100 | AOT | baseline warm | 30 | — | 31.82 / 52.91 | 33.03 / 54.23 | 11.14 |
+| 100 | AOT | candidate warm | 30 | — | 32.17 / 61.07 | 33.49 / 62.58 | 10.53 |
+| 100 | Jitter | baseline warm | 30 | — | 7.39 / 12.41 | 8.56 / 13.34 | 10.29 |
+| 100 | Jitter | candidate warm | 30 | — | 7.85 / 11.15 | 9.02 / 12.50 | 10.76 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.44 / 53.80 | 40.82 / 55.25 | 168.93 |
+| 10,000 | AOT | candidate warm | 30 | — | 39.80 / 95.18 | 41.04 / 96.58 | 191.20 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.93 / 14.22 | 8.47 / 15.77 | 181.84 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.89 / 11.43 | 8.89 / 12.61 | 179.77 |
+
+Pooling both 10K runs, initialization improved in 118 of 200 pairs
+per runner. Median / p95 went from 13.04 / 22.61 to 12.32 / 19.88 ms
+for AOT and 12.71 / 18.50 to 12.12 / 17.66 for Jitter. In the first
+series executable identity fell from 11.81 to 10.39 and 11.77 to
+10.40 ms respectively. The resolved reader fell from 6.24 to 4.68
+and 6.12 to 4.58 ms. Both targets together still decoded six of
+463 library bodies. The first series used 69.1 MiB median peak driver
+RSS, up from 64.9. More of the mapped executable can now be resident
+at the same time as the decoded tables.
+
+Across the 200 pairs, first result improved in 116 pairs per runner.
+Median time through exit went from 73.15 to 72.42 ms AOT and 60.02
+to 57.15 Jitter. Process-tree CPU **increased** from 87.59 to 90.12
+and 90.06 to 90.62 ms respectively. This is a modest latency win
+with additional CPU cost. It does not reach the initialization target.
+Median candidate Gravel reads in the first series rose from 1.66 to
+2.66 to 3.87 ms AOT and 2.11 to 3.65 to 4.92 Jitter across sizes.
+
+The first series saw worse AOT p95, including five candidate edits
+above 200 ms across several phases. In the repeat, all seven AOT
+edits over 175 ms (five baseline and two candidate) overlapped probe
+CPU time at least 6.47 times its median. Across both runs pooled AOT
+p95 was 114.82 vs 115.40 ms and Jitter 67.22 vs 71.61. Warm AOT p95
+also increased. Retain the noisy tails. The host probe only covers
+the second fresh run. Cold sample zero in the first 10K series rose
+from 1246 to 1889 ms AOT and 1476 to 1601 Jitter. At 100K it rose
+from 19.53 to 21.82 seconds AOT and 20.73 to 21.33 Jitter. These
+single samples cannot establish a change in throughput.
+
+Six more 10K cold pairs (one fresh edit per invocation, reversing the
+binaries and sysroots on odd runs) had median sample-zero time to
+result of 1592 to 1685 ms AOT and 1549 to 1517 Jitter. CPU went from
+2543 to 2593 and 2459 to 2402 ms respectively. Keep cold AOT open
+for remeasurement. The recorded small xtask control, which does not
+start a session, went from 111.28 / 99.70 to 124.63 / 110.56 ms for
+serial / parallel checking and 5.52 / 2.30 to 4.09 / 2.73 ms for
+erasure. Storage limited this control to small.
