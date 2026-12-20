@@ -1,0 +1,13 @@
+// Walk a routing table. Each next address depends on the previous load.
+fn distance(x: &[u32; 16384]) -> u32 {
+    let mut node = 0u32;
+    let mut i = 0usize;
+    while i < 16384 {
+        let slot = (node & 16383) as usize;
+        if slot < 16384 {
+            node = x[slot];
+        }
+        i = i + 1;
+    }
+    node
+}

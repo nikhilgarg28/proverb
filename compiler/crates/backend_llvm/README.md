@@ -263,6 +263,15 @@ comparison. Slice endpoints and offsets receive no additional promises.
 Direct producers of runtime IR must uphold the same index, range and
 unreachable obligations as erasure.
 
+When a [fused producer](../codegen/README.md#portable-array-fusion) has
+already visited `x[i]` for every `i` in `0..n` on a shared u32 array,
+its original checked reads require the first `4*n` bytes to be readable.
+The selected scalar replacement preserves this via a `dereferenceable`
+operand bundle on `llvm.assume` at entry. The original producer was
+unconditional, pure and total, with no intervening lifetime change.
+LLVM may now vectorize a consumer with an early exit. This conveys no
+extra alignment or exclusivity. See the [positive and negative IR checks](../../../perf/runtime/external/prefix_checks.py).
+
 No lowering adds `inbounds` or alias promises to object accesses. Aggregate
 assignments and MoveBytes use `memmove` because storage can overlap.
 CopyBytes has an explicit disjointness contract and uses `llvm.memcpy`.

@@ -107,6 +107,19 @@ impl<'a> Rewrite<'a> {
     pub fn body(self) -> Option<&'a Function> {
         self.body.map(Arc::as_ref)
     }
+    /// Number of consecutive u32 elements read unconditionally by the
+    /// removed producer, starting at element zero of this shared input.
+    pub fn readable_words(self, input: LocalId) -> Option<u64> {
+        let fusion = self.original.scalar.as_ref()?;
+        if !Arc::ptr_eq(self.body?, &fusion.body) {
+            return None;
+        }
+        fusion
+            .readable
+            .iter()
+            .find(|(id, _)| *id == input)
+            .map(|(_, n)| *n)
+    }
     pub fn fill(self, site: StmtId) -> Option<&'a Fill> {
         if self.body.is_some() {
             return None;
@@ -292,6 +305,7 @@ mod tests {
                 stages: 1,
                 promoted: 0,
                 hoisted: 0,
+                readable: vec![(LocalId(1), 64)],
             }),
             fills: vec![(
                 site,
@@ -309,6 +323,9 @@ mod tests {
             })),
         };
         assert!(plan.rewrite(false).body().is_none());
+        assert_eq!(plan.rewrite(false).readable_words(LocalId(1)), None);
+        assert_eq!(plan.rewrite(true).readable_words(LocalId(1)), Some(64));
+        assert_eq!(plan.rewrite(true).readable_words(LocalId(2)), None);
         assert!(plan.rewrite(false).fill(site).is_some());
         let rewrite = plan.rewrite(true);
         assert!(rewrite.body().is_some());

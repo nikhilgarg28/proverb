@@ -1,6 +1,30 @@
 // Compiled only in a temporary copy of the LLVM backend. Publish exactly
 // one private entry with the already-lowered (ptr[, ptr]) -> i32 ABI.
 fn expose(ir: &mut String, p: &Program) {
+    // Check the exact operand bundle before LLVM can fold it away.
+    if let Some(expected) = std::env::args()
+        .nth(7)
+        .and_then(|s| s.strip_prefix("prefix-")?.parse::<u64>().ok())
+    {
+        let bundles = ir.matches("\"dereferenceable\"").count();
+        assert_eq!(bundles, usize::from(expected != 0));
+        if expected != 0 {
+            assert!(ir.contains(&format!("\"dereferenceable\"(ptr %a0, i64 {expected})")));
+        }
+    }
+    // Isolate the hint from the shared rewrite in the benchmark only.
+    if std::env::args().nth(7).as_deref() == Some("omit-readable") {
+        let line = ir
+            .lines()
+            .find(|s| s.contains("\"dereferenceable\""))
+            .unwrap();
+        assert!(
+            line.trim_start()
+                .starts_with("call void @llvm.assume(i1 true)")
+        );
+        *ir = ir.replacen(line, "", 1);
+        assert!(!ir.contains("\"dereferenceable\""));
+    }
     let (id, f) = kernel(p);
     let sig = match f.params.len() {
         1 => "ptr %a0",

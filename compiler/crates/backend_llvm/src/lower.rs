@@ -1495,6 +1495,15 @@ impl Lower<'_> {
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
                 self.locals[a.local.0] = format!("%a{next}");
+                // Preserve the readability of the eliminated complete scan.
+                // A vectorizer can now safely look ahead on early exits.
+                if a.mode == Mode::Shared
+                    && let Some(bytes) = self.strategy.readable_bytes(a.local)
+                {
+                    self.ins(format!(
+                        "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr %a{next}, i64 {bytes}) ]"
+                    ));
+                }
                 next += 1;
                 continue;
             }

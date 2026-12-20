@@ -46,6 +46,15 @@ pub fn wrapping_constant(p: &Program, v: &Value, op: Op, source: &Place) -> Opti
     (src == source).then_some(*k)
 }
 
+// A header gives the branch condition only. Early returns or a
+// noncanonical backedge prevent inferring an iteration count.
+pub(super) struct Guard {
+    pub index: LocalId,
+    pub limit: u64,
+    flag: LocalId,
+    body: StmtId,
+}
+
 pub(super) struct Counted<'a> {
     pub id: StmtId,
     pub index: LocalId,
@@ -105,8 +114,7 @@ impl<'a> Facts<'a> {
         }
         Some(result)
     }
-    fn inspect(&self, id: StmtId) -> Option<Counted<'a>> {
-        let stmt = self.stmt(id);
+    pub fn guard(&self, stmt: &Stmt) -> Option<Guard> {
         let Loop(label, body) = stmt else { return None };
         let head = self.flat(*body)?;
         let [
@@ -121,7 +129,18 @@ impl<'a> Facts<'a> {
             return None;
         }
 
-        let mut ops = self.flat(*yes)?;
+        Some(Guard {
+            index: index.as_local()?,
+            limit: n,
+            flag: flag.as_local()?,
+            body: *yes,
+        })
+    }
+    fn inspect(&self, id: StmtId) -> Option<Counted<'a>> {
+        let stmt = self.stmt(id);
+        let Loop(label, _) = stmt else { return None };
+        let guard = self.guard(stmt)?;
+        let mut ops = self.flat(guard.body)?;
         let [
             ..,
             Assign(inc, Prim(Op::Add, Overflow::Proved, Read(src), one)),
@@ -131,17 +150,22 @@ impl<'a> Facts<'a> {
         else {
             return None;
         };
-        if l != label || src != index || dst != index || next != inc || word(one) != Some(1) {
+        if l != label
+            || src.as_local()? != guard.index
+            || dst != src
+            || next != inc
+            || word(one) != Some(1)
+        {
             return None;
         }
 
         ops.truncate(ops.len() - 3);
         Some(Counted {
             id,
-            index: index.as_local()?,
-            flag: flag.as_local()?,
+            index: guard.index,
+            flag: guard.flag,
             increment: inc.as_local()?,
-            limit: n,
+            limit: guard.limit,
             ops,
         })
     }

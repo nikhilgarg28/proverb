@@ -16,11 +16,13 @@ from portable import HOLDOUTS
 from run import CASES as EXTERNAL
 
 
-def read_run(path, cases):
+def read_run(path, cases, *, include_input=False):
     builds = {name: {} for name in cases}
     with path.open() as file:
         for row in csv.DictReader(file):
             name = row.get("case", row.get("name"))
+            if include_input:
+                name = f"{name}-{row['n']}"
             key = row["build"]
             if key in builds[name]:
                 raise ValueError(f"duplicate {name}/{key}")

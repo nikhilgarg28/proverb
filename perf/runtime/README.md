@@ -1,6 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See the
+[77-program comparison against Rust and GCC](LANGUAGES.md),
 [full handwritten comparison and remaining gaps](COVERAGE.md),
 [shared pipeline rewrites and per-case assembly comparisons](PIPELINE.md),
 [rolling reuse and LLVM object comparisons](ROLLING.md),

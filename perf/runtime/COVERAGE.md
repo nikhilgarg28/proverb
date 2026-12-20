@@ -1,5 +1,8 @@
 # How close is Proverb to handwritten assembly?
 
+For the original inventory and commands use `5eb5dcb70`. The
+[expanded comparison](LANGUAGES.md) includes six further workloads.
+
 The target is **Proverb time ≤ handwritten time on each input distribution**.
 There are 71 canonical programs and 83 timed cases. This includes all 34
 idiomatic and broad programs, 37 external kernels, and every distribution

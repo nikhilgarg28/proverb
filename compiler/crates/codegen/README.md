@@ -63,7 +63,7 @@ decline every candidate and still lower the original body.
    two steps must have the same coefficients, bounds and right shift.
 4. [Portable array fusion](src/optimize/fuse.rs) builds ordinary runtime
    IR for the C, Cranelift and LLVM release paths. It consumes a complete
-   map and a second counted loop returning a scalar accumulator. See
+   map and a guarded consumer returning a scalar result. See
    [the checks below](#portable-array-fusion).
 5. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
    profitable sizes and exact coverage for paths without a scalar remainder.
@@ -162,6 +162,17 @@ helper body. Development builds retain ordinary lowering.
   constants, by-value arguments, fixed shared reads and prior invariant
   steps can run once before the consumer. The producers were nonempty.
   No call can mutate the inputs or observe the private storage.
+* A shared u32 input read at the induction variable on every iteration
+  of a complete producer supplies a readable prefix. Its extent is the
+  producer length even when the input is larger. A literal subscript cannot
+  establish a prefix. The fact belongs only to that selected replacement.
+* The consumer may return early. Its guard establishes no trip count.
+  Moving a total map to a read site can skip unused work without losing
+  effects. Permit up to eight stable initial values and sixteen trailing
+  scalar assignments. Check their reads and destinations too. Reject
+  nested backedges so the cost estimate still counts all uses per iteration
+  and a binary search remains eligible for the rank rewrite. Rolling reuse
+  and factor extraction still need a counted loop.
 * The consumer can branch, compare, wrap, accumulate or perform checked
   scalar operations. It cannot change parameters, store through an address,
   expose the array or reuse producer temporaries. Each original read

@@ -1,0 +1,20 @@
+// Sum of squared frequencies of 64 event classes.
+fn distance(x: &[u32; 4096]) -> u32 {
+    let mut bins = [0u32; 64];
+    let mut i = 0usize;
+    while i < 4096 {
+        let slot = (x[i] >> 26) as usize;
+        if slot < 64 {
+            bins[slot] = bins[slot].wrapping_add(1);
+        }
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    i = 0;
+    while i < 64 {
+        let n = bins[i];
+        total = total.wrapping_add(n.wrapping_mul(n));
+        i = i + 1;
+    }
+    total
+}

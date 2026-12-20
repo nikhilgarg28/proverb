@@ -16,6 +16,7 @@ pub(super) struct Map {
     pub invariant: Vec<(LocalId, Value)>,
     pub storage: Vec<(LocalId, TypeId)>,
     pub stages: usize,
+    pub readable: Vec<(LocalId, u64)>,
 }
 
 fn total(step: &Value) -> bool {
@@ -63,6 +64,27 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
+    // The total, straight-line producer read this element at every
+    // index in 0..len. Record only that prefix, even if the input is
+    // longer. A single constant read never establishes a readable range.
+    fn fixed_read(&self, src: &Place, readable: &mut Vec<(LocalId, u64)>) -> Option<bool> {
+        let Root::Local(input) = src.root else {
+            return None;
+        };
+        match shared(self.p, self.f, src)? {
+            (Index::Literal(k), n) if k < n => Some(true),
+            (Index::Local(i), n) if i == self.index && self.len <= n => {
+                if self.p.types[self.p.place_ty(self.f, src).0] == Type::U32
+                    && !readable.contains(&(input, self.len))
+                {
+                    readable.push((input, self.len));
+                }
+                Some(false)
+            }
+            _ => None,
+        }
+    }
+
     fn operand(&self, x: &Operand) -> Option<Operand> {
         let Read(src) = x else { return Some(x.clone()) };
         if let Some(id) = src.as_local() {
@@ -103,7 +125,6 @@ pub(super) fn maps(
     facts: &Facts<'_>,
     prefix: &[&Stmt],
     index: LocalId,
-    sum: LocalId,
     limit: u64,
 ) -> Option<Map> {
     let f = facts.f;
@@ -119,8 +140,8 @@ pub(super) fn maps(
         Some(slot)
     };
     reserve(index)?;
-    reserve(sum)?;
     let mut inputs = Vec::new();
+    let mut readable = Vec::new();
     let mut storage = Vec::new();
     let mut steps = Vec::new();
     let mut invariant = Vec::new();
@@ -214,7 +235,7 @@ pub(super) fn maps(
                 if let Read(src) = &x {
                     fixed &= match src.as_local() {
                         Some(k) => k != index && !steps.iter().any(|(id, _)| *id == k),
-                        None => matches!(shared(p, f, src)?.0, Index::Literal(_)),
+                        None => stage.fixed_read(src, &mut readable)?,
                     };
                 }
                 Some(x)
@@ -236,7 +257,7 @@ pub(super) fn maps(
         inputs.push((array, output));
     }
     let &(array, output) = inputs.last()?;
-    let private = taken.into_iter().skip(f.params.len() + 2).collect();
+    let private = taken.into_iter().skip(f.params.len() + 1).collect();
     Some(Map {
         array,
         index,
@@ -246,6 +267,17 @@ pub(super) fn maps(
         invariant,
         storage,
         stages: inputs.len(),
+        readable,
+    })
+}
+
+// Avoid multiplying producer work in nested loops or preempting the
+// progression search plan. Branches also erase to single-entry loops,
+// but only actual loops have a continue edge.
+pub(super) fn nested_loop(f: &Function, top: &[&Stmt]) -> bool {
+    f.statements.iter().any(|s| {
+        matches!(s, Stmt::Continue(label)
+            if !top.iter().any(|s| matches!(s, Stmt::Loop(l, _) if l == label)))
     })
 }
 
@@ -265,15 +297,7 @@ pub(super) fn remove_repeat(p: &Program, facts: &Facts<'_>) -> Option<Function> 
     else {
         return None;
     };
-    // Cost guard for this standalone rewrite. Changing the frame and
-    // loop layout regressed nested search even after removing a memset.
-    // Limit it to functions whose loops are all at the top level.
-    // Erasure also uses single-entry blocks with breaks for branches.
-    // Only a continue edge makes such a block an actual loop.
-    if f.statements.iter().any(|s| {
-        matches!(s, Stmt::Continue(label)
-            if !top.iter().any(|s| matches!(s, Stmt::Loop(l, _) if l == label)))
-    }) {
+    if nested_loop(f, &top) {
         return None;
     }
     let array = a.as_local()?;
