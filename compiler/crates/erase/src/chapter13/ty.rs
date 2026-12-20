@@ -243,11 +243,66 @@ impl Cx<'_> {
                 }
                 Some(e)
             }
-            c::Ev::Bound { recv, k, via } => Some(c::Ev::Bound {
-                recv: recv.subst_types(s),
-                k: *k,
-                via: via.clone(),
-            }),
+            c::Ev::Bound { recv, k, via } => {
+                let substituted = recv.subst_types(s);
+                let kept = c::Ev::Bound {
+                    recv: substituted.clone(),
+                    k: *k,
+                    via: via.clone(),
+                };
+                // a bound on an associated type `<a as J>::N` of a replaced
+                // parameter: what the implementation meeting `J` at `a`'s
+                // type gives for it, followed along the bound's path
+                // (Kernel.lean `Program.substEv`)
+                let (
+                    Ty::Assoc {
+                        r#trait: j,
+                        name: n,
+                        args,
+                        ..
+                    },
+                    Ty::Assoc { args: closed, .. },
+                ) = (recv, &substituted)
+                else {
+                    return Some(kept);
+                };
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    return Some(kept);
+                };
+                let (Some(t), Some(js)) = (c::kernel::lookup(s, a.as_str()), closed.get(1..))
+                else {
+                    return Some(kept);
+                };
+                let impls = self.impls();
+                let by_impl = c::kernel::lookup(evs, a.as_str())
+                    .into_iter()
+                    .flatten()
+                    .find_map(|e| {
+                        let (m, si, _) = self.named_impl(e)?;
+                        let b = c::Bound {
+                            r#trait: m.r#trait.clone(),
+                            args: m.args.iter().map(|u| u.subst_types(&si)).collect(),
+                            indices: vec![],
+                            bindings: vec![],
+                        };
+                        let at = |c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
+                        let (_, path) = impls.path_to(t, &[b], &at)?;
+                        let mut e = e.clone();
+                        for step in path {
+                            e = self.follow_ev(&e, step)?;
+                        }
+                        Some(e)
+                    });
+                let Some((m, si, ei)) = by_impl.as_ref().and_then(|e| self.named_impl(e)) else {
+                    return Some(kept);
+                };
+                let given = c::kernel::lookup(&m.assoc_evidence, n.as_str())?.get(*k)?;
+                let mut e = self.subst_ev(&si, &ei, given)?;
+                for &step in via {
+                    e = self.follow_ev(&e, step)?;
+                }
+                Some(e)
+            }
         }
     }
 

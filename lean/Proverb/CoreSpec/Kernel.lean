@@ -1717,9 +1717,10 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
 /-- Evidence with the type parameters of `σ` replaced, each carrying the
 evidence `evs` of its bounds, and the indices of `ι` (`core.check.evidence`):
 substitution carries evidence. A bound of a replaced parameter becomes that
-parameter's evidence for it, followed along the bound's path; a bound of a
-parameter `σ` leaves alone stays. `none` where a replaced parameter has no
-evidence for the bound. -/
+parameter's evidence for it, followed along the bound's path; a bound of an
+associated type of one becomes what the implementation meeting its trait
+gives for it; a bound of a parameter `σ` leaves alone stays. `none` where a
+replaced parameter has no evidence for the bound. -/
 partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (evs : List (String × List Ev)) : Ev → Option Ev
   | .impl m ts is rs => do
@@ -1731,6 +1732,31 @@ partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List 
     | some _ => do
       let e ← ((evs.lookup a).getD [])[k]?
       via.foldlM P.followEv e
+  -- a bound on an associated type `<a as J>::N` of a replaced parameter:
+  -- where an implementation meets `J` at `a`'s type, the evidence it gives
+  -- for that bound of `N`, followed along the bound's path
+  | .bound recv@(.assoc J N ((.param a) :: js) _ _) k via =>
+    let recv' := recv.subst σ (KTm.subst ι) (KTy.subst ι)
+    let kept := Ev.bound recv' k via
+    match σ.lookup a, recv' with
+    | some T, .assoc _ _ (_ :: js') _ _ =>
+      let byImpl := ((evs.lookup a).getD []).findSome? fun e => do
+        let .impl m ts is _ := e | none
+        let i ← P.implNamed m
+        let σi := (i.typeParams.map (·.name)).zip ts
+        let ιi := (i.indices.map (·.1)).zip is
+        let b : Bound := { trait := i.trait, args := i.args.map (·.subst σi (KTm.subst ιi) (KTy.subst ιi)) }
+        let (_, path) ← P.pathTo T [b] (Bound.isAt J js')
+        path.foldlM P.followEv e
+      match byImpl with
+      | some (Ev.impl m ts is rs) => do
+        let i ← P.implNamed m
+        let e ← ((i.assocEvidence.lookup N).getD [])[k]?
+        let e ← P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
+          (evidenceFor i.typeParams rs) e
+        via.foldlM P.followEv e
+      | _ => pure kept
+    | _, _ => pure kept
   | .bound recv k via => pure (.bound (recv.subst σ (KTm.subst ι) (KTy.subst ι)) k via)
 
 /-- Evidence for the supertrait at position `j` of the trait evidence `e`
@@ -1924,6 +1950,15 @@ def Shape.asType : Option Shape → KTm
   | some s => .shapeTy s
   | none => .unrepresented "the snapshot type of this type"
 
+/-- A type a declaration writes over its type parameters `params`, at
+`types`, its logical variables and indices as `σ` gives them: substitution
+carries evidence, each bounded type and projection taking what meets its
+bounds at `types` from `evs` (`core.check.evidence`). -/
+def Program.declTyAt (P : Program) (params : List TyParam) (types : List (String × Ty))
+    (evs : List (String × List Ev)) (ι σ : List (String × KTm)) (T : Ty) : Ty :=
+  (P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
+    (fun e => (P.substEv types ι evs e).getD e)
+
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
 def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
@@ -1936,7 +1971,7 @@ def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl
     -- argument's model type (`types.logical.model`)
     let models := types.map fun (a, T) => (modelName a, model T)
     let σ := typeTerms P image types d.typeParams evs ++ models ++ d.indices.zip indices
-    some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
+    some (d.fields.map fun f => (f.1, P.declTyAt d.typeParams types evs (d.indices.zip indices) σ f.2))
   else none
 
 /-- The declaration with each field's mention of a field before it made
@@ -1955,7 +1990,7 @@ def EnumDecl.variantsAt (P : Program) (image : Ty → KTm) (d : EnumDecl)
     let evs := evidenceFor d.typeParams es
     let types := (d.typeParams.map TyParam.name).zip types
     let σ := typeTerms P image types d.typeParams evs
-    some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
+    some (d.variants.map fun v => (v.1, v.2.map (P.declTyAt d.typeParams types evs [] σ)))
   else none
 
 /-- The record shape of a tuple or a payload: its components named by

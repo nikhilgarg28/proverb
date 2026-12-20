@@ -356,7 +356,37 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 1,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ],
+    [
+      4,
+      [
+        {
+          "bound": [
+            {
+              "trait": 1,
+              "args": []
+            },
+            3
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -529,7 +559,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 1,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -657,7 +703,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      3,
+      [
+        {
+          "bound": [
+            {
+              "trait": 1,
+              "args": []
+            },
+            2
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -1064,5 +1126,21 @@ no tree: node 408: a call the compiler could not resolve to a function
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 1,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }

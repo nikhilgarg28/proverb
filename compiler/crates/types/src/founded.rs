@@ -1097,6 +1097,33 @@ pub(crate) fn instance_evidence(
     out
 }
 
+/// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`
+/// whose receiver is not a type parameter, under the bounds `assumed`:
+/// the evidence Core normalizes the projection by
+/// (`core.check.evidence`).
+pub(crate) fn projection_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    assumed: &[TraitApplication],
+    item: ItemId,
+    parts: &[Ty],
+) -> Option<crate::check::CallImpl> {
+    let (&receiver, arguments) = parts.split_first()?;
+    let mut solver = Solver {
+        sigs,
+        own,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, assumed);
+    let goal = TraitApplication {
+        interface: item,
+        receiver,
+        arguments: arguments.to_vec(),
+    };
+    solver.evidence(store, &goal, 0)
+}
+
 /// What meets each supertrait, transitively, of the trait an
 /// implementation implements, at its receiver and arguments, under its
 /// bounds: the implementation carries that evidence

@@ -4415,13 +4415,24 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
-            } if indices.is_empty() => c::Ty::Assoc {
-                r#trait: self.path(*r#trait),
-                name: name.clone(),
-                args: self.tys(st, node, args)?,
-                indices: vec![],
-                evidence: Default::default(),
-            },
+            } if indices.is_empty() => {
+                // a projection on a type that is not a parameter carries what
+                // meets its trait (`core.check.evidence`)
+                let evidence = match self.d.type_impls.iter().find(|(t, _)| *t == id) {
+                    Some((_, impls)) => impls
+                        .iter()
+                        .map(|r| self.evidence(st, node, r))
+                        .collect::<R<Vec<_>>>()?,
+                    None => vec![],
+                };
+                c::Ty::Assoc {
+                    r#trait: self.path(*r#trait),
+                    name: name.clone(),
+                    args: self.tys(st, node, args)?,
+                    indices: vec![],
+                    evidence: c::Evidence(evidence),
+                }
+            }
             t::Ty::Assoc { .. } => {
                 return unsupported(node, "an associated type with index terms");
             }

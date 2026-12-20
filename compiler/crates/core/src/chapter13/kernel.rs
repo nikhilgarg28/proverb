@@ -103,6 +103,27 @@ pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound
     t.super_dicts.iter().map(|b| b.subst(&sigma)).collect()
 }
 
+/// A substitution of type parameters and of index variables.
+type ParamSubst = (Vec<(String, Ty)>, Vec<(String, Tm)>);
+
+/// The substitution of an implementation's type parameters and indices at
+/// the types and index terms evidence names it at.
+fn impl_subst(m: &super::Impl, types: &[Ty], indices: &[Tm]) -> ParamSubst {
+    let sigma = m
+        .type_params
+        .iter()
+        .map(|q| q.name.clone())
+        .zip(types.iter().cloned())
+        .collect();
+    let iota = m
+        .indices
+        .iter()
+        .map(|(x, _)| x.clone())
+        .zip(indices.iter().copied())
+        .collect();
+    (sigma, iota)
+}
+
 /// The evidence that an implementation's receiver meets its trait, at the
 /// implementation's own parameters and indices, each bound of a parameter
 /// by that bound: how its own declarations see `Self`
@@ -2301,11 +2322,80 @@ impl<'p> Impls<'p, '_> {
                 }
                 Some(e)
             }
-            super::Ev::Bound { recv, k, via } => Some(super::Ev::Bound {
-                recv: recv.subst(st, sigma, iota),
-                k: *k,
-                via: via.clone(),
-            }),
+            super::Ev::Bound { recv, k, via } => {
+                let substituted = recv.subst(st, sigma, iota);
+                let kept = super::Ev::Bound {
+                    recv: substituted.clone(),
+                    k: *k,
+                    via: via.clone(),
+                };
+                // a bound on an associated type `<a as J>::N` of a replaced
+                // parameter: where an implementation meets `J` at `a`'s
+                // type, the evidence it gives for that bound of `N`,
+                // followed along the bound's path
+                let (
+                    Ty::Assoc {
+                        r#trait: j,
+                        name: n,
+                        args,
+                        ..
+                    },
+                    Ty::Assoc { args: closed, .. },
+                ) = (recv, &substituted)
+                else {
+                    return Some(kept);
+                };
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    return Some(kept);
+                };
+                let (Some(t), Some(js)) = (lookup(sigma, a.as_str()), closed.get(1..)) else {
+                    return Some(kept);
+                };
+                let by_impl = lookup(evs, a.as_str()).into_iter().flatten().find_map(|e| {
+                    let super::Ev::Impl {
+                        name,
+                        types,
+                        indices,
+                        ..
+                    } = e
+                    else {
+                        return None;
+                    };
+                    let m = self.impl_named(name)?;
+                    let (si, ii) = impl_subst(m, types, indices);
+                    let b = Bound {
+                        r#trait: m.r#trait.clone(),
+                        args: m.args.iter().map(|u| u.subst(st, &si, &ii)).collect(),
+                        indices: vec![],
+                        bindings: vec![],
+                    };
+                    let at = |c: &Bound| c.r#trait == *j && c.args[..] == js[..];
+                    let (_, path) = self.path_to(t, &[b], &at)?;
+                    let mut e = e.clone();
+                    for step in path {
+                        e = self.follow_ev(st, &e, step)?;
+                    }
+                    Some(e)
+                });
+                let Some(super::Ev::Impl {
+                    name,
+                    types,
+                    indices,
+                    reqs,
+                }) = by_impl
+                else {
+                    return Some(kept);
+                };
+                let m = self.impl_named(&name)?;
+                let given = lookup(&m.assoc_evidence, n.as_str())?.get(*k)?;
+                let (si, ii) = impl_subst(m, &types, &indices);
+                let mut e =
+                    self.subst_ev(st, &si, &ii, &evidence_for(&m.type_params, &reqs), given)?;
+                for &step in via {
+                    e = self.follow_ev(st, &e, step)?;
+                }
+                Some(e)
+            }
         }
     }
 
@@ -3558,13 +3648,47 @@ impl<'p> Kernel<'p> {
             let m = model(st, t);
             s.push((model_name(a), m));
         }
-        s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
+        let iota: Vec<(String, Tm)> = d
+            .indices
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .collect();
+        s.extend(iota.iter().cloned());
         Some(
             d.fields
                 .iter()
-                .map(|(f, t)| (f.clone(), t.subst(st, &types, &s)))
+                .map(|(f, t)| {
+                    let t = self.decl_ty_at(st, &d.type_params, &types, &evs, &iota, &s, t);
+                    (f.clone(), t)
+                })
                 .collect(),
         )
+    }
+
+    /// A type a declaration writes over its type parameters `params`, at
+    /// `types`, its logical variables and indices as `s` gives them:
+    /// substitution carries evidence, each bounded type and projection
+    /// taking what meets its bounds at `types` from `evs`
+    /// (`Kernel.Program.declTyAt`, `core.check.evidence`).
+    #[allow(clippy::too_many_arguments)]
+    fn decl_ty_at(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        types: &[(String, Ty)],
+        evs: &[(String, Vec<super::Ev>)],
+        iota: &[(String, Tm)],
+        s: &[(String, Tm)],
+        t: &Ty,
+    ) -> Ty {
+        let impls = self.impls();
+        let u = impls.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
+            impls
+                .subst_ev(st, types, iota, evs, e)
+                .unwrap_or_else(|| e.clone())
+        });
+        u.subst(st, types, s)
     }
 
     /// The variants of an enum at type arguments (`EnumDecl.variantsAt`).
@@ -3593,7 +3717,10 @@ impl<'p> Kernel<'p> {
             d.variants
                 .iter()
                 .map(|(v, us)| {
-                    let us = us.iter().map(|u| u.subst(st, &types, &s)).collect();
+                    let us = us
+                        .iter()
+                        .map(|u| self.decl_ty_at(st, &d.type_params, &types, &evs, &[], &s, u))
+                        .collect();
                     (v.clone(), us)
                 })
                 .collect(),

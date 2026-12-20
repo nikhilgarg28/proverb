@@ -590,6 +590,10 @@ struct Emit<'a> {
     /// declaration and its arguments: [`Self::type_impls`] finds what
     /// meets their bounds once the declaration is emitted.
     bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    /// The projections emitted whose receiver is not a type parameter, each
+    /// with its trait and its receiver and arguments: [`Self::type_impls`]
+    /// finds what meets the trait, by which Core normalizes them.
+    projected: Vec<(t::TyId, ItemId, Vec<Ty>)>,
     type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
 }
 
@@ -708,6 +712,7 @@ impl<'a> Emit<'a> {
             equalities: &[],
             assumed: &[],
             bounded: Vec::new(),
+            projected: Vec::new(),
             type_impls: Vec::new(),
         }
     }
@@ -744,11 +749,25 @@ impl<'a> Emit<'a> {
         at: Node<'_>,
         extra: &'a std::cell::OnceCell<crate::ty::Interner>,
     ) -> R<()> {
-        if self.bounded.is_empty() {
+        if self.bounded.is_empty() && self.projected.is_empty() {
             return Ok(());
         }
         let bounded = std::mem::take(&mut self.bounded);
+        let projected = std::mem::take(&mut self.projected);
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let projections: Vec<_> = projected
+            .iter()
+            .map(|(_, item, parts)| {
+                crate::founded::projection_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    parts,
+                )
+            })
+            .collect();
         let found: Vec<_> = bounded
             .iter()
             .map(|(_, item, args)| {
@@ -774,6 +793,13 @@ impl<'a> Emit<'a> {
                 refs.push(self.impl_ref(at, m)?);
             }
             self.type_impls.push((id, refs));
+        }
+        // a projection none meets keeps no evidence: Core leaves it abstract
+        for ((id, _, _), met) in projected.iter().zip(projections) {
+            if let Some(m) = met {
+                let r = self.impl_ref(at, &m)?;
+                self.type_impls.push((*id, vec![r]));
+            }
         }
         self.bounded.clear();
         Ok(())
@@ -955,6 +981,7 @@ impl<'a> Emit<'a> {
         // a bounded struct or enum instance, with its declaration and
         // arguments (`Self::type_impls`)
         let mut bounded = None;
+        let mut projected = None;
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -1127,6 +1154,16 @@ impl<'a> Emit<'a> {
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                // one on a type that is not a parameter carries what meets
+                // its trait, found once the declaration is emitted
+                // (`core.check.evidence`)
+                if args.is_none()
+                    && parts
+                        .first()
+                        .is_some_and(|&r| !matches!(self.view.kind(r), Kind::Param(_)))
+                {
+                    projected = Some((item, parts.clone()));
+                }
                 t::Ty::Assoc {
                     r#trait: self.path(item_path(self.resolved, self.sigs, item)),
                     name,
@@ -1154,6 +1191,11 @@ impl<'a> Emit<'a> {
             && !self.bounded.iter().any(|(t, ..)| *t == id)
         {
             self.bounded.push((id, item, parts));
+        }
+        if let Some((item, parts)) = projected
+            && !self.projected.iter().any(|(t, ..)| *t == id)
+        {
+            self.projected.push((id, item, parts));
         }
         Ok(id)
     }
