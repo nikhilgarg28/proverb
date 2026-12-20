@@ -65,7 +65,7 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
     let top = facts.flat(f.body?)?;
     let [
         prefix @ ..,
-        init @ Assign(sum, Use(Operand::U32(seed))),
+        init @ Assign(sum, Use(seed)),
         reset @ Assign(j, Use(zero)),
         consumer,
         ret @ Stmt::Return(Read(result)),
@@ -79,7 +79,10 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         return None;
     }
     let mut map = pipeline::maps(p, facts, prefix, index, sum.as_local()?, consume.limit)?;
-    let factor = pipeline::take_factor(p, &mut map, consume, sum);
+    if !pipeline::stable_seed(p, f, seed) {
+        return None;
+    }
+    let factor = pipeline::take_factor(p, facts, &mut map, consume, sum);
     let mut out = Function {
         name: f.name.clone(),
         linkage: f.linkage.clone(),
@@ -112,12 +115,22 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         window,
         history: Vec::new(),
     };
+    // Keep a nonconstant seed in its own slot at the original point of
+    // evaluation. The accumulator starts at zero only for a factored sum.
+    let mut top = Vec::new();
+    let mut restore = seed.clone();
     let initial = if factor.is_some() {
+        if matches!(seed, Read(_)) {
+            let saved = LocalId(b.out.locals.len());
+            b.out.locals.push(f.locals[sum.as_local()?.0].clone());
+            top.push(b.push(Assign(Place::local(saved), Use(seed.clone()))));
+            restore = Read(Place::local(saved));
+        }
         Assign(sum.clone(), Use(Operand::U32(0)))
     } else {
         (*init).clone()
     };
-    let mut top = vec![b.push(initial)];
+    top.push(b.push(initial));
     // The original producer was nonempty. These total steps depend
     // only on immutable arguments, literals and earlier invariants.
     for (slot, step) in std::mem::take(&mut b.map.invariant) {
@@ -141,17 +154,12 @@ pub(super) fn fuse(p: &Program, facts: &Facts<'_>) -> Option<Fusion> {
         let mut update = |op, constant| {
             top.push(b.push(Assign(
                 sum.clone(),
-                Prim(
-                    op,
-                    Overflow::Wrapping,
-                    Read(sum.clone()),
-                    Operand::U32(constant),
-                ),
+                Prim(op, Overflow::Wrapping, Read(sum.clone()), constant),
             )));
         };
-        update(Op::Mul, k);
-        if *seed != 0 {
-            update(Op::Add, *seed);
+        update(Op::Mul, Operand::U32(k));
+        if restore != Operand::U32(0) {
+            update(Op::Add, restore);
         }
     }
     top.push(b.push((*ret).clone()));

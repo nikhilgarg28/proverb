@@ -1,5 +1,9 @@
 # Shared array pipelines and the gap to handwritten code
 
+This is the historical comparison at `dd3acb092`. Use that revision
+to reproduce the original inventory and threshold. See the
+[full comparison](COVERAGE.md) for the expanded suite.
+
 The target for this experiment is **at most 1.15 times handwritten time
 on every case with an assembly peer**. Each case gets a separate result.
 The threshold is a working definition of close. It carries no statistical guarantee.

@@ -1,14 +1,17 @@
 //! Target-independent plans over verified, erased functions. Analysis cannot
 //! mutate the IR or make a candidate mandatory. A backend may decline any plan.
 mod affine;
+mod bounded;
 mod facts;
 mod fuse;
 mod pipeline;
+mod progression;
 mod reduce;
 mod rolling;
 
 use crate::Prepared;
 pub use affine::{Fill, Step};
+pub use bounded::Table;
 pub use facts::{Projection, wrapping_constant};
 pub use fuse::Fusion;
 use proverb_erase::*;
@@ -23,9 +26,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// are self-contained replacement bodies with their own statement IDs.
 #[derive(Default)]
 pub struct Plan {
+    pub table: Option<Table>,
+    dependencies: Vec<usize>,
     pub reduction: Option<Reduction>,
     pub scalar: Option<Fusion>,
     pub without_repeat: Option<Arc<Function>>,
+    pub rank: Option<Arc<Function>>,
     fills: Vec<(StmtId, Fill)>,
 }
 impl Plan {
@@ -34,10 +40,12 @@ impl Plan {
     pub fn rewrite(&self, enabled: bool) -> Rewrite<'_> {
         Rewrite {
             original: self,
+            table: if enabled { self.table.as_ref() } else { None },
             body: if enabled {
                 self.scalar
                     .as_ref()
                     .and_then(Fusion::selected)
+                    .or(self.rank.as_ref())
                     .or(self.without_repeat.as_ref())
             } else {
                 None
@@ -58,6 +66,9 @@ impl Plan {
         let Some(facts) = facts::Facts::new(f) else {
             return plan;
         };
+        if bounded::candidate(f) {
+            plan.table = bounded::table(p, &facts, &mut plan.dependencies);
+        }
         for info in &facts.loops {
             if let Some(fill) = affine::recognize(p, f, info) {
                 plan.fills.push((info.id, fill));
@@ -74,7 +85,10 @@ impl Plan {
                 && plan.reduction.is_none()
                 && plan.scalar.is_none()
             {
-                plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
+                plan.rank = progression::rewrite(p, &facts).map(Arc::new);
+                if plan.rank.is_none() {
+                    plan.without_repeat = pipeline::remove_repeat(p, &facts).map(Arc::new);
+                }
             }
         }
         plan
@@ -86,6 +100,7 @@ impl Plan {
 #[derive(Clone, Copy)]
 pub struct Rewrite<'a> {
     original: &'a Plan,
+    pub table: Option<&'a Table>,
     body: Option<&'a Arc<Function>>,
 }
 impl<'a> Rewrite<'a> {
@@ -132,6 +147,15 @@ impl Prepared<'_> {
             })
     }
 
+    pub fn table_candidate(&self, id: usize) -> bool {
+        self.scalar_fusion
+            && self
+                .program()
+                .functions
+                .get(id)
+                .is_some_and(bounded::candidate)
+    }
+
     pub fn scalar_body(&self, id: usize) -> Option<Arc<Function>> {
         if !self.scalar_candidate(id) {
             return None;
@@ -140,14 +164,14 @@ impl Prepared<'_> {
     }
 
     /// Only call for a selected function in a profile that consumes plans.
-    /// No allocation for a loop-free function or a body beyond the work cap.
+    /// Skip unrelated loop-free functions and bodies beyond the work cap.
     pub fn optimization(&self, id: usize) -> Option<Analysis> {
         let p = self.program();
         let f = p.functions.get(id)?;
         if f.body.is_none()
             || f.statements.len() > 512
             || f.params.len() > 128
-            || !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..)))
+            || (!bounded::candidate(f) && !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..))))
         {
             return None;
         }
@@ -205,16 +229,19 @@ impl Cache {
     }
 
     // Called only after type, import and publication identity checks. The
-    // only cross-body read is wrapping_op on a direct callee. A signature
+    // evaluator records transitive reads even for failed candidates. A signature
     // match alone cannot preserve that fact. Invalidate misses as well.
     pub(super) fn after_patch(&self, changed: &[usize]) -> Self {
         let changed: HashSet<_> = changed.iter().copied().collect();
         let mut snapshot = self.0.lock().expect("optimization index").clone();
         snapshot.retain(|id, slot| {
             !changed.contains(id)
-                && slot
-                    .get()
-                    .is_some_and(|c| !c.callees.iter().any(|i| changed.contains(i)))
+                && slot.get().is_some_and(|c| {
+                    !c.callees
+                        .iter()
+                        .chain(&c.plan.dependencies)
+                        .any(|i| changed.contains(i))
+                })
         });
         Self(Mutex::new(snapshot))
     }
@@ -223,6 +250,22 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidate_transitive_evaluation_even_on_failure() {
+        let cache = Cache::default();
+        let slot = Slot::default();
+        slot.get_or_init(|| Cached {
+            callees: vec![1],
+            plan: Arc::new(Plan {
+                dependencies: vec![1, 2],
+                ..Plan::default()
+            }),
+        });
+        cache.0.lock().unwrap().insert(0, slot);
+        assert!(cache.after_patch(&[2]).0.lock().unwrap().is_empty());
+        assert!(cache.after_patch(&[3]).0.lock().unwrap().contains_key(&0));
+    }
 
     #[test]
     fn a_rewritten_body_cannot_inherit_original_statement_ids() {
@@ -238,6 +281,9 @@ mod tests {
         };
         let plan = Plan {
             without_repeat: None,
+            rank: None,
+            table: None,
+            dependencies: vec![],
             scalar: Some(Fusion {
                 body: Arc::new(body),
                 reads: 1,

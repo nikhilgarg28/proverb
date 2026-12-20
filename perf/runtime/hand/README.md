@@ -1,5 +1,11 @@
 # What the assembly can teach LLVM
 
+The [full comparison](../COVERAGE.md) adds 25 generated-input programs.
+[Recurrences](recurrence.S), [searches](search.S), [array algorithms](arrays.S)
+and [serial loops](serial.S) share the suite ABI. Run them with
+[remaining.py](../proofs/remaining.py). Some peers exploit different
+algorithms. See the comparison before interpreting an instruction gap.
+
 The [window study](../WINDOWS.md) adds four more assembly comparisons for
 [peaks](peaks.S) and [three, five and seven taps](filter.inc).
 

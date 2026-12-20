@@ -10851,3 +10851,148 @@ pub extern fn fold(n: u32) -> u32 {
         ]));
     }
 }
+
+#[test]
+fn scalar_fusion_guarded_sum_keeps_the_initial_value_and_observable_prefixes() {
+    let w = Workspace::new();
+    let src = r#"pub extern fn fold(n: u32) -> u32 {
+    let mut data = [0u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    let mut sum = n;
+    i = 0;
+    while i < 193 {
+        let j = ((i as u32) ^ 127) as usize;
+        if j < 193 {
+            sum = sum.wrapping_add(data[j]);
+        }
+        i = i + 1;
+    }
+    sum
+}
+"#;
+    let feedback = src
+        .replace("(i as u32) ^", "sum ^")
+        .replace("fold", "feedback");
+    for (source, factored) in [(src, true), (feedback.as_str(), false)] {
+        w.write("guard.prvb", source);
+        success(w.run(&[
+            "build",
+            "guard.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        let c = fs::read_to_string(w.0.join("result")).unwrap();
+        let (body, after) = c.rsplit_once("pv_break1:").unwrap();
+        assert!(!c.contains(".data[pv_l"), "{c}");
+        assert_eq!(after.contains("UINT32_C(17)"), factored, "{c}");
+        assert_eq!(
+            body.rsplit_once("pv_continue1:")
+                .unwrap()
+                .1
+                .contains("UINT32_C(17)"),
+            !factored,
+            "{c}"
+        );
+    }
+    let mut program = format!("{src}\n{feedback}\nfn main() -> u32 {{");
+    for n in [0, 5, 127, u32::MAX] {
+        for name in ["fold", "feedback"] {
+            let mut sum = n;
+            for i in 0..193 {
+                let j = (if name == "fold" { i } else { sum }) ^ 127;
+                if j < 193 {
+                    sum = sum.wrapping_add(j * 17);
+                }
+            }
+            program.push_str(&format!("if {name}({n}u32) != {sum}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("guard.prvb", &program);
+    success(w.run(&["run", "guard.prvb", "--backend=llvm", "--profile=release"]));
+}
+
+#[test]
+fn scalar_fusion_search_rank_requires_a_positive_nonwrapping_stride() {
+    let w = Workspace::new();
+    let src = include_str!("../../../../perf/runtime/binarysearch/idiomatic.prvb")
+        .replace("1024", "137")
+        .replace("512", "5")
+        .replace("seed >> 20", "n");
+    for (step, replaced) in [(3, true), (0, false), (u32::MAX, false)] {
+        let code = src.replace("wrapping_mul(3)", &format!("wrapping_mul({step})"));
+        w.write("rank.prvb", &code);
+        success(w.run(&[
+            "build",
+            "rank.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        let c = fs::read_to_string(w.0.join("result")).unwrap();
+        assert_eq!(c.contains("pv_continue2:"), !replaced, "{c}");
+    }
+    let mut program = format!("{src}\nfn main() -> u32 {{");
+    for n in [0, 1, 2, 3, 4, 407, 408, 409, 410, 411, u32::MAX] {
+        let total = n.div_ceil(3).min(137) * 5;
+        program.push_str(&format!("if bench({n}u32) != {total}u32 {{return 1;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("rank.prvb", &program);
+    success(w.run(&["run", "rank.prvb", "--backend=llvm", "--profile=release"]));
+}
+
+#[test]
+fn scalar_fusion_table_enumerates_only_a_small_pure_domain() {
+    let w = Workspace::new();
+    let src = r#"fn ways(n: u32) -> u32 {
+    if n < 2 {
+        return n;
+    }
+    ways(n - 1).wrapping_add(ways(n - 2))
+}
+pub extern fn fold(n: u32) -> u32 {
+    if n > 18 {
+        return 77;
+    }
+    ways(n)
+}
+"#;
+    for (code, selected) in [
+        (src.to_owned(), true),
+        (src.replace("n > 18", "n > 256"), false),
+        (src.replace("return n;", "return n ^ 1;"), false),
+    ] {
+        w.write("table.prvb", &code);
+        success(w.run(&[
+            "build",
+            "table.prvb",
+            "--backend=llvm",
+            "--profile=release",
+            "--emit=llvm-ir",
+            "-o",
+            "result",
+        ]));
+        let ir = fs::read_to_string(w.0.join("result")).unwrap();
+        assert_eq!(ir.contains("@pv_table"), selected, "{ir}");
+    }
+    let mut program = format!("{src}\nfn main() -> u32 {{");
+    let (mut a, mut b) = (0, 1);
+    for n in (0..=19).chain([u32::MAX]) {
+        let value = if n > 18 { 77 } else { a };
+        (a, b) = (b, a + b);
+        program.push_str(&format!("if fold({n}u32) != {value}u32 {{return 1;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("table.prvb", &program);
+    success(w.run(&["run", "table.prvb", "--backend=llvm", "--profile=release"]));
+}
