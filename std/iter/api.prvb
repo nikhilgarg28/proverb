@@ -49,11 +49,345 @@ pub trait Iterator {
             None => abort(),
         }
     }
+
+    fn map<F: Mapper<Self::Item>>(self, mapper: F) -> Iter<
+        Map<Self, F, Self::Item, F::Output>,
+        F::Output,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.map(mapper)
+    }
+
+    fn take(self, n: usize) -> Iter<Take<Self, Self::Item>, Self::Item> where Self: Discard {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.take(n)
+    }
+
+    fn skip(self, n: usize) -> Iter<Skip<Self, Self::Item>, Self::Item> where Self: Discard {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.skip(n)
+    }
+
+    fn fuse(self) -> Iter<Fuse<Self, Self::Item>, Self::Item> where Self: Discard {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.fuse()
+    }
+
+    fn filter<F: Predicate<Self::Item>>(self, predicate: F) -> Iter<
+        Filter<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.filter(predicate)
+    }
+
+    fn fold<F: Combine<Self::Item>>(self, initial: Self::Item, f: F) -> Self::Item
+    where Self: Discard
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.fold(initial, f)
+    }
+
+    fn filter_map<F: Select<Self::Item>>(self, f: F) -> Iter<
+        FilterMap<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.filter_map(f)
+    }
+
+    fn map_while<F: Select<Self::Item>>(self, f: F) -> Iter<
+        MapWhile<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.map_while(f)
+    }
+
+    fn take_while<F: Predicate<Self::Item>>(self, f: F) -> Iter<
+        TakeWhile<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.take_while(f)
+    }
+
+    fn skip_while<F: Predicate<Self::Item>>(self, f: F) -> Iter<
+        SkipWhile<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.skip_while(f)
+    }
+
+    fn step_by(self, step: usize) -> Iter<StepBy<Self, Self::Item>, Self::Item>
+    where Self: Discard
+        needs(&Abort)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.step_by(step)
+    }
+
+    fn last(self) -> Option<Self::Item> where Self: Discard needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.last()
+    }
+
+    fn reduce<F: Combine<Self::Item>>(self, f: F) -> Option<Self::Item>
+    where Self: Discard
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.reduce(f)
+    }
+
+    fn for_each<F: Visit<Self::Item>>(self, f: F) where Self: Discard needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.for_each(f)
+    }
+
+    fn chain<J: Iterator<Item = Self::Item, Needs = ()>>(self, second: J) -> Iter<
+        Chain<Self, Self::Item, J>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.chain(second)
+    }
+
+    fn zip<J: Iterator<Needs = ()>>(self, second: J) -> Iter<
+        Zip<Self, Self::Item, J, J::Item, (Self::Item, J::Item), TuplePair>,
+        (Self::Item, J::Item),
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.zip(second)
+    }
+
+    fn enumerate(self) -> Iter<
+        Enumerate<Self, Self::Item, (usize, Self::Item), TuplePair>,
+        (usize, Self::Item),
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.enumerate()
+    }
+
+    fn collect<C: Gather<Self::Item>>(self) -> C where Self: Discard needs(&Self::Needs) {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.collect()
+    }
+
+    fn partition<C: Gather<Self::Item>, F: Predicate<Self::Item>>(self, f: F) -> (C, C)
+    where Self: Discard
+        needs(&Self::Needs)
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.partition(f)
+    }
+
+    fn scan<F: Scanner<Self::Item>>(self, initial: Self::Item, f: F) -> Iter<
+        Scan<Self, Self::Item, F>,
+        Self::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.scan(initial, f)
+    }
+
+    fn flat_map<F: Expand<Self::Item>>(self, f: F) -> Iter<
+        FlatMap<Self, Self::Item, F, F::Output, <F::Output as Iterator>::Item>,
+        <F::Output as Iterator>::Item,
+    >
+    where Self: Discard
+    {
+        let it: Iter<Self, Self::Item> = Iter { source: self };
+        it.flat_map(f)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0usize, None)
+    }
+
+    fn nth(&mut self, index: usize) -> Option<Self::Item> needs(&Self::Needs) {
+        let mut n = index;
+        loop {
+            if n == 0usize {
+                return self.next();
+            }
+            n = n - 1usize;
+            match self.next() {
+                None => return None,
+                Some(_) => {},
+            }
+        }
+    }
+
+    fn try_fold<F: TryCombine<Self::Item>>(&mut self, initial: Self::Item, f: F) -> Option<
+        Self::Item,
+    >
+        needs(&Self::Needs)
+    {
+        let mut acc = initial;
+        loop {
+            match self.next() {
+                None => return Some(acc),
+                Some(x) => {
+                    match f.combine(acc, x) {
+                        None => return None,
+                        Some(y) => {
+                            acc = y;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn all<F: Predicate<Self::Item>>(&mut self, mut f: F) -> bool needs(&Self::Needs) {
+        loop {
+            match self.next() {
+                None => return true,
+                Some(x) => {
+                    if !f.test(&x) {
+                        return false;
+                    }
+                },
+            }
+        }
+    }
+
+    fn any<F: Predicate<Self::Item>>(&mut self, mut f: F) -> bool needs(&Self::Needs) {
+        loop {
+            match self.next() {
+                None => return false,
+                Some(x) => {
+                    if f.test(&x) {
+                        return true;
+                    }
+                },
+            }
+        }
+    }
+
+    fn find<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<Self::Item>
+        needs(&Self::Needs)
+    {
+        loop {
+            match self.next() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(x);
+                    }
+                },
+            }
+        }
+    }
+
+    fn find_map<F: Select<Self::Item>>(&mut self, f: F) -> Option<Self::Item> needs(&Self::Needs) {
+        loop {
+            match self.next() {
+                None => return None,
+                Some(x) => {
+                    match f.select(x) {
+                        None => {},
+                        Some(y) => return Some(y),
+                    }
+                },
+            }
+        }
+    }
+
+    fn position<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<usize>
+        needs(&Self::Needs, &Abort)
+    {
+        let mut n = 0usize;
+        loop {
+            match self.next() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(n);
+                    }
+                    n = n.wrapping_add(1usize);
+                    if n == 0usize {
+                        abort();
+                    }
+                },
+            }
+        }
+    }
+
+    fn try_for_each<F: TryVisit<Self::Item>>(&mut self, f: F) -> Option<()> needs(&Self::Needs) {
+        loop {
+            match self.next() {
+                None => return Some(()),
+                Some(x) => match f.visit(x) {
+                    None => return None,
+                    Some(_) => {},
+                },
+            }
+        }
+    }
+
+    fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, &Abort) {
+        match self.checked_sum<S>() {
+            Some(x) => x,
+            None => abort(),
+        }
+    }
+
+    fn checked_sum<S: SumItem<Self::Item>>(self) -> Option<S>
+    where Self: Discard
+        needs(&Self::Needs)
+    {
+        sum_items<Self, S>(self)
+    }
+
+    fn product<S: ProductItem<Self::Item>>(self) -> S
+    where Self: Discard
+        needs(&Self::Needs, &Abort)
+    {
+        match self.checked_product<S>() {
+            Some(x) => x,
+            None => abort(),
+        }
+    }
+
+    fn checked_product<S: ProductItem<Self::Item>>(self) -> Option<S>
+    where Self: Discard
+        needs(&Self::Needs)
+    {
+        product_items<Self, S>(self)
+    }
+
 }
 
 // Both policies stop on the first failed increment. Keep the helper
 // private so overriding checked_count cannot change count.
 fn count_items<I: Iterator>(input: I) -> Option<usize> needs(&I::Needs);
+
+fn product_items<I: Iterator, S: ProductItem<I::Item>>(input: I) -> Option<S> needs(&I::Needs);
+
+fn sum_items<I: Iterator, S: SumItem<I::Item>>(input: I) -> Option<S> needs(&I::Needs);
 
 #[attr(Lang { item: "consume" })]
 pub trait Consume {
@@ -360,10 +694,10 @@ pub trait Select<A> {
     fn select(&self, x: A) -> Option<A>;
 }
 
-pub trait SumItem {
+pub trait SumItem<A = Self> {
     fn zero() -> Self;
 
-    fn add_checked(self, x: Self) -> Option<Self>;
+    fn add_checked(self, x: A) -> Option<Self>;
 }
 
 impl<A, I: Iterator<Item = A>> Consume for Iter<I, A> {
@@ -765,10 +1099,10 @@ impl<A, I: Iterator<Item = A>> Iterator for StepBy<I, A> {
 
 fn copied_value<A: Copy>(x: &A) -> A;
 
-pub trait ProductItem {
+pub trait ProductItem<A = Self> {
     fn one() -> Self;
 
-    fn mul_checked(self, x: Self) -> Option<Self>;
+    fn mul_checked(self, x: A) -> Option<Self>;
 }
 
 pub trait Back<A> {

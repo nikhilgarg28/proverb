@@ -47,13 +47,7 @@ fn callback(
     if bounds.next().is_some() {
         return None;
     }
-    let [ty] = bound.arguments.as_slice() else {
-        return None;
-    };
-    let concrete = match view.kind(*ty) {
-        Kind::Param(i) => *call.arguments.get(i as usize)?,
-        _ => *ty,
-    };
+    let concrete = call.callback_input?;
     let mut methods = sigs
         .fns
         .iter()

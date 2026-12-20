@@ -6,7 +6,7 @@ fn captured_filter_map_fold() needs(Abort) {
     let limit = 3u32;
     let x = 1u32..10u32;
     let n =
-        x.iter().filter([limit] |v| v > limit).map(|v| v.wrapping_add(v)).take(3usize)
+        x.iter().filter([limit] |v| v > limit).map(|v| v.wrapping_add(v)).take(3)
             .fold(0u32, |s, v| s.wrapping_add(v));
     assert(n == 30u32);
 }
@@ -14,12 +14,12 @@ fn captured_filter_map_fold() needs(Abort) {
 #[test]
 fn bounds_and_steps() needs(Abort) {
     let r = 0u32..11u32;
-    assert(r.iter().skip(1usize).step_by(3usize).sum() == 22u32);
-    assert(r.iter().skip(100usize).sum() == 0u32);
-    assert(r.iter().take(0usize).count() == 0usize);
+    assert(r.iter().skip(1).step_by(3).sum() == 22u32);
+    assert(r.iter().skip(100).sum() == 0u32);
+    assert(r.iter().take(0).count() == 0usize);
     assert(r.iter().skip_while(|v| v < 4u32).take_while(|v| v < 7u32).sum() == 15u32);
     let mut it = r.iter().fuse().into_iter();
-    assert(it.nth(9usize) == Some(9u32));
+    assert(it.nth(9) == Some(9u32));
     assert(it.next() == Some(10u32));
     assert(it.next().is_none());
     assert(it.next().is_none());
@@ -111,7 +111,7 @@ fn reverse_and_peek() needs(Abort) {
     assert(it.next() == Some(1u32));
     assert(it.rfind(|v| v < 3u32) == Some(2u32));
     assert(it.next().is_none());
-    assert(r.iter().rev().take(2usize).sum() == 7u32);
+    assert(r.iter().rev().take(2).sum() == 7u32);
     assert(r.iter().rfold(0u32, |acc, v| acc.wrapping_mul(10u32).wrapping_add(v)) == 4321u32);
     let mut p = r.iter().peekable();
     assert(p.peek() == Some(1u32));
@@ -125,10 +125,10 @@ fn reverse_and_peek() needs(Abort) {
 fn reductions() needs(Abort) {
     let r = 1u32..5u32;
     assert(r.iter().product() == 24u32);
-    assert(r.iter().take(0usize).product() == 1u32);
+    assert(r.iter().take(0).product() == 1u32);
     assert((16u8..18u8).iter().checked_product().is_none());
     assert(r.iter().reduce(|a, b| a.wrapping_add(b)) == Some(10u32));
-    assert(r.iter().take(0usize).reduce(|a, b| a.wrapping_add(b)).is_none());
+    assert(r.iter().take(0).reduce(|a, b| a.wrapping_add(b)).is_none());
     assert(r.iter().min() == Some(1u32));
     assert(r.iter().max() == Some(4u32));
     assert(r.iter().min_by(|a, b| a > b) == Some(4u32));
@@ -175,7 +175,7 @@ fn visit_and_hint() needs(Abort) {
 fn double_ended_progress() needs(Abort) {
     let mut it = (1usize..7usize).iter();
     assert(it.len() == 6usize);
-    assert(it.nth_back(1usize) == Some(5usize));
+    assert(it.nth_back(1) == Some(5usize));
     assert(it.len() == 4usize);
     assert(
         it
@@ -191,7 +191,7 @@ fn double_ended_progress() needs(Abort) {
     );
     assert(it.next() == Some(1usize));
     assert(it.is_empty());
-    assert(it.nth_back(0usize).is_none());
+    assert(it.nth_back(0).is_none());
 }
 
 #[test]

@@ -131,10 +131,10 @@ impl Generate<u32> for Counter {
 #[test]
 fn bounded_and_unbounded() needs(Abort) {
     assert(once(7u32).sum() == 7u32);
-    assert(repeat(3u32).take(4usize).sum() == 12u32);
+    assert(repeat(3u32).take(4).sum() == 12u32);
     assert(repeat_n(2u32, 3usize).product() == 8u32);
-    assert((1u32..4u32).iter().cycle().take(5usize).sum() == 9u32);
-    assert((4u32..4u32).iter().cycle().take(1usize).sum() == 0u32);
+    assert((1u32..4u32).iter().cycle().take(5).sum() == 9u32);
+    assert((4u32..4u32).iter().cycle().take(1).sum() == 0u32);
     assert(
         successors(
             Some(1u32),
@@ -202,7 +202,7 @@ impl Produce<u32> for Counter {
 fn lazy_sources() needs(Abort) {
     assert(empty<u32>().count() == 0usize);
     assert(once_with<u32, Counter>(Counter { n: 6u32 }).sum() == 7u32);
-    assert(repeat_with<u32, Counter>(Counter { n: 0u32 }).take(3usize).sum() == 6u32);
+    assert(repeat_with<u32, Counter>(Counter { n: 0u32 }).take(3).sum() == 6u32);
 }
 
 #[test]

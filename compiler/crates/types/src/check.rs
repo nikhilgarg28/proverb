@@ -492,6 +492,9 @@ pub struct Lending {
 
 #[derive(Debug)]
 pub struct BodyCall {
+    /// Context for a direct callback before its literal is lowered. A
+    /// projection must be instantiated in the caller's inference arena.
+    pub callback_input: Option<Ty>,
     pub function: FnId,
     pub arguments: Vec<Ty>,
     /// The type of each permission entry of the callee's contract at this
@@ -1583,6 +1586,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &self.f.generics,
             t,
         )
+    }
+
+    fn callback_input(&mut self, node: u32, fid: FnId, args: &[Ty]) -> Option<Ty> {
+        let callee = &self.cx.sigs.fns[fid.0 as usize];
+        if callee.bounds.is_empty()
+            || self
+                .cx
+                .reader
+                .node(self.file, node)
+                .child(K::Args)?
+                .child(K::ClosureExpr)
+                .is_none()
+        {
+            return None;
+        }
+        let param = callee.params.last()?;
+        let mut bounds = callee.bounds.iter().filter(|b| b.receiver == param.ty);
+        let [input] = bounds.next()?.arguments.as_slice() else {
+            return None;
+        };
+        if bounds.next().is_some() {
+            return None;
+        }
+        let input = self.tys.subst(*input, args);
+        Some(self.resolved_type(input))
     }
 
     fn projections_resolved(&mut self, t: Ty) -> Ty {
@@ -3844,6 +3872,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (
                         node,
                         BodyCall {
+                            callback_input: self.callback_input(node, function, &arguments),
                             function,
                             arguments,
                             contract,

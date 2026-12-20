@@ -2801,7 +2801,13 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
+  -- The member's own parameters stay abstract, but their requirements
+  -- can refer to Self and to the enclosing trait's parameters and indices.
+  let bound (b : Bound) : Bound :=
+    { b with args := b.args.map ty, indices := b.indices.map (KTm.subst σ),
+             bindings := b.bindings.map fun (n, t) => (n, ty t) }
   { sig with
+    typeParams := sig.typeParams.map fun q => { q with bounds := q.bounds.map bound }
     needs := sig.needs.map fun n => { n with ty := lt n.ty }
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
@@ -2922,11 +2928,17 @@ def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
   | .named n .. => P.structs.any (·.name == n) && !isSealedFrom P T m
   | _ => false
 
+/-- After substitution, a call can require Foo<Source::Value<Concrete>>.
+Reduce argument projections before matching the implementation head. Keep
+the trait, logical indices and associated bindings of the requirement. -/
+def meetsInstantiated (P : Program) (T : Ty) (b : Bound) : Bool :=
+  meets P T { b with args := b.args.map (normTy P) }
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m idx => memberSig P I ts m idx
-  implements T b := meets P T b = true
+  implements T b := meetsInstantiated P T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
@@ -2964,7 +2976,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := meets P T b
+  implements T b := meetsInstantiated P T b
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
