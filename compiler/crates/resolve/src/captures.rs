@@ -107,7 +107,13 @@ mod tests {
                 "z" => Some((4, false)),
                 _ => None,
             },
-            |name| name == "y" && expr.contains("|y|"),
+            |name| {
+                closure
+                    .child(Kind::Params)
+                    .unwrap()
+                    .children()
+                    .any(|param| param.kind() == Kind::ClosureParam && param.text(&src) == name)
+            },
             [(42, 1)],
         )
     }
