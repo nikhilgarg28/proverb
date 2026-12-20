@@ -5305,7 +5305,10 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         _ => 1,
     };
     let shares_ok = |phantom: &mut dyn FnMut(&Ty) -> bool| {
-        ps.len() >= runtime && ps[runtime..].iter().all(|(m, t)| *m == Mode::Val && phantom(t))
+        ps.len() >= runtime
+            && ps[runtime..]
+                .iter()
+                .all(|(m, t)| *m == Mode::Val && phantom(t))
     };
     if let (M::Load | M::Take | M::Store, Some(t)) = (op, target) {
         if sig.erased || sig.c_abi || !shares_ok(phantom) {
@@ -5315,11 +5318,7 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
             return false;
         };
         return match op {
-            M::Store => {
-                is_param(ps[1].1, t)
-                    && ps[1].0 == Mode::Val
-                    && (unit || phantom(ty))
-            }
+            M::Store => is_param(ps[1].1, t) && ps[1].0 == Mode::Val && (unit || phantom(ty)),
             _ => {
                 is_param(ty, t)
                     || matches!(ty, Ty::Tuple { elems, proofs }

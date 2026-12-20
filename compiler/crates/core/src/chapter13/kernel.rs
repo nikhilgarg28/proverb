@@ -4044,7 +4044,16 @@ impl<'p> Kernel<'p> {
             (Ty::Array { elem: t, len: n }, Ty::Array { elem: u, len: m }) => {
                 n == m && self.same_skeleton(st, l, t, u, bound, logical)
             }
-            (Ty::Tuple { elems: ts, proofs: ps }, Ty::Tuple { elems: us, proofs: qs }) => {
+            (
+                Ty::Tuple {
+                    elems: ts,
+                    proofs: ps,
+                },
+                Ty::Tuple {
+                    elems: us,
+                    proofs: qs,
+                },
+            ) => {
                 ps == qs
                     && ts.len() == us.len()
                     && ts
@@ -4053,8 +4062,16 @@ impl<'p> Kernel<'p> {
                         .all(|(t, u)| self.same_skeleton(st, l, t, u, true, logical))
             }
             (
-                Ty::Named { name: n, args: ts, indices: is },
-                Ty::Named { name: m, args: us, indices: js },
+                Ty::Named {
+                    name: n,
+                    args: ts,
+                    indices: is,
+                },
+                Ty::Named {
+                    name: m,
+                    args: us,
+                    indices: js,
+                },
             ) => {
                 n == m
                     && ts.len() == us.len()
@@ -5182,7 +5199,6 @@ impl Lo<'_> {
             .ok_or_else(|| "a shape written outside the term".to_string())
     }
 
-
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
         let (s, k) = self.shape_of(bound, inner)?;
@@ -5517,9 +5533,7 @@ impl Lo<'_> {
         };
         let (ctors, args) = ctors_at(self.inds, r)?;
         let [(ctor, rs)] = &ctors[..] else {
-            return Err(
-                "the model of a struct at a type with other than one constructor".into(),
-            );
+            return Err("the model of a struct at a type with other than one constructor".into());
         };
         let types = self
             .field_types(&ctx, &fields)?
@@ -5551,7 +5565,14 @@ impl Lo<'_> {
                 under: k.under + i as u32,
                 ..k
             };
-            parts.push(self.struct_model(bound, at, Some(&named), fields[i].1, values[i].clone(), r)?);
+            parts.push(self.struct_model(
+                bound,
+                at,
+                Some(&named),
+                fields[i].1,
+                values[i].clone(),
+                r,
+            )?);
         }
         Ok(kapps(kc(ctor, &[]), parts))
     }
