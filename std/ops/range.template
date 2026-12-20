@@ -4,7 +4,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::{IntoIterator, Iterator};
+use std::iter::{Consume as IntoIterator, Iterator};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
