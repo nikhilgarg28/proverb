@@ -1395,7 +1395,7 @@ impl Lower<'_, '_> {
                 self.b.ins().jump(self.loops[label].0, &[]);
                 return Ok(false);
             }
-            Stmt::Return(o) => {
+            Stmt::Return(o) | Stmt::ReturnBelow(o, _) => {
                 let value = self.operand(o);
                 self.return_(value)?;
                 return Ok(false);

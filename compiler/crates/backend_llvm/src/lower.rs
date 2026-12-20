@@ -551,6 +551,7 @@ impl Lower<'_> {
                 self.call(&p.v, &abi, t, &args)
             }
             Value::Prim(op, mode, a, b) => {
+                let dynamic_pair = matches!((a, b), (Operand::Read(_), Operand::Read(_)));
                 let a = self.operand(a);
                 let ty = scalar(self.p, a.ty).unwrap();
                 let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
@@ -587,6 +588,18 @@ impl Lower<'_> {
                                 self.overflow(*mode, value, &fits, error)
                             }
                             Overflow::Proved | Overflow::Wrapping => {
+                                // nuw constrains the difference. Give other uses of
+                                // these same snapshots the ordering, even if the
+                                // difference becomes dead. Skip literal operands.
+                                if dynamic_pair
+                                    && *op == Op::Sub
+                                    && !signed
+                                    && *mode == Overflow::Proved
+                                {
+                                    let valid =
+                                        self.expr(format!("icmp uge {ty} {}, {}", a.v, b.v));
+                                    self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                                }
                                 let flags = NoWrap::arithmetic(*mode, signed).suffix();
                                 self.expr(format!("{inst}{flags} {ty} {}, {}", a.v, b.v))
                             }
@@ -890,11 +903,33 @@ impl Lower<'_> {
                 let bound = self.array_bound(ty);
                 let a = self.index(*lo, bound, IndexUse::Endpoint);
                 let b = self.index(*hi, bound, IndexUse::Endpoint);
+                // Core checked lo <= hi <= length on this evaluation. A
+                // slice length is unsigned 32-bit, possibly above i32::MAX.
+                let slice =
+                    matches!(self.p.types[ty.0], Type::Slice(t) if self.layouts[t.0].size != 0);
+                if slice {
+                    let len = self.slice_len(&ptr, 64);
+                    let valid = self.expr(format!("icmp ule i64 {b}, {len}"));
+                    self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                }
+                if (slice || bound.is_some())
+                    && !matches!(lo, Index::Literal(0))
+                    && !matches!((lo, hi), (Index::Literal(_), Index::Literal(_)))
+                {
+                    // hi fits u32. Give LLVM the strict comparison it needs
+                    // to simplify remainder by the number of endpoints.
+                    let limit = self.expr(format!("add nuw nsw i64 {b}, 1"));
+                    let valid = self.expr(format!("icmp ult i64 {a}, {limit}"));
+                    self.ins(format!("call void @llvm.assume(i1 {valid})"));
+                }
                 let (base, _) = self.element(&ptr, ty, &a, bound);
-                // The difference is in [0, length] including an empty tail.
-                let flags = ArrayBound::flags(bound).suffix();
-                let n = self.expr(format!("sub{flags} i64 {b}, {a}"));
-                let n = self.expr(format!("trunc{flags} i64 {n} to i32"));
+                let (sub, trunc) = if slice {
+                    (NoWrap::Both, NoWrap::Unsigned)
+                } else {
+                    (ArrayBound::flags(bound), ArrayBound::flags(bound))
+                };
+                let n = self.expr(format!("sub{} i64 {b}, {a}", sub.suffix()));
+                let n = self.expr(format!("trunc{} i64 {n} to i32", trunc.suffix()));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
@@ -1423,6 +1458,7 @@ impl Lower<'_> {
             Stmt::Loop(id, body) => {
                 if let Some(map) = self.strategy.dense(site) {
                     self.dense_map(map);
+                    return true;
                 }
                 if let Some(fill) = self.strategy.prefix(site) {
                     self.affine(fill, None);
@@ -1454,7 +1490,7 @@ impl Lower<'_> {
                 self.jump(&self.loops[&l].0.clone());
                 return false;
             }
-            Stmt::Return(o) => {
+            Stmt::Return(o) | Stmt::ReturnBelow(o, _) => {
                 let v = self.operand(&o);
                 self.return_(v);
                 return false;
@@ -1547,6 +1583,11 @@ impl Lower<'_> {
         }
     }
     fn finish(self, name: &str, linkage: &str) -> String {
+        let range = self
+            .f
+            .result_limit()
+            .map(|limit| format!("range(i32 0, {limit}) "))
+            .unwrap_or_default();
         let params = self
             .abi
             .params()
@@ -1556,7 +1597,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {range}{} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
             self.abi.ret(),
             self.allocas,
             self.body

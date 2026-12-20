@@ -341,6 +341,9 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         #[cfg(not(target_arch = "x86_64"))]
         let vbmi = false;
         if vbmi {
+            // Keep independent source and destination buffers on the
+            // fall-through path. A layout preference, never an alias fact.
+            ir.push_str("!10 = !{!\"branch_weights\", i32 1000, i32 1}\n");
             // LLVM 19 takes an explicit alignment. LLVM 23 upgrades
             // these declarations and calls when parsing the module.
             ir.push_str("declare <64 x i8> @llvm.masked.load.v64i8.p0(ptr, i32 immarg, <64 x i1>, <64 x i8>)\n");

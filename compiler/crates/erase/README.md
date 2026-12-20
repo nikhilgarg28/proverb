@@ -9,6 +9,16 @@ Structured statements live in a per-function array, with child IDs instead
 of individual boxed allocations. Reference types introduced by lending
 are interned per function and merged deterministically after workers finish.
 
+An internal, monomorphic function returning `u32` with a single checked
+`gives(@(result < literal))` can retain the nonzero exclusive limit on its
+return statements. [Projection](src/chapter13/body/postcondition.rs)
+recognizes the exact Core application and result binder. It never runs
+search, normalizes a term or infers facts from source names. Missing the
+shape leaves the original return. The annotation is part of the serialized
+function body and has the runtime behavior of an ordinary return. The
+canonical Lean comparison projects away only the bound. As with proved
+arithmetic, direct producers of this IR must justify the annotation.
+
 The supported input includes resolved 8/16/32/64-bit integer constants,
 bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
 immutable scalar/array statics, structured control flow and holds. Integer

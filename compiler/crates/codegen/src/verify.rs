@@ -942,6 +942,15 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Return(o) => self.expect(self.operand(o)?, self.f.result)?,
+                    Stmt::ReturnBelow(o, limit) => {
+                        if !self.f.linkage.is_internal()
+                            || matches!(o, Operand::U32(n) if *n >= limit.get())
+                        {
+                            return Err("invalid bounded return".into());
+                        }
+                        self.expect(self.f.result, self.ty(Type::U32)?)?;
+                        self.expect(self.operand(o)?, self.f.result)?;
+                    }
                     Stmt::Unreachable | Stmt::Abort => (),
                     Stmt::End(l) => {
                         self.local(*l)?;

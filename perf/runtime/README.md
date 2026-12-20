@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Proof transfer, map compile time and paired runtime measurements](TRANSFER.md)
+
 Reproducible single-threaded integer benchmarks. See the
 [DEFLATE algorithms and matched Rust controls](streams/CODECS.md),
 [whole-buffer DEFLATE, zlib, JSON and resizing map study](streams/README.md),

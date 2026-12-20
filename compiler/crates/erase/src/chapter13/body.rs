@@ -10,6 +10,7 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+mod postcondition;
 mod shared;
 
 use super::ty::{RTy, Subst, bind};
@@ -109,6 +110,7 @@ struct Fx<'a, 'p> {
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
+    result_limit: Option<std::num::NonZeroU32>,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
     /// Witnesses are local to an open, never hoisted to the prologue.
@@ -1751,7 +1753,10 @@ impl Fx<'_, '_> {
                 c::Stmt::Ret { o, .. } => {
                     let o = self.operand(o)?.unwrap_or(Operand::Unit);
                     self.flush(start, out);
-                    let id = self.emit(Stmt::Return(o));
+                    let id = self.emit(match self.result_limit {
+                        Some(limit) => Stmt::ReturnBelow(o, limit),
+                        None => Stmt::Return(o),
+                    });
                     out.push(id);
                     return Ok(None);
                 }
@@ -2223,6 +2228,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             names: FxMap::default(),
             labels: FxMap::default(),
             next_label: 0,
+            result_limit: None,
             shared: None,
             opened: vec![],
             scope: vec![],
@@ -2376,7 +2382,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => {
+            fx.result_limit = postcondition::result_limit(cx.st, sig);
+            Some(fx.block(b)?)
+        }
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {

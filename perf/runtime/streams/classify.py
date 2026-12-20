@@ -223,6 +223,26 @@ def check(name, bins, inputs, x, y):
     return count + len(bins)
 
 
+def overlap(name, fn, op):
+    # Exercise the private test ABI directly. A store can change a later
+    # input. Compare against a sequential oracle including the guard bytes.
+    rng = random.Random(173)
+    count = 0
+    for n in (0, 1, 2, 63, 64, 65, 127, 128, 129, 4097):
+        for delta in sorted({-65, -1, 0, 1, 2, 7, 31, 63, 64, 65, n-1, n}):
+            start = 80
+            end = start + delta
+            expected = bytearray(rng.randbytes(max(start, end) + n + 32))
+            buf = ct.create_string_buffer(CAP + n + 128)
+            ct.memmove(buf, bytes(expected), len(expected))
+            for i in range(n):
+                expected[end+i] = TABLES[name][expected[start+i]]
+            assert fn(ct.byref(buf, start), ct.byref(buf, end), n, 0, op) == n
+            assert buf[:len(expected)] == expected, (name, n, delta)
+            count += 1
+    return count
+
+
 def timing(repeat, fn, op, x, y, n, calls):
     begin = time.thread_time_ns()
     repeat(fn, x, y, n, op, calls)
@@ -240,7 +260,8 @@ def run(root, datasets, rounds, seed, out):
         rows.writerow(["program", "data", "round", "build", "bytes", "calls", "thread_ns"])
         for name, group in datasets.items():
             bins = peers(root, name)
-            print(name, check(name, bins, probes(name), x, y) +
+            extra = overlap(name, *bins["proverb"]) if name in MAPS else 0
+            print(name, extra + check(name, bins, probes(name), x, y) +
                   check(name, bins, group.values(), x, y), "checks", flush=True)
             for label, data in group.items():
                 n = len(data)
