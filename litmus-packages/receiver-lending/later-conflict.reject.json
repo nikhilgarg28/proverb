@@ -1,0 +1,16 @@
+{
+  "question": "Can a later argument write while an earlier handle is still needed?",
+  "spec": [
+    "elab.receiver.order"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn bump(x: &mut u32) -> u32 { x = 1u32; x }\nfn pair(a: u32, b: u32) -> u32 { a.wrapping_add(b) }\nuse std::lifetime::{Lifetime, Ref, Alive};\nfn pick<k: Lifetime>(x: Ref<k, u32>, y: u32) -> u32 needs(&Alive<k>) { x.get().wrapping_add(y) }\nfn test() -> u32 { let mut x = 0u32; pick(x.freeze(), bump(&mut x)) }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "held"
+  }
+}

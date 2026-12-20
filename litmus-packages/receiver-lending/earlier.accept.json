@@ -1,0 +1,12 @@
+{
+  "question": "Is an earlier write evaluated before the shared read?",
+  "spec": [
+    "elab.receiver.order"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn bump(x: &mut u32) -> u32 { x = 1u32; x }\nfn pair(a: u32, b: u32) -> u32 { a.wrapping_add(b) }\nfn test() -> u32 { let mut x = 0u32; pair(bump(&mut x), x.get()) }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}
