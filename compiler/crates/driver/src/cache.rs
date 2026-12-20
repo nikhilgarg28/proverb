@@ -32,7 +32,8 @@ impl SessionBodies {
 }
 
 pub struct TargetCache {
-    pub(crate) pending_components: Option<(Digest, Vec<u8>)>,
+    pub(crate) component_builder: Option<crate::restart::Plan>,
+    pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
@@ -115,7 +116,7 @@ impl TargetCache {
         {
             self.db?.gravel()?;
             let mut hash = blake3::Hasher::new();
-            hash.update(b"checked-components-v4");
+            hash.update(b"checked-components-v6");
             hash.update(&self.configuration_context);
             encode(
                 &mut hash,
@@ -151,14 +152,14 @@ impl TargetCache {
 
     pub(crate) fn publish_components(&self) -> Option<String> {
         #[cfg(feature = "kv")]
-        if let (Some((key, payload)), Some(db)) = (&self.pending_components, self.db) {
-            let puts = crate::restart::archive::pack(*key, payload)
+        if let (Some((key, id, payload)), Some(db)) = (&self.pending_components, self.db) {
+            let puts = crate::restart::archive::pack(*key, payload, *id)
                 .into_iter()
                 .map(|(id, bytes)| (id, bytes.into()))
                 .collect();
             return db
                 .try_publish(puts)
-                .then(|| blake3::hash(payload).to_hex().to_string());
+                .then(|| blake3::Hash::from_bytes(*id).to_hex().to_string());
         }
         None
     }
@@ -260,6 +261,7 @@ impl TargetCache {
         Some(Self {
             prior: None,
             pending_components: None,
+            component_builder: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
             #[cfg(feature = "kv")]

@@ -1,9 +1,9 @@
 //! Checked source revisions for closed libraries. A runtime caller observes
 //! the declared signature of a monomorphic function. Following the outgoing
 //! references of reachable declarations is sufficient when only a body
-//! changed. Keep types, implementations, module declarations, annotated
-//! functions and generic functions in the active environment. Conservatively
-//! demand every homonym across modules, including shadowed bindings.
+//! changed. Keep types, implementations, annotated functions and generic
+//! functions in the active environment. Follow resolved edges for unchanged
+//! uses and conservatively demand homonyms for new or indirect references.
 use proverb_syntax::{Kind, Parsed, SourceText, parse_module, reparse_module};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +41,7 @@ type Inputs = BTreeMap<PathBuf, (SourceText, Parsed)>;
 
 #[derive(Serialize, Deserialize)]
 struct Module {
+    parent: Option<usize>,
     path: PathBuf,
     first: usize,
     end: usize,
@@ -50,7 +51,8 @@ struct Module {
 
 #[derive(Serialize, Deserialize)]
 struct Directory {
-    modules: Vec<Module>,
+    modules: usize,
+    directory: usize,
     roots: Vec<usize>,
     names: usize,
     edges: usize,
@@ -61,6 +63,52 @@ struct Directory {
 // intervals refer to the same immutable source revision. A declaration
 // slot is private to that revision and never becomes a compiler identity.
 const ITEM: usize = 16;
+// Parallel fixed-width tables in loader, path-hash and parent-slot order.
+// Large packages read the keys they search plus the selected path records.
+const MODULE: usize = 32;
+fn path_key(path: &Path) -> u64 {
+    u64::from_le_bytes(
+        blake3::hash(path.as_os_str().as_encoded_bytes()).as_bytes()[..8]
+            .try_into()
+            .unwrap(),
+    )
+}
+
+fn module_table(modules: &[Module]) -> Option<Vec<u8>> {
+    let mut paths = Vec::new();
+    let mut children = Vec::new();
+    let mut data = Vec::new();
+    let mut rows = Vec::new();
+    for (id, module) in modules.iter().enumerate() {
+        let id = u32::try_from(id).ok()?;
+        paths.push((path_key(&module.path), id));
+        children.push((
+            match module.parent {
+                Some(slot) => u32::try_from(slot).ok()?,
+                None => u32::MAX,
+            },
+            id,
+        ));
+        let at = data.len();
+        serde_json::to_writer(&mut data, module).ok()?;
+        rows.push([module.end, at, data.len()]);
+    }
+    paths.sort_unstable();
+    children.sort_unstable();
+    let mut out = Vec::new();
+    for ((row, (hash, id)), (parent, child)) in rows.into_iter().zip(paths).zip(children) {
+        for n in row {
+            out.extend(u32::try_from(n).ok()?.to_le_bytes());
+        }
+        out.extend(hash.to_le_bytes());
+        for n in [id, parent, child] {
+            out.extend(n.to_le_bytes());
+        }
+    }
+    out.extend(data);
+    Some(out)
+}
+
 const NAME: usize = 12;
 
 // A binary search across the entire sorted table would touch unrelated
@@ -73,17 +121,14 @@ fn bucket(hash: u64, names: usize) -> usize {
     ((hash as u128 * buckets(names) as u128) >> 64) as usize
 }
 
-// The new body and the publication pass use exactly the same conservative
-// candidate rule. The declaration's own binding is not a reference.
-fn references(node: proverb_syntax::Node<'_>, text: &str) -> BTreeSet<u64> {
+// A declaration's own binding is not a reference.
+fn references(node: proverb_syntax::Node<'_>) -> impl Iterator<Item = proverb_syntax::Node<'_>> {
     let own = node
         .child(Kind::Ident)
         .filter(|_| node.kind() == Kind::FnItem)
         .map(|n| n.span());
     node.subtree()
-        .filter(|n| n.kind() == Kind::Ident && Some(n.span()) != own)
-        .map(|token| name_key(token.text(text)))
-        .collect()
+        .filter(move |n| n.kind() == Kind::Ident && Some(n.span()) != own)
 }
 
 fn name_key(name: &str) -> u64 {
@@ -94,12 +139,92 @@ fn name_key(name: &str) -> u64 {
     )
 }
 
+// Translate checked resolution answers back into this snapshot's declaration
+// slots. Generated wrappers and type-directed members without a direct binding
+// still use the conservative candidate table. Never persist FileId or ItemId.
+fn answers(
+    resolved: Option<&proverb_resolve::Resolved>,
+    file: usize,
+    modules: &[Module],
+    bindings: &BTreeMap<(usize, u32), u32>,
+) -> BTreeMap<u32, u32> {
+    let mut results = BTreeMap::new();
+    let Some(r) = resolved else {
+        return results;
+    };
+    let world = &r.world;
+    let base = world.files.len() - modules.len();
+    let input = &world.files[base + file];
+    for usage in &r.files[base + file].uses {
+        let target = match usage.def {
+            proverb_resolve::Def::Item(id) => {
+                let item = world.item(id);
+                (item.file.0 as usize)
+                    .checked_sub(base)
+                    .and_then(|f| bindings.get(&(f, item.name_span.start)).copied())
+            }
+            proverb_resolve::Def::Module(id) => world
+                .module(id)
+                .files
+                .first()
+                .and_then(|f| (f.0 as usize).checked_sub(base))
+                .and_then(|f| modules.get(f)?.parent)
+                .and_then(|n| u32::try_from(n).ok()),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let token = input.parsed.tree.node(usage.at);
+            results.insert(token.span().start, target);
+        }
+    }
+    results
+}
+
+pub(crate) struct Plan {
+    pub key: [u8; 32],
+    pub builder: Builder,
+    pub parents: Vec<Option<(usize, proverb_syntax::Span)>>,
+}
+impl Plan {
+    pub fn finish(
+        self,
+        resolved: &proverb_resolve::Resolved,
+        tests: bool,
+    ) -> Option<([u8; 32], [u8; 32], Vec<u8>)> {
+        // Configuration selects different edges from the very same sources.
+        // The public id pins ordered paths and bytes. The target-specific
+        // archive checksum separately binds all resolution data to that id.
+        let mut revision = blake3::Hasher::new();
+        revision.update(b"proverb-source-revision-v1");
+        if resolved.world.files.len() < self.builder.0.len() {
+            return None;
+        }
+        for (path, (text, _)) in &self.builder.0 {
+            for part in [path.as_os_str().as_encoded_bytes(), text.as_bytes()] {
+                revision.update(&(part.len() as u64).to_le_bytes());
+                revision.update(part);
+            }
+        }
+        let bytes = self.builder.record(&self.parents, Some(resolved), tests)?;
+        Some((self.key, *revision.finalize().as_bytes(), bytes))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Builder(pub Vec<(PathBuf, (SourceText, Parsed))>);
 impl Builder {
-    pub fn record(self) -> Option<Vec<u8>> {
+    pub fn record(
+        self,
+        parents: &[Option<(usize, proverb_syntax::Span)>],
+        resolved: Option<&proverb_resolve::Resolved>,
+        tests: bool,
+    ) -> Option<Vec<u8>> {
+        let mut modules = Vec::new();
+        let mut declarations = BTreeMap::new();
+        let mut bindings = BTreeMap::new();
         let mut dir = Directory {
-            modules: vec![],
+            modules: self.0.len(),
+            directory: 0,
             roots: vec![],
             names: 0,
             edges: 0,
@@ -116,6 +241,7 @@ impl Builder {
             if !supported(parsed, text) {
                 return None;
             }
+            let file = modules.len();
             let first = dir.count;
             for item in parsed.tree.root().children() {
                 let slot = dir.count;
@@ -126,13 +252,21 @@ impl Builder {
                         if item.child(Kind::Attr).is_none()
                             && item.child(Kind::Generics).is_none() =>
                     {
+                        bindings.insert(
+                            (file, item.child(Kind::Ident)?.span().start),
+                            u32::try_from(slot).ok()?,
+                        );
                         body = item.child(Kind::Block)?.span().start;
                         names.push((
                             name_key(item.child(Kind::Ident)?.text(text)),
                             u32::try_from(slot).ok()?,
                         ));
                     }
-                    Kind::ModItem if item.child(Kind::ItemList).is_none() => dir.roots.push(slot),
+                    Kind::ModItem if item.child(Kind::ItemList).is_none() => {
+                        let name = item.children().filter(|n| n.kind() == Kind::Ident).last()?;
+                        declarations.insert((file, name.span().start), slot);
+                        names.push((name_key(name.text(text)), u32::try_from(slot).ok()?));
+                    }
                     Kind::ImplItem | Kind::EnumItem | Kind::StructItem | Kind::FnItem => {
                         dir.roots.push(slot)
                     }
@@ -144,7 +278,12 @@ impl Builder {
                 data.extend(0u32.to_le_bytes());
                 dir.count += 1;
             }
-            dir.modules.push(Module {
+            let parent = match parents.get(file).copied().flatten() {
+                Some((outer, span)) => Some(*declarations.get(&(outer, span.start))?),
+                None => None,
+            };
+            modules.push(Module {
+                parent,
                 path: path.clone(),
                 first,
                 end: dir.count,
@@ -153,6 +292,11 @@ impl Builder {
             });
             sources.extend_from_slice(text.as_bytes());
         }
+        if declarations.len() != modules.iter().filter(|m| m.parent.is_some()).count() {
+            return None;
+        }
+        let table = module_table(&modules)?;
+        dir.directory = table.len();
         if names.is_empty() {
             return None;
         }
@@ -162,10 +306,23 @@ impl Builder {
         // Empty adjacency lists need no payload or read on restart.
         let mut edges = Vec::new();
         let mut slot = 0;
-        for (_, (text, parsed)) in self.0 {
+        for (file, (_, (text, parsed))) in self.0.into_iter().enumerate() {
+            let answers = answers(resolved, file, &modules, &bindings);
             for item in parsed.tree.root().children() {
                 let mut targets = BTreeSet::new();
-                for hash in references(item, &text) {
+                let mut unresolved = BTreeSet::new();
+                // The only supported attribute is #[test]. Its declaration
+                // is removed by configuration in production, before lookup.
+                if item.kind() != Kind::ModItem && (tests || item.child(Kind::Attr).is_none()) {
+                    for token in references(item) {
+                        if let Some(&target) = answers.get(&token.span().start) {
+                            targets.insert(target);
+                        } else {
+                            unresolved.insert(name_key(token.text(&text)));
+                        }
+                    }
+                }
+                for hash in unresolved {
                     let first = names.partition_point(|&(key, _)| key < hash);
                     for &(key, target) in &names[first..] {
                         if key != hash {
@@ -203,6 +360,7 @@ impl Builder {
         let meta = serde_json::to_vec(&dir).ok()?;
         out.extend(u32::try_from(meta.len()).ok()?.to_le_bytes());
         out.extend(meta);
+        out.extend(table);
         out.extend(data);
         out.extend(sources);
         Some(out)
@@ -215,6 +373,8 @@ pub(crate) struct Projection {
     pub restored: usize,
     pub omitted: usize,
     pub lookups: usize,
+    pub available: usize,
+    pub decoded: usize,
 }
 pub(crate) mod archive;
 use crate::pipeline::SourceEdit;
@@ -224,6 +384,8 @@ use std::sync::Arc;
 struct Index {
     dir: Directory,
     archive: Arc<Archive>,
+    decoded: std::cell::Cell<usize>,
+    table: usize,
     items: usize,
     edges: usize,
     bins: usize,
@@ -237,24 +399,66 @@ impl Index {
     fn decode(archive: Arc<Archive>) -> Option<Self> {
         let len = word(&archive.array::<4>(0)?);
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
-        let items = 4 + len;
+        let table = 4 + len;
+        let items = table.checked_add(dir.directory)?;
         let edges = items.checked_add(dir.count.checked_mul(ITEM)?)?;
         let bins = edges.checked_add(dir.edges)?;
         let names = bins.checked_add((buckets(dir.names) + 1) * 4)?;
         let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
-        let last = dir.modules.last()?;
-        if sources.checked_add(last.source)?.checked_add(last.len)? != archive.len {
+        if sources > archive.len || dir.modules.checked_mul(MODULE)? > dir.directory {
             return None;
         }
         Some(Self {
             dir,
             archive,
+            decoded: std::cell::Cell::new(0),
+            table,
             items,
             edges,
             bins,
             names,
             sources,
         })
+    }
+    fn cell(&self, id: usize, col: usize) -> Option<usize> {
+        if id >= self.dir.modules {
+            return None;
+        }
+        Some(word(
+            &self.archive.array::<4>(self.table + id * MODULE + col)?,
+        ))
+    }
+    fn module(&self, id: usize) -> Option<Module> {
+        self.decoded.set(self.decoded.get() + 1);
+        let start = self.cell(id, 4)?;
+        let end = self.cell(id, 8)?;
+        let at = self.table + self.dir.modules * MODULE;
+        if at.checked_add(end)? > self.items {
+            return None;
+        }
+        serde_json::from_slice(&self.archive.read(at + start, end.checked_sub(start)?)?).ok()
+    }
+    fn by_path(&self, path: &Path) -> Option<usize> {
+        let hash = path_key(path);
+        let key = |i| {
+            Some(u64::from_le_bytes(
+                self.archive.array(self.table + i * MODULE + 12)?,
+            ))
+        };
+        let mut i = lower_bound(0, self.dir.modules, |i| Some(key(i)? < hash))?;
+        while i < self.dir.modules && key(i)? == hash {
+            let id = self.cell(i, 20)?;
+            if self.module(id)?.path == path {
+                return Some(id);
+            }
+            i += 1;
+        }
+        None
+    }
+    fn child(&self, slot: usize) -> Option<usize> {
+        let i = lower_bound(0, self.dir.modules, |i| Some(self.cell(i, 24)? < slot))?;
+        (self.cell(i, 24)? == slot).then_some(())?;
+        self.cell(i, 28)
     }
     fn row(&self, i: usize) -> Option<[usize; 4]> {
         if i >= self.dir.count {
@@ -345,7 +549,15 @@ pub(crate) fn restore(
     let dir = &index.dir;
     let mut files = Inputs::new();
     let mut edit = None;
-    for module in &dir.modules {
+    let mut selected = BTreeMap::new();
+    let range = if let Some(e) = pinned {
+        let id = index.by_path(&e.path)?;
+        id..id + 1
+    } else {
+        0..dir.modules
+    };
+    for id in range {
+        let module = index.module(id)?;
         let mut text = SourceText::default();
         let at = index.sources + module.source;
         let first = if let Some(e) = pinned {
@@ -371,7 +583,7 @@ pub(crate) fn restore(
             if first >= stop || (header < stop && first <= header) {
                 return None;
             }
-            let old = index.source(module, start, stop)?;
+            let old = index.source(&module, start, stop)?;
             let after = if let Some(e) = pinned {
                 if e.start > e.end || e.end >= stop {
                     return None;
@@ -402,10 +614,17 @@ pub(crate) fn restore(
             edit = Some((changed, delta, (new, after)));
         }
         files.insert(module.path.clone(), (text, parse_module("")));
+        selected.insert(id, module);
     }
     let (changed, delta, edited) = edit?;
     let mut pending: BTreeSet<_> = dir.roots.iter().copied().collect();
     pending.insert(changed);
+    if pinned.is_none() {
+        // A disk request must revalidate the complete current topology.
+        pending.extend(selected.values().filter_map(|m| m.parent));
+    } else if let std::collections::btree_map::Entry::Vacant(e) = selected.entry(0) {
+        e.insert(index.module(0)?);
+    }
     let mut active = BTreeMap::new();
     let mut lookups = 0;
     let mut edited = Some(edited);
@@ -413,9 +632,14 @@ pub(crate) fn restore(
         if active.contains_key(&slot) {
             continue;
         }
-        let module = dir
-            .modules
-            .get(dir.modules.partition_point(|m| m.end <= slot))?;
+        let id = lower_bound(0, dir.modules, |i| Some(index.cell(i, 0)? <= slot))?;
+        let module = match selected.entry(id) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => e.insert(index.module(id)?),
+        };
+        if let Some(parent) = module.parent {
+            pending.insert(parent);
+        }
         let [a, _, b, edges] = index.row(slot)?;
         let shift = if module.first <= changed && changed < module.end {
             delta
@@ -437,14 +661,23 @@ pub(crate) fn restore(
             return None;
         }
         if slot == changed {
-            for hash in references(item.tree.root().children().next()?, &source) {
+            let names: BTreeSet<_> = references(item.tree.root().children().next()?)
+                .map(|token| name_key(token.text(&source)))
+                .collect();
+            for hash in names {
                 lookups += 1;
                 index.demand(hash, &mut pending)?;
             }
         } else {
             index.follow(edges, &mut pending)?;
         }
-        active.insert(slot, (&module.path, start as u32, item, source));
+        if pinned.is_some() && item.tree.root().children().next()?.kind() == Kind::ModItem {
+            let child = index.child(slot)?;
+            if let std::collections::btree_map::Entry::Vacant(e) = selected.entry(child) {
+                e.insert(index.module(child)?);
+            }
+        }
+        active.insert(slot, (id, start as u32, item, source));
     }
     let restored = active.len();
     let omitted = dir.count.checked_sub(restored)?;
@@ -452,7 +685,13 @@ pub(crate) fn restore(
         return None;
     }
     let mut segments = BTreeMap::<_, (String, Vec<_>)>::new();
-    for (path, offset, item, source) in active.into_values() {
+    for module in selected.values() {
+        files
+            .entry(module.path.clone())
+            .or_insert_with(|| (SourceText::default(), parse_module("")));
+    }
+    for (id, offset, item, source) in active.into_values() {
+        let path = &selected.get(&id)?.path;
         let offset = if pinned.is_some() {
             let (text, offsets) = segments.entry(path).or_default();
             if !text.is_empty() {
@@ -477,7 +716,7 @@ pub(crate) fn restore(
             }));
     }
     if let Some(edit) = pinned {
-        for module in &dir.modules {
+        for module in selected.values() {
             let changed = module.path == edit.path;
             let archive = index.archive.clone();
             let at = index.sources + module.source;
@@ -494,7 +733,9 @@ pub(crate) fn restore(
         }
     }
     Some(Projection {
-        order: dir.modules.iter().map(|m| m.path.clone()).collect(),
+        available: dir.modules,
+        decoded: index.decoded.get(),
+        order: selected.values().map(|m| m.path.clone()).collect(),
         files,
         omitted,
         restored,
@@ -509,11 +750,11 @@ mod tests {
             PathBuf::from("lib"),
             (text.into(), parsed.clone()),
         )]))
-        .record()
+        .record(&[], None, true)
     }
     fn restore(record: &[u8], text: &str) -> Option<Projection> {
         let key = [1; 32];
-        let mut parts = archive::pack(key, record);
+        let mut parts = archive::pack(key, record, [0; 32]);
         let head = parts.pop()?.1;
         let input = Archive::open(key, &head, None, move |id| {
             parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
@@ -564,7 +805,7 @@ mod tests {
                 .push((path.into(), (text.as_str().into(), parse_module(&text))));
         }
         let key = [3; 32];
-        let mut parts = archive::pack(key, &builder.record().unwrap());
+        let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
         let head = parts.pop().unwrap().1;
         let archive = Archive::open(key, &head, None, move |id| {
             parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())

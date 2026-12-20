@@ -6752,10 +6752,11 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
-    let root = "mod math;\nfn unused() -> u32 { self::math::answer() }\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }";
+    let root = "mod math;\nmod other;\nfn unused() -> u32 { self::math::answer() }\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }";
     let math = "pub fn old() -> u32 { 4u32 }\npub fn next() -> u32 { 5u32 }\npub fn answer() -> u32 { old() }";
     w.write("src/lib.prvb", root);
     w.write("src/math.prvb", math);
+    w.write("src/other.prvb", "pub fn answer() -> u32 { 9u32 }");
     let run = |line: &str, expected: Option<u64>| {
         let mut command = w.command(&["test", "--session", "--timings"]);
         command.env("PROVERB_KV_DIR", w.0.join("db"));
@@ -6802,9 +6803,19 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
         .iter()
         .filter(|s| s["stage"] == "checked-components")
     {
+        assert_eq!(s["available_modules"], 3);
         assert_eq!(s["modules"], 2);
-        assert_eq!(s["omitted"], 2);
+        assert_eq!(s["omitted"], 4);
     }
+    let switched = run(&edit(id, "crate::other::answer()"), Some(9));
+    let activated: Vec<_> = switched["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+        .map(|s| s["modules"].as_u64().unwrap())
+        .collect();
+    assert_eq!(activated, [3, 3]);
     run(&edit(id, "missing()"), None);
     run(&edit(id, "false"), None);
     run(&edit(&"0".repeat(64), "next()"), None);

@@ -788,7 +788,7 @@ fn read_manifest_sources(
                     if let Ok(input) = projected
                         && input.modules.len() == slice.files.len()
                     {
-                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups));
+                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.available,slice.decoded));
                         if let Some(raw) = &raw {
                             let mut state = raw.0.borrow_mut();
                             if pinned.is_some() {
@@ -866,15 +866,19 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        if let Some((omitted, restored, record, lookups)) = work {
+        if let Some((omitted, restored, record, lookups, available, decoded)) = work {
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len()}));
+                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {
-            cache.pending_components = builder.record().map(|record| (key, record));
+            cache.component_builder = Some(crate::restart::Plan {
+                key,
+                builder,
+                parents: crate_input.modules.iter().map(|m| m.declared_in).collect(),
+            });
         }
         let tests = index == 0 && options.test_build;
         if let Some(state) = root.filter(|_| !options.verify_incremental) {
@@ -1469,9 +1473,16 @@ pub fn load_in(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
-    // a crate with a module that has no implementation is checked, and
-    // produces no artifact (`mod.spec.complete`); a reused front end
-    // carries the refusal with it
+    if let Some(c) = &mut cache
+        && let Some(plan) = c.component_builder.take()
+        && warnings.is_empty()
+    {
+        c.pending_components = timings.measure("snapshot-index", || {
+            plan.finish(&resolved, options.test_build)
+        });
+    }
+    // A module without an implementation still requires checking but
+    // cannot produce an artifact (mod.spec.complete).
     let incomplete = incomplete_modules(&resolved);
     refuse_incomplete(&incomplete, options, |file, d| {
         report_source(&resolved, file, d, options.json)

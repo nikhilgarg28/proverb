@@ -66,7 +66,7 @@ impl Entry {
 }
 
 #[cfg(any(feature = "kv", test))]
-pub(crate) fn pack(key: Digest, data: &[u8]) -> Vec<(Digest, Vec<u8>)> {
+pub(crate) fn pack(key: Digest, data: &[u8], revision: Digest) -> Vec<(Digest, Vec<u8>)> {
     let mut head = (data.len() as u64).to_le_bytes().to_vec();
     let mut puts = Vec::new();
     let mut level = Vec::new();
@@ -85,7 +85,7 @@ pub(crate) fn pack(key: Digest, data: &[u8]) -> Vec<(Digest, Vec<u8>)> {
         level = parent;
     }
     head.extend(level);
-    head.extend(blake3::hash(data).as_bytes());
+    head.extend(revision);
     head.extend(blake3::keyed_hash(&key, &head).as_bytes());
     puts.push((key, head));
     puts
@@ -211,7 +211,7 @@ mod tests {
         let key = [9; 32];
         let mut data = vec![1; PAGE * FANOUT * 2 + 3];
         data[0] = 8;
-        let mut parts = pack(key, &data);
+        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes());
         let header = parts.pop().unwrap().1;
         assert_eq!(header.len(), 72 + 3 * 32);
         // Withhold the first branch. The final partial branch and the
@@ -233,7 +233,7 @@ mod tests {
         let mut data = vec![1; PAGE * 5 + 11];
         data[PAGE * 2] = 2;
         let key = [7; 32];
-        let mut parts = pack(key, &data);
+        let mut parts = pack(key, &data, *blake3::hash(&data).as_bytes());
         let header = parts.pop().unwrap().1;
         let id = blake3::hash(&data).to_hex();
         let snapshot = Archive::open(key, &header, Some(&id), {
