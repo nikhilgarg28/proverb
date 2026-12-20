@@ -170,3 +170,118 @@ fn packed_release_body_and_original_have_independent_cached_streams() {
     assert!(std::ptr::eq(original.code(), load(Policy::Original).code()));
     assert!(std::ptr::eq(fused.code(), load(Policy::Optimized).code()));
 }
+
+#[test]
+fn checked_guards_preserve_short_circuit_and_ignore_wrapping_arithmetic() {
+    use proverb_codegen::{Prepared, packed::Policy};
+    use proverb_erase::{Stmt, Value};
+    let ir = erase(
+        "
+fn bounded(x: u32) -> (r: u32) gives(@(r < 128)) { if x < 128 { x } else { 0 } }
+fn guarded(x: u32, y: u32) -> u32 needs(@(y <= x)) {
+    let z = x - y;
+    if x < y { return 55; }
+    let b = bounded(z);
+    if b < 128 && y != 0 { return b; }
+    10
+}
+fn wrapped(x: u32, y: u32) -> u32 {
+    let z = x.wrapping_sub(y);
+    if x < y { return 55; }
+    z
+}
+fn narrow(x: u32) -> u32 {
+    let b = bounded(x);
+    if b < 127 { return 1; }
+    0
+}
+fn main() -> u32 { guarded(5, 3) }
+",
+    );
+    let opts = test_options();
+    for (name, before, after) in [("::guarded", 3, 1), ("::wrapped", 1, 1), ("::narrow", 1, 1)] {
+        let id = ir
+            .functions
+            .iter()
+            .position(|f| f.name.ends_with(name))
+            .unwrap();
+        let prep = Prepared::for_roots(
+            proverb_codegen::Interface::new(&ir, 1).unwrap(),
+            &opts,
+            &[id],
+        )
+        .unwrap()
+        .with_scalar_fusion(true);
+        for (policy, n) in [
+            (Policy::Original, before),
+            (Policy::Scalar, after),
+            (Policy::Optimized, after),
+        ] {
+            let packed = prep.plan_body(id, policy).pack().unwrap();
+            let code = packed.code();
+            assert_eq!(
+                code.instructions()
+                    .filter(|s| matches!(s, Stmt::If(..)))
+                    .count(),
+                n,
+                "{name}"
+            );
+            if name == "::guarded" {
+                assert_eq!(
+                    code.instructions()
+                        .filter(|s| matches!(s, Stmt::Assign(_, Value::Call(..))))
+                        .count(),
+                    1
+                );
+            }
+            let mut selected = ir.clone();
+            selected.functions[id] = packed.header().clone();
+            proverb_codegen::Interface::new(&selected, 1).unwrap();
+        }
+    }
+}
+
+#[test]
+fn checked_llvm_entry_respects_shared_overlap_and_short_circuit_effects() {
+    use proverb_backend_llvm::{NativeOptions, emit_executable_prepared};
+    use proverb_codegen::{EntrySource13, Prepared};
+    let source = "
+fn bounded(x: u32) -> (r: u32) gives(@(r < 128)) { if x < 128 { x } else { 0 } }
+fn bump(y: &mut [u32; 4]) -> bool { y[1] = y[1].wrapping_add(1); true }
+fn combine(x: &[u32; 4], z: &[u32; 4], y: &mut [u32; 4]) -> u32 {
+    let n = bounded(x[0]);
+    if n >= 128 && bump(&mut y) { return 1; }
+    let m = bounded(z[0]);
+    if m >= 128 || bump(&mut y) { return n.wrapping_add(m).wrapping_add(y[1]); }
+    2
+}
+fn main() -> u32 {
+    let x = [20u32; 4];
+    let mut y = [0u32; 4];
+    combine(&x, &x, &mut y)
+}
+";
+    let target = Target::host();
+    checked::with_program(source, target, |checked, main| {
+        let exe = EntrySource13::new(&checked, &main)
+            .unwrap()
+            .erase(target, Specialization::AlwaysSpecialize, 1)
+            .unwrap();
+        let opts = test_options();
+        let prepared = Prepared::new(exe.program(), &opts)
+            .unwrap()
+            .with_scalar_fusion(true);
+        let out = emit_executable_prepared(
+            &prepared,
+            &NativeOptions {
+                optimize: true,
+                retain_ir: true,
+            },
+            exe.entry(),
+        )
+        .unwrap();
+        let ir = out.ir.unwrap();
+        assert!(ir.contains("ret i32 41"), "{ir}");
+    })
+    .unwrap();
+}

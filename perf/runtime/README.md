@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Checked guard folding and LLVM borrow attributes](GUARDS.md)
+
 [Matched JSON parsers, single-pass loops and DEFLATE bounds](streams/JSON.md)
 
 [Packed codegen costs and rewrite coverage in larger programs](PACKED.md)

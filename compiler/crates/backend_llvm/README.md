@@ -310,7 +310,19 @@ unconditional, pure and total, with no intervening lifetime change.
 LLVM may now vectorize a consumer with an early exit. This conveys no
 extra alignment or exclusivity. See the [positive and negative IR checks](../../../perf/runtime/external/prefix_checks.py).
 
-No lowering adds `inbounds` or alias promises to object accesses. Aggregate
+Release executables with an [entry token](../codegen/src/entry.rs)
+for the exact program can use [borrow attributes](src/abi.rs) on internal
+definitions. The whole signature must consist of plain scalars and
+borrows of scalars or flat fixed scalar arrays, returning a scalar or
+unit. Under `values.exclusive` and `values.exclusive.extent`, mutable
+borrows carry `noalias` and shared borrows carry `noalias readonly`.
+Shared reads may coincide. The restriction concerns locations changed
+during this call. It gives no extra pointer alignment, lifetime or
+speculative read permissions. Library builds, raw IR, foreign signatures
+and pointer-bearing representations retain the conservative ABI. See the
+[measurements and limitations](../../../perf/runtime/GUARDS.md).
+
+Object accesses do not add `inbounds`. Aggregate
 assignments and MoveBytes use `memmove` because storage can overlap.
 CopyBytes has an explicit disjointness contract and uses `llvm.memcpy`.
 Both intrinsics permit null pointers when the length is zero. Repeating

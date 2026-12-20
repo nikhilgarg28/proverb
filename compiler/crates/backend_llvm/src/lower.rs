@@ -1611,6 +1611,7 @@ pub(crate) fn function(
     recursion: &super::tuning::Recursion,
     packed: &proverb_codegen::packed::Packed<'_>,
     strategy: super::tuning::Strategy<'_>,
+    checked_executable: bool,
 ) -> Result<String> {
     let p = prepared.program();
     let ranks = &recursion.ranks;
@@ -1629,7 +1630,13 @@ pub(crate) fn function(
         layouts,
         f,
         code: packed.code(),
-        abi: Abi::function(p, layouts, id, foreign),
+        abi: {
+            let mut abi = Abi::function(p, layouts, id, foreign);
+            if checked_executable {
+                abi.checked_borrows(p, &p.functions[id]);
+            }
+            abi
+        },
         allocas: String::new(),
         body: String::new(),
         next: 0,

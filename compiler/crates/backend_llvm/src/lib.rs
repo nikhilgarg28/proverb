@@ -409,7 +409,14 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         (
             work,
             lower::function(
-                prepared, &layouts, &type_ids, ids[i], &recursion, body, strategy,
+                prepared,
+                &layouts,
+                &type_ids,
+                ids[i],
+                &recursion,
+                body,
+                strategy,
+                native.optimize && entry.is_some(),
             ),
         )
     });
