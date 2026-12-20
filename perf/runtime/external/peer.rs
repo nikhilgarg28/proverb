@@ -27,7 +27,7 @@ pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
     data.windows(2).map(|ab| ab[0].abs_diff(ab[1])).sum()
 }
 
-#[cfg(not(any(adjacent, changes, classify)))]
+#[cfg(not(any(adjacent, changes, classify, crest, taps)))]
 #[unsafe(no_mangle)]
 pub extern "C" fn bench(x: &[Sample; 8192], y: &[Sample; 8192]) -> u32 {
     x.iter()
@@ -65,5 +65,24 @@ pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
                 9
             }
         })
+        .sum()
+}
+
+#[cfg(crest)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
+    x.windows(3)
+        .filter(|p| {
+            let b = project(p[1]);
+            b > project(p[0]) && b >= project(p[2])
+        })
+        .count() as u32
+}
+
+#[cfg(taps)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bench(x: &[Sample; 8192]) -> u32 {
+    x.windows(4)
+        .map(|p| (project(p[0]) + 2 * project(p[1]) + 3 * project(p[2]) + 2 * project(p[3])) >> 3)
         .sum()
 }

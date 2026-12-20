@@ -2,6 +2,7 @@
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
 mod threshold;
+mod window;
 use super::tuning::{Rank, WIDTH};
 use crate::abi::{Abi, Pass, scalar};
 use crate::facts::{
@@ -1080,19 +1081,17 @@ impl Lower<'_> {
         ));
         self.ins(format!("ret i32 {total}"));
     }
-    fn sample(
+    fn sample_input(
         &mut self,
-        sample: proverb_codegen::optimize::Sample,
+        input: proverb_codegen::optimize::Input,
         i: &str,
         width: usize,
         ramp: Option<String>,
     ) -> String {
         use proverb_codegen::optimize::Input;
-        let splat = |k| format!("<{}>", vec![format!("i32 {k}"); width].join(", "));
-        let ty = format!("<{width} x i32>");
-        let src = match sample.input {
+        match input {
             Input::Bytes(a) | Input::Words(a) => {
-                let item = if sample.projection.is_some() {
+                let item = if matches!(input, Input::Words(_)) {
                     "i32"
                 } else {
                     "i8"
@@ -1104,7 +1103,18 @@ impl Lower<'_> {
                 self.expr(format!("load <{width} x {item}>, ptr {ptr}, align 1"))
             }
             Input::Ramp(_) => ramp.expect("strided producer"),
-        };
+        }
+    }
+    fn sample(
+        &mut self,
+        sample: proverb_codegen::optimize::Sample,
+        i: &str,
+        width: usize,
+        ramp: Option<String>,
+    ) -> String {
+        let splat = |k| format!("<{}>", vec![format!("i32 {k}"); width].join(", "));
+        let ty = format!("<{width} x i32>");
+        let src = self.sample_input(sample.input, i, width, ramp);
         if let Some(projection) = sample.projection {
             use proverb_codegen::optimize::Projection;
             let (op, k) = match projection {
@@ -1115,6 +1125,24 @@ impl Lower<'_> {
         } else {
             src
         }
+    }
+    // T(i + width) = T(i) + width * stride modulo 2^32.
+    fn ramp_start(&mut self, a: LocalId, width: usize) -> (String, String) {
+        let ty = format!("<{width} x i32>");
+        let n = self.expr(format!("load i32, ptr {}, align 1", self.locals[a.0]));
+        let lane = self.expr(format!("insertelement {ty} poison, i32 {n}, i32 0"));
+        let stride = self.expr(format!(
+            "shufflevector {ty} {lane}, {ty} poison, {ty} zeroinitializer"
+        ));
+        let offsets = (0..width)
+            .map(|j| format!("i32 {j}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let initial = self.expr(format!("mul {ty} {stride}, <{offsets}>"));
+        let scale = vec![format!("i32 {width}"); width].join(", ");
+        let delta = self.expr(format!("mul {ty} {stride}, <{scale}>"));
+
+        (initial, delta)
     }
     // Byte-valued words have three zero bytes, so the extra differences
     // contribute zero. Sum in i64 then project back to the wrapping u32.
@@ -1134,21 +1162,8 @@ impl Lower<'_> {
         let done = self.id();
         self.jump(&pre);
         self.label(&pre);
-        // T(i + width) = T(i) + width * stride modulo 2^32.
         let ramp = if let proverb_codegen::optimize::Input::Ramp(a) = plan.left.input {
-            let n = self.expr(format!("load i32, ptr {}, align 1", self.locals[a.0]));
-            let lane = self.expr(format!("insertelement {ty} poison, i32 {n}, i32 0"));
-            let stride = self.expr(format!(
-                "shufflevector {ty} {lane}, {ty} poison, {ty} zeroinitializer"
-            ));
-            let offsets = (0..width)
-                .map(|j| format!("i32 {j}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let initial = self.expr(format!("mul {ty} {stride}, <{offsets}>"));
-            let scale = vec![format!("i32 {width}"); width].join(", ");
-            let delta = self.expr(format!("mul {ty} {stride}, <{scale}>"));
-            Some((initial, delta))
+            Some(self.ramp_start(a, width))
         } else {
             None
         };
@@ -1582,6 +1597,12 @@ pub(crate) fn function(
             match chosen {
                 Chosen::ByteProduct { x, y, count, vnni } => l.byte_product(x, y, count, vnni),
                 Chosen::Threshold { source, op, count } => l.threshold(source, op, count),
+                Chosen::Window {
+                    source,
+                    op,
+                    count,
+                    narrow,
+                } => l.window(source, op, count, narrow),
                 Chosen::Sad(plan) => l.sad(plan),
                 Chosen::Dot { fill, seed } => l.affine(fill, Some(seed)),
             }

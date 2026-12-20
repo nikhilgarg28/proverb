@@ -17,8 +17,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 BACKEND = Path("compiler/crates/backend_llvm/src")
 CASES = {"distance": 8, "product": 8, "high": 32, "low": 32, "adjacent": 32, "wide": 32,
-         "changes": 32, "classify": 32}
-SINGLE = {"adjacent", "changes", "classify"}
+         "changes": 32, "classify": 32, "crest": 32, "taps": 32}
+SINGLE = {"adjacent", "changes", "classify", "crest", "taps"}
 
 
 def command(*args, **options):
@@ -97,11 +97,23 @@ def cases(name):
             yield [cut - 1, cut] * (n // 2), zero
             for split in (1, 15, 16, 63, 64, 65, n - 1):
                 yield [cut] * split + [cut - 1] * (n - split), zero
+    if name in ("crest", "taps"):
+        for start in (0, 1, 14, 15, 16, 30, 31, 32, 62, 63, 64, 127, n-3, n-2):
+            row = zero.copy()
+            row[start:start+2] = [mask, mask]
+            yield row, zero
+        yield [(i % 256) << 24 for i in range(n)], zero
+        yield [((255 - i) % 256) << 24 for i in range(n)], zero
     for _ in range(64):
         yield [rng.getrandbits(bits) for _ in range(n)], [rng.getrandbits(bits) for _ in range(n)]
 
 
 def reference(name, x, y):
+    if name in ("crest", "taps"):
+        v = [a >> 24 for a in x]
+        if name == "crest":
+            return sum(a < b >= c for a, b, c in zip(v, v[1:], v[2:]))
+        return sum((a + 2*b + 3*c + 2*d) // 8 for a, b, c, d in zip(v, v[1:], v[2:], v[3:]))
     if name == "changes":
         return sum((a < 1700000000) != (b < 1700000000) for a, b in zip(x, x[1:]))
     if name == "classify":
@@ -122,6 +134,9 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
     obj = root / "hand.o"
     command("cc", "-c", flag, HERE / "peer.S", "-o", obj)
     hand = ["hand"]
+    if name == "taps":
+        command("cc", "-c", flag, "-DPACKED", HERE / "peer.S", "-o", root / "packed.o")
+        hand.append("packed")
     if name == "product" and (compile_only or "avx512_vnni" in flags):
         command("cc", "-c", flag, "-DBYTE_VNNI", HERE / "peer.S", "-o", root / "vnni.o")
         hand.append("vnni")
@@ -138,7 +153,9 @@ def build(root, driver, adapters, name, assembly, compile_only, flags):
         command(compiler, ir, root / f"{key}.o", str(CASES[name]), "1" if name in SINGLE else "2", target)
     optimized = (root / "proverb.o.ll").read_text()
     sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512" in optimized
-    if name == "changes" and "@llvm.ctpop.i64(i64 %" not in optimized:
+    if name in ("crest", "taps") and "alloca [" in optimized:
+        raise ValueError("window temporary survived fusion")
+    if name in ("crest", "changes") and "@llvm.ctpop.i64(i64 %" not in optimized:
         raise ValueError("adjacent predicates did not use a population count")
     if name == "classify" and "@llvm.x86.avx512.permvar.si.512" not in optimized:
         raise ValueError("thresholds did not use a register table")
@@ -185,7 +202,7 @@ def measure(name, bins, rounds, writer, distributions):
 
     # Retain the final random pair, allocated and filled outside timing.
     time_calls(name, bins, rounds, writer, a, b, expected)
-    if distributions and name in ("classify", "changes"):
+    if distributions and name in ("classify", "changes", "crest", "taps"):
         for label, values in [
             ("constant", [0] * 8192),
             ("alternating", [0, 0xffffffff] * 4096),
@@ -230,7 +247,7 @@ def main():
     p.add_argument("--assembly-dir", type=Path)
     p.add_argument("--only", nargs="+", choices=CASES, default=list(CASES))
     p.add_argument("--distributions", action="store_true",
-                   help="also time constant, alternating and skewed threshold inputs")
+                   help="also time constant, alternating and skewed threshold and window inputs")
     p.add_argument("--compile-only", action="store_true")
     p.add_argument("--validate-only", action="store_true")
     args = p.parse_args()
@@ -246,8 +263,8 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         flags = set(Path("/proc/cpuinfo").read_text().split())
-        if not args.compile_only and {"avx512f", "avx512bw", "avx512dq", "avx2"} - flags:
-            p.error("requires AVX-512F/BW/DQ and AVX2")
+        if not args.compile_only and {"avx512f", "avx512bw", "avx512dq", "avx2", "bmi1", "popcnt"} - flags:
+            p.error("requires AVX-512F/BW/DQ, AVX2, BMI1 and POPCNT")
         debug = args.driver.parent.name == "debug"
         adapters = {"proverb": adapter(root / "new", debug=debug)}
         if args.before:

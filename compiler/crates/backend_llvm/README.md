@@ -147,7 +147,32 @@ keeps ordinary lowering. No source names or benchmark constants select a rule.
     Unsupported shapes retain the original consumer and may still use
     an independent affine prefix.
 
-See [threshold measurements](../../../perf/runtime/THRESHOLDS.md) and
+* [Sliding windows](src/lower/window.rs) require AVX-512F, at least
+  1,024 byte-valued samples and complete 64-sample blocks. The consumer
+  can use earlier lanes of the current block and the final lanes of the
+  previous block. A shuffle supplies each lag without a memory read
+  before the first sample or beyond the last one.
+  * A peak ends a run of strict rises. Mark lane `j` when sample `j`
+    exceeds its predecessor. Use an initial unsigned maximum to suppress
+    a fictitious rise. Shift that bit mask left with the previous block's
+    high bit as carry and count bits set in the shifted mask and clear in
+    the original. This counts the first point of a flat top exactly once.
+    No successor is appended to the last sample.
+  * For a filter of length `k` (2–7), lane `j` ends a window. Mask the
+    first `k-1` lanes of block zero. Group equal weights, compute each
+    numerator modulo 2³² and shift each result before accumulation.
+    With AVX-512BW the selector may use 16-bit lanes. Given maximum
+    numerator `M = 255 * sum(weights)`, this needs `M <= 65535`,
+    `shift < 16` and `(M >> shift) * (count / 64) <= 65535`. The
+    nonnegative coefficients bound all partial sums. Widen the lanes
+    before horizontal reduction. If a bound fails, keep 32-bit arithmetic.
+    For a high-byte projection with shift `s` in 24–31, little-endian
+    halfword `2*j+1` contains bits 16–31 of word `j`. Shifting that
+    halfword by `s-16` gives exactly the original unsigned result.
+    LLVM can then use a two-source word permutation to pack the samples.
+
+See [window measurements](../../../perf/runtime/WINDOWS.md),
+[threshold measurements](../../../perf/runtime/THRESHOLDS.md) and
 [external input tests and assembly](../../../perf/runtime/external/README.md).
 
 ### Proofs and integer lowering

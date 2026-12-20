@@ -9,15 +9,17 @@ import sys
 import tempfile
 
 from assembly import inspect
-from broad import batches
+from broad import answer, batches
 from compare import SUITE, measure
 from loop_trials import adapter, variants
 from opportunities import build
 from ranges import check
-from streaming import MASK, answer, words
+from streaming import MASK, words
 
+FILTERS = {"blur", "smooth", "wide"}
 HAND = SUITE / "hand"
-CASES = dict(edges=87654321, buckets=87654321, crossings=734561, dot=123456789)
+CASES = dict(peaks=87654321, smooth=87654321, blur=87654321, wide=734561,
+             edges=87654321, buckets=87654321, crossings=734561, dot=123456789)
 
 
 def reference(name, seed):
@@ -41,6 +43,8 @@ def main():
     p.add_argument("--before", type=Path)
     p.add_argument("--unroll-fused", action="store_true",
                    help="repeat O3 with different unroll counts on an already fused loop")
+    p.add_argument("--window-widths", action="store_true",
+                   help="compare wide lanes, late narrowing and packed assembly")
     p.add_argument("--experiments", action="store_true",
                    help="compare IR unrolling alone and fused Proverb alternatives")
     p.add_argument("--only", nargs="+", choices=CASES, default=list(CASES))
@@ -50,13 +54,13 @@ def main():
     p.add_argument("--validate-only", action="store_true")
     p.add_argument("--assemble-only", action="store_true", help="check assembly syntax without running it")
     args = p.parse_args()
-    if args.unroll_fused and (args.experiments or not set(args.only) <= {"buckets", "crossings", "dot"}):
-        p.error("--unroll-fused requires --only buckets, crossings or dot without --experiments")
+    if args.unroll_fused and (args.experiments or not set(args.only) <= ({"buckets", "crossings", "dot", "peaks"} | FILTERS)):
+        p.error("--unroll-fused requires --only buckets, crossings, dot, peaks or a filter without --experiments")
     if not args.assemble_only:
         if args.rounds < 1 or not os.environ.get("PROVERB_LLVM_LIBRARY"):
             p.error("select PROVERB_LLVM_LIBRARY and positive rounds")
         flags = set(Path("/proc/cpuinfo").read_text().split())
-        need = {"avx2", "avx512f", "avx512bw", "avx512dq", "popcnt"}
+        need = {"avx2", "avx512f", "avx512bw", "avx512dq", "popcnt", "bmi1"}
         if need - flags:
             p.error(f"missing CPU features {sorted(need - flags)}")
     if args.assembly_dir:
@@ -68,10 +72,14 @@ def main():
                          *(f"r{i}_seconds" for i in range(1, args.rounds+1))])
     with tempfile.TemporaryDirectory() as tools:
         compile_ir = adapter(Path(tools)) if (args.experiments or args.unroll_fused) and not args.assemble_only else None
-        run(args, writer, compile_ir)
+        probe = None
+        if args.window_widths and FILTERS.intersection(args.only) and not args.assemble_only:
+            from window_width import width_adapter
+            probe = width_adapter(Path(tools))
+        run(args, writer, compile_ir, probe)
 
 
-def run(args, writer, compile_ir):
+def run(args, writer, compile_ir, probe):
     for name in args.only:
         n = CASES[name]
         with tempfile.TemporaryDirectory() as tmp:
@@ -79,6 +87,10 @@ def run(args, writer, compile_ir):
             asm = root / "hand"
             subprocess.run(["cc", "-O3", SUITE / "harness.c", HAND / f"{name}.S",
                             "-o", asm], check=True)
+            packed = root / "packed"
+            if name in FILTERS and args.window_widths:
+                subprocess.run(["cc", "-DPACKED", "-O3", SUITE / "harness.c", HAND / f"{name}.S",
+                                "-o", packed], check=True)
             if args.assemble_only:
                 continue
             checks, expected = inputs(name, n)
@@ -90,6 +102,10 @@ def run(args, writer, compile_ir):
             if args.before:
                 bins["before"] = root / "before"
                 build(src, bins["before"], "native", args.before)
+            if probe and name in FILTERS:
+                from window_width import build_controls
+                bins["packed"] = packed
+                build_controls(probe, args.driver, src, root, bins)
             if compile_ir and args.unroll_fused:
                 ll = root / "trial.ll"
                 subprocess.run([args.driver, "build", src, "--backend=llvm", "--profile=release",
@@ -108,7 +124,7 @@ def run(args, writer, compile_ir):
                     subprocess.run([compile_ir, ll, "native", obj], check=True)
                     bins[trial] = root / trial
                     subprocess.run(["cc", "-O3", SUITE / "harness.c", obj, "-o", bins[trial]], check=True)
-            elif compile_ir:
+            elif compile_ir and name not in FILTERS and name != "peaks":
                 if name == "edges":
                     for trial in ("adjacent", "fused", "bytes"):
                         bins[trial] = root / trial

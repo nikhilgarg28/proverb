@@ -7,7 +7,9 @@
 .type bench,@function
 bench:
     xor eax, eax
-#ifdef changes
+#if defined(crest) || defined(taps)
+#include "window.inc"
+#elif defined(changes)
     // Compare 64 dwords. Carry the last predicate across blocks.
     mov ecx, 1700000000
     vpbroadcastd zmm0, ecx

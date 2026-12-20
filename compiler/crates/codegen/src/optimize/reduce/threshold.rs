@@ -113,32 +113,10 @@ impl<'a> Match<'a> {
                 self.parameter(array, Mode::Shared)?;
                 (Stream::Words(array), 0)
             }
-            [
-                Assign(a, Value::ArrayRepeat(U32(_))),
-                Assign(state, Use(Read(seed))),
-                Assign(start, Use(z)),
-                producer,
-            ] => {
-                let seed = seed.as_local()?;
-                self.parameter(seed, Mode::Value)?;
-                let producer = self.facts.counted(producer)?.id;
-                let fill = self.plan.fill(producer)?;
-                let [(out, shift)] = fill.outputs.as_slice() else {
-                    return None;
-                };
-                if self.fresh(a)? != array
-                    || *out != array
-                    || self.fresh(state)? != fill.state
-                    || start != index
-                    || word(z)? != 0
-                    || fill.index != i
-                    || fill.limit != count
-                {
-                    return None;
-                }
-                (Stream::Affine { producer, seed }, *shift)
+            _ => {
+                let (producer, seed, shift) = self.affine_input(init, array, i, count)?;
+                (Stream::Affine { producer, seed }, shift)
             }
-            _ => return None,
         };
         let mut op = cut;
         match &mut op {
@@ -150,24 +128,6 @@ impl<'a> Match<'a> {
             }
         }
         Some(Threshold { stream, count, op })
-    }
-
-    // Erasure lowers a value-producing conditional to a one-shot loop.
-    // Each arm must leave that exact loop with no intervening effects.
-    fn arms(&self, flag: &Place, stmt: &Stmt) -> Option<(Vec<&'a Stmt>, Vec<&'a Stmt>)> {
-        let Loop(label, body) = stmt else { return None };
-        let branch = self.facts.flat(*body)?;
-        let [Stmt::If(Read(cond), yes, no)] = branch.as_slice() else {
-            return None;
-        };
-        if flag != cond {
-            return None;
-        }
-        let arm = |id| {
-            let mut ops = self.facts.flat(id)?;
-            matches!(ops.pop()?,Stmt::Break(l) if l==label).then_some(ops)
-        };
-        Some((arm(*yes)?, arm(*no)?))
     }
 
     fn weights(

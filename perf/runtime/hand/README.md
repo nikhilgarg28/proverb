@@ -1,5 +1,8 @@
 # What the assembly can teach LLVM
 
+The [window study](../WINDOWS.md) adds four more assembly comparisons for
+[peaks](peaks.S) and [three, five and seven taps](filter.inc).
+
 Four hand-written x86-64 implementations of existing programs exposed two
 opportunities. For three programs, advancing a wrapping recurrence in
 parallel improved the **unchanged Proverb source by 3.9–4.3×**. For the

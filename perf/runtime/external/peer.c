@@ -17,7 +17,21 @@ static inline uint32_t project(sample x) {
 #endif
 }
 
-#if defined(changes) || defined(classify)
+#if defined(crest) || defined(taps)
+uint32_t bench(const sample *x) {
+    uint32_t sum = 0;
+#ifdef crest
+    for (int i = 0; i < 8190; ++i) {
+        uint32_t b = project(x[i+1]);
+        sum += b > project(x[i]) && b >= project(x[i+2]);
+    }
+#else
+    for (int i = 0; i < 8189; ++i)
+        sum += (project(x[i]) + 2*project(x[i+1]) + 3*project(x[i+2]) + 2*project(x[i+3])) >> 3;
+#endif
+    return sum;
+}
+#elif defined(changes) || defined(classify)
 uint32_t bench(const sample *x) {
     uint32_t sum = 0;
 #ifdef changes
