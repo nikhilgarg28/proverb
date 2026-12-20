@@ -22,6 +22,7 @@ pub mod logical_access;
 mod members;
 mod projection;
 mod queries;
+pub mod receiver_lending;
 pub mod record;
 mod recursive;
 pub mod replay;
