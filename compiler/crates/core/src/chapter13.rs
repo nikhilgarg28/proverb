@@ -245,7 +245,7 @@ pub enum Ty {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
-        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
     FnPtr {
@@ -265,7 +265,7 @@ pub enum Ty {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
-        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
         evidence: Evidence,
     },
     Never,
@@ -305,6 +305,12 @@ pub struct Evidence(pub Vec<Ev>);
 impl Evidence {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether no evidence may be left out when written: only in the tree
+    /// form, as [`terms::omit_empty`]; the stored form writes every field.
+    pub fn omit(&self) -> bool {
+        terms::omit_empty(&self.0)
     }
 }
 

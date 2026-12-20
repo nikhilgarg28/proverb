@@ -2346,11 +2346,12 @@ impl<'p> Impls<'p, '_> {
         }
     }
 
-    /// The position of a bound among `bs`, the bounds of the receiver
-    /// `recv`, and the positions of supertraits from it to the first bound
-    /// `found` picks, breadth first, each supertrait at its arguments as
-    /// [`Self::closure_types`] gives them: a trait applied at two argument
-    /// lists is two bounds. No implementation is consulted
+    /// The position of the first of `bs`, the bounds of the receiver
+    /// `recv`, whose closure has a bound `found` picks, and the positions
+    /// of supertraits from it to the first such bound, breadth first, each
+    /// supertrait at its arguments: a trait applied at two argument lists
+    /// is two bounds. No implementation is consulted. As in
+    /// `Kernel.Program.closureAt`, a cycle of supertraits stops at the fuel
     /// (`Kernel.Program.pathTo`, `core.check.evidence`).
     pub fn path_to(
         &self,
@@ -2358,34 +2359,30 @@ impl<'p> Impls<'p, '_> {
         bs: &[Bound],
         found: &dyn Fn(&Bound) -> bool,
     ) -> Option<(usize, Vec<usize>)> {
-        let mut todo: std::collections::VecDeque<(Bound, usize, Vec<usize>)> = bs
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(k, b)| (b, k, vec![]))
-            .collect();
-        let mut seen: Vec<Bound> = vec![];
-        while let Some((b, k, via)) = todo.pop_front() {
-            if found(&b) {
-                return Some((k, via));
-            }
-            // a cycle of supertraits is refused where traits are declared,
-            // so each bound is expanded once
-            if seen.contains(&b) {
-                continue;
-            }
-            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == b.r#trait) {
-                let mut sigma = vec![("Self".to_string(), recv.clone())];
-                sigma.extend(tr.params.iter().cloned().zip(b.args.iter().cloned()));
-                for (n, sup) in tr.supers.iter().enumerate() {
-                    let mut via = via.clone();
-                    via.push(n);
-                    todo.push_back((sup.subst(&sigma), k, via));
+        bs.iter().enumerate().find_map(|(k, b)| {
+            let mut todo = std::collections::VecDeque::from([(b.clone(), vec![])]);
+            let mut seen: Vec<Bound> = vec![];
+            for _ in 0..self.program.traits.len() + 1 {
+                let (b, via) = todo.pop_front()?;
+                if found(&b) {
+                    return Some((k, via));
                 }
+                if seen.contains(&b) {
+                    continue;
+                }
+                if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == b.r#trait) {
+                    let mut sigma = vec![("Self".to_string(), recv.clone())];
+                    sigma.extend(tr.params.iter().cloned().zip(b.args.iter().cloned()));
+                    for (n, sup) in tr.supers.iter().enumerate() {
+                        let mut via = via.clone();
+                        via.push(n);
+                        todo.push_back((sup.subst(&sigma), via));
+                    }
+                }
+                seen.push(b);
             }
-            seen.push(b);
-        }
-        None
+            None
+        })
     }
 
     /// The evidence for the first bound `found` picks among those the type

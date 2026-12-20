@@ -1746,28 +1746,28 @@ partial def Program.followEv (P : Program) (e : Ev) (j : Nat) : Option Ev :=
     P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
       (evidenceFor i.typeParams rs) s
 
-/-- The position of a bound among `bs`, the bounds of the receiver `recv`,
-and the positions of supertraits from it to the first bound `found` picks,
-breadth first, each supertrait at its arguments as `Program.closureAt`
-gives them: a trait applied at two argument lists is two bounds
-(`core.check.evidence`). No implementation is consulted. -/
+/-- The position of the first of `bs`, the bounds of the receiver `recv`,
+whose closure (`Program.closureAt`) has a bound `found` picks, and the
+positions of supertraits from it to the first such bound, breadth first,
+each supertrait at its arguments: a trait applied at two argument lists is
+two bounds (`core.check.evidence`). No implementation is consulted. As in
+`Program.closureAt`, a cycle of supertraits stops at the fuel. -/
 partial def Program.pathTo (P : Program) (recv : Ty) (bs : List Bound) (found : Bound → Bool) :
     Option (Nat × List Nat) :=
-  go (bs.zipIdx.map fun (b, k) => (b, k, [])) []
+  bs.zipIdx.findSome? fun (b, k) => (go (P.traits.length + 1) [(b, [])] []).map (k, ·)
 where
-  go : List (Bound × Nat × List Nat) → List Bound → Option (Nat × List Nat)
-    | [], _ => none
-    | (b, k, via) :: todo, seen =>
-      if found b then some (k, via)
-      -- a cycle of supertraits is refused where traits are declared, so
-      -- each bound is expanded once
-      else if seen.contains b then go todo seen
+  go : Nat → List (Bound × List Nat) → List Bound → Option (List Nat)
+    | 0, _, _ => none
+    | _ + 1, [], _ => none
+    | fuel + 1, (b, via) :: todo, seen =>
+      if found b then some via
+      else if seen.contains b then go fuel todo seen
       else
         let next := match P.traits.find? (·.name == b.trait) with
           | some t => t.supers.zipIdx.map fun (S, j) =>
-              (S.subst (("Self", recv) :: t.params.zip b.args), k, via ++ [j])
+              (S.subst (("Self", recv) :: t.params.zip b.args), via ++ [j])
           | none => []
-        go (todo ++ next) (b :: seen)
+        go fuel (todo ++ next) (seen ++ [b])
 
 /-- The evidence for the first bound `found` picks among those the type
 parameter `p` brings, from `es`, the evidence for its declared bounds:
