@@ -81,6 +81,10 @@ def check_timeline(row):
                 budget(row, "library-definitions", (24,), "decoded")
                 budget(row, "library-elaboration", (0,), "decoded")
                 budget(row, "library-uses", (512,), "decoded")
+                budget(row, "identity-items", (4, 7), "local")
+                prod, test = records(row, "identity-items")
+                if prod["shared"] <= 0 or prod["shared"] != test["shared"]:
+                    raise RuntimeError(f"missing shared identity index {prod} {test}")
             if names.intersection(("resolve-prefix", "types-prefix")):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:

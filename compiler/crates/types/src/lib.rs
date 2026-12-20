@@ -253,6 +253,7 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    sources: replay::LibrarySources,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
@@ -276,12 +277,14 @@ impl TypesPrefix {
         let resolved = std.resolved();
         let mut sigs = items::collect(resolved, threads);
         sigs.target = std.target();
+        std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
         let reports = reports(&reader, &sigs, &foreign);
         TypesPrefix {
+            sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),
@@ -567,7 +570,12 @@ fn run(
     }
     let table = cache.map(|_| match saved {
         Some(saved) => saved.revisions.clone(),
-        None => std::sync::Arc::new(replay::Revisions::new(resolved, target, identities.clone())),
+        None => std::sync::Arc::new(replay::Revisions::new(
+            resolved,
+            target,
+            identities.clone(),
+            prefix.map(|p| &p.sources),
+        )),
     });
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);

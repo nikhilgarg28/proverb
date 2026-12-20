@@ -5663,3 +5663,99 @@ Storage limited the xtask control to `bench --record --only small`.
 Serial / parallel checking went from 102.98 / 92.86 to 101.73 /
 86.19 ms and erasure from 4.50 / 2.16 to 3.38 / 2.01 ms. The
 control does not restore a prepared resolver prefix.
+
+### M27 — share standard declaration identities
+
+A temporary timed release build of ca9c8a158 split up the first
+type check and Core admission. Across 15 fresh 10K method edits per
+runner, building identities and routing the initial requests took
+about 0.22 / 0.25 ms in production / tests. Preparing the revision
+table took another 0.22 / 0.19 ms. Checking declarations in Core
+took 1.26 / 0.77 ms including 0.64 / 0.40 ms checking primitives.
+The latter includes conversion in the client's extended environment.
+Keep the checks in place. A rule for reusing them needs to establish
+that the extension preserves those judgments.
+
+Freeze all seven identity tables together. Files and items select a
+layer by position. A reverse lookup checks client insertions first,
+as if the two layers had been inserted into the same map. A snapshot
+stores only the standard library's index. Use the original byte
+sequence for revision keys. Memoize the digest of each standard
+source on first use and require the same immutable revision and
+generated suffix to share it. A miss hashes the actual input.
+
+Compare with ca9c8a158 without the temporary probes. Use the
+[startup worker protocol](#m25--share-the-startup-workers) with
+separate prepared sysroots, separate populated Gravel stores, CPUs
+0–3 and two jobs, the packaged LLVM 19 runtime and warm OS caches.
+Run the 10K repeat with a host probe on CPU 4. Median / nearest-rank
+p95 in ms. Exit follows completion once per process.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 13.22 / 15.13 | 58.58 / 67.63 | 59.94 / 69.14 | 6.33 / 7.47 |
+| 100 | AOT | candidate | 8 | 12.68 / 15.29 | 55.15 / 78.41 | 56.51 / 80.14 | 5.33 / 7.84 |
+| 100 | Jitter | baseline | 8 | 12.80 / 47.46 | 37.56 / 459.54 | 38.80 / 461.32 | 5.12 / 10.32 |
+| 100 | Jitter | candidate | 8 | 13.13 / 19.57 | 37.89 / 67.47 | 39.19 / 68.94 | 5.01 / 6.47 |
+| 10,000 | AOT | baseline | 100 | 13.54 / 20.96 | 59.33 / 80.62 | 60.59 / 81.77 | 6.09 / 12.16 |
+| 10,000 | AOT | candidate | 100 | 12.89 / 21.99 | 58.48 / 87.90 | 60.34 / 90.16 | 5.36 / 9.19 |
+| 10,000 | Jitter | baseline | 100 | 12.86 / 19.63 | 40.07 / 63.40 | 41.61 / 65.38 | 5.77 / 11.74 |
+| 10,000 | Jitter | candidate | 100 | 13.29 / 20.68 | 40.70 / 63.47 | 42.10 / 65.73 | 5.93 / 11.72 |
+| 10,000 | AOT | baseline repeat | 100 | 14.45 / 22.28 | 62.49 / 88.47 | 64.19 / 96.05 | 6.43 / 14.97 |
+| 10,000 | AOT | candidate repeat | 100 | 13.82 / 21.68 | 62.59 / 95.11 | 64.27 / 96.39 | 5.96 / 9.79 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.44 / 20.74 | 40.42 / 59.12 | 41.73 / 60.33 | 6.07 / 10.42 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.89 / 23.09 | 40.07 / 55.03 | 41.24 / 56.63 | 5.17 / 10.05 |
+| 100,000 | AOT | baseline | 8 | 12.09 / 18.49 | 58.30 / 77.63 | 59.65 / 79.19 | 5.56 / 7.82 |
+| 100,000 | AOT | candidate | 8 | 14.34 / 30.65 | 62.20 / 406.95 | 63.52 / 418.23 | 5.17 / 74.52 |
+| 100,000 | Jitter | baseline | 8 | 12.73 / 29.52 | 42.21 / 666.60 | 43.44 / 668.12 | 6.44 / 33.42 |
+| 100,000 | Jitter | candidate | 8 | 10.87 / 17.11 | 38.46 / 48.71 | 39.66 / 49.93 | 6.20 / 17.73 |
+| 100 | AOT | baseline warm | 30 | — | 37.32 / 63.16 | 38.77 / 64.41 | 14.23 |
+| 100 | AOT | candidate warm | 30 | — | 38.27 / 74.80 | 39.98 / 76.07 | 15.55 |
+| 100 | Jitter | baseline warm | 30 | — | 7.59 / 21.32 | 8.42 / 23.10 | 11.06 |
+| 100 | Jitter | candidate warm | 30 | — | 7.16 / 21.12 | 8.34 / 22.34 | 12.48 |
+| 10,000 | AOT | baseline warm | 30 | — | 44.51 / 67.87 | 46.04 / 69.00 | 195.06 |
+| 10,000 | AOT | candidate warm | 30 | — | 43.07 / 58.26 | 44.75 / 59.73 | 186.40 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.63 / 11.62 | 8.52 / 12.65 | 170.43 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.66 / 13.36 | 8.68 / 14.04 | 172.24 |
+
+All 200 candidate 10K edits per runner shared 125 library item
+slots with three local production slots and six local test slots.
+The same counts held at 100K and with 128 sibling modules. The
+free function control used two and five local slots. Combined
+median type checking fell from 4.78 to 4.13 ms Jitter and 4.61
+to 3.99 AOT. The lanes partially overlap. Keep this change for
+bounded client work and lower typing cost. It did not establish
+a fresh Jitter latency win.
+
+Pooled first result went from 40.23 / 63.40 to 40.33 / 63.47 ms
+Jitter and 60.64 / 86.30 to 60.18 / 95.11 AOT. Paired median
+differences were +0.14 and −0.41 ms with 97 and 106 faster pairs
+respectively. Through exit went from 47.09 / 76.43 to 48.05 /
+77.21 and 68.78 / 122.59 to 67.41 / 102.96. Process-tree CPU
+went from 77.21 / 114.06 to 76.25 / 110.63 and 91.08 / 145.95
+to 88.79 / 149.81. Warm Jitter median stayed below 10 ms but
+p95 increased from 11.62 to 13.36 ms.
+
+Keep the AOT tail open. The first series' three slowest candidate
+edits spent 219 ms loading production, 201 ms launching and
+initializing, and 177 ms linking respectively. The four slowest
+in the repeat had their longest delays in loading or checking.
+The independent probe cost 3.00–17.61 times its median CPU during
+those edits. The 407 ms 100K AOT edit spent 193 ms linking.
+Eight pairs at each scaling endpoint only give a smoke test.
+Six alternating cold pairs gave first result medians of 1755 to
+1645 ms Jitter and 1580 to 1678 AOT. CPU fell from 2735 to 2569
+and 2649 to 2602 ms respectively.
+
+Storage limited the xtask control to `bench --record --only small`.
+From the prior control, serial / parallel checking went from
+101.73 / 86.19 to 106.14 / 101.47 ms and erasure from 3.38 / 2.01
+to 3.48 / 2.63. These timings start from Core and do not exercise
+the new source identity path.
+
+Adapting the existing mark test to the two layers changed the
+compiler stamp after the benchmark build. In 30 more 10K pairs
+with the final stamp, combined type checking went from 5.00 to
+3.81 ms Jitter and 4.73 to 3.90 AOT. First result went from 39.37 /
+49.71 to 37.87 / 54.78 and 62.30 / 286.86 to 59.93 / 78.48
+respectively. Jitter split evenly across pairs.

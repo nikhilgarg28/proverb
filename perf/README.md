@@ -1298,6 +1298,12 @@ clients. The prepared two-module method edit may materialize at most
 512 rows. All encoded rows still undergo format validation during
 `restore-resolved`. Fixed-width encoding costs about 204 KiB extra on
 the 64-bit little-endian target.
+The `identity-items` record counts item slots in each target's shared
+standard index and its local additions. These are sizes, including
+retained items on live edits. On the fresh two-module method edit
+the two targets must share the library and may have at most four
+production and seven test items in the local layer.
+
 The prelude counts the compiler’s embedded Lean definitions separately from
 the mapped target library. The two-module fresh method edit must read zero
 embedded definitions. The `growth-prefix` interval records the dependencies

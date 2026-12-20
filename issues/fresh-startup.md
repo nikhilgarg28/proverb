@@ -341,3 +341,10 @@ regression. New language features are outside these gates.
   Initialization still costs 12.99 ms, loading and checking the two
   targets 14.19 ms and child execution 6.39 ms. Investigate the fixed
   declaration work in checking. Keep cold throughput and AOT tails open.
+- M27 now [shares the library identity tables](compile-time-log.md#m27--share-standard-declaration-identities)
+  and memoizes source hashes against exact immutable revisions. A
+  fresh method edit uses three production and six test item slots
+  over the shared index. Across 200 pairs, combined type checking
+  fell from 4.78 to 4.13 ms Jitter. First result was flat at about
+  40 ms. Initialization still took 13.43 ms and child execution
+  6.40 ms. The 10K AOT p95 regression remains open.

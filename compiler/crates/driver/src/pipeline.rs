@@ -1503,6 +1503,12 @@ pub fn load_in(
             reuse.signatures.recomputed,
         );
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        if options.timings {
+            let (shared, local) = checked.sigs.identities.item_counts();
+            timings.stages.push(serde_json::json!({
+                "stage": "identity-items", "ms": 0.0, "shared": shared, "local": local
+            }));
+        }
         if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
