@@ -28,11 +28,19 @@ pub(super) fn api() -> &'static Api {
 }
 
 fn load() -> Result<Api> {
-    // SAFETY: Use the same system LLVM 19 shared library as the linked
-    // C bindings. The process-wide API owns it for all engine lifetimes.
-    let library =
-        unsafe { Library::new("libLLVM.so.19.1").or_else(|_| Library::new("libLLVM-19.so")) }
-            .context("loading LLVM 19 for ORC")?;
+    // The demo emits objects with directly linked LLVM. Its target
+    // registry must be the same one that we initialize below.
+    // SAFETY: Use an LLVM 19 library exporting the checked ORC C
+    // bindings. The process-wide API owns it for all engine lifetimes.
+    let library = unsafe {
+        let system = || Library::new("libLLVM.so.19.1").or_else(|_| Library::new("libLLVM-19.so"));
+        if cfg!(any(test, feature = "demo")) {
+            system()
+        } else {
+            Library::new("libjitter-orc-19.so").or_else(|_| system())
+        }
+    }
+    .context("loading LLVM 19 for ORC")?;
     let api = Api::resolve(library)?;
     let (mut major, mut minor, mut patch) = (0, 0, 0);
     // SAFETY: The three version outputs point to live unsigned integers.
@@ -50,6 +58,15 @@ fn load() -> Result<Api> {
         (api.LLVMInitializeX86AsmParser)();
     }
     Ok(api)
+}
+
+#[test]
+fn demo_and_orc_share_target_registration() {
+    initialize().unwrap();
+    assert!(std::ptr::fn_addr_eq(
+        api().LLVMInitializeX86Target,
+        LLVMInitializeX86Target as unsafe extern "C" fn(),
+    ));
 }
 
 macro_rules! bindings {

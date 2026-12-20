@@ -391,7 +391,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 # Check the coordinator after a real result. The ORC worker
                 # has its own address space and may load LLVM there.
                 mappings = Path(f"/proc/{process.pid}/maps").read_bytes()
-                if b"/libLLVM-" in mappings or b"/libLLVM.so" in mappings:
+                if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so", b"/libjitter-orc-")):
                     raise RuntimeError(f"{mode} coordinator loaded LLVM")
             if args.fresh and args.ranges and not i:
                 snapshot = row["snapshot"]

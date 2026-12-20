@@ -5399,3 +5399,88 @@ Six alternating cold pairs gave 1829 to 1757 ms AOT and 1642 to
 Storage limited xtask to small. From the preceding control, checking
 went from 125.17 / 111.43 to 103.58 / 110.47 ms serial / parallel,
 erasure from 3.30 / 2.41 to 5.42 / 3.40 ms. No change to either pass.
+
+### M29 — Package LLVM for the ORC worker
+
+On Debian 13 x86-64, 50 fresh processes timed only the dynamic load
+of system LLVM 19.1.7 at 17.64 / 24.70 ms median / p95. Z3 alone took
+1.13 / 1.89. A private library linked with LLD from the corresponding
+static archives reduced LLVM loading to 2.57 / 3.29 over 40 processes.
+A loader-path experiment using the same release executable on both
+sides of 70 pairs reduced 10K fresh Jitter first result from 51.09 to
+46.84 ms and CPU from 100.97 to 83.60 ms. ORC mostly overlaps the
+compiler, so only part of the CPU saving reaches the user.
+
+The [packaging script](../jitter/README.md#optional-smaller-orc-runtime)
+uses GNU ld and checks the exact export list. The runtime is 29,034,048
+bytes alongside a 129,673,080 byte system LLVM. It keeps LLJIT, the x86
+target and the same ORC APIs. The coordinator, emitted objects,
+verification and artifact keys are unchanged. System LLVM remains the
+fallback. The measured speedup requires the packaged runtime.
+
+Compare 300eeec6d with the release driver using this runtime. Same two
+jobs on CPUs 0–3, two modules, explicit method range edits, prepared
+sysroot, warm OS cache, separate Gravel stores. Alternate baseline and
+candidate, retain all samples. Times in ms, median / p95. Exit is the
+additional wait after completion.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 12.04 / 15.20 | 56.33 / 66.22 | 57.87 / 67.51 | 5.64 / 6.09 |
+| 100 | AOT | candidate | 8 | 13.20 / 15.72 | 55.54 / 69.26 | 56.97 / 70.60 | 5.45 / 6.83 |
+| 100 | Jitter | baseline | 8 | 13.11 / 29.67 | 42.91 / 362.07 | 44.22 / 363.21 | 6.56 / 11.01 |
+| 100 | Jitter | candidate | 8 | 12.41 / 15.69 | 36.27 / 43.18 | 37.50 / 44.36 | 5.55 / 6.26 |
+| 10,000 | AOT | baseline | 100 | 13.04 / 17.01 | 58.68 / 84.22 | 59.99 / 85.75 | 5.77 / 8.99 |
+| 10,000 | AOT | candidate | 100 | 13.12 / 20.26 | 59.09 / 234.53 | 60.75 / 235.61 | 5.81 / 11.90 |
+| 10,000 | Jitter | baseline | 100 | 13.22 / 20.79 | 45.02 / 72.19 | 46.18 / 73.40 | 6.27 / 10.97 |
+| 10,000 | Jitter | candidate | 100 | 12.94 / 18.39 | 40.32 / 58.99 | 41.50 / 61.68 | 5.53 / 10.91 |
+| 10,000 | AOT | baseline repeat | 100 | 12.95 / 21.49 | 60.53 / 96.84 | 61.88 / 98.83 | 5.87 / 10.53 |
+| 10,000 | AOT | candidate repeat | 100 | 12.71 / 18.75 | 61.21 / 80.65 | 62.50 / 81.85 | 5.87 / 11.02 |
+| 10,000 | Jitter | baseline repeat | 100 | 12.00 / 16.95 | 42.93 / 55.04 | 44.25 / 56.44 | 4.65 / 7.47 |
+| 10,000 | Jitter | candidate repeat | 100 | 11.95 / 15.60 | 37.54 / 47.86 | 38.79 / 49.15 | 3.88 / 6.67 |
+| 100,000 | AOT | baseline | 8 | 18.82 / 31.68 | 81.23 / 570.46 | 82.90 / 573.15 | 6.71 / 19.54 |
+| 100,000 | AOT | candidate | 8 | 15.82 / 21.26 | 75.90 / 87.33 | 78.12 / 88.60 | 6.92 / 10.94 |
+| 100,000 | Jitter | baseline | 8 | 14.06 / 31.44 | 50.80 / 65.87 | 51.98 / 66.97 | 6.94 / 12.40 |
+| 100,000 | Jitter | candidate | 8 | 11.64 / 15.66 | 43.24 / 46.27 | 44.47 / 47.75 | 5.74 / 8.49 |
+| 100 | AOT | baseline warm | 30 | — | 35.41 / 72.72 | 37.04 / 74.01 | 10.36 |
+| 100 | AOT | candidate warm | 30 | — | 35.26 / 58.37 | 36.64 / 59.65 | 12.02 |
+| 100 | Jitter | baseline warm | 30 | — | 6.77 / 8.02 | 7.89 / 8.99 | 12.01 |
+| 100 | Jitter | candidate warm | 30 | — | 6.58 / 10.14 | 7.65 / 11.45 | 9.28 |
+| 10,000 | AOT | baseline warm | 30 | — | 39.99 / 142.12 | 41.19 / 144.29 | 196.77 |
+| 10,000 | AOT | candidate warm | 30 | — | 38.68 / 46.52 | 39.87 / 48.39 | 179.48 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.64 / 22.19 | 8.65 / 24.20 | 182.71 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.67 / 12.28 | 8.65 / 13.57 | 186.30 |
+
+Across 200 10K pairs, Jitter first result fell from 43.84 / 68.21
+to 38.81 / 54.66 ms, faster in 156 pairs. Through exit went from
+50.73 / 80.84 to 44.73 / 62.88 ms. CPU fell from 88.28 / 131.67
+to 71.03 / 93.62 ms, lower in 191 pairs. Median worker ORC went
+from 17.63 to 3.60 ms, acquisition wait from 1.57 to 0.07,
+compiler loads and checks from 16.09 to 14.65, children from 6.66
+to 5.94. Initialization still took 12.36 ms. The fastest
+candidate took 28.92 ms. The median remains
+above target.
+
+AOT went from 59.50 / 94.31 to 60.23 / 95.99 ms, through exit
+66.79 / 100.70 to 68.15 / 105.52, CPU 87.15 / 125.48 to
+89.61 / 131.51. First series candidate tails included 256 ms
+linking and 111 ms production load on different edits. The repeat
+reversed the p95 shift. A separate CPU probe on CPU 4 recorded
+3.03–3.97 times its usual CPU cost during the four slowest AOT
+edits of the repeat, all baseline. The probe does not explain the
+first series. Keep AOT tails open. Neither AOT path loads ORC.
+
+Six alternating 10K cold pairs gave AOT medians of 1596 to 1618 ms
+and Jitter 1665 to 1568, CPU 2534 to 2512 and 2569 to 2516.
+Storage limited xtask to small. Serial / parallel checking went from
+103.58 / 110.47 to 102.82 / 87.25 ms and erasure from 5.42 / 3.40
+to 3.35 / 1.44. No changes to either pass.
+
+The demo emitter calls full LLVM directly. Loading the smaller ORC
+runtime there initialized the wrong target registry and failed 11
+tests. Keep demo builds and unit tests on system LLVM and assert
+that both registration pointers agree. With that fix and the runtime
+installed, all 26 unit tests and the embedding example passed. A
+further 25 release pairs with coordinator mapping checks gave Jitter
+45.88 / 90.18 to 43.45 / 61.00 ms and AOT 64.54 / 192.90 to
+62.94 / 85.56. The paired median Jitter difference was −5.19 ms.

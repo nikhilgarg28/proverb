@@ -1343,6 +1343,12 @@ The incremental suite passes `--check-lazy-llvm` on the Linux unchanged
 fixture. After each runner's first result the harness inspects the living
 coordinator's mappings. Neither Cranelift AOT nor isolated Jitter needs
 LLVM in the coordinator. The separate ORC worker loads it at initialization.
+The check covers both system LLVM and the [optional ORC runtime](../jitter/README.md#optional-smaller-orc-runtime).
+Record which runtime is installed for fresh comparisons. To measure the
+packaged runtime, build it as documented and set the loader path before
+running the suite. Confirm the change in `jitter.worker_orc`. Both sides
+of a paired benchmark inherit the same loader path, so a baseline built
+before support for this runtime still uses system LLVM.
 The check runs outside the timed request. Benchmarks omit this flag.
 
 On the first valid request of a Jitter session, `jitter.prestart` measures

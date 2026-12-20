@@ -8,7 +8,8 @@ independently. Neither crate depends on the Proverb compiler.
 
 From this directory, use stable Rust with the LLVM 19 shared library on the
 loader path. The engine loads LLVM when it creates its first ORC session
-in a process. It tries `libLLVM.so.19.1` and then `libLLVM-19.so`. It resolves
+in a process. It tries `libjitter-orc-19.so`, `libLLVM.so.19.1` and
+`libLLVM-19.so` in order. It resolves
 the required symbols and checks the major version before registering the
 target. In isolated mode only the worker needs ORC. The optional demo
 compiler and unit tests also require `libLLVM-19.so` on the linker path
@@ -28,6 +29,26 @@ The [fixture CLI](../spikes/jitter/README.md) exercises the engine with a
 small unary language. Run its integration suite with
 `cargo test --locked --manifest-path ../spikes/jitter/Cargo.toml`.
 The optional `demo` feature provides the example compiler.
+
+## Optional smaller ORC runtime
+
+For frequent fresh launches, build a private shared library from LLVM's
+static archives. This keeps the linker and x86 target that LLJIT uses
+and limits exports to the C bindings in `src/orc/api.rs`. On Debian 13
+use `llvm-19-dev`, GNU g++ and binutils, Python 3 and the zlib and zstd
+development packages. From this directory run
+
+```sh
+python3 build-orc.py "$PWD/target/orc"
+export LD_LIBRARY_PATH="$PWD/target/orc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Rebuild after changing the bindings. The script verifies the dynamic
+exports before replacing the library. If the loader opens the library
+but a symbol or version check fails, Jitter reports the error. Remove
+the directory from the loader path to return to system LLVM. The
+demo feature and unit tests always use full LLVM for ORC and code
+generation so the two share one target registry.
 
 ## Embedding
 
