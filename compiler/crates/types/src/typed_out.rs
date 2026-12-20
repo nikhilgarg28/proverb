@@ -172,14 +172,16 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     if let Some(owner) = f.owner {
         // A reserved ABI symbol carries the trusted accessor's identity
         // through Core. No source identifier can spell this symbol.
-        if f.ret_mode == Mode::Shr {
-            let file = resolved.world.file(f.file);
-            if resolved.world.in_std(file.module)
-                && proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text).as_deref()
-                    == Some("ref.deref")
-            {
-                return "$ref.deref".into();
-            }
+        let file = resolved.world.file(f.file);
+        if resolved.world.in_std(file.module)
+            && let Some(item) =
+                proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
+            && matches!(
+                item.as_str(),
+                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+            )
+        {
+            return format!("${item}");
         }
         return format!("{}::{}", impl_path(resolved, sigs, owner), f.name);
     }
@@ -3591,9 +3593,6 @@ impl<'a> Emit<'a> {
         let Some(lending) = self.body.lends.get(&n.index()) else {
             return unsupported(n, "a user-defined scope");
         };
-        if lending.mode != Mode::Shr {
-            return unsupported(n, "a `lend_mut` scope");
-        }
         let place = Box::new(self.expr(self.node(lending.place))?);
         let Some(pattern) = n.children().find(|p| is_pattern(p.kind())) else {
             return unsupported(n, "a lending scope without a binding");
@@ -3624,7 +3623,7 @@ impl<'a> Emit<'a> {
         };
         self.local_index.insert(scope, key);
         let idx = self.index_arg(n, index)?;
-        let path = self.lang_path("alive");
+        let path = self.path(item_path(self.resolved, self.sigs, lending.token));
         let pin_ty = self.intern(t::Ty::Adt {
             path,
             args: vec![],
@@ -3641,6 +3640,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a lending scope without a body");
         };
         Ok(t::ExprKind::Lend {
+            exclusive: lending.mode == Mode::Mut,
             place,
             key,
             pin,

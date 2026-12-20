@@ -995,8 +995,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.sig f.callee | throw (noSig f.callee)
     let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
-      let [.shr (.loc x), .val (.move q)] := as
-        | throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
+      let (x, q) ← match as with
+        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)] => pure (x, q)
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       let (rq, _, _) ← place K D O S q
       need (h.entered && h.pinned == some rq && h.exitFn == some f)
@@ -1744,9 +1745,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")
     let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
-    need (l.access == .lent false) (err "core.check.enter" "the hold is not of mode &")
+    let exclusive := fs.params.head?.any (fun p => p.2.1 == .mut)
+    need (l.access == .lent exclusive) (err "core.check.enter" "the hold is not of mode &")
     let .whole t := l.content | throw (err "core.check.enter" "the held place is not whole")
-    let [(self, .shr, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
+    let [(self, mode, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
+    need (mode != .val) (err "core.check.enter" "enter takes &self alone")
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")

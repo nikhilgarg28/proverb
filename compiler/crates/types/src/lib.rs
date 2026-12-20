@@ -18,11 +18,11 @@ mod founded;
 pub mod identity;
 pub mod items;
 pub mod keys;
+mod lending;
 pub mod logical_access;
 mod members;
 mod projection;
 mod queries;
-pub mod receiver_lending;
 pub mod record;
 mod recursive;
 pub mod replay;
@@ -211,8 +211,6 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
-    /// Names that can require the shared receiver expansion pass.
-    pub shared_receivers: std::collections::HashSet<String>,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
@@ -241,12 +239,7 @@ impl TypesPrefix {
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
         let reports = reports(&reader, &sigs, &foreign);
-        let inside = body_context(Reader::new(resolved), &sigs, &foreign, false).shared_reference;
-        let shared_receivers = receiver_lending::shared_methods(&sigs, inside.map(|p| p.0))
-            .map(|f| f.name.clone())
-            .collect();
         TypesPrefix {
-            shared_receivers,
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),
@@ -433,17 +426,12 @@ fn body_context<'r>(
     locals: bool,
 ) -> check::Cx<'r> {
     let resolved = reader.resolved();
-    let reference = |name| {
-        let id = resolved.world.lang_item(name)?;
-        let key = sigs.adts.get(&id)?.generics.first()?.opaque_index?;
-        Some((id, key))
-    };
+    let protocols = ["lend", "lend_mut"].map(|name| lending::protocol(resolved, sigs, name));
     check::Cx {
         foreign,
         reader,
         sigs,
-        shared_reference: reference("ref"),
-        mutable_reference: reference("ref_mut"),
+        protocols,
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
