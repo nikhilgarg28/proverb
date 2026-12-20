@@ -2921,9 +2921,12 @@ fn main() -> u32 {
     );
     w.write(
         "src/main.prvb",
-        "fn f() -> usize needs(&Abort) { (0u32..8u32).count() } fn main() {}",
+        "fn main() -> u32 needs(Abort) {
+            if (1u32..5u32).count() == 4usize { 42 } else { 1 }
+        }",
     );
-    success(w.run(&["check"]));
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
 #[test]
