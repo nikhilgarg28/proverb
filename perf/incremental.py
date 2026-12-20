@@ -74,7 +74,7 @@ def check_timeline(row):
             signatures, = records(row, "library-signatures", 1)
             if not 0 < signatures["eager"] <= signatures["decoded"] <= signatures["rows"]:
                 raise RuntimeError(f"inconsistent library signature counts {signatures}")
-            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses"):
+            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses", "library-syntax"):
                 table, = records(row, name, 1)
                 if not 0 <= table["decoded"] < table["rows"]:
                     raise RuntimeError(f"lost demand-driven loading {table}")
@@ -92,6 +92,8 @@ def check_timeline(row):
                     raise RuntimeError(f"excess signature demand {signatures}")
                 budget(row, "library-elaboration", (0,), "decoded")
                 budget(row, "library-uses", (512,), "decoded")
+                # Indexed syntax reads should never request a whole-file array.
+                budget(row, "library-syntax", (0,), "decoded")
                 budget(row, "identity-items", (4, 7), "local")
                 prod, test = records(row, "identity-items")
                 if prod["shared"] <= 0 or prod["shared"] != test["shared"]:

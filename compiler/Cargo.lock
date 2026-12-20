@@ -1338,6 +1338,8 @@ dependencies = [
 name = "proverb-resolve"
 version = "0.0.0"
 dependencies = [
+ "bytes",
+ "postcard",
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
@@ -1362,6 +1364,7 @@ dependencies = [
 name = "proverb-syntax"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "proverb-diag",
  "serde",
 ]
@@ -1371,6 +1374,7 @@ name = "proverb-sysroot"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "bytes",
  "postcard",
  "proverb-core",
  "proverb-elab",

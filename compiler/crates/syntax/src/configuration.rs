@@ -772,7 +772,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
             body_parent: None,
             directory: Default::default(),
             offsets: None,
-            elems: selector.elems.into(),
+            elems: std::sync::Arc::new(crate::tree::Elements::Live(selector.elems)),
         },
         diags: selector.diags,
         comments: parsed.comments,

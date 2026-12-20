@@ -72,3 +72,9 @@ pub(crate) fn pad16(out: &mut Vec<u8>) {
         out.push(0);
     }
 }
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}

@@ -134,9 +134,19 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
         if options.timings {
             if options.standard.is_none() {
                 if i == 0 {
-                    let (rows, decoded) = proverb_sysroot::prefix(options.target)
+                    let prefix = proverb_sysroot::prefix(options.target);
+                    let (rows, copied) = prefix
                         .resolved
-                        .use_image_work();
+                        .resolved()
+                        .world
+                        .files
+                        .iter()
+                        .map(|f| f.parsed.tree.image_work())
+                        .fold((0, 0), |(a, b), (n, m)| (a + n, b + m));
+                    timings.stages.push(
+                        serde_json::json!({"stage":"library-syntax","rows":rows,"decoded":copied}),
+                    );
+                    let (rows, decoded) = prefix.resolved.use_image_work();
                     timings.stages.push(
                         serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),
                     );

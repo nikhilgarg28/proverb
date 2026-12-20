@@ -1471,3 +1471,10 @@ check a nonempty set and the test target to reuse exactly that set.
 Core's program admission tests also change an inductive declaration,
 add a primitive with a wrong obligation and attach a body to a library
 primitive. An unchanged live environment can bypass this pass entirely.
+
+On the first request with a prepared frontend, `library-syntax` reports
+the total number of mapped syntax rows. Its `decoded` field counts rows
+expanded into full file arrays by bulk access. It excludes validation
+and individual node reads. A fresh projected edit must leave that count
+at zero. The syntax image test deliberately requests a bulk view after
+an edit and checks invalid rows even outside the accessed subtree.

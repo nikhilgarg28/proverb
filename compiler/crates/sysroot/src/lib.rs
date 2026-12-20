@@ -241,12 +241,12 @@ impl Prefix {
     // them together only in the trusted toolchain image, never a project KV.
     fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
         Ok(pair(
-            &postcard::to_allocvec(&self.resolved)?,
+            &self.resolved.write_image()?,
             &self.types.encode_library()?,
         ))
     }
 
-    fn read(target: Target, bytes: &[u8], trace: &Startup<'_>) -> Option<Self> {
+    fn read(target: Target, bytes: &Bytes, trace: &Startup<'_>) -> Option<Self> {
         let image = container::open(bytes)?;
         if image.header
             != (Header {
@@ -262,7 +262,9 @@ impl Prefix {
         let (names, signatures) = trace.join(
             || {
                 trace.measure("restore-resolved", names.len(), || {
-                    postcard::from_bytes::<proverb_resolve::StdPrefix>(names).ok()
+                    proverb_resolve::StdPrefix::read_image(
+                        bytes::Bytes::from_owner(bytes.clone()).slice_ref(names),
+                    )
                 })
             },
             || {
@@ -718,8 +720,11 @@ mod tests {
                 )
             };
             let image = packed(&bytes);
-            let restored = Prefix::read(target, &image, &Startup::default())
+            let restored = Prefix::read(target, &Bytes::from(image), &Startup::default())
                 .expect("restore shipped frontend");
+            for file in &restored.resolved.resolved().world.files {
+                assert_eq!(file.parsed.tree.image_work(), (file.parsed.tree.len(), 0));
+            }
             let (rows, decoded) = restored.resolved.use_image_work();
             assert!(rows > 0);
             assert_eq!(decoded, 0);
@@ -738,14 +743,30 @@ mod tests {
             assert_eq!(restored.resolved.use_image_work(), (rows, rows));
             let mut bad = bytes;
             *bad.last_mut().unwrap() ^= 1;
-            assert!(Prefix::read(target, &packed(&bad), &Startup::default()).is_none());
-            assert!(Prefix::read(target, &packed(&bad[..12]), &Startup::default()).is_none());
+            assert!(
+                Prefix::read(target, &Bytes::from(packed(&bad)), &Startup::default()).is_none()
+            );
+            assert!(
+                Prefix::read(
+                    target,
+                    &Bytes::from(packed(&bad[..12])),
+                    &Startup::default()
+                )
+                .is_none()
+            );
         }
     }
 
     fn round_trip(library: &Library) {
         let bytes = library.write().unwrap();
-        assert!(Prefix::read(library.target, &bytes, &Startup::default()).is_some());
+        assert!(
+            Prefix::read(
+                library.target,
+                &Bytes::from(bytes.clone()),
+                &Startup::default()
+            )
+            .is_some()
+        );
         let back =
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert!(back.kernel.is_some());
@@ -806,7 +827,9 @@ mod tests {
                     file(Path::new("."), other)
                 );
                 assert!(decode(Bytes::from(bytes.clone()), other).is_none());
-                assert!(Prefix::read(other, &bytes, &Startup::default()).is_none());
+                assert!(
+                    Prefix::read(other, &Bytes::from(bytes.clone()), &Startup::default()).is_none()
+                );
             }
         }
         // Rebuild a valid container with identical sections. A damaged
@@ -847,7 +870,14 @@ mod tests {
             .collect();
         let old = container::write(stale, &sections);
         assert!(container::open(&old).is_some());
-        assert!(Prefix::read(library.target, &old, &Startup::default()).is_none());
+        assert!(
+            Prefix::read(
+                library.target,
+                &Bytes::from(old.clone()),
+                &Startup::default()
+            )
+            .is_none()
+        );
         for threads in [1, 4] {
             let observe = |name, _, _, _| {
                 if name != "prepared-image" {

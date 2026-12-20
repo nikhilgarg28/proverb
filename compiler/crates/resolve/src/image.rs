@@ -25,51 +25,70 @@ impl Serialize for File {
     }
 }
 
+// Match File's serialized tuple, borrowing the node block until we
+// can bind its range to the exact immutable owner used for decoding.
+#[derive(Deserialize)]
+struct StoredFile<'a> {
+    module: super::ModuleId,
+    path: String,
+    text: &'a str,
+    syntax: &'a [u8],
+    ordinals: Option<Vec<(u32, u32)>>,
+    expansion: Option<proverb_syntax::Expansion>,
+    expanded_derives: Box<[u32]>,
+}
+
+impl StoredFile<'_> {
+    fn bind(self, mut parsed: Parsed) -> File {
+        parsed.ordinals = self.ordinals.map(Into::into);
+        File {
+            module: self.module,
+            path: self.path,
+            text: self.text.into(),
+            parsed,
+            expansion: self.expansion,
+            expanded_derives: self.expanded_derives,
+        }
+    }
+}
 impl<'de> Deserialize<'de> for File {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let (module, path, text, bytes, ordinals, expansion, expanded_derives): (
-            _,
-            _,
-            &str,
-            &[u8],
-            _,
-            _,
-            _,
-        ) = Deserialize::deserialize(deserializer)?;
-        let mut parsed = Parsed::decode_clean(text, bytes)
+        let file = StoredFile::deserialize(deserializer)?;
+        let parsed = Parsed::decode_clean(file.text, file.syntax)
             .ok_or_else(|| serde::de::Error::custom("invalid library syntax"))?;
-        let ordinals: Option<Vec<_>> = ordinals;
-        parsed.ordinals = ordinals.map(Into::into);
-        Ok(File {
-            module,
-            path,
-            text: text.into(),
-            parsed,
-            expansion,
-            expanded_derives,
-        })
+        Ok(file.bind(parsed))
     }
 }
 
-impl Serialize for StdPrefix {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+impl StdPrefix {
+    /// Keep file payloads separate from owned world metadata. Only the
+    /// toolchain writer pays for splitting them out.
+    pub fn write_image(&self) -> Result<Vec<u8>, postcard::Error> {
         let r = &self.resolved;
-        (self.target, &r.world, &r.files, &r.trait_imports).serialize(s)
+        let mut world = r.world.clone();
+        let sources = std::mem::take(&mut world.files);
+        postcard::to_allocvec(&(self.target, world, &r.files, &r.trait_imports, sources))
     }
-}
-impl<'de> Deserialize<'de> for StdPrefix {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (target, mut world, files, trait_imports): (
+
+    pub fn read_image(image: bytes::Bytes) -> Option<Self> {
+        type Image<'a> = (
             Target,
             World,
             Vec<FileNames>,
             Vec<TraitImport>,
-        ) = Deserialize::deserialize(d)?;
-        if files.len() != world.files.len() {
-            return Err(serde::de::Error::custom("library file count"));
+            Vec<StoredFile<'a>>,
+        );
+        let ((target, mut world, files, trait_imports, sources), tail) =
+            postcard::take_from_bytes::<Image>(&image).ok()?;
+        if !tail.is_empty() || !world.files.is_empty() || files.len() != sources.len() {
+            return None;
+        }
+        for source in sources {
+            let parsed = Parsed::decode_library(source.text, image.slice_ref(source.syntax))?;
+            world.files.push(source.bind(parsed));
         }
         world.prelude = world.find_prelude();
-        Ok(Self::alone(
+        Some(Self::alone(
             Resolved {
                 epoch: None,
                 revision: None,
