@@ -163,7 +163,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
-    pub(crate) constraints: body::Constraints,
+    constraints: Sharing,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -176,7 +176,33 @@ pub(crate) struct RuntimeStatic<'p> {
     pub(crate) storage: ty::RTy,
 }
 
+// Retained revisions need reverse edges for future invalidation. A
+// projection is immutable and can discover the same fixed point one
+// reachable component at a time. Its graph is never used for replay.
+enum Sharing {
+    Complete(body::Constraints),
+    Projected(std::sync::Mutex<body::Constraints>),
+}
+impl Sharing {
+    fn into_complete(self) -> body::Constraints {
+        match self {
+            Self::Complete(graph) => graph,
+            Self::Projected(_) => unreachable!("a projected graph cannot be published"),
+        }
+    }
+}
+
 impl<'p> Cx<'p> {
+    fn forced(&self, name: &str) -> bool {
+        match &self.constraints {
+            Sharing::Complete(graph) => graph.contains(name),
+            Sharing::Projected(graph) => graph
+                .lock()
+                .expect("sharing constraints")
+                .demand(self, name),
+        }
+    }
+
     fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
         self.runtime_signature(self.fn_id(name)?)
     }
@@ -223,7 +249,7 @@ impl<'p> Cx<'p> {
             functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
-            constraints: Default::default(),
+            constraints: Sharing::Complete(Default::default()),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -441,7 +467,7 @@ impl Specialization {
     /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
     /// the policy.
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.constraints.contains(name) {
+        if cx.forced(name) {
             return Compile::Specialized;
         }
         match self {

@@ -78,7 +78,7 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Specialization,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy, None, false).map(|(plan, _)| plan)
     }
 
     /// Live checking supplies changes only under an unchanged declaration
@@ -93,6 +93,7 @@ impl<'p> Erasure<'p> {
             super::functions::Rows,
             &c::check::Changes,
         )>,
+        projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
@@ -115,9 +116,11 @@ impl<'p> Erasure<'p> {
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
                 changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
-                graph
+                super::Sharing::Complete(graph)
+            } else if projected {
+                super::Sharing::Projected(Default::default())
             } else {
-                body::Constraints::new(&cx)
+                super::Sharing::Complete(body::Constraints::new(&cx))
             };
         }
         Ok((Self { cx, policy }, changed))
