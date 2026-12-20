@@ -6219,3 +6219,90 @@ The recorded small xtask standalone serial / parallel checks took
 `bench-run --only small` for six alternating pairs on CPUs 0–3.
 Median checking 120.33 / 108.45 → 114.71 / 95.34 and erasure
 3.78 / 2.68 → 3.81 / 2.60 ms. These measure standalone stages.
+
+### M29 — Send promoted objects with the link request
+
+Previously the host sent a symbol and waited for the template to ask
+for the bytes it already held from the child's successful link. Send
+the validated object once on the private stream after passing its
+descriptor. The template takes the bytes once for the expected symbol.
+The host still checks the returned name. Frame length and metadata
+together, with a vectored write for raw object or data payloads. Handle
+short writes in either slice. No changes to qualification or ORC linking.
+
+On the two-module 100-function method fixture, ten fresh edits plus
+the cold seed under `strace -f -c` made 2,552 → 539 sendto calls,
+0 → 330 writev and 3,073 → 2,319 recvfrom calls. This includes the
+whole process tree. Do not use traced latency. In a separate 60-pair
+10K diagnostic run with PROVERB_JITTER_TIMINGS=1 the median time in
+the promotion callback fell from 1.87 to 1.30 ms. The staged read
+now precedes that callback, so the difference includes a change in
+attribution. The entire child phase moved from 4.82 to 4.77 ms.
+
+Compare against 805cc240d using the
+[startup worker protocol](#m25--share-the-startup-workers). Use
+release builds with one prepared sysroot, separate Gravel stores,
+two jobs on CPUs 0–3, two modules and explicit method edits. Use the
+packaged LLVM runtime. Alternate order and run the 10K repeat with a
+CPU 4 probe. Median / nearest-rank p95 in ms. Exit is the additional
+wait after completion, once per session on warm runs.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 8 | 11.94 / 157.12 | 56.08 / 911.16 | 58.11 / 912.84 | 5.53 / 8.35 |
+| 100 | AOT | candidate | 8 | 11.99 / 22.75 | 54.41 / 82.07 | 56.17 / 83.56 | 5.51 / 10.27 |
+| 100 | Jitter | baseline | 8 | 12.06 / 15.07 | 35.16 / 40.15 | 36.36 / 41.46 | 4.62 / 5.81 |
+| 100 | Jitter | candidate | 8 | 12.73 / 19.25 | 37.51 / 39.58 | 38.91 / 40.94 | 6.09 / 8.27 |
+| 10,000 | AOT | baseline | 100 | 14.00 / 20.68 | 60.74 / 89.29 | 62.55 / 90.65 | 6.55 / 12.92 |
+| 10,000 | AOT | candidate | 100 | 13.87 / 19.25 | 61.63 / 157.04 | 63.22 / 182.22 | 6.50 / 23.48 |
+| 10,000 | Jitter | baseline | 100 | 12.29 / 17.84 | 36.09 / 60.33 | 37.42 / 61.83 | 5.58 / 11.67 |
+| 10,000 | Jitter | candidate | 100 | 12.82 / 17.91 | 35.39 / 47.75 | 36.96 / 49.41 | 5.10 / 10.03 |
+| 10,000 | AOT | baseline repeat | 100 | 13.71 / 17.76 | 58.85 / 85.85 | 60.37 / 87.73 | 5.93 / 9.64 |
+| 10,000 | AOT | candidate repeat | 100 | 13.27 / 18.17 | 57.69 / 82.69 | 59.24 / 84.40 | 6.10 / 9.41 |
+| 10,000 | Jitter | baseline repeat | 100 | 13.33 / 17.76 | 36.85 / 51.22 | 38.54 / 53.90 | 5.45 / 10.39 |
+| 10,000 | Jitter | candidate repeat | 100 | 13.25 / 18.54 | 36.75 / 46.55 | 38.36 / 48.04 | 4.93 / 8.97 |
+| 100,000 | AOT | baseline | 8 | 14.35 / 20.29 | 63.02 / 80.57 | 64.50 / 82.00 | 6.62 / 11.42 |
+| 100,000 | AOT | candidate | 8 | 14.01 / 20.82 | 64.25 / 71.53 | 65.74 / 74.28 | 6.90 / 10.92 |
+| 100,000 | Jitter | baseline | 8 | 14.65 / 18.64 | 42.47 / 66.61 | 44.06 / 68.76 | 6.35 / 7.43 |
+| 100,000 | Jitter | candidate | 8 | 15.60 / 19.97 | 42.91 / 59.13 | 44.21 / 62.09 | 6.92 / 11.26 |
+| 100 | AOT | baseline warm | 30 | — | 42.09 / 65.30 | 43.56 / 66.70 | 16.74 |
+| 100 | AOT | candidate warm | 30 | — | 41.50 / 58.95 | 44.72 / 60.79 | 13.44 |
+| 100 | Jitter | baseline warm | 30 | — | 8.40 / 14.94 | 10.14 / 16.64 | 12.29 |
+| 100 | Jitter | candidate warm | 30 | — | 7.88 / 11.52 | 9.45 / 12.92 | 17.16 |
+| 10,000 | AOT | baseline warm | 30 | — | 42.50 / 66.37 | 43.74 / 67.52 | 200.38 |
+| 10,000 | AOT | candidate warm | 30 | — | 41.50 / 55.34 | 43.10 / 56.60 | 236.60 |
+| 10,000 | Jitter | baseline warm | 30 | — | 7.60 / 10.13 | 8.75 / 11.37 | 208.19 |
+| 10,000 | Jitter | candidate warm | 30 | — | 7.76 / 10.90 | 8.98 / 11.99 | 228.14 |
+
+Across 200 pairs the Jitter child phase took 5.23 / 9.70 → 5.10 /
+8.17 ms, paired median −0.12 ms, faster in 110 pairs. First result
+36.42 / 58.21 → 36.17 / 47.75, through exit 43.48 / 67.77 → 42.76 /
+58.08 and CPU 70.68 / 94.00 → 70.32 / 88.95. Warm Jitter first result
+7.60 / 10.13 → 7.76 / 10.90. The reliable gain is fewer socket calls.
+Initialization and compiler passes still took 13.10 and 11.35 ms.
+
+AOT first result 59.56 / 89.19 → 59.64 / 127.40, through exit 68.21 /
+96.90 → 68.18 / 182.74 and CPU 88.44 / 132.00 → 89.12 / 207.63.
+AOT does not use the Jitter transport. The first run's candidate
+p95 was 157.04 and the controlled repeat gave 82.69. Keep every sample.
+
+Across 14 alternating cold 10K pairs Jitter first result was 1,832 →
+1,953 ms and CPU 2,843 → 2,946 ms. Median paired differences were
+−7 and +45 ms. AOT first result 1,999 → 1,886 ms and CPU 3,082 →
+2,941 ms, median paired changes +53 and +231 ms. The small xtask
+standalone benchmark measured serial / parallel checking 132.43 /
+96.50 → 126.41 / 96.83 ms and erasure 4.50 / 2.91 → 3.74 / 2.70 ms.
+Neither standalone stage uses the transport.
+
+A third 100-pair run with only AOT and the CPU 4 probe measured
+57.03 / 76.17 → 56.43 / 73.75 ms. The two longest candidate samples
+(281 and 269 ms) coincided with probe CPU at 13.82 and 5.56 times
+its median. The initial AOT p95 increase did not repeat.
+
+Separately repeat the earlier M28 cold Jitter comparison of 27851c1fe
+and 805cc240d with their respective prepared sysroots and the same
+host control. Over 12 new alternating pairs, first result rose from
+1,669 to 1,797 ms, slower in ten pairs. Median paired differences
+were +77 ms wall, +134 ms CPU, +87 ms system CPU and +5 ms erasure.
+Test type checking alone went from 201 to 236 ms, paired +37 ms.
+Keep this regression open. The timings do not establish a cause.

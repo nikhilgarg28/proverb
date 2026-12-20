@@ -1416,7 +1416,10 @@ events with function identities and timing fields in nanoseconds.
 On successful lazy calls, object delivery plus ORC linking equals total
 time. Queue, lookup, compiler, codegen and write times are components
 of delivery. The remainder includes request transport, scheduling,
-resolution and import validation. Promotion can overlap guest execution,
+resolution and import validation. During promotion the template receives
+the object before the ORC callback. Its object timer measures taking the
+staged bytes only. Use the host's `Promotions.elapsed_ns` for the full
+promotion interval. Promotion can overlap guest execution,
 and different tests can run concurrently. Never add event totals to
 the coordinator clock. Omit this variable from latency comparisons
 because tracing increases traffic on each materialization.

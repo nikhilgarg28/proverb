@@ -380,3 +380,10 @@ regression. New language features are outside these gates.
   12.42 ms and compiler passes 11.14 ms. Keep cold Jitter open.
   [Reducing driver size](compile-time-log.md#m24--isolate-compiler-identity-cost)
   failed to improve the end-to-end Jitter comparison.
+- M29 [sends validated promotion bytes with the link request](compile-time-log.md#m29--send-promoted-objects-with-the-link-request).
+  Fewer socket calls and a paired median reduction of 0.12 ms in the
+  child phase. Across 200 fresh 10K pairs Jitter first result was
+  36.17 / 47.75 ms, warm 7.76 / 10.90 and fresh AOT 59.64 / 127.40.
+  AOT alone repeated at 56.43 / 73.75. The earlier cold M28 Jitter
+  regression repeated in ten of twelve pairs. Investigate test type
+  checking and system CPU separately from erasure.
