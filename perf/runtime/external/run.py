@@ -63,7 +63,8 @@ def adapter(dest, before=None, debug=False, trials=False, portable=False):
                             '{lower::LoopPolicy::Default} else {loops};\n' + anchor)
         code = code.replace("let opt = NativeOptions {",
                             'if args[7] == "portable" {return portable(prepared, id, &args); }\n'
-                            'let prepared = prepared.with_scalar_fusion(true);\nlet opt = NativeOptions {')
+                            'let prepared = if args[7].starts_with("pipeline-") { pipeline(prepared,id,&args) } '
+                            'else {prepared.with_scalar_fusion(true)};\nlet opt = NativeOptions {')
         src.write_text(code + (HERE / "portable.rs").read_text())
         extra = {"proverb_backend_c", "proverb_backend_cranelift"}
     elif not before:
@@ -337,10 +338,11 @@ def main():
             dest = root / name
             dest.mkdir()
             jobs[name] = build(dest, args.driver, adapters, name, args.assembly_dir, args.compile_only, flags, args.target_cpu)
-            if args.require_identical:
-                if (dest / "proverb.o").read_bytes() != (dest / "before.o").read_bytes():
+            if args.before:
+                same = (dest / "proverb.o").read_bytes() == (dest / "before.o").read_bytes()
+                if args.require_identical and not same:
                     raise ValueError(f"{name} LLVM object changed")
-                print(f"Identical object for {name}", file=sys.stderr)
+                print(f"{'Identical' if same else 'Changed'} object for {name}", file=sys.stderr)
         if not args.compile_only:
             os.sched_setaffinity(0, {args.cpu})
             for name, bins in jobs.items():

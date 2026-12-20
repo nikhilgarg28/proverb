@@ -10707,7 +10707,9 @@ fn scalar_fusion_preserves_the_consumer_across_backends() {
     ] {
         assert_ne!(changed, source);
         let c = emit(&changed, "c", "c", "release");
-        assert!(c.contains("pv_i < UINT32_C(193)"), "{changed}");
+        // Full stores can independently drop the initializer even
+        // when the consumer still requires a materialized array.
+        assert!(c.contains(".data[pv_l"), "{changed}");
     }
 }
 
@@ -10789,9 +10791,128 @@ fn scalar_fusion_reuses_proved_map_results_on_the_backedge() {
         ),
     ] {
         assert_ne!(changed, source);
-        assert!(
-            emit(&changed, "c", "c").contains("pv_i < UINT32_C(193)"),
-            "{changed}"
-        );
+        assert!(emit(&changed, "c", "c").contains(".data[pv_l"), "{changed}");
+    }
+}
+
+#[test]
+fn scalar_fusion_preserves_initial_values_and_modular_sums() {
+    let w = Workspace::new();
+    let pipeline = r#"#[derive(Copy)]
+struct Pair { a: u32, b: u32 }
+pub extern fn fold(n: u32) -> u32 {
+    let mut data = [0u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        let pair = Pair { a: n >> 7, b: i as u32 };
+        data[i] = pair.a ^ pair.b;
+        i = i + 1;
+    }
+    let mut next = [0u32; 193];
+    i = 0;
+    while i < 193 {
+        let pair = [data[i], n];
+        next[i] = pair[0].wrapping_mul(13);
+        i = i + 1;
+    }
+    let mut sum = 17u32;
+    i = 0;
+    while i < 193 {
+        sum = sum.wrapping_add(next[i]);
+        i = i + 1;
+    }
+    sum
+}
+"#;
+    let complete = r#"pub extern fn fold(n: u32) -> u32 {
+    let mut data = [1234567u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        data[i] = (i as u32).wrapping_add(n);
+        i = i + 1;
+    }
+    data[192]
+}
+"#;
+    let partial = complete.replace("i < 193", "i < 192");
+    let dependent = complete.replace("(i as u32)", "data[i]");
+    let emit = |src: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let c = emit(pipeline);
+    assert_eq!(c.matches(" < UINT64_C(193)").count(), 1);
+    assert!(!c.contains(".data[pv_l"));
+    let (prefix, rest) = c.split_once("pv_continue2:").unwrap();
+    assert!(prefix.contains(" = pv_shr_u32(pv_l"));
+    let (body, suffix) = rest.split_once("pv_break2:").unwrap();
+    assert!(!body.contains("UINT32_C(13)"));
+    assert!(suffix.contains("UINT32_C(13)") && suffix.contains("UINT32_C(17)"));
+    let nonlinear = pipeline.replace("wrapping_add(next[i])", "wrapping_mul(next[i])");
+    let c = emit(&nonlinear);
+    assert!(
+        c.split_once("pv_break2:")
+            .unwrap()
+            .0
+            .contains("UINT32_C(13)")
+    );
+    let proved = pipeline.replace("pair[0].wrapping_mul(13)", "(pair[0] >> 16) * 13");
+    let c = emit(&proved);
+    let body = c
+        .split_once("pv_continue2:")
+        .unwrap()
+        .1
+        .split_once("pv_break2:")
+        .unwrap()
+        .0;
+    assert!(body.contains(" = pv_mul_p_u32(pv_l"));
+    let other_index = pipeline.replace("data[i], n", "data[0], n");
+    assert!(emit(&other_index).contains(".data[pv_l"));
+    let init = "pv_i < UINT32_C(193)";
+    assert!(!emit(complete).contains(init));
+    for src in [&partial, &dependent, &complete.replace("0usize", "1usize")] {
+        assert!(emit(src).contains(init), "{src}");
+    }
+    let mut program = pipeline.to_string();
+    for (name, src) in [
+        ("full", complete),
+        ("partial", &partial),
+        ("prior", &dependent),
+    ] {
+        program.push_str(&src.replace("fold", name));
+    }
+    program.push_str("fn main() -> u32 {");
+    for n in [0, 1, 65537, 0x83941527, u32::MAX] {
+        let expected = (0..193u32).fold(17u32, |sum, i| {
+            sum.wrapping_add(((n >> 7) ^ i).wrapping_mul(13))
+        });
+        for (name, answer) in [
+            ("fold", expected),
+            ("full", n.wrapping_add(192)),
+            ("partial", 1234567),
+            ("prior", n.wrapping_add(1234567)),
+        ] {
+            program.push_str(&format!("if {name}({n}u32) != {answer}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
     }
 }

@@ -54,3 +54,26 @@ fn portable(prepared: Prepared<'_>, id: usize, args: &[String]) {
         }
     }
 }
+
+// Check the shared rewrite itself as well as the executable result.
+// The paired control differs only in the release rewrite switch.
+fn pipeline<'a>(prepared: Prepared<'a>, id: usize, args: &[String]) -> Prepared<'a> {
+    let enabled = args[7] == "pipeline-proverb";
+    let prepared = prepared.with_scalar_fusion(enabled);
+    let body = prepared.scalar_body(id);
+    assert_eq!(body.is_some(), enabled);
+    if let Some(f) = body {
+        let plan = prepared.optimization(id).unwrap().plan;
+        if args[8] == "0" {
+            assert!(plan.without_repeat.is_some());
+        } else {
+            let map = plan.scalar.as_ref().unwrap();
+            let actual = [map.stages, map.promoted, map.hoisted].map(|i| i.to_string());
+            assert_eq!(actual.as_slice(), &args[8..]);
+        }
+        let mut check = prepared.program().clone();
+        check.functions[id] = (*f).clone();
+        proverb_codegen::verify(&check, 1).unwrap();
+    }
+    prepared
+}
