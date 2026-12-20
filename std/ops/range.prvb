@@ -6,7 +6,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::{Consume as IntoIterator, Iter, Iterator};
+use std::iter::{Consume as IntoIterator, Iter, Iterator, Back, Restart, ExactSize};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -24,6 +24,22 @@ pub struct Range<T> {
 impl<T: Copy> Range<T> {
     pub fn iter(&self) -> Iter<Self, T> {
         Iter { source: Range { start: self.start, end: self.end } }
+    }
+}
+
+impl<T: Copy> Restart for Range<T> {
+    fn restart(&self) -> Self {
+        Range { start: self.start, end: self.end }
+    }
+}
+
+impl ExactSize for Range<usize> {
+    fn len(&self) -> usize {
+        if self.start < self.end {
+            self.end - self.start
+        } else {
+            0usize
+        }
     }
 }
 
@@ -82,6 +98,18 @@ impl Iterator for Range<u8> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<u8> for Range<u8> {
+    fn next_back(&mut self) -> Option<u8> {
+        if h: self.start < self.end {
+            self.end = self.end - 1u8;
+            Some(self.end)
         } else {
             None
         }
@@ -149,6 +177,18 @@ impl Iterator for Range<u16> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<u16> for Range<u16> {
+    fn next_back(&mut self) -> Option<u16> {
+        if h: self.start < self.end {
+            self.end = self.end - 1u16;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<u32> {
     type IntoIter = Self;
 
@@ -204,6 +244,18 @@ impl Iterator for Range<u32> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<u32> for Range<u32> {
+    fn next_back(&mut self) -> Option<u32> {
+        if h: self.start < self.end {
+            self.end = self.end - 1u32;
+            Some(self.end)
         } else {
             None
         }
@@ -271,6 +323,18 @@ impl Iterator for Range<u64> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<u64> for Range<u64> {
+    fn next_back(&mut self) -> Option<u64> {
+        if h: self.start < self.end {
+            self.end = self.end - 1u64;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<u128> {
     type IntoIter = Self;
 
@@ -326,6 +390,18 @@ impl Iterator for Range<u128> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<u128> for Range<u128> {
+    fn next_back(&mut self) -> Option<u128> {
+        if h: self.start < self.end {
+            self.end = self.end - 1u128;
+            Some(self.end)
         } else {
             None
         }
@@ -393,6 +469,18 @@ impl Iterator for Range<usize> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<usize> for Range<usize> {
+    fn next_back(&mut self) -> Option<usize> {
+        if h: self.start < self.end {
+            self.end = self.end - 1usize;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<i8> {
     type IntoIter = Self;
 
@@ -448,6 +536,18 @@ impl Iterator for Range<i8> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<i8> for Range<i8> {
+    fn next_back(&mut self) -> Option<i8> {
+        if h: self.start < self.end {
+            self.end = self.end - 1i8;
+            Some(self.end)
         } else {
             None
         }
@@ -515,6 +615,18 @@ impl Iterator for Range<i16> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<i16> for Range<i16> {
+    fn next_back(&mut self) -> Option<i16> {
+        if h: self.start < self.end {
+            self.end = self.end - 1i16;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<i32> {
     type IntoIter = Self;
 
@@ -570,6 +682,18 @@ impl Iterator for Range<i32> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<i32> for Range<i32> {
+    fn next_back(&mut self) -> Option<i32> {
+        if h: self.start < self.end {
+            self.end = self.end - 1i32;
+            Some(self.end)
         } else {
             None
         }
@@ -637,6 +761,18 @@ impl Iterator for Range<i64> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<i64> for Range<i64> {
+    fn next_back(&mut self) -> Option<i64> {
+        if h: self.start < self.end {
+            self.end = self.end - 1i64;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<i128> {
     type IntoIter = Self;
 
@@ -698,6 +834,18 @@ impl Iterator for Range<i128> {
     }
 }
 
+// The same half-open interval is shared by the front and back cursors.
+impl Back<i128> for Range<i128> {
+    fn next_back(&mut self) -> Option<i128> {
+        if h: self.start < self.end {
+            self.end = self.end - 1i128;
+            Some(self.end)
+        } else {
+            None
+        }
+    }
+}
+
 impl IntoIterator for Range<isize> {
     type IntoIter = Self;
 
@@ -753,6 +901,18 @@ impl Iterator for Range<isize> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<isize> for Range<isize> {
+    fn next_back(&mut self) -> Option<isize> {
+        if h: self.start < self.end {
+            self.end = self.end - 1isize;
+            Some(self.end)
         } else {
             None
         }

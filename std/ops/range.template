@@ -4,7 +4,7 @@
 // placeholders of `prim/int.template`.
 
 use std::option::Option;
-use std::iter::{Consume as IntoIterator, Iter, Iterator};
+use std::iter::{Consume as IntoIterator, Iter, Iterator, Back, Restart, ExactSize};
 use std::logical::ModelOf;
 
 // The integers from `start` up to, not including, `end`: what `a..b`
@@ -22,6 +22,15 @@ pub struct Range<T> {
 impl<T: Copy> Range<T> {
     pub fn iter(&self) -> Iter<Self, T> {
         Iter { source: Range { start: self.start, end: self.end } }
+    }
+}
+impl<T: Copy> Restart for Range<T> {
+    fn restart(&self) -> Self { Range { start: self.start, end: self.end } }
+}
+
+impl ExactSize for Range<usize> {
+    fn len(&self) -> usize {
+        if self.start < self.end { self.end - self.start } else { 0usize }
     }
 }
 //#each
@@ -63,6 +72,18 @@ impl Iterator for Range<{T}> {
             // proved: `start < end <= MAX`, so `start + 1` fits
             self.start = self.start + 1;
             Some(i)
+        } else {
+            None
+        }
+    }
+}
+
+// The same half-open interval is shared by the front and back cursors.
+impl Back<{T}> for Range<{T}> {
+    fn next_back(&mut self) -> Option<{T}> {
+        if h: self.start < self.end {
+            self.end = self.end - 1{T};
+            Some(self.end)
         } else {
             None
         }

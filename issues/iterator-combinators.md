@@ -63,3 +63,14 @@ with `F: Mapper<Self::Item>` reached P0907 during Core checking in the
 prototype. Investigate generic bound elaboration before moving these
 methods to Iterator. The runnable subset takes a same-type mapper.
 Type-changing adapters still need a way to infer their output.
+
+### 2026-12-20, expanding the std prototype
+
+PR #348 splits the manifest API and implementation. The source fixes A and
+the callback fixes B in `Map<I, F, A, B>` through
+`I: Iterator<Item = A>` and `F: Mapper<A, Output = B>`. Returning an
+Iter wrapper at each step avoids duplicating method definitions. The
+[compatibility notes](../std/iter/README.md) track the remaining differences
+with Rust. In particular, the generic default-method elaboration problem,
+pairing permissions from independent sources and borrowed callback storage
+remain open. The additional methods are experimental.

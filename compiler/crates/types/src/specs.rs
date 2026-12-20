@@ -438,7 +438,16 @@ impl<'a, 'r> Compare<'a, 'r> {
         {
             return Some("the generic parameters differ");
         }
-        if own.bounds != spec.bounds || own.equalities != spec.equalities {
+        // A binding's file and node locate diagnostics. Two separate
+        // declarations necessarily give the same binding different locations.
+        let binding = |e: &crate::items::Equality| (e.projection, e.value);
+        if own.bounds != spec.bounds
+            || own
+                .equalities
+                .iter()
+                .map(binding)
+                .ne(spec.equalities.iter().map(binding))
+        {
             return Some("the bounds differ");
         }
         if own.receiver.map(|r| r.0) != spec.receiver.map(|r| r.0)

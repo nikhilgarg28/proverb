@@ -1,0 +1,1352 @@
+fn empty<A>() -> Iter<Once<A>, A> {
+    Iter { source: Once { value: None } }
+}
+
+fn once<A>(x: A) -> Iter<Once<A>, A> {
+    Iter { source: Once { value: Some(x) } }
+}
+
+fn repeat<A: Copy>(x: A) -> Iter<Repeat<A>, A> {
+    Iter { source: Repeat { value: x } }
+}
+
+fn repeat_n<A: Copy>(x: A, n: usize) -> Iter<Take<Repeat<A>, A>, A> {
+    Iter { source: Take { source: Repeat { value: x }, remaining: n } }
+}
+
+fn successors<A: Copy, F: Select<A>>(first: Option<A>, f: F) -> Iter<Successors<A, F>, A> {
+    Iter { source: Successors { value: first, f } }
+}
+
+fn from_fn<A, F: Generate<A>>(f: F) -> Iter<FromFn<A, F>, A> {
+    Iter { source: FromFn { f } }
+}
+
+fn once_with<A, F: Produce<A>>(f: F) -> Iter<Take<RepeatWith<A, F>, A>, A> {
+    Iter { source: Take { source: RepeatWith { f }, remaining: 1usize } }
+}
+
+fn repeat_with<A, F: Produce<A>>(f: F) -> Iter<RepeatWith<A, F>, A> {
+    Iter { source: RepeatWith { f } }
+}
+
+fn zip<A, I: Iterator<Item = A>, J: Iterator<Needs = ()>>(first: Iter<I, A>, second: J) -> Iter<
+    Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
+    (A, J::Item),
+> {
+    first.zip(second)
+}
+
+impl<A, I: Iterator<Item = A>> Iter<I, A> {
+    fn map<F: Mapper<A>>(self, mapper: F) -> Iter<Map<I, F, A, F::Output>, F::Output> {
+        Iter { source: Map { source: self.source, mapper } }
+    }
+
+    fn take(self, n: usize) -> Iter<Take<I, A>, A> {
+        Iter { source: Take { source: self.source, remaining: n } }
+    }
+
+    fn skip(self, n: usize) -> Iter<Skip<I, A>, A> {
+        Iter { source: Skip { source: self.source, remaining: n } }
+    }
+
+    fn fuse(self) -> Iter<Fuse<I, A>, A> {
+        Iter { source: Fuse { source: self.source, done: false } }
+    }
+
+    fn filter<F: Predicate<A>>(self, predicate: F) -> Iter<Filter<I, A, F>, A> {
+        Iter { source: Filter { source: self.source, predicate } }
+    }
+
+    fn fold<F: Combine<A>>(self, initial: A, f: F) -> A needs(&I::Needs) {
+        let mut it = self.source;
+        let mut acc = initial;
+        loop {
+            match it.next() {
+                None => return acc,
+                Some(x) => {
+                    acc = f.combine(acc, x);
+                },
+            }
+        }
+    }
+
+    fn sum(self) -> A where A: SumItem needs(&I::Needs, &Abort) {
+        match self.checked_sum() {
+            Some(x) => x,
+            None => abort(),
+        }
+    }
+
+    fn checked_sum(self) -> Option<A> where A: SumItem needs(&I::Needs) {
+        let mut n = <A as SumItem>::zero();
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return Some(n),
+                Some(x) => {
+                    match n.add_checked(x) {
+                        None => return None,
+                        Some(next) => {
+                            n = next;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn filter_map<F: Select<A>>(self, f: F) -> Iter<FilterMap<I, A, F>, A> {
+        Iter { source: FilterMap { source: self.source, mapper: f } }
+    }
+
+    fn map_while<F: Select<A>>(self, f: F) -> Iter<MapWhile<I, A, F>, A> {
+        Iter { source: MapWhile { source: self.source, mapper: f } }
+    }
+
+    fn take_while<F: Predicate<A>>(self, f: F) -> Iter<TakeWhile<I, A, F>, A> {
+        Iter { source: TakeWhile { source: self.source, predicate: f, done: false } }
+    }
+
+    fn skip_while<F: Predicate<A>>(self, f: F) -> Iter<SkipWhile<I, A, F>, A> {
+        Iter { source: SkipWhile { source: self.source, predicate: f, started: false } }
+    }
+
+    fn inspect<F: Visit<A>>(self, f: F) -> Iter<Inspect<I, A, F>, A> where A: Copy {
+        Iter { source: Inspect { source: self.source, visitor: f } }
+    }
+
+    fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(&Abort) {
+        if step == 0usize {
+            abort();
+        }
+        Iter { source: StepBy { source: self.source, skip: step - 1usize, first: true } }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0usize, None)
+    }
+
+    fn nth(&mut self, index: usize) -> Option<A> needs(&I::Needs) {
+        let mut n = index;
+        loop {
+            if n == 0usize {
+                return self.source.next();
+            }
+            n = n - 1usize;
+            match self.source.next() {
+                None => return None,
+                Some(_) => {},
+            }
+        }
+    }
+
+    fn last(self) -> Option<A> needs(&I::Needs) {
+        let mut it = self.source;
+        let mut last: Option<A> = None;
+        loop {
+            match it.next() {
+                None => return last,
+                Some(x) => {
+                    last = Some(x);
+                },
+            }
+        }
+    }
+
+    fn reduce<F: Combine<A>>(self, f: F) -> Option<A> needs(&I::Needs) {
+        let mut it = self.source;
+        let mut acc = match it.next() {
+            None => return None,
+            Some(first) => first,
+        };
+        loop {
+            match it.next() {
+                None => return Some(acc),
+                Some(x) => {
+                    acc = f.combine(acc, x);
+                },
+            }
+        }
+    }
+
+    fn try_fold<F: TryCombine<A>>(&mut self, initial: A, f: F) -> Option<A> needs(&I::Needs) {
+        let mut acc = initial;
+        loop {
+            match self.source.next() {
+                None => return Some(acc),
+                Some(x) => {
+                    match f.combine(acc, x) {
+                        None => return None,
+                        Some(y) => {
+                            acc = y;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn for_each<F: Visit<A>>(self, mut f: F) needs(&I::Needs) {
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return,
+                Some(x) => {
+                    f.visit(x);
+                },
+            }
+        }
+    }
+
+    fn all<F: Predicate<A>>(&mut self, mut f: F) -> bool needs(&I::Needs) {
+        loop {
+            match self.source.next() {
+                None => return true,
+                Some(x) => {
+                    if !f.test(&x) {
+                        return false;
+                    }
+                },
+            }
+        }
+    }
+
+    fn any<F: Predicate<A>>(&mut self, mut f: F) -> bool needs(&I::Needs) {
+        loop {
+            match self.source.next() {
+                None => return false,
+                Some(x) => {
+                    if f.test(&x) {
+                        return true;
+                    }
+                },
+            }
+        }
+    }
+
+    fn find<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> needs(&I::Needs) {
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(x);
+                    }
+                },
+            }
+        }
+    }
+
+    fn find_map<F: Select<A>>(&mut self, f: F) -> Option<A> needs(&I::Needs) {
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    match f.select(x) {
+                        None => {},
+                        Some(y) => return Some(y),
+                    }
+                },
+            }
+        }
+    }
+
+    fn position<F: Predicate<A>>(&mut self, mut f: F) -> Option<usize> needs(&I::Needs, &Abort) {
+        let mut n = 0usize;
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(n);
+                    }
+                    n = n.wrapping_add(1usize);
+                    if n == 0usize {
+                        abort();
+                    }
+                },
+            }
+        }
+    }
+
+    fn min_by<F: Compare<A>>(self, f: F) -> Option<A> where A: Copy needs(&I::Needs) {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    if f.before(copied_value(&x), copied_value(&best)) {
+                        best = x;
+                    }
+                },
+            }
+        }
+    }
+
+    fn max_by<F: Compare<A>>(self, f: F) -> Option<A> where A: Copy needs(&I::Needs) {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    if !f.before(copied_value(&x), copied_value(&best)) {
+                        best = x;
+                    }
+                },
+            }
+        }
+    }
+
+    fn is_sorted_by<F: Compare<A>>(self, f: F) -> bool where A: Copy needs(&I::Needs) {
+        let mut it = self.source;
+        let mut prev = match it.next() {
+            None => return true,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return true,
+                Some(x) => {
+                    if !f.before(prev, copied_value(&x)) {
+                        return false;
+                    }
+                    prev = x;
+                },
+            }
+        }
+    }
+
+    fn product(self) -> A where A: ProductItem needs(&I::Needs, &Abort) {
+        match self.checked_product() {
+            Some(x) => x,
+            None => abort(),
+        }
+    }
+
+    fn checked_product(self) -> Option<A> where A: ProductItem needs(&I::Needs) {
+        let mut n = <A as ProductItem>::one();
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return Some(n),
+                Some(x) => {
+                    match n.mul_checked(x) {
+                        None => return None,
+                        Some(next) => {
+                            n = next;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn chain<J: Iterator<Item = A, Needs = ()>>(self, second: J) -> Iter<Chain<I, A, J>, A> {
+        Iter { source: Chain { source: self.source, second, first_done: false } }
+    }
+
+    fn zip<J: Iterator<Needs = ()>>(self, second: J) -> Iter<
+        Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
+        (A, J::Item),
+    > {
+        Iter { source: Zip { source: self.source, second, pairing: TuplePair {} } }
+    }
+
+    fn rev(self) -> Iter<Rev<I, A>, A> where I: Back<A> {
+        Iter { source: Rev { source: self.source } }
+    }
+
+    fn next_back(&mut self) -> Option<A> where I: Back<A> needs(&I::Needs) {
+        self.source.next_back()
+    }
+
+    fn nth_back(&mut self, index: usize) -> Option<A> where I: Back<A> needs(&I::Needs) {
+        let mut n = index;
+        loop {
+            if n == 0usize {
+                return self.source.next_back();
+            }
+            n = n - 1usize;
+            match self.source.next_back() {
+                None => return None,
+                Some(_) => {},
+            }
+        }
+    }
+
+    fn try_rfold<F: TryCombine<A>>(&mut self, initial: A, f: F) -> Option<A>
+    where I: Back<A>
+        needs(&I::Needs)
+    {
+        let mut acc = initial;
+        loop {
+            match self.source.next_back() {
+                None => return Some(acc),
+                Some(x) => {
+                    match f.combine(acc, x) {
+                        None => return None,
+                        Some(y) => {
+                            acc = y;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn len(&self) -> usize where I: ExactSize {
+        self.source.len()
+    }
+
+    fn is_empty(&self) -> bool where I: ExactSize {
+        self.source.len() == 0usize
+    }
+
+    fn rfold<F: Combine<A>>(self, initial: A, f: F) -> A where I: Back<A> needs(&I::Needs) {
+        let mut it = self.source;
+        let mut n = initial;
+        loop {
+            match it.next_back() {
+                None => return n,
+                Some(x) => {
+                    n = f.combine(n, x);
+                },
+            }
+        }
+    }
+
+    fn rfind<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> where I: Back<A> needs(&I::Needs) {
+        loop {
+            match self.source.next_back() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(x);
+                    }
+                },
+            }
+        }
+    }
+
+    fn min(self) -> Option<A> where A: Ord needs(&I::Needs) {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    match x.cmp(&best) {
+                        Ordering::Less => {
+                            best = x;
+                        },
+                        _ => {},
+                    }
+                },
+            }
+        }
+    }
+
+    fn max(self) -> Option<A> where A: Ord needs(&I::Needs) {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    match x.cmp(&best) {
+                        Ordering::Less => {},
+                        _ => {
+                            best = x;
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn is_sorted(self) -> bool where A: PartialOrd needs(&I::Needs) {
+        let mut it = self.source;
+        let mut prev = match it.next() {
+            None => return true,
+            Some(x) => x,
+        };
+        loop {
+            match it.next() {
+                None => return true,
+                Some(x) => {
+                    if !prev.le(&x) {
+                        return false;
+                    }
+                    prev = x;
+                },
+            }
+        }
+    }
+
+    fn enumerate(self) -> Iter<Enumerate<I, A, (usize, A), TuplePair>, (usize, A)> {
+        Iter { source: Enumerate { source: self.source, index: 0usize, pairing: TuplePair {} } }
+    }
+
+    fn peekable(self) -> Iter<Peekable<I, A>, A> where A: Copy {
+        Iter { source: Peekable { source: self.source, cached: false, value: None } }
+    }
+
+    fn eq<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialEq
+        needs(&I::Needs, &J::Needs)
+    {
+        let mut a = self.source;
+        let mut b = other;
+        loop {
+            match a.next() {
+                None => match b.next() {
+                    None => return true,
+                    Some(_) => return false,
+                },
+                Some(x) => match b.next() {
+                    None => return false,
+                    Some(y) => {
+                        if !x.eq(&y) {
+                            return false;
+                        }
+                    },
+                },
+            }
+        }
+    }
+
+    fn cmp<J: Iterator<Item = A>>(self, other: J) -> Ordering
+    where A: Ord
+        needs(&I::Needs, &J::Needs)
+    {
+        let mut a = self.source;
+        let mut b = other;
+        loop {
+            match a.next() {
+                None => match b.next() {
+                    None => return Ordering::Equal,
+                    Some(_) => return Ordering::Less,
+                },
+                Some(x) => match b.next() {
+                    None => return Ordering::Greater,
+                    Some(y) => {
+                        match x.cmp(&y) {
+                            Ordering::Equal => {},
+                            other => return other,
+                        }
+                    },
+                },
+            }
+        }
+    }
+
+    fn partial_cmp<J: Iterator<Item = A>>(self, other: J) -> Option<Ordering>
+    where A: PartialOrd
+        needs(&I::Needs, &J::Needs)
+    {
+        let mut a = self.source;
+        let mut b = other;
+        loop {
+            match a.next() {
+                None => match b.next() {
+                    None => return Some(Ordering::Equal),
+                    Some(_) => return Some(Ordering::Less),
+                },
+                Some(x) => match b.next() {
+                    None => return Some(Ordering::Greater),
+                    Some(y) => {
+                        match x.partial_cmp(&y) {
+                            Some(Ordering::Equal) => {},
+                            other => return other,
+                        }
+                    },
+                },
+            }
+        }
+    }
+
+    fn ne<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialEq
+        needs(&I::Needs, &J::Needs)
+    {
+        !self.eq(other)
+    }
+
+    fn lt<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialOrd
+        needs(&I::Needs, &J::Needs)
+    {
+        match self.partial_cmp(other) {
+            Some(Ordering::Less) => true,
+            _ => false,
+        }
+    }
+
+    fn gt<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialOrd
+        needs(&I::Needs, &J::Needs)
+    {
+        match self.partial_cmp(other) {
+            Some(Ordering::Greater) => true,
+            _ => false,
+        }
+    }
+
+    fn le<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialOrd
+        needs(&I::Needs, &J::Needs)
+    {
+        match self.partial_cmp(other) {
+            Some(Ordering::Less) => true,
+            Some(Ordering::Equal) => true,
+            _ => false,
+        }
+    }
+
+    fn ge<J: Iterator<Item = A>>(self, other: J) -> bool
+    where A: PartialOrd
+        needs(&I::Needs, &J::Needs)
+    {
+        match self.partial_cmp(other) {
+            Some(Ordering::Greater) => true,
+            Some(Ordering::Equal) => true,
+            _ => false,
+        }
+    }
+
+    fn min_by_key<F: Mapper<A, Output = A>>(self, mut f: F) -> Option<A>
+    where A: Copy + PartialOrd
+        needs(&I::Needs)
+    {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        let mut best_key = f.apply(copied_value(&best));
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    let key = f.apply(copied_value(&x));
+                    if key.lt(&best_key) {
+                        best_key = key;
+                        best = x;
+                    }
+                },
+            }
+        }
+    }
+
+    fn max_by_key<F: Mapper<A, Output = A>>(self, mut f: F) -> Option<A>
+    where A: Copy + PartialOrd
+        needs(&I::Needs)
+    {
+        let mut it = self.source;
+        let mut best = match it.next() {
+            None => return None,
+            Some(x) => x,
+        };
+        let mut best_key = f.apply(copied_value(&best));
+        loop {
+            match it.next() {
+                None => return Some(best),
+                Some(x) => {
+                    let key = f.apply(copied_value(&x));
+                    if key.ge(&best_key) {
+                        best_key = key;
+                        best = x;
+                    }
+                },
+            }
+        }
+    }
+
+    fn is_sorted_by_key<F: Mapper<A, Output = A>>(self, mut f: F) -> bool
+    where A: PartialOrd
+        needs(&I::Needs)
+    {
+        let mut it = self.source;
+        let mut prev = match it.next() {
+            None => return true,
+            Some(x) => f.apply(x),
+        };
+        loop {
+            match it.next() {
+                None => return true,
+                Some(x) => {
+                    let key = f.apply(x);
+                    if !prev.le(&key) {
+                        return false;
+                    }
+                    prev = key;
+                },
+            }
+        }
+    }
+
+    fn collect<C: Gather<A>>(self) -> C needs(&I::Needs) {
+        let mut out = <C as Gather<A>>::empty();
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return out,
+                Some(x) => {
+                    out.push(x);
+                },
+            }
+        }
+    }
+
+    fn partition<C: Gather<A>, F: Predicate<A>>(self, mut f: F) -> (C, C) needs(&I::Needs) {
+        let mut yes = <C as Gather<A>>::empty();
+        let mut no = <C as Gather<A>>::empty();
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return (yes, no),
+                Some(x) => {
+                    if f.test(&x) {
+                        yes.push(x);
+                    } else {
+                        no.push(x);
+                    }
+                },
+            }
+        }
+    }
+
+    fn try_for_each<F: TryVisit<A>>(&mut self, f: F) -> Option<()> needs(&I::Needs) {
+        loop {
+            match self.source.next() {
+                None => return Some(()),
+                Some(x) => match f.visit(x) {
+                    None => return None,
+                    Some(_) => {},
+                },
+            }
+        }
+    }
+
+    fn scan<F: Scanner<A>>(self, initial: A, f: F) -> Iter<Scan<I, A, F>, A> {
+        Iter { source: Scan { source: self.source, state: initial, f } }
+    }
+
+    fn cycle(self) -> Iter<Cycle<I, A>, A> where I: Restart {
+        let original = self.source.restart();
+        Iter { source: Cycle { source: self.source, original } }
+    }
+
+    fn flatten(self) -> Iter<Flatten<I, A, <A as Iterator>::Item>, <A as Iterator>::Item>
+    where A: Iterator<Needs = ()>
+    {
+        Iter { source: Flatten { source: self.source, inner: None } }
+    }
+
+    fn by_ref(&mut self) -> &mut Self {
+        self
+    }
+
+    fn rposition<F: Predicate<A>>(&mut self, mut f: F) -> Option<usize>
+    where I: Back<A> + ExactSize
+        needs(&I::Needs)
+    {
+        loop {
+            match self.source.next_back() {
+                None => return None,
+                Some(x) => {
+                    if f.test(&x) {
+                        return Some(self.source.len());
+                    }
+                },
+            }
+        }
+    }
+
+    fn flat_map<F: Expand<A>>(self, f: F) -> Iter<
+        FlatMap<I, A, F, F::Output, <F::Output as Iterator>::Item>,
+        <F::Output as Iterator>::Item,
+    > {
+        Iter { source: FlatMap { source: self.source, f, inner: None } }
+    }
+
+}
+
+impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, F, A, B> {
+    fn next(&mut self) -> (item: Option<B>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => Some(self.mapper.apply(x)),
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for Iter<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.source.next()
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Consume for Iter<I, A> {
+    fn into_iter(self) -> Self {
+        self
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for Take<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.remaining == 0usize {
+            return None;
+        }
+        self.remaining = self.remaining - 1usize;
+        self.source.next()
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for Skip<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        loop {
+            if self.remaining == 0usize {
+                return self.source.next();
+            }
+            self.remaining = self.remaining - 1usize;
+            match self.source.next() {
+                None => {
+                    self.remaining = 0usize;
+                    return None;
+                },
+                Some(_) => {},
+            }
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for Fuse<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.done {
+            return None;
+        }
+        match self.source.next() {
+            None => {
+                self.done = true;
+                None
+            },
+            Some(x) => Some(x),
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for Filter<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    if self.predicate.test(&x) {
+                        return Some(x);
+                    }
+                },
+            }
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Select<A>> Iterator for FilterMap<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    match self.mapper.select(x) {
+                        Some(y) => return Some(y),
+                        None => {},
+                    }
+                },
+            }
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Select<A>> Iterator for MapWhile<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => self.mapper.select(x),
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for TakeWhile<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.done {
+            return None;
+        }
+        match self.source.next() {
+            None => None,
+            Some(x) => {
+                if self.predicate.test(&x) {
+                    Some(x)
+                } else {
+                    self.done = true;
+                    None
+                }
+            },
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for SkipWhile<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.started {
+            return self.source.next();
+        }
+        loop {
+            match self.source.next() {
+                None => return None,
+                Some(x) => {
+                    if !self.predicate.test(&x) {
+                        self.started = true;
+                        return Some(x);
+                    }
+                },
+            }
+        }
+    }
+}
+
+impl<A: Copy, I: Iterator<Item = A>, F: Visit<A>> Iterator for Inspect<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => {
+                self.visitor.visit(x);
+                Some(x)
+            },
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>> Iterator for StepBy<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.first {
+            self.first = false;
+            return self.source.next();
+        }
+        let mut n = self.skip;
+        loop {
+            if n == 0usize {
+                return self.source.next();
+            }
+            n = n - 1usize;
+            match self.source.next() {
+                None => return None,
+                Some(_) => {},
+            }
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, J: Iterator<Item = A, Needs = ()>> Iterator for Chain<I, A, J> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if !self.first_done {
+            match self.source.next() {
+                Some(x) => return Some(x),
+                None => {
+                    self.first_done = true;
+                },
+            }
+        }
+        self.second.next()
+    }
+}
+
+impl<A, B> Pairing<A, B, (A, B)> for TuplePair {
+    fn pair(&self, x: A, y: B) -> (A, B) {
+        (x, y)
+    }
+}
+
+impl<
+    A,
+    I: Iterator<Item = A>,
+    B,
+    J: Iterator<Item = B, Needs = ()>,
+    C,
+    F: Pairing<A, B, C>,
+> Iterator for Zip<I, A, J, B, C, F> {
+    fn next(&mut self) -> (item: Option<C>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => match self.second.next() {
+                Some(y) => Some(self.pairing.pair(x, y)),
+                None => None,
+            },
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A> + Back<A>> Iterator for Rev<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.source.next_back()
+    }
+}
+
+impl<A, I: Iterator<Item = A>, C, F: Pairing<usize, A, C>> Iterator for Enumerate<I, A, C, F> {
+    fn next(&mut self) -> (item: Option<C>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => {
+                let i = self.index;
+                self.index = increment(i);
+                Some(self.pairing.pair(i, x))
+            },
+        }
+    }
+}
+
+impl<A: Copy, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if self.cached {
+            self.cached = false;
+            return replace(&mut self.value, None);
+        }
+        self.source.next()
+    }
+}
+
+impl<A: Copy, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
+    fn next_if<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> needs(&I::Needs) {
+        match self.peek() {
+            None => None,
+            Some(x) => {
+                if f.test(&x) {
+                    self.source.cached = false;
+                    self.source.value = None;
+                    Some(x)
+                } else {
+                    None
+                }
+            },
+        }
+    }
+
+    fn next_if_eq(&mut self, expected: &A) -> Option<A> where A: PartialEq needs(&I::Needs) {
+        match self.peek() {
+            None => None,
+            Some(x) => {
+                if x.eq(&expected) {
+                    self.source.cached = false;
+                    self.source.value = None;
+                    Some(x)
+                } else {
+                    None
+                }
+            },
+        }
+    }
+
+    fn peek(&mut self) -> Option<A> needs(&I::Needs) {
+        if self.source.cached {
+            return match &self.source.value {
+                Some(x) => Some(x),
+                None => None,
+            };
+        }
+        let item = self.source.source.next();
+        self.source.value = item;
+        self.source.cached = true;
+        match &self.source.value {
+            Some(x) => Some(x),
+            None => None,
+        }
+    }
+}
+
+impl<A, B, I: Iterator<Item = (A, B)>> Iter<I, (A, B)> {
+    fn unzip<C: Gather<A>, D: Gather<B>>(self) -> (C, D) needs(&I::Needs) {
+        let mut l = <C as Gather<A>>::empty();
+        let mut r = <D as Gather<B>>::empty();
+        let mut it = self.source;
+        loop {
+            match it.next() {
+                None => return (l, r),
+                Some((x, y)) => {
+                    l.push(x);
+                    r.push(y);
+                },
+            }
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A>, F: Scanner<A>> Iterator for Scan<I, A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => self.f.scan(&mut self.state, x),
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A> + Restart> Iterator for Cycle<I, A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            Some(x) => Some(x),
+            None => {
+                self.source = self.original.restart();
+                self.source.next()
+            },
+        }
+    }
+}
+
+impl<B, A: Iterator<Item = B, Needs = ()>, I: Iterator<Item = A>> Iterator for Flatten<I, A, B> {
+    fn next(&mut self) -> (item: Option<B>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        loop {
+            match replace(&mut self.inner, None) {
+                Some(mut_it) => {
+                    let mut it = mut_it;
+                    match it.next() {
+                        Some(x) => {
+                            self.inner = Some(it);
+                            return Some(x);
+                        },
+                        None => {},
+                    }
+                },
+                None => match self.source.next() {
+                    None => return None,
+                    Some(it) => {
+                        self.inner = Some(it);
+                    },
+                },
+            }
+        }
+    }
+}
+
+impl<
+    A,
+    B,
+    J: Iterator<Item = B, Needs = ()>,
+    I: Iterator<Item = A>,
+    F: Expand<A, Output = J>,
+> Iterator for FlatMap<I, A, F, J, B> {
+    fn next(&mut self) -> (item: Option<B>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        loop {
+            match replace(&mut self.inner, None) {
+                Some(value) => {
+                    let mut it = value;
+                    match it.next() {
+                        Some(x) => {
+                            self.inner = Some(it);
+                            return Some(x);
+                        },
+                        None => {},
+                    }
+                },
+                None => match self.source.next() {
+                    None => return None,
+                    Some(x) => {
+                        self.inner = Some(self.f.expand(x));
+                    },
+                },
+            }
+        }
+    }
+}
+
+impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator for Copied<k, I, T> {
+    fn next(&mut self) -> (item: Option<T>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => Some(x.get()),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Clone, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator for Cloned<
+    k,
+    I,
+    T,
+> {
+    fn next(&mut self) -> (item: Option<T>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => {
+                let v = &x.deref();
+                Some(v.clone())
+            },
+        }
+    }
+}
+
+impl<k: Lifetime, T, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iter<I, Ref<k, T>> {
+    fn copied(self) -> Iter<Copied<k, I, T>, T> where T: Copy {
+        Iter { source: Copied { source: self.source } }
+    }
+
+    fn cloned(self) -> Iter<Cloned<k, I, T>, T> where T: Clone {
+        Iter { source: Cloned { source: self.source } }
+    }
+}
+
+impl<A> Iterator for Once<A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        replace(&mut self.value, None)
+    }
+}
+
+impl<A: Copy> Iterator for Repeat<A> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        Some(self.value)
+    }
+}
+
+impl<A: Copy, F: Select<A>> Iterator for Successors<A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match replace(&mut self.value, None) {
+            None => None,
+            Some(x) => {
+                self.value = self.f.select(x);
+                Some(x)
+            },
+        }
+    }
+}
+
+impl<A, F: Generate<A>> Iterator for FromFn<A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.f.generate()
+    }
+}
+
+impl<A, F: Produce<A>> Iterator for RepeatWith<A, F> {
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        Some(self.f.produce())
+    }
+}
+
+fn count_items<I: Iterator>(input: I) -> Option<usize> needs(&I::Needs) {
+    let mut it = input;
+    let mut n = 0usize;
+    loop {
+        match it.next() {
+            None => return Some(n),
+            Some(_) => {
+                // Adding one wraps to zero exactly on overflow.
+                n = n.wrapping_add(1usize);
+                if n == 0usize {
+                    return None;
+                }
+            },
+        }
+    }
+}
+
+fn copied_value<A: Copy>(x: &A) -> A {
+    x
+}
+
+fn increment(index: usize) -> usize {
+    index.wrapping_add(1usize)
+}
