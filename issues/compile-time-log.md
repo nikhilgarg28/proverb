@@ -3000,3 +3000,76 @@ add. Full initialization remains above 10 ms. Warm medians at 100 and
 10.90 and 20.33 ms for Jitter. The unchanged xtask small Core control
 gave 102.71 / 83.45 ms before and 91.94 / 82.59 ms after (single thread
 / automatic). This control does not exercise compiler startup.
+
+### M24–M25 · mapped closed definitions and elaboration tables
+
+Compare 482172e3b with 31684c6b9 on Linux, release with Jitter, CPUs 0–3,
+two jobs, separate prepared sysroots and project stores, no OS cache flush.
+Alternate the binaries on the two-module method edit with explicit ranges.
+Sample zero populates the project store and is excluded. Medians and
+nearest-rank p95 in ms. Completion includes reporting. Exit is the additional
+time from completion to process exit. Small samples are scaling checks.
+
+The 64-bit little-endian image grew from 7,078,176 to 7,084,512 bytes.
+The executable grew from 53,419,608 to 53,688,304 bytes. Keep definitions
+in admission order and resolve names before reading any payload. Validate
+store-dependent IDs eagerly. The five tree-valued elaboration tables and
+the definitions have separate checksummed storage in the trusted image.
+Indexing still walks every key. Corruption checks read all payload bytes.
+
+The new full-request counters exposed an eager walk on the first predicate
+check. Applying a mapping function before skipping a prefix dereferenced
+every skipped definition. Moving the skip before the map changed the
+predicate workload from 1,039 to 18 definitions in both runners.
+
+| Functions | Runner | Run | Edits | Initialization | First result | Completion | Exit |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | baseline | 10 | 43.60 / 55.83 | 145.68 / 397.24 | 147.08 / 398.61 | 13.94 / 20.10 |
+| 100 | AOT | candidate | 10 | 22.04 / 24.45 | 117.34 / 132.47 | 118.75 / 133.74 | 11.66 / 14.50 |
+| 100 | Jitter | baseline | 10 | 42.53 / 86.04 | 157.13 / 408.36 | 158.37 / 409.16 | 16.35 / 118.25 |
+| 100 | Jitter | candidate | 10 | 24.09 / 31.22 | 121.66 / 140.16 | 122.79 / 141.33 | 13.33 / 20.88 |
+| 10,000 | AOT | baseline | 40 | 44.30 / 81.65 | 158.07 / 398.85 | 159.28 / 400.32 | 18.70 / 35.73 |
+| 10,000 | AOT | candidate | 40 | 21.94 / 36.10 | 136.41 / 184.98 | 137.96 / 186.28 | 15.31 / 22.62 |
+| 10,000 | AOT | baseline repeat | 40 | 45.19 / 170.30 | 163.87 / 706.11 | 165.70 / 708.54 | 17.29 / 31.65 |
+| 10,000 | AOT | candidate repeat | 40 | 22.65 / 33.05 | 137.10 / 168.23 | 138.61 / 169.55 | 15.16 / 33.47 |
+| 10,000 | Jitter | baseline | 20 | 47.46 / 86.80 | 159.70 / 347.32 | 161.03 / 348.05 | 18.72 / 25.58 |
+| 10,000 | Jitter | candidate | 20 | 21.80 / 28.94 | 133.18 / 164.67 | 134.38 / 165.85 | 16.26 / 25.90 |
+| 100,000 | AOT | candidate | 5 | 21.50 / 22.17 | 223.70 / 702.28 | 225.04 / 705.36 | 30.92 / 66.26 |
+| 100,000 | Jitter | candidate | 5 | 22.14 / 22.41 | 197.20 / 206.96 | 198.42 / 209.71 | 35.87 / 40.14 |
+| 100 | AOT | warm | 5 | — | 32.41 / 39.44 | 33.55 / 39.51 | 13.44 |
+| 100 | Jitter | warm | 5 | — | 7.04 / 15.14 | 8.07 / 16.25 | 20.99 |
+| 10,000 | AOT | warm | 5 | — | 48.03 / 75.26 | 49.40 / 76.47 | 171.99 |
+| 10,000 | Jitter | warm | 5 | — | 17.22 / 42.28 | 18.23 / 43.41 | 156.19 |
+
+Warm exit has one observation per process. The primary 10,000-function
+AOT run won 36/40 paired edits and Jitter won 19/20. For AOT, program
+decoding fell from 26.34 to 9.94 ms, with another 0.48 ms for the definition
+index. Environment decoding fell from 22.21 to 1.78 ms. Freezing and
+admission fell from 14.59 to 1.64 ms. The prelude took 18.59 ms and
+executable identity 20.40 ms, overlapping the other work. A separate
+release probe alternated 40 pairs of BLAKE3 hashes of the identical
+executable using update_reader and a fresh mmap on warm OS pages.
+Medians were 22.72 and 22.32 ms with identical results. Keep the current
+identity check. Mapping alone cannot reach 10 ms initialization.
+
+Both runners decoded 18 of 1,039 definitions and none of 3,093 mapped
+elaboration rows after edits at all three sizes. Between 10,000 and
+100,000 functions, AOT median reads grew from 44 to 54 with verified
+payloads of 170,668 and 201,859 bytes. Aggregate Gravel response time
+grew from 19.24 to 81.3 ms. Jitter grew from 50 to 60 reads and 18.67 to
+84.0 ms. Production load medians rose from 26.8 to 78.7 ms for AOT and
+23.3 to 79.6 ms for Jitter. Aggregate counters overlap the request phases.
+Measure first shard activation and queueing before attributing the cost.
+
+The unchanged small Core control measured 96.18 / 79.35 ms before and
+100.54 / 83.20 ms after (one thread / automatic). A rebuilt xtask with
+shared definition handles measured 99.72 / 79.36 ms. This small check
+does not exercise the session loader or cover the stack's instruction
+regressions against main in package loading, types and elaboration.
+
+Across both AOT runs the candidate won 75/80 pairs. Pooled median
+initialization fell from 44.54 to 21.98 ms, first result from 160.68 to
+136.71 ms, and first-result p95 from 589.86 to 184.98 ms. Baseline p95
+varied from 399 to 706 ms across trials. The slowest candidate still took
+447 ms with 237 ms of startup and 28 ms linking. These trials support
+a median improvement and leave tail variability open.
