@@ -10,6 +10,7 @@ import Proverb.Machine.Corp
 import Proverb.Machine.Place
 import Proverb.Machine.Reinterpret
 import Proverb.Machine.Heap
+import Proverb.Machine.Adoption
 import Proverb.Machine.HeapOps
 import Proverb.Machine.TypedClaim
 import Proverb.Machine.Contiguous
