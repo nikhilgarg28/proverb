@@ -3,7 +3,7 @@
   "paths": [
     "assoc_indices::Proved"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 54,
   "tys": [],
@@ -27,9 +27,9 @@
   "path": 0,
   "paths": [
     "assoc_indices::Assurance",
-    "std::perm::Fungible"
+    "foundation::perm::Fungible"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 9,
   "tys": [
@@ -86,7 +86,7 @@
     "assoc_indices::Twice::ok",
     "assoc_indices::Twice::twice"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 103,
   "tys": [],
@@ -116,7 +116,7 @@
     "assoc_indices::Assurance",
     "assoc_indices::Proved"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 62,
   "tys": [
@@ -186,7 +186,7 @@
     "assoc_indices::Twice::ok",
     "assoc_indices::Twice"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 110,
   "tys": [
@@ -248,7 +248,7 @@
     "assoc_indices::Assurance",
     "assoc_indices::Twice::ok"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 129,
   "tys": [
@@ -424,7 +424,7 @@
     "assoc_indices::direct",
     "assoc_indices::Assurance"
   ],
-  "file": 34,
+  "file": 43,
   "module": "assoc_indices",
   "node": 197,
   "tys": [

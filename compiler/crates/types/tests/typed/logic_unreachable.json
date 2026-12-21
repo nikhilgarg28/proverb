@@ -3,7 +3,7 @@
   "paths": [
     "logic_unreachable::L"
   ],
-  "file": 34,
+  "file": 43,
   "module": "logic_unreachable",
   "node": 1,
   "tys": [
@@ -67,7 +67,7 @@
     "logic_unreachable::ln",
     "logic_unreachable::L"
   ],
-  "file": 34,
+  "file": 43,
   "module": "logic_unreachable",
   "node": 46,
   "tys": [
@@ -285,10 +285,10 @@
     "logic_unreachable::get",
     "logic_unreachable::L",
     "logic_unreachable::ln",
-    "std::ops::unreachable",
-    "std::logical::to_nat"
+    "foundation::ops::unreachable",
+    "foundation::logical::to_nat"
   ],
-  "file": 34,
+  "file": 43,
   "module": "logic_unreachable",
   "node": 136,
   "tys": [

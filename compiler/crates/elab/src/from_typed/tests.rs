@@ -2848,14 +2848,14 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
 #[test]
 fn an_elided_logic_fn_is_its_language_items_definition() {
     let decls = [
-        calls_in_contract("std::logical::pow2"),
-        logic_fn("std::logical::pow2", Some("pow2")),
+        calls_in_contract("foundation::logical::pow2"),
+        logic_fn("foundation::logical::pow2", Some("pow2")),
     ];
     let p = checks(&decls);
     let d = &p
         .definitions
         .iter()
-        .find(|d| d.name == "std::logical::pow2")
+        .find(|d| d.name == "foundation::logical::pow2")
         .expect("defined");
     assert_eq!(
         d.value,
@@ -3830,7 +3830,7 @@ fn a_language_item_binds_a_primitive() {
 /// Exercise both target widths without depending on installed sysroots.
 #[test]
 fn explicit_usize_bounds_are_checked_before_specialization() {
-    let power = "std::logical::pow2";
+    let power = "foundation::logical::pow2";
     for width in [32, 64] {
         for symbolic in [true, false] {
             let mut b = B::default();

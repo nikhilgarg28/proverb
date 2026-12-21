@@ -1,0 +1,5 @@
+// Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
+//
+// `Ptr`, `size_of` and `align_of` are declared by `mod.std.builtin` and
+// have no source; they are found here, and at `std::mem`, by rule. The
+// machine model's typed memory (RFC 0082 layer 1) will be written here.

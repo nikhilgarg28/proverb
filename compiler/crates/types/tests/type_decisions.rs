@@ -344,8 +344,10 @@ fn const_lengths_retain_their_own_parameter() {
 #[test]
 fn comparison_uses_the_actual_library_impl_bounds() {
     use proverb_types::check_with_locals;
+    // the equality trait and `Option` are declared in `foundation`
+    // (RFC 0085); an empty `std` stands beside it
     let library = PackageSource {
-        name: "std".into(),
+        name: "foundation".into(),
         standard: true,
         shown_under: String::new(),
         files: vec![
@@ -362,7 +364,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             (
                 "option/option.prvb".into(),
                 "
-                use std::cmp::{Same, Allowed};
+                use foundation::cmp::{Same, Allowed};
                 pub enum Option<T> { Some(T), None }
                 impl<T: Allowed> Same for Option<T> {
                     fn eq(&self, other: &Self) -> bool { true }
@@ -373,10 +375,18 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         ],
     };
     for (payload, allowed) in [("Token", true), ("bool", false)] {
-        let mut sources = vec![library.clone()];
+        let mut sources = vec![
+            PackageSource {
+                name: "std".into(),
+                standard: true,
+                shown_under: String::new(),
+                files: vec![("marker/mod.prvb".into(), String::new())],
+            },
+            library.clone(),
+        ];
         sources.extend(PackageSource::from_example(&format!(
-            "use std::cmp::Allowed;
-             use std::option::Option;
+            "use foundation::cmp::Allowed;
+             use foundation::option::Option;
              struct Token {{}}
              impl Allowed for Token {{}}
              fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"

@@ -150,13 +150,17 @@ pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
                         .all(|((a, x), (b, y))| a == b && x == y)
             }
     };
-    let texts: Vec<&str> = sources
+    // a standard crate's files may re-export (RFC 0085)
+    let texts: Vec<(&str, bool)> = sources
         .iter()
         .filter(|p| !built_in(p))
-        .flat_map(|p| p.files.iter().map(|(_, text)| text.as_str()))
+        .flat_map(|p| p.files.iter().map(|(_, text)| (text.as_str(), p.standard)))
         .collect();
-    let mut parsed =
-        in_parallel(texts.len(), threads, |i| proverb_syntax::parse(texts[i])).into_iter();
+    let mut parsed = in_parallel(texts.len(), threads, |i| match texts[i] {
+        (text, true) => proverb_syntax::parse_library(text),
+        (text, false) => proverb_syntax::parse(text),
+    })
+    .into_iter();
     let mut out = Vec::new();
     for p in sources {
         if built_in(p) && p.name == "foundation" {
@@ -175,7 +179,7 @@ fn std_parsed() -> &'static [Parsed] {
     static PARSED: std::sync::OnceLock<Vec<Parsed>> = std::sync::OnceLock::new();
     PARSED.get_or_init(|| {
         legacy_std_files()
-            .map(|(_, text)| proverb_syntax::parse(text))
+            .map(|(_, text)| proverb_syntax::parse_library(text))
             .collect()
     })
 }
@@ -186,7 +190,7 @@ fn foundation_parsed() -> &'static [Parsed] {
     PARSED.get_or_init(|| {
         legacy_foundation_files()
             .iter()
-            .map(|(_, text)| proverb_syntax::parse(text))
+            .map(|(_, text)| proverb_syntax::parse_library(text))
             .collect()
     })
 }

@@ -1,5 +1,34 @@
 // Module roots of the foundation crate.
 //
 // `foundation` (RFC 0082) is the crate below `std`: the machine model's
-// typed memory, Corps, places and pointer access. `std` depends on it;
-// it depends on nothing.
+// typed memory, Corps, places and pointer access, and the basics they
+// need (RFC 0085). `std` depends on it and re-exports the basics at their
+// old paths; it depends on nothing.
+
+pub mod cmp;
+
+// `PartialEq` and `Eq` for the integer types; in a package without module
+// roots the file is part of `cmp`.
+#[path = "cmp/int.prvb"]
+mod cmp_int;
+
+pub mod logical;
+
+#[path = "marker/drop.prvb"]
+pub mod marker;
+
+pub mod mem;
+
+pub mod ops;
+
+#[path = "option/option.prvb"]
+pub mod option;
+
+#[path = "perm/perm.prvb"]
+pub mod perm;
+
+// `PartialEquiv`, `Equiv`, `PartialEq` and `Eq` for `()` and tuples
+// (`gen.std.tuple-impl`); in a package without module roots the file is
+// part of `logical`.
+#[path = "logical/tuple.prvb"]
+mod tuple;

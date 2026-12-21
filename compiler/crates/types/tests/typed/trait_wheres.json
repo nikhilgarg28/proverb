@@ -3,7 +3,7 @@
   "paths": [
     "trait_wheres::Total"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 9,
   "tys": [],
@@ -31,11 +31,11 @@
   "path": 0,
   "paths": [
     "trait_wheres::Join",
-    "std::logical::Model",
+    "foundation::logical::Model",
     "trait_wheres::Total",
     "trait_wheres::Join::join"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 52,
   "tys": [
@@ -104,7 +104,7 @@
     "trait_wheres::impl#ec8012d81d3d1aa2e51a13e1e1930e6195e9ef2d9a53966eef76724cf00d11d0",
     "trait_wheres::Total"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 26,
   "tys": [
@@ -139,7 +139,7 @@
     "trait_wheres::impl#6d299590237c5c64115235100a54527fd7610e73552a287c5f918a4356c42fcb::join",
     "trait_wheres::impl#ec8012d81d3d1aa2e51a13e1e1930e6195e9ef2d9a53966eef76724cf00d11d0"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 116,
   "tys": [
@@ -183,7 +183,7 @@
     "trait_wheres::Join::join",
     "trait_wheres::Join"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 94,
   "tys": [
@@ -266,7 +266,7 @@
   "paths": [
     "trait_wheres::impl#6d299590237c5c64115235100a54527fd7610e73552a287c5f918a4356c42fcb::join"
   ],
-  "file": 34,
+  "file": 43,
   "module": "trait_wheres",
   "node": 133,
   "tys": [

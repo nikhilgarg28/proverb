@@ -107,18 +107,6 @@ structure WFile where
   src : SFile
   deriving Inhabited
 
-structure World where
-  pkgs : Array SPackage
-  roots : Array Nat
-  modules : Array Module
-  files : Array WFile
-  items : Array Item
-  std : Option Nat
-  /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
-  foundation : Option Nat := none
-  planned : Array (String × String)
-  deriving Inhabited
-
 /-- What a name refers to. -/
 inductive Def
   | item (i : Nat)
@@ -131,6 +119,22 @@ inductive Def
   | member
   | unresolved
   deriving BEq, Inhabited
+
+structure World where
+  pkgs : Array SPackage
+  roots : Array Nat
+  modules : Array Module
+  files : Array WFile
+  items : Array Item
+  std : Option Nat
+  /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
+  foundation : Option Nat := none
+  planned : Array (String × String)
+  /-- the `pub use` re-exports of a standard crate loaded without its
+  module roots (RFC 0085 `mod.foundation.basics`): module, name, target -/
+  reexports : Array (Nat × String × Def) := #[]
+  deriving Inhabited
+
 
 /-- A declaration belongs to exactly one source namespace. Proposition and
 permission families name types; their constructors are values. -/
@@ -262,9 +266,15 @@ def stdModule (w : World) (name : String) : Option Nat := do
   let s ← w.std
   (w.modules[w.roots[s]!]!.children.find? (·.1 == name)).map (·.2)
 
-/-- The name of a module of `std`: `mem` for `std::mem`. -/
+/-- The module `foundation::<name>`, if the crate below `std` is loaded and
+has it. -/
+def foundationModule (w : World) (name : String) : Option Nat := do
+  let f ← w.foundation
+  (w.modules[w.roots[f]!]!.children.find? (·.1 == name)).map (·.2)
+
+/-- The name of a module of `std` or `foundation`: `mem` for `std::mem`. -/
 def stdName (w : World) (m : Nat) : Option String :=
-  if w.std == some w.modules[m]!.pkg && w.modules[m]!.path.size == 2 then
+  if w.isLibrary w.modules[m]!.pkg && w.modules[m]!.path.size == 2 then
     some w.modules[m]!.path[1]!
   else none
 
@@ -297,22 +307,88 @@ def byRule (w : World) (m : Nat) (name : String) : Option Def := do
   else if w.planned.contains (name, sm) then some (.planned sm name)
   else none
 
+/-- A prelude name declared in module `m`: an item, a variant of an enum
+there, or (when `byRule`) a built-in the module provides by rule. -/
+def preludeIn (w : World) (m : Nat) (name : String) (byRule : Bool) : Option Def :=
+  match w.named m name with
+  | i :: _ => some (.item i)
+  | [] =>
+    let inModule := (List.range w.items.size).filter (fun i => w.items[i]!.module == m)
+    let variant := inModule.findSome? fun i =>
+      let it := w.items[i]!
+      if it.kind == "EnumItem" then (it.variants.findIdx? (· == name)).map (Def.variant i)
+      else none
+    match variant with
+    | some d => some d
+    | none => if byRule then w.byRule m name else none
+
 /-- What each name of the prelude refers to: a declaration of its module, a
 variant of an enum of its module, or a name declared by rule. -/
 def preludeDefs (w : World) : List (String × Def) :=
-  prelude.filterMap fun (name, m) => do
-    let sm ← w.stdModule m
-    match w.named sm name with
-    | i :: _ => some (name, .item i)
-    | [] =>
-      let inModule := (List.range w.items.size).filter (fun i => w.items[i]!.module == sm)
-      let variant := inModule.findSome? fun i =>
-        let it := w.items[i]!
-        if it.kind == "EnumItem" then (it.variants.findIdx? (· == name)).map (Def.variant i)
-        else none
-      match variant with
-      | some d => some (name, d)
-      | none => (w.byRule sm name).map (name, ·)
+  prelude.filterMap fun (name, m) =>
+    -- a basic `foundation` declares is found there; `std` re-exports it
+    -- (RFC 0085 `mod.foundation.basics`)
+    let found := ((w.foundationModule m).bind (w.preludeIn · name true)) <|>
+      ((w.stdModule m).bind (w.preludeIn · name true))
+    found.map (name, ·)
+
+/-- A standard crate's re-export of `name` from module `m`. -/
+def reexport (w : World) (m : Nat) (name : String) : Option Def :=
+  (w.reexports.find? (fun (m', n, _) => m' == m && n == name)).map (·.2.2)
+
+/-- The leaves of a standard crate's `pub use` items: the module, the path
+from a crate root, and the bound name (`as` included). -/
+def reexportSites (w : World) : Array (Nat × List String × String) := Id.run do
+  let mut out := #[]
+  for wf in w.files do
+    if !w.isLibrary wf.pkg then continue
+    let f := wf.src
+    for it in f.nodes 0 do
+      if f.kind it != "UseItem" || (f.child it "Vis").isNone then continue
+      let mut segs : List String := []
+      let mut alias := none
+      let mut afterAs := false
+      for t in f.children it do
+        if f.kind t == "As" then afterAs := true
+        else if f.kind t == "Ident" then
+          if afterAs then alias := some (f.text t) else segs := segs ++ [f.text t]
+      match f.child it "ImportList" with
+      | none =>
+        if let some last := segs.getLast? then
+          out := out.push (wf.module, segs, alias.getD last)
+      | some l =>
+        let ts := f.children l
+        let mut i := 0
+        while i < ts.size do
+          let t := ts[i]!
+          i := i + 1
+          if f.kind t != "Ident" then continue
+          let mut bound := f.text t
+          if i + 1 < ts.size && f.kind ts[i]! == "As" then
+            bound := f.text ts[i+1]!
+            i := i + 2
+          out := out.push (wf.module, segs ++ [f.text t], bound)
+  return out
+
+/-- Settle the re-exports in rounds: a target may itself be re-exported. -/
+def withReexports (w : World) : World := Id.run do
+  let sites := w.reexportSites
+  let mut w := w
+  for _ in [0:sites.size + 1] do
+    let before := w.reexports.size
+    for (m, path, name) in sites do
+      if (w.reexport m name).isSome then continue
+      let some last := path.getLast? | continue
+      let some first := path.head? | continue
+      let some pkg := w.package first | continue
+      let mods := (path.drop 1).dropLast
+      let target := mods.foldlM (fun mi seg =>
+        (w.modules[mi]!.children.find? (·.1 == seg)).map (·.2)) w.roots[pkg]!
+      if let some tm := target then
+        if let some d := w.preludeIn tm last true <|> w.reexport tm last then
+          w := { w with reexports := w.reexports.push (m, name, d) }
+    if w.reexports.size == before then break
+  return w
 
 /-- A declaration, as the comparison writes it. -/
 def itemKey (w : World) (i : Nat) : String :=
@@ -339,6 +415,7 @@ def headerSegments (f : SFile) (n : Nat) : List String :=
 def moduleMember (w : World) (fi m : Nat) (name : String) : Option Def :=
   ((w.named m name).find? (fun i => w.items[i]!.inNs true && w.visible w.items[i]! fi)).map Def.item
     <|> ((w.modules[m]!.children.find? (·.1 == name)).map (fun (_, m) => Def.module m))
+    <|> w.reexport m name
     <|> w.byRule m name
 
 def follow (w : World) (fi : Nat) (start : Def) (rest : List String) : Option Def :=
@@ -694,6 +771,8 @@ def memberOf (prev : Def) (name : String) (tok : Nat) (ty : Bool := false) : M D
   match prev with
   | .module m =>
     if let some d ← inModule m name ty then return d
+    if let some d := c.w.reexport m name then
+      if ← fits d ty then return d
     if let some d := c.w.byRule m name then
       if ← fits d ty then return d
     if ty then
@@ -1323,12 +1402,12 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
         if let (some (ip, id), some (tp, td)) := (heads[0]?, heads[1]?) then
           if let Def.item i := id then interface := some i
           -- A structural model relation belongs to the modeled type.
-          -- Only std's marked relations get this coherence rule.
+          -- Only the standard crates' marked relations get this coherence rule.
           let mut owner := td
           if let (.item i, .planned "logical" "ModelOf") := (c.w.canonical id, c.w.canonical td) then
             let item := c.w.items[i]!
             let file := c.w.files[item.file]!
-            if some file.pkg == c.w.std &&
+            if c.w.isLibrary file.pkg &&
                 ["logic.partial_equiv", "logic.equiv"].contains ((file.src.langAttr item.node).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
@@ -1686,9 +1765,9 @@ def importTargets (m : Nat) (tok : Nat) : M (Array Def) := do
     else if ty then
       if let some (_, cm) := c.w.modules[m]!.children.find? (·.1 == name) then
         ds := ds.push (.module cm)
-      else if let some d := c.w.byRule m name then
+      else if let some d := c.w.reexport m name <|> c.w.byRule m name then
         if ← fits d ty then ds := ds.push d
-    else if let some d := c.w.byRule m name then
+    else if let some d := c.w.reexport m name <|> c.w.byRule m name then
       if ← fits d ty then ds := ds.push d
   if ds.isEmpty then
     if let some i := (c.w.named m name).head? then
@@ -1850,7 +1929,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
 are not `std`, or of `std` when it is the only package. -/
 def resolveAll (pkgs : Array SPackage) (planned : Array (String × String)) :
     Array FileResult × Array String := Id.run do
-  let w := build pkgs planned
+  let w := (build pkgs planned).withReexports
   let pre := w.preludeDefs
   let alone := pkgs.all (·.standard)
   let mut out := #[]

@@ -30,7 +30,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl u128 {
     pub const MIN: u128 = 0u128;
@@ -522,18 +522,10 @@ impl Truncate<isize> for u128 {
         );
 }
 
-// The comparison traits for `u128` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = u128`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `u128`s never
-// calls these.
-impl PartialEq for u128 {
-    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
-    }
-}
-
-impl Eq for u128 {}
-
+// The orders for `u128` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = u128` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `u128`s
+// never calls these.
 impl PartialOrd for u128 {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other {

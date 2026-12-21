@@ -1238,7 +1238,7 @@ fn normal(
     // wrapper. Its name only selects a candidate. Require conversion in
     // this context, without opening arbitrary client definitions.
     if let c::TmTree::App { f, a } = &t
-        && matches!(&**f, c::TmTree::Const { name, levels } if name == "std::logical::pow2" && levels.is_empty())
+        && matches!(&**f, c::TmTree::Const { name, levels } if name == "foundation::logical::pow2" && levels.is_empty())
         && let Some(e) = numeral(a).and_then(|e| u32::try_from(e).ok())
         && u64::from(e) <= BITS
     {

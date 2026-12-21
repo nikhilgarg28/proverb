@@ -35,7 +35,7 @@ use std::ops::{
     BitOrAssign,
     BitXorAssign,
 };
-use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::cmp::{PartialOrd, Ord, Ordering};
 
 impl {T} {
     pub const MIN: {T} = {MIN}{T};
@@ -319,18 +319,10 @@ impl {T} {
 // contracts differ by the source's width.
 #truncate
 
-// The comparison traits for `{T}` (`gen.std`), so that code generic in
-// `T: PartialEq` or `T: Ord` runs at `T = {T}`. Each body is the primitive
-// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `{T}`s never
-// calls these.
-impl PartialEq for {T} {
-    fn eq(&self, other: &Self) -> (r: bool)
-        gives(@(r <==> self == other))
-    { self == other }
-}
-
-impl Eq for {T} {}
-
+// The orders for `{T}` (`gen.std`), so that code generic in `T: Ord` runs
+// at `T = {T}` (its equality impls are in `foundation::cmp`). Each body is
+// the primitive comparison (`ops.trait.compare`): `a < b` on two `{T}`s
+// never calls these.
 impl PartialOrd for {T} {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
         if self < other { Some(Ordering::Less) }

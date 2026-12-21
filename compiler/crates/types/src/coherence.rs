@@ -168,7 +168,20 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;
+    // `ModelOf<S<..>>` is `S`'s model, so it is local where `S` is
+    // (RFC 0072 impls on structural models)
+    let model = world.lang_item("model");
+    let unwrap_model = |ty: Ty| match sigs.interner.global_kind(ty) {
+        Kind::Associated(t, _, args) if Some(t) == model => sigs
+            .interner
+            .global_list(args)
+            .first()
+            .copied()
+            .unwrap_or(ty),
+        _ => ty,
+    };
     for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
+        let ty = unwrap_model(ty);
         match sigs.interner.global_kind(ty) {
             Kind::Adt(id, _) if world.module(world.item(id).module).package == owning_crate => {
                 local = Some(&world.item(id).name);
