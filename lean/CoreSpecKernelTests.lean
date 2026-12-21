@@ -81,6 +81,18 @@ private def splitRange (lo hi : Nat) : Place KTm KTy :=
     (apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat 4),
       embed (numeralLe lo hi), embed (numeralLe hi 4)])
 
+section
+open Proverb.CoreSpec.ListLemmas
+private def four : PList Nat := .Cons 1 (.Cons 2 (.Cons 3 (.Cons 4 .Nil)))
+example : splice four 1 3 (.Cons 7 (.Cons 8 .Nil)) =
+    .Cons 1 (.Cons 7 (.Cons 8 (.Cons 4 .Nil))) := rfl
+example : splice four 2 2 (.Cons 7 .Nil) = four := rfl
+example : splice four 1 2 (.Cons 7 (.Cons 8 .Nil)) =
+    .Cons 1 (.Cons 7 (.Cons 3 (.Cons 4 .Nil))) := rfl
+example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 6 .Nil)) =
+    .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
+end
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
@@ -153,6 +165,14 @@ def main : IO UInt32 := do
         | .error e => mid > start && e.rule == "core.check.accessor-def"
       unless ok do bad := bad + 1
       IO.println s!"{if ok then "ok  " else "FAIL"} split [0,{mid}) [{start},4)"
+  for (i, lo, hi, expected) in [(0, 1, 4, true), (3, 0, 3, true), (0, 0, 4, false), (2, 0, 3, false)] do
+    let e : Place KTm KTy := .elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 4))
+    let mixed := { split with ret := .places [(true, u32), (true, .slice u32)] }
+    let ok := match checkFn P mixed (.retPlaces [e, splitRange lo hi] []) with
+      | .ok _ => expected
+      | .error err => !expected && err.rule == "core.check.accessor-def"
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} element {i} and [{lo},{hi})"
   for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")

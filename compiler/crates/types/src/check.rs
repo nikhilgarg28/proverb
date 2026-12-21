@@ -309,6 +309,8 @@ pub struct FnResult {
 /// later stages need neither the method spelling nor another lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BuiltinOp {
+    SequenceUpdate,
+    SequenceSplice,
     Length,
     CharFrom,
     FloatFromBits,
@@ -9440,6 +9442,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let name = name_tok.text(self.text).to_string();
         match self.kind(rty) {
+            Kind::Slice(elem) if self.logic && name == "update" => {
+                self.builtin_call(n, recv, BuiltinOp::SequenceUpdate);
+                let index = self.mk(Kind::Nat);
+                self.payload_args(n, &args, &[index, elem], "`update`", None);
+                rty
+            }
+            Kind::Slice(_) if self.logic && name == "splice" => {
+                self.builtin_call(n, recv, BuiltinOp::SequenceSplice);
+                let index = self.mk(Kind::Nat);
+                self.payload_args(n, &args, &[index, index, rty], "`splice`", None);
+                rty
+            }
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
                 self.builtin_call(n, recv, BuiltinOp::Length);
                 self.mk(Kind::Int(IntTy::Usize))
