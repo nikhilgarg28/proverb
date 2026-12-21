@@ -10714,21 +10714,46 @@ impl<'a> Body<'a> {
                 && let t::Ty::Tuple(parts) = self.tys.d.ty(*ty)
                 && !parts.is_empty()
             {
+                enum Step {
+                    Find(t::TyId),
+                    Join(usize),
+                }
                 let mut ps = Vec::with_capacity(parts.len());
-                for part in parts.clone() {
+                let mut shape = vec![];
+                let mut pending = vec![Step::Join(parts.len())];
+                pending.extend(parts.iter().rev().copied().map(Step::Find));
+                while let Some(step) = pending.pop() {
+                    let part = match step {
+                        Step::Join(arity) => {
+                            shape.push(arity);
+                            continue;
+                        }
+                        Step::Find(ty) => ty,
+                    };
+                    // A group can itself be available as a single shared
+                    // place. Only decompose when lookup of that place fails.
                     if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
                         used.push((x, t::Mode::Shr));
                         ps.push(self.entry_place(x));
                     } else if let Some((root, p)) = self.shared_component(part, &used) {
                         used.push((root, t::Mode::Shr));
                         ps.push(p);
-                    } else if let Some(p) = self.empty_group(node, part)? {
-                        ps.push(p);
+                    } else if self.tys.unit_entry(part) {
+                        ps.push(self.unit_place());
+                    } else if let t::Ty::Tuple(children) = self.tys.d.ty(part) {
+                        pending.push(Step::Join(children.len()));
+                        pending.extend(children.iter().rev().copied().map(Step::Find));
+                        continue;
                     } else {
                         return Err(self.tys.missing_entry(node, *ty));
                     }
+                    shape.push(0);
                 }
-                out[slot] = Some(c::Arg::Shrs { ps });
+                out[slot] = Some(if shape.len() == ps.len() + 1 {
+                    c::Arg::Shrs { ps }
+                } else {
+                    c::Arg::Group { ps, shape }
+                });
                 continue;
             }
             // an omitted unit entry: `()` by value, or a fresh unit
@@ -10823,34 +10848,6 @@ impl<'a> Body<'a> {
             .unwrap_or_else(|| c::Place::Loc {
                 x: self.local(local),
             })
-    }
-
-    // A nested group of unit requirements needs no caller-supplied permission.
-    fn empty_group(&mut self, node: t::NodeId, ty: t::TyId) -> R<Option<c::Place>> {
-        if self.tys.unit_entry(ty) {
-            return Ok(Some(self.unit_place()));
-        }
-        let t::Ty::Tuple(parts) = self.tys.d.ty(ty) else {
-            return Ok(None);
-        };
-        let mut elems = vec![];
-        for part in parts.clone() {
-            let Some(p) = self.empty_group(node, part)? else {
-                return Ok(None);
-            };
-            elems.push(c::Operand::Copy { p });
-        }
-        let t = self.body_ty(node, ty)?;
-        let p = c::Place::Loc { x: self.temp(t) };
-        self.write(
-            p.clone(),
-            c::RVal::Tuple {
-                elems,
-                ty: None,
-                logical: vec![],
-            },
-        );
-        Ok(Some(p))
     }
 
     fn unit_place(&mut self) -> c::Place {
@@ -14212,7 +14209,9 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
-            c::Arg::Shrs { ps } => uses.extend(ps.iter().map(|p| (p, false))),
+            c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
+                uses.extend(ps.iter().map(|p| (p, false)))
+            }
             c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
         }
     }

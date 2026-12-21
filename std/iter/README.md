@@ -122,10 +122,12 @@ the shared requirement on `apply`. For a pure mapper use `type Needs = ();`
 and `needs(&())`. Reverse iteration through `Back` requires a mapper with
 `Needs = ()` because `next_back` takes no permissions.
 
-The compiler can supply two separate shared permissions, including the same
-one twice. It cannot yet assemble nested groups such as `(((), Alive<k>), ())`
-from individual loans. Keep the reference read in the last map, or combine
-the two transformations into one mapper. Methods requiring exactly
+Shared groups compose recursively. A mapper can capture two references
+with `[r, s]`, and `.map([r] |x| x.wrapping_add(r.get())).map(|x| x)`
+preserves the first mapper's requirement. One live permission can satisfy
+several leaves. Each distinct lifetime still needs its own permission.
+
+Methods requiring exactly
 `Needs = ()` also distinguish that type from a pure map's `((), ())`.
 
 ## Callback types and permissions

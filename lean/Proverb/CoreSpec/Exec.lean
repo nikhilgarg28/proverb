@@ -728,6 +728,18 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
+  | .group qs shape :: as, (x, .shr, P) :: ps, σ => do
+    let parts ← qs.mapM fun q => do
+      let (rp, T, c) ← place K D O S q
+      let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
+      need (canRead K S rp) (err "core.check.hold" s!"a part passed for {x} is held by &mut")
+      pure (rp, T, t)
+    let some (T, t) := groupPlaces (groupTerm K) shape (parts.map Prod.snd)
+      | throw (err "core.check.place-tuple" "invalid shared tuple shape")
+    need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
+    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+      parts.map (fun e => (e.1, Mode.shr)) ++ held)
   | .muts qs :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
