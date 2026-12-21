@@ -290,6 +290,166 @@ pub fn expand_expressions(
     true
 }
 
+/// Lower a closure parameter to a callable interface shared by declarations,
+/// overrides and forwarding functions. The anonymous binder is a token that
+/// cannot be spelled by source programs. Its origin survives token splicing.
+pub fn closure_parameter(
+    tree: &Tree,
+    item: Node<'_>,
+    text: &str,
+    refers: impl Fn(Node<'_>, Node<'_>) -> bool,
+) -> Option<(u32, Tokens, Tokens)> {
+    use Kind as K;
+    let params = item.child(K::Params)?;
+    let (pos, param) = params
+        .children()
+        .filter(|p| p.kind() == K::Param)
+        .enumerate()
+        .find(|(_, p)| p.child(K::ClosureType).is_some())?;
+    let ty = param.child(K::ClosureType)?;
+    let binding = param.child(K::Ident)?;
+    let name = Tokens::capture(binding, text);
+    let mut iface = String::from("Invoke");
+    let mut args = Tokens::default();
+    for input in ty.children().filter(|p| p.kind() == K::Param) {
+        let mut t = input.children().find(|n| !n.is_token())?;
+        if t.kind() == K::RefType {
+            iface.push(if t.child(K::Mut).is_some() { 'M' } else { 'S' });
+            t = t.children().find(|n| !n.is_token())?;
+        } else {
+            iface.push('V');
+        }
+        let arg = Tokens::capture(t, text);
+        args.splice(&crate::quote!([arg] ","));
+    }
+    // A fresh output, absent from all inputs, is determined by the
+    // callback implementation. Project it so the solver can use its
+    // bounds even in calls with no expected result type.
+    let gs = item.child(K::Generics);
+    let output = ty.child(K::Arrow).and_then(|_| ty.children().last());
+    let projected = gs.and_then(|g| {
+        g.children().find(|p| {
+            let Some(id) = p.child(K::Ident) else {
+                return false;
+            };
+            p.kind() == K::GenericParam
+                && p.span() == id.span()
+                && matches!(
+                    iface.as_str(),
+                    "InvokeV" | "InvokeVV" | "InvokeS" | "InvokeSS"
+                )
+                && output.is_some_and(|o| o.text(text) == id.text(text))
+                && (params.index()..params.end_index())
+                    .map(|i| tree.node(i))
+                    .filter(|n| n.kind() == K::Ident && n.text(text) == id.text(text))
+                    .count()
+                    == 1
+        })
+    });
+    let result = if projected.is_some() {
+        iface.push_str("Output");
+        Tokens::default()
+    } else if ty.child(K::Arrow).is_some() {
+        Tokens::capture(ty.children().last()?, text)
+    } else {
+        Tokens::literal("()")
+    };
+    let interface = Tokens::ident(iface);
+    let mut generic = Tokens::default();
+    generic.push(K::Ident, &format!("$Closure{pos}"), false);
+    let bound = crate::quote!([generic] ": std::ops::" [interface] "<" [args] [result] ">");
+    let function = item.child(K::Ident)?;
+    let mut declarations = Tokens::default();
+    // Mandatory anonymous parameters precede any defaulted parameters.
+    for g in gs
+        .into_iter()
+        .flat_map(|g| g.children())
+        .filter(|g| !g.is_token())
+    {
+        if projected.is_some_and(|p| p.index() == g.index()) {
+            continue;
+        }
+        let g = Tokens::capture(g, text);
+        declarations.splice(&crate::quote!(","[g]));
+    }
+    let mut forwarded = Vec::new();
+    let mut bindings = vec![binding];
+    let mut mutable = Vec::new();
+    let calls: Vec<_> = item
+        .child(K::Block)
+        .into_iter()
+        .flat_map(|b| b.index()..b.end_index())
+        .filter_map(|i| {
+            let call = tree.node(i);
+            if call.kind() == K::LetStmt
+                && let Some(value) = call.child(K::PathExpr)
+                && bindings.iter().any(|&b| refers(value, b))
+                && let Some(pattern) = call.child(K::IdentPat)
+                && let Some(alias) = pattern.child(K::Ident)
+            {
+                bindings.push(alias);
+                if pattern.span() == alias.span() {
+                    mutable.push(alias.index());
+                }
+            }
+            if matches!(call.kind(), K::CallExpr | K::MethodCall)
+                && call
+                    .child(K::Args)?
+                    .children()
+                    .any(|n| n.kind() == K::PathExpr && bindings.iter().any(|&b| refers(n, b)))
+            {
+                let base = call.children().next()?;
+                let written = if call.kind() == K::MethodCall {
+                    call.child(K::GenericArgs)
+                } else {
+                    base.child(K::GenericArgs)
+                        .or_else(|| base.children().last()?.child(K::GenericArgs))
+                };
+                if let Some(open) = written.and_then(|n| n.children().next()) {
+                    forwarded.push(open.index());
+                }
+            }
+            if call.kind() != K::CallExpr {
+                return None;
+            }
+            let base = call.children().next()?;
+            (base.kind() == K::PathExpr && bindings.iter().any(|&b| refers(base, b)))
+                .then_some(base.index())
+        })
+        .collect();
+    let def = Tokens::capture_with(item, text, |i| {
+        if mutable.contains(&i) {
+            let alias = Tokens::capture(tree.node(i), text);
+            return Some(crate::quote!("mut"[alias]));
+        }
+        if i == function.index() {
+            let f = Tokens::capture(function, text);
+            return Some(crate::quote!([f] "<" [bound] [declarations] ">"));
+        }
+        if gs.is_some_and(|g| g.index() == i) {
+            return Some(Tokens::default());
+        }
+        if i == param.index() {
+            return Some(crate::quote!("mut" [name] ":" [generic]));
+        }
+        if projected.is_some_and(|p| {
+            tree.node(i).kind() == K::Ident
+                && p.child(K::Ident).is_some_and(|id| refers(tree.node(i), id))
+        }) {
+            return Some(crate::quote!([generic] "::Output"));
+        }
+        if forwarded.contains(&i) {
+            return Some(crate::quote!("<" [generic] ","));
+        }
+        if calls.contains(&i) {
+            let callee = Tokens::capture(tree.node(i), text);
+            return Some(crate::quote!([callee] ".invoke"));
+        }
+        None
+    });
+    Some((item.index(), def, Tokens::default()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

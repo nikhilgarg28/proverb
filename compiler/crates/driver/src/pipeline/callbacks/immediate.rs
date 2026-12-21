@@ -1,5 +1,4 @@
-//! A callback passed by value may borrow only when all uses in the
-//! selected bodies are invocations or checked forwarding calls. Pass the
+//! Specialize a closure-typed call after checking its signature. Pass the
 //! places through private generic functions and a single-method trait.
 //! Ordinary checking then sees each loan at every step of the call chain.
 use super::{Edit, K, Node, Tokens, item_path};
@@ -65,6 +64,65 @@ struct Uses {
     forwarded: Vec<(u32, usize)>,
 }
 
+pub(super) fn declared(r: &Resolved, f: &proverb_types::FnSig, pos: usize) -> bool {
+    r.world
+        .file(f.file)
+        .parsed
+        .tree
+        .node(f.node)
+        .child(K::Params)
+        .and_then(|ps| ps.children().filter(|n| n.kind() == K::Param).nth(pos))
+        .is_some_and(|p| p.child(K::ClosureType).is_some())
+}
+
+pub(super) fn immediate(checked: &Checked, f: &proverb_types::FnSig, pos: usize) -> bool {
+    let Some(p) = f.params.get(pos) else {
+        return false;
+    };
+    let Kind::Param(i) = checked.sigs.interner.global_kind(p.ty) else {
+        return false;
+    };
+    f.generics
+        .get(i as usize)
+        .is_some_and(|g| g.name.starts_with("$Closure"))
+}
+
+// Check the declaration even if nobody passes it a borrowed closure.
+// A forwarding edge needs only the destination signature.
+pub(super) fn valid_body(
+    r: &Resolved,
+    checked: &Checked,
+    f: &proverb_types::FnSig,
+    body: &Body,
+    pos: usize,
+) -> bool {
+    let Some(block) = r
+        .world
+        .file(f.file)
+        .parsed
+        .tree
+        .node(f.node)
+        .child(K::Block)
+    else {
+        return true;
+    };
+    invocations(
+        r,
+        f,
+        block,
+        f.params[pos].decl,
+        if declared(r, f, pos) { "" } else { "invoke" },
+    )
+    .is_some_and(|uses| {
+        uses.forwarded.iter().all(|(at, idx)| {
+            body.calls.get(at).is_some_and(|call| {
+                let target = &checked.sigs.fns[call.function.0 as usize];
+                declared(r, target, *idx) || immediate(checked, target, *idx)
+            })
+        })
+    })
+}
+
 fn invocations(
     r: &Resolved,
     f: &proverb_types::FnSig,
@@ -107,6 +165,13 @@ fn invocations(
                 continue;
             }
             let args = n.child(K::Args)?;
+            if method.is_empty()
+                && n.kind() == K::CallExpr
+                && n.children().next()?.span() == use_node.span()
+            {
+                found = true;
+                break;
+            }
             if n.kind() == K::MethodCall
                 && n.children().next()?.span() == use_node.span()
                 && n.child(K::Ident)?.text(text) == method
@@ -601,6 +666,9 @@ pub(super) fn expand(
         return None;
     }
     let signature = &sigs.fns[call.function.0 as usize];
+    if !immediate(checked, signature, pos) {
+        return None;
+    }
     let f = signature
         .restated_by
         .map_or(signature, |id| &sigs.fns[id.0 as usize]);

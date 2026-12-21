@@ -88,6 +88,7 @@ pub(super) fn sites<'a>(
             if arg.kind() == K::PathExpr
                 && (p.child(K::ClosureType).is_some()
                     || (super::immediate::has_loans(literal)
+                        && super::immediate::immediate(checked, callee, position)
                         && call
                             .callback_inputs
                             .iter()
