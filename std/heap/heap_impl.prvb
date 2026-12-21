@@ -1,5 +1,21 @@
 // The Heap's cells: the implementation of heap.prvb.
 
+// Semantic stakes can contain typed records, so these equations live
+// above the ordinary generic equality lemmas' payload universe.
+logic fn stake_trans<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(x === z) {
+    rewrite x => y by e;
+    f
+}
+
+logic fn stake_sym<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
+    rewrite x => y by e;
+    _
+}
+
+logic fn cell_sym<x: CellPart, y: CellPart>(e: @(x === y)) -> @(y === x) {
+    rewrite x => y by e;
+    _
+}
 
 struct Grant<T: ?Discard, a: Loc, f: Frac> {
     slot: Snap<Slot<T>>,
@@ -343,7 +359,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             rewrite layout_size<T>() => n by size;
             _
         };
-        let e2: @(cell_of<T>(a, g0.slot) === one_cell(a, CellPart::Whole(n, layout_align<T>(), Option::None))) = trans(e2a, trans(empty, e2b));
+        let e2: @(cell_of<T>(a, g0.slot) === one_cell(a, CellPart::Whole(n, layout_align<T>(), Option::None))) = stake_trans(e2a, stake_trans(empty, e2b));
         let e3: @(hspent(a.addr().blk, n, r0.al, r0.sz, r0.cnt) === hspent(a.addr().blk, n, r0.al, n, 1)) = {
             rewrite r0.cnt => 1 by k2;
             rewrite r0.sz => n by k3;
@@ -365,7 +381,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             j,
             hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellPart::Whole(n, layout_align<T>(), Option::None)), hspent(a.addr().blk, n, r0.al, n, 1)),
             hborn(a.addr().blk, n, r0.al),
-            trans(jt2, whole),
+            stake_trans(jt2, whole),
             restore_exchange(a.addr().blk, n, r0.al, layout_align<T>()),
         );
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
@@ -475,7 +491,7 @@ logic fn run_eq<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>, t: List<Snap<Slot<T
 
 // The empty stake is a unit on the left too.
 logic fn hunit_left(x: HeapStake) -> @(hjoin(hempty(), x) === x) {
-    trans(hcomm(hempty(), x), hunit(x))
+    stake_trans(hcomm(hempty(), x), hunit(x))
 }
 
 // The stake of two runs one after the other is the join of their stakes.
@@ -488,7 +504,7 @@ logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Sl
             rewrite len<Snap<Slot<T>>>(List::Nil) => 0 by len_nil<Snap<Slot<T>>>();
             rewrite a.elem<T>(0) => a by Loc::elem_zero<T>(a);
             rewrite run_of<T>(a, List::Nil) => hempty() by prove!(run_of<T>(a, List::Nil) === unfold!(run_of<T>(a, List::Nil)));
-            sym(hunit_left(run_of<T>(a, r)))
+            stake_sym(hunit_left(run_of<T>(a, r)))
         }
         List::Cons(x, rest) => {
             let ih: @(run_of<T>(a.elem<T>(1), append(rest, r))
@@ -506,7 +522,7 @@ logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Sl
             rewrite a.elem<T>(1).elem<T>(len(rest)) => a.elem<T>(1 + len(rest)) by Loc::elem_add<T>(a, 1, len(rest));
             let c: @(1 + len(rest) === len(rest) + 1) = _;
             rewrite 1 + len(rest) => len(rest) + 1 by c;
-            sym(hassoc(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest), run_of<T>(a.elem<T>(len(rest) + 1), r)))
+            stake_sym(hassoc(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest), run_of<T>(a.elem<T>(len(rest) + 1), r)))
         }
     }
 }
@@ -524,7 +540,7 @@ logic fn run_split<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>, k: Nat, h: @(k <
         rewrite a.elem<T>(k) => a.elem<T>(len(logical::take(s, k))) by elem_eq<T>(a, k, len(logical::take(s, k)), sym(lt));
         ra
     };
-    trans(run_eq<T>(a, s, append(logical::take(s, k), skip(s, k)), sym(take_skip(s, k))), rk)
+    stake_trans(run_eq<T>(a, s, append(logical::take(s, k), skip(s, k)), sym(take_skip(s, k))), rk)
 }
 
 // Elements at equal positions are one location.
@@ -2135,7 +2151,7 @@ logic fn hcarve_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
     };
     let a0raw: @(no_rec(v.recs, cell_at(i, n, 0)) && (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = raw(cell_at(i, n, 0))(a0b);
     let ra0: @((rest.cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) by sym(oc(cell_at(i, n, 0)));
+        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) by cell_sym(oc(cell_at(i, n, 0)));
         _
     };
     let sa0: @((hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
@@ -2933,7 +2949,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
         CellPart::nothing_join((rest.cell)(l))
     };
     let ra0: @((rest.cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) by sym(sc(cell_at(i, n, 0)));
+        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) by cell_sym(sc(cell_at(i, n, 0)));
         sa0
     };
     rewrite hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)))) by prove!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) === unfold!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))));
@@ -3053,7 +3069,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
                 CellPart::nothing_valid()
             } else {
                 let d: @(same(cell_at(i, n, 0), l) === false) = _;
-                rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by sym(xoff(l)(d));
+                rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
                 vcn(l)
             }
         };
@@ -3079,7 +3095,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
                     } else {
                         let d: @(same(cell_at(i, n, 0), l) === false) = _;
                         let m: @(no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing) = outside(l)(e3)(uncut(l)(d));
-                        rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by sym(xoff(l)(d));
+                        rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
                         m
                     }
                 };
@@ -3098,7 +3114,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
                             unreachable(_)
                         }
                     };
-                    sym(xoff(l)(same_blocks(cell_at(i, n, 0), l, db)))
+                    cell_sym(xoff(l)(same_blocks(cell_at(i, n, 0), l, db)))
                 };
             blk_frame(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k), frame)(bn(k))
         }
@@ -3113,7 +3129,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
             _
         } else {
             let d: @(same(cell_at(i, n, 0), l) === false) = _;
-            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by sym(xoff(l)(d));
+            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
             cn(l)
         }
     };
@@ -3124,7 +3140,7 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
 logic fn restore_exchange(i: Nat, n: Nat, al: Nat, alt: Nat) -> @(exchanges<Heap>(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), hborn(i, n, al))) {
     exchanges_by<Heap>(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), hborn(i, n, al), |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), rest)))| {
         let h2: @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))) = {
-            rewrite hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)) => hjoin(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), rest) by sym(hassoc(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1), rest));
+            rewrite hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)) => hjoin(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), rest) by stake_sym(hassoc(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1), rest));
             h
         };
         hrestore_one(v, rest, i, n, al, alt, h2)

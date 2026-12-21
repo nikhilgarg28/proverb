@@ -901,7 +901,10 @@ impl Types<'_> {
                     return unsupported(node, "a logical value of this type");
                 };
                 let args = self.adt_args(node, self.d.path_of(*path), args)?;
-                Ok(t_::apps(t_::c(&adt.name, &[]), args))
+                Ok(t_::apps(
+                    t_::c(self.env.model_at(&adt.name, &args), &[]),
+                    args,
+                ))
             }
             _ => self.logical_type(node, ty),
         }
@@ -932,7 +935,7 @@ impl Types<'_> {
             return unsupported(node, "a logical value of this type");
         };
         let args = self.adt_args(node, self.d.path_of(*path), args)?;
-        Ok((&adt.name, adt, args))
+        Ok((self.env.model_at(&adt.name, &args), adt, args))
     }
 
     /// The arguments of the inductive type of `path` at the type arguments
@@ -1455,6 +1458,8 @@ impl Types<'_> {
         // arms where a proof is due
         let level = if proves || (never && !s.goal_is_type) {
             0
+        } else if !never && self.env.large(&self.logical_type(e.node, e.ty)?) {
+            2
         } else {
             1
         };
@@ -1873,7 +1878,10 @@ impl Types<'_> {
             minors.push(minor);
         }
         Ok(t_::apps(
-            t_::c(&format!("{path}.rec"), &[1]),
+            t_::c(
+                &format!("{path}.rec"),
+                &[1 + u32::from(self.env.large(result))],
+            ),
             args.into_iter()
                 .chain([motive])
                 .chain(minors)
@@ -2086,7 +2094,11 @@ impl Types<'_> {
             c::TmTree::Cases {
                 t: Box::new(scrut.clone()),
                 r: Box::new(motive),
-                u: if proves { 0 } else { 1 },
+                u: if proves {
+                    0
+                } else {
+                    1 + u32::from(self.env.large(&result))
+                },
                 s: shape,
                 arms: minors,
             },
@@ -2185,7 +2197,15 @@ impl Types<'_> {
             return unsupported(e.node, "this field in logic");
         };
         let b = self.term(base, s)?;
-        Ok(project_field(path, &adt.params, fields, &[], &args, at, b))
+        Ok(project_field(
+            self.env,
+            (path, &adt.params),
+            fields,
+            &[],
+            &args,
+            at,
+            b,
+        ))
     }
 
     /// The function the callee `callee`, a logical member of a trait,
@@ -2287,8 +2307,8 @@ impl Types<'_> {
                     .collect();
                 let field = |j| {
                     project_field(
-                        &iface.name,
-                        &iface.params,
+                        self.env,
+                        (&iface.name, &iface.params),
                         &iface.members,
                         &laws,
                         &args,
@@ -2575,8 +2595,8 @@ impl Types<'_> {
                 .map(|(n, _)| owner.laws.contains(n))
                 .collect();
             let dict = project_field(
-                &owner.name,
-                &owner.params,
+                self.env,
+                (&owner.name, &owner.params),
                 &owner.members,
                 &laws,
                 &vals,
@@ -3155,7 +3175,11 @@ impl Types<'_> {
         let node = self.d.node;
         let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
         let params = &params[..];
-        let sort1 = || Term::Sort { level: 1 };
+        let level = if name == LARGE_OPTION || self.env.large_types.contains(name) {
+            2
+        } else {
+            1
+        };
         let domains = typed
             .iter()
             .enumerate()
@@ -3204,7 +3228,7 @@ impl Types<'_> {
             after: None,
             name: name.to_string(),
             params: params.len() as u32,
-            r#type: over_params(sort1()),
+            r#type: over_params(Term::Sort { level }),
             ctors,
         })
     }
@@ -3343,8 +3367,8 @@ impl PartialWitness<'_, '_> {
 /// same value. `proofs` marks the fields whose values are proofs, which
 /// the recursor eliminates into `Prop` (none when it is empty).
 pub(super) fn project_field(
-    path: &str,
-    params: &[String],
+    env: &super::Env,
+    (path, params): (&str, &[String]),
     fields: &[(String, c::TmTree)],
     proofs: &[bool],
     args: &[c::TmTree],
@@ -3374,8 +3398,8 @@ pub(super) fn project_field(
         let x = field_var(name);
         if ty.any_var(&|y| y == x) {
             let p = project_field(
-                path,
-                params,
+                env,
+                (path, params),
                 fields,
                 proofs,
                 &under,
@@ -3392,7 +3416,7 @@ pub(super) fn project_field(
     let level = if proofs.get(at).copied().unwrap_or(false) {
         0
     } else {
-        1
+        1 + u32::from(env.large(ty))
     };
     t_::apps(
         t_::c(&format!("{path}.rec"), &[level]),
@@ -4132,7 +4156,15 @@ impl Types<'_> {
             ) else {
                 return unsupported_form();
             };
-            value = super::search::forward(ty, t, u, h, body, value);
+            value = super::search::forward_at(
+                1 + u32::from(self.env.large(ty)),
+                ty,
+                t,
+                u,
+                h,
+                body,
+                value,
+            );
             *actual = next;
             moved = true;
         }
@@ -4157,7 +4189,15 @@ impl Types<'_> {
             let Some(body) = super::search::abstract_term(&dues[i], t, 1) else {
                 return unsupported_form();
             };
-            value = super::search::transport(ty, t, u, h, body, value);
+            value = super::search::transport_at(
+                1 + u32::from(self.env.large(ty)),
+                ty,
+                t,
+                u,
+                h,
+                body,
+                value,
+            );
             moved = true;
         }
         if !moved {
@@ -4313,7 +4353,15 @@ impl Types<'_> {
                 return unsupported(e.node, "this field in logic");
             };
             let b = self.model(base, s)?;
-            return Ok(project_field(path, &adt.params, fields, &[], &args, at, b));
+            return Ok(project_field(
+                self.env,
+                (path, &adt.params),
+                fields,
+                &[],
+                &args,
+                at,
+                b,
+            ));
         }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)
@@ -5559,8 +5607,8 @@ impl Types<'_> {
             .enumerate()
             .map(|(j, (n, _))| {
                 let projection = project_field(
-                    &iface.name,
-                    &iface.params,
+                    self.env,
+                    (&iface.name, &iface.params),
                     &iface.members,
                     &laws,
                     &args,
@@ -5735,6 +5783,11 @@ impl Types<'_> {
             .get(path)
             .map(|ty| ty.at(s.width_predecessor.is_some()).clone());
         let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
+        let f = if f == t_::c("funext", &[]) && args.get(1).is_some_and(|b| self.env.large(b)) {
+            t_::c("semanticFunext", &[])
+        } else {
+            f
+        };
         if needs.is_empty()
             && let Some(tr) = s.interface.as_deref()
             && matches!(self.d.ty(e.ty), t::Ty::Proof(_))
@@ -6354,7 +6407,11 @@ impl Types<'_> {
             _ if proves => self.entry_type(e.node, e.ty, s)?,
             _ => self.logical_type(e.node, e.ty)?,
         };
-        let level = u32::from(!proves);
+        let level = if proves {
+            0
+        } else {
+            1 + u32::from(self.env.large(&ty))
+        };
         // the condition is a `bool`; a proposition is decided where it is
         // written, with `decide!` (`logic.decide`)
         let decided = |s: &mut Scope| self.term(cond, s);
@@ -6730,7 +6787,12 @@ impl Types<'_> {
         };
         let h = match proof {
             Some(p) => self.term(p, s)?,
-            None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
+            None => self.hole(
+                from.node,
+                self.env.eq(ty.clone(), t.clone(), u.clone()),
+                "",
+                s,
+            )?,
         };
         s.openings.truncate(outer);
         // each side read as the compared ones are (`logic.rewrite.compare`):
@@ -6744,7 +6806,7 @@ impl Types<'_> {
             // the supplied proof against this particular equation.
             let body = self.logic_stmts(rest, tail, Some(goal), s)?;
             return Ok(c::TmTree::LetE {
-                ty: Box::new(t_::eq(ty, t, u)),
+                ty: Box::new(self.env.eq(ty, t, u)),
                 value: Box::new(h),
                 body: Box::new(super::holes::shift(&body, 1)),
             });
@@ -6813,8 +6875,15 @@ impl Types<'_> {
                 },
                 (None, None) => continue,
             };
-            let moved =
-                super::search::forward(&ty_c, &t_c, &u_c, &h_c, body, close_binders(&proof, n));
+            let moved = super::search::forward_at(
+                1 + u32::from(self.env.large(&ty_c)),
+                &ty_c,
+                &t_c,
+                &u_c,
+                &h_c,
+                body,
+                close_binders(&proof, n),
+            );
             let (Some(ty), Some(value)) = (open_binders(&at_u, n, 0), open_binders(&moved, n, 0))
             else {
                 return unsupported_form();
@@ -6838,7 +6907,15 @@ impl Types<'_> {
         let Some(body) = super::search::abstract_term(&goal_c, &t_c, 1) else {
             return unsupported_form();
         };
-        let moved = super::search::transport(&ty_c, &t_c, &u_c, &h_c, body, close_binders(&p, n));
+        let moved = super::search::transport_at(
+            1 + u32::from(self.env.large(&ty_c)),
+            &ty_c,
+            &t_c,
+            &u_c,
+            &h_c,
+            body,
+            close_binders(&p, n),
+        );
         match open_binders(&moved, n, 0) {
             Some(m) => Ok(m),
             None => unsupported_form(),
@@ -7546,7 +7623,7 @@ impl Types<'_> {
                     Sort::Other(ty) => self.logical_type(node, ty)?,
                     s => sort_type(s),
                 };
-                let p = t_::eq(ty, a, b);
+                let p = self.env.eq(ty, a, b);
                 if matches!(op, O::Ne | O::StrictNe) {
                     t_::not_prop(p)
                 } else {
@@ -7750,6 +7827,82 @@ fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
     pending.into_iter().map(|n| n == 0).collect()
 }
 
+// Option's ordinary model ranges over small types. Its proof-only
+// instance is a second checked inductive with the same constructors.
+const LARGE_OPTION: &str = "$semantic.Option";
+
+impl super::Env {
+    fn model_at<'a>(&'a self, name: &'a str, args: &[c::TmTree]) -> &'a str {
+        if let Some(lifted) = self.lifted_models.get(name)
+            && args.first().is_some_and(|a| self.large(a))
+        {
+            lifted
+        } else {
+            name
+        }
+    }
+
+    fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
+        let level = 1 + u32::from(self.large(&ty));
+        t_::apps(t_::c("Eq", &[level]), [ty, a, b])
+    }
+
+    fn large(&self, ty: &c::TmTree) -> bool {
+        match ty {
+            c::TmTree::Const { name, .. } => {
+                name == LARGE_OPTION || self.large_types.contains(name)
+            }
+            c::TmTree::App { f, .. } => self.large(f),
+            c::TmTree::Pi { domain, body } => self.large(domain) || self.large(body),
+            _ => false,
+        }
+    }
+
+    pub(super) fn classify_records(&mut self, ds: &[&t::TypedDecl]) {
+        for d in ds {
+            match d.lang.as_deref() {
+                Some("typed.record") => {
+                    self.large_types.insert(d.path_of(d.path).to_string());
+                }
+                Some("option") => {
+                    self.lifted_models
+                        .insert(format!("{}.model", d.path_of(d.path)), LARGE_OPTION.into());
+                }
+                Some("corp.holding") => {
+                    self.lifted_models.insert(
+                        format!("{}.model", d.path_of(d.path)),
+                        "$semantic.Holding".into(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if self.large_types.is_empty() {
+            return;
+        }
+        // Classify before caching any field types, independent of declaration order.
+        loop {
+            let before = self.large_types.len();
+            for d in ds {
+                let path = d.path_of(d.path);
+                if self.large_types.contains(path) {
+                    continue;
+                }
+                if let Some(Ok(ctors)) = Types::new(self, d).logical_ctors()
+                    && ctors
+                        .iter()
+                        .any(|(_, fs)| fs.iter().any(|(_, ty)| self.large(ty)))
+                {
+                    self.large_types.insert(path.to_string());
+                }
+            }
+            if self.large_types.len() == before {
+                break;
+            }
+        }
+    }
+}
+
 impl super::Env {
     /// The models of runtime structs and enums (`logic.model`): each
     /// declaration's constructors over its fields' models, and an
@@ -7803,6 +7956,28 @@ impl super::Env {
                 continue;
             };
             let tys = Types::new(self, d);
+            // A holding takes a large stake index but stores no stake.
+            // Its model stays small. Its issuer remains a distinct parameter.
+            if let Some(lifted) = self.lifted_models.get(&a.name)
+                && !self.large_types.is_empty()
+            {
+                let params = a
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(j, p)| {
+                        (
+                            p.clone(),
+                            c::TmTree::Sort {
+                                u: if j < 2 { 2 } else { 1 },
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if let Ok(big) = tys.inductive_with(lifted, &params, a.ctors.clone()) {
+                    inductives.push(big);
+                }
+            }
             match tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
                 Ok(i) => inductives.push(i),
                 Err(_) => omitted.push(path),
@@ -7997,11 +8172,7 @@ impl Types<'_> {
     pub(super) fn inductive(&self, name: &str) -> R<proverb_core::proof_kernel::Inductive> {
         let ctors = self.logical_ctors().expect("a logical struct or enum")?;
         let params = &self.env.logical_adts[name].params;
-        let mut decl = self.inductive_from(name, params, ctors)?;
-        if self.d.lang.as_deref() == Some("typed.record") {
-            decl.r#type = proverb_core::proof_kernel::Term::Sort { level: 2 };
-        }
-        Ok(decl)
+        self.inductive_from(name, params, ctors)
     }
 }
 

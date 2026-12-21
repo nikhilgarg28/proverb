@@ -3526,7 +3526,19 @@ pub(super) fn transport(
     body: c::TmTree,
     p: c::TmTree,
 ) -> c::TmTree {
-    let eq = |a: c::TmTree, b: c::TmTree| c::tree::eq(ty.clone(), a, b);
+    transport_at(1, ty, t, v, h, body, p)
+}
+
+pub(super) fn transport_at(
+    level: u32,
+    ty: &c::TmTree,
+    t: &c::TmTree,
+    v: &c::TmTree,
+    h: &c::TmTree,
+    body: c::TmTree,
+    p: c::TmTree,
+) -> c::TmTree {
+    let eq = |a: c::TmTree, b: c::TmTree| apps(c::tree::c("Eq", &[level]), [ty.clone(), a, b]);
     let rec = |motive_eq: c::TmTree,
                motive_body: c::TmTree,
                minor: c::TmTree,
@@ -3541,7 +3553,7 @@ pub(super) fn transport(
             }),
         };
         apps(
-            c::tree::c("Eq.rec", &[0, 1]),
+            c::tree::c("Eq.rec", &[0, level]),
             [ty.clone(), from, motive, minor, to, h],
         )
     };
@@ -3549,7 +3561,7 @@ pub(super) fn transport(
     let back = rec(
         eq(t.clone(), c::TmTree::Bound { i: 0 }),
         eq(c::TmTree::Bound { i: 1 }, t.clone()),
-        apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), t.clone()]),
+        apps(c::tree::c("Eq.refl", &[level]), [ty.clone(), t.clone()]),
         t.clone(),
         v.clone(),
         h.clone(),
@@ -3841,19 +3853,30 @@ pub(super) fn forward(
     body: c::TmTree,
     p: c::TmTree,
 ) -> c::TmTree {
+    forward_at(1, ty, t, v, h, body, p)
+}
+
+pub(super) fn forward_at(
+    level: u32,
+    ty: &c::TmTree,
+    t: &c::TmTree,
+    v: &c::TmTree,
+    h: &c::TmTree,
+    body: c::TmTree,
+    p: c::TmTree,
+) -> c::TmTree {
     let motive = c::TmTree::Lam {
         domain: Box::new(ty.clone()),
         body: Box::new(c::TmTree::Lam {
-            domain: Box::new(c::tree::eq(
-                ty.clone(),
-                t.clone(),
-                c::TmTree::Bound { i: 0 },
+            domain: Box::new(apps(
+                c::tree::c("Eq", &[level]),
+                [ty.clone(), t.clone(), c::TmTree::Bound { i: 0 }],
             )),
             body: Box::new(body),
         }),
     };
     apps(
-        c::tree::c("Eq.rec", &[0, 1]),
+        c::tree::c("Eq.rec", &[0, level]),
         [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
     )
 }
@@ -4853,6 +4876,7 @@ fn constructor_equations_of<'p>(
     l: &[(String, c::LogicalTy)],
     known: &Facts,
 ) -> Vec<(
+    u32,
     c::TmTree,
     c::TmTree,
     c::TmTree,
@@ -4862,7 +4886,7 @@ fn constructor_equations_of<'p>(
 )> {
     let mut out = vec![];
     for (h, b) in known {
-        let Some(("Eq", [1], args)) = spine(b) else {
+        let Some(("Eq", [level @ (1 | 2)], args)) = spine(b) else {
             continue;
         };
         let [ty, x, y] = args.as_slice() else {
@@ -4873,7 +4897,15 @@ fn constructor_equations_of<'p>(
         if let (Some(cx), Some(cy)) = (cx, cy)
             && std::ptr::eq(cx.ind, cy.ind)
         {
-            out.push((h.clone(), (*ty).clone(), (*x).clone(), (*y).clone(), cx, cy));
+            out.push((
+                *level,
+                h.clone(),
+                (*ty).clone(),
+                (*x).clone(),
+                (*y).clone(),
+                cx,
+                cy,
+            ));
         }
     }
     out
@@ -4896,7 +4928,7 @@ fn constructors_differ(
     if let Some(p) = variants_differ(known) {
         return Some(p);
     }
-    for (h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
+    for (level, h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
         if cx.ctor == cy.ctor {
             continue;
         }
@@ -4906,7 +4938,15 @@ fn constructors_differ(
         else {
             continue;
         };
-        return Some(forward(&ty, &x, &y, &h, motive, konst("True.intro")));
+        return Some(forward_at(
+            level,
+            &ty,
+            &x,
+            &y,
+            &h,
+            motive,
+            konst("True.intro"),
+        ));
     }
     None
 }
@@ -5182,7 +5222,7 @@ fn injections_of(
     known: &Facts,
 ) -> Vec<(c::TmTree, c::TmTree)> {
     let mut out = vec![];
-    for (h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
+    for (level, h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
         if cx.ctor != cy.ctor {
             continue;
         }
@@ -5196,12 +5236,22 @@ fn injections_of(
                 continue;
             }
             let fty = fty.clone();
+            // A large constructor may mix small and large fields.
+            let u = if level == 1 {
+                1
+            } else {
+                let term = c::tree::id(st, xi);
+                let Some((_, u)) = k.type_of(st, l, &term) else {
+                    continue;
+                };
+                u
+            };
+            let eq = |a, b| apps(c::tree::c("Eq", &[u]), [fty.clone(), a, b]);
             let Some(motive) = cx.by_cases(
                 |_, k| {
                     // under the fields (field i is bound k - 1 - i) and
                     // the motive's two binders
-                    c::tree::eq(
-                        fty.clone(),
+                    eq(
                         xi.clone(),
                         c::TmTree::Bound {
                             i: (k - 1 - i) as u32,
@@ -5212,7 +5262,7 @@ fn injections_of(
             ) else {
                 continue;
             };
-            let refl = apps(c::tree::c("Eq.refl", &[1]), [fty.clone(), xi.clone()]);
+            let refl = apps(c::tree::c("Eq.refl", &[u]), [fty.clone(), xi.clone()]);
             // stated at the fields as written where they were, so that the
             // equation meets the other facts about them: a written value's
             // head is the constructor already, so its written and reduced
@@ -5224,8 +5274,8 @@ fn injections_of(
                     .map_or_else(|| r.clone(), |w| w[i].clone())
             };
             out.push((
-                forward(&ty, &x, &y, &h, motive, refl),
-                c::tree::eq(fty, side(&cx, xi), side(&cy, yi)),
+                forward_at(level, &ty, &x, &y, &h, motive, refl),
+                eq(side(&cx, xi), side(&cy, yi)),
             ));
         }
     }
@@ -5240,7 +5290,7 @@ fn same_constructor(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
-    let Some(("Eq", [1], args)) = spine(goal) else {
+    let Some(("Eq", [level @ (1 | 2)], args)) = spine(goal) else {
         return None;
     };
     let [ty, x, y] = args.as_slice() else {
@@ -5258,17 +5308,29 @@ fn same_constructor(
     let ctor = konst(&cx.ind.ctors[cx.ctor].name);
     let made = |fields: Vec<c::TmTree>| apps(ctor.clone(), cx.params.iter().cloned().chain(fields));
     // `x = C ys_<i xs_>=i`, from `Eq.refl x` (x converts to `C xs`)
-    let mut proof = apps(c::tree::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]);
+    let mut proof = apps(
+        c::tree::c("Eq.refl", &[*level]),
+        [(*ty).clone(), (*x).clone()],
+    );
     for i in 0..tys.len() {
         let (xi, yi) = (&cx.fields[i], &cy.fields[i]);
         if xi == yi {
             continue;
         }
+        let u = if *level == 1 {
+            1
+        } else {
+            let term = c::tree::id(st, xi);
+            k.type_of(st, l, &term)?.1
+        };
         let p = derive_t(
             k,
             st,
             l,
-            &c::tree::eq(tys[i].clone(), xi.clone(), yi.clone()),
+            &apps(
+                c::tree::c("Eq", &[u]),
+                [tys[i].clone(), xi.clone(), yi.clone()],
+            ),
         )?;
         let fields: Vec<c::TmTree> = (0..tys.len())
             .map(|j| match j.cmp(&i) {
@@ -5277,8 +5339,11 @@ fn same_constructor(
                 std::cmp::Ordering::Greater => cx.fields[j].clone(),
             })
             .collect();
-        let body = c::tree::eq((*ty).clone(), (*x).clone(), made(fields));
-        proof = forward(&tys[i], xi, yi, &p, body, proof);
+        let body = apps(
+            c::tree::c("Eq", &[*level]),
+            [(*ty).clone(), (*x).clone(), made(fields)],
+        );
+        proof = forward_at(u, &tys[i], xi, yi, &p, body, proof);
     }
     Some(proof)
 }

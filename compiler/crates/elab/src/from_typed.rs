@@ -145,6 +145,9 @@ pub struct Env {
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
     pub drop_fns: LayeredSet<String>,
+    /// Proof-only aggregates containing a typed snapshot record, transitively.
+    pub large_types: BTreeSet<String>,
+    pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
@@ -762,6 +765,8 @@ impl Env {
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
+            large_types: BTreeSet::new(),
+            lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             model_inductives: LayeredVec::new(),
@@ -1002,6 +1007,7 @@ impl Env {
                 _ => {}
             }
         }
+        env.classify_records(&aggregates);
         // The fields' types name other logical types, so all are known
         // first; a declaration whose fields do not lower keeps none, and
         // its own elaboration reports why.
@@ -2693,8 +2699,8 @@ fn where_super_dict(
             .map(|x| c::TmTree::Var { x: x.clone() })
             .collect();
         return Some(logic::project_field(
-            &ti.name,
-            &ti.params,
+            env,
+            (&ti.name, &ti.params),
             &ti.members,
             &laws,
             &vals,

@@ -247,6 +247,7 @@ pub logic fn exchanges_from<K: Corp>(x: <K as Corp>::Stake, z: <K as Corp>::Stak
 // `Share::update`. It holds nothing at run time; dropping one gives up the
 // claim, which the books allow (`books_drop`).
 #[derive(Phantom)]
+#[attr(Lang { item: "corp.holding" })]
 pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
     _seal: (),
 }
