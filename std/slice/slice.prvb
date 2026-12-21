@@ -1,0 +1,43 @@
+// Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
+
+pub fn is_empty<T: ?Discard>(s: &[T]) -> (empty: bool) gives(@(empty <==> s.len() === 0)) {
+    if s.len() == 0 {
+        true
+    } else {
+        false
+    }
+}
+
+pub fn has_index<T: ?Discard>(s: &[T], i: usize) -> (yes: bool) gives(@(yes <==> i < s.len())) {
+    i < s.len()
+}
+
+pub fn has_range<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (yes: bool)
+    gives(@(yes <==> (lo <= hi && hi <= s.len())))
+{
+    lo <= hi && hi <= s.len()
+}
+
+pub fn at<T: ?Discard>(s: &[T], i: usize) -> (e: &T) needs(@(i < s.len())) gives(@(e === s[i])) {
+    s[i]
+}
+
+pub fn first<T: ?Discard>(s: &[T]) -> (e: &T) needs(@(0 < s.len())) gives(@(e === s[0])) {
+    s[0]
+}
+
+pub fn get_copy<T: Copy>(s: &[T], i: usize) -> (r: Option<T>)
+    gives(
+        @(
+            match r {
+                Some(x) => i < s.len() && x === s[i],
+                None => s.len() <= i,
+            }
+        ),
+    )
+{
+    if i < s.len() {
+        return Some(s[i]);
+    }
+    None
+}

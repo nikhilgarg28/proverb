@@ -66,6 +66,9 @@ pub mod perm;
 #[path = "result/result.prvb"]
 pub mod result;
 
+#[path = "slice/slice.prvb"]
+pub mod slice;
+
 #[path = "test/test.prvb"]
 pub mod test;
 
