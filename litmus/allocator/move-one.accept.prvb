@@ -2,8 +2,8 @@
 //~ spec: heap.grants
 //~ rfc: 0090
 
-use std::heap::{Grants, move_cells};
-use std::mem::{Ptr, Slot};
+use std::heap::{Grants, Slot, move_cells, split_at, join};
+use std::mem::Ptr;
 
 fn grow<T: ?Discard, a: Loc, b: Loc>(
     p: Ptr<T>, q: Ptr<T>, x: Grants<T, a, 1, 1>, y: Grants<T, b, 2, 1>,
@@ -13,7 +13,10 @@ fn grow<T: ?Discard, a: Loc, b: Loc>(
     gives(@(u.slots[0] === Slot::Uninit), @(v.slots[0] === x.slots[0]),
           @(v.slots[1] === y.slots[1]))
 {
-    move_cells(p, q, 1, x, y)
+    let (front, tail_loc, n, tail) = split_at(y, 1);
+    let (old, new) = move_cells(p, q, 1, x, front);
+    let (k, whole) = join(new, tail);
+    (old, whole)
 }
 
 fn main() -> u32 { 0 }

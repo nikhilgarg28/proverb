@@ -398,9 +398,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
 impl<T: ?Discard, A: Allocator> Drop for Vec<T, A> { type NeedsMut = A; ... }
 ```
 
-Growing allocates a larger block, moves the `len` filled cells into it
-with the machine's typed `move` (`mach.model`), and returns the old block to
-`A` after every source slot has become empty. A zero-sized `T` uses no
+Growing splits both runs at `len`, moves the two equal-length prefixes
+with the machine's typed `move` (`mach.model`), then rejoins each suffix
+unchanged. It returns the old block to `A` after every source slot is empty. A zero-sized `T` uses no
 block: `cap` is the largest `usize` and every cell is a zero-sized cell.
 
 ### Ranges of cells (`heap.grants`)
@@ -454,17 +454,16 @@ impl<T: ?Discard> Ptr<T> {
         needs(@(self.loc === a && i < n), r: @(g.slots[i] is Init));
 }
 
-// `count` filled cells moved from one run to another, records with them
+// `count` slots moved from one run to another, records with them
 // (typed `move`, `mach.model`)
-pub fn move_cells<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat>(
+pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>, dst: Ptr<T>, count: usize,
-    from: Grants<T, a, n, 1>, to: Grants<T, b, m, 1>)
-    -> (from2: Grants<T, a, n, 1>, to2: Grants<T, b, m, 1>)
-    needs(@(src.loc === a && dst.loc === b && count <= n && count <= m),
-          @(forall i: Nat. i < count ==> from.slots[i] is Init && to.slots[i] === Slot::Uninit))
-    gives(@(forall i: Nat. i < count ==> from2.slots[i] === Slot::Uninit && to2.slots[i] === from.slots[i]),
-          @(forall i: Nat. count <= i && i < n ==> from2.slots[i] === from.slots[i]),
-          @(forall i: Nat. count <= i && i < m ==> to2.slots[i] === to.slots[i]));
+    from: Grants<T, a, n, 1>, to: Grants<T, b, n, 1>)
+    -> (emptied: Grants<T, a, n, 1>, filled: Grants<T, b, n, 1>)
+    needs(@(src.loc === a && dst.loc === b && count === n),
+          @(forall i: Nat. i < n ==> to.slots[i] === Slot::Uninit))
+    gives(@(forall i: Nat. i < n ==> emptied.slots[i] === Slot::Uninit),
+          @(filled.slots === from.slots));
 
 // a zero-sized block, for a container of a zero-sized T: no allocation
 pub fn nothing(origin: AllocId, align: Nat) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
