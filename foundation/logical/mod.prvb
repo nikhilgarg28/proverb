@@ -175,6 +175,14 @@ pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) {
     ..
 }
 
+// The number before `n`, and 0 before 0: the kernel's `Nat.pred`, which
+// computes `pred(k + 1)` to `k`, so a function that steps down by it opens
+// without a proof that it may.
+#[attr(Lang { item: "nat.pred" })]
+pub logic fn pred(n: Nat) -> Nat {
+    ..
+}
+
 // Core's unsigned representation at modulus m = 2^max(source width, destination width).
 #[attr(Lang { item: "int.to_bits" })]
 pub logic fn integer_bits(m: Nat, x: Int) -> Nat {
@@ -788,7 +796,7 @@ pub logic fn take<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
         List::Cons(x, rest) => if decide!(k === 0) {
             List::Nil
         } else {
-            List::Cons(x, take(rest, k - 1))
+            List::Cons(x, take(rest, pred(k)))
         },
     }
 }
@@ -800,7 +808,7 @@ pub logic fn skip<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
         List::Cons(x, rest) => if decide!(k === 0) {
             List::Cons(x, rest)
         } else {
-            skip(rest, k - 1)
+            skip(rest, pred(k))
         },
     }
 }
@@ -821,7 +829,7 @@ pub logic fn set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> List<T> {
         List::Cons(x, rest) => if decide!(i === 0) {
             List::Cons(v, rest)
         } else {
-            List::Cons(x, set(rest, i - 1, v))
+            List::Cons(x, set(rest, pred(i), v))
         },
     }
 }
@@ -879,6 +887,65 @@ pub logic fn one_list<T: Logical + Copy>(l: List<T>, d: T, h: @(len(l) === 1)) -
             _
         }
     }
+}
+
+// One step of each list function, for proofs outside this module.
+logic fn nat_ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
+    prove!(decide!(i === j) === false) by { if decide!(i === j) { unreachable(_) } else { _ } }
+}
+
+logic fn nat_eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
+    prove!(decide!(i === j) === true) by { if decide!(i === j) { _ } else { unreachable(_) } }
+}
+
+pub logic fn len_cons<T: Logical + Copy>(x: T, rest: List<T>) -> @(len(List::Cons(x, rest)) === len(rest) + 1) {
+    prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))))
+}
+
+pub logic fn take_nil<T: Logical + Copy>(k: Nat) -> @(take<T>(List::Nil, k) === List::Nil) {
+    prove!(take<T>(List::Nil, k) === unfold!(take<T>(List::Nil, k)))
+}
+
+
+pub logic fn take_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(take(List::Cons(x, rest), k) === List::Nil) {
+    rewrite take(List::Cons(x, rest), k) => unfold!(take(List::Cons(x, rest), k))
+        by prove!(take(List::Cons(x, rest), k) === unfold!(take(List::Cons(x, rest), k)));
+    rewrite decide!(k === 0) => true by nat_eq_decide(k, 0, z);
+    _
+}
+
+pub logic fn take_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(take(List::Cons(x, rest), k + 1) === List::Cons(x, take(rest, k))) {
+    rewrite take(List::Cons(x, rest), k + 1) => unfold!(take(List::Cons(x, rest), k + 1))
+        by prove!(take(List::Cons(x, rest), k + 1) === unfold!(take(List::Cons(x, rest), k + 1)));
+    rewrite decide!(k + 1 === 0) => false by nat_ne_decide(k + 1, 0, _);
+    _
+}
+
+pub logic fn skip_nil<T: Logical + Copy>(k: Nat) -> @(skip<T>(List::Nil, k) === List::Nil) {
+    prove!(skip<T>(List::Nil, k) === unfold!(skip<T>(List::Nil, k)))
+}
+
+
+pub logic fn skip_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(skip(List::Cons(x, rest), k) === List::Cons(x, rest)) {
+    rewrite skip(List::Cons(x, rest), k) => unfold!(skip(List::Cons(x, rest), k))
+        by prove!(skip(List::Cons(x, rest), k) === unfold!(skip(List::Cons(x, rest), k)));
+    rewrite decide!(k === 0) => true by nat_eq_decide(k, 0, z);
+    _
+}
+
+pub logic fn skip_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(skip(List::Cons(x, rest), k + 1) === skip(rest, k)) {
+    rewrite skip(List::Cons(x, rest), k + 1) => unfold!(skip(List::Cons(x, rest), k + 1))
+        by prove!(skip(List::Cons(x, rest), k + 1) === unfold!(skip(List::Cons(x, rest), k + 1)));
+    rewrite decide!(k + 1 === 0) => false by nat_ne_decide(k + 1, 0, _);
+    _
+}
+
+pub logic fn append_nil<T: Logical + Copy>(b: List<T>) -> @(append(List::Nil, b) === b) {
+    prove!(append(List::Nil, b) === unfold!(append(List::Nil, b)))
+}
+
+pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> @(append(List::Cons(x, rest), b) === List::Cons(x, append(rest, b))) {
+    prove!(append(List::Cons(x, rest), b) === unfold!(append(List::Cons(x, rest), b)))
 }
 
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
