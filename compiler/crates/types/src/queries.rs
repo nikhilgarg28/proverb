@@ -672,6 +672,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         self.program.traits.push(model::TraitDecl {
+            fungible: self.reader.unrecorded().world.is_lang(id, "fungible"),
             name: trait_name(id),
             parameters: ps,
             indices: trait_indices,

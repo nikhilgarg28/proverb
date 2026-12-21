@@ -1,4 +1,5 @@
 use std::cmp::Ord;
+use std::lifetime::{Alive, Lifetime, Ref};
 use std::logical::ModelOf;
 
 pub struct Countdown {
@@ -308,4 +309,16 @@ fn borrowed_through_iterator_defaults() needs(Abort) {
     let cursor = Countdown { remaining: 3 };
     let sum = cursor.fold(0u32, [& visited] |acc, n| acc.wrapping_add(n).wrapping_add(visited));
     assert(sum == 36u32);
+}
+
+fn shifted_sum<k: Lifetime>(xs: Countdown, r: Ref<k, u32>) -> u32 needs(&Alive<k>, &Abort) {
+    xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
+}
+
+#[test]
+fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
+    let offset = 12u32;
+    using offset.lend() as r {
+        assert(shifted_sum(Countdown { remaining: 3 }, r) == 42u32);
+    }
 }
