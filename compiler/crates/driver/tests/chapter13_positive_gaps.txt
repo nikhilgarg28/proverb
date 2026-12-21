@@ -44,6 +44,10 @@ gen-trait/typed-members-erased-permissions.accept.prvb P0300
 life-final/smaller-mut.accept.prvb P0201
 life-lend/mutable-scopes-restore-referent.accept.prvb P0312
 life-lend/using-lend-mut.accept.prvb P0300
+logic-call-infer/helper-type-from-proof.accept.prvb P0100
+logic-call-infer/nested-call.accept.prvb P0100
+logic-call-infer/partly-written.accept.prvb P0100
+logic-call-infer/written-argument-wins.accept.prvb P0100
 logic-match-refine/arm-states-variable.accept.prvb P0225
 logic-prop/declared-propositions-erase.accept.prvb P0300
 logic-prop/declared-props-construct-match.accept.prvb P0300

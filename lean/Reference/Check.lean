@@ -762,7 +762,10 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   let offset := s.generics.size - own
   let some written := written | return ← callDefaults n s vs offset
   let given := f.nodes written
-  let missingDefault := (s.generics.extract (offset + min given.size own) s.generics.size).any (·.default.isNone)
+  -- a logic call's list may stop early, the rest found from its proof
+  -- arguments (`logic.call.infer`)
+  let missingDefault := !s.logic &&
+    (s.generics.extract (offset + min given.size own) s.generics.size).any (·.default.isNone)
   if given.size > own || (given.size < own && missingDefault) then report "P0201" written
   for i in [:min given.size own] do
     let g := given[i]!
