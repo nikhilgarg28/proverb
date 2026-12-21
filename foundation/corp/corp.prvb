@@ -353,7 +353,7 @@ pub logic fn retag<S: Charter, K: Corp<Stake = S>>(x: S, h: Snap<Holding<S, K, x
 // the cell `p` points to, and the claim's stake becomes `y`, as the Corp's
 // access rule allows. Its contract is the machine's (`core.check.intrinsic`).
 #[attr(Lang { item: "mem.store" })]
-pub fn store_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
+pub fn store_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
     p: Ptr<T>,
     v: T,
     h: Holding<S, K, x>,
@@ -364,7 +364,7 @@ pub fn store_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, x: S, y: S>
 // cell `p` points to moves out, it is `v`, and the claim's stake becomes
 // `y`, as the Corp's access rule allows.
 #[attr(Lang { item: "mem.take" })]
-pub fn take_at<T: ?Discard + Store, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y: S>(
+pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y: S>(
     p: Ptr<T>,
     h: Holding<S, K, x>,
 ) -> (w: T, s: Holding<S, K, y>)

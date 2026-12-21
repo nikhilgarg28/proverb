@@ -2647,6 +2647,12 @@ impl Types<'_> {
                         "a class bound on something other than a type parameter",
                     );
                 };
+                // every run-time parameter's own hypothesis (`logic.store`)
+                if class == "Store" && !self.logic_generic(a) {
+                    return Ok(c::TmTree::Var {
+                        x: k::store_name(a),
+                    });
+                }
                 let index = self.bound_index(node, a, tr, &by.args)?;
                 Ok(c::TmTree::Var {
                     x: k::dict_name(a, &k::slot_trait(class, index)),
@@ -7978,7 +7984,12 @@ impl Types<'_> {
                     domain: Box::new(var(n.clone())),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([var(n.clone()), var(n.clone()), id, store_of(var(n.clone()))]);
+                return Ok([
+                    var(n.clone()),
+                    var(n.clone()),
+                    id,
+                    self.logic_store(node, n),
+                ]);
             }
             return Ok([
                 var(n.clone()),
@@ -8013,16 +8024,50 @@ impl Types<'_> {
             domain: Box::new(snapshot.clone()),
             body: Box::new(body),
         };
-        // a concrete type's: the kernel builds it from the snapshot type
-        // (`store_of`)
-        let store = store_of(snapshot.clone());
+        // a run-time parameter's snapshot, `Snap<T>`, is `T`'s own snapshot
+        // type, stored by `T`'s hypothesis; a concrete type's proof the
+        // kernel builds from the snapshot type (`store_of`)
+        let store = match self.d.ty(a) {
+            t::Ty::Snap(u) => match self.d.ty(*u) {
+                t::Ty::Param(p) if !self.logic_generic(p) => var(k::store_name(p)),
+                t::Ty::Param(p) => self.logic_store(node, p),
+                _ => store_of(snapshot.clone()),
+            },
+            _ => store_of(snapshot.clone()),
+        };
         Ok([snapshot, model, f, store])
     }
 
-    /// A logical struct or enum as an inductive type of the kernel
-    /// (`core.decl.inductive`): one parameter in `Type` per type parameter,
-    /// one constructor `T.c` per variant (`T.mk` for a struct) taking the
-    /// parameters, then one argument per field, in order.
+    /// The proof that a logic fn's own type parameter `n` is storable: its
+    /// `Store` bound's hypothesis, if it has one; else the kernel's
+    /// attempt from the variable, which a scope without one rejects.
+    fn logic_store(&self, node: t::NodeId, n: &str) -> c::TmTree {
+        let bounded = self
+            .scope_params()
+            .iter()
+            .filter(|q| q.name == n)
+            .flat_map(|q| &q.bounds)
+            .find(|b| {
+                self.env
+                    .opaque
+                    .get(self.d.path_of(b.r#trait))
+                    .is_some_and(|c| c == "Store")
+            });
+        match bounded {
+            Some(b) => {
+                let tr = self.d.path_of(b.r#trait);
+                let class = &self.env.opaque[tr];
+                match self.bound_index(node, n, tr, &b.args) {
+                    Ok(i) => c::TmTree::Var {
+                        x: k::dict_name(n, &k::slot_trait(class, i)),
+                    },
+                    Err(_) => store_of(c::TmTree::Var { x: n.to_string() }),
+                }
+            }
+            None => store_of(c::TmTree::Var { x: n.to_string() }),
+        }
+    }
+
     /// A logical struct or enum's inductive: the one the environment
     /// declared, else built here, for the error.
     pub(super) fn declared_inductive(
@@ -8036,6 +8081,10 @@ impl Types<'_> {
         }
     }
 
+    /// A logical struct or enum as an inductive type of the kernel
+    /// (`core.decl.inductive`): one parameter in `Type` per type parameter,
+    /// one constructor `T.c` per variant (`T.mk` for a struct) taking the
+    /// parameters, then one argument per field, in order.
     pub(super) fn inductive(&self, name: &str) -> R<proverb_core::proof_kernel::Inductive> {
         let ctors = self.logical_ctors().expect("a logical struct or enum")?;
         let params = &self.env.logical_adts[name].params;
