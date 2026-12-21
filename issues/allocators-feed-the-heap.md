@@ -82,3 +82,20 @@ Automatic destruction still needs a way to combine the element's own
 obligations with the allocator entry. Do not provide a blanket way to
 discard arbitrary linear contents. Use explicit extraction and empty
 deinitialization until the drop rule can express that obligation.
+
+### 2026-12-21, reissue and close
+
+The Lean arena ledger in #359 (d804b4036, 6013917b2) checks positive
+in-bounds intervals, excludes overlap, preserves other active tickets,
+and blocks backing release while any loan is out. A logical serial
+distinguishes consecutive loans of the same slice. Removing the increment
+breaks the proof. This choice is local to the model. A source implementation
+could rely on linear consumption if it proves stale reuse impossible.
+The closing theorem also requires a whole stake, the direct ledger entry
+and clean return. A ledger alone cannot justify freeing storage.
+
+The earlier edit left stale text in chapter 90 and the RFC revision
+table. Both now separate issuer from origin, require interior byte splits
+and restrict Ambient to fieldless constructs. #359 also checks contiguous
+typed moves and neighbor preservation for indexed writes. The actual
+source bindings and their checked proofs are still outstanding.

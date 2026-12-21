@@ -24,24 +24,42 @@ origin, and a Share at an asset `c` with a stake `s`, with the fact that
 `c` is `corp_asset<C>()` and `s` is `C::born(a, size, align)`.
 `release<C>` needs that record and a Share whose asset and stake are
 exactly those, and gives back a `Fresh` with the record's size, alignment
-and origin. Both are accepted only in the module that implements `Corp`
-for `C`, or a descendant. They are checked, not trusted: an adoption is a
+and origin. Release also requires `clean_on_return<C>`. Every view and frame
+accepted with this stake must give a live block of the recorded extent
+and alignment with no records. Release clears byte initialization.
+Both operations are accepted only in the module that implements `Corp`
+for `C`, or a descendant. An adoption is a
 birth into `Mem<C>`, so `adopt` keeps `C`'s books by `born_ok`, and
-`release` by `retire_ok` and `born_live`.
+`release` by `retire_ok` and `born_live` together with `clean_on_return<C>`.
 
 r[heap.bytes]
-`std::heap::Bytes<a, n>` is the Heap's Share of `n` uninitialized bytes at
-`a`, with the block's `Born` record inside; its alignment and origin are
-read through logic accessors. `Heap::adopt` needs the root permission
-`Heap` and turns a `Fresh` into `Bytes`; `Heap::release` turns `Bytes`
-back into the `Fresh` that was adopted. `into_grant<T>` needs
+`std::heap::Bytes<a, n>` is an interval of uninitialized bytes at
+`a`. Its alignment and backing origin are read through logic accessors.
+`Heap::adopt` needs the root permission `Heap` and a positive-size
+`Fresh`. It gives the interval and a sealed linear `Receipt<a, n>`
+holding the unsplit `Born` record. `Heap::release` consumes that direct
+receipt and the matching whole uncarved interval to restore the `Fresh`.
+A prefix or interior interval cannot release the backing allocation.
+
+An arena retains its backing receipt. Lending a free positive interval
+registers an exclusive loan for its exact base, length and arena key.
+The loan receipt names that arena as issuer. The backing origin stays
+unchanged. Returning a loan consumes its receipt and uncarved interval
+and clears only that entry. Direct and arena issuers are disjoint.
+Backing release requires all loans returned and the whole interval rejoined.
+
+`nothing` creates a fresh aligned synthetic identity with a non-direct
+zero-length receipt. Only `forget_nothing` retires this identity once the interval is uncarved. It
+cannot be freed, split or joined to another interval.
+
+`into_grant<T>` needs
 `size_of<T>() === n` and `align_of<T>()` at most the block's alignment, and
 gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
-an empty Grant with its `Spent` and gives the `Bytes` back.
+an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only
-for a public, zero-sized struct whose fields are all public, which is
+for a public fieldless zero-sized struct constructible in every module, which is
 `Fungible` because its snapshot is the unit value, and has no `Drop`. A
 `needs` entry of type `T`, `&T` or `&mut T` with `T: Ambient`, that the
 caller's scope does not hold, is filled with a value of `T` made at the
@@ -57,9 +75,10 @@ needs every cell empty and a matching carve count and element size. `split_at(g,
 `k` cells and the rest at `a.elem<T>(k)`, with the sequence split at `k`;
 `join` needs the second range to start where the first ends, and
 concatenates. `single` and `range` turn a range of one into a `Grant` and
-back. `Bytes::split_at(k)` needs `k <= n`; the right part starts at
+back. `Bytes::split_at(k)` needs `0 < k && k < n`. The right part starts at
 `a.byte(k)`, with alignment the largest power of two dividing both the
-block's alignment and `k`.
+block's alignment and `k`. Byte join requires adjacent positive intervals
+of one backing block and restores the left alignment and common origin.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each

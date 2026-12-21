@@ -1,6 +1,6 @@
 # RFC 0090: Allocators feed the Heap; containers need their allocator
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/allocators-feed-the-heap.md
 - **Supersedes:** none
 
@@ -27,10 +27,10 @@ This RFC splits birth in two:
    `C`, and require the books laws and a clean block on return.
 
 The Heap's module wraps them as `Heap::adopt` and `Heap::release` over a
-new public Share, `Bytes<a, n>`: `n` uninitialized bytes at `a` in the
-Heap. An allocator (chapter 9's `Allocator` trait, revised) hands out
-`Raw<a, n>`: Heap `Bytes` whose origin names the allocator that takes
-them back. `Box<T, A>` turns
+public interval claim `Bytes<a, n>` and a separate receipt for the
+whole block. An allocator (chapter 9's `Allocator` trait, revised) hands out
+`Raw<a, n>` containing Heap `Bytes` and a receipt naming the allocator
+that takes them back. `Box<T, A>` turns
 whole `Bytes` into a `Grant<T, a, 1>` by an exchange in Heap's books, as
 RFC 0082's `try_alloc` does today. `Vec<T, A>` holds a range of cells,
 `Grants<T, a, n, 1>`, the range permission RFC 0082 left as Q4.
@@ -299,7 +299,9 @@ clears that entry. Neither operation changes the backing origin on `Bytes`.
 An arena ID is disjoint from direct allocator IDs. A positive receipt
 issued by a direct allocator implies `direct()`. Only after all loans
 return and the slices rejoin can the arena use the backing receipt.
-The ledger exchange and these issuer laws need proofs in the build.
+The [Lean ledger](https://github.com/nikhilgarg28/proverb/pull/359) checks
+exclusive loans and backing release. The build must still link each
+ledger exchange with its source interval permission.
 
 `AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` stand for the
 identities `System::id()` and `Pages::id()`: an opaque type has no
@@ -544,9 +546,9 @@ logical `List<Slot<T>>` of `foundation::logical` where this RFC writes
 `Grants<T, a, n, f>` is the right to `n` consecutive cells of `T` from
 `a`, at fraction `f`, with `slots` saying which hold values. It is one
 Share in Heap's books, at a stake `cells<T>(a, n, f, slots)` that is the
-join of the `n` single-cell stakes, so every function above is an
+join of the `n` single-cell stakes, so a structural rearrangement is an
 `exchange` that keeps the books, proved once from the Heap's laws. A
-`Vec` reads or writes cell `i` by `split_at(i)`, `split_at(1)`, `single`,
+`Vec` can isolate cell `i` in an owned range by `split_at(i)`, `split_at(1)`, `single`,
 `via` or `via_mut`, then the inverse, and all of that erases.
 
 Cell `i` is at `a.elem<T>(i)`, the machine model's `Loc.elem`
@@ -595,9 +597,9 @@ shown here.
 | `mem.alloc.id` | `SYS` and `MMAP` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
 | `mem.alloc.block` | `Block` is the ledger entry of an allocator written in Proverb only; a C allocator's entry is the origin of its `Fresh`. |
 | `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
-| `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` whose origin is `Self::id()`; `free` needs that origin. |
+| `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` with a receipt issued by `Self::id()`. `free` needs that issuer and positive size. |
 | `mem.alloc.failure` | Unchanged in meaning; `Box::try_new_in` returns `Err(x)`, and only `Box::new` over `Global` aborts. |
-| `mem.containers` | A container stores no allocator, only the fact that its memory's origin is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`. |
+| `mem.containers` | A container stores no allocator, and retains a receipt whose issuer is `A::id()`. Every call that may allocate or free, and its `Drop`, takes the allocator through `needs(&mut A)`. |
 | `mem.containers.sys` | The everyday form is the same type at its default allocator, `Box<T>` = `Box<T, Global>`, not a separate wrapper; `Global` is ambient. |
 | `mem.containers.release` | `Dissolve` is indexed by the allocator's identity as a logical field, as `Block` is. |
 
@@ -668,6 +670,6 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
   of single `Grant`s, or `Bytes` ranges only.
 
 Build order after acceptance: the Lean model (fresh blocks, `adopt`,
-`release`, their proofs from `born_ok`/`retire_ok`), then `foundation`,
+`release`, their books and clean-return proofs), then `foundation`,
 then `std::heap` (`Bytes`, `Grants`, `Heap::adopt`, `System`), then `Box`
 and `Vec`.
