@@ -148,11 +148,12 @@ theorem replace_then_drop {w : World ES} (hw : Inv ES w) (a : Loc) (iB iC : Nat)
         ¬ Faults m3 (.retire 0 iB) ∧
         ∀ r' m4, Step m3 (.retire 0 iB) r' m4 →
           Inv ES ⟨m4, join (grantA a (some (newA iC))) o⟩ := by
-  have hr : (grantPlaceMut EP ETy.holder a).ready (some (oldA iB)) := rfl
-  have ht : EVs.hasTy (newA iC) ETy.holder := trivial
-  obtain ⟨ex, ok, _, _, _⟩ := via_write hw (grantPlaceMut EP ETy.holder a) hr ht ho
+  -- A holder snapshot excludes the byte-only variant by construction.
+  let repr := fun x : Nat × UInt8 × UInt8 => EV.holder x.1 (some (.byte x.2.1)) x.2.2
+  let slot := typedGrant EP ETy.holder a repr (fun _ => trivial)
+  obtain ⟨ex, ok⟩ := via_write_typed hw slot (iB, 7, 1) (iC, 8, 2) rfl o ho
   refine ⟨ex, fun old m2 r => ?_⟩
-  obtain ⟨eold, inv2⟩ := ok old m2 r
+  obtain ⟨eold, inv2, _⟩ := ok old m2 r
   have eold' : old = oldA iB := eold
   subst eold'
   refine ⟨rfl, inv2, ?_⟩
