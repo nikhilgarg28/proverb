@@ -19,9 +19,8 @@
 //! that is left out and counted. The standard library's own files are
 //! compared once, in the case that holds nothing else.
 
+use crate::fixture;
 use crate::repo;
-#[path = "../../crates/resolve/tests/common/fixture.rs"]
-mod fixture;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
 use proverb_types::ty::Interner;
