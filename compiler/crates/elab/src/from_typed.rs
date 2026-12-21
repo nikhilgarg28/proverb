@@ -2299,7 +2299,7 @@ fn elaborate_with_reads(
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| tys.bound_on(st, d.node, b, "Self"))
+                .map(|b| tys.bound_on(st, d.node, b, "Self", true))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -5476,6 +5476,7 @@ impl Types<'_> {
         node: t::NodeId,
         b: &t::TraitRef,
         recv: &str,
+        supertrait: bool,
     ) -> R<c::Bound> {
         let mut out = self.bound(st, node, b)?;
         // The dictionary in Core's scope must use the same snapshots as
@@ -5492,7 +5493,7 @@ impl Types<'_> {
                     || assoc_snapshot(n).is_some_and(|m| {
                         // A supertrait with an open output obtains its
                         // snapshot from the selected implementation.
-                        recv != "Self" || b.bindings.iter().any(|(a, _)| a == m)
+                        !supertrait || b.bindings.iter().any(|(a, _)| a == m)
                     })
                 {
                     self.assoc_term(node, recv, path, &b.args, n)?
@@ -5515,7 +5516,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| self.bound_on(st, node, b, &p.name))
+                    .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),

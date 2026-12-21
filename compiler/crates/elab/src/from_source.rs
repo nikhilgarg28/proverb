@@ -955,7 +955,9 @@ mod tests {
 trait Source {
     type Item;
     logic fn seen(x: Snap<Self::Item>) -> Prop;
+    fn forward(&self) -> bool { relay(&self) }
 }
+fn relay<S: ?Discard + Source>(_s: &S) -> bool { true }
 struct Wrap<A,I: Source<Item = A>> { value: A, source: I }
 impl<A,I: Source<Item = A>> Source for Wrap<A,I> {
     type Item = A;
