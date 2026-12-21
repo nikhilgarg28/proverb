@@ -76,13 +76,13 @@ and requires its own guarantee on each component.
   specification states no contract yet, the declaration has none, and the
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
-- **Generated files.** `cargo xtask std` generates the `prim.prvb` module and
-  the per-integer files used by loose-source tools from `prim/int.template`.
+- **Generated files.** `cargo xtask std` generates the `prim.prvb` module
+  from `prim/int.template`.
   Edit the template; `cargo xtask check` checks the generated files.
 - **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
   follow its module declarations. The primitive inherent implementations
   share the `std::prim` module. `proverb typecheck --std std` checks
-  the on-disk library through the loose-source compatibility path.
+  the on-disk library using the same declarations.
 - **Checked.** `cargo test -p proverb-types` parses, resolves and type
   checks the package, and fails on any error; `cargo test -p
   proverb-resolve` fails if a name of the prelude is missing.

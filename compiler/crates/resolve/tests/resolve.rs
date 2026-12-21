@@ -164,6 +164,7 @@ fn damaged_programs_are_resolved() {
                 .iter()
                 .enumerate()
                 .map(|(i, text)| PackageSource {
+                    layout: Default::default(),
                     name: format!("p{i}"),
                     standard: false,
                     shown_under: String::new(),
@@ -240,10 +241,15 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "pub(pkg) fn get() -> u32 { 3 }",
     )
     .unwrap();
-    let before =
+    let mut before =
         PackageSource::read_files(&original, "net", &["http/get.prvb", "main.prvb"]).unwrap();
     fs::rename(&original, &moved).unwrap();
-    let after = PackageSource::read_files(&moved, "net", &["http/get.prvb", "main.prvb"]).unwrap();
+    let mut after =
+        PackageSource::read_files(&moved, "net", &["http/get.prvb", "main.prvb"]).unwrap();
+    before.layout = proverb_resolve::package::Layout::Fixture(
+        [("http/get.prvb".into(), vec!["http".into()])].into(),
+    );
+    after.layout = before.layout.clone();
     assert_eq!(before.name, after.name);
     assert_eq!(before.files, after.files);
     assert_eq!(resolve(vec![before]).errors(), 0);
@@ -265,12 +271,19 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         );
     }
     fs::rename(moved.join("http"), moved.join("transport")).unwrap();
-    let changed = resolve(vec![
-        PackageSource::read_files(&moved, "net", &["transport/get.prvb", "main.prvb"]).unwrap(),
-    ]);
+    let mut relocated =
+        PackageSource::read_files(&moved, "net", &["transport/get.prvb", "main.prvb"]).unwrap();
+    relocated.layout = proverb_resolve::package::Layout::Fixture(
+        [("transport/get.prvb".into(), vec!["http".into()])].into(),
+    );
+    assert_eq!(resolve(vec![relocated.clone()]).errors(), 0);
+    relocated.layout = proverb_resolve::package::Layout::Fixture(
+        [("transport/get.prvb".into(), vec!["transport".into()])].into(),
+    );
+    let changed = resolve(vec![relocated]);
     assert!(
         changed.errors() > 0,
-        "changing internal directories changes module paths"
+        "changing the declared module invalidates the old import"
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -526,6 +539,9 @@ fn comparison_macro_follows_a_renamed_language_item() {
     sources.insert(
         0,
         PackageSource {
+            layout: proverb_resolve::package::Layout::Fixture(
+                [("cmp/cmp.prvb".into(), vec!["cmp".into()])].into(),
+            ),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),

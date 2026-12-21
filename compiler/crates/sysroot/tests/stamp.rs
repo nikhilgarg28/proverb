@@ -4,7 +4,7 @@ mod stamp;
 use std::{fs, path::Path};
 
 const INPUTS: &[&str] = &[
-    "std/prim/u32.prvb",
+    "std/prim.prvb",
     "foundation/lib.prvb",
     "std/prim/int.template",
     "litmus-chapter13/prelude.json",

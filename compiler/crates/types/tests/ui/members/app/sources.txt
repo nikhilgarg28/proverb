@@ -1,2 +1,2 @@
-geo/shapes.prvb
+geo geo/shapes.prvb
 main.prvb
