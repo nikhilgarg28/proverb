@@ -868,6 +868,47 @@ mod tests {
         assert!(CheckedLogicEnv::with_inductives(&[decl], vec![]).is_err());
     }
 
+    #[test]
+    fn a_small_claim_can_index_a_large_stake_without_resizing_it() {
+        let small = Term::Sort { level: 1 };
+        let large = Term::Sort { level: 2 };
+        let head = |name| constant(name, vec![]);
+        let claim = Inductive {
+            after: None,
+            name: "Claim".into(),
+            params: 2,
+            r#type: pi(large.clone(), pi(small.clone(), small.clone())),
+            ctors: vec![ctor(
+                "Claim.mk",
+                pi(
+                    large,
+                    pi(small.clone(), apps(head("Claim"), [bound(1), bound(0)])),
+                ),
+            )],
+        };
+        let mut env = CheckedLogicEnv::with_inductives(&[claim], vec![]).unwrap();
+        let at = |name, issuer| apps(head(name), [small.clone(), head(issuer)]);
+        env.check(at("Claim", "Nat"), small.clone()).unwrap();
+        env.check(at("Claim.mk", "Nat"), at("Claim", "Nat"))
+            .unwrap();
+        assert!(
+            env.check(at("Claim.mk", "Nat"), at("Claim", "Bool"))
+                .is_err()
+        );
+        assert!(env.check(small.clone(), small).is_err());
+    }
+
+    #[test]
+    fn semantic_extensionality_is_for_maps_with_small_keys_and_large_values() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let ext = super::super::prelude::signature("semanticFunext", &[]).unwrap();
+        env.check(constant("semanticFunext", vec![]), ext.clone())
+            .unwrap();
+        assert!(env.check(constant("funext", vec![]), ext).is_err());
+        let wrong = app(constant("semanticFunext", vec![]), Term::Sort { level: 1 });
+        assert!(env.infer(wrong).is_err());
+    }
+
     /// One constructor and no recursive field is a structure: admitted,
     /// without Lean's eta rules.
     #[test]

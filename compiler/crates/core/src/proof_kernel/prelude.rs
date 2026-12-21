@@ -14,7 +14,7 @@ pub(super) fn arity(name: &str) -> Option<usize> {
         | "Nat.beq" | "Nat.ble" | "Bool" | "Bool.false" | "Bool.true" | "True" | "True.intro"
         | "False" | "And" | "And.intro" | "And.left" | "And.right" | "Or" | "Or.inl" | "Or.inr"
         | "Or.elim" => 0,
-        "funext" => 0,
+        "funext" | "semanticFunext" => 0,
         _ => return None,
     })
 }
@@ -293,19 +293,18 @@ pub(super) fn signature(name: &str, levels: &[u32]) -> Result<Term> {
                 ),
             ),
         ),
-        // Function extensionality (`logic.funext`), for functions between
-        // two types of the first universe: as the Lean model admits it,
-        // where it is Lean's own theorem.
-        "funext" => {
-            let ty = T::Sort(1);
-            let eq = |t: T, a: T, b: T| apps(cu("Eq", 1), [t, a, b]);
+        // The Lean checker derives both instances from Lean's funext.
+        // Map keys are small. A map into a semantic record is itself large.
+        "funext" | "semanticFunext" => {
+            let u = if name == "funext" { 1 } else { 2 };
+            let eq = |t: T, a: T, b: T| apps(cu("Eq", u), [t, a, b]);
             let fun = || arrow(v("A"), v("B"));
             pi(
                 "A",
-                ty.clone(),
+                T::Sort(1),
                 pi(
                     "B",
-                    ty,
+                    T::Sort(u),
                     pi(
                         "f",
                         fun(),

@@ -85,7 +85,9 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
   let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
   let ok := fun d term => (Proverb.ProofKernel.check env {
     inductives := [d], term, type := record }).isOk
-  return ok decl value && !ok decl (pack record value) &&
+  let ext := fun name => (Proverb.ProofKernel.check env {
+    term := .constant name [], type := Proverb.ProofKernel.semanticFunextType }).isOk
+  return ext "semanticFunext" && !ext "funext" && ok decl value && !ok decl (pack record value) &&
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 
