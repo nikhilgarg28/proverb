@@ -20,6 +20,8 @@
 //! compared once, in the case that holds nothing else.
 
 use crate::repo;
+#[path = "../../crates/resolve/tests/common/fixture.rs"]
+mod fixture;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
 use proverb_types::ty::Interner;
@@ -139,10 +141,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 })
                 .unwrap_or_default();
             pkgs.sort();
-            let packages = pkgs
-                .iter()
-                .filter_map(|p| PackageSource::read(p).ok())
-                .collect();
+            let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),

@@ -24,7 +24,7 @@ fn typed_trees_are_as_recorded() {
     assert!(!cases.is_empty());
     for case in cases {
         // A file is a package of one module, as a script is (RFC 0026).
-        let resolved = resolve(vec![PackageSource::read(&case).unwrap()]);
+        let resolved = resolve(vec![PackageSource::read_file(&case).unwrap()]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         // the library's own trees are `std_coverage_is_as_recorded`'s
         let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
@@ -153,7 +153,7 @@ fn naming_a_function_reads_only_its_declaration() {
         record::{self, Dep},
     };
     let file = here().join("tests/typed/bound_member.prvb");
-    let resolved = resolve(vec![PackageSource::read(&file).unwrap()]);
+    let resolved = resolve(vec![PackageSource::read_file(&file).unwrap()]);
     let checked = check_beside_checked_std(&resolved, 2, true, proverb_target::Target::host());
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let sigs = &checked.sigs;

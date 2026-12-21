@@ -385,10 +385,18 @@ fn measured_resolve(
     proverb_resolve::resolve_parsed(sources, parsed, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if path.is_dir() {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    } else {
+        proverb_resolve::PackageSource::read_file(path)
+    }
+}
+
 /// One measurement of name resolution on the package in `dir`. Parsing is
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -509,6 +517,14 @@ fn measured_imports(
     proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if path.is_dir() {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    } else {
+        proverb_resolve::PackageSource::read_file(path)
+    }
+}
+
 /// One measurement of name resolution on the organized package in `dir`,
 /// with the standard library. Reading and parsing are not measured.
 fn one_imports(dir: &Path, threads: usize, runs: usize) -> bool {
@@ -622,7 +638,7 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// One measurement of type checking on the package in `dir`. Parsing and
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -695,7 +711,7 @@ fn measured_fill(st: &mut Store, p: &mut Program, threads: usize) -> Result<(), 
 }
 
 fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
-    let source = match proverb_resolve::PackageSource::read(dir) {
+    let source = match benchmark_source(dir) {
         Ok(source) => source,
         Err(e) => {
             eprintln!("error: {e}");
