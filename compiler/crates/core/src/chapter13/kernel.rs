@@ -3473,10 +3473,14 @@ impl<'p> Kernel<'p> {
         }
         let s = self.shape_of_ty(st, ty)?;
         let domain = mk::shape_ty(st, s);
-        let args_m = args
-            .iter()
-            .map(|u| self.model_of_ty(st, u))
-            .collect::<Option<Vec<_>>>()?;
+        // Match the paired parameters of model_of_ty, even for a
+        // concrete argument with a custom snapshot conversion.
+        let mut args_m = Vec::with_capacity(2 * args.len());
+        for u in args {
+            let shape = self.shape_of_ty(st, u);
+            args_m.push(Shape::as_type(st, shape));
+            args_m.push(self.model_of_ty(st, u)?);
+        }
         let value = mk::bound(st, 0);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
         let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {

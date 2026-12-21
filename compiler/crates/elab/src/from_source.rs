@@ -946,6 +946,22 @@ mod tests {
     mod proof_branch_review;
     mod proof_join_review;
 
+    #[test]
+    fn structural_models_keep_both_generic_argument_positions() {
+        let source = r#"
+struct Pair<A,B> { first: A, evidence: @(0 === 0), second: B }
+logic fn projected<A,B>(x: Snap<Pair<A,B>>) -> @(model!(x).second === model!(x.second)) { _ }
+"#;
+        check_example(source).unwrap();
+        // Equal argument types do not make the two fields interchangeable.
+        let same = source.replace(
+            "projected<A,B>(x: Snap<Pair<A,B>>",
+            "projected<A>(x: Snap<Pair<A,A>>",
+        );
+        check_example(&same).unwrap();
+        rejected_proof(&same.replace("model!(x.second)", "model!(x.first)"));
+    }
+
     fn check_example(text: &str) -> Result<(), c::error::CoreError> {
         checked_example(text).map(|_| ())
     }
@@ -1192,7 +1208,7 @@ logic fn helper<T: ?Discard + Good>(n: Nat) -> @(n === n) {
 "#;
         check_example(good).unwrap();
         let bad = good.replace("T::base(n)", "T::law(n)");
-        assert!(rejected_default(&bad).contains("helper"));
+        assert!(rejected_proof(&bad).contains("helper"));
         let qualified = r#"
 trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } }
 logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
@@ -1201,13 +1217,13 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
             "",
             "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
         ] {
-            assert!(rejected_default(&format!("{qualified} {suffix}")).contains("helper"));
+            assert!(rejected_proof(&format!("{qualified} {suffix}")).contains("helper"));
         }
         let wrong = good.replace("law(n: Nat) -> @(n === n)", "law(n: Nat) -> @(n === 0)");
         assert!(check_example(&wrong).is_err());
     }
 
-    fn rejected_default(text: &str) -> String {
+    fn rejected_proof(text: &str) -> String {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -1235,7 +1251,7 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
                 logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
                 actual(0),actual(1),param(second%2),param(second/2));
                 if first & (1 << (second / 2)) != 0 {
-                    assert!(rejected_default(&source).contains("relay, forward"));
+                    assert!(rejected_proof(&source).contains("relay, forward"));
                 } else {
                     check_example(&source).unwrap();
                 }
@@ -1267,9 +1283,9 @@ trait Family {
     logic fn law(n: Nat) -> @(n === 0) { _ }
 }
 "#;
-        rejected_default(src);
-        rejected_default("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
-        rejected_default(
+        rejected_proof(src);
+        rejected_proof("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
+        rejected_proof(
             r#"
 trait Bad {
     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
@@ -1291,7 +1307,7 @@ impl Family for u32 {
 }
 "#;
         check_example(&overridden.replace("Self::pred(n)) { _ }", "Self::pred(n));")).unwrap();
-        rejected_default(overridden);
+        rejected_proof(overridden);
     }
 
     #[test]

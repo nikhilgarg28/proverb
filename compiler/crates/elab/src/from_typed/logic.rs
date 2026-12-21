@@ -2228,11 +2228,12 @@ impl Types<'_> {
         };
         // Keep the formal positions distinct even when two parameters
         // have identical snapshots and model types.
-        let vars: Vec<_> = args
-            .iter()
-            .enumerate()
-            .map(|(i, _)| format!("$arg{i}"))
-            .collect();
+        // Runtime models take alternating snapshot and model parameters.
+        // Only the latter positions require a conversion of the value.
+        if models.len() != 2 * args.len() {
+            return unsupported(node, "a structural model with inconsistent parameters");
+        }
+        let vars: Vec<_> = (0..models.len()).map(|i| format!("$arg{i}")).collect();
         let formal = t_::apps(t_::c(name, &[]), vars.iter().map(|x| t_::var(x)));
         let sub: Vec<_> = vars.into_iter().zip(models.into_iter().cloned()).collect();
         self.aggregate_model(node, &shape, &formal, at, (args, &sub))
@@ -2250,8 +2251,14 @@ impl Types<'_> {
         let (actual, replacements) = bindings;
         if let T::Var { x } = formal
             && let Some(i) = replacements.iter().position(|(a, _)| a == x)
+            && i % 2 == 1
         {
-            return self.model_of(node, actual[i], at);
+            return self.model_of(node, actual[i / 2], at);
+        }
+        // An explicit Snap<U> field already contains its logical value.
+        // Its product representation is not a model constructor.
+        if matches!(formal, T::ShapeTy { .. }) {
+            return Ok(at);
         }
         let model = formal.subst(replacements);
         let structural = || T::Model {
@@ -2278,12 +2285,21 @@ impl Types<'_> {
             .zip(args.iter().copied().cloned())
             .collect();
         let construct = |i: usize, fields: &[(String, S)], variant: bool| {
-            let Some((ctor, types)) = adt.ctors.get(i).filter(|(_, ts)| ts.len() == fields.len())
+            // model_ctors omits evidence. Keep the original offsets since
+            // the case arm still binds the complete snapshot payload.
+            let kept = fields
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, s))| !matches!(s, S::Proof { .. }));
+            let Some((ctor, types)) = adt
+                .ctors
+                .get(i)
+                .filter(|(_, ts)| ts.len() == kept.clone().count())
             else {
                 return unsupported(node, "a model whose fields differ from the snapshot");
             };
             let mut values: Vec<_> = args.iter().map(|t| t.subst(replacements)).collect();
-            for (j, ((field, s), (_, ty))) in fields.iter().zip(types).enumerate() {
+            for ((j, (field, s)), (_, ty)) in kept.zip(types) {
                 let value = if variant {
                     T::Bound {
                         i: (fields.len() - j - 1) as u32,

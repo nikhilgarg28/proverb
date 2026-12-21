@@ -2085,7 +2085,8 @@ def composedModel (P : Program) (convert : Ty → KTm) (T : Ty) : Option KTm := 
   guard (ts.any (hasOwnArg P fuel))
   let s ← shapeOfTy P fuel T
   let dom := KTm.shapeTy s
-  let args ← ts.mapM (modelOfTy P fuel)
+  let args ← ts.flatMapM fun U => do
+    pure [Shape.asType (shapeOfTy P fuel U), ← modelOfTy P fuel U]
   if let some e := P.enums.find? (·.name == n) then
     let m ← e.model
     let vs ← e.variantsAt P (image P) ts
