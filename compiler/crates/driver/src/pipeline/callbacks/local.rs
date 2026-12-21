@@ -46,6 +46,7 @@ pub(super) fn sites<'a>(
         })
         .collect::<Vec<_>>();
     let mut forwards = HashSet::new();
+    let literal = stmt.child(K::ClosureExpr)?;
     for (&at, call) in &body.calls {
         let callee = &checked.sigs.fns[call.function.0 as usize];
         let declaration = resolved
@@ -59,13 +60,19 @@ pub(super) fn sites<'a>(
         else {
             continue;
         };
-        for (arg, p) in actual
+        for (position, (arg, p)) in actual
             .children()
             .filter(|n| !n.is_token())
             .zip(formal.children().filter(|n| n.kind() == K::Param))
+            .enumerate()
         {
             if arg.kind() == K::PathExpr
-                && p.child(K::ClosureType).is_some()
+                && (p.child(K::ClosureType).is_some()
+                    || (super::immediate::has_loans(literal)
+                        && call
+                            .callback_inputs
+                            .iter()
+                            .any(|(pos, at, _)| *pos == position && *at == literal.index())))
                 && (arg.index()..arg.end_index()).any(|j| uses.contains(&j))
             {
                 forwards.insert(arg.index());
@@ -133,18 +140,20 @@ pub(super) fn lower(
         let target = Tokens::capture(name, src);
         // A generic consumer supplies a stronger signature than a bare
         // call. Use its method for both forms, with one environment.
+        let context = body
+            .calls
+            .iter()
+            .filter_map(|(at, call)| {
+                let (pos, _, inputs) = call
+                    .callback_inputs
+                    .iter()
+                    .find(|(_, index, _)| *index == c.index())?;
+                Some((at, call, *pos, inputs))
+            })
+            .min_by_key(|(at, _, _, _)| **at);
         if annotation.is_none()
-            && let Some((_, call, pos)) = body
-                .calls
-                .iter()
-                .filter_map(|(at, call)| {
-                    let &(pos, _, _) = call
-                        .callback_inputs
-                        .iter()
-                        .find(|(_, index, _)| *index == c.index())?;
-                    Some((at, call, pos))
-                })
-                .min_by_key(|(at, _, _)| **at)
+            && !super::immediate::has_loans(c)
+            && let Some((_, call, pos, _)) = context
         {
             let super::Callback {
                 edit: (_, init, decl),
@@ -238,6 +247,23 @@ pub(super) fn lower(
         {
             return None;
         }
+        let expected = context.and_then(|(_, call, pos, args)| {
+            let sig = &checked.sigs.fns[call.function.0 as usize];
+            let bound = sig
+                .bounds
+                .iter()
+                .find(|b| b.receiver == sig.params[pos].ty)?;
+            let [method] = checked
+                .sigs
+                .traits
+                .get(&bound.interface)?
+                .methods
+                .as_slice()
+            else {
+                return None;
+            };
+            Some((&checked.sigs.fns[method.0 as usize], args))
+        });
         let mut forward_params = Tokens::default();
         let mut forward_args = Tokens::default();
         // In f(f(x)) the outer argument is still unknown. Each
@@ -248,9 +274,23 @@ pub(super) fn lower(
             .filter(|p| p.kind() == K::ClosureParam)
             .enumerate()
         {
+            let mut inferred_mode = Tokens::default();
             let ty = if let Some(ty) = annotation {
                 let param = ty.children().filter(|n| n.kind() == K::Param).nth(index)?;
                 Tokens::capture(param.children().find(|n| !n.is_token())?, src)
+            } else if let Some((method, args)) = expected {
+                let input = method.params.get(index)?;
+                let ty = match view.kind(input.ty) {
+                    proverb_types::Kind::Param(i) if i > 0 => *args.get(i as usize - 1)?,
+                    _ => input.ty,
+                };
+                let ty = input_type(&view, ty, scope.params, &|id| item_path(resolved, file, id))?;
+                inferred_mode = match input.mode {
+                    proverb_types::Mode::Val => Tokens::default(),
+                    proverb_types::Mode::Shr => quote!("&"),
+                    proverb_types::Mode::Mut => quote!("&mut"),
+                };
+                quote!([inferred_mode][ty])
             } else if p.child(K::Colon).is_some() {
                 Tokens::capture(p.children().last()?, src)
             } else {
@@ -278,7 +318,7 @@ pub(super) fn lower(
                         quote!("&")
                     }
                 })
-                .unwrap_or_default();
+                .unwrap_or(inferred_mode);
             forward_args.splice(&quote!([mode][id] ","));
         }
         let receiver = if mutable {

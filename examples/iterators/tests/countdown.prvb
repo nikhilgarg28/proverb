@@ -274,3 +274,22 @@ fn named_mapper_preserves_state_on_a_custom_source() needs(Abort) {
     assert(total == 15u32);
     assert(count == 0u32);
 }
+
+#[test]
+fn borrowed_consumer_on_custom_cursor() needs(Abort) {
+    let mut cursor = Countdown { remaining: 6 };
+    let limit = 4u32;
+    let mut visited = 0usize;
+    assert(
+        cursor
+            .any(
+                [& limit, & mut visited] |x| {
+                    visited = visited.wrapping_add(1usize);
+                    x == limit
+                },
+            ),
+    );
+    assert(visited == 3usize);
+    assert(cursor.next() == Some(3u32));
+    assert(cursor.all([& limit] |x| x < limit));
+}
