@@ -9,7 +9,12 @@ struct Grant<T: ?Discard, a: Loc, f: Frac> {
 }
 
 // What the Heap's books record of a cell of `T` holding `s`.
-logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> { Option::None }
+logic fn rec_in<T: ?Discard>(s: Snap<Slot<T>>) -> Option<Rec> {
+    match s {
+        Slot::Uninit => Option::None,
+        Slot::Init(v) => Option::Some(rec_of(v, copyable<T>())),
+    }
+}
 
 // A slot that holds `v`, and an empty one, as logical values.
 logic fn filled<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Init(v) }
@@ -85,24 +90,104 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
 
 // A store into the empty cell: the Heap lets it fill the cell
 // (`Heap::cell_stores`).
-fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+fn fill<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
     gives(@(h.slot === Slot::Init(snap!(x))))
-{ .. }
+{
+    let g0 = snap!(g);
+    let Grant { slot, claim } = g;
+    let v = snap!(x);
+    let same: @(slot === g0.slot) = _;
+    let un: @(slot === Slot::Uninit) = { rewrite slot => g0.slot by same; _ };
+    let empty: @(cell_of<T>(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = {
+        rewrite slot => Slot::Uninit by un;
+        _
+    };
+    let full: @(cell_of<T>(a, Slot::Init(v)) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = _;
+    let ok: @(stores<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, copyable<T>(), cell_of<T>(a, Slot::Init(v)))) = {
+        let c = Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>());
+        rewrite p.loc() => a;
+        rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+        rewrite cell_of<T>(a, Slot::Init(v)) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+        _
+    };
+    let claim = store_at<T, HeapStake, Heap, {cell_of<T>(a, slot)}, {cell_of<T>(a, Slot::Init(v))}>(p, x, claim);
+    Grant { slot: filled<T>(v), claim }
+}
 
 // A take from the full cell: the Heap lets it empty the cell, giving the
 // value it holds (`Heap::cell_takes`).
-fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+fn empty_out<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit))
-{ .. }
+{
+    let g0 = snap!(g);
+    let Grant { slot, claim } = g;
+    let same: @(slot === g0.slot) = _;
+    let held: @(matches!(slot, Slot::Init(_))) = { rewrite slot => g0.slot by same; _ };
+    let v = contents<T>(slot, held);
+    let here: @(slot === Slot::Init(v)) = init_contents<T>(slot, held);
+    let full: @(cell_of<T>(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = {
+        rewrite slot => Slot::Init(v) by here;
+        _
+    };
+    let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+    let ok: @(takes<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, cell_of<T>(a, Slot::Uninit))) = {
+        let c = Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>());
+        rewrite p.loc() => a;
+        rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+        rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+        _
+    };
+    let (x, claim) = take_at<T, HeapStake, Heap, {cell_of<T>(a, slot)}, v, {cell_of<T>(a, Slot::Uninit)}>(p, claim);
+    let got: @(snap!(x) === v) = _;
+    let was: @(g0.slot === Slot::Init(snap!(x))) = {
+        rewrite g0.slot => slot by prove!(g0.slot === slot);
+        rewrite snap!(x) => v by got;
+        _
+    };
+    let left: @(emptied<T>() === Slot::Uninit) = prove!(emptied<T>() === unfold!(emptied<T>()));
+    (x, Grant { slot: emptied<T>(), claim })
+}
+
+// `init` and `take` in place, through `fill` and `empty_out`.
+fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>, x: T)
+    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
+    gives(@(final!(g).slot === Slot::Init(snap!(x))))
+{
+    let before = g;
+    g = fill(p, before, x);
+}
+
+fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (x: T)
+    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+    gives(@(g.slot === Slot::Init(snap!(x))), @(final!(g).slot === Slot::Uninit))
+{
+    let before = g;
+    let (x, after) = empty_out(p, before);
+    g = after;
+    x
+}
 
 // The value a full cell holds.
-logic fn contents<T: ?Discard>(s: Snap<Slot<T>>) -> Snap<T>
-    needs(@(matches!(s, Slot::Init(_))))
-{
+logic fn contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<T> {
     match s {
         Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+// A full cell holds its contents.
+logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_))))
+    -> @(s === Slot::Init(contents<T>(s, h)))
+{
+    rewrite contents<T>(s, h) => unfold!(contents<T>(s, h));
+    match s {
+        Slot::Init(v) => {
+            let e: @(s === Slot::Init(v)) = _;
+            rewrite s => Slot::Init(v) by e;
+            _
+        }
         Slot::Uninit => unreachable(_),
     }
 }
