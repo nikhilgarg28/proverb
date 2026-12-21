@@ -1,0 +1,111 @@
+"""Exercise the live compiler's work budgets, independent of machine speed."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def records(row, name, count=2):
+    stages = [s for s in row["stages"] if s["stage"] == name]
+    if len(stages) != count:
+        raise RuntimeError(f"{name} expected {count} records, got {len(stages)}")
+    return stages
+
+
+def budget(row, name, limits, field="recomputed"):
+    actual = [s[field] for s in records(row, name, len(limits))]
+    if any(not isinstance(v, int) or v < 0 or v > limit
+           for v, limit in zip(actual, limits, strict=True)):
+        raise RuntimeError(f"{name}.{field} budget {limits}, observed {actual}")
+
+
+def check(row, workload):
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    both = (1, 1)
+    zero = (0, 0)
+    # Per-target upper bounds. session.py also checks each executable
+    # result and exact reuse counts for the single-body workloads.
+    typed, elab, core, erased, native = {
+        "unchanged": (zero, zero, zero, zero, 0),
+        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, (n-2,)*2, 1),
+        "edit-predicates": (both, both, zero, zero, 0),
+        "edit-signature": (None, (1, 2), (1, 2), (1, 2), 2),
+        "edit-static": (None, both, both, zero, 0),
+        "edit-generic-body": (both, both, both, (0, 2), 1),
+        "edit-generic-edge": (both, both, both, both, 3),
+    }.get(workload, (both, both, both, both, 1))
+    # A changed call edge demands the second helper for the first time.
+    # Returning to the first helper must reuse its native object.
+    edge = workload in ("edit-method", "edit-body")
+    if edge and row["sample"] == 1:
+        native = 2
+    if typed is not None:
+        budget(row, "resolved-environment", zero)
+        budget(row, "typed-export", typed)
+        budget(row, "resident-bodies", typed, "visited")
+    budget(row, "elaborated-decl", elab)
+    budget(row, "checked-body", core)
+    for stage in ("erased-instance", "linked-instance", "verified-ir-body"):
+        budget(row, stage, erased)
+    if row["mode"] == "jitter":
+        for stage in ("jitter-object", "jitter-ir"):
+            budget(row, stage, (native,))
+    if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",
+                    "call-chain", "edit-caller", "unchanged"):
+        budget(row, "declaration-validation", zero)
+        budget(row, "finite-instantiation", zero)
+        budget(row, "admission-work", core, "body_jobs")
+        budget(row, "elaboration-ready", elab, "visited")
+        if row["mode"] == "jitter":
+            budget(row, "jitter-directory", (int(edge),))
+            budget(row, "jitter-plan", (native,))
+            budget(row, "jitter-qualification", (native,))
+        for s in records(row, "position-work"):
+            if (s["bulk_headers"] or s["packed_copy"] or
+                    max(s["translated_headers"], s["translated_names"]) > 8):
+                raise RuntimeError(f"unexpected position work {s}")
+            if workload in ("edit-method", "edit-body", "edit-width") and s["function_regions"] != 1:
+                raise RuntimeError(f"expected one shared replacement region, got {s}")
+
+
+def run(compiler, workload, size, samples=2, *extra):
+    cmd = [sys.executable, str(Path(__file__).with_name("session.py")), compiler,
+           "--" + workload, *extra, "--functions", str(size), "--samples", str(samples),
+           "--jobs", "2"]
+    print(" ".join(cmd), flush=True)
+    rows = [json.loads(line) for line in subprocess.check_output(cmd, text=True).splitlines()]
+    for mode in ("aot", "jitter"):
+        actual = [row["sample"] for row in rows if row["mode"] == mode]
+        if actual != list(range(samples+1)):
+            raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
+    if "--verify-incremental" not in extra:
+        for row in rows:
+            try:
+                check(row, workload)
+            except (KeyError, RuntimeError) as error:
+                raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler")
+    args = parser.parse_args()
+    for workload in ("unchanged", "edit-many", "call-chain", "edit-caller",
+                     "edit-predicates", "edit-signature", "edit-static",
+                     "edit-generic-body", "edit-generic-edge"):
+        run(args.compiler, workload, 32)
+    run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
+    for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
+        run(args.compiler, workload, 127)
+        flags = () if workload == "check-leaf" else ("--ranges",)
+        run(args.compiler, workload, 2048, 2, *flags)
+    # A distinct pass uses the slower independent compiler comparison.
+    run(args.compiler, "edit-mixed", 16, 14, "--verify-incremental")
+    run(args.compiler, "edit-method", 16, 2, "--verify-incremental")
+
+
+if __name__ == "__main__":
+    main()

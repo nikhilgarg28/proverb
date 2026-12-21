@@ -496,7 +496,7 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
-    pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
+    pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
     #[serde(with = "local_functions")]
@@ -540,7 +540,74 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+/// Absolute diagnostics still live on signatures. Index their owners once
+/// per declaration environment, including defaults filled in another file.
+#[derive(Default)]
+pub(crate) struct PositionIndex {
+    data: FastMap<FileId, Vec<ItemId>>,
+    anchors: std::sync::Arc<Vec<u32>>,
+    filled: FastMap<FileId, Vec<(usize, usize)>>,
+}
+
+impl PositionIndex {
+    pub(crate) fn new(sigs: &Sigs, first: usize, resolved: &Resolved) -> Self {
+        let mut index = Self::default();
+        for (&id, a) in &sigs.adts {
+            index.data.entry(a.file).or_default().push(id);
+        }
+        let fns = sigs.fns.unrecorded();
+        let mut anchors = vec![0; first];
+        for (i, f) in fns.iter().enumerate().skip(first) {
+            anchors.push(
+                resolved
+                    .world
+                    .file(f.file)
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .span()
+                    .start,
+            );
+            for (j, d) in f.filled.iter().enumerate() {
+                index.filled.entry(d.file).or_default().push((i, j));
+            }
+        }
+        index.anchors = std::sync::Arc::new(anchors);
+        index
+    }
+}
+
 impl Sigs {
+    /// Resolution certifies that only function and data headers can move.
+    /// All other signature columns are indexed by nodes or declarations.
+    pub(crate) fn project_positions(
+        &mut self,
+        change: proverb_resolve::Displacement,
+        index: &PositionIndex,
+        resolved: &Resolved,
+    ) -> Option<()> {
+        if !change.moves_bytes() {
+            return Some(());
+        }
+        for id in index.data.get(&change.file()).into_iter().flatten() {
+            let a = self.adts.get_mut(id)?;
+            a.class_span = change.project(a.class_span)?;
+            for f in &mut a.fields {
+                f.span = change.project(f.span)?;
+            }
+            for v in &mut a.variants {
+                v.span = change.project(v.span)?;
+            }
+        }
+        self.fns.project(
+            index.anchors.clone(),
+            change.file(),
+            resolved.world.file(change.file()).parsed.tree.clone(),
+            index.filled.get(&change.file()).map_or(&[], Vec::as_slice),
+            change,
+        )
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
@@ -3044,7 +3111,14 @@ fn collect_merged(
     // what collecting a file may record reads no signatures
     let empty = Sigs::default();
     let current = cache.map(|(_, revisions)| {
-        crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
+        crate::keys::Current::new(
+            resolved,
+            revisions,
+            &empty,
+            [0; 32],
+            false,
+            Default::default(),
+        )
     });
     let cache = cache.map(|(cache, _)| cache);
     let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {

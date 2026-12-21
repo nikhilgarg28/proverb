@@ -895,3 +895,79 @@ median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
 The script fails if any edit checks or lowers other than one client body
 in each of the production and test targets. The two counts measure work,
 while report time also includes the remaining full-program passes.
+
+
+The fixed-width gate also checks that each warm edit reuses both root
+projections, package interfaces and source bridge indices. The filtered
+test must keep its scheduling index. One file is reparsed at declaration
+granularity and the second target reads that same raw revision.
+
+To exercise byte position changes run
+`python3 perf/session.py /path/to/proverb --edit-width --functions 10000 --samples 10 --jobs 2`.
+This alternately grows and shrinks an integer in the first function.
+Every following source position moves. This workload applies the fixed-width
+work gates and checks the number of relocated exports. Add `--ranges` to
+send the replacement from the previous revision in memory. The default
+reads the new file from disk. Both runs include the runtime result check.
+The gates count body work and reuse. They do not bound file copies, span
+updates, source hashing or linking time.
+
+The linked runner key uses groups of 128 selected declarations per file.
+`selected-source-groups` reports retained and rehashed groups for the
+test target. A stable layout permits comparing each covered range with
+the previous source. Groups containing a displaced token are always
+rehashed. The digest includes every group in order for both one-shot
+and live builds. The leaf gates require one rehashed group.
+
+To change the syntax and bindings of a function before a long suffix run
+`python3 perf/session.py /path/to/proverb --edit-body --functions 10000 --samples 10 --jobs 2`.
+The first function alternates between a direct call and a local binding
+followed by a branch calling a different function. This changes both
+the number of nodes and the proof obligations. The same relocation
+and work gates as `--edit-width` apply in both directions. Each request
+must produce the expected runtime value. Use `--ranges` to replace the
+body in memory. Use `--verify-incremental` for a separate comparison
+against fresh results, which bypasses some reuse and disables the gate.
+
+To exercise a receiver method in a mixed file use
+`python3 perf/session.py /path/to/proverb --edit-method --functions 10000 --samples 10 --jobs 2`.
+The changed method precedes another method in its impl, an enum and free
+functions. The test calls through the second method. The gate accounts
+separately for header exports, bodies and top-level selection groups.
+Every warm edit must revisit one body per target in typing, elaboration and
+Core. Use at least six functions. By default the compiler reads the file from disk. Use `--ranges` to send the changed method body in memory.
+
+## Incremental regression suite
+
+Run from the repository root on Linux x86-64 with LLVM 19 on the linker
+and loader paths. The Rust integration tests also build the command used
+by the Python checks.
+
+```sh
+(cd compiler && cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
+python3 perf/incremental.py compiler/target/release/proverb
+```
+
+The `incremental` CI job enables the optional KV and Jitter paths.
+The Rust tests cover cross-process replay, proof dependencies, unselected
+bodies, rejected inputs, recovery, source ranges, method lookup, native
+reuse and execution. The Python suite exercises the same release binary
+through AOT and Jitter. Every request checks its guest result. A separate
+verification pass compares with fresh compilation across edits that move
+positions, change calls, reverse declarations and edit methods.
+
+Work budgets run on warm requests. They check the production and test
+targets separately. A repeated unchanged request must reuse its work.
+Changing a leaf, caller, generic edge, predicate, signature, static or many
+bodies has a distinct budget. The native budget permits the first use of
+a newly reached callee. Returning to the previous callee must reuse it.
+Callbacks in untaken branches must stay lazy. The position checks bound
+translated rows, reject a bulk copy and require one replacement region
+for repeated edits to one function. Sizes 127 and 2,048 exercise selection
+boundaries and multiple pages. File-backed and revision-relative updates
+are both covered.
+
+Use `session.py` directly with the failing workload and inspect its JSON
+records. Compare measurements on an idle machine with alternating baseline
+and candidate requests. CI gates deterministic work counts. The log tracks
+wall time separately, including costs outside instrumented stages.

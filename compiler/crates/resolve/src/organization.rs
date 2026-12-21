@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
@@ -29,7 +29,7 @@ pub enum BlockKind {
 }
 
 /// A `spec mod` or `impl mod` declaration, as the loader found it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecBlock {
     pub kind: BlockKind,
     /// the entry (of `OrganizedCrate::modules`) whose item list declares it
@@ -56,7 +56,104 @@ pub struct OrganizedCrate {
     pub modules: Vec<ModuleInput>,
 }
 
+/// A single physical root can reuse selection and organization. Paths
+/// and package boundaries are still checked by Loader::file on every read.
+/// A tree from a different configuration is never substituted.
+#[derive(Default)]
+pub struct RootProjection {
+    prior: Option<Projection>,
+    reused: bool,
+}
+
+struct Projection {
+    raw: proverb_syntax::Tree,
+    configuration: Configuration,
+    module: ModuleInput,
+    parsed: Parsed,
+}
+
+impl Projection {
+    fn advance(&mut self, raw: &proverb_syntax::Tree) -> bool {
+        if self.raw.shares_layout(raw) {
+            return true;
+        }
+        let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
+            (edit, self.parsed.tree.project_edit(edit))
+        } else if let Some(body) = raw.body_since(&self.raw) {
+            (body.bytes(), raw.project_body(&self.raw, &self.parsed.tree))
+        } else {
+            return false;
+        };
+        let Some(tree) = tree else {
+            return false;
+        };
+        if let Some(ordinals) = &mut self.parsed.ordinals {
+            for (start, _) in ordinals {
+                *start = edit.span(Span::new(*start, *start)).start;
+            }
+        }
+        self.raw = raw.clone();
+        self.parsed.tree = tree;
+        true
+    }
+}
+
+impl RootProjection {
+    pub fn reused(&self) -> bool {
+        self.reused
+    }
+
+    /// The parser must pair each raw tree with its exact source. Share
+    /// arrays between distinct texts only through syntax::reparse_module,
+    /// which preserves them solely for integer expression edits.
+    pub fn read(
+        &mut self,
+        package: &Path,
+        root: &Path,
+        name: &str,
+        cfg: &Configuration,
+        parse: impl FnMut(&Path, &str) -> Parsed,
+    ) -> io::Result<OrganizedCrate> {
+        self.read_with(
+            package,
+            root,
+            name,
+            cfg,
+            |path| fs::read_to_string(path),
+            parse,
+        )
+    }
+
+    /// Read a request's source snapshot after the ordinary path checks.
+    pub fn read_with(
+        &mut self,
+        package: &Path,
+        root: &Path,
+        name: &str,
+        cfg: &Configuration,
+        mut read: impl FnMut(&Path) -> io::Result<String>,
+        mut parse: impl FnMut(&Path, &str) -> Parsed,
+    ) -> io::Result<OrganizedCrate> {
+        self.reused = false;
+        load(
+            package.canonicalize()?,
+            root,
+            name,
+            None,
+            cfg,
+            &mut parse,
+            false,
+            Some(self),
+            Some(&mut read),
+        )
+    }
+}
+
+type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<String>;
+
 struct Loader<'a> {
+    read: Option<SourceReader<'a>>,
+    projection: Option<&'a mut RootProjection>,
     package: PathBuf,
     embedded: Option<BTreeMap<PathBuf, String>>,
     configuration: &'a Configuration,
@@ -148,13 +245,35 @@ impl Loader<'_> {
             None => {
                 let text = match &self.embedded {
                     Some(files) => files[&canonical].clone(),
-                    None => fs::read_to_string(&canonical)?,
+                    None => match &mut self.read {
+                        Some(read) => read(&canonical)?,
+                        None => fs::read_to_string(&canonical)?,
+                    },
                 };
                 self.texts.insert(canonical.clone(), text.clone());
                 text
             }
         };
-        let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
+        let raw = (self.parse)(&canonical, &text);
+        let root = logical.is_empty() && self.ancestors.is_empty() && raw.diags.is_empty();
+        if root
+            && let Some(session) = &mut self.projection
+            && let Some(old) = &mut session.prior
+            && old.module.physical_path == file
+            && old.configuration == *self.configuration
+            && old.advance(&raw.tree)
+        {
+            self.out
+                .source
+                .files
+                .push((file.display().to_string(), text));
+            self.out.modules.push(old.module.clone());
+            self.out.parsed.push(old.parsed.clone());
+            session.reused = true;
+            return Ok(());
+        }
+        let layout = raw.tree.clone();
+        let parsed = select(raw, &text, self.configuration);
         let embedded_manifest = parsed
             .tree
             .root()
@@ -180,6 +299,23 @@ impl Loader<'_> {
             block,
         );
         self.ancestors.pop();
+        if root && let Some(session) = &mut self.projection {
+            // Never skip traversal of an external or inline module.
+            session.prior = (result.is_ok()
+                && parsed.diags.is_empty()
+                && self.out.modules.len() == 1
+                && !parsed
+                    .tree
+                    .root()
+                    .children()
+                    .any(|n| n.kind().is_module_declaration()))
+            .then(|| Projection {
+                raw: layout,
+                configuration: self.configuration.clone(),
+                parsed: self.out.parsed[0].clone(),
+                module: self.out.modules[0].clone(),
+            });
+        }
         result
     }
 
@@ -509,6 +645,8 @@ pub fn read_crate_with_parser(
         cfg,
         &mut parse,
         false,
+        None,
+        None,
     )
 }
 
@@ -532,6 +670,8 @@ pub fn read_script_with_parser(
         cfg,
         &mut parse,
         true,
+        None,
+        None,
     )
 }
 
@@ -555,6 +695,8 @@ pub fn read_embedded_script(
         cfg,
         &mut |_, text| parse_module(text),
         true,
+        None,
+        None,
     )?;
     // read from memory, but not the library
     out.source.standard = false;
@@ -581,20 +723,27 @@ pub(crate) fn read_embedded_standard(
         cfg,
         &mut |_, text| parse_module(text),
         false,
+        None,
+        None,
     )
 }
 
-fn load(
+#[allow(clippy::too_many_arguments)]
+fn load<'a>(
     package: PathBuf,
     root: &Path,
     name: &str,
     embedded: Option<BTreeMap<PathBuf, String>>,
-    cfg: &Configuration,
-    parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    cfg: &'a Configuration,
+    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
     single_file: bool,
+    projection: Option<&'a mut RootProjection>,
+    read: Option<SourceReader<'a>>,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
+        read,
+        projection,
         package,
         configuration: cfg,
         out: OrganizedCrate {

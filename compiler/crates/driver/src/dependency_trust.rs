@@ -8,6 +8,7 @@ use proverb_syntax::Kind;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct Declaration {
     function: String,
     file: PathBuf,

@@ -68,7 +68,7 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
@@ -195,7 +195,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         out += &format!("typed {file}: {tree:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     for body in checked.bodies.iter().flatten() {
         bytes.extend(postcard::to_allocvec(&body.local).unwrap());
     }
@@ -642,7 +642,7 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     bytes
 }
 
