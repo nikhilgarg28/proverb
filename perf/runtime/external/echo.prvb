@@ -1,0 +1,17 @@
+// A wrapping map with an ordered consumer and an unused suffix.
+fn distance(x: &[u32; 1531]) -> u32 {
+    let mut data = [0u32; 1531];
+    let mut i = 0usize;
+    while i < 1531 {
+        data[i] = x[i].wrapping_mul(73) >> 7;
+        i = i + 1;
+    }
+    let mut sum = 17u32;
+    i = 0;
+    while i < 1500 {
+        let pair = data[i].wrapping_mul(data[i + 2]);
+        sum = sum.wrapping_mul(31) ^ pair;
+        i = i + 1;
+    }
+    sum
+}

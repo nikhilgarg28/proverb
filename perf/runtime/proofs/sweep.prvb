@@ -1,0 +1,23 @@
+// Count slots hit by at least one of a sequence of sampling periods.
+pub extern fn bench(n: u32) -> u32 {
+    if n > 32768 {
+        return 4294967295;
+    }
+    let mut samples = [0u32; 32768];
+    let mut step = 101u32;
+    while step <= n {
+        let mut j = step;
+        while j < 32768 {
+            samples[j as usize] = 1;
+            j = j + step;
+        }
+        step = step + 1;
+    }
+    let mut i = 0usize;
+    let mut count = 0u32;
+    while i < 32768 {
+        count = count.wrapping_add(samples[i]);
+        i = i + 1;
+    }
+    count
+}

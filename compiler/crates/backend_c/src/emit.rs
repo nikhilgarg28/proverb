@@ -7,7 +7,7 @@ struct Emit<'p> {
     depth: usize,
     next: usize,
     borrowed: Vec<bool>,
-    breaks: Vec<bool>,
+    code: &'p proverb_codegen::packed::Bytecode,
 }
 impl Emit<'_> {
     fn line(&mut self, s: impl AsRef<str>) {
@@ -355,7 +355,7 @@ impl Emit<'_> {
         }
     }
     fn stmt(&mut self, id: StmtId) {
-        let s = &self.f.statements[id.0];
+        let s = &self.code.read(id);
         match s {
             Stmt::Block(ss) => {
                 for s in ss {
@@ -462,13 +462,13 @@ impl Emit<'_> {
                 self.line(format!("pv_continue{id}:;"));
                 self.stmt(*body);
                 self.line(format!("goto pv_continue{id};"));
-                if self.breaks.get(*id).copied().unwrap_or(false) {
+                if self.code.breaks().contains(id) {
                     self.line(format!("pv_break{id}:;"));
                 }
             }
             Stmt::Break(id) => self.line(format!("goto pv_break{id};")),
             Stmt::Continue(id) => self.line(format!("goto pv_continue{id};")),
-            Stmt::Return(o) => {
+            Stmt::Return(o) | Stmt::ReturnBelow(o, _) => {
                 if self.p.zero_sized(self.f.result) {
                     self.line("return;")
                 } else {
@@ -477,7 +477,7 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
-            Stmt::End(_) => (),
+            Stmt::Order { .. } | Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
                 self.operand(o)
@@ -510,18 +510,15 @@ impl Emit<'_> {
         }
     }
 }
-pub(super) fn function(p: &Program, id: usize) -> String {
-    let f = &p.functions[id];
+pub(super) fn function(
+    p: &Program,
+    id: usize,
+    packed: &proverb_codegen::packed::Packed<'_>,
+) -> String {
+    let f = packed.header();
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
         borrowed[p.local.0] = p.mode != Mode::Value;
-    }
-    let mut breaks = Vec::new();
-    for s in &f.statements {
-        if let Stmt::Break(id) = s {
-            breaks.resize(breaks.len().max(id + 1), false);
-            breaks[*id] = true;
-        }
     }
     let mut e = Emit {
         p,
@@ -530,7 +527,7 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         depth: 0,
         next: 0,
         borrowed,
-        breaks,
+        code: packed.code(),
     };
     e.line(format!(
         "static inline {} {{",

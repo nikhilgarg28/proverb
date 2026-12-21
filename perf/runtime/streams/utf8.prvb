@@ -1,0 +1,88 @@
+// Width, with separate classes for restricted second bytes.
+fn classify(byte: u8) -> u32 {
+    let c = byte as u32;
+    if c < 128 {
+        return 1;
+    }
+    if c < 194 {
+        return 0;
+    }
+    if c < 224 {
+        return 2;
+    }
+    if c == 224 {
+        return 5;
+    }
+    if c == 237 {
+        return 6;
+    }
+    if c < 240 {
+        return 3;
+    }
+    if c == 240 {
+        return 7;
+    }
+    if c < 244 {
+        return 4;
+    }
+    if c == 244 {
+        return 8;
+    }
+    0
+}
+
+// Validate and count Unicode scalar values.
+fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, _limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 {
+        return 4294967295;
+    }
+    let mut i = 0usize;
+    let mut count = 0u32;
+    let mut need = 0u32;
+    let mut low = 128u32;
+    let mut high = 191u32;
+    while i < (n as usize) {
+        if i < 2097152 {
+            let b = x[i];
+            if need > 0 {
+                let c = b as u32;
+                if c < low || c > high {
+                    return 4294967295;
+                }
+                low = 128;
+                high = 191;
+                need = need - 1;
+            } else {
+                let k = classify(b);
+                if k < 1 {
+                    return 4294967295;
+                }
+                count = count.wrapping_add(1);
+                need = k - 1;
+                if k > 4 {
+                    need = 2;
+                    if k >= 7 {
+                        need = 3;
+                    }
+                    if k == 5 {
+                        low = 160;
+                    }
+                    if k == 6 {
+                        high = 159;
+                    }
+                    if k == 7 {
+                        low = 144;
+                    }
+                    if k == 8 {
+                        high = 143;
+                    }
+                }
+            }
+        }
+        i = i.wrapping_add(1);
+    }
+    if need > 0 {
+        return 4294967295;
+    }
+    count
+}

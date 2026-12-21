@@ -369,6 +369,69 @@ fn head_text(reader: &Reader<'_>, (file, node): (FileId, u32)) -> String {
         .join(" ")
 }
 
+/// Closure parameter types are expanded into generated interfaces before
+/// the ordinary spec check. Compare the source types while both exist,
+/// including the resolution of names and renaming of generic parameters.
+pub fn closure_restatement(resolved: &Resolved, sigs: &Sigs, own: FnId) -> Option<Diagnostic> {
+    let f = &sigs.fns[own.0 as usize];
+    let spec = f.restates?;
+    let reader = Reader::new(resolved);
+    let mut compare = Compare::new(&reader, sigs, spec, own);
+    let header = compare.spec;
+    let a = reader.tree(f.file).node(f.node);
+    let b = reader.tree(header.file).node(header.node);
+    if let (Some(x), Some(y)) = (a.child(K::Generics), b.child(K::Generics)) {
+        compare.binders(x, y);
+    }
+    let (x, y) = (a.child(K::Params)?, b.child(K::Params)?);
+    compare.binders(x, y);
+    for (left, right) in x
+        .children()
+        .filter(|p| p.kind() == K::Param)
+        .zip(y.children().filter(|p| p.kind() == K::Param))
+    {
+        match (left.child(K::ClosureType), right.child(K::ClosureType)) {
+            (None, None) => continue,
+            (Some(l), Some(r))
+                if compare.same(
+                    Side {
+                        node: l,
+                        file: f.file,
+                        env: None,
+                    },
+                    Side {
+                        node: r,
+                        file: header.file,
+                        env: None,
+                    },
+                    K::Param,
+                ) =>
+            {
+                continue;
+            }
+            _ => {
+                return Some(
+                    Diagnostic::new(
+                        codes::SPEC_RESTATE,
+                        format!(
+                            "the callback signature of `{}` differs from the spec",
+                            f.name
+                        ),
+                        left.span(),
+                        "different callback type",
+                    )
+                    .related(
+                        &resolved.world.file(header.file).source(),
+                        right.span(),
+                        "declared here",
+                    ),
+                );
+            }
+        }
+    }
+    None
+}
+
 /// One open function of a spec against the implementation's copy
 /// (`mod.spec.restate`): the same kind, generic parameters and bounds,
 /// parameters and modes, result, and `needs` and `gives` entries, equal
@@ -438,7 +501,16 @@ impl<'a, 'r> Compare<'a, 'r> {
         {
             return Some("the generic parameters differ");
         }
-        if own.bounds != spec.bounds || own.equalities != spec.equalities {
+        // A binding's file and node locate diagnostics. Two separate
+        // declarations necessarily give the same binding different locations.
+        let binding = |e: &crate::items::Equality| (e.projection, e.value);
+        if own.bounds != spec.bounds
+            || own
+                .equalities
+                .iter()
+                .map(binding)
+                .ne(spec.equalities.iter().map(binding))
+        {
             return Some("the bounds differ");
         }
         if own.receiver.map(|r| r.0) != spec.receiver.map(|r| r.0)

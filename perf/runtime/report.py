@@ -16,7 +16,7 @@ def series_key(run, job):
         "runner": run["machine"]["runner_id"], "machine": run["machine"]["configuration_fingerprint"],
         "name": job["name"], "source": job.get("source_sha256"), "workload": job["workload_sha256"],
         "harness": run["harness_sha256"], "targets": run["targets"],
-        "c": run["cc"], "rust": run["rustc"],
+        "c": run["cc"], "rust": run["rustc"], "llvm": run.get("proverb_llvm"),
         "baseline": (job["relative_to_c"] or {}).get("baseline_source_sha256"),
         "measurement": run["measurement"], "build_config": job.get("build_config"),
     })

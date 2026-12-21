@@ -172,14 +172,16 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     if let Some(owner) = f.owner {
         // A reserved ABI symbol carries the trusted accessor's identity
         // through Core. No source identifier can spell this symbol.
-        if f.ret_mode == Mode::Shr {
-            let file = resolved.world.file(f.file);
-            if resolved.world.in_std(file.module)
-                && proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text).as_deref()
-                    == Some("ref.deref")
-            {
-                return "$ref.deref".into();
-            }
+        let file = resolved.world.file(f.file);
+        if resolved.world.in_std(file.module)
+            && let Some(item) =
+                proverb_resolve::lang_attr(file.parsed.tree.node(f.node), &file.text)
+            && matches!(
+                item.as_str(),
+                "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+            )
+        {
+            return format!("${item}");
         }
         return format!("{}::{}", impl_path(resolved, sigs, owner), f.name);
     }
@@ -227,6 +229,23 @@ pub struct SignatureEnd {
     pub locals: usize,
 }
 
+fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
+    !f.logic
+        && f.trait_owner.is_some()
+        && (!f.projected_copy.is_empty()
+            || f.bounds.iter().skip(1).any(|b| {
+                matches!(
+                    sigs.interner.global_kind(b.receiver),
+                    Kind::Associated(..) | Kind::Param(0)
+                )
+            }))
+}
+
+// The shared member-table ABI currently only returns owned values.
+fn static_accessor(sigs: &Sigs, f: &FnSig) -> bool {
+    (f.ret_mode != Mode::Val || !f.ret_places.is_empty()) && constrained(sigs, f)
+}
+
 fn emit_function(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -246,6 +265,7 @@ fn emit_function(
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.owner = f.owner;
     e.equalities = &f.equalities;
+    e.projected_copy = &f.projected_copy;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
@@ -324,6 +344,22 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     let assocs = tr.associated.iter().map(|a| a.name.clone()).collect();
     let mut members = Vec::new();
     for &m in &tr.methods {
+        let method = &sigs.fns[m.0 as usize];
+        if constrained(sigs, method)
+            && resolved
+                .world
+                .file(method.file)
+                .parsed
+                .tree
+                .node(method.node)
+                .child(K::Block)
+                .is_none()
+        {
+            return unsupported(decl, "a required member with method-only receiver bounds");
+        }
+        if static_accessor(sigs, method) {
+            continue;
+        }
         let name = sigs.fns[m.0 as usize].name.clone();
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
@@ -454,6 +490,15 @@ pub fn emit_impl(
     let mut members = Vec::new();
     for &m in &imp.methods {
         let name = sigs.fns[m.0 as usize].name.clone();
+        if let Some((Def::Item(id), _)) = &imp.interface
+            && let Some(tr) = sigs.traits.get(id)
+            && tr.methods.iter().any(|id| {
+                let f = &sigs.fns[id.0 as usize];
+                f.name == name && static_accessor(sigs, f)
+            })
+        {
+            return unsupported(decl, "an override of a constrained default accessor");
+        }
         members.push((name, e.path(fn_path(resolved, sigs, m))));
     }
     let mut where_impls = Vec::new();
@@ -549,6 +594,7 @@ struct Emit<'a> {
     return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    projected_copy: &'a [Ty],
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -664,6 +710,7 @@ impl<'a> Emit<'a> {
             returning: None,
             return_value: None,
             equalities: &[],
+            projected_copy: &[],
         }
     }
 
@@ -1210,6 +1257,7 @@ impl<'a> Emit<'a> {
             // a type a pattern opened (after the declaration's own
             // generics) is not `Copy`: a binder's `Copy` bound is not built
             Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
+            Kind::Associated(..) if self.projected_copy.contains(&ty) => true,
             // an abstract associated type declared `type Out: Copy`
             Kind::Associated(tr, token, _) => self
                 .sigs
@@ -1294,7 +1342,98 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let mut aliases = Vec::new();
+        for projection in crate::items::projected(self.sigs, f) {
+            let id = self.ty(decl, projection)?;
+            let t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } = &self.tys[id.0 as usize]
+            else {
+                return unsupported(decl, "a bound on a concrete projection");
+            };
+            let Some((first, rest)) = args.split_first() else {
+                return unsupported(decl, "a projection without a receiver");
+            };
+            let nested = aliases.iter().position(|(id, _)| id == first);
+            let owner = if let Some(index) = nested {
+                let offset = type_params.len() - aliases.len();
+                &mut type_params[offset + index]
+            } else if let t::Ty::Param(owner) = &self.tys[first.0 as usize]
+                && let Some(param) = type_params.iter_mut().find(|p| &p.name == owner)
+            {
+                param
+            } else {
+                return unsupported(decl, "a projected bound without a parameter owner");
+            };
+            // An intermediate projection may carry the next trait bound
+            // on its declaration, instead of a separate where predicate.
+            let position = owner
+                .bounds
+                .iter()
+                .position(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty());
+            let source = match position {
+                Some(i) => &mut owner.bounds[i],
+                None if nested.is_some() => {
+                    owner.bounds.push(t::TraitRef {
+                        r#trait: *r#trait,
+                        args: rest.to_vec(),
+                        indices: vec![],
+                        bindings: vec![],
+                    });
+                    owner.bounds.last_mut().unwrap()
+                }
+                None => return unsupported(decl, "a projected bound without a direct owner bound"),
+            };
+            if !indices.is_empty() || source.bindings.iter().any(|(key, _)| key == name) {
+                return unsupported(decl, "an indexed or already fixed projected bound");
+            }
+            source.bindings.push((name.clone(), id));
+            let param = format!("$where{}", aliases.len());
+            let mut bounds = Vec::new();
+            wheres.retain(|w| {
+                if w.ty == id {
+                    bounds.push(w.bound.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            type_params.push(t::TyParam {
+                name: param.clone(),
+                bounds,
+                default: None,
+                maybe_linear: false,
+                copy: f.projected_copy.contains(&projection),
+                logical: false,
+            });
+            aliases.push((id, param));
+        }
+        // Overrides take the same trailing projection arguments as the
+        // member. Their source signatures may already use concrete types.
+        if let Some(owner) = f.owner
+            && let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface
+            && let Some(tr) = self.sigs.traits.get(id)
+            && let Some(member) = tr
+                .methods
+                .iter()
+                .map(|id| &self.sigs.fns[id.0 as usize])
+                .find(|m| m.name == f.name)
+        {
+            for i in aliases.len()..crate::items::projected(self.sigs, member).len() {
+                type_params.push(t::TyParam {
+                    name: format!("$where{i}"),
+                    bounds: vec![],
+                    default: None,
+                    maybe_linear: true,
+                    copy: false,
+                    logical: false,
+                });
+            }
+        }
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -1435,6 +1574,11 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
+        // Finish interning before replacing the shared projection node:
+        // the signature and all body occurrences use the same TyId.
+        for (id, name) in aliases {
+            self.tys[id.0 as usize] = t::Ty::Param(name);
+        }
         let function = t::FnDecl {
             type_params,
             wheres,
@@ -2027,7 +2171,8 @@ impl<'a> Emit<'a> {
                 .is_some_and(|g| g.kind == GenericKind::Logical)
         };
         if sig.generics.iter().any(|g| g.kind == GenericKind::Const)
-            || (call.arguments.len() != sig.generics.len()
+            || (call.arguments.len()
+                != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
                 && sig.generics.iter().any(|g| g.kind != GenericKind::Type))
         {
             return unsupported(n, "a call of a function with a const parameter");
@@ -3448,13 +3593,8 @@ impl<'a> Emit<'a> {
         let Some(lending) = self.body.lends.get(&n.index()) else {
             return unsupported(n, "a user-defined scope");
         };
-        if lending.mode != Mode::Shr {
-            return unsupported(n, "a `lend_mut` scope");
-        }
         let place = Box::new(self.expr(self.node(lending.place))?);
-        let Some(pattern) = n.children().find(|p| is_pattern(p.kind())) else {
-            return unsupported(n, "a lending scope without a binding");
-        };
+        let pattern = n.children().find(|p| is_pattern(p.kind())).unwrap_or(n);
         let Some(&ty) = self.body.pats.get(&pattern.index()) else {
             return unsupported(pattern, "an untyped lending pattern");
         };
@@ -3481,23 +3621,30 @@ impl<'a> Emit<'a> {
         };
         self.local_index.insert(scope, key);
         let idx = self.index_arg(n, index)?;
-        let path = self.lang_path("alive");
+        let path = self.path(item_path(self.resolved, self.sigs, lending.token));
         let pin_ty = self.intern(t::Ty::Adt {
             path,
             args: vec![],
             indices: vec![idx],
         });
         let pin = self.declare(pattern, "$alive", pin_ty, false);
-        let t::PatKind::Bind {
-            local: reference, ..
-        } = self.pattern(pattern)?.kind
-        else {
-            return unsupported(pattern, "a non-binding lending pattern");
+        self.local_index.insert(scope, key);
+        let reference = if pattern.kind() == K::IdentPat {
+            let t::PatKind::Bind { local, .. } = self.pattern(pattern)?.kind else {
+                return unsupported(pattern, "a non-binding lending pattern");
+            };
+            local
+        } else {
+            let ty = self.ty(pattern, ty)?;
+            self.declare(pattern, "$inside", ty, false)
         };
+        // Synthetic locals may share the using node with an unnamed key.
+        self.local_index.insert(scope, key);
         let Some(block) = n.child(K::Block) else {
             return unsupported(n, "a lending scope without a body");
         };
         Ok(t::ExprKind::Lend {
+            exclusive: lending.mode == Mode::Mut,
             place,
             key,
             pin,
@@ -4087,11 +4234,35 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a `for` loop with no `for` or `in`");
         };
         let in_place = head_node.kind() == K::RefExpr && head_node.child(K::Mut).is_some();
+        let mut binding = None;
         let (head, iter) = if in_place {
             let Some(inner) = head_node.children().find(|c| !c.is_token()) else {
                 return unsupported(head_node, "a borrow of nothing");
             };
-            (self.expr(inner)?, None)
+            let place = self.expr(inner)?;
+            if matches!(place.kind, t::ExprKind::Local(_)) {
+                (place, None)
+            } else {
+                // Name a projected cursor once, just as in
+                // { let it = &mut place; for x in &mut it { .. } }.
+                let ty = place.ty;
+                let local = self.declare(for_tok, "it", ty, true);
+                binding = Some(t::Stmt::Let {
+                    pat: t::Pat {
+                        node: place.node,
+                        ty,
+                        kind: t::PatKind::Bind {
+                            local,
+                            mode: t::BindMode::ByRefMut,
+                            sub: None,
+                        },
+                    },
+                    init: Some(place),
+                    els: None,
+                    name: None,
+                });
+                (self.node_expr(inner, ty, t::ExprKind::Local(local)), None)
+            }
         } else if head_node.kind() == K::RefExpr {
             return unsupported(head_node, "a `for` loop over a lent collection");
         } else {
@@ -4171,7 +4342,7 @@ impl<'a> Emit<'a> {
             }
             ForBody::Built(body) => (body, None, vec![]),
         };
-        Ok(t::ExprKind::For {
+        let kind = t::ExprKind::For {
             label: None,
             head: Box::new(head),
             iter,
@@ -4183,7 +4354,17 @@ impl<'a> Emit<'a> {
             els,
             else_entries,
             within,
-        })
+        };
+        let Some(binding) = binding else {
+            return Ok(kind);
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(t::ExprKind::Block(t::Block {
+            node: t::NodeId(n.index()),
+            ty,
+            stmts: vec![binding],
+            tail: Some(Box::new(self.node_expr(n, ty, kind))),
+        }))
     }
 
     /// The `Iterator` members by which a `for` loop knows where its

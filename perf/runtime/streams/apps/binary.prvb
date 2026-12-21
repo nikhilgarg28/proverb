@@ -1,0 +1,26 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Reframe little-endian u16 length records with unsigned LEB128 sizes.
+    while i < end {
+        if i >= 2097151 || out >= 2097150 { return 4294967295; }
+        let len = (x[i] as u32) | (x[i+1] as u32).wrapping_shl(8);
+        i = i + 2;
+        if i + (len as usize) > end { return 4294967295; }
+        let mut v = len;
+        while v >= 128 {
+            if out >= 2097152 { return 4294967295; }
+            y[out] = u8::truncate(v | 128);
+            v = v >> 7;
+            out = out + 1;
+        }
+        if out >= 2097152 { return 4294967295; }
+        y[out] = u8::truncate(v);
+        out = transfer(&x, &mut y, i, out+1, len as usize);
+        if out > 2097152 { return 4294967295; }
+        i = i + (len as usize);
+    }
+    u32::truncate(out)
+}

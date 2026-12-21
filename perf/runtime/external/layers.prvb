@@ -1,0 +1,27 @@
+fn distance(x: &[u32; 6144]) -> u32 {
+    let mut data = [0u32; 6144];
+    let mut i = 0usize;
+    while i < 6144 {
+        data[i] = x[i] >> 15;
+        i = i + 1;
+    }
+    let mut scaled = [0u32; 6144];
+    i = 0;
+    while i < 6144 {
+        scaled[i] = data[i].wrapping_mul(37);
+        i = i + 1;
+    }
+    let mut encoded = [0u32; 6144];
+    i = 0;
+    while i < 6144 {
+        encoded[i] = scaled[i] ^ data[i];
+        i = i + 1;
+    }
+    let mut sum = 17u32;
+    i = 0;
+    while i < 6144 {
+        sum = sum.wrapping_add(encoded[i]);
+        i = i + 1;
+    }
+    sum
+}

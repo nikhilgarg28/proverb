@@ -767,7 +767,28 @@ impl World {
             });
             let under = source.shown_under;
             let first = world.files.len() as u32;
-            for (path, text) in source.files {
+            for (path, mut text) in source.files {
+                let mut syntax = parsed.pop().expect("one parse per file");
+                // The library prefix is frozen before client expansion.
+                if source.standard {
+                    use proverb_syntax::{Kind as K, expansion};
+                    while syntax.tree.all().any(|n| n.kind() == K::ClosureType) {
+                        let edits = syntax
+                            .tree
+                            .all()
+                            .filter(|n| n.kind() == K::FnItem && n.child(K::Logic).is_none())
+                            .filter_map(|n| {
+                                expansion::closure_parameter(&syntax.tree, n, &text, |a, b| {
+                                    a.text(&text) == b.text(&text)
+                                })
+                            })
+                            .collect();
+                        if !expansion::expand_expressions(&mut syntax, &mut text, edits, |_, _| {})
+                        {
+                            break;
+                        }
+                    }
+                }
                 let module = if let Some(Some(input)) = organization.next() {
                     let module =
                         world.module_at(package, input.logical_path.iter().map(String::as_str));
@@ -817,7 +838,7 @@ impl World {
                     module,
                     path: shown,
                     text,
-                    parsed: parsed.pop().expect("one parse per file"),
+                    parsed: syntax,
                     expansion: None,
                     expanded_derives: Box::default(),
                 });

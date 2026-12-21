@@ -19,10 +19,10 @@ fn generic<I: Inherited>(source: I) {
     for value in source { require_item<I>(value); }
 }
 fn wrong_generic<I: Step>(source: I) { for value in source { let wrong: bool = value; } }
-fn wrong_converted<C: IntoIterator>(source: C) { for value in source { let wrong: bool = value; } }
+fn wrong_converted<C: IntoIterator>(source: C) { for value in source.into_iter() { let wrong: bool = value; } }
 fn concrete(source: Numbers) { for value in source { let n: u32 = value; } }
-fn converted(source: Values) { for value in source { let n: u32 = value; } }
-fn wrong_concrete(source: Values) { for value in source { let wrong: bool = value; } }
+fn converted(source: Values) { for value in source.into_iter() { let n: u32 = value; } }
+fn wrong_concrete(source: Values) { for value in source.into_iter() { let wrong: bool = value; } }
 
 struct Both {}
 impl Step for Both {
@@ -61,3 +61,8 @@ fn shadowed<I: Step>(source: I) {
 fn wrong_shadowed<I: Step>(source: I) {
     for source in { source } { let wrong: bool = source; }
 }
+fn implicit(source: Values) { for x in source {} }
+fn borrowed(source: Values) { for x in &source {} }
+fn borrowed_mut(mut source: Values) { for x in &mut source {} }
+fn temporary() { let xs = 0u32..2u32; for _n in &mut xs.iter() {} }
+fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }

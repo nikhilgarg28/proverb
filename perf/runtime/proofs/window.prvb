@@ -1,0 +1,43 @@
+fn circular_slot(i: usize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    i % len
+}
+
+fn scan(xs: &[u32], n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut slot = 0usize;
+    let mut bound: @(slot <= i) = _;
+    let mut seed = n;
+    let mut total = 0u32;
+    while i < xs.len() {
+        let data = xs[slot];
+        let tag = circular_slot(slot, xs.len());
+        total = total.wrapping_add(data ^ u32::truncate(tag));
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed < 2147483648 {
+            slot = slot + 1;
+            i = i + 1;
+            bound = _;
+        } else {
+            i = i + 1;
+            bound = _;
+        }
+    }
+    total
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut xs = [0u32; 1024];
+    let mut i = 0usize;
+    let len = (n & 1023) as usize;
+    if len > 1024 {
+        return 4294967295;
+    }
+    while i < len {
+        xs[i] = (i as u32).wrapping_mul(n);
+        i = i + 1;
+    }
+    scan(&xs[0..len], n)
+}

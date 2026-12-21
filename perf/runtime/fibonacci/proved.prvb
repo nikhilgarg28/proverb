@@ -1,0 +1,22 @@
+pub extern fn bench(n: u32) -> u32 {
+    if n > 46 {
+        return 4294967295;
+    }
+    let mut remaining = n >> 1;
+    let mut a = 0u32;
+    let mut b = 1u32;
+    while remaining > 0 {
+        // MAX / 3 bounds both a + b and a + 2*b before either addition.
+        if a > 1431655765 || b > 1431655765 {
+            return 4294967295;
+        }
+        a = a + b;
+        b = b + a;
+        remaining -= 1;
+    }
+    if (n & 1) == 0 {
+        a
+    } else {
+        b
+    }
+}

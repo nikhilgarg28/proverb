@@ -1,0 +1,16 @@
+{
+  "question": "Can a mutable non-iterator place trigger lending?",
+  "spec": [
+    "ops.for.lend"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn visit() { let mut x = 0u32; for i in &mut x {} }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot iterate"
+  }
+}

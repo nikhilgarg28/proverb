@@ -1,0 +1,42 @@
+// One in-place partition around the midpoint, then an order-sensitive checksum.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 8192];
+    let mut seed = n;
+    let mode = n >> 24;
+    let mut i = 0usize;
+    while i < 8192 {
+        seed = seed.wrapping_mul(22695477).wrapping_add(1);
+        let mut x = seed >> 19;
+        if mode == 1 {
+            x = i as u32;
+        }
+        if mode == 2 {
+            if (seed & 3) != 0 {
+                x = 4096;
+            }
+        }
+        data[i] = x;
+        i = i + 1;
+    }
+    let mut slot = 0usize;
+    i = 0;
+    while i < 8192 {
+        let x = data[i];
+        if x < 4096 {
+            if slot < 8192 {
+                let y = data[slot];
+                data[i] = y;
+                data[slot] = x;
+                slot = slot + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let mut sum = u32::truncate(slot);
+    i = 0;
+    while i < 8192 {
+        sum = sum.wrapping_add(data[i].wrapping_mul(i as u32));
+        i = i + 1;
+    }
+    sum
+}

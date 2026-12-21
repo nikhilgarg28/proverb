@@ -1,0 +1,57 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Greedy distance-one matches up to 18 bytes. End with at least five literals.
+    let mut start = 0usize;
+    while true {
+        let mut run = 0usize;
+        while i < end {
+            if i >= 2097152 { return 4294967295; }
+            if i > 0 && i + 12 <= end {
+                let c = x[i-1];
+                run = 0;
+                while run < 18 {
+                    if i + run + 5 >= end || i + run >= 2097152 { break; }
+                    let pos = i + run;
+                    if pos >= 2097152 { return 4294967295; }
+                    if x[pos] != c { break; }
+                    run = run + 1;
+                }
+                if run >= 4 { break; }
+            }
+            run = 0;
+            i = i + 1;
+        }
+        if i < start || i > 2097152 || out >= 2097152 { return 4294967295; }
+        let len = i - start;
+        let mut token = 240u32;
+        if len < 15 { token = u32::truncate(len).wrapping_shl(4); }
+        if run >= 4 { token = token | u32::truncate(run - 4); }
+        y[out] = u8::truncate(token);
+        out = out + 1;
+        if len >= 15 {
+            let mut rest = len - 15;
+            while rest >= 255 {
+                if out >= 2097152 { return 4294967295; }
+                y[out] = 255;
+                out = out + 1;
+                rest = rest - 255;
+            }
+            if out >= 2097152 { return 4294967295; }
+            y[out] = u8::truncate(rest);
+            out = out + 1;
+        }
+        out = transfer(&x, &mut y, start, out, len);
+        if out > 2097152 { return 4294967295; }
+        if run == 0 { return u32::truncate(out); }
+        if out >= 2097151 || run > 18 { return 4294967295; }
+        y[out] = 1;
+        y[out+1] = 0;
+        out = out + 2;
+        i = i + run;
+        start = i;
+    }
+    4294967295
+}

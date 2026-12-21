@@ -21,7 +21,7 @@ mod toolchain;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
-use proverb_syntax::{Source, parse, parse_module, render_json, render_text};
+use proverb_syntax::{Source, parse, parse_direct_captures, render_json, render_text};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,7 +50,7 @@ usage: proverb <command>
 
   resolve, typecheck and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
-  erase [--threads N] [--json] <file>  check core JSON and print erased runtime IR
+  erase [--threads N] [--json] [--plan reference|guards|semantic|compact|full] <file>  check core JSON and print erased runtime IR
   emit-c [--threads N] [--json] <file> check core JSON and print C11 code
   emit-header [--json] <file>          print the public C interface
                                      --json renders errors as JSON
@@ -110,12 +110,27 @@ fn main() -> ExitCode {
 /// Developer commands over serialized core. The input remains on disk for
 /// reporting a compiler bug; fixture verdicts are never trusted.
 fn core_output(args: &[String], stage: &str) -> ExitCode {
+    use proverb_erase::chapter13::Planning;
+    let mut planning = Planning::Reference;
     let mut threads = 0;
     let mut json = false;
     let mut file = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--plan" if stage == "erase" => {
+                planning = match args.next().map(String::as_str) {
+                    Some("reference") => Planning::Reference,
+                    Some("guards") => Planning::Guards,
+                    Some("semantic") => Planning::Semantic,
+                    Some("compact") => Planning::Compact,
+                    Some("full") => Planning::Full,
+                    _ => {
+                        eprint!("{USAGE}");
+                        return ExitCode::from(2);
+                    }
+                };
+            }
             "--threads" => {
                 let Some(n) = args.next().and_then(|s| s.parse().ok()) else {
                     eprint!("{USAGE}");
@@ -138,7 +153,7 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
     let result = (|| -> Result<String, (&str, String)> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| ("P0900", format!("cannot read core: {e}")))?;
-        let ir = core_io::erase(&text, threads)?;
+        let ir = core_io::erase(planning, &text, threads)?;
         if stage == "emit-header" {
             proverb_backend_c::header(&ir).map_err(|e| ("P0901", e))
         } else if stage == "emit-c" {
@@ -232,7 +247,7 @@ fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize
     let parsed = if loose {
         parse(&text)
     } else {
-        parse_module(&text)
+        parse_direct_captures(&text)
     };
     let mut out = String::new();
     if tree {

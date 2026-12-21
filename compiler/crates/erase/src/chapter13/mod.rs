@@ -35,6 +35,22 @@ mod functions;
 mod link;
 mod live;
 pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
+/// Cumulative policies for comparing optimization stages against plain
+/// erasure on the same checked input. Only Full is used by release builds.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Planning {
+    #[default]
+    Reference,
+    Guards,
+    Semantic,
+    Compact,
+    Full,
+}
+impl Planning {
+    pub fn for_release(release: bool) -> Self {
+        if release { Self::Full } else { Self::Reference }
+    }
+}
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -158,6 +174,7 @@ pub(crate) struct Cx<'p> {
     // Positions are meaningful only within a Core-validated ordered namespace.
     functions: functions::Functions,
     track_reads: bool,
+    planning: Planning,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -220,6 +237,7 @@ impl<'p> Cx<'p> {
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
+            planning: Planning::Reference,
             functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
@@ -390,14 +408,20 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
 /// The bound `b` with the type parameters of `s` replaced in its arguments,
 /// each normalized as [`Cx::close`] does.
 pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
+    bound_at_in(cx, b, s, &[])
+}
+
+/// Resolve associated arguments fixed by the caller's bounds before
+/// selecting a dictionary, just as for value types under close_in.
+fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close(t, s)))
+            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
             .collect(),
     }
 }

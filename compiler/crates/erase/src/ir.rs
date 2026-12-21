@@ -151,6 +151,22 @@ pub struct Function {
     pub statements: Vec<Stmt>,
 }
 impl Function {
+    /// A result bound covers every exit. Even for a transformed body, a
+    /// single plain return must disable it. Use the union of [0, limit).
+    pub fn result_limit(&self) -> Option<u32> {
+        let mut upper = None;
+        for s in &self.statements {
+            match s {
+                Stmt::Return(_) => return None,
+                Stmt::ReturnBelow(_, limit) => {
+                    upper = Some(limit.get().max(upper.unwrap_or_default()))
+                }
+                _ => {}
+            }
+        }
+        upper
+    }
+
     /// The type of a function address in this program's type table.
     /// Parameter slots need not be consecutive or start at zero.
     pub fn pointer_type(&self) -> Type {
@@ -417,6 +433,12 @@ pub struct Arm {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StmtId(pub usize);
+/// Unsigned scalar snapshot at this exact instruction, never a pointer read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Bound {
+    Local(LocalId),
+    Literal(u64),
+}
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stmt {
     Block(Vec<StmtId>),
@@ -454,6 +476,17 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    /// A normal return with a checked, strict upper bound on its u32 value.
+    /// Like Overflow::Proved this is evidence from Core, never an assertion.
+    ReturnBelow(Operand, std::num::NonZeroU32),
+    /// Checked unsigned left < right (strict) or left <= right.
+    /// Runtime no-op. Direct IR producers must justify this as for ReturnBelow.
+    Order {
+        bits: u32,
+        left: Bound,
+        strict: bool,
+        right: Bound,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -551,7 +584,7 @@ macro_rules! globals {
                 Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                     place(p, &mut visit)?;
                 }
-                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
+                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) | Stmt::ReturnBelow(o, _)
                 | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
                     operand(o, &mut visit)?;
                 }
@@ -559,7 +592,7 @@ macro_rules! globals {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Order { .. } | Stmt::End(_) => {}
             }
             Ok(())
         }
@@ -613,6 +646,7 @@ impl Stmt {
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)
+            | Stmt::ReturnBelow(o, _)
             | Stmt::Assert(o)
             | Stmt::Store(_, o) => visit(o),
             Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
@@ -630,6 +664,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Order { .. }
             | Stmt::End(_) => {}
         }
     }

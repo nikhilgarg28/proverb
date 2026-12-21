@@ -1,0 +1,48 @@
+fn classify(byte: u8) -> u32 {
+    let c = byte as u32;
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    255
+}
+
+// One URL form component. Reject truncated and malformed escapes.
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 {
+        return 4294967295;
+    }
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < (n as usize) {
+        if i >= 2097152 || j >= 2097152 {
+            return 4294967295;
+        }
+        let mut b = x[i];
+        if b == 37 {
+            if i >= 2097150 || i + 2 >= (n as usize) {
+                return 4294967295;
+            }
+            let a = classify(x[i + 1]);
+            let d = classify(x[i + 2]);
+            if (a | d) > 15 {
+                return 4294967295;
+            }
+            b = u8::truncate(a.wrapping_shl(4) | d);
+            i = i + 2;
+        } else {
+            if b == 43 {
+                b = 32;
+            }
+        }
+        y[j] = b;
+        i = i.wrapping_add(1);
+        j = j + 1;
+    }
+    u32::truncate(j)
+}

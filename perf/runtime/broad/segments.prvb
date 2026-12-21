@@ -1,0 +1,21 @@
+// Longest consecutive run of readings above a varying cutoff.
+pub extern fn bench(n: u32) -> u32 {
+    let cutoff = n >> 24;
+    let mut seed = n;
+    let mut run = 0u32;
+    let mut best = 0u32;
+    let mut i = 0usize;
+    while i < 32768 {
+        seed = seed.wrapping_mul(22695477).wrapping_add(1);
+        if (seed >> 24) > cutoff {
+            run = run.wrapping_add(1);
+            if best < run {
+                best = run;
+            }
+        } else {
+            run = 0;
+        }
+        i = i + 1;
+    }
+    best
+}

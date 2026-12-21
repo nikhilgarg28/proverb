@@ -1,0 +1,95 @@
+// RFC 8259 parser. Emit a preorder tape of value kinds (including keys).
+// Objects and arrays end with a closing token. Require scalar Unicode.
+// Explicit stack. After a child the only legal transitions are comma
+// (forcing another child) and the matching close delimiter.
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u32) -> u32 {
+    if n > 2097152 || limit > 2097152 || mode != 0 {
+        return 4294967295;
+    }
+    let mut stack = [0u32; 128];
+    let mut depth = 0usize;
+    let mut p = space(&x, 0, n);
+    let mut out = 0usize;
+    let mut child = true;
+    while p < n {
+        if out >= (limit as usize) || out >= 2097152 {
+            return 4294967295;
+        }
+        let mut close = 0u32;
+        if depth > 0 && depth <= 128 {
+            close = stack[depth - 1];
+        }
+        if child {
+            if close == 125 {
+                if byte(&x, p, n) != 34 {
+                    return 4294967295;
+                }
+                p = quoted(&x, p, n);
+                if p == 0 {
+                    return 4294967295;
+                }
+                p = space(&x, p, n);
+                if byte(&x, p, n) != 58 {
+                    return 4294967295;
+                }
+                p = space(&x, p.wrapping_add(1), n);
+                y[out] = 34;
+                out = out + 1;
+                if out >= (limit as usize) || out >= 2097152 {
+                    return 4294967295;
+                }
+            }
+            if out >= 2097152 {
+                return 4294967295;
+            }
+            let c = byte(&x, p, n);
+            child = false;
+            if c == 91 || c == 123 {
+                if depth >= 128 {
+                    return 4294967295;
+                }
+                stack[depth] = c.wrapping_add(2);
+                depth = depth + 1;
+                p = space(&x, p.wrapping_add(1), n);
+                child = byte(&x, p, n) != c.wrapping_add(2);
+                y[out] = u8::truncate(c);
+            } else {
+                if c == 45 || (c >= 48 && c <= 57) {
+                    p = number(&x, p, n);
+                    y[out] = 48;
+                } else {
+                    p = atom(&x, p, n, c);
+                    y[out] = u8::truncate(c);
+                }
+                if p == 0 {
+                    return 4294967295;
+                }
+                p = space(&x, p, n);
+            }
+            out = out + 1;
+        } else {
+            if out >= 2097152 {
+                return 4294967295;
+            }
+            let c = byte(&x, p, n);
+            if depth == 0 {
+                return 4294967295;
+            }
+            if c == close {
+                y[out] = u8::truncate(c);
+                out = out + 1;
+                depth = depth - 1;
+            } else {
+                if c != 44 {
+                    return 4294967295;
+                }
+                child = true;
+            }
+            p = space(&x, p.wrapping_add(1), n);
+        }
+    }
+    if depth != 0 || child {
+        return 4294967295;
+    }
+    u32::truncate(out)
+}

@@ -1,0 +1,256 @@
+// Greedy LZ77 with the most recent position in each hash bucket.
+// Emit a final fixed-code block, or stored blocks if they are smaller.
+fn reverse(code: u32, len: u32) -> u32 {
+    let a = ((code & 21845).wrapping_shl(1)) | ((code >> 1) & 21845);
+    let b = ((a & 13107).wrapping_shl(2)) | ((a >> 2) & 13107);
+    let c = ((b & 3855).wrapping_shl(4)) | ((b >> 4) & 3855);
+    let d = ((c & 255).wrapping_shl(8)) | (c >> 8);
+    d >> (16u32.wrapping_sub(len) & 15)
+}
+
+// Start with a zero byte. Both writers overwrite every following byte
+// through the next insertion point, with zeros above the new bits.
+// Even at a byte boundary the next write can OR into that zero suffix.
+fn put(y: &mut [u8; 2097152], p: u32, value: u32, len: u32) -> u32 {
+    let i = (p >> 3) as usize;
+    if i < 2097150 {
+        let bits = value.wrapping_shl(p & 7);
+        y[i] = y[i] | u8::truncate(bits);
+        y[i + 1] = u8::truncate(bits >> 8);
+        y[i + 2] = u8::truncate(bits >> 16);
+    }
+    p.wrapping_add(len)
+}
+
+// Low five bits hold a bit count. For distances this count excludes
+// the fixed five-bit Huffman code. The remaining bits hold the code.
+fn pack(bits: u32, width: u32) -> u32 {
+    bits.wrapping_shl(5) | width
+}
+
+fn fixed_code(sym: u32) -> u32 {
+    if sym < 144 {
+        return pack(reverse(sym.wrapping_add(48), 8), 8);
+    }
+    if sym < 256 {
+        return pack(reverse(sym.wrapping_add(256), 9), 9);
+    }
+    if sym < 280 {
+        return pack(reverse(sym.wrapping_sub(256), 7), 7);
+    }
+    pack(reverse(sym.wrapping_sub(88), 8), 8)
+}
+
+fn length_code(len: u32) -> u32 {
+    if len == 258 {
+        return fixed_code(285);
+    }
+    if len <= 10 {
+        return fixed_code(len.wrapping_add(254));
+    }
+    let v = len.wrapping_sub(3);
+    let extra = log2(v).wrapping_sub(2);
+    let sym = 261u32.wrapping_add(extra.wrapping_mul(4)).wrapping_add((v >> (extra & 31)) & 3);
+    let code = fixed_code(sym);
+    let width = code & 31;
+    let tail = v & 1u32.wrapping_shl(extra).wrapping_sub(1);
+    pack((code >> 5) | tail.wrapping_shl(width), width.wrapping_add(extra))
+}
+
+// For d = distance - 1 >= 256 the code depends only on the top
+// two significant bits (the leading one and the bit below it). Both
+// survive dropping seven low bits. The writer keeps d for the extra bits.
+fn distance_code(d: u32) -> u32 {
+    if d < 4 {
+        return pack(reverse(d, 5), 0);
+    }
+    let extra = log2(d).wrapping_sub(1);
+    let code = extra.wrapping_mul(2).wrapping_add(2).wrapping_add((d >> (extra & 31)) & 1);
+    pack(reverse(code, 5), extra)
+}
+
+fn low_mask(w: u32) -> u32 {
+    1u32.wrapping_shl(w).wrapping_sub(1)
+}
+
+// One match needs at most 13 length bits and 18 distance bits.
+// With a starting bit offset of up to seven, five bytes suffice.
+fn pair(y: &mut [u8; 2097152], p: u32, length: u32, distance: u32, d: u32) -> u32 {
+    let width = length & 31;
+    let extra = distance & 31;
+    let tail = d & low_mask(extra);
+    let dist = (distance >> 5) | tail.wrapping_shl(5);
+    let bits = (length >> 5) | dist.wrapping_shl(width);
+    let value = (bits as u64).wrapping_shl(p & 7);
+    let i = (p >> 3) as usize;
+    if i < 2097148 {
+        y[i] = y[i] | u8::truncate(value);
+        y[i + 1] = u8::truncate(value >> 8);
+        y[i + 2] = u8::truncate(value >> 16);
+        y[i + 3] = u8::truncate(value >> 24);
+        y[i + 4] = u8::truncate(value >> 32);
+    }
+    p.wrapping_add(width).wrapping_add(extra).wrapping_add(5)
+}
+
+fn stored(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, start: u32) -> u32 {
+    let mut src = 0usize;
+    let mut j = start as usize;
+    while src < (n as usize) {
+        let mut len = n.wrapping_sub(u32::truncate(src));
+        if j >= 2097147 {
+            return 4294967295;
+        }
+        y[j] = 1;
+        if len > 65535 {
+            len = 65535;
+            y[j] = 0;
+        }
+        y[j + 1] = u8::truncate(len);
+        y[j + 2] = u8::truncate(len >> 8);
+        y[j + 3] = u8::truncate(len ^ 255);
+        y[j + 4] = u8::truncate((len >> 8) ^ 255);
+        j = j + 5;
+        let stop = src.wrapping_add(len as usize);
+        while src < stop {
+            if src < 2097152 && j < 2097152 {
+                y[j] = x[src];
+            }
+            src = src.wrapping_add(1);
+            j = j.wrapping_add(1);
+        }
+    }
+    u32::truncate(j)
+}
+
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u32) -> u32 {
+    if n > 1048576 || mode > 1 || limit > 2097152 {
+        return 4294967295;
+    }
+    // At most nine bits per input byte, including a three-byte match at distance 32768.
+    if limit < n.wrapping_add(n >> 3).wrapping_add(16) {
+        return 4294967295;
+    }
+    if mode == 1 {
+        y[0] = 120;
+        y[1] = 1;
+    }
+    let mut codes = [0u32; 256];
+    let mut lengths = [0u32; 259];
+    let mut distances = [0u32; 512];
+    let mut k = 0usize;
+    while k < 256 {
+        codes[k] = fixed_code(u32::truncate(k));
+        distances[k] = distance_code(u32::truncate(k));
+        distances[k + 256] = distance_code(u32::truncate(k).wrapping_shl(7));
+        k = k + 1;
+    }
+    k = 3;
+    while k < 259 {
+        lengths[k] = length_code(u32::truncate(k));
+        k = k + 1;
+    }
+    let mut recent = [0u32; 32768];
+    if mode == 0 {
+        y[0] = 0;
+    } else {
+        y[2] = 0;
+    }
+    let mut p = put(&mut y, mode.wrapping_mul(16), 3, 3);
+    let mut i = 0usize;
+    let end = n as usize;
+    while i < end {
+        let mut len = 0usize;
+        let mut d = 0usize;
+        if i < 1048576 {
+            if i + 2 < end {
+                let word =
+                    (x[i] as u32) | (x[i + 1] as u32).wrapping_shl(8)
+                        | (x[i + 2] as u32).wrapping_shl(16);
+                let k = (word.wrapping_mul(2654435761) >> 17) as usize;
+                if k < 32768 {
+                    let slot = recent[k] as usize;
+                    recent[k] = u32::truncate(i + 1);
+                    if slot > 0 && slot <= i {
+                        let j = slot - 1;
+                        d = i - j;
+                        if d <= 32768 {
+                            len = prefix(&x, i, j, end);
+                            // j < i < 1048576. Both sums fit the input array for
+                            // the whole match. Only the logical end needs testing.
+                            while len < 258 {
+                                if i + len >= end { break; }
+                                if x[i + len] != x[j + len] { break; }
+                                len = len + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if len >= 3 {
+                if d == 0 {
+                    return 4294967295;
+                }
+                let dm = d - 1;
+                let mut index = dm;
+                if dm >= 256 {
+                    index = 256usize.wrapping_add(dm >> 7);
+                }
+                if len >= 259 || index >= 512 {
+                    return 4294967295;
+                }
+                p = pair(&mut y, p, lengths[len], distances[index], u32::truncate(dm));
+                i = i.wrapping_add(len);
+            } else {
+                let j = x[i] as usize;
+                if j < 256 {
+                    let code = codes[j];
+                    p = put(&mut y, p, code >> 5, code & 31);
+                }
+                i = i + 1;
+            }
+        }
+    }
+    p = put(&mut y, p, 0, 7);
+    let mut size = p.wrapping_add(7) >> 3;
+    let start = mode.wrapping_mul(2);
+    if n > 0
+        && size
+            > start.wrapping_add(n).wrapping_add((n.wrapping_add(65534) / 65535).wrapping_mul(5)) {
+        size = stored(&x, &mut y, n, start);
+    }
+    if mode == 1 {
+        let j = size as usize;
+        if j < 2097149 {
+            let digest = adler(&x, n);
+            y[j] = u8::truncate(digest >> 24);
+            y[j + 1] = u8::truncate(digest >> 16);
+            y[j + 2] = u8::truncate(digest >> 8);
+            y[j + 3] = u8::truncate(digest);
+        }
+        size = size.wrapping_add(4);
+    }
+    size
+}
+
+// Match lengths and distances are at most 32768.
+fn log2(n: u32) -> u32 {
+    let mut v = n;
+    let mut bits = 0u32;
+    if v >= 256 {
+        bits = 8;
+        v = v >> 8;
+    }
+    if v >= 16 {
+        bits = bits.wrapping_add(4);
+        v = v >> 4;
+    }
+    if v >= 4 {
+        bits = bits.wrapping_add(2);
+        v = v >> 2;
+    }
+    if v >= 2 {
+        bits = bits.wrapping_add(1);
+    }
+    bits
+}

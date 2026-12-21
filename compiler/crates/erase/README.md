@@ -9,6 +9,16 @@ Structured statements live in a per-function array, with child IDs instead
 of individual boxed allocations. Reference types introduced by lending
 are interned per function and merged deterministically after workers finish.
 
+An internal, monomorphic function returning `u32` with a single checked
+`gives(@(result < literal))` can retain the nonzero exclusive limit on its
+return statements. [Projection](src/chapter13/body/postcondition.rs)
+recognizes the exact Core application and result binder. It never runs
+search, normalizes a term or infers facts from source names. Missing the
+shape leaves the original return. The annotation is part of the serialized
+function body and has the runtime behavior of an ordinary return. The
+canonical Lean comparison projects away only the bound. As with proved
+arithmetic, direct producers of this IR must justify the annotation.
+
 The supported input includes resolved 8/16/32/64-bit integer constants,
 bool, unit, pointers, structs, enums, fixed arrays, slices, indirect calls,
 immutable scalar/array statics, structured control flow and holds. Integer
@@ -22,7 +32,17 @@ never become pointer fields. General accessor bodies, arbitrary trusted
 accessor implementations, projected references beyond the represented
 place forms, and generic source elaboration remain unsupported.
 
+Shared tuple parameters receive one address per runtime leaf, in field
+order. A nested group keeps the original addresses, including repeated
+ones. A top-level unit takes no arguments, while a unit component keeps
+its slot. Calls, member thunks and function pointer types must all follow
+this convention. Exclusive tuples still split only at the outer level.
+
 Permission state and proof-field invariants are checked before erasure.
+A Core `absurd` carries a checked proof of False at that program point.
+Erasure preserves it as `Stmt::Unreachable`. Explicit aborts and defensive
+fallbacks retain `Stmt::Abort`. The Lean erasure and interpreter distinguish
+these exits in the same way.
 Unit, empty structs, all-erased structs and arrays of zero-sized elements
 have no payload. The typed IR retains their logical component positions;
 the backend omits their physical fields and storage. Calls still execute.
@@ -314,3 +334,71 @@ A failed check preserves the previous revision. Dropping a successful
 admission before erasing it discards the previous IR because the next body
 delta will be relative to the newly admitted program. The ordinary
 `update_and_fill` entry performs both operations together.
+
+### Retaining unsigned facts
+
+[Order projection](src/chapter13/body/orders.rs) reads the already checked
+Core terms before proof bindings disappear. It recognizes unsigned integer
+projections, representable literals, natural order (including successor on
+the left), natural equality and bounded conjunctions. A fact becomes an
+`Order` statement at function entry, at the local proof binding, or on
+each arrival at a join, loop or loop exit. It has no executable effect.
+A listed variable describes the arriving place. An ordinary input name
+describes its entry snapshot. For a later use of that snapshot we discard
+the annotation if the input could be overwritten or its address exposed
+anywhere in the body. Generic bodies, foreign interfaces, borrowed inputs,
+unsupported terms and mismatched widths get no such fact.
+
+The Lean erasure comparison removes only these annotations from block
+lists. It checks executable structure, leaving the preservation of the
+annotations to [separate tests](../testkit/tests/backends.rs). A direct
+runtime IR producer must establish each annotation at its exact site.
+
+### Planning before erasure
+
+`Erasure::new` uses reference erasure. A caller can select
+`with_planning(Planning::Full)` before issuing requests. The driver does
+so for release builds, including executable entries and projected tests.
+The existing live revision API keeps the reference policy. Plans belong
+to one checked revision and are never shared across revisions.
+
+The [planner](src/chapter13/body/plan.rs) borrows the original Core
+statement and consumes its decision immediately, before building the
+corresponding instruction or traversing a discarded arm. A local ID
+identifies a slot already allocated for a binder. No second body or set
+of logical terms is built. All declarations are still checked, including
+code whose execution the plan rules out. The ordinary eraser and the
+planner share the same signature read tracking.
+
+**Invariant.** Planning must never invoke proof search, elaborate terms,
+synthesize evidence, or recheck a rewritten Core program. It has only
+the immutable checked store. If an operation cannot be justified from a
+recognized fact, retain the original computation. The only order
+deductions are bounded [integer rules](src/relations.rs) shared with the
+runtime fallback. No normalization, saturation or loop fixpoint is needed.
+
+The cumulative policies expose these boundaries for differential tests.
+
+* Guards uses projected needs and local copies to decide comparisons.
+* Semantic adds proof bindings, listed arrival facts, arm-local comparisons,
+  exact unsigned arithmetic, bounded call results and branches where every
+  discarded arm immediately supplies a checked proof of False. A body scan
+  allows entry relations to survive backedges only when inputs are stable.
+  Otherwise each arrival starts with its listed proofs alone.
+* Compact keeps local facts in the planner and suppresses their runtime
+  annotations. Relations on parameter slots still reach the LLVM exporter.
+* Full replaces quotient and remainder of a normalized unsigned coordinate
+  and forwards adjacent accesses to the same element of a private fixed
+  array. Both the root and index must match. A replace still executes.
+  Unknown calls and aliases invalidate the remembered element.
+  Unsigned order facts survive widening, checked exact conversion, or a
+  narrowing whose input already fits. If the value is below 2^k, its
+  low k bits equal the original value and a right shift by k yields zero.
+  The shift count must fit the operation, including for wrapping shifts.
+  [PlanningBounds.lean](../../../lean/PlanningBounds.lean) checks these
+  arithmetic identities separately from the implementation.
+
+The planner handles concrete internal functions. Generic bodies, explicit
+foreign interfaces and unrecognized logical shapes keep the existing path.
+The Lean comparison checks reference erasure. The optimization rules are
+tested separately in [backends.rs](../testkit/tests/backends.rs).

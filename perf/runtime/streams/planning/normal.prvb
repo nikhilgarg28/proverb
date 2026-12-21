@@ -1,0 +1,5 @@
+fn process(_x: &[u8; 2097152], _y: &mut [u8; 2097152], index: u32, count: u32, stride: u32) -> u32
+    needs(@(index < count), @(count <= stride))
+{
+    (index % stride).wrapping_add(index / stride)
+}

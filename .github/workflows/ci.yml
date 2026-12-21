@@ -57,9 +57,9 @@ jobs:
       - name: Lint
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Install LLVM runtime
+      - name: Select LLVM 23
         if: steps.validation.outputs.skip_implementation != 'true'
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
         if: steps.validation.outputs.skip_implementation != 'true'
         with:
@@ -201,8 +201,8 @@ jobs:
       - name: Compare manifest module rules and dependency exposure with Lean
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo test -p proverb-driver --test organization -- --ignored
-      - name: Install LLVM runtime
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Chapter 13 erasure, and C (sanitized), Cranelift and LLVM execution, against the model
         working-directory: ${{ steps.validation.outputs.root }}
         run: |

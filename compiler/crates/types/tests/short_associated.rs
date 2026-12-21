@@ -166,3 +166,18 @@ fn an_unrelated_overlap_does_not_hide_a_cycle_on_the_same_receiver() {
     assert!(error.contains("P0235"), "{error}");
     assert!(error.contains("P0236"), "{error}");
 }
+
+#[test]
+fn generic_supertrait_projections_in_member_signatures() {
+    let source = "trait Family { type Item; }
+        trait Read: Family { fn read(&self) -> Option<<Self as Family>::Item>; }
+        struct Boxed<T> { x: T }
+        impl<T> Family for Boxed<T> { type Item = T; }
+        impl<T> Read for Boxed<T> { fn read(&self) -> Option<T> { None } }";
+    for width in [PointerWidth::W32, PointerWidth::W64] {
+        let valid = errors(source, width);
+        assert!(valid.is_empty(), "{valid}");
+        let invalid = errors(&source.replace("Option<T>", "Option<bool>"), width);
+        assert!(invalid.contains("P0200"), "{invalid}");
+    }
+}

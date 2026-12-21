@@ -1,0 +1,22 @@
+// Minimum-cost path across a weighted grid, keeping one frontier.
+pub extern fn bench(n: u32) -> u32 {
+    let mut cost = [4294967295u32; 128];
+    cost[0] = 0;
+    let mut seed = n;
+    let mut y = 0usize;
+    while y < 128 {
+        let mut left = 4294967295u32;
+        let mut x = 0usize;
+        while x < 128 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if cost[x] < left {
+                left = cost[x];
+            }
+            left = left.wrapping_add(seed >> 24);
+            cost[x] = left;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    cost[127]
+}

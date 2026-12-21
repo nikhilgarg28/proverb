@@ -1,0 +1,37 @@
+// Eight rounds of a three-point diffusion step with fixed zero boundaries.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 4096];
+    let mut i = 0usize;
+    while i < 4096 {
+        let x = (i as u32).wrapping_mul(n);
+        data[i] = (x ^ (x >> 13)) >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    let mut scratch = [0u32; 4096];
+    data[0] = 0;
+    data[4095] = 0;
+    let mut pass = 0usize;
+    while pass < 8 {
+        i = 0;
+        while i < 4094 {
+            let pair = data[i].wrapping_add(data[i + 2]);
+            scratch[i + 1] = pair.wrapping_add(data[i + 1].wrapping_mul(2)) >> 2;
+            i = i + 1;
+        }
+        i = 0;
+        while i < 4094 {
+            let pair = scratch[i].wrapping_add(scratch[i + 2]);
+            data[i + 1] = pair.wrapping_add(scratch[i + 1].wrapping_mul(2)) >> 2;
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    i = 0;
+    while i < 4096 {
+        sum = sum.wrapping_add(data[i]);
+        i = i + 1;
+    }
+    sum
+}

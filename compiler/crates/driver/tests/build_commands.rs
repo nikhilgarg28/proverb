@@ -22,6 +22,50 @@ fn text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
+#[test]
+fn computed_window_bounds_and_parallel_library_load() {
+    let w = Workspace::new();
+    let src = "fn read(a: &[u32; 32], i: usize) -> u32 { if i < 29 { a[i + 3] } else { 0 } }";
+    w.write("read.prvb", src);
+    for threads in ["--threads=1", "--threads=2"] {
+        success(w.run(&[
+            "check",
+            "read.prvb",
+            threads,
+            "--timings-json",
+            "times.json",
+        ]));
+        let times: Value =
+            serde_json::from_slice(&fs::read(w.0.join("times.json")).unwrap()).unwrap();
+        let stages = times["stages"].as_array().unwrap();
+        assert!(stages.iter().any(|r| r["stage"] == "std-load"));
+        assert_eq!(
+            stages
+                .iter()
+                .any(|r| r["stage"] == "std-preload" && r["work_ms"].is_number()),
+            threads == "--threads=2"
+        );
+    }
+    w.write("read.prvb", src.replace("29", "30"));
+    let bad = w.run(&["check", "read.prvb", "--threads=2"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0312"), "{}", text(&bad));
+}
+
+#[test]
+fn library_preload_does_not_install_on_parse_failure() {
+    let w = Workspace::new();
+    let missing = w.0.join("missing");
+    w.write("bad.prvb", "fn read(");
+    let bad = w
+        .command(&["check", "bad.prvb", "--threads=2"])
+        .env("PROVERB_SYSROOT", &missing)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert!(!missing.exists());
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn pinned_toolchains_use_the_owning_workspace_and_check_the_running_compiler() {
@@ -297,6 +341,25 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
         "{}",
         text(&edited)
     );
+}
+
+#[test]
+fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"moved_scope\"\n");
+    for expr in ["41u32", "40u32.wrapping_add(2u32)"] {
+        w.write("src/main.prvb", format!(
+            "fn seed() -> u32 {{ {expr} }} fn main() -> u32 {{ let x = seed(); using x.lend() as r {{ r.get() }} }}"
+        ));
+        let out = w.run(&["run", "--backend", "c", "--timings"]);
+        assert_eq!(
+            out.status.code(),
+            Some(if expr == "41u32" { 41 } else { 42 }),
+            "{}",
+            text(&out)
+        );
+    }
 }
 
 #[test]
@@ -1092,7 +1155,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
             "app",
             "--json",
         ])
-        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -1102,19 +1165,19 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .starts_with("cannot load LLVM 19")
+            .starts_with("cannot load LLVM 23")
     );
     assert!(
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 19 or set PROVERB_LLVM_LIBRARY")
+            .contains("install libLLVM 23 or set PROVERB_LLVM_LIBRARY")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
     success(
         w.command(&["b", "main.prvb", "--backend=cranelift", "--emit=obj"])
-            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
             .output()
             .unwrap(),
     );
@@ -2883,6 +2946,53 @@ chmod +x "$2"
 }
 
 #[test]
+fn into_iterator_preserves_progress_and_count_requires_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"range_count\"\n");
+    let source = r#"
+use std::IntoIterator;
+fn convert<I: IntoIterator>(x: I) -> I::IntoIter {
+    <I as std::IntoIterator>::into_iter(x)
+}
+fn main() -> u32 {
+    let mut it = 2u32..6u32;
+    let _ = it.next();
+    match convert(it).checked_count() {
+        Some(3usize) => {},
+        _ => return 1,
+    }
+    match (4u8..4u8).checked_count() {
+        Some(0usize) => 42,
+        _ => 2,
+    }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+
+    w.write(
+        "src/main.prvb",
+        "fn f() -> usize { (0u32..8u32).count() } fn main() {}",
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("Abort"),
+        "{}",
+        text(&bad)
+    );
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) {
+            if (1u32..5u32).count() == 4usize { 42 } else { 1 }
+        }",
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
 fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -2912,7 +3022,7 @@ impl IntoIterator for Values {
     fn into_iter(self) -> Cursor { Cursor {} }
 }
 fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
-fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn visit(v: Values) { for n in v.into_iter() { let item: u32 = n; } }
 fn main() -> u32 { 42 }
 "#;
     w.write("src/main.prvb", source);
@@ -7779,8 +7889,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
 /// library check does not ask the launcher to grant any permissions.
 #[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
     for (name, executable, code) in [
         (
             "impl-termination/derive-field-without.reject",
@@ -7828,44 +7936,238 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0250"),
         ),
     ] {
-        let w = Workspace::new();
-        let fixture: Value =
-            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
-                .unwrap();
-        let entry = proverb_testkit::package_fixture::materialize(
-            &w.0.join("case"),
-            fixture["entry"].as_str().unwrap(),
-            &serde_json::from_value(fixture["files"].clone()).unwrap(),
-        )
-        .unwrap();
-        let mut command = w.command(&["check", "--threads", "1", "--json"]);
-        command.current_dir(entry);
-        if executable {
-            command.arg("--executable");
-        }
-        let out = command.output().unwrap();
-        let Some(code) = code else {
-            assert!(out.status.success(), "{name}: {}", text(&out));
-            continue;
-        };
-        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
-        let diagnostic: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
-        let expected = &fixture["error"];
-        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
-        assert!(
-            std::path::Path::new(diagnostic["file"].as_str().unwrap())
-                .ends_with(expected["path"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
-        assert!(
-            diagnostic["message"]
-                .as_str()
-                .unwrap()
-                .contains(expected["contains"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
+        check_package_case(name, executable, code);
     }
+}
+
+/// Keep the proposed accept and reject cases executable at the source
+/// boundary. A missing method must never count as an escape or conflict.
+#[test]
+fn receiver_lending_litmus() {
+    for (case, code) in [
+        ("implicit-shared.reject", Some("P0203")),
+        ("implicit-exclusive.reject", Some("P0203")),
+        ("borrowed-head.reject", Some("P0225")),
+        ("mutable-head.reject", Some("P0225")),
+        ("implicit-conversion.reject", Some("P0225")),
+        ("shared.accept", None),
+        ("exclusive.accept", None),
+        ("chain.accept", None),
+        ("immutable.reject", Some("P0210")),
+        ("escape.reject", Some("P0234")),
+        ("later-conflict.reject", Some("P0307")),
+        ("capture-free.accept", None),
+        ("direct-wins.accept", None),
+        ("earlier.accept", None),
+        ("siblings.accept", None),
+        ("no-retry.reject", Some("P0201")),
+        ("argument.reject", Some("P0200")),
+    ] {
+        check_package_case(&format!("receiver-lending/{case}"), false, code);
+    }
+}
+
+#[test]
+fn exclusive_lending_restores_the_place_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"loan\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut};
+fn read<T: Lend + Copy>(x: T) -> T { using x.lend() as r { r.get() } }
+fn set<T: LendMut + Copy>(x: &mut T, v: T) {
+    using x.lend_mut() as mut r { r.deref_mut() = v; }
+}
+fn main() -> u32 {
+    let mut x = 0u32;
+    set(&mut x, 21u32);
+    let n = using x.lend_mut() as r { r.freeze().get() };
+    n.wrapping_add(read(x))
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn exclusive_lending_invalidates_facts_about_the_owner() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stale\"\n");
+    w.write(
+        "src/lib.prvb",
+        "fn stale() { let mut x = 1u32; using x.lend_mut() as mut r { r.deref_mut() = 42u32; } prove(x === 1u32); }",
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("cannot prove"),
+        "{log}"
+    );
+}
+
+/// Explicit entry still checks the handle method’s Copy bound.
+#[test]
+fn explicit_lending_requires_copy_for_get() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_get\"\n");
+    let source = r#"
+struct Item { n: u32 }
+fn read(item: Item) -> Item { using item.lend() as r { r.get() } }
+"#;
+    w.write("src/lib.prvb", format!("#[derive(Copy)]{source}"));
+    success(w.run(&["check"]));
+
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0225") && log.contains("Copy") && log.contains("get"),
+        "{log}"
+    );
+    assert_eq!(log.matches("error[").count(), 1, "{log}");
+}
+
+#[test]
+fn exclusive_lending_blocks_conflicting_access_even_without_a_binding() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conflicts\"\n");
+    for body in [
+        "using x.lend_mut() { x = 2u32; }",
+        "using x.lend_mut() as _ { x = 2u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = &mut r.deref_mut(); a = 2u32; b = 3u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = r.freeze(); a = 2u32; let _n = b.get(); }",
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("fn bad() -> u32 {{ let mut x = 1u32; {body} x }}"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{body}: {log}");
+        assert!(log.contains("P0307"), "{body}: {log}");
+    }
+}
+
+#[test]
+fn in_place_cursor_cannot_be_replaced_while_stepping_the_field() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cursor\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"fn conflict() {
+            let mut pair = (40u32..43u32, 1u32);
+            for n in &mut pair.0 {
+                pair.0 = n..43u32;
+                break;
+            }
+        }"#,
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(log.contains("P0307") && log.contains("pair.0 ="), "{log}");
+}
+
+// Check the contract independently of Iterator's step and within laws.
+// The callee sees an abstract parameter, the caller a concrete own model.
+#[test]
+fn nested_item_model_survives_a_generic_postcondition() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"model_relay\"\n");
+    let source = r#"
+use std::logical::{Model, Snap};
+struct Flag { value: bool, ignored: bool }
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> bool { s.value }
+}
+fn relay<T>(x: Option<T>) -> (y: Option<T>)
+    gives(@(model!(x) === model!(y))) { x }
+fn check(x: Option<Flag>) -> (y: Option<Flag>)
+    gives(@(model!(x) === model!(y))) { relay(x) }
+"#;
+    w.write("src/lib.prvb", source);
+    success(w.run(&["check"]));
+    w.write("src/lib.prvb", source.replace("relay(x)", "relay(None)"));
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("relay(None)"),
+        "{log}"
+    );
+}
+
+#[test]
+fn direct_scope_calls_are_reserved_for_using() {
+    check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
+}
+
+fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    let w = Workspace::new();
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap()).unwrap();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    if executable {
+        command.arg("--executable");
+    }
+    let out = command.output().unwrap();
+    let Some(code) = code else {
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+    // A fixture may also warn about an unused argument.
+    let errors: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{name}: expected exactly one error, got {errors:?}");
+    };
+    let expected = &fixture["error"];
+    assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+    assert!(
+        std::path::Path::new(diagnostic["file"].as_str().unwrap())
+            .ends_with(expected["path"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected["contains"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
 }
 
 #[test]
@@ -8350,4 +8652,2449 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
         "{}",
         text(&rejected)
     );
+}
+
+#[test]
+fn std_callback_chains_recheck_types_permissions_and_free_variables() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_test\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) { let r = 1u32..7u32; r.iter().map(|x| x.wrapping_add(x)).sum() }",
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    for (permission, body, diagnostic) in [
+        // Discard this adapter to isolate the capture failure from the
+        // unknown associated output a subsequent reduction would see.
+        (
+            "needs(Abort)",
+            "let _ = r.iter().map(|x| x.wrapping_add(offset)); 0u32",
+            "error[P0209]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| true).sum()",
+            "error[P0225]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| -> u32 true).sum()",
+            "error[P0200]",
+        ),
+        ("", "r.iter().map(|x| x).sum()", "error[P0224]"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; {body} }}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(diagnostic),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn spec_compares_associated_bindings_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    for item in ["u32", "u8"] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"
+spec mod api {{
+    pub trait Slot {{ type Item; }}
+    pub fn accept<T: Slot<Item = u32>>(_t: T);
+}}
+impl mod api {{
+    fn accept<T: Slot<Item = {item}>>(_t: T) {{}}
+}}
+fn main() {{}}
+"#
+            ),
+        );
+        let result = w.run(&["check"]);
+        if item == "u32" {
+            success(result);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("error[P0251]"),
+                "{}",
+                text(&result)
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_methods_and_explicit_lending_are_independent() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_receivers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self) -> u32 { self.x } }
+fn main() -> u32 {
+    let owner = Owner { x: 21u32 };
+    owner.get().wrapping_add(using owner.x.lend() as r { r.get() })
+}
+"#,
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self, x: u32) -> u32 { x } }
+fn main() { let owner = Owner { x: 21u32 }; let _ = owner.get(); }
+"#,
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("argument"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn projected_callback_bounds_follow_the_selected_source() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_calls\"\n");
+    let source = r#"
+pub trait Op<A> {
+    type Output;
+    fn eval(&self, x: A) -> Self::Output;
+}
+pub trait Source {
+    type Value;
+    fn read(&self) -> Self::Value;
+    fn transform<F: Op<Self::Value>>(&self, f: F) -> F::Output {
+        f.eval(self.read())
+    }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn read(&self) -> u32 { 21 }
+}
+pub struct Times {}
+impl Op<u32> for Times {
+    type Output = u32;
+    fn eval(&self, x: u32) -> u32 { x.wrapping_add(x) }
+}
+fn apply<S: Source, F: Op<S::Value>>(s: S, f: F) -> F::Output {
+    s.transform(f)
+}
+fn main() -> u32 {
+    let n = Number {};
+    let a = n.transform(|x| x.wrapping_add(x));
+    let b = apply(Number {}, Times {});
+    if a == b { b } else { 0 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+
+    // Keep both implementations valid, but change the input required by
+    // Source. The unrelated Op<u32> dictionary must no longer apply.
+    w.write(
+        "src/main.prvb",
+        source
+            .replace("type Value = u32", "type Value = u8")
+            .replace("fn read(&self) -> u32", "fn read(&self) -> u8")
+            .replace(
+                "let a = n.transform(|x| x.wrapping_add(x));",
+                "let a = 42u32;",
+            ),
+    );
+    let result = w.run(&["check"]);
+    assert!(
+        !result.status.success()
+            && text(&result).contains("Op")
+            && !text(&result).contains("P0907"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn projected_where_bounds_belong_to_the_method_and_follow_generic_calls() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_where\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Source {
+    type Value;
+    fn get(self) -> Self::Value;
+    fn pair(self) -> (Self::Value, Self::Value) where Self::Value: Copy {
+        let x = self.get();
+        (x, x)
+    }
+    fn greatest(self, other: Self::Value) -> Self::Value where Self::Value: Ord {
+        choose(self.get(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn get(self) -> u32 { 42 }
+}
+pub struct Unordered {}
+impl Source for Unordered {
+    type Value = Unordered;
+    fn get(self) -> Unordered { self }
+    fn greatest(self, other: Unordered) -> Unordered { other }
+}
+fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
+    s.greatest(x)
+}
+fn main() -> u32 {
+    let _unused = Unordered {}.get();
+    let pair = Number {}.pair();
+    relay(Number {}, pair.1)
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    for (invalid, bound) in [
+        (source.replace("where S::Value: Ord", ""), "Ord"),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.greatest(Unordered {})"),
+            "Ord",
+        ),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.pair()"),
+            "Copy",
+        ),
+    ] {
+        w.write("src/main.prvb", &invalid);
+        let result = w.run(&["check"]);
+        let log = text(&result);
+        assert!(
+            !result.status.success()
+                && log.contains(bound)
+                && !log.contains("P0907")
+                && !log.contains("P0300"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn nested_projected_bounds_dispatch_constrained_defaults() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_bounds\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Boxed {
+    type Value;
+    fn open(self) -> Self::Value;
+}
+pub trait Source {
+    type Part;
+    fn get(self) -> Self::Part;
+    fn greater(self, other: <Self::Part as Boxed>::Value) -> <Self::Part as Boxed>::Value
+    where <Self::Part as Boxed>::Value: Ord, Self::Part: Boxed {
+        choose(self.get().open(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Boxed for Number {
+    type Value = u32;
+    fn open(self) -> u32 { 42 }
+}
+pub struct Outer {}
+impl Source for Outer {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+}
+fn relay<S: Source>(s: S, x: <S::Part as Boxed>::Value) -> <S::Part as Boxed>::Value
+where S::Part: Boxed, <S::Part as Boxed>::Value: Ord { s.greater(x) }
+pub struct Custom {}
+impl Source for Custom {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+    fn greater(self, other: u32) -> u32 { other }
+}
+fn main() -> u32 {
+    if relay(Outer {}, 2u32) == 42u32 && (Custom {}).greater(3u32) == 3u32 {
+        relay(Custom {}, 2u32)
+    } else { 0u32 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace(", <S::Part as Boxed>::Value: Ord", ""),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Ord"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn constrained_defaults_require_receiver_evidence_only_when_called() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receiver_bound\"\n");
+    let source = r#"
+pub trait Extra {
+    fn value(self) -> u32;
+}
+pub trait Source {
+    fn get(self) -> u32;
+    fn special(self) -> u32 where Self: Extra { self.value() }
+}
+pub struct Plain {}
+impl Source for Plain {
+    fn get(self) -> u32 { 1 }
+}
+pub struct Inherited {}
+impl Source for Inherited {
+    fn get(self) -> u32 { 0 }
+}
+impl Extra for Inherited {
+    fn value(self) -> u32 { 2 }
+}
+pub struct Custom {}
+impl Source for Custom {
+    fn get(self) -> u32 { 0 }
+    fn special(self) -> u32 { 39 }
+}
+impl Extra for Custom {
+    fn value(self) -> u32 { 0 }
+}
+fn relay<S: Source>(s: S) -> u32 where S: Extra { s.special() }
+fn read<S: Source>(s: S) -> u32 { s.get() }
+fn main() -> u32 {
+    read(Plain {}).wrapping_add(relay(Custom {})).wrapping_add(relay(Inherited {}))
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace("read(Plain {})", "Plain {}.special()"),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Extra"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn direct_capture_call_and_storage() {
+    for case in [
+        "caller", "direct", "empty", "mixed", "private", "stable", "stored",
+    ] {
+        check_package_case(&format!("direct-captures/{case}.accept"), false, None);
+    }
+    for (case, code) in [
+        ("duplicate", "P0202"),
+        ("absent", "P0209"),
+        ("shared", "P0210"),
+        ("immutable", "P0210"),
+        ("lent", "P0211"),
+        ("initializer", "P0010"),
+        ("rest", "P0010"),
+        ("later-write", "P0307"),
+    ] {
+        check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
+    }
+    check_package_case("direct-captures/stale.reject", false, Some("P0312"));
+    check_package_case("direct-captures/move-prefix.reject", false, Some("P0010"));
+}
+
+#[test]
+fn callback_loans_follow_argument_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_order\"\n");
+    let functions = r#"
+fn update(x: &mut u32) -> u32 { x = 21u32; x }
+fn earlier(x: u32, f: || -> u32) -> u32 { x.wrapping_add(f()) }
+fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
+"#;
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; earlier(update(&mut x), [&x] || x) }}"
+        ),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
+        ),
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0307"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn direct_capture_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cross_callback\"\n");
+    w.write(
+        "src/calls.prvb",
+        r#"
+pub fn twice(f: ||) { f(); f(); }
+pub fn apply(f: |u32| -> u32) -> u32 { f(1u32) }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod calls;
+fn main() -> u32 {
+    let mut x = 36u32;
+    calls::twice([&mut x] || { x=x.wrapping_add(2u32); });
+    let inc=|v| v.wrapping_add(1u32);
+    calls::apply(inc).wrapping_add(x)
+}"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn direct_capture_local_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"capture_errors\"\n");
+    for (body, code) in [
+        ("let mut n=1u32;let f=[&n] || n;n=42u32;f()", "P0307"),
+        ("let mut n=1u32;let f=[&mut n] || {n=42u32;};f();n", "P0307"),
+        (
+            "let v=2u32;let f=[v] |x| x.wrapping_add(v);let _a=f(38u32);f(true)",
+            "P0200",
+        ),
+        ("let n=2u32;let f=[&n] || n;let _s=Stage{f:f};0u32", "P0211"),
+        ("let n=2u32;let f=|| n;f()", "P0209"),
+        ("let n=2u32;let f=[n] |n| n;f(1u32)", "P0202"),
+        ("let x=X{n:1u32};let f=[x] || x.n;let _n=x.n;f()", "P0310"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("struct X{{ n:u32 }} struct Stage<T>{{ f:T }} fn main()->u32 {{ {body} }}"),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_reject_escape_and_overlap() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_loans\"\n");
+    let api = r#"
+trait Act { fn run(&mut self) -> bool; }
+fn change(n: &mut u32) -> u32 { n = 1u32; n }
+fn generic<F: Act>(mut f: F) -> bool { f.run() }
+fn call(f: || -> bool, _n: u32) -> bool { f() }
+fn escape<F: Act>(mut f: F) -> F { let _b = f.run(); f }
+fn relay<F: Act>(f: F) -> F { escape(f) }
+struct Saved<F> { f: F }
+fn store<F: Act>(f: F) -> Saved<F> { Saved { f: f } }
+fn save<F: Act>(f: F) -> Saved<F> { store(f) }
+fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
+"#;
+    for (body, code) in [
+        ("let _b=generic([&k] || k==1u32);", "P0211"),
+        ("let f=[&k] || k==1u32; let _b=generic(f);", "P0211"),
+        ("let _m=r.map([&k] |x| x.wrapping_add(k));", "P0211"),
+        ("let _m=escape([&k] || k==1u32);", "P0211"),
+        ("let _m=relay([&k] || k==1u32);", "P0211"),
+        ("let _m=save([&k] || k==1u32);", "P0211"),
+        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
+        ("let _b=call([&k] || k,0u32);", "P0200"),
+        ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
+        ("let _b=r.any([&k] |x| x==k || x==z);", "P0209"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "{api}fn main()->u32 {{let mut k=4u32;let z=5u32;let mut r=1u32..4u32;{body}0u32}}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_preserve_callee_names() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"module_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+fn adjust(v: u32) -> u32 { v.wrapping_add(1u32) }
+fn main() -> u32 {
+    let x = 42u32;
+    if source::consume(40u32, [&x] |a| a == x) { 42u32 } else { 1u32 }
+}
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn check(&self, v: u32) -> bool; }
+pub fn adjust(v: u32) -> u32 { v.wrapping_add(2u32) }
+pub fn consume(v: u32, f: |u32| -> bool) -> bool { finish(f, v) }
+pub fn finish(f: |u32| -> bool, v: u32) -> bool { f(adjust(v)) }
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_dispatch_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_dispatch\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+use source::Ask;
+struct S {}
+impl Ask for S {
+    fn ask(&self, f: |u32| -> u32) -> u32 { source::run(f, 41u32) }
+}
+fn through<A: Ask>(s: A) -> u32 {
+    let k = 1u32;
+    s.ask([&k] |x| x.wrapping_add(k))
+}
+fn main() -> u32 { through(S {}) }
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn test(&self, x: u32) -> u32; }
+pub fn run(f: |u32| -> u32, x: u32) -> u32 { f(x) }
+pub trait Ask {
+    fn ask(&self, f: |u32| -> u32) -> u32 { run(f, 40u32) }
+}
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_enforce_contracts_and_storage() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_contracts\"\n");
+    let api = r#"
+use std::perm::Fungible;
+trait Action {
+    type Power: ?Discard + Fungible;
+    fn run(&mut self, x: u32) -> u32 needs(&Self::Power);
+}
+fn run<F: Action>(mut f: F) -> u32 needs(&F::Power) { f.run(41u32) }
+fn pass<T>(x: T, f: |x: T| -> u32) -> u32 { f(x) }
+struct Saved<F> { f: F }
+fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
+"#;
+    for (body, code) in [
+        (
+            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "P0224",
+        ),
+        ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
+        (
+            "let f: fn(u32) -> u32 = [k] |x| x.wrapping_add(k); f(41u32)",
+            "P0226",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| x.wrapping_add(k); f(41u32)",
+            "P0209",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| { assert(x > 0u32); x }; f(41u32)",
+            "P0224",
+        ),
+        ("let _s = save([&k] |x| x.wrapping_add(k)); 0u32", "P0211"),
+        (
+            "let f = [&k] |x| x.wrapping_add(k); let g = f; let _s = save(g); 0u32",
+            "P0211",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("{api} fn main() -> u32 {{ let k = 1u32; {body} }}"),
+        );
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{body}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_accessor_keeps_implicit_permissions_until_release() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+struct Cell { n: u32 }
+impl Cell {
+    fn view(&mut self) -> &u32 needs(&((), ((), ()))) { &self.n }
+}
+fn main() -> u32 {
+    let mut x = Cell { n: 41u32 };
+    let n = { let slot = &x.view(); slot };
+    x.n = n.wrapping_add(1u32);
+    x.n
+}
+"#,
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn callback_loans_exclusive_group_requires_a_single_place() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
+    let source = r#"
+fn borrow() needs(_g: &mut ((), ((), ()))) {}
+fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn main() -> u32 {
+    let mut group = ((), ((), ()));
+    forward() # (&mut group);
+    42u32
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{source}
+        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
+        ),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0224"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn callback_loans_nested_groups_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn read(x: &((u32, bool), u32)) -> u32 {
+    if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
+}
+fn forward(f: fn(&((u32, bool), u32)) -> u32, x: &((u32, bool), u32)) -> u32 { f(&x) }
+fn main() -> u32 needs(Abort) {
+    let inputs = ((10u32, true), 9u32);
+    let a = forward(read, &inputs);
+    let b = 20u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+                .map(|x| x).rev().sum()
+        }
+    }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scoped_mapper\"\n");
+    for (source, code) in [
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    (1u32..4u32).filter([r] |x| x < r.get()).rev().sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    std::iter::from_fn([r] || Some(r.get())).take(1).sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+fn main() -> u32 needs(Abort) {
+    let n = 20u32;
+    let mapped = using n.lend() as r {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    };
+    mapped.sum()
+}
+"#,
+            "P0234",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let other = 1u32;
+    using other.lend() as _ {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let n = 1u32;
+    using n.lend() as s {
+        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+            .map(|x| x).rev().sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{source}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_use_public_spec_and_check_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_spec\"\n");
+    let api = r#"
+spec mod api { pub fn apply(x:u32,f:|u32|->u32)->u32; }
+impl mod api {
+    fn private(x:u32)->u32{x.wrapping_add(1u32)}
+    fn apply(x:u32,f:|u32|->u32)->u32{f(private(x))}
+}
+fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x);k})}
+"#;
+    w.write("src/main.prvb", api);
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32", "|&u32|->u32")
+            .replace("f(private(x))", "let v=private(x);f(&v)"),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32)->u32{", "|bool|->u32)->u32{"),
+    );
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0251"),
+        "{}",
+        text(&check)
+    );
+    w.write("src/main.prvb", "struct Box<F>{f:F} fn bad(f:|u32|->u32)->u32 {let _b=Box{f:f};42u32} fn main()->u32 {42u32}");
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0211"),
+        "{}",
+        text(&check)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
+    let w = Workspace::new();
+    w.write("cpu.prvb", "pub extern fn probe(x: u32) -> u32 { x }");
+    let emit = |cpu: &str| {
+        success(w.run(&[
+            "build",
+            "cpu.prvb",
+            "--profile",
+            "release",
+            "--emit=llvm-ir",
+            "-o",
+            "out.ll",
+            "--target-cpu",
+            cpu,
+        ]));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    for level in ["x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+        assert!(emit(level).contains(&format!(r#""target-cpu"="{level}""#)));
+    }
+    assert!(emit("native").contains("\"target-features\"="));
+    let baseline = emit("x86-64");
+    success(w.run(&[
+        "build",
+        "cpu.prvb",
+        "--profile",
+        "release",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    assert_eq!(baseline, fs::read_to_string(w.0.join("out.ll")).unwrap());
+    for args in [
+        &["check", "cpu.prvb", "--backend=llvm", "--target-cpu=native"][..],
+        &[
+            "build",
+            "cpu.prvb",
+            "--backend=llvm",
+            "--emit=header",
+            "--target-cpu=native",
+        ],
+    ] {
+        let out = w.run(args);
+        assert!(!out.status.success());
+        assert!(
+            text(&out).contains("--target-cpu requires LLVM code generation"),
+            "{}",
+            text(&out)
+        );
+    }
+    for (backend, cpu) in [("cranelift", "native"), ("c", "native"), ("llvm", "bogus")] {
+        let out = w.run(&[
+            "build",
+            "cpu.prvb",
+            "--backend",
+            backend,
+            "--target-cpu",
+            cpu,
+        ]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains("target"), "{}", text(&out));
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_proved_integer_operations_keep_their_own_facts() {
+    let w = Workspace::new();
+    w.write(
+        "facts.prvb",
+        r#"
+        fn compute(n: u32) -> u32 {
+            let den = i8::truncate(n) as i32;
+            let num = i32::truncate(n);
+            if n <= 65535 {
+                let a = n as u16;
+                let b = u8::truncate(n);
+                if den != 0 {
+                    if num > -2147483648 {
+                        let q = num / den;
+                        let r = num % den;
+                        return (a as u32).wrapping_add(b as u32)
+                            .wrapping_add(u32::truncate(q)).wrapping_add(u32::truncate(r));
+                    }
+                }
+            }
+            7
+        }
+        fn signed(n: u32) -> u32 {
+            let num = i32::truncate(n);
+            if n <= 127 {
+                return u32::truncate(n as i8);
+            }
+            if num >= -32768 {
+                if num <= 32767 {
+                    return u32::truncate(num as i16);
+                }
+            }
+            7
+        }
+        fn main() -> u32 {
+            if signed(127) == 127 && signed(4294934528) == 4294934528
+                && signed(32768) == 7
+                && compute(65535) == 255 && compute(65536) == 7
+                && compute(256) == 7 && compute(259) == 349 {
+                0
+            } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "facts.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("out.ll")).unwrap();
+    let compute = ir
+        .split("define ")
+        .find(|f| f.contains("sdiv i32") && f.contains("srem i32"))
+        .unwrap();
+    assert!(compute.contains("trunc nuw i32") && compute.contains("to i16"));
+    assert!(!compute.contains("select i1"));
+    assert!(ir.contains("trunc nsw i32"));
+    assert!(ir.contains("trunc nuw nsw i32"));
+    // The wrapping library implementation must still discard high bits.
+    assert!(
+        ir.lines()
+            .any(|line| line.contains("trunc i32") && line.ends_with("to i8"))
+    );
+    success(w.run(&["run", "facts.prvb", "--backend=llvm", "--profile=release"]));
+    w.write(
+        "missing.prvb",
+        "pub extern fn bad(n: u32) -> u32 { (n as u16) as u32 }",
+    );
+    let bad = w.run(&["build", "missing.prvb", "--backend=llvm", "--emit=obj"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0312"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn cranelift_cached_caller_observes_changed_wrapping_helper() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"forward\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod other; fn main() -> u32 { other::compute(25, 17) }",
+    );
+    for (op, expected) in [("add", 42), ("sub", 8)] {
+        w.write(
+            "src/other.prvb",
+            format!("pub fn compute(x: u32, y: u32) -> u32 {{ x.wrapping_{op}(y) }}"),
+        );
+        let out = w.run(&["run", "--backend=cranelift"]);
+        assert_eq!(out.status.code(), Some(expected), "{}", text(&out));
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_affine_prefix_preserves_both_arrays_carry_tail_and_nonzero_starts() {
+    let w = Workspace::new();
+    let source = r#"
+pub extern fn bench(n: u32) -> u32 {
+    let mut a = [13u32; 1061];
+    let mut b = [17u32; 1061];
+    let mut i = (n % 1050) as usize;
+    let mut x = n;
+    while i < 1043 {
+        x = x.wrapping_mul(214013).wrapping_add(2531011);
+        a[i] = x >> 3;
+        x = x.wrapping_mul(214013).wrapping_add(2531011);
+        b[i] = x >> 31;
+        i = i + 1;
+    }
+    let mut h = x ^ u32::truncate(i);
+    i = 0;
+    while i < 1061 {
+        h = h.wrapping_mul(31).wrapping_add(a[i]);
+        h = h.wrapping_mul(31).wrapping_add(b[i]);
+        i = i + 1;
+    }
+    h
+}
+    "#;
+    let emit = |program: &str, cpu: &str| {
+        w.write("fill.prvb", program);
+        success(w.run(&[
+            "build",
+            "fill.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "fill.ll",
+        ]));
+        fs::read_to_string(w.0.join("fill.ll")).unwrap()
+    };
+    let vector = "mul <64 x i32>";
+    assert!(emit(source, "x86-64-v4").contains(vector));
+    assert!(!emit(source, "x86-64").contains(vector));
+    for changed in [
+        source.replacen("214013", "214015", 1),
+        source.replace("b[i] = x", "a[i] = x"),
+        source.replace("i = i + 1;", "i = i.wrapping_add(1);"),
+        source.replace("1043", "1019"),
+        source.replace(">> 31", ">> 32"),
+        source.replace("a[i] = x", "a[0] = n; a[i] = x"),
+    ] {
+        assert!(!emit(&changed, "x86-64-v4").contains(vector), "{changed}");
+    }
+
+    // Execute native code only for the detected CPU. Explicit v4 above
+    // exercises lowering even on a runner that cannot execute AVX-512.
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for n in [0u32, 1050, 2100, 1, 1023, 1042, 1043, 1049, u32::MAX] {
+        let mut x = n;
+        let start = (n % 1050) as usize;
+        let mut pairs = [(13u32, 17u32); 1061];
+        for (a, b) in pairs.iter_mut().take(1043).skip(start) {
+            x = x.wrapping_mul(214013).wrapping_add(2531011);
+            *a = x >> 3;
+            x = x.wrapping_mul(214013).wrapping_add(2531011);
+            *b = x >> 31;
+        }
+        let mut h = x ^ start.max(1043) as u32;
+        for (a, b) in pairs {
+            h = h.wrapping_mul(31).wrapping_add(a);
+            h = h.wrapping_mul(31).wrapping_add(b);
+        }
+        program.push_str(&format!("if bench({n}u32) != {h}u32 {{ return 1; }}\n"));
+    }
+    program.push_str("0 }");
+    w.write("fill.prvb", program);
+    success(w.run(&[
+        "run",
+        "fill.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_array_facts_distinguish_endpoints_and_actual_elements() {
+    let w = Workspace::new();
+    w.write(
+        "array.prvb",
+        r#"
+        fn len(x: &[u32]) -> usize { x.len() }
+        fn check(i: usize) -> u32 {
+            let mut a = [1u32; 4];
+            if i <= 4 {
+                if len(&a[i..4]) != 4 - i { return 9; }
+            }
+            if i < 4 {
+                a[i] = 42;
+                return a[i];
+            }
+            7
+        }
+        fn shifts(x: u32) -> u32 { (x >> 1).wrapping_add(x >> 32) }
+        fn main() -> u32 {
+            if check(0) == 42 && check(3) == 42 && check(4) == 7
+                && check(5) == 7 && shifts(84) == 42 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "array.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "array.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("array.ll")).unwrap();
+    let check = ir
+        .split("define ")
+        .find(|f| f.contains("sub nuw nsw i64 4,"))
+        .unwrap();
+    assert!(check.contains("trunc nuw nsw i64"));
+    assert!(check.contains("mul nuw nsw i64"));
+    let lines: Vec<_> = check.lines().collect();
+    let mut bounds = Vec::new();
+    for pair in lines.windows(2) {
+        if pair[1].contains("call void @llvm.assume(") {
+            let (predicate, comparison) = pair[0].trim().split_once(" = icmp ult i64 ").unwrap();
+            assert!(pair[1].ends_with(&format!("@llvm.assume(i1 {predicate})")));
+            bounds.push(comparison.split_once(", ").unwrap());
+        }
+    }
+    // The same endpoint satisfies i <= array length and i <= hi.
+    // Here both are 4. The latter is emitted as i < (hi + 1).
+    assert_eq!(bounds.len(), 5);
+    assert_eq!(bounds[0].1, "5");
+    assert_eq!(bounds[0].0, bounds[1].0);
+    assert!(check.contains(&format!("{} = add nuw nsw i64 4, 1", bounds[1].1)));
+    assert!(bounds[2..].iter().all(|(_, limit)| *limit == "4"));
+    let shifts = ir
+        .split("define ")
+        .find(|f| {
+            f.contains("lshr i32")
+                && f.contains("icmp uge i64")
+                && f.lines()
+                    .any(|line| line.contains("lshr i32") && line.ends_with(", 1"))
+        })
+        .unwrap();
+    assert_eq!(shifts.matches("icmp uge i64").count(), 1);
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "array.prvb", "--backend=llvm", "--profile", profile]));
+    }
+    w.write("bad.prvb", "fn bad(i: usize) -> u32 { let a = [1u32; 4]; if i <= 4 { a[i] } else { 0 } } fn main() -> u32 { bad(4) }");
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_impossible_enum_arm_keeps_tag_errors_and_explicit_aborts() {
+    let w = Workspace::new();
+    w.write(
+        "choices.prvb",
+        r#"
+        use std::ops::abort;
+        use std::perm::Abort;
+        fn stop(n: u32) -> u32 needs(&Abort) { if n == 424242 { abort() } n }
+        fn take(o: Option<u32>) -> u32 needs(@(matches!(o, Some(_)))) {
+            match o {
+                Some(x) => x.wrapping_add(12345),
+                None => unreachable(_),
+            }
+        }
+        fn either(o: Option<u32>) -> u32 {
+            match o { None => 7, Some(x) => x, }
+        }
+        fn main() -> u32 {
+            if take(Some(1)) == 12346 && Some(42u32).unwrap() == 42
+                && either(None) == 7 && either(Some(8)) == 8 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "choices.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "choices.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("choices.ll")).unwrap();
+    let take = ir.split("define ").find(|f| f.contains("12345")).unwrap();
+    let valid = take
+        .lines()
+        .find(|line| line.contains("icmp ult i32"))
+        .unwrap();
+    assert!(valid.ends_with(", 2"));
+    assert!(take.contains("icmp eq i32"));
+    assert_eq!(take.matches("unreachable").count(), 2);
+    assert!(take.contains("@pv_message6"));
+    assert!(!take.contains("@pv_message4"));
+    assert_eq!(take.matches("call void @abort()").count(), 1);
+    let stop = ir.split("define ").find(|f| f.contains("424242")).unwrap();
+    assert!(stop.contains("@pv_message4") && stop.contains("call void @abort()"));
+    for profile in ["dev", "release"] {
+        success(w.run(&[
+            "run",
+            "choices.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+        ]));
+    }
+    w.write(
+        "bad.prvb",
+        "fn bad(o: Option<u32>) -> u32 { o.unwrap() } fn main() -> u32 { bad(None) }",
+    );
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_projection_and_conversion_facts_apply_to_the_loaded_value() {
+    let w = Workspace::new();
+    w.write(
+        "scalars.prvb",
+        r#"
+        fn convert(n: u32) -> i32 needs(@(n < 2147483648)) { n as i32 }
+        fn wide(n: i32) -> u64 needs(@(n >= 0)) { n as u64 }
+        fn read(xs: &[u8], i: usize) -> u32 needs(@(i < xs.len())) {
+            xs[i] as u32
+        }
+        fn sample(x: u8) -> u32 {
+            let a = [x; 32];
+            read(&a[1..32], 30)
+        }
+        fn main() -> u32 {
+            if convert(2147483647) == 2147483647 && wide(123) == 123
+                && i32::truncate(4294967295u32) == -1 && sample(255) == 255 { 0 } else { 1 }
+        }
+    "#,
+    );
+    success(w.run(&[
+        "build",
+        "scalars.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "scalars.ll",
+    ]));
+    let ir = fs::read_to_string(w.0.join("scalars.ll")).unwrap();
+    assert!(ir.contains("zext nneg i32"));
+    assert!(ir.lines().any(|line| line.contains("@llvm.memset")
+        && line.contains("i8 %")
+        && line.contains("i64 32,")));
+    let mut assumptions = Vec::new();
+    for body in ir.split("define ").skip(1) {
+        let lines: Vec<_> = body.lines().collect();
+        for pair in lines.windows(2) {
+            if pair[1].contains("call void @llvm.assume(") {
+                assumptions.push(pair[0]);
+                if let Some((_, args)) = pair[0].split_once("icmp ult i64 ") {
+                    let (index, len) = args.split_once(", ").unwrap();
+                    let source = body
+                        .lines()
+                        .find_map(|l| {
+                            l.trim()
+                                .strip_prefix(&format!("{len} = zext i32 "))?
+                                .strip_suffix(" to i64")
+                        })
+                        .unwrap();
+                    let small = body
+                        .lines()
+                        .find_map(|l| {
+                            l.trim()
+                                .strip_suffix(&format!(" = trunc nuw i64 {index} to i32"))
+                        })
+                        .unwrap();
+                    assert!(lines.windows(2).any(|p| {
+                        p[0].ends_with(&format!("icmp ult i32 {small}, {source}"))
+                            && p[1].contains("call void @llvm.assume(")
+                    }));
+                    assert!(body.contains(&format!("mul i64 {index}, 1")));
+                }
+            }
+        }
+    }
+    assert!(
+        assumptions
+            .iter()
+            .any(|l| l.contains("icmp sge i32") && l.ends_with(", 0"))
+    );
+    assert!(assumptions.iter().any(|l| l.contains("icmp ult i64")));
+    for profile in ["dev", "release"] {
+        success(w.run(&[
+            "run",
+            "scalars.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+        ]));
+    }
+    w.write(
+        "bad.prvb",
+        "fn bad(n: u32) -> i32 { n as i32 } fn main() -> u32 { 0 }",
+    );
+    let out = w.run(&["build", "bad.prvb", "--backend=llvm", "--profile=release"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_recursive_expansion_preserves_base_cases_and_overflow() {
+    let w = Workspace::new();
+    w.write(
+        "paths.prvb",
+        r#"
+        fn paths(n: u32) -> u32 {
+            if n < 3 { return 1000000000; }
+            let (sum, over) = paths(n - 1).overflowing_add(paths(n - 3));
+            if over { 4294967295 } else { sum }
+        }
+        pub extern fn bench(n: u32) -> u32 { paths(n) }
+        fn main() -> u32 {
+            if paths(1) == 1000000000 && paths(3) == 2000000000
+                && paths(5) == 4000000000 && paths(6) == 4294967295 { 0 } else { 1 }
+        }
+    "#,
+    );
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "paths.prvb", "--backend=llvm", "--profile", profile]));
+    }
+}
+
+#[test]
+fn llvm_specialization_keeps_dynamic_calls_and_multiple_exports() {
+    let w = Workspace::new();
+    w.write(
+        "layers.prvb",
+        r#"
+        fn layers(x: u32, level: u32) -> u32 {
+            if level == 0 { return x.wrapping_add(2); }
+            if x == 0 { return 1; }
+            layers(layers(x - 1, level), level - 1)
+        }
+        pub extern fn fixed(x: u32) -> u32 { layers(x, 2) }
+        pub extern fn dynamic(x: u32, level: u32) -> u32 { layers(x, level) }
+        pub extern fn unused_export() -> u32 { 42 }
+        fn main() -> u32 {
+            if fixed(0) == 1 && fixed(6) == 127 && dynamic(5, 1) == 11
+                && dynamic(2, 3) == 15 && dynamic(4294967295, 0) == 1 { 0 } else { 1 }
+        }
+        "#,
+    );
+    for profile in ["dev", "release"] {
+        success(w.run(&["run", "layers.prvb", "--backend=llvm", "--profile", profile]));
+        success(w.run(&[
+            "build",
+            "layers.prvb",
+            "--backend=llvm",
+            "--profile",
+            profile,
+            "--emit=llvm-ir",
+            "-o",
+            "layers.ll",
+        ]));
+        let ir = fs::read_to_string(w.0.join("layers.ll")).unwrap();
+        for name in ["fixed", "dynamic", "unused_export"] {
+            assert!(
+                ir.lines()
+                    .any(|l| l.starts_with("define ") && l.contains(&format!("@{name}(")))
+            );
+        }
+        if profile == "dev" {
+            assert!(!ir.contains(".rank"));
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_closed_reductions_require_the_full_data_flow() {
+    let w = Workspace::new();
+    let emit = |source: &str, cpu: &str| {
+        w.write("reduce.prvb", source);
+        success(w.run(&[
+            "build",
+            "reduce.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "reduce.ll",
+            "--timings-json=cost.json",
+        ]));
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(w.0.join("cost.json")).unwrap()).unwrap();
+        let packing = report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "runtime-ir-pack")
+            .unwrap();
+        assert_eq!(packing["ms"], 0.0);
+        assert!(packing["work_ms"].as_f64().unwrap() > 0.0);
+        let analysis = report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "runtime-ir-optimize");
+        assert_eq!(analysis.is_some(), matches!(cpu, "x86-64-v3" | "x86-64-v4"));
+        if let Some(stage) = analysis {
+            assert_eq!(stage["ms"], 0.0);
+            assert!(stage["work_ms"].as_f64().unwrap() > 0.0);
+        }
+        fs::read_to_string(w.0.join("reduce.ll")).unwrap()
+    };
+    // Vary constants, lengths, names and shifts from the benchmark.
+    let edges = r#"
+pub extern fn variation(scale: u32) -> u32 {
+    let mut gray = [0u32; 320];
+    let mut i = 0usize;
+    while i < 320 {
+        let x = (i as u32).wrapping_mul(scale);
+        gray[i] = (x ^ (x >> 8)) >> 24;
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    i = 0;
+    while i < 319 {
+        let a = gray[i];
+        let b = gray[i + 1];
+        let d = if a >= b { a - b } else { b - a };
+        total = total.wrapping_add(d);
+        i = i + 1;
+    }
+    total
+}
+"#;
+    let sad = "call <8 x i64> @llvm.x86.avx512.psad.bw.512";
+    assert!(emit(edges, "x86-64-v4").contains(sad));
+    assert!(!emit(edges, "x86-64-v3").contains(sad));
+    for changed in [
+        edges.replace("320", "192").replace("319", "191"),
+        edges.replace(">> 24", ">> 23"),
+        edges.replace(">> 8", ">> 7"),
+        edges.replace("319", "318"),
+        edges.replace("320", "321").replace("319", "320"),
+        edges.replace("gray[i + 1]", "gray[i]"),
+        edges.replace("b - a", "b - b"),
+        edges.replace("0u32;\n    i =", "1u32;\n    i ="),
+        edges.replace("wrapping_add(d)", "wrapping_sub(d)"),
+    ] {
+        assert_ne!(changed, edges);
+        assert!(!emit(&changed, "x86-64-v4").contains(sad), "{changed}");
+    }
+    let dot = r#"
+pub extern fn score(n: u32) -> u32 {
+    let mut a = [7u32; 1088];
+    let mut b = [9u32; 1088];
+    let mut state = n;
+    let mut i = 0usize;
+    while i < 1088 {
+        state = state.wrapping_mul(214013).wrapping_add(2531011);
+        a[i] = state >> 3;
+        state = state.wrapping_mul(214013).wrapping_add(2531011);
+        b[i] = state >> 19;
+        i = i + 1;
+    }
+    let mut total = 0u32;
+    i = 0;
+    while i < 1088 {
+        let product = a[i].wrapping_mul(b[i]);
+        total = total.wrapping_add(product);
+        i = i + 1;
+    }
+    total
+}
+"#;
+    let fused = |s: &str| {
+        let ir = emit(s, "x86-64-v4");
+        ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && !ir.contains("alloca [")
+    };
+    assert!(fused(dot));
+    for changed in [
+        dot.replace("1088", "960"),
+        dot.replace("1088", "1089"),
+        dot.replace("wrapping_mul(b[i])", "wrapping_mul(a[i])"),
+        dot.replace("total\n}", "total ^ state\n}"),
+        dot.replace("total\n}", "total ^ a[0]\n}"),
+        dot.replace("wrapping_add(product)", "wrapping_sub(product)"),
+        dot.replacen("i < 1088", "i < 1024", 1),
+    ] {
+        assert_ne!(changed, dot);
+        assert!(!fused(&changed), "{changed}");
+    }
+    let mut program = format!("{edges}\n{dot}\nfn main() -> u32 {{\n");
+    for n in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let pixels = (0u32..320)
+            .map(|i| i.wrapping_mul(n) >> 24)
+            .collect::<Vec<_>>();
+        let diff: u32 = pixels.windows(2).map(|p| p[0].abs_diff(p[1])).sum();
+        let mut state = n;
+        let mut step = || {
+            state = state.wrapping_mul(214013).wrapping_add(2531011);
+            state
+        };
+        let mut total = 0u32;
+        for _ in 0..1088 {
+            total = total.wrapping_add((step() >> 3).wrapping_mul(step() >> 19));
+        }
+        program.push_str(&format!("if variation({n}u32) != {diff}u32 {{ return 1; }}\nif score({n}u32) != {total}u32 {{ return 2; }}\n"));
+    }
+    program.push_str("0 }");
+    w.write("reduce.prvb", program);
+    success(w.run(&[
+        "run",
+        "reduce.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[test]
+fn llvm_threshold_fusion_preserves_edges_and_class_boundaries() {
+    let w = Workspace::new();
+    let emit = |src: &str, cpu: &str| {
+        w.write("stream.prvb", src);
+        success(w.run(&[
+            "build",
+            "stream.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "stream.ll",
+        ]));
+        fs::read_to_string(w.0.join("stream.ll")).unwrap()
+    };
+    let fill = r#"
+    let mut samples=[19u32; 1088];
+    let mut state=seed;
+    let mut i=0usize;
+    while i < 1088 {
+        state=state.wrapping_mul(214013).wrapping_add(2531011);
+        samples[i]=state >> 20;
+        i=i+1;
+    }
+    let mut sum=0u32;
+    i=0;
+"#;
+    let classify = format!(
+        r#"pub extern fn score(seed:u32) -> u32 {{
+    {fill}
+    while i < 1088 {{
+        let x=samples[i];
+        let w=if x < 512 {{ 4294967295u32 }} else {{
+            if x < 2560 {{ 4u32 }} else {{ 11u32 }}
+        }};
+        sum=sum.wrapping_add(w);
+        i=i+1;
+    }}
+    sum
+}}"#
+    );
+    let changes = format!(
+        r#"pub extern fn transitions(seed:u32) -> u32 {{
+    {fill}
+    while i < 1087 {{
+        if (samples[i] < 1973) != (samples[i + 1] < 1973) {{
+            sum=sum.wrapping_add(1);
+        }}
+        i=i+1;
+    }}
+    sum
+}}"#
+    );
+    let lookup = "call <16 x i32> @llvm.x86.avx512.permvar.si.512";
+    let count = "@llvm.ctpop.i64(i64 %";
+    for (src, marker) in [(&classify, lookup), (&changes, count)] {
+        let ir = emit(src, "x86-64-v4");
+        assert!(ir.contains(marker) && !ir.contains("alloca ["), "{marker}");
+        assert!(!emit(src, "x86-64-v3").contains(marker));
+        for changed in [
+            src.replace("1088", "1089").replace("1087", "1088"),
+            src.replace("sum=0u32", "sum=1u32"),
+            src.replace("i=0;", "i=1;"),
+            src.replace("    sum\n", "    sum ^ samples[0]\n"),
+            src.replace("    sum\n", "    sum ^ state\n"),
+            src.replacen("while i < 1088", "while i < 1024", 1),
+        ] {
+            assert_ne!(&changed, src);
+            assert!(!emit(&changed, "x86-64-v4").contains(marker), "{changed}");
+        }
+    }
+    for bad in [
+        classify.replace("512", "513"),
+        classify.replace("2560", "4096"),
+        classify.replace("wrapping_add(w)", "wrapping_sub(w)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(lookup));
+    }
+    for bad in [
+        changes.replacen("1973", "1972", 1),
+        changes.replace("!=", "=="),
+        changes.replace("i + 1", "i"),
+        changes.replace("wrapping_add(1)", "wrapping_add(2)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(count));
+    }
+    let mut program = format!("{classify}\n{changes}\nfn main() -> u32 {{\n");
+    for seed in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let mut state = seed;
+        let data = (0..1088)
+            .map(|_| {
+                state = state.wrapping_mul(214013).wrapping_add(2531011);
+                state >> 20
+            })
+            .collect::<Vec<_>>();
+        let score = data.iter().fold(0u32, |s, &v| {
+            s.wrapping_add(if v < 512 {
+                u32::MAX
+            } else if v < 2560 {
+                4
+            } else {
+                11
+            })
+        });
+        let transitions = data
+            .windows(2)
+            .filter(|p| (p[0] < 1973) != (p[1] < 1973))
+            .count();
+        program.push_str(&format!("if score({seed}u32) != {score}u32 {{return 1;}}\nif transitions({seed}u32) != {transitions}u32 {{return 2;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("stream.prvb", &program);
+    success(w.run(&[
+        "run",
+        "stream.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[test]
+fn llvm_window_fusion_preserves_ties_wrapping_and_endpoints() {
+    let w = Workspace::new();
+    let emit = |src: &str, cpu: &str| {
+        w.write("stream.prvb", src);
+        success(w.run(&[
+            "build",
+            "stream.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "stream.ll",
+        ]));
+        fs::read_to_string(w.0.join("stream.ll")).unwrap()
+    };
+    let kernel = |name: &str, update: &str| {
+        format!(
+            r#"pub extern fn {name}(seed:u32) -> u32 {{
+    let mut data=[19u32; 1088];
+    let mut state=seed;
+    let mut i=0usize;
+    while i < 1088 {{
+        state=state.wrapping_mul(214013).wrapping_add(2531011);
+        data[i]=state >> 25;
+        i=i+1;
+    }}
+    let mut sum=0u32;
+    i=0;
+    while i < 1086 {{
+        {update}
+        i=i+1;
+    }}
+    sum
+}}"#
+        )
+    };
+    let peaks = kernel(
+        "crest",
+        r#"let x=data[i + 1];
+        if x > data[i] && x >= data[i + 2] {sum=sum.wrapping_add(1);}"#,
+    );
+    let filter = kernel(
+        "smooth",
+        r#"let ends=data[i].wrapping_add(data[i + 2]);
+        let y=ends.wrapping_add(data[i + 1].wrapping_mul(2));
+        sum=sum.wrapping_add(y >> 2);"#,
+    );
+    let wide = filter
+        .replace("smooth", "large")
+        .replace("wrapping_mul(2)", "wrapping_mul(4294967295)");
+    let narrow = "shufflevector <64 x i16>";
+    let count = "@llvm.ctpop.i64(i64 %";
+    for (src, marker) in [(&peaks, count), (&filter, narrow)] {
+        let ir = emit(src, "x86-64-v4");
+        assert!(ir.contains(marker) && !ir.contains("alloca ["), "{marker}");
+        assert!(!emit(src, "x86-64-v2").contains(marker));
+        for cpu in ["x86-64-v3", "x86-64-v4"] {
+            for n in [1088, 1089, 1119, 1151] {
+                let partial = src
+                    .replace("1088", &n.to_string())
+                    .replace("1086", &(n - 2).to_string());
+                let ir = emit(&partial, cpu);
+                assert!(
+                    ir.contains(marker) && !ir.contains("alloca ["),
+                    "{cpu} {n} {marker}"
+                );
+            }
+        }
+        for bad in [
+            src.replace("1088", "1000").replace("1086", "998"),
+            src.replace("1086", "1085"),
+            src.replace("i=0;", "i=1;"),
+            src.replace("sum=0u32", "sum=1u32"),
+            src.replace("    sum\n", "    sum ^ data[0]\n"),
+            src.replace("    sum\n", "    sum ^ state\n"),
+            src.replace(">> 25", ">> 23"),
+            src.replacen("while i < 1088", "while i < 1024", 1),
+        ] {
+            assert_ne!(&bad, src);
+            assert!(!emit(&bad, "x86-64-v4").contains(marker), "{bad}");
+        }
+    }
+    for bad in [
+        peaks.replace(">=", ">"),
+        peaks.replace("x > ", "x >= "),
+        peaks.replace("wrapping_add(1)", "wrapping_add(2)"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(count));
+    }
+    for bad in [
+        filter.replace("wrapping_add(y", "wrapping_sub(y"),
+        filter.replace("data[i + 2]", "data[i + 1]"),
+    ] {
+        assert!(!emit(&bad, "x86-64-v4").contains(narrow));
+    }
+    let ir = emit(&wide, "x86-64-v4");
+    assert!(ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && !ir.contains(narrow));
+    let partial = format!("{peaks}\n{filter}\n{wide}")
+        .replace("1088", "1091")
+        .replace("1086", "1089");
+    let mut program = format!("{partial}\nfn main() -> u32 {{\n");
+    for seed in [0u32, 1, 0x12345678, 0x80000000, u32::MAX] {
+        let mut state = seed;
+        let data = (0..1091)
+            .map(|_| {
+                state = state.wrapping_mul(214013).wrapping_add(2531011);
+                state >> 25
+            })
+            .collect::<Vec<_>>();
+        let n = data
+            .windows(3)
+            .filter(|x| x[0] < x[1] && x[1] >= x[2])
+            .count();
+        let expected = |k: u32| {
+            data.windows(3).fold(0u32, |sum, x| {
+                sum.wrapping_add((x[0] + x[2]).wrapping_add(x[1].wrapping_mul(k)) >> 2)
+            })
+        };
+        program.push_str(&format!("if crest({seed}u32) != {n}u32 {{return 1;}}\nif smooth({seed}u32) != {}u32 {{return 2;}}\nif large({seed}u32) != {}u32 {{return 3;}}\n", expected(2),expected(u32::MAX)));
+    }
+    program.push_str("0 }");
+    w.write("stream.prvb", &program);
+    success(w.run(&[
+        "run",
+        "stream.prvb",
+        "--backend=llvm",
+        "--profile=release",
+        "--target-cpu=native",
+    ]));
+}
+
+#[test]
+fn llvm_diffusion_requires_identical_rounded_passes_and_fixed_boundaries() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn process(stride:u32) -> u32 {
+        let mut a=[0u32; 1091];
+        let mut i=0usize;
+        while i < 1091 {
+            let x=(i as u32).wrapping_mul(stride);
+            a[i]=x >> 24;
+            i=i+1;
+        }
+        let mut sum=0u32;
+        i=0;
+        let mut b=[0u32; 1091];
+        a[0]=0;
+        a[1090]=0;
+        let mut p=0usize;
+        while p < 3 {
+            i=0;
+            while i < 1089 {
+                let ends=a[i].wrapping_add(a[i + 2]);
+                b[i + 1]=ends.wrapping_add(a[i + 1].wrapping_mul(6)) >> 3;
+                i=i+1;
+            }
+            i=0;
+            while i < 1089 {
+                let ends=b[i].wrapping_add(b[i + 2]);
+                a[i + 1]=ends.wrapping_add(b[i + 1].wrapping_mul(6)) >> 3;
+                i=i+1;
+            }
+            p=p+1;
+        }
+        i=0;
+        while i < 1091 {
+            sum=sum.wrapping_add(a[i]);
+            i=i+1;
+        }
+        sum
+    }"#;
+    let fused = |src: &str, cpu: &str| {
+        w.write("rows.prvb", src);
+        success(w.run(&[
+            "build",
+            "rows.prvb",
+            "--profile=release",
+            "--backend=llvm",
+            "--target-cpu",
+            cpu,
+            "--emit=llvm-ir",
+            "-o",
+            "rows.ll",
+        ]));
+        let ir = fs::read_to_string(w.0.join("rows.ll")).unwrap();
+        ir.contains("call i32 @llvm.vector.reduce.add.v64i32") && ir.contains("lshr <64 x i16>")
+    };
+    for cpu in ["x86-64-v4", "x86-64-v3"] {
+        assert!(fused(source, cpu), "{cpu}");
+    }
+    assert!(!fused(source, "x86-64-v2"));
+    for bad in [
+        source.replace("a[0]=0", "a[0]=1"),
+        source.replace("a[1090]=0", "a[1089]=0"),
+        source.replace("let mut b=[0", "let mut b=[1"),
+        source.replacen(">> 3", ">> 4", 1),
+        source.replace("wrapping_mul(6)", "wrapping_mul(7)"),
+        source.replacen("1089", "1088", 1),
+        source.replace("b[i + 1]=", "b[i + 2]="),
+        source.replace("b[i + 1]=", "a[i + 1]="),
+        source.replace("p < 3", "p < 0"),
+        source.replace("wrapping_add(a[i]);", "wrapping_add(b[i]);"),
+    ] {
+        assert_ne!(source, bad);
+        assert!(!fused(&bad, "x86-64-v4"), "{bad}");
+    }
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for stride in [1u32, 0x86a31b43, u32::MAX] {
+        let mut row = (0..1091u32)
+            .map(|i| i.wrapping_mul(stride) >> 24)
+            .collect::<Vec<_>>();
+        row[0] = 0;
+        row[1090] = 0;
+        for _ in 0..6 {
+            let mut next = vec![0; 1091];
+            for i in 1..1090 {
+                next[i] = (row[i - 1] + 6 * row[i] + row[i + 1]) >> 3;
+            }
+            row = next;
+        }
+        let total = row.iter().sum::<u32>();
+        program.push_str(&format!(
+            "if process({stride}u32) != {total}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    w.write("rows.prvb", &program);
+    success(w.run(&[
+        "run",
+        "rows.prvb",
+        "--profile=release",
+        "--backend=llvm",
+        "--target-cpu=native",
+    ]));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn scalar_fusion_preserves_the_consumer_across_backends() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn fold(scale:u32) -> u32 {
+        let mut data = [0u32; 193];
+        let mut i = 0usize;
+        while i < 193 {
+            data[i] = (i as u32).wrapping_mul(scale) >> 7;
+            i = i + 1;
+        }
+        let mut sum = 11u32;
+        i = 0;
+        while i < 193 {
+            let v = data[i];
+            sum = sum.wrapping_mul(33) ^ v;
+            i = i + 1;
+        }
+        sum
+    }"#;
+    let emit = |src: &str, backend: &str, kind: &str, profile: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend",
+            backend,
+            "--profile",
+            profile,
+            "--emit",
+            kind,
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for stride in [0, 1, 127, 0x83941527, u32::MAX] {
+        let answer = (0..193u32).fold(11u32, |total, i| {
+            total.wrapping_mul(33) ^ (i.wrapping_mul(stride) >> 7)
+        });
+        program.push_str(&format!(
+            "if fold({stride}u32) != {answer}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    for (backend, kind, bound) in [
+        ("c", "c", "UINT64_C(193)"),
+        ("cranelift", "clif", "iconst.i64 193"),
+        ("llvm", "llvm-ir", "alloca [776 x i8]"),
+    ] {
+        let dev = emit(source, backend, kind, "dev");
+        let release = emit(source, backend, kind, "release");
+        if backend == "llvm" {
+            assert!(dev.contains(bound) && !release.contains(bound));
+        } else {
+            assert_eq!(dev.matches(bound).count(), 2, "{backend}");
+            assert_eq!(release.matches(bound).count(), 1, "{backend}");
+        }
+        w.write("fold.prvb", &program);
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
+    }
+    for changed in [
+        source.replacen("i < 193", "i < 192", 1),
+        source.replace("i = 0usize", "i = 1usize"),
+        source.replace("i = 0;", "i = 1;"),
+        source.replace("let v = data[i];", "let v = data[i] ^ data[i];"),
+        source.replace("let v = data[i];", "data[i] = 0; let v = data[i];"),
+        source.replace("        sum\n", "        sum ^ data[0]\n"),
+        source.replace("(i as u32).wrapping_mul(scale)", "scale / 2"),
+    ] {
+        assert_ne!(changed, source);
+        let c = emit(&changed, "c", "c", "release");
+        // Full stores can independently drop the initializer even
+        // when the consumer still requires a materialized array.
+        assert!(c.contains(".data[pv_l"), "{changed}");
+    }
+}
+
+#[test]
+fn scalar_fusion_reuses_proved_map_results_on_the_backedge() {
+    let w = Workspace::new();
+    let source = r#"pub extern fn fold(scale: u32) -> u32 {
+        let mut data = [0u32; 193];
+        let mut i = 0usize;
+        while i < 193 {
+            data[i] = ((scale >> 16) + (i as u32)) * 37;
+            i = i + 1;
+        }
+        let mut sum = 11u32;
+        i = 0;
+        while i < 191 {
+            let v = data[i + 2] ^ data[i];
+            sum = sum.wrapping_mul(33) ^ v;
+            i = i + 1;
+        }
+        sum
+    }"#;
+    let emit = |src: &str, backend: &str, kind: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend",
+            backend,
+            "--profile=release",
+            "--emit",
+            kind,
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let c = emit(source, "c", "c");
+    assert!(!c.contains("pv_i < UINT32_C(193)"));
+    let (prefix, body) = c.split_once(" < UINT64_C(191)").unwrap();
+    assert_eq!(prefix.matches(" = pv_mul_p_u32(pv_l").count(), 2);
+    assert_eq!(body.matches(" = pv_mul_p_u32(pv_l").count(), 1);
+    let cl = emit(source, "cranelift", "clif");
+    assert!(cl.contains("iconst.i64 191") && !cl.contains("iconst.i64 193"));
+    let ir = emit(source, "llvm", "llvm-ir");
+    assert!(!ir.contains("alloca [776 x i8]"));
+
+    let mut program = format!("{source}\nfn main() -> u32 {{\n");
+    for scale in [0, 65536, 0x83941527, u32::MAX] {
+        let at = |i: u32| ((scale >> 16) + i) * 37;
+        let answer = (0..191).fold(11u32, |s, i| s.wrapping_mul(33) ^ at(i + 2) ^ at(i));
+        program.push_str(&format!(
+            "if fold({scale}u32) != {answer}u32 {{return 1;}}\n"
+        ));
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
+    }
+    for changed in [
+        source.replace("data[i + 2] ^ data[i]", "data[i + 2] ^ data[i + 1]"),
+        source.replace(
+            "data[i + 2] ^ data[i]",
+            "data[i + 2] ^ data[i] ^ data[i + 1]",
+        ),
+        source
+            .replace("i < 191", "i < 190")
+            .replace("i + 2", "i + 3"),
+        source.replace(
+            "let v = data[i + 2] ^ data[i];",
+            "let v = if scale == 0 { data[i + 2] } else { data[i] };",
+        ),
+    ] {
+        assert_ne!(changed, source);
+        assert!(emit(&changed, "c", "c").contains(".data[pv_l"), "{changed}");
+    }
+}
+
+#[test]
+fn scalar_fusion_preserves_initial_values_and_modular_sums() {
+    let w = Workspace::new();
+    let pipeline = r#"#[derive(Copy)]
+struct Pair { a: u32, b: u32 }
+pub extern fn fold(n: u32) -> u32 {
+    let mut data = [0u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        let pair = Pair { a: n >> 7, b: i as u32 };
+        data[i] = pair.a ^ pair.b;
+        i = i + 1;
+    }
+    let mut next = [0u32; 193];
+    i = 0;
+    while i < 193 {
+        let pair = [data[i], n];
+        next[i] = pair[0].wrapping_mul(13);
+        i = i + 1;
+    }
+    let mut sum = 17u32;
+    i = 0;
+    while i < 193 {
+        sum = sum.wrapping_add(next[i]);
+        i = i + 1;
+    }
+    sum
+}
+"#;
+    let complete = r#"pub extern fn fold(n: u32) -> u32 {
+    let mut data = [1234567u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        data[i] = (i as u32).wrapping_add(n);
+        i = i + 1;
+    }
+    data[192]
+}
+"#;
+    let partial = complete.replace("i < 193", "i < 192");
+    let dependent = complete.replace("(i as u32)", "data[i]");
+    let emit = |src: &str| {
+        w.write("fold.prvb", src);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    let c = emit(pipeline);
+    assert_eq!(c.matches(" < UINT64_C(193)").count(), 1);
+    assert!(!c.contains(".data[pv_l"));
+    let (prefix, rest) = c.split_once("pv_continue2:").unwrap();
+    assert!(prefix.contains(" = pv_shr_u32(pv_l"));
+    let (body, suffix) = rest.split_once("pv_break2:").unwrap();
+    assert!(!body.contains("UINT32_C(13)"));
+    assert!(suffix.contains("UINT32_C(13)") && suffix.contains("UINT32_C(17)"));
+    let nonlinear = pipeline.replace("wrapping_add(next[i])", "wrapping_mul(next[i])");
+    let c = emit(&nonlinear);
+    assert!(
+        c.split_once("pv_break2:")
+            .unwrap()
+            .0
+            .contains("UINT32_C(13)")
+    );
+    let proved = pipeline.replace("pair[0].wrapping_mul(13)", "(pair[0] >> 16) * 13");
+    let c = emit(&proved);
+    let body = c
+        .split_once("pv_continue2:")
+        .unwrap()
+        .1
+        .split_once("pv_break2:")
+        .unwrap()
+        .0;
+    assert!(body.contains(" = pv_mul_p_u32(pv_l"));
+    let other_index = pipeline.replace("data[i], n", "data[0], n");
+    assert!(emit(&other_index).contains(".data[pv_l"));
+    let init = "pv_i < UINT32_C(193)";
+    assert!(!emit(complete).contains(init));
+    for src in [&partial, &dependent, &complete.replace("0usize", "1usize")] {
+        assert!(emit(src).contains(init), "{src}");
+    }
+    let mut program = pipeline.to_string();
+    for (name, src) in [
+        ("full", complete),
+        ("partial", &partial),
+        ("prior", &dependent),
+    ] {
+        program.push_str(&src.replace("fold", name));
+    }
+    program.push_str("fn main() -> u32 {");
+    for n in [0, 1, 65537, 0x83941527, u32::MAX] {
+        let expected = (0..193u32).fold(17u32, |sum, i| {
+            sum.wrapping_add(((n >> 7) ^ i).wrapping_mul(13))
+        });
+        for (name, answer) in [
+            ("fold", expected),
+            ("full", n.wrapping_add(192)),
+            ("partial", 1234567),
+            ("prior", n.wrapping_add(1234567)),
+        ] {
+            program.push_str(&format!("if {name}({n}u32) != {answer}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "run",
+            "fold.prvb",
+            "--profile=release",
+            "--backend",
+            backend,
+        ]));
+    }
+}
+
+#[test]
+fn scalar_fusion_guarded_sum_keeps_the_initial_value_and_observable_prefixes() {
+    let w = Workspace::new();
+    let src = r#"pub extern fn fold(n: u32) -> u32 {
+    let mut data = [0u32; 193];
+    let mut i = 0usize;
+    while i < 193 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    let mut sum = n;
+    i = 0;
+    while i < 193 {
+        let j = ((i as u32) ^ 127) as usize;
+        if j < 193 {
+            sum = sum.wrapping_add(data[j]);
+        }
+        i = i + 1;
+    }
+    sum
+}
+"#;
+    let feedback = src
+        .replace("(i as u32) ^", "sum ^")
+        .replace("fold", "feedback");
+    for (source, factored) in [(src, true), (feedback.as_str(), false)] {
+        w.write("guard.prvb", source);
+        success(w.run(&[
+            "build",
+            "guard.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        let c = fs::read_to_string(w.0.join("result")).unwrap();
+        let (body, after) = c.rsplit_once("pv_break1:").unwrap();
+        assert!(!c.contains(".data[pv_l"), "{c}");
+        assert_eq!(after.contains("UINT32_C(17)"), factored, "{c}");
+        assert_eq!(
+            body.rsplit_once("pv_continue1:")
+                .unwrap()
+                .1
+                .contains("UINT32_C(17)"),
+            !factored,
+            "{c}"
+        );
+    }
+    let mut program = format!("{src}\n{feedback}\nfn main() -> u32 {{");
+    for n in [0, 5, 127, u32::MAX] {
+        for name in ["fold", "feedback"] {
+            let mut sum = n;
+            for i in 0..193 {
+                let j = (if name == "fold" { i } else { sum }) ^ 127;
+                if j < 193 {
+                    sum = sum.wrapping_add(j * 17);
+                }
+            }
+            program.push_str(&format!("if {name}({n}u32) != {sum}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("guard.prvb", &program);
+    success(w.run(&["run", "guard.prvb", "--backend=llvm", "--profile=release"]));
+}
+
+#[test]
+fn release_preserves_binary_search_for_all_strides() {
+    let w = Workspace::new();
+    let src = include_str!("../../../../perf/runtime/binarysearch/idiomatic.prvb")
+        .replace("1024", "137")
+        .replace("512", "5")
+        .replace("seed >> 20", "n");
+    for step in [3, 0, u32::MAX] {
+        let code = src.replace("wrapping_mul(3)", &format!("wrapping_mul({step})"));
+        w.write("rank.prvb", &code);
+        success(w.run(&[
+            "build",
+            "rank.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        let c = fs::read_to_string(w.0.join("result")).unwrap();
+        assert!(c.contains("pv_continue2:"), "{c}");
+    }
+    let mut program = format!("{src}\nfn main() -> u32 {{");
+    for n in [0, 1, 2, 3, 4, 407, 408, 409, 410, 411, u32::MAX] {
+        let total = n.div_ceil(3).min(137) * 5;
+        program.push_str(&format!("if bench({n}u32) != {total}u32 {{return 1;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("rank.prvb", &program);
+    success(w.run(&["run", "rank.prvb", "--backend=llvm", "--profile=release"]));
+}
+
+#[test]
+fn release_preserves_guarded_recursive_calls() {
+    let w = Workspace::new();
+    let src = r#"fn ways(n: u32) -> u32 {
+    if n < 2 {
+        return n;
+    }
+    ways(n - 1).wrapping_add(ways(n - 2))
+}
+pub extern fn fold(n: u32) -> u32 {
+    if n > 18 {
+        return 77;
+    }
+    ways(n)
+}
+"#;
+    for code in [
+        src.to_owned(),
+        src.replace("n > 18", "n > 256"),
+        src.replace("return n;", "return n ^ 1;"),
+    ] {
+        w.write("table.prvb", &code);
+        success(w.run(&[
+            "build",
+            "table.prvb",
+            "--backend=llvm",
+            "--profile=release",
+            "--emit=llvm-ir",
+            "-o",
+            "result",
+        ]));
+        let ir = fs::read_to_string(w.0.join("result")).unwrap();
+        assert!(!ir.contains("@pv_table"), "{ir}");
+    }
+    let mut program = format!("{src}\nfn main() -> u32 {{");
+    let (mut a, mut b) = (0, 1);
+    for n in (0..=19).chain([u32::MAX]) {
+        let value = if n > 18 { 77 } else { a };
+        (a, b) = (b, a + b);
+        program.push_str(&format!("if fold({n}u32) != {value}u32 {{return 1;}}\n"));
+    }
+    program.push_str("0 }");
+    w.write("table.prvb", &program);
+    success(w.run(&["run", "table.prvb", "--backend=llvm", "--profile=release"]));
+}
+
+#[test]
+fn scalar_fusion_preserves_multiple_results_and_early_exits() {
+    let w = Workspace::new();
+    let src = r#"pub extern fn stats(n: u32) -> u32 {
+    let mut data = [0u32; 137];
+    let mut i = 0usize;
+    while i < 137 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    let mut total = n;
+    let mut squares = 1u32;
+    i = 0;
+    while i < 137 {
+        let v = data[i];
+        total = total.wrapping_add(v);
+        squares = squares.wrapping_add(v.wrapping_mul(v));
+        i = i + 1;
+    }
+    squares ^ total
+}
+"#;
+    let early = r#"pub extern fn find(n: u32) -> u32 {
+    let mut data = [0u32; 137];
+    let mut i = 0usize;
+    while i < 137 {
+        data[i] = (i as u32).wrapping_mul(17);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 137 {
+        if data[i] == n {
+            return i as u32;
+        }
+        i = i + 1;
+    }
+    137
+}
+"#;
+    let emit = |code: &str| {
+        w.write("fold.prvb", code);
+        success(w.run(&[
+            "build",
+            "fold.prvb",
+            "--backend=c",
+            "--profile=release",
+            "--emit=c",
+            "-o",
+            "result",
+        ]));
+        fs::read_to_string(w.0.join("result")).unwrap()
+    };
+    for code in [src, early] {
+        let c = emit(code);
+        assert_eq!(c.matches(" < UINT64_C(137)").count(), 1);
+        assert!(!c.contains(".data[pv_l"));
+    }
+    // A finalizer observing the array, a partial fill, or a write through
+    // the consumer cannot silently lose the private storage.
+    for code in [
+        src.replace("squares ^ total", "squares ^ total ^ data[0]"),
+        early.replacen("i < 137", "i < 136", 1),
+        src.replace("let v = data[i];", "let v = data[i]; data[i] = total;"),
+    ] {
+        assert!(emit(&code).contains(".data[pv_l"));
+    }
+    let mut program = format!("{src}\n{early}\nfn main() -> u32 {{");
+    for n in [0, 1, 17, 85, 2312, 2329, u32::MAX] {
+        let mut total = n;
+        let mut squares = 1u32;
+        let mut at = 137;
+        for i in 0..137u32 {
+            let v = i * 17;
+            total = total.wrapping_add(v);
+            squares += v * v;
+            if v == n {
+                at = i;
+            }
+        }
+        for (name, value) in [("stats", squares ^ total), ("find", at)] {
+            program.push_str(&format!("if {name}({n}u32) != {value}u32 {{return 1;}}\n"));
+        }
+    }
+    program.push_str("0 }");
+    w.write("fold.prvb", &program);
+    success(w.run(&["run", "fold.prvb", "--backend=llvm", "--profile=release"]));
 }

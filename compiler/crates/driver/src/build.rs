@@ -378,6 +378,7 @@ fn build(
             options.json,
         )
     };
+    let planning = proverb_erase::chapter13::Planning::for_release(options.release);
     let executable;
     let ordinary;
     let (ir, entry) = if options.needs_entry() {
@@ -398,7 +399,13 @@ fn build(
             })?;
         executable = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
+                entry.erase_planned(
+                    options.target,
+                    policy,
+                    options.threads,
+                    &source.foreign,
+                    planning,
+                )
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
@@ -406,6 +413,7 @@ fn build(
         ordinary = timings
             .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
+                    .with_planning(planning)
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
@@ -573,7 +581,8 @@ fn emit(
                 .measure("backend-prepare", || {
                     proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
-                .map_err(|error| preparation_error(error, loaded, options))?;
+                .map_err(|error| preparation_error(error, loaded, options))?
+                .with_scalar_fusion(options.release);
             let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
@@ -642,17 +651,21 @@ fn emit(
                         retain_ir: options.emit == Emit::LlvmIr,
                     };
                     let started = std::time::Instant::now();
-                    let result = match entry {
-                        Some(entry) => proverb_backend_llvm::emit_executable_prepared(
-                            &prepared, &native, entry,
-                        ),
-                        None => proverb_backend_llvm::emit_prepared(&prepared, &native),
-                    }
+                    let result = proverb_backend_llvm::emit_for_cpu(
+                        &prepared,
+                        &native,
+                        entry,
+                        options.target_cpu.unwrap_or_default(),
+                    )
                     .map_err(|error| {
                         timings.add("codegen-llvm", started.elapsed().as_secs_f64() * 1000.0);
                         backend_error(error)
                     })?;
                     timings.add("codegen-llvm", result.lower_ms);
+                    timings.work("runtime-ir-pack", result.packing_ms);
+                    if result.analysis_ms > 0.0 {
+                        timings.work("runtime-ir-optimize", result.analysis_ms);
+                    }
                     timings.add("llvm-verify", result.verify_ms);
                     timings.add("llvm-optimize", result.optimize_ms);
                     timings.add("llvm-object", result.object_ms);

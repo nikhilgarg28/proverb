@@ -1,0 +1,25 @@
+// Largest drop from a running peak in fixed-point prices.
+fn distance(x: &[u32; 4093]) -> u32 {
+    let mut prices = [0u32; 4093];
+    let mut i = 0usize;
+    while i < 4093 {
+        prices[i] = x[i] >> 8;
+        i = i + 1;
+    }
+    let mut peak = 0u32;
+    let mut loss = 0u32;
+    i = 0;
+    while i < 4093 {
+        let price = prices[i];
+        if price > peak {
+            peak = price;
+        } else {
+            let d = peak - price;
+            if d > loss {
+                loss = d;
+            }
+        }
+        i = i + 1;
+    }
+    loss
+}

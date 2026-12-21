@@ -1,0 +1,31 @@
+// Sum absolute deviations from the stream mean.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 3072];
+    let mut seed = n;
+    let mut i = 0usize;
+    while i < 3072 {
+        seed = seed.wrapping_mul(214013).wrapping_add(2531011);
+        data[i] = seed >> 17;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 3072 {
+        sum = sum.wrapping_add(data[i]);
+        i = i + 1;
+    }
+    let mean = sum / 3072;
+    i = 0;
+    sum = 0;
+    while i < 3072 {
+        let v = data[i];
+        let d = if v >= mean {
+            v - mean
+        } else {
+            mean - v
+        };
+        sum = sum.wrapping_add(d);
+        i = i + 1;
+    }
+    sum
+}

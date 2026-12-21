@@ -1,0 +1,35 @@
+// Fold per-batch counts into a checksum of circular bin indices.
+fn accepted(n: u32) -> (r: u32) gives(@(r < 128)) {
+    let mut seed = n;
+    let mut i = 0u32;
+    let mut hits = 0u32;
+    let mut progress: @(hits <= i) = _;
+    let mut limit: @(i < 128) = _;
+    while i < 127 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed < 2147483648 {
+            hits = hits + 1;
+            i = i + 1;
+            progress = _;
+            limit = _;
+        } else {
+            i = i + 1;
+            progress = _;
+            limit = _;
+        }
+    }
+    hits
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut total = 0u32;
+    let mut seed = n;
+    let mut i = 0u32;
+    while i < 128 {
+        seed = seed.wrapping_mul(22695477).wrapping_add(1);
+        let bin = accepted(seed) % 131;
+        total = total.wrapping_add(bin);
+        i = i + 1;
+    }
+    total
+}

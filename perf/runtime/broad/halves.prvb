@@ -1,0 +1,39 @@
+// For odd x = 2q+1, (3x+1)/2 = 3q+2. The original 6q+4 must fit
+// before division. That is equivalent to q <= (u32::MAX - 4) / 6.
+fn length(start: u32) -> u32 {
+    let mut x = start;
+    let mut count = 0u32;
+    while x > 1 {
+        let odd = x % 2;
+        x >>= 1;
+        if odd != 0 {
+            if x > 715827881 {
+                return 4294967295;
+            }
+            x = 3 * x + 2;
+        }
+        let (next, over) = count.overflowing_add(1 + odd);
+        if over {
+            return 4294967295;
+        }
+        count = next;
+    }
+    count
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n > 100000 {
+        return 4294967295;
+    }
+    let mut total = 0u32;
+    let mut i = 2u32;
+    while i <= n {
+        let (next, over) = total.overflowing_add(length(i));
+        if over {
+            return 4294967295;
+        }
+        total = next;
+        i = i + 1;
+    }
+    total
+}

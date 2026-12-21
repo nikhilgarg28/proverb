@@ -1,13 +1,72 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the comparison after
+[Iterator workloads with LLVM hints alone and the full pipeline](iterators/README.md)
+
+[Compiler cleanup and checker costs](streams/apps/COST.md)
+
+[Historical byte scans and LLVM mask reductions](streams/SCANS.md)
+
+[Ten handwritten kernels and replay on real inputs](streams/LANES.md)
+
+[Planning before proof erasure, compile costs and runtime controls](PLANNING.md)
+
+[Scoped Core facts and Rust pointer attributes](ORDERS.md)
+
+[Checked guard folding and LLVM borrow attributes](GUARDS.md)
+
+[Matched JSON parsers, single-pass loops and DEFLATE bounds](streams/JSON.md)
+
+[Packed codegen costs and rewrite coverage in larger programs](PACKED.md)
+
+[Proof transfer, map compile time and paired runtime measurements](TRANSFER.md)
+
+Reproducible single-threaded integer benchmarks. See the
+[DEFLATE algorithms and matched Rust controls](streams/CODECS.md),
+[whole-buffer DEFLATE, zlib, JSON and resizing map study](streams/README.md),
+[77-program comparison against Rust and GCC](LANGUAGES.md),
+[full handwritten comparison and remaining gaps](COVERAGE.md),
+[shared pipeline rewrites and per-case assembly comparisons](PIPELINE.md),
+[rolling reuse and LLVM object comparisons](ROLLING.md),
+[portable scalar rewrites across C, Cranelift and LLVM](PORTABLE.md),
+[uneven lengths, multipass diffusion and AVX2](STENCILS.md),
+[sliding windows, lane widths and assembly comparisons](WINDOWS.md),
+[threshold reductions and unrolling experiments](THRESHOLDS.md),
+[shared optimization stage, planning cost and next patterns](OPTIMIZATION.md),
+[external arrays, fused loops and narrowed reductions](external/README.md),
+[hand-written assembly comparison and LLVM vector lowering](hand/README.md),
+[34-program comparison, search alternatives and frontend latency](STREAMING.md),
+[expanded suite, holdouts and release build times](BROAD.md),
+[assembly comparison](ASSEMBLY.md),
+[idiomatic comparison and optimization decisions](OPPORTUNITIES.md),
+[inlining and loop unrolling milestone](INLINING.md),
+[range and enum experiments](RANGES.md),
+[proof-directed code generation](PROOFS.md), [the CPU and LLVM
+comparison](TARGETS.md), [the fixed-array and
+proved arithmetic results](ARRAYS.md), [the comparison after
 integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 [the original comparison](REPORT.md) for the compiler at PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
 implementation is substituted for Proverb work.
 
-The workloads are Fibonacci, Ackermann with first argument 3, and the sum of
+The [broader suite](proofs/broad.py) runs the ten original idiomatic
+programs plus 24 [matched source triples](broad/). It reuses the
+same harness and adds independent checks and a split between tuning
+examples and holdouts. Run it with LLVM 23 selected.
+
+```sh
+python3 perf/runtime/proofs/broad.py compiler/target/release/proverb --validate-only
+python3 perf/runtime/proofs/broad.py compiler/target/release/proverb --target native > broad.csv
+```
+
+The optional `--experiments` flag includes adaptive loop, arithmetic and
+search controls. Use `--streaming` to select only the 12 new nonrecursive
+programs and `python3 perf/runtime/proofs/score.py broad.csv` to summarize
+paired ratios across input distributions. These comparisons have their own
+CSV so that expanding coverage
+leaves the historical series and its workload definitions intact.
+
+The original workloads are Fibonacci, Ackermann with first argument 3, and the sum of
 Collatz stopping times for starts 1 through N. Fibonacci and Ackermann are
 listed by https://github.com/trizen/language-benchmarks. Collatz is included in
 https://github.com/CanuteTheGreat/language-benchmarks. These are original
@@ -16,28 +75,75 @@ or reproductions of the websites' published scores.
 
 `idiomatic` means a straightforward implementation of the benchmark recurrence
 (or stopping-time loop), written using each language's ordinary constructs.
-The optimized variants were selected by measurements:
+The original optimized variants came from screening. The refreshed Collatz comparison fixes the table layout across languages.
 
 | Workload | C | Rust | Proverb |
 |---|---|---|---|
 | Fibonacci | Fast doubling | Two steps per iteration | Two steps per iteration |
 | Ackermann A(3,n) | Closed form with a shift | Closed form with a shift | Closed form with a shift |
-| Collatz total stopping times | Memoization within each call | Memoization within each call | Combine odd steps with their following even step |
+| Collatz total stopping times | Fixed-array memoization | Fixed-array memoization | Fixed-array memoization |
 
-Collatz memoization uses a dynamically sized table in C and Rust. Allocation
-and freeing are included in the timed kernel. Proverb combines odd and even
-steps without the table, which requires source array support.
+The additional Fibonacci `proved` variant uses the same paired loop in all
+three languages. It bounds both incoming values by u32::MAX / 3, enough for
+both additions since the larger result is a + 2b. The input limit guarantees
+at most 23 iterations. At the start of the last iteration the two values are
+at most F(44) and F(45), both within this bound. The Proverb checker can
+use the local guard to prove both additions. The original optimized
+Proverb variant requests overflow flags explicitly.
 
-The optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
-not solely a compiler optimization. No fixed answer tables are used.
+All three optimized Collatz implementations walk until the first smaller
+start, then add its cached stopping time. They combine each odd step with the
+following even step and use a zero-initialized local array of 100,001 u32s.
+Setup is inside each call. Allow at least 400,004 bytes plus stack overhead.
+Proverb checks overflow and proves the table indices in range. The
+`legacy` row reproduces the previous comparison exactly. C and Rust
+allocate a dynamic table and Proverb walks the fused trajectory without
+memoization. Compare Proverb legacy to optimized to measure the algorithm
+change. Use optimized across languages to compare the same work.
 
-The supported input domains use u32 throughout: Fibonacci 0..46, Ackermann
+The optimized variants solve the same problem with different amounts of work.
+Compare languages within a row. Changing the algorithm can account for a
+large part of an idiomatic-to-optimized speedup. No fixed answer tables are used.
+
+The original input domains use u32 throughout: Fibonacci 0..46, Ackermann
 n=0..12, and Collatz N=0..100000. Only those domains are benchmarked. On this
 Collatz domain all trajectory values fit u32 (validated independently using
-Python integers). The limited source fragment excludes general arrays,
-allocation-heavy and floating-point benchmarks, so this is not a general
-language ranking. "Optimized" means tuned implementations tested here, not a
-claim that no better algorithm or implementation exists.
+Python integers). These kernels do not cover general allocation, floating point or application
+throughput. An optimized variant tests a specific hypothesis. Either variant
+can win.
+
+## Matched workloads
+
+These additional rows use the same algorithm in all languages. The first
+six workloads adapt the benchmark sources and Python references from
+[PR #226](https://github.com/nikhilgarg28/proverb/pull/226) at
+[`b5b0fe7e3`](https://github.com/nikhilgarg28/proverb/commit/b5b0fe7e3dd8950d9e12dfce788bbab303848431).
+They run on main without that branch’s compiler changes.
+
+| Workload | Timed input | Idiomatic | Optimized | Additional control |
+|---|---|---|---|---|
+| sieve | 32,768 | Eratosthenes | Skip even candidates and multiples | `odd` stores one byte per odd number and separates counting. `usize` uses pointer-width indices in all three languages |
+| matmul | seed | 32 × 32, i-j-k | i-k-j for contiguous updates | `pairs` updates two rows per pass |
+| dot | seed | 1,024 products | Two accumulators | |
+| quicksort | seed | 512 keys, last pivot | Insertion sort for up to 12 keys | |
+| binarysearch | seed | 512 lower bounds in 1,024 keys | Descending powers of two | |
+| fnv1a | 65,536 bytes | Repeating bytes 0 through 255 | Four bytes per iteration and a tail | |
+| histogram | seed | Count all bytes in 4,096 words | Separate 256-bin tables for each byte position and combine | |
+
+The seed is 123456789. Each call starts from its input and includes all setup.
+Successive words use `seed * 1664525 + 1013904223` modulo 2^32. Dot and
+matrix inputs alternate draws of the high 16 bits. Sorting uses the high
+16 bits and lower bound uses the high 12 against multiples of three.
+The histogram exercises `u8::truncate` and data-dependent writes. Matrix,
+sort and histogram fold every output in order with multiplier 31, starting
+at zero. Arithmetic on accumulated results wraps modulo 2^32. Indices
+are checked or proved in range. The checked Rust build still wraps when
+the source explicitly requests wrapping.
+
+Seed workloads accept every u32. Sieve and FNV-1a return u32::MAX above
+their listed limits in all three languages. The independent Python oracles
+use trial division, arbitrary-precision sums, sorting, rank arithmetic,
+a bytewise hash and counting bytes from the packed words.
 
 The common C harness obtains input from argv, calls separately compiled
 kernels without LTO, checks every result against expected values, and times
@@ -48,20 +154,25 @@ harness/call overhead; this cost is reported and never subtracted.
 
 `run.py` compiles C at GCC O3, Rust at rustc O3, Proverb dev at Cranelift none,
 and Proverb release at LLVM O3. A Rust O3 build with overflow checks enabled
-is an additional control: Proverb retains arithmetic checks in both profiles,
-while ordinary C unsigned arithmetic and Rust release arithmetic wrap.
-All chosen inputs are overflow-free. Compiler versions and exact commands
-are recorded. All targets use baseline x86-64; no LTO, PGO or parallelism.
+is an additional control. The original three Proverb workloads retain
+explicit overflow handling in both profiles. Their valid inputs are
+overflow-free. The new workloads include intentional modular arithmetic. Compiler versions and exact commands
+are recorded. Release targets default to baseline x86-64. Add `--target-cpu native` to
+compile all the release kernels for the build host, including both Rust
+controls. The common harness stays portable and Cranelift always selects
+host features. There is no LTO, PGO or parallel execution.
 
-The exported Proverb kernels cannot request the root permission to abort.
-They reserve `4294967295` for out-of-domain inputs and arithmetic failure.
+Exported Proverb kernels cannot request the root permission to abort.
+The three original workloads reserve `4294967295` for out-of-domain inputs and arithmetic failure.
 No valid result collides with it. The largest results are Fibonacci(46)
 = 1,836,311,903, Ackermann(3, 12) = 32,765 and the total stopping time
 through 100,000 = 10,753,840. The suite oracle checks the recorded
-results independently. The runner tests
+results independently. For these three workloads the runner checks
 each Proverb export at its first invalid input and at the maximum u32
-value outside the timed loop. C and Rust retain their abort behavior.
-The historical timings predate the explicit overflow checks in these
+outside the timed loop. C and Rust retain their original abort behavior
+except on the new Fibonacci `proved` row, where all three return and test
+the same sentinel.
+The earliest timings predate the explicit overflow checks in these
 Proverb sources. Rebenchmark before drawing conclusions about their cost.
 
 Measurements pin child processes to one allowed CPU, warm each configuration,
@@ -70,7 +181,7 @@ checksums, build logs, source hashes, host data and compilation commands are
 retained. Results report median time per kernel call and interquartile range.
 Very small optimized kernels can be dominated by call/harness overhead.
 
-Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
+Run from the repository root (requires Python 3, cc, rustc and [LLVM 23 or an explicit LLVM 19 library](../../compiler/crates/backend_llvm/README.md)):
 
 ```sh
 source /workspace/proverb-env.sh  # only in the managed development workspace
@@ -99,7 +210,8 @@ implementations, not a selection of the lowest individual samples.
 To add a workload, add its `idiomatic` and `optimized` sources in C, Rust and
 Proverb under its ID, then add an independently checked answer set to the
 manifest and its oracle test to `test_history.py`. The current harness accepts
-`u32 -> u32` kernels. Inputs or source changes start a new report series.
+`u32 -> u32` kernels. Inputs or source changes start a new report series. List any additional same-input
+controls in `extra_variants`. They also run the optimized checks.
 
 Record a run, like the compile-time log:
 
@@ -145,8 +257,9 @@ Each record contains:
   separately as `prepare-std`.
 - Optional separate process profiles, including unavailable status/reasons.
 
-The ratio labels distinguish a shared algorithm with differing overflow policies
-from the best tested implementations, which may use different algorithms. C
+The ratio labels distinguish matched algorithms, the original workloads
+with different overflow policies, tuned Fibonacci implementations and the
+historical Collatz comparison. Each ratio uses C for the same variant. C
 compiler changes can change the denominator. A C ratio reduces some machine
 variation; it is not a machine-independent language score.
 
@@ -168,7 +281,7 @@ start. Unavailable data is `null`; observed MHz is a snapshot, not an average of
 the timed interval. Observed frequency, runner identity and job-specific cgroup directory names
 are excluded from the configuration fingerprint. Kernel, affinity, quotas and other recorded
 configuration changes alter it. Compilation target features are separate from
-host-supported ISA features; this suite currently builds baseline x86-64 Linux.
+host-supported ISA features; the runner supports portable and native x86-64 Linux.
 
 ## Counters
 
@@ -202,8 +315,8 @@ python3 perf/runtime/report.py --machine <configuration-fingerprint> \
 Reports are standalone HTML with charts and tables. Metrics are `time`, `ratio`
 and `compile`. Series separate machine identity/configuration, workload and
 source hashes, harness, target/build settings and C/Rust toolchain versions.
-Compiler revisions vary within a series; changing LLVM as part of a compiler
-upgrade is intentionally visible. A single observation produces one point,
+Compiler revisions vary within a series. The release CPU selection and
+Proverb LLVM version separate series. A single observation produces one point,
 not an invented trend. Report files can be generated from any saved log.
 
 `.github/workflows/runtime.yml` validates all configurations on pull requests.
@@ -221,7 +334,7 @@ The default hosted runner provides exploratory data, not a performance gate.
 To use a dedicated machine, set repository variables `RUNTIME_BENCH_RUNNER` to
 a JSON runner label/list, for example `["self-hosted","linux","x64","proverb-bench"]`,
 and `RUNTIME_BENCH_RUNNER_ID` to its stable name. Provision Python 3.10+, a C
-compiler, Rust, LLVM 19 and optional perf/Valgrind there. PR code always runs
+compiler, Rust with rustup and optional perf/Valgrind there. CI selects LLVM 23 from Rust. PR code always runs
 on a hosted runner; only trusted main-branch measurements use that setting.
 No dedicated runner or repository settings are provisioned by this PR.
 

@@ -1,0 +1,42 @@
+// Count accepted events before an early stop and fold circular bin indices.
+fn accepted(n: u32) -> (r: u32) gives(@(r < 32)) {
+    let mut seed = n;
+    let mut i = 0u32;
+    let mut hits = 0u32;
+    let mut progress: @(hits <= i) = _;
+    let mut limit: @(i < 32) = _;
+    while i < 31 {
+        if seed < 1073741824 {
+            break;
+        }
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if seed < 2147483648 {
+            hits = hits + 1;
+            i = i + 1;
+            progress = _;
+            limit = _;
+        } else {
+            i = i + 1;
+            progress = _;
+            limit = _;
+        }
+    }
+    hits
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut total = 0u32;
+    let slots = (n >> 8) & 255;
+    if slots < 32 {
+        return 0;
+    }
+    let mut seed = n;
+    let mut i = 0u32;
+    while i < 4096 {
+        seed = seed.wrapping_mul(22695477).wrapping_add(1);
+        let bin = accepted(seed) % slots;
+        total = total.wrapping_add(bin);
+        i = i + 1;
+    }
+    total
+}

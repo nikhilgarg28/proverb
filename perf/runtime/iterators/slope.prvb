@@ -1,0 +1,13 @@
+fn project(v: u32) -> u32 {
+    65535 - (v >> 16)
+}
+
+// Adjacent differences of a normalized series, folded in order.
+fn distance(x: &[u32; 2039]) -> u32 {
+    let mut sum = 1u32;
+    for i in 0usize..2038usize {
+        let d = project(x[i + 1]).wrapping_sub(project(x[i]));
+        sum = sum.wrapping_mul(33) ^ d;
+    }
+    sum
+}

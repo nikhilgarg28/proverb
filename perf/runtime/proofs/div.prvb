@@ -1,0 +1,17 @@
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0u32;
+    let mut total = 0i32;
+    while i < 32768 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let num = i16::truncate(seed) as i32;
+        let den = i8::truncate(seed >> 16) as i32;
+        if den != 0 {
+            if num > -2147483648 {
+                total = total.wrapping_add(num / den);
+            }
+        }
+        i = i + 1;
+    }
+    u32::truncate(total)
+}

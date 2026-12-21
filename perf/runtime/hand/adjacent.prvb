@@ -1,0 +1,19 @@
+// Fuse generation and reduction. Recompute the shared input in each pair.
+pub extern fn bench(n: u32) -> u32 {
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 8191 {
+        let x = (i as u32).wrapping_mul(n);
+        let y = x.wrapping_add(n);
+        let a = (x ^ (x >> 13)) >> 24;
+        let b = (y ^ (y >> 13)) >> 24;
+        let d = if a >= b {
+            a.wrapping_sub(b)
+        } else {
+            b.wrapping_sub(a)
+        };
+        sum = sum.wrapping_add(d);
+        i = i + 1;
+    }
+    sum
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May a second invocation use the initial index bound?",
+  "spec": [
+    "elab.capture.facts"
+  ],
+  "rfc": "0091",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn twice(f: ||) { f(); f(); }\nfn test(xs: &[u32; 1]) { let mut k = 0usize; twice([&xs, &mut k] || { let value = xs[k]; k = 1usize; }); }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "bound"
+  }
+}

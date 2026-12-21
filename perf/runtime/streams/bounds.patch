@@ -1,0 +1,54 @@
+--- boundmap.prvb
++++ boundmap.prvb
+@@ -2,3 +2,3 @@
+ // a fixed arena. Each slot packs a full u32 key and a nonzero count.
+-fn insert(slots: &mut [u64; 262144], size: u32, key: u32, add: u32) -> u32 {
++fn insert(slots: &mut [u64; 262144], size: u32, key: u32, add: u32) -> u32 needs(@(size <= 131072)) {
+     if size == 0 {
+@@ -9,6 +9,3 @@
+     while index < size {
+-        let pos = size.wrapping_add(index) as usize;
+-        if pos >= 262144 {
+-            return 0;
+-        }
++        let pos = (size + index) as usize;
+         let old = slots[pos];
+@@ -25,8 +22,6 @@
+ fn grow(slots: &mut [u64; 262144], size: u32) -> u32 {
+-    let next = size.wrapping_mul(2);
++    if size > 65536 { return 0; }
++    let next = size + size;
+     let mut i = size as usize;
+     while i < (next as usize) {
+-        if i >= 262144 {
+-            return 0;
+-        }
+         let old = slots[i];
+@@ -49,2 +44,3 @@
+     let mut size = 1024u32;
++    let mut bound: @(size <= 131072) = _;
+     let mut used = 0u32;
+@@ -69,5 +65,6 @@
+                 size = grow(&mut slots, size);
+-                if size == 0 {
++                if size == 0 || size > 131072 {
+                     return 4294967295;
+                 }
++                bound = _;
+             }
+--- ordered.prvb
++++ ordered.prvb
+@@ -112,8 +112,8 @@
+     let mut src = i - d;
++    let mut order: @(src <= i) = _;
+     while i < end {
+-        if src < 2097152 {
+-            y[i] = y[src];
+-        }
+-        src = src.wrapping_add(1);
+-        i = i + 1;
++        y[i] = y[src];
++        src = src + 1;
++        i = i + 1;
++        order = _;
+     }
