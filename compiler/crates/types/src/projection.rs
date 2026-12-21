@@ -4,8 +4,8 @@ use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Std, Store, Ty};
 
 /// Resolve only by the complete head. The implementation being checked
-/// may be generic in its own parameter space. Other matches have to be
-/// monomorphic, unique and exact, without guessing a substitution.
+/// and a required supertrait with identical binders share a parameter
+/// space. No other generic head can be used without a substitution.
 fn exact<'a>(
     sigs: &'a Sigs,
     own: Option<ImplId>,
@@ -16,13 +16,47 @@ fn exact<'a>(
     let impls = sigs.impls.unrecorded();
     let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
         let imp = &impls[i.0 as usize];
-        ((imp.generics.is_empty() || own == Some(i))
-            && imp.self_ty == receiver
-            && imp.interface_args.as_deref() == Some(arguments))
+        if imp.self_ty != receiver || imp.interface_args.as_deref() != Some(arguments) {
+            return None;
+        }
+        (imp.generics.is_empty()
+            || own == Some(i)
+            || (arguments.is_empty()
+                && own.is_some_and(|current| {
+                    exact_supertrait(sigs, &impls[current.0 as usize], id, imp)
+                })))
         .then_some(imp)
     });
     let found = matches.next()?;
     matches.next().is_none().then_some(found)
+}
+
+/// A required supertrait on Self supplies the evidence for this projection.
+/// Only reuse the value directly if the receiver and its binders coincide.
+fn exact_supertrait(
+    sigs: &Sigs,
+    current: &ImplSig,
+    id: proverb_resolve::ItemId,
+    candidate: &ImplSig,
+) -> bool {
+    let Some((proverb_resolve::Def::Item(owner), _)) = &current.interface else {
+        return false;
+    };
+    let binder = |p: &crate::items::Generic| (p.kind, p.opaque_index);
+    candidate.self_ty == current.self_ty
+        && candidate.interface_indices.is_empty()
+        && candidate
+            .generics
+            .iter()
+            .map(binder)
+            .eq(current.generics.iter().map(binder))
+        && sigs.traits.get(owner).is_some_and(|tr| {
+            tr.bounds.iter().any(|b| {
+                b.interface == id
+                    && b.arguments.is_empty()
+                    && matches!(sigs.interner.kind(b.receiver), Kind::Param(0))
+            })
+        })
 }
 
 /// A concrete projection can be exported as its type. This lets
@@ -118,9 +152,9 @@ pub(crate) fn model_projection(sigs: &Sigs, store: &mut impl Store, t: Ty) -> Op
     Some(store.mk(Kind::Associated(model, member, args)))
 }
 
-/// Each projection in `t` whose implementation is a single non-generic
-/// implementation, a declaration-wide model replacement, or `own` (the
-/// implementation being checked) reduces to its associated value.
+/// Reduce projections with a single non-generic implementation, a
+/// declaration-wide model replacement, the current implementation
+/// (`own`), or an exact supertrait of that implementation.
 /// The trait solver cannot represent every
 /// projection (a logical associated type, a trait whose `Self` must have a
 /// model); such a projection still has the value of an exactly known

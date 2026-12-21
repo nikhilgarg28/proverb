@@ -30,7 +30,7 @@ fn repeat_with<A, F: Produce<A>>(f: F) -> Iter<RepeatWith<A, F>, A> {
     Iter { source: RepeatWith { f } }
 }
 
-fn zip<A, I: Iterator<Item = A>, J: Iterator<Needs = ()>>(first: Iter<I, A>, second: J) -> Iter<
+fn zip<A, I: Iterator<Item = A>, J: Iterator>(first: Iter<I, A>, second: J) -> Iter<
     Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
     (A, J::Item),
 > {
@@ -259,10 +259,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A>
-    where R: Comparison
-        needs(&I::Needs)
-    {
+    fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -280,10 +277,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn max_by<R>(self, f: |&A, &A| -> R) -> Option<A>
-    where R: Comparison
-        needs(&I::Needs)
-    {
+    fn max_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -301,10 +295,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool
-    where R: Comparison
-        needs(&I::Needs)
-    {
+    fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut prev = match it.next() {
             None => return true,
@@ -334,26 +325,26 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         product_items<I, A>(self.source)
     }
 
-    fn chain<J: Iterator<Item = A, Needs = ()>>(self, second: J) -> Iter<Chain<I, A, J>, A> {
+    fn chain<J: Iterator<Item = A>>(self, second: J) -> Iter<Chain<I, A, J>, A> {
         Iter { source: Chain { source: self.source, second, first_done: false } }
     }
 
-    fn zip<J: Iterator<Needs = ()>>(self, second: J) -> Iter<
+    fn zip<J: Iterator>(self, second: J) -> Iter<
         Zip<I, A, J, J::Item, (A, J::Item), TuplePair>,
         (A, J::Item),
     > {
         Iter { source: Zip { source: self.source, second, pairing: TuplePair {} } }
     }
 
-    fn rev(self) -> Iter<Rev<I, A>, A> where I: Back<A> {
+    fn rev(self) -> Iter<Rev<I, A>, A> where I: Back {
         Iter { source: Rev { source: self.source } }
     }
 
-    fn next_back(&mut self) -> Option<A> where I: Back<A> needs(&I::Needs) {
+    fn next_back(&mut self) -> Option<A> where I: Back needs(&I::Needs) {
         self.source.next_back()
     }
 
-    fn nth_back(&mut self, index: usize) -> Option<A> where I: Back<A> needs(&I::Needs) {
+    fn nth_back(&mut self, index: usize) -> Option<A> where I: Back needs(&I::Needs) {
         let mut n = index;
         loop {
             if n == 0usize {
@@ -368,7 +359,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn try_rfold<R, B = A>(&mut self, initial: B, f: |B, A| -> R) -> R
-    where R: Fallible<B>, I: Back<A>
+    where R: Fallible<B>, I: Back
         needs(&I::Needs)
     {
         let mut acc = initial;
@@ -395,10 +386,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         self.source.len() == 0usize
     }
 
-    fn rfold<B = A>(self, initial: B, f: |B, A| -> B) -> B
-    where I: Back<A>
-        needs(&I::Needs)
-    {
+    fn rfold<B = A>(self, initial: B, f: |B, A| -> B) -> B where I: Back needs(&I::Needs) {
         let mut it = self.source;
         let mut n = initial;
         loop {
@@ -411,7 +399,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn rfind(&mut self, f: |&A| -> bool) -> Option<A> where I: Back<A> needs(&I::Needs) {
+    fn rfind(&mut self, f: |&A| -> bool) -> Option<A> where I: Back needs(&I::Needs) {
         loop {
             match self.source.next_back() {
                 None => return None,
@@ -616,10 +604,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn min_by_key<R>(self, f: |&A| -> R) -> Option<A>
-    where R: PartialOrd
-        needs(&I::Needs)
-    {
+    fn min_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -640,10 +625,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn max_by_key<R>(self, f: |&A| -> R) -> Option<A>
-    where R: PartialOrd
-        needs(&I::Needs)
-    {
+    fn max_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -664,10 +646,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn is_sorted_by_key<R>(self, f: |&A| -> R) -> bool
-    where R: PartialOrd
-        needs(&I::Needs)
-    {
+    fn is_sorted_by_key<R>(self, f: |&A| -> R) -> bool where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut prev = match it.next() {
             None => return true,
@@ -718,10 +697,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    fn try_for_each<R>(&mut self, f: |A| -> R) -> R
-    where R: Fallible<()>
-        needs(&I::Needs)
-    {
+    fn try_for_each<R>(&mut self, f: |A| -> R) -> R where R: Fallible<()> needs(&I::Needs) {
         loop {
             match self.source.next() {
                 None => return <R as Fallible<()>>::finish(()),
@@ -746,7 +722,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn flatten(self) -> Iter<Flatten<I, A, <A as Iterator>::Item>, <A as Iterator>::Item>
-    where A: Iterator<Needs = ()>
+    where A: Iterator
     {
         Iter { source: Flatten { source: self.source, inner: None } }
     }
@@ -756,7 +732,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
     }
 
     fn rposition(&mut self, f: |&A| -> bool) -> Option<usize>
-    where I: Back<A> + ExactSize
+    where I: Back + ExactSize
         needs(&I::Needs)
     {
         loop {
@@ -1060,7 +1036,7 @@ impl<A, I: Iterator<Item = A>> Iterator for StepBy<I, A> {
     }
 }
 
-impl<A, I: Iterator<Item = A>, J: Iterator<Item = A, Needs = ()>> Iterator for Chain<I, A, J> {
+impl<A, I: Iterator<Item = A>, J: Iterator<Item = A>> Iterator for Chain<I, A, J> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.first_done {
             return self.second.size_hint();
@@ -1069,7 +1045,7 @@ impl<A, I: Iterator<Item = A>, J: Iterator<Item = A, Needs = ()>> Iterator for C
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, J::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if !self.first_done {
@@ -1090,20 +1066,20 @@ impl<A, B> Pairing<A, B, (A, B)> for TuplePair {
     }
 }
 
-impl<
+impl<A, I: Iterator<Item = A>, B, J: Iterator<Item = B>, C, F: Pairing<A, B, C>> Iterator for Zip<
+    I,
     A,
-    I: Iterator<Item = A>,
+    J,
     B,
-    J: Iterator<Item = B, Needs = ()>,
     C,
-    F: Pairing<A, B, C>,
-> Iterator for Zip<I, A, J, B, C, F> {
+    F,
+> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         min_hints(self.source.size_hint(), self.second.size_hint())
     }
 
     fn next(&mut self) -> (item: Option<C>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, J::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -1116,7 +1092,7 @@ impl<
     }
 }
 
-impl<A, I: Iterator<Item = A> + Back<A>> Iterator for Rev<I, A> {
+impl<A, I: Iterator<Item = A> + Back> Iterator for Rev<I, A> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.source.size_hint()
     }
@@ -1275,9 +1251,9 @@ impl<A, I: Iterator<Item = A> + Restart> Iterator for Cycle<I, A> {
     }
 }
 
-impl<B, A: Iterator<Item = B, Needs = ()>, I: Iterator<Item = A>> Iterator for Flatten<I, A, B> {
+impl<B, A: Iterator<Item = B>, I: Iterator<Item = A>> Iterator for Flatten<I, A, B> {
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, A::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         loop {
@@ -1306,12 +1282,12 @@ impl<B, A: Iterator<Item = B, Needs = ()>, I: Iterator<Item = A>> Iterator for F
 impl<
     A,
     B,
-    J: Iterator<Item = B, Needs = ()>,
+    J: Iterator<Item = B>,
     I: Iterator<Item = A>,
     F: Expand<A, Output = J>,
 > Iterator for FlatMap<I, A, F, J, B> {
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs, J::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         loop {
@@ -1337,13 +1313,13 @@ impl<
     }
 }
 
-impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator for Copied<k, I, T> {
+impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>>> Iterator for Copied<k, I, T> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.source.size_hint()
     }
 
     fn next(&mut self) -> (item: Option<T>)
-        needs(&Alive<k>)
+        needs(group: &(I::Needs, Alive<k>))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -1353,17 +1329,13 @@ impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator f
     }
 }
 
-impl<k: Lifetime, T: Clone, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator for Cloned<
-    k,
-    I,
-    T,
-> {
+impl<k: Lifetime, T: Clone, I: Iterator<Item = Ref<k, T>>> Iterator for Cloned<k, I, T> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.source.size_hint()
     }
 
     fn next(&mut self) -> (item: Option<T>)
-        needs(&Alive<k>)
+        needs(group: &(I::Needs, Alive<k>))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -1376,7 +1348,7 @@ impl<k: Lifetime, T: Clone, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iterator 
     }
 }
 
-impl<k: Lifetime, T, I: Iterator<Item = Ref<k, T>, Needs = ()>> Iter<I, Ref<k, T>> {
+impl<k: Lifetime, T, I: Iterator<Item = Ref<k, T>>> Iter<I, Ref<k, T>> {
     fn copied(self) -> Iter<Copied<k, I, T>, T> where T: Copy {
         Iter { source: Copied { source: self.source } }
     }
@@ -1502,7 +1474,7 @@ fn product_items<I: Iterator, S: ProductItem<I::Item>>(input: I) -> Option<S> ne
     }
 }
 
-fn chain<A, I: Iterator<Item = A>, J: Iterator<Item = A, Needs = ()>>(first: I, second: J) -> Iter<
+fn chain<A, I: Iterator<Item = A>, J: Iterator<Item = A>>(first: I, second: J) -> Iter<
     Chain<I, A, J>,
     A,
 > {
@@ -1674,32 +1646,53 @@ impl<A: Copy> Restart for Repeat<A> {
     }
 }
 
-impl<A, I: Back<A>> Back<A> for Iter<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<k: Lifetime, T: Copy, I: Iterator<Item = Ref<k, T>> + Back> Back for Copied<k, I, T> {
+    fn next_back(&mut self) -> Option<T> needs(group: &(I::Needs, Alive<k>)) {
+        match self.source.next_back() {
+            None => None,
+            Some(x) => Some(x.get()),
+        }
+    }
+}
+
+impl<k: Lifetime, T: Clone, I: Iterator<Item = Ref<k, T>> + Back> Back for Cloned<k, I, T> {
+    fn next_back(&mut self) -> Option<T> needs(group: &(I::Needs, Alive<k>)) {
+        match self.source.next_back() {
+            None => None,
+            Some(x) => {
+                let v = &x.deref();
+                Some(v.clone())
+            },
+        }
+    }
+}
+
+impl<A, I: Iterator<Item = A> + Back> Back for Iter<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         self.source.next_back()
     }
 }
 
-impl<A> Back<A> for Once<A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A> Back for Once<A> {
+    fn next_back(&mut self) -> Option<A> needs(&()) {
         replace(&mut self.value, None)
     }
 }
 
-impl<A: Copy> Back<A> for Repeat<A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A: Copy> Back for Repeat<A> {
+    fn next_back(&mut self) -> Option<A> needs(&()) {
         Some(self.value)
     }
 }
 
-impl<A, I: Iterator<Item = A, Needs = ()> + Back<A>> Back<A> for Rev<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back> Back for Rev<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         self.source.next()
     }
 }
 
-impl<A, I: Back<A> + ExactSize> Back<A> for Take<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back + ExactSize> Back for Take<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if self.remaining == 0usize {
             return None;
         }
@@ -1716,8 +1709,8 @@ impl<A, I: Back<A> + ExactSize> Back<A> for Take<I, A> {
     }
 }
 
-impl<A, I: Back<A> + ExactSize> Back<A> for Skip<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back + ExactSize> Back for Skip<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if self.source.len() <= self.remaining {
             None
         } else {
@@ -1726,8 +1719,8 @@ impl<A, I: Back<A> + ExactSize> Back<A> for Skip<I, A> {
     }
 }
 
-impl<A, I: Back<A>> Back<A> for Fuse<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back> Back for Fuse<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if self.done {
             return None;
         }
@@ -1737,8 +1730,12 @@ impl<A, I: Back<A>> Back<A> for Fuse<I, A> {
     }
 }
 
-impl<A, I: Back<A>, J: Back<A> + FusedIterator> Back<A> for Chain<I, A, J> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back, J: Iterator<Item = A> + Back + FusedIterator> Back for Chain<
+    I,
+    A,
+    J,
+> {
+    fn next_back(&mut self) -> Option<A> needs(group: &(I::Needs, J::Needs)) {
         match self.second.next_back() {
             Some(x) => Some(x),
             None => if self.first_done {
@@ -1750,8 +1747,13 @@ impl<A, I: Back<A>, J: Back<A> + FusedIterator> Back<A> for Chain<I, A, J> {
     }
 }
 
-impl<A, I: Back<A> + ExactSize, C, F: Pairing<usize, A, C>> Back<C> for Enumerate<I, A, C, F> {
-    fn next_back(&mut self) -> Option<C> {
+impl<A, I: Iterator<Item = A> + Back + ExactSize, C, F: Pairing<usize, A, C>> Back for Enumerate<
+    I,
+    A,
+    C,
+    F,
+> {
+    fn next_back(&mut self) -> Option<C> needs(&I::Needs) {
         match self.source.next_back() {
             Some(x) => Some(self.pairing.pair(self.index.wrapping_add(self.source.len()), x)),
             None => None,
@@ -1759,8 +1761,8 @@ impl<A, I: Back<A> + ExactSize, C, F: Pairing<usize, A, C>> Back<C> for Enumerat
     }
 }
 
-impl<A, B, I: Back<A>, F: Mapper<A, Output = B, Needs = ()>> Back<B> for Map<I, F, A, B> {
-    fn next_back(&mut self) -> Option<B> {
+impl<A, B, I: Iterator<Item = A> + Back, F: Mapper<A, Output = B>> Back for Map<I, F, A, B> {
+    fn next_back(&mut self) -> Option<B> needs(group: &(I::Needs, F::Needs)) {
         match self.source.next_back() {
             None => None,
             Some(x) => Some(self.mapper.apply(x)),
@@ -1768,8 +1770,8 @@ impl<A, B, I: Back<A>, F: Mapper<A, Output = B, Needs = ()>> Back<B> for Map<I, 
     }
 }
 
-impl<A, I: Back<A>, F: Predicate<A>> Back<A> for Filter<I, A, F> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back, F: Predicate<A>> Back for Filter<I, A, F> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         loop {
             match self.source.next_back() {
                 None => return None,
@@ -1783,8 +1785,8 @@ impl<A, I: Back<A>, F: Predicate<A>> Back<A> for Filter<I, A, F> {
     }
 }
 
-impl<A, B, I: Back<A>, F: Choose<A, Output = B>> Back<B> for FilterMap<I, A, F, B> {
-    fn next_back(&mut self) -> Option<B> {
+impl<A, B, I: Iterator<Item = A> + Back, F: Choose<A, Output = B>> Back for FilterMap<I, A, F, B> {
+    fn next_back(&mut self) -> Option<B> needs(&I::Needs) {
         loop {
             match self.source.next_back() {
                 None => return None,
@@ -1799,8 +1801,8 @@ impl<A, B, I: Back<A>, F: Choose<A, Output = B>> Back<B> for FilterMap<I, A, F, 
     }
 }
 
-impl<A: Copy, I: Back<A>, F: Visit<A>> Back<A> for Inspect<I, A, F> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A: Copy, I: Iterator<Item = A> + Back, F: Visit<A>> Back for Inspect<I, A, F> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         match self.source.next_back() {
             None => None,
             Some(x) => {
@@ -1811,15 +1813,15 @@ impl<A: Copy, I: Back<A>, F: Visit<A>> Back<A> for Inspect<I, A, F> {
     }
 }
 
-impl<A, I: Back<A> + ExactSize, B, J: Back<B> + ExactSize, C, F: Pairing<A, B, C>> Back<C> for Zip<
-    I,
+impl<
     A,
-    J,
+    I: Iterator<Item = A> + Back + ExactSize,
     B,
+    J: Iterator<Item = B> + Back + ExactSize,
     C,
-    F,
-> {
-    fn next_back(&mut self) -> Option<C> {
+    F: Pairing<A, B, C>,
+> Back for Zip<I, A, J, B, C, F> {
+    fn next_back(&mut self) -> Option<C> needs(group: &(I::Needs, J::Needs)) {
         let mut a = self.source.len();
         let mut b = self.second.len();
         while a > b {
@@ -1927,8 +1929,8 @@ impl<I: ExactSize, A> ExactSize for StepBy<I, A> {
     }
 }
 
-impl<A, I: Back<A> + ExactSize> Back<A> for StepBy<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back + ExactSize> Back for StepBy<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         let n = self.source.len();
         let step = self.skip.wrapping_add(1usize);
         if self.len() == 0usize {
@@ -1948,8 +1950,8 @@ impl<A, I: Back<A> + ExactSize> Back<A> for StepBy<I, A> {
     }
 }
 
-impl<A: Copy, I: Back<A>> Back<A> for Peekable<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A: Copy, I: Iterator<Item = A> + Back> Back for Peekable<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if !self.cached {
             return self.source.next_back();
         }
@@ -1966,8 +1968,8 @@ impl<A: Copy, I: Back<A>> Back<A> for Peekable<I, A> {
     }
 }
 
-impl<A, F: Produce<A>> Back<A> for RepeatWith<A, F> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, F: Produce<A>> Back for RepeatWith<A, F> {
+    fn next_back(&mut self) -> Option<A> needs(&()) {
         Some(self.f.produce())
     }
 }
@@ -2093,8 +2095,8 @@ impl<I: Restart, A> Restart for FiniteRepeat<I, A> {
     }
 }
 
-impl<A, I: Back<A>> Back<A> for FiniteRepeat<I, A> {
-    fn next_back(&mut self) -> Option<A> {
+impl<A, I: Iterator<Item = A> + Back> Back for FiniteRepeat<I, A> {
+    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if self.remaining == 0usize {
             return None;
         }
@@ -2103,17 +2105,19 @@ impl<A, I: Back<A>> Back<A> for FiniteRepeat<I, A> {
     }
 }
 
-fn back_fold<A, I: Back<A>, B>(input: I, initial: B, f: |B, A| -> B) -> B {
-        let mut it = input;
-        let mut n = initial;
-        loop {
-            match it.next_back() {
-                None => return n,
-                Some(x) => {
-                    n = f(n, x);
-                },
-            }
+fn back_fold<I: Iterator + Back, B>(input: I, initial: B, f: |B, I::Item| -> B) -> B
+    needs(&I::Needs)
+{
+    let mut it = input;
+    let mut n = initial;
+    loop {
+        match it.next_back() {
+            None => return n,
+            Some(x) => {
+                n = f(n, x);
+            },
         }
+    }
 }
 
 fn whole_steps(n: usize, step: usize) -> usize {

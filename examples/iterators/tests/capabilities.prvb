@@ -51,8 +51,8 @@ impl Iterator for Cursor {
     }
 }
 
-impl Back<usize> for Cursor {
-    fn next_back(&mut self) -> Option<usize> {
+impl Back for Cursor {
+    fn next_back(&mut self) -> Option<usize> needs(&()) {
         if self.lo >= self.hi {
             return None;
         }
@@ -227,4 +227,34 @@ fn reverse_defaults_with_borrowed_callbacks() needs(Abort) {
             );
     assert(total == 3usize);
     assert(calls == 3u32);
+}
+
+#[test]
+fn reverse_mapper_borrows_on_a_custom_cursor() needs(Abort) {
+    let n = 10usize;
+    using n.lend() as r {
+        let mut mapped = cursor().map([r] |x| x.wrapping_add(r.get()));
+        assert(mapped.next_back() == Some(17usize));
+        assert(mapped.next() == Some(10usize));
+        assert(mapped.rev().next() == Some(16usize));
+    }
+}
+
+#[test]
+fn zip_and_chain_share_both_source_permissions() needs(Abort) {
+    let a = 10usize;
+    let b = 20usize;
+    using a.lend() as r {
+        using b.lend() as s {
+            let left = cursor().map([r] |x| x.wrapping_add(r.get()));
+            let right = cursor().map([s] |x| x.wrapping_add(s.get()));
+            let mut zipped = left.zip(right);
+            assert(zipped.next_back() == Some((17usize, 27usize)));
+            assert(zipped.next() == Some((10usize, 20usize)));
+            let mut both = cursor().map([r] |x| x.wrapping_add(r.get()))
+                .chain(cursor().map([s] |x| x.wrapping_add(s.get())));
+            assert(both.next() == Some(10usize));
+            assert(both.next_back() == Some(27usize));
+        }
+    }
 }
