@@ -207,7 +207,3 @@ root = "ExplicitModelTests"
 [[lean_exe]]
 name = "test-prop-cases"
 root = "PropCasesTests"
-
-[[lean_exe]]
-name = "test-closure-facts"
-root = "ClosureFactTests"

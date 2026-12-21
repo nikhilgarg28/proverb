@@ -11,4 +11,3 @@ import Proverb.Machine.Place
 import Proverb.Machine.Heap
 import Proverb.Machine.HeapOps
 import Proverb.Machine.Example
-import Proverb.Machine.ValModel

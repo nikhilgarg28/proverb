@@ -6,7 +6,6 @@
 //! axiom, opaque body omission, metavariable, or unchecked recursive constant
 //! can enter this environment.
 
-mod closure;
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
@@ -294,10 +293,6 @@ struct Kernel {
     inductives: HashMap<String, inductive::Admitted>,
     inductive_types: HashMap<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
-    /// The closure facts of each admitted inductive type (RFC 0085
-    /// `logic.store`), and the statement of each by its name.
-    closure_facts: HashMap<String, closure::Facts>,
-    fact_types: HashMap<String, Term>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
     reserved: HashSet<String>,
@@ -560,10 +555,6 @@ impl Kernel {
                 return Err(format!(
                     "ordinary definition {name} has no universe parameters"
                 ));
-            }
-        } else if self.fact_types.contains_key(name) {
-            if levels != 0 {
-                return Err(format!("wrong universe arity for {name}"));
             }
         } else if let Some(t) = self.inductive_of(name) {
             if t != name && self.reserved.contains(t) {
@@ -1343,8 +1334,6 @@ impl Kernel {
                     d.ty
                 } else if let Some(ty) = self.inductive_constant_type(&n, &self.levels(us))? {
                     ty
-                } else if let Some(t) = self.fact_types.get(&*n.text).cloned() {
-                    self.input(&t)?
                 } else {
                     self.primitive_type(&n, &self.levels(us))?
                 }
