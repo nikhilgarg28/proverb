@@ -1971,6 +1971,7 @@ impl Types<'_> {
     /// the snapshot by its shape, each arm a function of its variant's
     /// payload, the payload's snapshots (`types.logical.snapshot`,
     /// `logic.match`).
+    #[allow(clippy::too_many_arguments)]
     fn snapshot_match(
         &self,
         e: &t::Expr,
@@ -8057,46 +8058,6 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
     }
 }
 
-#[cfg(test)]
-mod model_tests {
-    use super::{finite_models, t_};
-    use crate::from_typed::LogicalAdt;
-
-    #[test]
-    fn finite_models_agree_with_reachability_for_every_three_node_graph() {
-        let names = ["A.model", "B.model", "C.model"];
-        for mask in 0..512 {
-            let mut reaches = [[false; 3]; 3];
-            let mut models = Vec::new();
-            for (i, row) in reaches.iter_mut().enumerate() {
-                let mut model = LogicalAdt::of(names[i], &[]);
-                let mut fields = vec![];
-                for (j, edge) in row.iter_mut().enumerate() {
-                    *edge = mask & (1 << (3 * i + j)) != 0;
-                    if *edge {
-                        // Two occurrences under an external constructor.
-                        let dep = t_::c(names[j], &[]);
-                        let ty = t_::apps(t_::c("Prefix.model", &[]), [dep.clone(), dep]);
-                        fields.push((format!("field{j}"), ty));
-                    }
-                }
-                model.ctors.push(("mk".into(), fields));
-                models.push(model);
-            }
-            for k in 0..3 {
-                for i in 0..3 {
-                    for j in 0..3 {
-                        reaches[i][j] |= reaches[i][k] && reaches[k][j];
-                    }
-                }
-            }
-            let expected = reaches.map(|row| !(0..3).any(|j| row[j] && reaches[j][j]));
-            let actual = finite_models(&models.iter().collect::<Vec<_>>());
-            assert_eq!(actual, expected, "edges: {mask:09b}");
-        }
-    }
-}
-
 /// The name an index term gives component `index` of the tuple type
 /// `depth` tuple types out (`t::ExprKind::Component`).
 pub(super) fn component_name(depth: u32, index: u32) -> String {
@@ -8172,5 +8133,45 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
             Some(true)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::{finite_models, t_};
+    use crate::from_typed::LogicalAdt;
+
+    #[test]
+    fn finite_models_agree_with_reachability_for_every_three_node_graph() {
+        let names = ["A.model", "B.model", "C.model"];
+        for mask in 0..512 {
+            let mut reaches = [[false; 3]; 3];
+            let mut models = Vec::new();
+            for (i, row) in reaches.iter_mut().enumerate() {
+                let mut model = LogicalAdt::of(names[i], &[]);
+                let mut fields = vec![];
+                for (j, edge) in row.iter_mut().enumerate() {
+                    *edge = mask & (1 << (3 * i + j)) != 0;
+                    if *edge {
+                        // Two occurrences under an external constructor.
+                        let dep = t_::c(names[j], &[]);
+                        let ty = t_::apps(t_::c("Prefix.model", &[]), [dep.clone(), dep]);
+                        fields.push((format!("field{j}"), ty));
+                    }
+                }
+                model.ctors.push(("mk".into(), fields));
+                models.push(model);
+            }
+            for k in 0..3 {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        reaches[i][j] |= reaches[i][k] && reaches[k][j];
+                    }
+                }
+            }
+            let expected = reaches.map(|row| !(0..3).any(|j| row[j] && reaches[j][j]));
+            let actual = finite_models(&models.iter().collect::<Vec<_>>());
+            assert_eq!(actual, expected, "edges: {mask:09b}");
+        }
     }
 }

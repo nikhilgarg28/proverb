@@ -6040,6 +6040,16 @@ fn direct_match(
     }
     None
 }
+/// The variable a place term reads: the variable itself, or the root of
+/// a chain of fields of it (`self.grant.slot`).
+fn snapshot_place(t: &c::TmTree) -> Option<&str> {
+    match t {
+        c::TmTree::Var { x } => Some(x),
+        c::TmTree::Field { t, .. } => snapshot_place(t),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod comparison_tests {
     use super::*;
@@ -6320,15 +6330,5 @@ mod comparison_tests {
             assert_eq!(last, i + 1 == fields.len());
         }
         assert_eq!(comparison_field(&both, fields.len()), None);
-    }
-}
-
-/// The variable a place term reads: the variable itself, or the root of
-/// a chain of fields of it (`self.grant.slot`).
-fn snapshot_place(t: &c::TmTree) -> Option<&str> {
-    match t {
-        c::TmTree::Var { x } => Some(x),
-        c::TmTree::Field { t, .. } => snapshot_place(t),
-        _ => None,
     }
 }

@@ -2834,10 +2834,9 @@ fn applied_super_dict(
         if n == RECEIVER_SNAPSHOT {
             needs.push((RECEIVER_SNAPSHOT.into(), "Self".into()));
             vals.push(c::TmTree::Var { x: "Self".into() });
-        } else if let Some(i) = argument_snapshot(n) {
-            vals.push(snapshot(*b.args.get(i)?, &mut needs)?);
         } else {
-            return None;
+            let i = argument_snapshot(n)?;
+            vals.push(snapshot(*b.args.get(i)?, &mut needs)?);
         }
     }
     // the hidden parameters the dictionary's type names, which this
@@ -3414,6 +3413,7 @@ fn in_admission_order(
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
 /// before it. The checker admits the program again on its own.
+#[allow(clippy::too_many_arguments)]
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
