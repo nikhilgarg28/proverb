@@ -1,0 +1,64 @@
+/-
+An exact observation can discharge a take without a total function that
+decodes a universal value at a caller-supplied default.
+-/
+import Proverb.Machine.HeapOps
+
+namespace Proverb.Machine
+open Charter
+
+/-- The dependent constructor used for the source record. The snapshot
+    universe is strictly below the universe of the record. -/
+inductive SnapshotRecord : Type 1 where
+  | mk (A : Type) (value : A) (copyable : Bool)
+
+theorem SnapshotRecord.agree {A : Type} {x y : A} {p q : Bool}
+    (e : SnapshotRecord.mk A x p = SnapshotRecord.mk A y q) : x = y ∧ p = q := by
+  cases e
+  exact ⟨rfl,rfl⟩
+
+variable {S : Setting} {c : Nat} {t : S.Vs.Ty} {a : Loc}
+  {v : S.Vs.V} {x y : S.F.S c}
+
+/-- Semantic obligation of the source relation. The exact observation is
+    at the requested machine type, including the actual bytes. The framing
+    obligation refers only to the unique cleared state. -/
+def ExactTake (S : Setting) (c : Nat) (t : S.Vs.Ty) (a : Loc) (v : S.Vs.V)
+    (x y : S.F.S c) : Prop :=
+  ∀ (m : Mem S.Vs) rest, m.wf → (S.C c).books (m.view c) (join x rest) →
+    ∃ b, m.live a.addr.blk = some b ∧ b.tag = c ∧ b.observe t a = some v ∧
+      (S.C c).books ((m.set a.addr.blk { b with recs := b.unrec a.addr.off a.cell }).view c)
+        (join y rest)
+
+theorem ExactTake.triple (h : ExactTake S c t a v x y) :
+    Triple S c x (.take t a) (fun _ => y) := by
+  intro m rest wf books
+  obtain ⟨b,live,tag,read,after⟩ := h m rest wf books
+  refine ⟨fun fault => fault ⟨_,_,Step.take m t a v b live read⟩,?_⟩
+  intro reply out step
+  cases step with
+  | take _ _ _ b' live' _ =>
+    rw [live] at live'
+    cases live'
+    refine ⟨fun d hd => ?_,after⟩
+    rw [view_set (b2 := { b with recs := b.unrec a.addr.off a.cell }) live (Mem.live_some live).2 rfl, ite_eq_right (by rw [tag]; exact Ne.symm hd)]
+
+/-- The old value and its direct permissions, including those of foreign
+    Corps, are recovered exactly. Nested contents remain in their cells. -/
+theorem ExactTake.run {m : Mem S.Vs} {frame : Holding S.F}
+    (h : ExactTake S c t a v x y)
+    (inv : Inv S ⟨m, join (Holding.single c x) frame⟩) :
+    (∃ out, Step m (.take t a) (.val v) out) ∧
+    ∀ r out, Step m (.take t a) r out → r = .val v ∧
+      Inv S ⟨out, join (Holding.single c y) (join (S.gst (S.Vs.ghost v)) frame)⟩ := by
+  have books := inv.2 c
+  simp only [Holding.join_apply, Holding.single_same] at books
+  rw [assoc] at books
+  obtain ⟨b,live,_,read,_⟩ := h m _ inv.1 books
+  refine ⟨⟨_,Step.take m t a v b live read⟩,?_⟩
+  intro r out st
+  have er := take_reply (S := S) (x := v) st (by simp [observe,live,read])
+  subst r
+  exact ⟨rfl, (triple_step inv h.triple (o := frame) (by simp [moveIn, unit_left])).2 _ _ st⟩
+
+end Proverb.Machine
