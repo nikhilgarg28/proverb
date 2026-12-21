@@ -195,3 +195,35 @@ fn projected_cursor_keeps_progress_and_leaves_sibling_free() needs(Abort) {
     assert(pair.1 == 41u32);
     assert(pair.0.next() == Some(41u32));
 }
+
+#[test]
+fn mapper_captures_a_scoped_reference() needs(Abort) {
+    let mut offset = 19u32;
+    let xs = 1u32..3u32;
+    let total = using offset.lend() as r {
+        xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
+    };
+    assert(total == 41u32);
+    assert(bump(&mut offset) == 20u32);
+}
+
+#[test]
+fn lazy_source_and_mapper_borrow_different_owners() needs(Abort) {
+    let base = 20u32;
+    let offset = 22u32;
+    using base.lend() as a {
+        using offset.lend() as b {
+            let mut mapped = once(a).copied().map([b] |x| x.wrapping_add(b.get()));
+            assert(mapped.next() == Some(42u32));
+            assert(mapped.next() == None);
+        }
+    }
+}
+
+#[test]
+fn source_and_mapper_share_one_permission() needs(Abort) {
+    let n = 21u32;
+    using n.lend() as r {
+        assert(once(r).copied().map([r] |x| x.wrapping_add(r.get())).sum() == 42u32);
+    }
+}
