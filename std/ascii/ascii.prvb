@@ -1,0 +1,25 @@
+// ASCII values carry a proof of their seven-bit range.
+#[derive(Copy)]
+pub struct Char {
+    byte: u8,
+    valid: @(byte < 128),
+}
+
+impl Char {
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        if byte < 128u8 {
+            Some(Self { byte, valid: _ })
+        } else {
+            None
+        }
+    }
+
+    pub fn from_ascii(byte: u8) -> (c: Self) needs(@(byte < 128)) gives(@(c.byte === byte)) {
+        Self { byte, valid: _ }
+    }
+
+    pub fn as_byte(self) -> (r: u8) gives(@(r === self.byte), @(r < 128)) {
+        let _range = self.valid;
+        self.byte
+    }
+}

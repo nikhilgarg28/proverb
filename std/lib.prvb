@@ -74,3 +74,9 @@ pub mod text;
 
 #[path = "vec/vec.prvb"]
 pub mod vec;
+
+#[path = "ascii/ascii.prvb"]
+pub mod ascii;
+
+#[path = "num/num.prvb"]
+pub mod num;

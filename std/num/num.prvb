@@ -1,0 +1,37 @@
+// InvalidRadix is a recoverable error, including for empty input.
+#[derive(Copy)]
+pub enum IntErrorKind {
+    Empty,
+    InvalidDigit,
+    PosOverflow,
+    NegOverflow,
+    Zero,
+    InvalidRadix,
+}
+
+// Digits 0..35 in either case. Sentinel 255 is above every supported radix.
+pub fn digit(b: u8) -> (d: u8)
+    gives(
+        @((48 <= b && b <= 57) ==> d + 48 === b),
+        @((65 <= b && b <= 90) ==> d + 55 === b),
+        @((97 <= b && b <= 122) ==> d + 87 === b),
+        @(d < 36 || d === 255),
+        @(d < 36 ==> ((48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122))),
+    )
+{
+    if b < 48u8 {
+        255u8
+    } else if b <= 57u8 {
+        b - 48u8
+    } else if b < 65u8 {
+        255u8
+    } else if b <= 90u8 {
+        b - 55u8
+    } else if b < 97u8 {
+        255u8
+    } else if b <= 122u8 {
+        b - 87u8
+    } else {
+        255u8
+    }
+}

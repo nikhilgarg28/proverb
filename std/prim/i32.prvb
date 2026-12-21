@@ -3,6 +3,7 @@
 // Methods of `i32` (32 bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
+use std::num::{IntErrorKind, digit};
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -1191,5 +1192,83 @@ impl ProductItem for i32 {
         } else {
             Some(product)
         }
+    }
+}
+
+impl i32 {
+    // A byte slice need not be UTF-8. Reject invalid radices before reading it.
+    pub fn from_ascii(input: &[u8]) -> (r: Result<i32, IntErrorKind>)
+        gives(
+            @(
+                match r {
+                    Ok(_) => 0 < input.len(),
+                    Err(_) => true,
+                }
+            ),
+        )
+    {
+        i32::from_ascii_radix(&input, 10u8)
+    }
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> (r: Result<i32, IntErrorKind>)
+        gives(
+            @(
+                match r {
+                    Ok(_) => 0 < input.len(),
+                    Err(_) => true,
+                }
+            ),
+            @(
+                match r {
+                    Ok(_) => 2 <= radix && radix <= 36,
+                    Err(_) => true,
+                }
+            ),
+        )
+    {
+        if radix < 2u8 {
+            return Err(IntErrorKind::InvalidRadix);
+        }
+        if radix > 36u8 {
+            return Err(IntErrorKind::InvalidRadix);
+        }
+        if input.len() == 0usize {
+            return Err(IntErrorKind::Empty);
+        }
+        let first = input[0usize];
+        // Accumulate below zero for a minus sign so MIN never needs a positive magnitude.
+        let negative = first == 45u8;
+        let mut i = if first == 43u8 || negative {
+            1usize
+        } else {
+            0usize
+        };
+        if i == input.len() {
+            return Err(IntErrorKind::InvalidDigit);
+        }
+        let base = <i32 as Truncate<u8>>::truncate(radix);
+        let mut acc = 0i32;
+        while i < input.len() {
+            let d = digit(input[i]);
+            if d >= radix {
+                return Err(IntErrorKind::InvalidDigit);
+            }
+            let v = <i32 as Truncate<u8>>::truncate(d);
+            let (product, over) = acc.overflowing_mul(base);
+            let (value, carry) = if negative {
+                product.overflowing_sub(v)
+            } else {
+                product.overflowing_add(v)
+            };
+            if over || carry {
+                if negative {
+                    return Err(IntErrorKind::NegOverflow);
+                }
+                return Err(IntErrorKind::PosOverflow);
+            }
+            acc = value;
+            i = i + 1usize;
+        }
+        Ok(acc)
     }
 }

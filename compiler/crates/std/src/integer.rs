@@ -104,6 +104,7 @@ pub fn integer_for_target(
         match line.trim() {
             "#signed" => keep = signed,
             "#unsigned" => keep = !signed,
+            "#u8" => keep = name == "u8",
             "#end" => keep = true,
             "#truncate" if keep => {
                 out.push_str(&truncate_impls(name, width, signed, pointer_width))
