@@ -54,3 +54,31 @@ Use a move with cleared source slots, and bound each unchanged suffix by
 its own capacity. The proof models one block per cell. A contiguous
 implementation must additionally justify disjoint ranges and zero-sized
 cell identities. The allocating path must keep the old range on failure.
+
+### 2026-12-21, review of the release boundary
+
+The second adversarial review found that a prefix of a block could be
+passed to release without the rest. A zero-byte split could duplicate
+cell identities. A slice also cannot use its backing origin to identify
+the arena responsible for that loan.
+
+The current draft separates the return receipt from the interval and
+restricts byte splits to strictly interior offsets. The alternative is to
+forbid lending pieces of a backing allocation. That would exclude the
+arena use case. Review whether the receipt should be a public sealed
+type or a private part of a whole allocation with a separate type for a
+slice. Neither changes D168 or the requirement to pass the allocator
+through needs. Both require issuer and exact extent checks.
+
+[The Lean model](https://github.com/nikhilgarg28/proverb/pull/359)
+checks a direct receipt with an external ledger. Releasing requires
+absence of records. The existing Heap proves this from the whole born
+stake. A general Corp must justify that step or keep its block. An
+alternative would explicitly discharge residual holdings at release.
+The draft keeps the stronger precondition local to release, preserving
+the existing Corp trait.
+
+Automatic destruction still needs a way to combine the element's own
+obligations with the allocator entry. Do not provide a blanket way to
+discard arbitrary linear contents. Use explicit extraction and empty
+deinitialization until the drop rule can express that obligation.
