@@ -7068,6 +7068,16 @@ impl Types<'_> {
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             // the prelude's definition at this fn's own generic binders
+            (None, Some(item)) if item == "typed.record.mk" => {
+                // The constructor takes the small snapshot type followed by
+                // its value and the copy flag. The kernel checks this ordinary
+                // application against the declared dependent telescope.
+                let (c::TmTree::Const { name, .. }, [(param, _)]) = (&ret, binders.as_slice())
+                else {
+                    return unsupported(node, "the typed record constructor signature");
+                };
+                t_::app(t_::c(&format!("{name}.mk"), &[]), t_::var(param))
+            }
             (None, Some(item)) => match logic_lang_item(item) {
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
@@ -7808,6 +7818,18 @@ impl Types<'_> {
     /// The constructors of the declaration if it is a logical struct or
     /// enum: `mk` for a struct, else each variant, with its fields' types.
     pub(super) fn logical_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
+        if self.d.lang.as_deref() == Some("typed.record") {
+            // The private seal hides a dependent pair. Only its copy flag
+            // can be projected from source. No value is erased in the proof.
+            return Some(Ok(vec![(
+                "mk".into(),
+                vec![
+                    ("$type".into(), c::TmTree::Sort { u: 1 }),
+                    ("$snapshot".into(), t_::var(&field_var("$type"))),
+                    ("copyable".into(), t_::bool_ty()),
+                ],
+            )]));
+        }
         let ctors: Vec<(&str, &[t::FieldDecl])> = match &self.d.kind {
             t::DeclKind::Struct(s) if s.logical => vec![("mk", &s.fields[..])],
             t::DeclKind::Enum(e) if e.logical => e
@@ -7974,7 +7996,11 @@ impl Types<'_> {
     pub(super) fn inductive(&self, name: &str) -> R<proverb_core::proof_kernel::Inductive> {
         let ctors = self.logical_ctors().expect("a logical struct or enum")?;
         let params = &self.env.logical_adts[name].params;
-        self.inductive_from(name, params, ctors)
+        let mut decl = self.inductive_from(name, params, ctors)?;
+        if self.d.lang.as_deref() == Some("typed.record") {
+            decl.r#type = proverb_core::proof_kernel::Term::Sort { level: 2 };
+        }
+        Ok(decl)
     }
 }
 

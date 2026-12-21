@@ -144,7 +144,7 @@ fn empty_out<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: 
         _
     };
     let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
-    let ok: @(takes<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, cell_of<T>(a, Slot::Uninit))) = {
+    let ok: @(takes<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, copyable<T>(), cell_of<T>(a, Slot::Uninit))) = {
         let c = Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>());
         rewrite p.loc() => a;
         rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
@@ -2767,7 +2767,7 @@ impl Heap {
     }
     // After a store into an empty cell, the books hold with the cell's
     // stake holding the stored value.
-    logic fn cell_store_post<T: Logical + Copy + Store>(m: Mem, m2: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
+    logic fn cell_store_post<T: Logical + Copy>(m: Mem, m2: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
         g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
         hv: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))),
         st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))),
@@ -2789,7 +2789,7 @@ impl Heap {
     // One step of a store into an empty cell: in a memory whose books hold
     // with the empty cell's stake, the store is the Heap's, does not fault,
     // and leaves books that hold with the full cell's stake.
-    logic fn cell_store_step<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
+    logic fn cell_store_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
         h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))))
         -> @((m.tags)(a.addr().blk) === typeid<Heap>()
             && matches!(store(m, a, v, cp), Option::Some(_))
@@ -2822,7 +2822,7 @@ impl Heap {
     }
 
     // The Heap lets a store into an empty cell fill it.
-    logic fn cell_stores<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
+    logic fn cell_stores<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
         -> @(stores<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp))))))
     {
         stores_of<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))),
@@ -2830,72 +2830,13 @@ impl Heap {
     }
 }
 
-// The parts of a pair inside `Some`.
-logic fn pair_inj<T: Logical + Copy>(x1: T, y1: Mem, x2: T, y2: Mem, e: @(Option::Some((x1, y1)) === Option::Some((x2, y2))))
-    -> @(x1 === x2 && y1 === y2)
-{
-    let k1: @(pair_fst(Option::Some((x1, y1)), x1) === pair_fst(Option::Some((x2, y2)), x1)) = {
-        rewrite Option::Some((x1, y1)) => Option::Some((x2, y2)) by e;
-        _
-    };
-    let k2: @(pair_snd(Option::Some((x1, y1)), y1) === pair_snd(Option::Some((x2, y2)), y1)) = {
-        rewrite Option::Some((x1, y1)) => Option::Some((x2, y2)) by e;
-        _
-    };
-    rewrite pair_fst(Option::Some((x1, y1)), x1) => x1 by prove!(pair_fst(Option::Some((x1, y1)), x1) === unfold!(pair_fst(Option::Some((x1, y1)), x1)));
-    rewrite pair_fst(Option::Some((x2, y2)), x1) => x2 by prove!(pair_fst(Option::Some((x2, y2)), x1) === unfold!(pair_fst(Option::Some((x2, y2)), x1)));
-    rewrite pair_snd(Option::Some((x1, y1)), y1) => y1 by prove!(pair_snd(Option::Some((x1, y1)), y1) === unfold!(pair_snd(Option::Some((x1, y1)), y1)));
-    rewrite pair_snd(Option::Some((x2, y2)), y1) => y2 by prove!(pair_snd(Option::Some((x2, y2)), y1) === unfold!(pair_snd(Option::Some((x2, y2)), y1)));
-    _
-}
-
-logic fn pair_fst<T: Logical + Copy>(o: Option<(T, Mem)>, d: T) -> T {
-    match o {
-        Option::Some(p) => p.0,
-        Option::None => d,
-    }
-}
-
-logic fn pair_snd<T: Logical + Copy>(o: Option<(T, Mem)>, d: Mem) -> Mem {
-    match o {
-        Option::Some(p) => p.1,
-        Option::None => d,
-    }
-}
-
 impl Heap {
-    // After a take from a full cell, the value is the one stored and the
-    // books hold with the cell's stake empty.
-    logic fn cell_take_post<T: Logical + Copy + Store>(m: Mem, w: T, m2: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
-        g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
-        hv: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))),
-        st: @(foundation::typed::take(m, a, v) === Option::Some((v, with_rec(m, a, Option::None)))),
-        e: @(foundation::typed::take(m, a, v) === Option::Some((w, m2))))
-        -> @(w === v && <Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)))
-    {
-        let e2: @(foundation::typed::take(m, a, v) === Option::Some((w, m2))) = e;
-        rewrite foundation::typed::take(m, a, v) => Option::Some((v, with_rec(m, a, Option::None))) by st;
-        let q: @(v === w && with_rec(m, a, Option::None) === m2) = pair_inj(v, with_rec(m, a, Option::None), w, m2, e2);
-        let qv: @(v === w) = _;
-        let qm: @(with_rec(m, a, Option::None) === m2) = _;
-        rewrite w => v by flip(v, w, qv);
-        rewrite m2 => with_rec(m, a, Option::None) by flip(with_rec(m, a, Option::None), m2, qm);
-        rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest);
-        rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) => hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))));
-        let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::None), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
-            |l: Loc| |d: @(same(a, l) === false)| view_rec_other(m, a, Option::None, typeid<Heap>(), l, d);
-        let b: @(hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))) = swap_books(view(m, typeid<Heap>()), view(with_rec(m, a, Option::None), typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), Option::None, rest, hv,
-            view_rec_blocks(m, a, Option::None, typeid<Heap>()), er, view_rec_same(m, a, Option::None, typeid<Heap>(), g));
-        _
-    }
-
     // One step of a take from a full cell.
-    logic fn cell_take_step<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
+    logic fn cell_take_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
         h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))))
         -> @((m.tags)(a.addr().blk) === typeid<Heap>()
-            && matches!(foundation::typed::take(m, a, v), Option::Some(_))
-            && forall |w: T| forall |m2: Mem| foundation::typed::take(m, a, v) === Option::Some((w, m2)) ==>
-                (w === v && <Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))))
+            && foundation::typed::take(m, a, v, cp, with_rec(m, a, Option::None))
+            && <Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)))
     {
         let h2: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))) = h;
         rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
@@ -2907,13 +2848,13 @@ impl Heap {
             let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
             let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, fits_own(m, typeid<Heap>(), a, sz, g, fa));
             rewrite (view(m, typeid<Heap>()).recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
-            let st: @(foundation::typed::take(m, a, v) === Option::Some((v, with_rec(m, a, Option::None)))) = take_stored(m, a, v, cp, v, al1, ra);
-            let some: @(matches!(foundation::typed::take(m, a, v), Option::Some(_))) = {
-                rewrite foundation::typed::take(m, a, v) => Option::Some((v, with_rec(m, a, Option::None))) by st;
-                _
-            };
-            let post: @(forall |w: T| forall |m2: Mem| foundation::typed::take(m, a, v) === Option::Some((w, m2)) ==> (w === v && <Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)))) =
-                |w: T| |m2: Mem| |e: @(foundation::typed::take(m, a, v) === Option::Some((w, m2)))| Heap::cell_take_post(m, w, m2, a, sz, al, v, cp, rest, g, h2, st, e);
+            let st = take_stored(m, a, v, cp, al1, ra);
+            rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest);
+            rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) => hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))));
+            let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::None), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
+                |l: Loc| |d: @(same(a, l) === false)| view_rec_other(m, a, Option::None, typeid<Heap>(), l, d);
+            let b: @(hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest))) = swap_books(view(m, typeid<Heap>()), view(with_rec(m, a, Option::None), typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), Option::None, rest, h2,
+                view_rec_blocks(m, a, Option::None, typeid<Heap>()), er, view_rec_same(m, a, Option::None, typeid<Heap>(), g));
             _
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
@@ -2924,10 +2865,10 @@ impl Heap {
     }
 
     // The Heap lets a take empty a full cell, giving its value.
-    logic fn cell_takes<T: Logical + Copy + Store>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
-        -> @(takes<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, one_cell(a, CellPart::Whole(sz, al, Option::None))))
+    logic fn cell_takes<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
+        -> @(takes<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::None))))
     {
-        takes_of<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, one_cell(a, CellPart::Whole(sz, al, Option::None)),
+        takes_of<Heap, T>(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, cp, one_cell(a, CellPart::Whole(sz, al, Option::None)),
             |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))| Heap::cell_take_step(a, sz, al, v, cp, m, rest, h))
     }
 }

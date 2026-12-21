@@ -7,11 +7,10 @@
 // only on a block that is not live.
 
 use foundation::logical::{Nat, add_mul, sym, trans, zero_mul};
-use foundation::marker::{Copy, Logical, Store, TypeId};
+use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
-use foundation::val::Val;
 use foundation::mem::layout_size;
 
 // A location (`mach.model`): an address and a cell identity, so that
@@ -108,15 +107,16 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
     } else { false }
 }
 
-// What a location holds: the stored value's logical part, and whether it
-// may be copied or overwritten (it holds nothing linear and no Share).
+// A semantic record carries the snapshot type, the snapshot itself and
+// the copy flag. The payload is private to the proof kernel. Rec lives
+// above the types it can hold, so it cannot itself be a payload.
 #[derive(Logical, Copy)]
-pub struct Rec { val: Val, pub copyable: bool }
+#[attr(Lang { item: "typed.record" })]
+pub struct Rec { _seal: (), pub copyable: bool }
 
-// The record of `v`.
-pub logic fn rec_of<T: Logical + Copy + Store>(v: T, copyable: bool) -> Rec {
-    Rec { val: Val::of(v), copyable }
-}
+// Construct the dependent record. No universal decoding operation.
+#[attr(Lang { item: "typed.record.mk" })]
+pub logic fn rec_of<T: Logical + Copy>(v: T, copyable: bool) -> Rec { .. }
 
 // Typed memory.
 #[derive(Logical, Copy)]
@@ -135,18 +135,15 @@ pub logic fn alive(m: Mem, a: Loc) -> bool {
     }
 }
 
-// The value at `a` read as a `T` (`observe`, logic only): its record
-// decoded, or `d` where there is none. It moves nothing.
-pub logic fn observe<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> T {
-    match (m.recs)(a) {
-        Option::Some(r) => Val::decode(d, r.val),
-        Option::None => d,
-    }
+// Exact observation is a relation. The proposed result must match the
+// stored record, including the type and copy flag.
+pub logic fn observe<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool) -> Prop {
+    (m.recs)(a) === Option::Some(rec_of(v, cp))
 }
 
 // `store<T>(a, v)`: `v` moves into the record at `a`. It faults on a dead
 // block and over a record that may not be overwritten.
-pub logic fn store<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, copyable: bool) -> Option<Mem> {
+pub logic fn store<T: Logical + Copy>(m: Mem, a: Loc, v: T, copyable: bool) -> Option<Mem> {
     if alive(m, a) {
         match (m.recs)(a) {
             Option::Some(old) => if old.copyable {
@@ -157,25 +154,14 @@ pub logic fn store<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, copyable: bo
     } else { Option::None }
 }
 
-// `take<T>(a)`: the value at `a` moves out and its record is cleared. It
-// faults on a dead block and where there is no record.
-pub logic fn take<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<(T, Mem)> {
-    if alive(m, a) {
-        match (m.recs)(a) {
-            Option::Some(r) => Option::Some((Val::decode(d, r.val), with_rec(m, a, Option::None))),
-            Option::None => Option::None,
-        }
-    } else { Option::None }
+// A take additionally clears the record. The caller must establish
+// the observation, never supply a default value on a mismatched read.
+pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem) -> Prop {
+    alive(m, a) === true && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
 }
 
-// `load<T>(a)`: a copy of the value at `a`, which must be copyable.
-pub logic fn load<T: Logical + Copy + Store>(m: Mem, a: Loc, d: T) -> Option<T> {
-    if alive(m, a) {
-        match (m.recs)(a) {
-            Option::Some(r) => if r.copyable { Option::Some(Val::decode(d, r.val)) } else { Option::None },
-            Option::None => Option::None,
-        }
-    } else { Option::None }
+pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
+    alive(m, a) === true && observe(m, a, v, true)
 }
 
 // Whether a value of `T` may be copied or overwritten where it is stored:
@@ -354,7 +340,7 @@ pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk
 }
 
 // A store into an empty, live location writes its record.
-pub logic fn store_fresh<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool,
+pub logic fn store_fresh<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
     al: @(alive(m, a) === true), n: @((m.recs)(a) === Option::None))
     -> @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))))
 {
@@ -364,20 +350,15 @@ pub logic fn store_fresh<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bo
     _
 }
 
-// A take from a live location that holds `v` gives `v` and clears it.
-pub logic fn take_stored<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, cp: bool, d: T,
+// A take is justified by a live location and its exact typed record.
+pub logic fn take_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
     al: @(alive(m, a) === true), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
-    -> @(take(m, a, d) === Option::Some((v, with_rec(m, a, Option::None))))
+    -> @(take(m, a, v, cp, with_rec(m, a, Option::None)))
 {
-    rewrite take(m, a, d) => unfold!(take(m, a, d)) by prove!(take(m, a, d) === unfold!(take(m, a, d)));
-    rewrite alive(m, a) => true by al;
-    rewrite (m.recs)(a) => Option::Some(rec_of(v, cp)) by e;
-    rewrite rec_of(v, cp) => unfold!(rec_of(v, cp)) by prove!(rec_of(v, cp) === unfold!(rec_of(v, cp)));
-    let k: @(Option::Some((Val::decode(d, Val::of(v)), with_rec(m, a, Option::None))) === Option::Some((v, with_rec(m, a, Option::None)))) = {
-        rewrite Val::decode(d, Val::of(v)) => v by Val::decode_of(d, v);
-        _
-    };
-    k
+    let out = with_rec(m, a, Option::None);
+    rewrite take(m, a, v, cp, out) => unfold!(take(m, a, v, cp, out));
+    rewrite observe(m, a, v, cp) => unfold!(observe(m, a, v, cp));
+    _
 }
 
 // The record just written is the one read back.
@@ -390,15 +371,11 @@ pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, 
     _
 }
 
-// Reading a value just stored gives it back: the value's record decodes to
-// it (`Val::decode_of`).
-pub logic fn observe_stored<T: Logical + Copy + Store>(m: Mem, a: Loc, v: T, c: bool, d: T)
-    -> @(observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, d) === v)
+// A freshly stored record witnesses its own observation.
+pub logic fn observe_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, c: bool)
+    -> @(observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c))
 {
     let r = Option::Some(rec_of(v, c));
-    rewrite observe(with_rec(m, a, r), a, d) => unfold!(observe(with_rec(m, a, r), a, d))
-        by prove!(observe(with_rec(m, a, r), a, d) === unfold!(observe(with_rec(m, a, r), a, d)));
-    rewrite (with_rec(m, a, r).recs)(a) => r by with_rec_same(m, a, r);
-    rewrite rec_of(v, c) => unfold!(rec_of(v, c)) by prove!(rec_of(v, c) === unfold!(rec_of(v, c)));
-    Val::decode_of(d, v)
+    rewrite observe(with_rec(m, a, r), a, v, c) => unfold!(observe(with_rec(m, a, r), a, v, c));
+    with_rec_same(m, a, r)
 }

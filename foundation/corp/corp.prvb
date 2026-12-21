@@ -7,7 +7,7 @@
 
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
 use foundation::logical::{Nat, Snap};
-use foundation::marker::{Copy, Logical, Phantom, Store, TypeId, Typed, typeid, id_eq, id_eq_of};
+use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
 use foundation::perm::{Charter, Fungible};
 use foundation::typed::{Loc, Mem, Rec, copyable, store, take, with_rec, with_rec_raw, with_rec_tags, with_rec_same, with_rec_other, same};
@@ -291,7 +291,7 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
 // memory its books accept with `x` and any rest, `a` is in one of its
 // blocks, the store does not fault, and what it leaves the books accept
 // with `y` and the same rest. The store touches no other Corp's view.
-pub logic fn stores<K: Corp, T: Logical + Copy + Store>(
+pub logic fn stores<K: Corp, T: Logical + Copy>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: T,
@@ -310,22 +310,22 @@ pub logic fn stores<K: Corp, T: Logical + Copy + Store>(
 // value taken is `v`: in every memory its books accept with `x` and any
 // rest, `a` is in one of its blocks, the take does not fault, it gives
 // `v`, and what it leaves the books accept with `y` and the same rest.
-pub logic fn takes<K: Corp, T: Logical + Copy + Store>(
+pub logic fn takes<K: Corp, T: Logical + Copy>(
     x: <K as Corp>::Stake,
     a: Loc,
     v: T,
+    cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
     forall |m: Mem| forall |rest: <K as Corp>::Stake|
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
             ((m.tags)(a.addr().blk) === typeid<K>()
-                && matches!(take(m, a, v), Option::Some(_))
-                && forall |w: T| forall |m2: Mem| take(m, a, v) === Option::Some((w, m2)) ==>
-                    (w === v && K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest))))
+                && take(m, a, v, cp, with_rec(m, a, Option::None))
+                && K::books(view(with_rec(m, a, Option::None), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
 }
 
 // `stores` from its statement, for Corps outside this module.
-pub logic fn stores_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool, y: <K as Corp>::Stake,
+pub logic fn stores_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool, y: <K as Corp>::Stake,
     h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && matches!(store(m, a, v, cp), Option::Some(_)) && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
     -> @(stores<K, T>(x, a, v, cp, y))
 {
@@ -334,11 +334,11 @@ pub logic fn stores_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake
 }
 
 // `takes` from its statement, for Corps outside this module.
-pub logic fn takes_of<K: Corp, T: Logical + Copy + Store>(x: <K as Corp>::Stake, a: Loc, v: T, y: <K as Corp>::Stake,
-    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && matches!(take(m, a, v), Option::Some(_)) && forall |w: T| forall |m2: Mem| take(m, a, v) === Option::Some((w, m2)) ==> (w === v && K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest))))))
-    -> @(takes<K, T>(x, a, v, y))
+pub logic fn takes_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool, y: <K as Corp>::Stake,
+    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && take(m, a, v, cp, with_rec(m, a, Option::None)) && K::books(view(with_rec(m, a, Option::None), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
+    -> @(takes<K, T>(x, a, v, cp, y))
 {
-    rewrite takes<K, T>(x, a, v, y) => unfold!(takes<K, T>(x, a, v, y)) by prove!(takes<K, T>(x, a, v, y) === unfold!(takes<K, T>(x, a, v, y)));
+    rewrite takes<K, T>(x, a, v, cp, y) => unfold!(takes<K, T>(x, a, v, cp, y)) by prove!(takes<K, T>(x, a, v, cp, y) === unfold!(takes<K, T>(x, a, v, cp, y)));
     h
 }
 
@@ -368,5 +368,5 @@ pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y:
     p: Ptr<T>,
     h: Holding<S, K, x>,
 ) -> (w: T, s: Holding<S, K, y>)
-    needs(@(takes<K, Snap<T>>(x, p.loc(), v, y)))
+    needs(@(takes<K, Snap<T>>(x, p.loc(), v, copyable<T>(), y)))
     gives(@(snap!(w) === v));
