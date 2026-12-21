@@ -1,0 +1,16 @@
+//~ question: Can a synthetic empty allocation be released to a C allocator?
+//~ spec: heap.bytes
+//~ rfc: 0090
+
+use foundation::mem::Fresh;
+use std::alloc::AllocId;
+use std::heap::{Heap, nothing};
+
+fn fake(origin: AllocId) -> (x: Addr, f: Fresh<x>) {
+    let (a, p, b, ticket) = nothing(origin, 1);
+    Heap::release(b, ticket) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a C allocator would receive a pointer it never issued

@@ -4,8 +4,10 @@
 
 use std::heap::{Grants, join};
 
-fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, 1>, r: Grants<T, b, m, 1>) {
-    let g = join(l, r); //~ error[P0312]: cannot prove
+fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, 1>, r: Grants<T, b, m, 1>)
+    -> (k: Nat, g: Grants<T, a, k, 1>)
+{
+    join(l, r) //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 { 0 }

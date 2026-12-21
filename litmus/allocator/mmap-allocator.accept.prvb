@@ -20,7 +20,7 @@ use "sys/mman.h" {
 pub struct Pages;
 
 impl Fungible for Pages {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    logic fn same(a: &Self, b: &Self) -> @(a === b) { _ }
 }
 
 impl Allocator for Pages {
@@ -30,11 +30,11 @@ impl Allocator for Pages {
     {
         if align > 4096 { return None; }    // a page is the most alignment mmap promises
         let (x, ptr, fresh) = mmap_anon(size)?;
-        let (a, n, bytes) = Heap::adopt(ptr, fresh);
-        Some((a, n, Raw { ptr, at: _, bytes }))
+        let (a, n, bytes, ticket) = Heap::adopt(ptr, fresh);
+        Some((a, n, Raw { ptr, at: _, bytes, ticket }))
     }
     fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) {
-        let (x, fresh) = Heap::release(r.bytes);
+        let (x, fresh) = Heap::release(r.bytes, r.ticket);
         munmap(r.ptr, fresh)
     }
 }

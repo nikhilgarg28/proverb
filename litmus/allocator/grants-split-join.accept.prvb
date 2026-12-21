@@ -8,8 +8,9 @@ fn round<T, a: Loc, n: Nat>(g: Grants<T, a, n, 1>, k: Nat) -> (h: Grants<T, a, n
     needs(@(k <= n))
     gives(@(h.slots === g.slots))
 {
-    let (l, b, m, r) = split_at(g, k);
-    join(l, r)
+    let (b, m, l, r) = split_at(g, k);
+    let (count, whole) = join(l, r);
+    whole
 }
 
 fn main() -> u32 { 0 }

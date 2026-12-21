@@ -1,0 +1,13 @@
+//~ question: Can splitting empty bytes duplicate the right to carve zero-sized cells?
+//~ spec: heap.bytes
+//~ rfc: 0090
+
+use std::heap::Bytes;
+
+fn duplicate<a: Loc>(b: Bytes<a, 0>) -> (l: Bytes<a, 0>, x: Loc, n: Nat, r: Bytes<x, n>) {
+    b.split_at(0) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: two full runs of zero-sized cells could start at the same location

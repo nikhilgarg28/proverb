@@ -8,11 +8,13 @@ fn cell<T, a: Loc, n: Nat>(g: Grants<T, a, n, 1>, i: Nat) -> (h: Grants<T, a, n,
     needs(@(i < n))
     gives(@(h.slots === g.slots))
 {
-    let (front, b, m, rest) = split_at(g, i);
-    let (one, c, k, back) = split_at(rest, 1);
+    let (b, m, front, rest) = split_at(g, i);
+    let (c, k, one, back) = split_at(rest, 1);
     let cell: Grant<T, b, 1> = single(one);    // read or write it here through `via`
     let one = range(cell);
-    join(front, join(one, back))
+    let (right_count, right) = join(one, back);
+    let (count, whole) = join(front, right);
+    whole
 }
 
 fn main() -> u32 { 0 }

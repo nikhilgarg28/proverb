@@ -13,7 +13,7 @@ fn grow<T: ?Discard, a: Loc, b: Loc>(
     gives(@(u.slots[0] === Slot::Uninit), @(v.slots[0] === x.slots[0]),
           @(v.slots[1] === y.slots[1]))
 {
-    let (front, tail_loc, n, tail) = split_at(y, 1);
+    let (tail_loc, n, front, tail) = split_at(y, 1);
     let (old, new) = move_cells(p, q, 1, x, front);
     let (k, whole) = join(new, tail);
     (old, whole)

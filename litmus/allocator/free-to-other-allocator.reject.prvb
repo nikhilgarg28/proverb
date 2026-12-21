@@ -4,7 +4,7 @@
 
 use std::alloc::{Allocator, Raw, SYS};
 
-fn swap<A: Allocator, a: Loc, n: Nat>(other: &mut A, r: Raw<a, n>) needs(@(r.bytes.origin() === SYS)) {
+fn swap<A: Allocator, a: Loc, n: Nat>(other: &mut A, r: Raw<a, n>) needs(@(n > 0 && r.ticket.issuer() === SYS)) {
     other.free(r) //~ error[P0312]: cannot prove
 }
 
