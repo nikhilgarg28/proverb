@@ -399,8 +399,8 @@ impl<T: ?Discard, A: Allocator> Drop for Vec<T, A> { type NeedsMut = A; ... }
 ```
 
 Growing allocates a larger block, moves the `len` filled cells into it
-with `foundation`'s typed `copy` (which carries each cell's ghost record,
-`mem.copy`), and frees the old block to `A`. A zero-sized `T` uses no
+with the machine's typed `move` (`mach.model`), and returns the old block to
+`A` after every source slot has become empty. A zero-sized `T` uses no
 block: `cap` is the largest `usize` and every cell is a zero-sized cell.
 
 ### Ranges of cells (`heap.grants`)
@@ -455,7 +455,7 @@ impl<T: ?Discard> Ptr<T> {
 }
 
 // `count` filled cells moved from one run to another, records with them
-// (`foundation`'s typed `copy`, `mem.copy`)
+// (typed `move`, `mach.model`)
 pub fn move_cells<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat>(
     src: Ptr<T>, dst: Ptr<T>, count: usize,
     from: Grants<T, a, n, 1>, to: Grants<T, b, m, 1>)
@@ -463,7 +463,8 @@ pub fn move_cells<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat>(
     needs(@(src.loc === a && dst.loc === b && count <= n && count <= m),
           @(forall i: Nat. i < count ==> from.slots[i] is Init && to.slots[i] === Slot::Uninit))
     gives(@(forall i: Nat. i < count ==> from2.slots[i] === Slot::Uninit && to2.slots[i] === from.slots[i]),
-          @(forall i: Nat. count <= i ==> from2.slots[i] === from.slots[i] && to2.slots[i] === to.slots[i]));
+          @(forall i: Nat. count <= i && i < n ==> from2.slots[i] === from.slots[i]),
+          @(forall i: Nat. count <= i && i < m ==> to2.slots[i] === to.slots[i]));
 
 // a zero-sized block, for a container of a zero-sized T: no allocation
 pub fn nothing(origin: AllocId, align: Nat) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
@@ -511,7 +512,7 @@ carries the Corp too.
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
-| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb` |
+| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-one.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`

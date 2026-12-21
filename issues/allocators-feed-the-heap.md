@@ -43,3 +43,14 @@ Nikhil chose that the allocator be passed through `needs` (card), after
 doubting a stored allocator: one `Vec`, allocating calls and `Drop` take
 `needs(&mut A)`. The RFC is rewritten around it; D4 (how `Global` is
 found without being written) is new.
+
+### 2026-12-21
+
+[PR 324](https://github.com/nikhilgarg28/proverb/pull/324) exercises a
+vector of boxes carrying another Corp's permissions. The growth proof
+uses typed take and store with an arbitrary frame. The earlier draft's
+copy would require copyable records and could not implement this transfer.
+Use a move with cleared source slots, and bound each unchanged suffix by
+its own capacity. The proof models one block per cell. A contiguous
+implementation must additionally justify disjoint ranges and zero-sized
+cell identities. The allocating path must keep the old range on failure.

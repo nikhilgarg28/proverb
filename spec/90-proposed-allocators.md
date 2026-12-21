@@ -60,3 +60,11 @@ concatenates. `single` and `range` turn a range of one into a `Grant` and
 back. `Bytes::split_at(k)` needs `k <= n`; the right part starts at
 `a.byte(k)`, with alignment the largest power of two dividing both the
 block's alignment and `k`.
+
+For two disjoint whole runs, `move_cells` transfers the first `count`
+initialized elements into empty destination slots. The count must fit
+both runs. The operation moves the records and their holdings once,
+leaving the source prefix uninitialized. Each suffix stays unchanged up
+to its own length. Zero elements leave both runs unchanged. For a
+zero-sized element, locations still distinguish cells at equal addresses.
+The operation imposes no copying bound on the element type.
