@@ -93,7 +93,9 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
 
 impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
-        Grant { slot: filled<T>(v), claim: corp::retag(cell_of(a, self.slot), self.claim, cell_of(a, filled<T>(v))) }
+        // The snapshot contains the same private unit seal. Only the
+        // slot changes here. Changing a live stake requires a write proof.
+        Grant { slot: filled<T>(v), claim: self.claim }
     }
 
     logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
@@ -722,9 +724,19 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 {
     // Only the index and the two pointers survive erasure. Each iteration
     // transfers one value, including its permissions, through take and init.
+    let original = snap!(from);
     let mut source = from;
     let mut target = to;
     let mut i: usize = 0;
+    // The still-live suffix and the transferred prefix account for
+    // the original values exactly once. No runtime slot tag is read.
+    let mut progress: @(
+        i <= count
+        && every_is(logical::take(source.slots, i), snap!(Slot::Uninit))
+        && all_init(skip(source.slots, i))
+        && every_is(skip(target.slots, i), snap!(Slot::Uninit))
+        && append(logical::take(target.slots, i), skip(source.slots, i)) === original.slots
+    ) = _;
     while i < count {
         let (sa, sn, left, suffix) = split_at(source, i);
         let (sb, sm, one, right) = split_at(suffix, 1);
@@ -741,6 +753,7 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         source = recount(src_run, n);
         target = recount(dst_run, n);
         i = i + 1;
+        progress = _;
     }
     (source, target)
 }

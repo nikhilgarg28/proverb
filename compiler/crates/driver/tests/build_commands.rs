@@ -8392,14 +8392,15 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 #[derive(!Discard)]
-pub struct Ticket<S: Charter, K: Corp<Stake = S>, x: S> {
+pub struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
     permission: Holding<S, K, x>,
-    history: S -> Prop,
+    lease: Holding<U, L, y>,
+    history: S -> U -> Prop,
 }
 
-fn edit<S: Charter, K: Corp<Stake = S>, x: S>(
-    values: &mut Box<Vec<Box<Ticket<S, K, x>>>>, i: usize,
-) -> (out: &mut Ticket<S, K, x>)
+fn edit<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>>>>, i: usize,
+) -> (out: &mut Ticket<S, K, U, L, x, y>)
     needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
 {
     values.get_mut().at_mut(i).get_mut()
@@ -8419,12 +8420,32 @@ fn main() {}
                 "fn edit<S: Charter,",
                 "fn edit<S: Charter, Other: Corp<Stake = S>,",
             )
-            .replace("out: &mut Ticket<S, K, x>", "out: &mut Ticket<S, Other, x>"),
+            .replace(
+                "out: &mut Ticket<S, K, U, L, x, y>",
+                "out: &mut Ticket<S, Other, U, L, x, y>",
+            ),
     );
     let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
     assert!(!bad.status.success());
     assert!(
-        text(&bad).contains("expected `Ticket<S, Other, x>`, found `Ticket<S, K, x>`"),
+        text(&bad)
+            .contains("expected `Ticket<S, Other, U, L, x, y>`, found `Ticket<S, K, U, L, x, y>`"),
+        "{}",
+        text(&bad)
+    );
+
+    // Keep both issuers and change just the second claim's logical index.
+    w.write(
+        "main.prvb",
+        source
+            .replace("x: S, y: U>(", "x: S, y: U, z: U>(")
+            .replace("x, y>)", "x, z>)"),
+    );
+    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad)
+            .contains("expected `Ticket<S, K, U, L, x, z>`, found `Ticket<S, K, U, L, x, y>`"),
         "{}",
         text(&bad)
     );

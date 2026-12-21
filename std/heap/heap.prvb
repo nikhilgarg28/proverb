@@ -1,12 +1,11 @@
 // The Heap's cells (RFC 0082 `heap.grant`; RFC 0090 `heap.bytes` and
 // `heap.grants`): the spec. The bodies are in heap_impl.prvb.
 //
-// PENDING. This module is written against the design while the machine
-// model is being built. The permissions' private fields (each holds a
-// Share at the Heap's asset) wait for the `Corp` trait, and the bodies of
-// the functions that touch memory wait for layer-1 typed memory, so they
-// are pending (`mod.std.pending`): a call is checked against the
-// declaration here, and a program that reaches one cannot be built.
+// Each Grant owns an indexed Holding in Heap's books. A separate
+// receipt identifies the allocator that must take the storage back.
+// Range carving and restoration, synthetic zero-byte blocks and indexed
+// borrows still have pending bodies. A program reaching a pending
+// operation cannot be built (`mod.std.pending`).
 
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, get, head_or, len, len_append, len_cons, len_nil, len_one, len_skip, len_take, every_is, one_list, set, skip, take_skip};
@@ -28,7 +27,7 @@ use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
 // ---------------------------------------------------------------------
 
 // The Heap: the root permission to allocate (`perm.root`) and the Corp of
-// the blocks allocators give (RFC 0082 D169: one type). Its Shares hand out
+// the blocks allocators give (RFC 0082 D169: one type). Its claims cover
 // whole blocks and the cells carved from them.
 #[attr(Lang { item: "root.heap" })]
 #[derive(Phantom)]
@@ -347,8 +346,8 @@ pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a
 // No bytes, at a fresh location aligned to `align`, recorded as if from
 // the allocator `origin`: a zero-sized cell made from it takes no memory
 // (RFC 0082 `mach.model`), and the container that holds it keeps one
-// shape whatever its element's size. PENDING: RFC 0090 has no such
-// function yet; the machine model thread is asked for one.
+// shape whatever its element's size. The synthetic receipt is consumed
+// by forget_nothing and cannot authorize an allocator free.
 pub fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
     gives(@(ticket.issuer() === origin && !ticket.direct()),
@@ -361,7 +360,7 @@ pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) nee
 pub logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop;
 
 // Moves the values of `n` full cells from `a` to `n` empty cells at `b`
-// (typed `move`, RFC 0082 `mach.model`): the source cells end empty and
+// by taking and initializing one cell at a time. The source ends empty and
 // the destination cells hold what the source held.
 pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,

@@ -1,8 +1,8 @@
 // Allocation (`mem.alloc`, as RFC 0090 revises it): the spec. The bodies
 // are in alloc_impl.prvb.
 //
-// An allocator hands out Heap `Bytes` whose origin names the allocator
-// that takes them back. Containers do not store their allocator: each
+// An allocator hands out Heap `Bytes` with a receipt naming the allocator
+// that takes them back. Its issuer may differ from the backing origin. Containers do not store their allocator: each
 // call that allocates or frees takes it through `needs(&mut A)`, so an
 // allocator is `Fungible` and its identity is a property of its type.
 //
