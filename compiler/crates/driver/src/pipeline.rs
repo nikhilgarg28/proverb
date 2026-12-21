@@ -1,3 +1,4 @@
+mod callbacks;
 use crate::{build_options::Options, timings::Timings};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
 use std::path::{Path, PathBuf};
@@ -464,8 +465,22 @@ fn resolve_manifest_sources(
     mut parsed: Vec<proverb_syntax::Parsed>,
     mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
     edges: Vec<proverb_resolve::CrateEdges>,
+    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
 ) -> Result<proverb_resolve::Resolved> {
-    Ok(match prefix {
+    let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
+        use proverb_syntax::Kind as K;
+        parsed.iter().any(|p| {
+            p.tree
+                .all()
+                .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
+        })
+    };
+    let clients = parsed.len();
+    let packages = sources.len();
+    if prefix.is_none() {
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+    }
+    let resolve = |sources, parsed, organization, edges| match prefix {
         Some(prefix) => proverb_resolve::resolve_organized_beside(
             &prefix.resolved,
             sources,
@@ -474,17 +489,61 @@ fn resolve_manifest_sources(
             edges,
             options.threads,
         ),
-        None => {
-            add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
-            proverb_resolve::resolve_organized(
-                sources,
-                parsed,
-                organization,
-                edges,
-                options.threads,
-            )
+        None => proverb_resolve::resolve_organized(
+            sources,
+            parsed,
+            organization,
+            edges,
+            options.threads,
+        ),
+    };
+    // Infer contextual callback signatures from ordinary calls. This pass
+    // never admits code. Resolve and check the expanded package as usual.
+    // An earlier callback may determine the input of a later one through
+    // an associated output. Bindings and closure-typed parameters acquire
+    // their call signatures before the literals become concrete records.
+    let first = parsed.len() - clients;
+    let first_package = sources.len() - packages;
+    while requires_expansion(&parsed[first..]) {
+        let mut provisional = resolve(
+            sources.clone(),
+            parsed.clone(),
+            organization.clone(),
+            edges.clone(),
+        );
+        if provisional.errors() != 0 {
+            break;
         }
-    })
+        let checked = match prefix {
+            Some(prefix) => proverb_types::check_beside_prefix(
+                &prefix.types,
+                &provisional,
+                options.threads,
+                true,
+                options.target,
+            ),
+            None => {
+                proverb_types::check_for_target(&provisional, options.threads, true, options.target)
+            }
+        };
+
+        let start = provisional.world.files.len() - clients;
+        let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
+        if provisional.errors() != 0 {
+            return Ok(provisional);
+        }
+        if !callbacks::lower(
+            &provisional,
+            &checked,
+            &mut sources[first_package..],
+            &mut parsed[first..],
+            wrappers,
+            immediate,
+        ) {
+            break;
+        }
+    }
+    Ok(resolve(sources, parsed, organization, edges))
 }
 
 pub fn resolve_manifest(
@@ -507,6 +566,7 @@ pub fn resolve_manifest(
         parsed,
         organization,
         graph.edges,
+        &mut [],
     )
 }
 
@@ -603,6 +663,7 @@ pub fn load_in(
                 parsed,
                 organization,
                 graph.edges,
+                &mut report_wrappers,
             )
         })?;
         (resolved, inputs)

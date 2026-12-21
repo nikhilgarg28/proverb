@@ -1,0 +1,339 @@
+use std::cmp::Ord;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+
+pub struct Countdown {
+    pub remaining: u32,
+}
+
+impl Countdown {
+    // Iterate a snapshot of the remaining sequence.
+    pub fn iter(&self) -> Self {
+        Countdown { remaining: self.remaining }
+    }
+}
+
+impl Iterator for Countdown {
+    type Item = u32;
+
+    type Needs = ();
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        if decide!(0 < b.remaining) {
+            item === Some(b.remaining) && a.remaining === b.remaining - 1
+        } else {
+            item === None && a === b
+        }
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    // The first value is the largest, even for a very long countdown.
+    fn max(self) -> Option<u32> needs(&()) {
+        if self.remaining == 0u32 {
+            None
+        } else {
+            Some(self.remaining)
+        }
+    }
+
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: 0 < self.remaining {
+            let x = self.remaining;
+            self.remaining = self.remaining - 1;
+            Some(x)
+        } else {
+            None
+        }
+    }
+}
+
+fn largest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: std::cmp::Ord needs(&I::Needs) {
+    it.max()
+}
+
+#[test]
+fn custom_source_overrides_max() needs(Abort) {
+    assert(largest(Countdown { remaining: 0 }) == None);
+    assert(largest(Countdown { remaining: 100 }) == Some(100u32));
+}
+
+#[test]
+fn custom_source_uses_std_defaults() needs(Abort) {
+    let x = Countdown { remaining: 6 };
+    assert(x.iter().map(|n| n.wrapping_add(n)).sum() == 42u32);
+    assert(x.iter().filter(|n| n > 3).take(2).sum() == 11u32);
+    assert(x.iter().max() == Some(6u32));
+    assert(!x.is_sorted());
+}
+
+#[test]
+fn custom_source_resumes_and_exhausts() needs(Abort) {
+    let mut x = Countdown { remaining: 3 };
+    assert(x.next() == Some(3u32));
+    let subtotal: u32 = x.iter().sum();
+    assert(subtotal == 3);
+    assert(x.next() == Some(2u32));
+    assert(x.next() == Some(1u32));
+    assert(x.next().is_none());
+    assert(x.next().is_none());
+    assert(x.max().is_none());
+}
+
+fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &Abort) {
+    it.map(|v| v.wrapping_add(v)).take(3).sum()
+}
+
+#[test]
+fn custom_source_through_generic_caller() needs(Abort) {
+    assert(first_three(Countdown { remaining: 0 }) == 0);
+    assert(first_three(Countdown { remaining: 2 }) == 6);
+    assert(first_three(Countdown { remaining: 6 }) == 30);
+}
+
+#[test]
+fn distinct_accumulator_state_and_output() needs(Abort) {
+    let mut x = Countdown { remaining: 4 };
+    let len = x.iter().fold(0usize, |n, _| n.wrapping_add(1usize));
+    assert(len == 4usize);
+    let mut chosen =
+        x.iter()
+            .filter_map(
+                |v| if v > 2 {
+                    Some(v == 4)
+                } else {
+                    None
+                },
+            );
+    assert(chosen.next() == Some(true));
+    assert(chosen.next() == Some(false));
+    assert(chosen.next().is_none());
+    let mut prefix =
+        x.iter()
+            .map_while(
+                |v| if v > 3 {
+                    Some(10usize)
+                } else {
+                    None
+                },
+            );
+    assert(prefix.next() == Some(10usize));
+    assert(prefix.next().is_none());
+    let mut flags =
+        x.iter()
+            .scan(
+                0usize,
+                |n, v| {
+                    n = n.wrapping_add(1usize);
+                    Some(n == 2usize && v == 3u32)
+                },
+            );
+    assert(flags.next() == Some(false));
+    assert(flags.next() == Some(true));
+    assert(
+        x
+            .find_map(
+                |v| if v == 3 {
+                    Some(true)
+                } else {
+                    None
+                },
+            )
+            == Some(true),
+    );
+    assert(x.next() == Some(2u32));
+}
+
+#[test]
+fn distinct_key_type() needs(Abort) {
+    let x = Countdown { remaining: 4 };
+    assert(
+        x.iter()
+            .min_by_key(
+                |v| if v == 2 {
+                    0usize
+                } else {
+                    1usize
+                },
+            )
+            == Some(2u32),
+    );
+    assert(
+        x.iter()
+            .max_by_key(
+                |v| if v == 3 {
+                    1usize
+                } else {
+                    0usize
+                },
+            )
+            == Some(3u32),
+    );
+    assert(
+        x
+            .is_sorted_by_key(
+                |v| if v > 2 {
+                    0usize
+                } else {
+                    1usize
+                },
+            ),
+    );
+}
+
+#[test]
+fn result_short_circuit_resumes() needs(Abort) {
+    let mut it = Countdown { remaining: 4 };
+    let outcome =
+        it
+            .try_fold(
+                0usize,
+                |n, v| if v == 3 {
+                    Err(v)
+                } else {
+                    Ok(n.wrapping_add(1usize))
+                },
+            );
+    match outcome {
+        Err(x) => assert(x == 3u32),
+        Ok(_) => assert(false),
+    }
+    assert(it.next() == Some(2u32));
+    let ok =
+        it
+            .try_for_each(
+                |v| if v == 0 {
+                    Err(v)
+                } else {
+                    Ok(())
+                },
+            );
+    match ok {
+        Ok(_) => {},
+        Err(_) => assert(false),
+    }
+    assert(it.next().is_none());
+}
+
+#[test]
+fn ordering_comparator() needs(Abort) {
+    let x = Countdown { remaining: 5 };
+    assert(x.iter().min_by(|a, b| a.cmp(&b)) == Some(1u32));
+    assert(x.iter().max_by(|a, b| b.cmp(&a)) == Some(1u32));
+    assert(x.is_sorted_by(|a, b| b.cmp(&a)));
+}
+
+#[test]
+fn owned_mutable_fold_callback() needs(Abort) {
+    let count = 0usize;
+    let x = Countdown { remaining: 3 };
+    let total =
+        x
+            .fold(
+                0usize,
+                [mut count] |sum, _| {
+                    count = count.wrapping_add(1usize);
+                    sum.wrapping_add(count)
+                },
+            );
+    assert(total == 6usize);
+    assert(count == 0usize);
+}
+
+#[test]
+fn named_mapper_preserves_state_on_a_custom_source() needs(Abort) {
+    let count = 0u32;
+    let mut add_index =
+        [mut count] |n| {
+            count = count.wrapping_add(1u32);
+            n.wrapping_add(count)
+        };
+    assert(add_index(0u32) == 1u32);
+    let x = Countdown { remaining: 3 };
+    let total: u32 = x.iter().map(add_index).sum();
+    // The map receives the state after the first direct call.
+    assert(total == 15u32);
+    assert(count == 0u32);
+}
+
+#[test]
+fn borrowed_consumer_on_custom_cursor() needs(Abort) {
+    let mut cursor = Countdown { remaining: 6 };
+    let limit = 4u32;
+    let mut visited = 0usize;
+    assert(
+        cursor
+            .any(
+                [& limit, & mut visited] |x| {
+                    visited = visited.wrapping_add(1usize);
+                    x == limit
+                },
+            ),
+    );
+    assert(visited == 3usize);
+    assert(cursor.next() == Some(3u32));
+    assert(cursor.all([& limit] |x| x < limit));
+}
+
+#[test]
+fn borrowed_through_iterator_defaults() needs(Abort) {
+    let mut visited = 0u32;
+    let cursor = Countdown { remaining: 4 };
+    cursor
+        .for_each(
+            [& mut visited] |x| {
+                visited = visited.wrapping_add(x);
+            },
+        );
+    assert(visited == 10u32);
+    let cursor = Countdown { remaining: 3 };
+    let sum = cursor.fold(0u32, [& visited] |acc, n| acc.wrapping_add(n).wrapping_add(visited));
+    assert(sum == 36u32);
+}
+
+fn shifted_sum<k: Lifetime>(xs: Countdown, r: Ref<k, u32>) -> u32 needs(&Alive<k>, &Abort) {
+    xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
+}
+
+#[test]
+fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
+    let offset = 12u32;
+    using offset.lend() as r {
+        assert(shifted_sum(Countdown { remaining: 3 }, r) == 42u32);
+    }
+}
+
+#[test]
+fn custom_source_composes_two_scoped_adapters() needs(Abort) {
+    let limit = 3u32;
+    let offset = 10u32;
+    using limit.lend() as r {
+        using offset.lend() as s {
+            let items = Countdown { remaining: 5u32 };
+            let selected =
+                items.filter([r] |x| x <= r.get())
+                    .filter_map([s] |x| Some(x.wrapping_add(s.get())));
+            assert(selected.sum() == 36u32);
+        }
+    }
+}

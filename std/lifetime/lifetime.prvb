@@ -65,7 +65,52 @@ impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     fn deref(self) -> (place: &T) needs(&Alive<k>) gives(@(place === self));
 }
 
-// Compiler-selected runtime bindings for the shared, held lending rule.
+// These two accessor traits have derived implementations for every type.
+// The scope index is the fresh logical key of a single entry.
+#[attr(Lang { item: "lend" })]
+pub trait Lend {
+    fn lend(&self) -> &Lending<Self>;
+}
+
+#[attr(Lang { item: "lend_mut" })]
+pub trait LendMut {
+    fn lend_mut(&mut self) -> &mut LendingMut<Self>;
+}
+
+pub struct Lending<T: ?Discard> {
+    value: T,
+}
+
+pub struct LendingMut<T: ?Discard> {
+    value: T,
+}
+
+#[attr(Lang { item: "scope" })]
+pub trait Scope<k: Lifetime> {
+    type Key;
+
+    type Inside;
+
+    type Token: ?Discard;
+}
+
+impl<k: Lifetime, T: ?Discard> Scope<k> for Lending<T> {
+    type Key = Lifetime;
+
+    type Inside = Ref<k, T>;
+
+    type Token = Alive<k>;
+}
+
+impl<k: Lifetime, T: ?Discard> Scope<k> for LendingMut<T> {
+    type Key = Lifetime;
+
+    type Inside = RefMut<k, T>;
+
+    type Token = Alive<k>;
+}
+
+// Compiler-selected runtime bindings for the held lending rules.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
     gives(alive: Alive<key>, @(reference === place));
@@ -74,20 +119,22 @@ trusted "End consumes the capability before the place is released"
 fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
+    #[attr(Lang { item: "ref_mut.deref_mut" })]
     pub trusted "Open gives an exclusive place while the lifetime is alive"
     fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>);
 
+    #[attr(Lang { item: "ref_mut.freeze" })]
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
     fn freeze(self) -> Ref<k, T>;
 }
 
-// The shared parameter is the private entry view of an exclusive parent hold.
+// The exclusive entry and exit borrow the same held place.
 trusted "Lend held supplies an exclusive reference and a fresh lifetime"
-fn begin_mutable<T: ?Discard>(place: &T) -> (key: Lifetime, reference: RefMut<key, T>)
+fn begin_mutable<T: ?Discard>(place: &mut T) -> (key: Lifetime, reference: RefMut<key, T>)
     gives(alive: Alive<key>);
 
 trusted "End consumes the capability before the exclusive place is restored"
-fn end_mutable<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
+fn end_mutable<k: Lifetime, T: ?Discard>(place: &mut T) needs(alive: Alive<k>) gives(@Dead(k));
 
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);

@@ -1152,6 +1152,33 @@ impl Kernel {
                 };
                 return Ok(Some(self.mk_nat(v)));
             }
+            // Subtraction recurses on its second argument. For an open
+            // suffix t + n, expose the n predecessors as one subtraction
+            // by a numeral. This is the defining reduction on both sides:
+            // a - (t + n) and (a - t) - n both reduce to pred^n (a - t).
+            if name == "Nat.sub" && !matches!(self.node(b), Node::Nat(_)) {
+                let (base, offset) = self.offset(b);
+                if offset > BigUint::one() {
+                    let inner = self.apps(head, &[args[0], base]);
+                    return Ok(Some(self.sub_numeral(inner, offset)));
+                }
+            }
+            // Nat.sub (succ a) (succ b) reduces to Nat.sub a b.
+            // Cancel a numeral suffix in one step. Otherwise subtracting
+            // a machine-width bound from an open sum can create one
+            // pending Nat.pred per unit before reaching the open base.
+            if name == "Nat.sub"
+                && let Node::Nat(n) = self.node(b)
+            {
+                let (base, offset) = self.offset(a);
+                if !offset.is_zero() {
+                    return Ok(Some(if offset >= *n {
+                        self.add_numeral(base, offset - &*n)
+                    } else {
+                        self.sub_numeral(base, &*n - offset)
+                    }));
+                }
+            }
             if let Some(Some(pred)) = self.natural_constructor(context, b)? {
                 let recursive = self.apps(head, &[args[0], pred]);
                 let value = if name == "Nat.add" {
@@ -2902,6 +2929,36 @@ mod quotient_tests {
             .input(&add(add(x, big("18446744073709551615")), big("1")))
             .unwrap();
         assert!(k.equal(&mut context, one, other).unwrap());
+    }
+
+    #[test]
+    fn subtracting_a_wide_offset_from_an_open_sum_stays_shallow() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let width = BigUint::one() << 64usize;
+        let sum = k.add_numeral(x, width.clone());
+        // In the other direction, a - (x + 2^64) stays stuck on
+        // x, with the outer predecessors represented compactly.
+        let sub = k.constant("Nat.sub");
+        let open = k.apps(sub, &[sum, sum]);
+        let inner = k.apps(sub, &[sum, x]);
+        let compact = k.sub_numeral(inner, width.clone());
+        assert!(k.equal(&mut context, open, compact).unwrap());
+        assert!(!k.equal(&mut context, open, x).unwrap());
+        for delta in [0u32, 1, 7] {
+            let less = k.sub_numeral(sum, &width - delta);
+            let expected = k.add_numeral(x, delta.into());
+            assert!(k.equal(&mut context, less, expected).unwrap());
+            let more = k.sub_numeral(sum, &width + delta);
+            let expected = k.sub_numeral(x, delta.into());
+            assert!(k.equal(&mut context, more, expected).unwrap());
+            if delta != 0 {
+                assert!(!k.equal(&mut context, more, less).unwrap());
+            }
+        }
     }
 
     /// A bit operation of an open value and a wide mask, compared with a

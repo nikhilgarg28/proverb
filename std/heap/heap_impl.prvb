@@ -3177,4 +3177,3 @@ logic fn restore_exchange(i: Nat, n: Nat, al: Nat, alt: Nat) -> @(exchanges<Heap
         hrestore_one(v, rest, i, n, al, alt, h2)
     })
 }
-

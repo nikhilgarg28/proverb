@@ -254,7 +254,34 @@ pub fn check_implementation(env: &mut Environment<'_>, d: &ImplDecl) -> Result<(
                 .iter()
                 .map(|t| replace_type(t, &projection, &value.value))
                 .collect();
-            env.evidence(&scope, &b)?;
+            // The tuple rule provides structural evidence for associated
+            // permissions without a user dictionary (perm.fungible.builtin).
+            if b.types.is_empty()
+                && b.indices.is_empty()
+                && env
+                    .program
+                    .interfaces()
+                    .any(|t| t.name == b.name && t.fungible)
+            {
+                let mut pending = vec![b.receiver.clone()];
+                while let Some(receiver) = pending.pop() {
+                    match receiver {
+                        Ty::Unit => {}
+                        Ty::Apply(name, parts, indices)
+                            if indices.is_empty()
+                                && name == format!("source tuple {}", parts.len()) =>
+                        {
+                            pending.extend(parts)
+                        }
+                        other => {
+                            b.receiver = other;
+                            env.evidence(&scope, &b)?;
+                        }
+                    }
+                }
+            } else {
+                env.evidence(&scope, &b)?;
+            }
         }
     }
     Ok(())

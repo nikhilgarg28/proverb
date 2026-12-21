@@ -1343,20 +1343,27 @@ fn scope_program(
     st: &mut Store,
     between: impl FnOnce(serde_json::Value) -> serde_json::Value,
     exit: &str,
+    exclusive: bool,
+    mutable_entry: bool,
 ) -> Program {
     let a = |i: &str| named_json("A", i);
     let unit = serde_json::json!({"tuple": {"elems": []}});
     let part = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "v"}}, "f": f}});
+    let exit_arg = if exclusive {
+        serde_json::json!({"mut": {"p": {"loc": {"x": "held"}}}})
+    } else {
+        serde_json::json!({"shr": {"p": {"loc": {"x": "held"}}}})
+    };
     let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
         "p": {"loc": {"x": "r"}},
         "r": {"call": {
             "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
-            "args": [{"shr": {"p": {"loc": {"x": "held"}}}}, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "args": [exit_arg, {"val": {"o": {"move": {"p": part(exit)}}}}],
             "largs": [], "binds": [], "apart": []}},
         "rest": {"release": {"x": "held", "binds": [],
                              "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
     }}}});
-    let body = serde_json::json!({"hold": {"x": "held", "exclusive": false, "p": {"loc": {"x": "x"}},
+    let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
             "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
@@ -1368,15 +1375,17 @@ fn scope_program(
             "cAbi": false, "dropDef": false, "erased": false,
         })
     };
+    let entry_mode = if mutable_entry { "mut" } else { "shr" };
+    let exit_mode = if exclusive { "mut" } else { "shr" };
     let mut begin = sig(
-        serde_json::json!([["x", ["shr", "bool"]]]),
+        serde_json::json!([["x", [entry_mode, "bool"]]]),
         serde_json::json!({"tuple": {"elems": ["bool", a("key")]}}),
     );
     begin["gives"] = serde_json::json!([["key", {"ty": {"type": nat_json()}}]]);
     begin["results"] = serde_json::json!(1);
     begin["scopeEnter"] = serde_json::json!("end");
     let mut end = sig(
-        serde_json::json!([["x", ["shr", "bool"]], ["a", ["val", a("k")]]]),
+        serde_json::json!([["x", [exit_mode, "bool"]], ["a", ["val", a("k")]]]),
         unit.clone(),
     );
     end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
@@ -1398,7 +1407,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
     use super::error::Rule;
     let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
         let mut st = super::new_store();
-        let p = scope_program(&mut st, between, exit);
+        let p = scope_program(&mut st, between, exit, false, false);
         super::check::check_program(&mut st, &p)
     };
     assert_eq!(check(|after| after, "1"), Ok(()));
@@ -1422,6 +1431,20 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
     // exit moves another place than the pinned one
     let e = check(|after| after, "0").unwrap_err();
     assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
+}
+
+#[test]
+fn scope_entry_must_match_the_hold_mode() {
+    for (exclusive, mutable_entry) in [(true, true), (true, false), (false, true)] {
+        let mut st = super::new_store();
+        let p = scope_program(&mut st, |after| after, "1", exclusive, mutable_entry);
+        let result = super::check::check_program(&mut st, &p);
+        if exclusive == mutable_entry {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_eq!(result.unwrap_err().rule, super::error::Rule::CheckEnter);
+        }
+    }
 }
 
 // -- RFC 0081: dependent tuples ----------------------------------------------
@@ -1782,4 +1805,31 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         };
         assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
     }
+}
+
+#[test]
+fn shared_tuple_shapes_use_each_leaf_once_in_order() {
+    let group = |shape: &[usize], leaves: &[&str]| {
+        super::group_places(shape, leaves.iter().map(|s| s.to_string()), |xs| {
+            format!("({})", xs.join(","))
+        })
+    };
+    let leaves = ["a", "b", "a"];
+    assert_eq!(
+        group(&[0, 0, 2, 0, 2], &leaves).as_deref(),
+        Some("((a,b),a)")
+    );
+    assert_eq!(
+        group(&[0, 0, 0, 2, 2], &leaves).as_deref(),
+        Some("(a,(b,a))")
+    );
+    for shape in [
+        &[0, 0, 2][..],
+        &[0, 0, 0, 4],
+        &[0, 0, 0, 0, 4],
+        &[0, 0, 0, 2],
+    ] {
+        assert_eq!(group(shape, &leaves), None);
+    }
+    assert_eq!(group(&[0], &["x"]), None);
 }

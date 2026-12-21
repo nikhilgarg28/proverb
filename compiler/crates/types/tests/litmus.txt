@@ -75,7 +75,10 @@ life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
-logic-call-infer/partly-written.accept.prvb: P0201
+logic-call-infer/bound-variable.reject.prvb: P0281
+logic-call-infer/expected-type-unused.reject.prvb: P0281
+logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
+logic-call-infer/written-form-only.reject.prvb: P0281
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
@@ -145,6 +148,7 @@ ops-reachable/after-return.reject.prvb: P0255
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
 ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
+ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200

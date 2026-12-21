@@ -1015,6 +1015,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Array(e, _) => self.copy_ty(e),
             Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
             Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
+            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
             _ => false,
         }
     }

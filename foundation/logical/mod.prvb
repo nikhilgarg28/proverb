@@ -1220,4 +1220,3 @@ pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @
     let m: @((k + 1) * sz <= count * sz) = mul_le(k + 1, count, sz, le);
     _
 }
-
