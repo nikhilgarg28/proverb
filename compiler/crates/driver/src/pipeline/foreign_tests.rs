@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn compile(src: &str, workers: usize) -> Program {
     let target = Target::host();
-    checked::with_source(
+    checked::with_script(
         src,
         target,
         workers,
@@ -295,15 +295,21 @@ fn public_names_are_validated_before_insertion_in_c() {
 #[test]
 fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
     let source = include_str!("../../tests/elab-ui/extern/app/main.prvb");
-    checked::with_program(source, Target::host(), |checked, _| {
-        let ordinary = checked
-            .program()
-            .structs
-            .iter()
-            .find(|d| d.name == "example::Ordinary")
-            .unwrap();
-        assert!(!ordinary.c_abi);
-    })
+    checked::with_script(
+        source,
+        Target::host(),
+        1,
+        |_, _| (),
+        |checked, _, ()| {
+            let ordinary = checked
+                .program()
+                .structs
+                .iter()
+                .find(|d| d.name == "example::Ordinary")
+                .unwrap();
+            assert!(!ordinary.c_abi);
+        },
+    )
     .unwrap();
     let p = &compile(source, 1);
     assert_eq!(p, &compile(source, 8));
@@ -442,9 +448,12 @@ fn assert_backend_rejects_publication(ir: &Program) {
 
 #[test]
 fn unpublished_source_names_fail_in_separate_c_callers() {
-    let source = include_str!("../../../../../litmus/conservative-extern/publication.accept.prvb");
+    // Preserve the decided fixture, spelling its visibility in a script.
+    let source = include_str!("../../../../../litmus/conservative-extern/publication.accept.prvb")
+        .replace("pub(mod)", "pub(self)")
+        .replace("pub(pkg)", "pub(crate)");
     let build = Build::new();
-    build.library(&compile(source, 1));
+    build.library(&compile(&source, 1));
     build.caller("#include \"library.h\"\nint main(void) { Public x = { .value = 42 }; return published(x.value) == 42 ? 0 : 1; }\n");
     let bad_type = include_str!("../../../../../litmus/conservative-extern/private-type.reject.c");
     for name in ["Private", "ModuleType", "PackageType", "Ordinary"] {
