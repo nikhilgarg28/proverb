@@ -1444,6 +1444,27 @@ partial def matchTys (vars : List String) (σ : List (String × Ty)) :
   | _, _ => none
 end
 
+/-- A bound with its type parameters replaced by `types`, and the logical
+variables of each replaced parameter (its snapshot type, model type, model
+function and store proof, `Kernel.typeVarContext`) replaced by `σ`'s terms
+in its arguments, indices and bindings: a binding's logical type may name
+them, as a receiver's snapshot type does (`core.ty.assoc`). -/
+def Bound.substAt (b : Bound) (types : List (String × Ty)) (σ : List (String × KTm)) : Bound :=
+  { b with args := b.args.map (·.subst types (KTm.subst σ) (KTy.subst σ)),
+           indices := b.indices.map (KTm.subst σ),
+           bindings := b.bindings.map fun (n, t) => (n, t.subst types (KTm.subst σ) (KTy.subst σ)) }
+
+/-- The logical variables of the parameters `types` replaces by other type
+parameters, renamed to theirs (`Bound.substAt`). A parameter replaced by
+any other type keeps its variables: those sites substitute types alone. -/
+def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
+  types.flatMap fun (a, T) => match T with
+    | .param b =>
+      if a == b then [] else
+        [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b)),
+         (storeName a, .var (storeName b))]
+    | _ => []
+
 /-- The bounds a bound `b` on the receiver `T` brings: `b` and,
 transitively, each supertrait at its arguments, with `Self` the receiver
 and the trait's parameters `b`'s arguments. A cycle of supertraits stops at
@@ -1460,7 +1481,8 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
             -- the trait's indices are the bound's
             let ι := (t.indices.map (·.1)).zip b.indices
             t.supers.map fun S =>
-              let S := S.subst (("Self", T) :: t.params.zip b.args)
+              let types := ("Self", T) :: t.params.zip b.args
+              let S := S.substAt types (paramRenaming types)
               { S with indices := S.indices.map (KTm.subst ι) }
           | none => []
         go fuel (rest ++ supers) (seen ++ [b])
@@ -1566,7 +1588,8 @@ partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv :
   let ι := (t.indices.map (·.1)).zip idx
   t.assocBounds.filterMap fun (name, b) =>
     if name != N then none else
-      let b := b.subst (("Self", recv) :: t.params.zip args)
+      let types := ("Self", recv) :: t.params.zip args
+      let b := b.substAt types (paramRenaming types)
       some { b with args := b.args.map (normTy P), indices := b.indices.map (KTm.subst ι) }
 
 /-- `T` implements `I<args..; idx..>` (`core.check.trait`): a type parameter
@@ -3637,7 +3660,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
       -- Every supertrait is implemented for the type, under the
       -- implementation's own parameters and bounds.
       for S in t.supers do
-        let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
+        -- the receiver's logical variables become the implementation's
+        -- type's: a binding may name its snapshot type (`core.ty.assoc`)
+        let types := ("Self", i.ty) :: t.params.zip i.args
+        let under := { P with scope := i.typeParams }
+        let S := S.substAt types (typeTermsWith under (typeVarTerms under (image under)) types [])
         let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
         let S : Bound := { S with indices := S.indices.map (KTm.subst ι) }
         unless meets { P with scope := i.typeParams } i.ty S do

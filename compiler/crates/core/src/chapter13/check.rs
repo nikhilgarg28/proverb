@@ -4959,8 +4959,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
+            // the receiver's logical variables become the implementation's
+            // type's: a binding may name its snapshot type (`core.ty.assoc`)
+            let terms = under.type_model_terms(st, &sigma, &[]);
             for s in &t.supers {
-                let mut s = s.subst(&sigma);
+                let mut s = s.subst_all(st, &sigma, &terms);
                 s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
                 if !under.meets(st, &i.ty, &s) {
                     fail!(
