@@ -7948,7 +7948,7 @@ impl super::Env {
         }
     }
 
-    fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
+    pub(super) fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
         let level = 1 + u32::from(self.large(&ty));
         t_::apps(t_::c("Eq", &[level]), [ty, a, b])
     }

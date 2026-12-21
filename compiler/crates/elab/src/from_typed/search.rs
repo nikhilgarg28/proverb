@@ -1625,6 +1625,7 @@ fn solve_reporting(
     let written: Vec<Equation> = rewrites(st, l)
         .into_iter()
         .map(|e| Equation {
+            level: e.level,
             call: read(&e.call),
             to: read(&e.to),
             ty: read(&e.ty),
@@ -1745,6 +1746,7 @@ fn case_values(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
             continue;
         }
         out.push(Equation {
+            level: 1,
             call: (*x).clone(),
             to: (*v).clone(),
             ty: (*ty).clone(),
@@ -1825,6 +1827,7 @@ fn payload_equations(x: &c::TmTree, y: &c::TmTree, h: &c::TmTree) -> Vec<Equatio
         };
         let refl = apps(c::tree::c("Eq.refl", &[1]), [u.clone(), xi.clone()]);
         out.push(Equation {
+            level: 1,
             call: yi.clone(),
             to: xi.clone(),
             ty: u,
@@ -2082,6 +2085,7 @@ fn pow_apps<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
 /// the proof `h`.
 #[derive(Clone)]
 struct Equation {
+    level: u32,
     call: c::TmTree,
     to: c::TmTree,
     ty: c::TmTree,
@@ -2104,13 +2108,14 @@ fn rewrites(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<Equation> {
         let Some(eq) = prop_of(st, a) else {
             continue;
         };
-        let Some(("Eq", _, args)) = spine(&eq) else {
+        let Some(("Eq", [level], args)) = spine(&eq) else {
             continue;
         };
         let [ty, t, u] = args.as_slice() else {
             continue;
         };
         out.push(Equation {
+            level: *level,
             call: (*t).clone(),
             to: (*u).clone(),
             ty: (*ty).clone(),
@@ -2158,7 +2163,7 @@ fn join_values(st: &Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy) -> Ve
         let Some(eq) = prop_of(st, a) else {
             continue;
         };
-        let Some(("Eq", _, args)) = spine(&eq) else {
+        let Some(("Eq", [level], args)) = spine(&eq) else {
             continue;
         };
         let [ty, t, u] = args.as_slice() else {
@@ -2176,6 +2181,7 @@ fn join_values(st: &Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy) -> Ve
         }
         let (call, to) = (t, u);
         out.push(Equation {
+            level: *level,
             call: (*call).clone(),
             to: (*to).clone(),
             ty: (*ty).clone(),
@@ -2229,7 +2235,7 @@ fn join_values(st: &Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy) -> Ve
                     values: hole,
                 },
             );
-            proof = forward(&e.ty, &e.call, &e.to, &e.h, body, proof);
+            proof = forward_at(e.level, &e.ty, &e.call, &e.to, &e.h, body, proof);
             values[i] = e.to.clone();
         }
         let record = c::TmTree::Record { s: shape, values };
@@ -2249,6 +2255,7 @@ fn join_values(st: &Store, l: &[(String, c::LogicalTy)], a: &c::LogicalTy) -> Ve
             );
             let refl = apps(c::tree::c("Eq.refl", &[1]), [r.clone(), model(var.clone())]);
             whole.push(Equation {
+                level: 1,
                 call: model(var.clone()),
                 to: model(record.clone()),
                 ty: r.clone(),
@@ -2309,6 +2316,7 @@ fn pow2_equations(
         let claim = c::tree::eq(ty.clone(), call.clone(), to.clone());
         let claim = prop(st, &claim);
         has_type(k, st, l, &h, &claim).then(|| Equation {
+            level: 1,
             call: call.clone(),
             to,
             ty,
@@ -2489,6 +2497,7 @@ fn pow2_equations(
             let claim = prop(st, &claim);
             if has_type(k, st, l, &h, &claim) {
                 out.push(Equation {
+                    level: 1,
                     call: call.clone(),
                     to: body.clone(),
                     ty,
@@ -2547,7 +2556,7 @@ fn along(
                 let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
                     continue;
                 };
-                pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
+                pf = forward_at(e.level, &e.ty, &e.call, &e.to, &e.h, body, pf);
                 cur = super::holes::instantiate(&at, &e.to);
                 again = true;
             }
@@ -2592,7 +2601,7 @@ fn along(
     let goal = prop(st, &g);
     let mut p = solve(k, st, &inner, &goal)?;
     for (e, body) in back.into_iter().rev() {
-        p = transport(&e.ty, &e.call, &e.to, &e.h, body, p);
+        p = transport_at(e.level, &e.ty, &e.call, &e.to, &e.h, body, p);
     }
     super::binding::lets(p, moved)
 }
@@ -4175,7 +4184,7 @@ fn along_values(p: &c::TmTree, pf: c::TmTree, eqs: &[Equation]) -> (c::TmTree, c
             let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
                 continue;
             };
-            pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
+            pf = forward_at(e.level, &e.ty, &e.call, &e.to, &e.h, body, pf);
             cur = super::holes::instantiate(&at, &e.to);
             again = true;
         }
@@ -6121,6 +6130,31 @@ mod comparison_tests {
     use c::TmTree as T;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+    #[test]
+    fn written_rewrite_keeps_the_carrier_universe_in_both_directions() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let ty = T::Sort { u: 1 };
+        let pred = c::tree::pi(ty.clone(), T::Sort { u: 0 });
+        let eq = apps(c::tree::c("Eq", &[2]), [ty.clone(), var("x"), var("y")]);
+        let at = |x| apps(var("P"), [var(x)]);
+        for (source, target) in [("x", "y"), ("y", "x")] {
+            let l = vec![
+                ("x".into(), prop(st, &ty)),
+                ("y".into(), prop(st, &ty)),
+                ("P".into(), prop(st, &pred)),
+                ("$rewrite0".into(), prop(st, &eq)),
+                ("given".into(), prop(st, &at(source))),
+            ];
+            let goal = prop(st, &at(target));
+            let mut eqs = rewrites(st, &l);
+            let proof = along(&k, st, &l, &goal, &eqs, "$test:").unwrap();
+            assert!(has_type(&k, st, &l, &proof, &goal));
+            eqs[0].level = 1;
+            let lowered = along(&k, st, &l, &goal, &eqs, "$test:").unwrap();
+            assert!(!has_type(&k, st, &l, &lowered, &goal));
+        }
+    }
 
     #[test]
     fn predicate_search_depends_on_transparency_and_saturation_even_on_first_use() {

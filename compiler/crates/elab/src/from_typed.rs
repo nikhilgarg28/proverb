@@ -9793,7 +9793,7 @@ impl<'a> Body<'a> {
             }
         };
         let x = self.fresh("rewrite");
-        self.let_fact(x.clone(), &c::tree::eq(ty, t, u), &h);
+        self.let_fact(x.clone(), &self.tys.env.eq(ty, t, u), &h);
         self.scoped_facts.push((x, self.level));
         Ok(())
     }
