@@ -202,7 +202,8 @@ fn package_json(
             let selected = world.and_then(|w| {
                 w.files.iter().enumerate().find_map(|(i, f)| {
                     let module = w.module(f.module);
-                    if w.packages[module.package.0 as usize].name != p.name
+                    if w.is_library(module.package) != p.standard
+                        || w.packages[module.package.0 as usize].name != p.name
                         || file_key(w, FileId(i as u32)).1 != path
                     {
                         return None;
@@ -231,7 +232,18 @@ fn package_json(
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            json!({ "path": path, "text": text, "elems": elems })
+            // Share the loader's source blocks. Name lookup and pairing
+            // are performed independently by the reference.
+            let block = match &p.layout {
+                Layout::Embedded(input) => {
+                    input.modules[index].block.as_ref().map(|b| match b.kind {
+                        proverb_resolve::organization::BlockKind::Spec => "spec",
+                        proverb_resolve::organization::BlockKind::Implementation => "impl",
+                    })
+                }
+                _ => None,
+            };
+            json!({ "path": path, "text": text, "elems": elems, "block": block })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })

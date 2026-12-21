@@ -1707,6 +1707,16 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
+/-- The spec owns the associated types and method signatures. A matching
+implementation block contributes bodies to that same instance. Compare the
+written heads token by token within their declared module. -/
+private def implHead (tf : TFile) (n : Nat) : String × List String × Array String := Id.run do
+  let f := tf.src
+  let mut tokens := #[]
+  for i in [n:(f.child n "ItemList").getD n] do
+    if f.isToken i then tokens := tokens.push (f.text i)
+  return (tf.pkg, f.dirs, tokens)
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
@@ -1735,13 +1745,20 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let a : Adt := { (default : Adt) with
           key := keyOf tf n, file := fi, node := n, generics := genericsIn tf.src n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
+  let mut specs : Std.HashMap (String × List String × Array String) Unit := {}
+  for tf in files do
+    if tf.src.block != some "spec" then continue
+    for n in tf.src.nodes 0 do
+      if tf.src.kind n == "ImplItem" then specs := specs.insert (implHead tf n) ()
+  let completes (tf : TFile) (n : Nat) :=
+    tf.src.block == some "impl" && specs.contains (implHead tf n)
   -- All implementation heads precede type/signature reading. In particular,
   -- `S::Out` is not affected by whether its implementation occurs later.
   for fi in [:files.size] do
     let tf := files[fi]!
     let f := tf.src
     for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
+      if f.kind n != "ImplItem" || !(f.has n "For") || completes tf n then continue
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some traitPath := ts[0]? | continue
       let some tok := (segments f traitPath).1.back? | continue
@@ -1817,6 +1834,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             traitMembers := w.traitMembers.insert key ((w.traitMembers[key]?.getD #[]).push w.fns.size)
             fns := w.fns.push sig }
       | "ImplItem" =>
+        if completes tf n then continue
         let gens := genericsOf w fi n
         let tys := (f.nodes n).filter (fun c => isType (f.kind c))
         let iface := tys.size > 1
