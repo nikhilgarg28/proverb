@@ -470,9 +470,9 @@ fn resolve_manifest_sources(
     let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
         use proverb_syntax::Kind as K;
         parsed.iter().any(|p| {
-            p.tree.all().any(|n| {
-                matches!(n.kind(), K::Args | K::LetStmt) && n.child(K::ClosureExpr).is_some()
-            })
+            p.tree
+                .all()
+                .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
         })
     };
     let clients = parsed.len();

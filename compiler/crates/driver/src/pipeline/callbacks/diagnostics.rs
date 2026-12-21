@@ -37,14 +37,20 @@ pub(crate) fn validate(
                         if *lit != c.index() {
                             return false;
                         }
-                        if let Some(edit) = super::immediate::expand(
-                            resolved, checked, f.file, body, at, call, *pos,
-                        ) {
-                            let slot = &mut edits[f.file.0 as usize - first];
-                            // Two uses may need siblings on the same method.
-                            // Expand them on successive resolution passes.
-                            if !edit.iter().any(|(i, _, _)| slot.iter().any(|e| e.0 == *i)) {
-                                slot.extend(edit);
+                        if let Some(edit) =
+                            super::immediate::expand(resolved, checked, f, body, at, call, *pos)
+                        {
+                            // A dispatch family can span several source files.
+                            // Install all siblings in one pass or postpone the call.
+                            if edit.iter().any(|(file, _)| (file.0 as usize) < first) {
+                                return true;
+                            }
+                            if !edit.iter().any(|(file, (i, _, _))| {
+                                edits[file.0 as usize - first].iter().any(|e| e.0 == *i)
+                            }) {
+                                for (file, change) in edit {
+                                    edits[file.0 as usize - first].push(change);
+                                }
                             }
                             false
                         } else {
@@ -57,6 +63,32 @@ pub(crate) fn validate(
         let owner = tree.node(f.node);
         for i in f.node..owner.end_index() {
             let n = tree.node(i);
+            if n.kind() == K::ClosureExpr
+                && let Some(&ty) = body.exprs.get(&i)
+                && matches!(
+                    (proverb_types::View {
+                        global: &checked.sigs.interner,
+                        local: &body.local
+                    })
+                    .kind(ty),
+                    proverb_types::Kind::FnPtr(..)
+                )
+            {
+                if let Some(entry) = n.child(K::CaptureList).and_then(|l| l.child(K::Capture)) {
+                    resolved.files[f.file.0 as usize].diags.push(
+                        Diagnostic::new(
+                            codes::FN_POINTER,
+                            "a function pointer cannot carry a closure environment",
+                            entry.span(),
+                            "this capture needs storage",
+                        )
+                        .help("pass a captureless closure or use a generic callback parameter"),
+                    );
+                }
+                if !literals.iter().any(|(lit, _)| lit.index() == i) {
+                    literals.push((n, false));
+                }
+            }
             if n.kind() == K::LetStmt
                 && let Some(c) = n.child(K::ClosureExpr)
                 && n.child(K::IdentPat)

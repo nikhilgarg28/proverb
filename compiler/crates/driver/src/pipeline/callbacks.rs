@@ -109,6 +109,23 @@ fn input_type(
             out.splice(&Tokens::literal("<"));
             (out, l, ">")
         }
+        Kind::FnPtr(inputs, ret, false) => {
+            let mut params = Tokens::default();
+            for &t in view.list(inputs) {
+                let t = input_type(view, t, scope, path)?;
+                params.splice(&quote!([t] ","));
+            }
+            let ret = input_type(view, ret, scope, path)?;
+            return Some(quote!("fn(" [params] ") ->" [ret]));
+        }
+        Kind::Lent(inner, mutable) => {
+            let ty = input_type(view, inner, scope, path)?;
+            return Some(if mutable {
+                quote!("&mut"[ty])
+            } else {
+                quote!("&"[ty])
+            });
+        }
         Kind::Array(elem, Some(len)) => {
             let elem = input_type(view, elem, scope, path)?;
             let len = Tokens::index(len.try_into().ok()?);
@@ -222,7 +239,6 @@ fn callback(
         || method.logic
         || method.erase
         || method.written_receiver.is_some()
-        || method.needs.iter().any(|n| !n.proof || n.conditional)
         || method.ret_mode != Mode::Val
     {
         return None;
@@ -427,20 +443,123 @@ fn callback(
         (tree.node(at).kind() == K::SelfLower && outer.iter().any(|&(i, _)| i == at))
             .then(|| capture_name(tree.node(at), &file.text))
     });
-    let contract = if method.needs.is_empty() {
-        Tokens::default()
-    } else {
-        let def = world.file(method.file);
-        let clause = def.parsed.tree.node(method.node).child(K::Needs)?;
-        let refs = &resolved.files[method.file.0 as usize].uses;
-        Tokens::capture_with(clause, &def.text, |at| {
+    let def = world.file(method.file);
+    let declaration = def.parsed.tree.node(method.node);
+    let refs = &resolved.files[method.file.0 as usize].uses;
+    let mut contract = Tokens::default();
+    for clause in declaration
+        .children()
+        .filter(|n| matches!(n.kind(), K::Needs | K::Gives))
+    {
+        let imports = immediate::paths(resolved, file_id, method.file, clause)?;
+        let rewritten = Tokens::capture_with(clause, &def.text, |at| {
+            if let Some(path) = imports.get(&at) {
+                return Some(quote!([path]));
+            }
             let Def::Local(l) = refs.iter().find(|r| r.at == at)?.def else {
                 return None;
             };
-            let (_, arg) = params_by_decl.iter().find(|(d, _)| *d == l.decl)?;
-            Some(quote!([arg]))
-        })
-    };
+            if let Some((_, arg)) = params_by_decl.iter().find(|(d, _)| *d == l.decl) {
+                return Some(quote!([arg]));
+            }
+            let i = method
+                .generics
+                .iter()
+                .position(|g| g.decl == l.decl)?
+                .checked_sub(1)?;
+            types.get(i).map(|arg| quote!([arg]))
+        });
+        contract.splice(&rewritten);
+    }
+    // A single associated permission can be fixed by the accepting
+    // bound, or inferred from the shared requirements of the body.
+    // Never grant a permission here. Ordinary checking must still prove
+    // the implementation and every call against the generated contract.
+    let mut requirement = None;
+    for slot in &method.needs {
+        let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
+            continue;
+        };
+        let Kind::Associated(owner, member, arguments) = view.kind(entry.ty) else {
+            continue;
+        };
+        if owner != bound.interface
+            || !matches!(view.kind(*view.list(arguments).first()?), Kind::Param(0))
+        {
+            continue;
+        }
+        if requirement
+            .replace(member)
+            .is_some_and(|prev| prev != member)
+        {
+            return None;
+        }
+    }
+    if let Some(member) = requirement {
+        let name = Tokens::capture(def.parsed.tree.node(member), &def.text);
+        let fixed = callee.equalities.iter().find(|eq| {
+            let Kind::Associated(owner, m, args) = view.kind(eq.projection) else {
+                return false;
+            };
+            owner == bound.interface && m == member && view.list(args).first() == Some(&param.ty)
+        });
+        let value = if let Some(eq) = fixed {
+            let ty = match view.kind(eq.value) {
+                Kind::Param(i) => *call.arguments.get(i as usize)?,
+                _ => eq.value,
+            };
+            input_type(&view, ty, scope.params, &path)?
+        } else {
+            let mut needs = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut abort = false;
+            let mut i = expr.index();
+            while i < expr.end_index() {
+                let node = tree.node(i);
+                if node.kind() == K::ClosureExpr {
+                    i = node.end_index();
+                    continue;
+                }
+                if matches!(node.kind(), K::AssertExpr | K::AssertEqExpr | K::AbortExpr) {
+                    abort = true;
+                }
+                if let Some(nested) = enclosing.calls.get(&i) {
+                    let target = &sigs.fns[nested.function.0 as usize];
+                    for n in &target.needs {
+                        let Some(index) = n.permission else {
+                            continue;
+                        };
+                        let ty = *nested.contract.get(index)?;
+                        match view.kind(ty) {
+                            Kind::Tuple(l) if view.list(l).is_empty() => continue,
+                            Kind::Adt(id, _) if Some(id) == world.lang_item("abort") => {
+                                abort = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        if seen.insert(ty) {
+                            needs.push(input_type(&view, ty, scope.params, &path)?);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if abort {
+                needs.push(path(world.lang_item("abort")?)?);
+            }
+            if needs.len() == 1 {
+                needs.pop()?
+            } else {
+                let mut fields = Tokens::default();
+                for ty in needs {
+                    fields.splice(&quote!([ty] ","));
+                }
+                quote!("(" [fields] ")")
+            }
+        };
+        associated.splice(&quote!("type" [name] "=" [value] ";"));
+    }
     let derive = if copy {
         quote!("#[derive(Copy)]")
     } else {
@@ -466,6 +585,69 @@ fn callback(
     })
 }
 
+// A pointer has no environment or contract. Emit a private function
+// and let the existing function-address checks validate its signature.
+fn pointer(
+    r: &Resolved,
+    checked: &Checked,
+    owner: &FnSig,
+    body: &Body,
+    c: Node<'_>,
+) -> Option<Edit> {
+    let view = View {
+        global: &checked.sigs.interner,
+        local: &body.local,
+    };
+    let Kind::FnPtr(inputs, result, false) = view.kind(*body.exprs.get(&c.index())?) else {
+        return None;
+    };
+    if c.child(K::CaptureList)
+        .is_some_and(|l| l.child(K::Capture).is_some())
+    {
+        return None;
+    }
+    let file = r.world.file(owner.file);
+    let src = &file.text;
+    let mut prefix = format!("ProverbPointer{}", c.index());
+    while src.contains(&prefix) {
+        prefix.push('_');
+    }
+    let name = Tokens::ident(&prefix);
+    let params = c.child(K::Params)?;
+    let mut actual = params.children().filter(|p| p.kind() == K::ClosureParam);
+    let mut args = Tokens::default();
+    let path = |id| item_path(r, owner.file, id);
+    for (i, &ty) in view.list(inputs).iter().enumerate() {
+        let p = actual.next()?;
+        let id = if let Some(n) = p.child(K::IdentPat) {
+            Tokens::capture(n, src)
+        } else if p.child(K::WildPat).is_some() {
+            Tokens::ident(format!("_{prefix}Arg{i}"))
+        } else {
+            return None;
+        };
+        let ty = if p.child(K::Colon).is_some() {
+            Tokens::capture(p.children().last()?, src)
+        } else {
+            input_type(&view, ty, &owner.generics, &path)?
+        };
+        args.splice(&quote!([id] ":" [ty] ","));
+    }
+    if actual.next().is_some() {
+        return None;
+    }
+    let ty = if let Some(arrow) = c.child(K::Arrow) {
+        Tokens::capture(c.children().find(|n| n.index() > arrow.index())?, src)
+    } else {
+        input_type(&view, result, &owner.generics, &path)?
+    };
+    let expr = Tokens::capture(c.children().last()?, src);
+    let scope = Scope::of(owner, r);
+    let decl = quote!("fn" [name][scope.declarations] "(" [args] ") ->" [ty] "{" [expr] "}");
+    // The expected pointer type instantiates generic function items.
+    Some((c.index(), name, decl))
+}
+
 pub(super) fn lower(
     resolved: &Resolved,
     checked: &Checked,
@@ -477,10 +659,32 @@ pub(super) fn lower(
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
     let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
+    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+        let Some(body) = body else {
+            continue;
+        };
+        let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
+            continue;
+        };
+        if f.logic || f.erase {
+            continue;
+        }
+        let tree = &resolved.world.file(f.file).parsed.tree;
+        for &i in body.exprs.keys() {
+            let c = tree.node(i);
+            if c.kind() == K::ClosureExpr
+                && let Some(edit) = pointer(resolved, checked, f, body, c)
+            {
+                edits[slot].push(edit);
+            }
+        }
+    }
+    let pointers = edits.iter().any(|v| !v.is_empty());
     // A binding can be passed to several immediate callbacks. Lower it
     // before erasing their closure types, so each use can reborrow it.
     for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
-        if let Some(slot) = (f.file.0 as usize).checked_sub(start)
+        if !pointers
+            && let Some(slot) = (f.file.0 as usize).checked_sub(start)
             && !f.logic
             && !f.erase
             && let Some(body) = body

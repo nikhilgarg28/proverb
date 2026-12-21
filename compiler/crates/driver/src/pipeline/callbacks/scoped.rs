@@ -54,7 +54,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         while source.text.contains(&prefix) {
             prefix.push('_');
         }
-        let Some((definition, mut declarations)) = signature.variant(&prefix, &[]) else {
+        let Some((definition, mut declarations)) = signature.variant(&prefix, &[], false) else {
             continue;
         };
         for (caller, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
@@ -89,7 +89,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
                     site: caller.file,
                     ..signature
                 };
-                if let Some((edit, decl)) = site.borrowed(&prefix, call, c, body, checked) {
+                if let Some((edit, decl)) = site.at_call(&prefix, call, c, body, checked) {
                     declarations.splice(&decl);
                     edits[caller.file.0 as usize - start].push(edit);
                 }
@@ -113,12 +113,12 @@ struct Signature<'a> {
 impl Signature<'_> {
     // The callee gets a signature for this loan shape. A shared literal
     // fact travels in the contract, never in the executable body.
-    fn variant(&self, prefix: &str, loans: &[Loan]) -> Option<(Tokens, Tokens)> {
+    fn variant(&self, prefix: &str, loans: &[Loan], written: bool) -> Option<(Tokens, Tokens)> {
         let file = self.resolved.world.file(self.file);
         let src = &file.text;
         let tree = &file.parsed.tree;
         let callback = Tokens::capture(self.binding, src);
-        let function = if loans.is_empty() {
+        let function = if loans.is_empty() && !written {
             Tokens::capture(self.name, src)
         } else {
             Tokens::ident(format!("{prefix}Call"))
@@ -139,7 +139,23 @@ impl Signature<'_> {
                 type_args.splice(&quote!([name] ","));
             }
         }
-        let mut places = Tokens::default();
+        // A closure adds anonymous type parameters that cannot be named
+        // in the source argument list. A zero-sized argument constrains
+        // exactly the written types while the new parameters are inferred.
+        let marker = Tokens::ident(format!("{prefix}Types"));
+        let mut places = if written {
+            let witness = Tokens::ident(format!("_{prefix}Types"));
+            quote!("," [witness] ":" [marker] "<" [type_args] ">")
+        } else {
+            Tokens::default()
+        };
+        let mut marker_params = Tokens::default();
+        if written {
+            for param in generics?.children().filter(|n| n.kind() == K::GenericParam) {
+                let id = Tokens::capture(param.child(K::Ident)?, src);
+                marker_params.splice(&quote!([id] ","));
+            }
+        }
         let mut inputs = Tokens::default();
         let mut forwards = Tokens::default();
         let mut facts = Tokens::default();
@@ -198,7 +214,12 @@ impl Signature<'_> {
             .child(K::Vis)
             .map(|v| Tokens::capture(v, src))
             .unwrap_or_default();
-        let decl = quote!([visibility] "trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
+        let marker_decl = if written {
+            quote!([visibility] "struct" [marker] "<" [marker_params] "> {}")
+        } else {
+            Tokens::default()
+        };
+        let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
         let mut calls = Vec::new();
         for u in &self.resolved.files[self.file.0 as usize].uses {
             if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
@@ -282,7 +303,7 @@ impl Signature<'_> {
         ))
     }
 
-    fn borrowed(
+    fn at_call(
         &self,
         prefix: &str,
         call: Node<'_>,
@@ -293,7 +314,11 @@ impl Signature<'_> {
         let file = self.resolved.world.file(self.site);
         let src = &file.text;
         let tree = &file.parsed.tree;
-        let list = c.child(K::CaptureList)?;
+        let list = c.child(K::CaptureList);
+        let written = super::immediate::written_args(call);
+        if written.is_none() && !super::immediate::has_loans(c) {
+            return None;
+        }
         let params = c.child(K::Params)?;
         let prefix = format!("{prefix}From{}At{}", self.site.0, call.index());
         let mut setup = Tokens::default();
@@ -333,7 +358,19 @@ impl Signature<'_> {
         let mut arguments = Tokens::default();
         let mut modes = Vec::new();
         let mut names = std::collections::HashSet::new();
-        for entry in list.children().filter(|n| n.kind() == K::Capture) {
+        if let Some(written) = written {
+            let mut marker = super::module_prefix(self.resolved, self.site, self.file)?;
+            marker.splice(&Tokens::ident(format!("{prefix}Types")));
+            let annotation = Tokens::capture(written, src);
+            let witness = Tokens::ident(format!("{prefix}Witness"));
+            setup.splice(&quote!("let" [witness] ":" [marker][annotation] "=" [marker] "{};"));
+            arguments.splice(&quote!(","[witness]));
+        }
+        for entry in list
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|n| n.kind() == K::Capture)
+        {
             let name = entry
                 .child(K::Ident)
                 .or_else(|| entry.child(K::SelfLower))?;
@@ -367,10 +404,10 @@ impl Signature<'_> {
                 owned.splice(&quote!([capture] ","));
             }
         }
-        if modes.is_empty() {
+        if modes.is_empty() && written.is_none() {
             return None;
         }
-        let (variant, interface) = self.variant(&prefix, &modes)?;
+        let (variant, interface) = self.variant(&prefix, &modes, written.is_some())?;
         let mut function = super::module_prefix(self.resolved, self.site, self.file)?;
         function.splice(&Tokens::ident(format!("{prefix}Call")));
         let target = call.children().next()?;
@@ -379,10 +416,10 @@ impl Signature<'_> {
             if receiver_loan && tree.node(at).kind() == K::SelfLower {
                 return Some(super::capture_name(tree.node(at), src));
             }
-            if at == list.index() {
+            if list.is_some_and(|l| at == l.index()) {
                 return Some(quote!("[" [owned] "]"));
             }
-            if at == open.index() {
+            if at == open.index() && !modes.is_empty() {
                 return Some(quote!("|"[borrowed]));
             }
             None
