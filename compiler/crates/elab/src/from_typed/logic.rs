@@ -5783,7 +5783,9 @@ impl Types<'_> {
             .get(path)
             .map(|ty| ty.at(s.width_predecessor.is_some()).clone());
         let (args, result) = self.logical_args(e, ty, &generic, callee, args, s)?;
-        let f = if f == t_::c("funext", &[]) && args.get(1).is_some_and(|b| self.env.large(b)) {
+        let f = if self.env.funext_fn.as_deref() == Some(path)
+            && args.get(1).is_some_and(|b| self.env.large(b))
+        {
             t_::c("semanticFunext", &[])
         } else {
             f
