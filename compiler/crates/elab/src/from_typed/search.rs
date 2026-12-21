@@ -1544,6 +1544,58 @@ pub(super) fn solve(
     solve_reporting(k, st, l, a, None, &mut None)
 }
 
+/// A mutable field loan leaves the parent as `old{field := fresh}`.
+/// An accessor can describe `fresh` exactly. Transport the goal once
+/// along that equation, only when the result checks by reflexivity.
+/// This never adds a general rewrite rule for arbitrary equalities.
+fn field_writeback(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let mut writes = Vec::new();
+    super::binding::visit(goal, 0, &mut |node, depth| {
+        if depth == 0
+            && let T::SetField { v, .. } = node
+            && let T::Var { x } = v.as_ref()
+        {
+            writes.push(x.clone());
+        }
+        false
+    })?;
+    if writes.is_empty() {
+        return None;
+    }
+    for (name, ty) in l.iter().rev() {
+        let Some(eq) = prop_of(st, ty) else { continue };
+        let Some(("Eq", [level], args)) = spine(&eq) else {
+            continue;
+        };
+        let [domain, var @ T::Var { x }, value] = args.as_slice() else {
+            continue;
+        };
+        if !writes.contains(x) || occurs(var, value) {
+            continue;
+        }
+        let open = abstract_term(goal, var, 0)?;
+        let updated = super::holes::instantiate(&open, value);
+        if let Some(refl) = reflexivity(k, st, l, &updated) {
+            return Some(transport_at(
+                *level,
+                domain,
+                var,
+                value,
+                &c::tree::var(name),
+                abstract_term(goal, var, 1)?,
+                refl,
+            ));
+        }
+    }
+    None
+}
+
 fn solve_reporting(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -1564,6 +1616,11 @@ fn solve_reporting(
     // An `==` goal by one law step (`logic.hole.laws`), before the goal is
     // read component by component.
     if let Some(goal) = prop_of(st, a) {
+        if let Some(p) = field_writeback(k, st, l, &goal)
+            && has_type(k, st, l, &p, a)
+        {
+            return Some(p);
+        }
         let laws = super::laws::Laws::of(st, l);
         if laws.concerns(&goal) {
             // the known facts only: the full search comes after
@@ -6130,6 +6187,49 @@ mod comparison_tests {
     use c::TmTree as T;
     use c::tree::{and_prop, eq, id, lam, not_prop, var};
     use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+
+    #[test]
+    fn field_writeback_uses_only_the_updated_field_equation() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = c::tree::c("Nat", &[]);
+        let scalar = c::ShapeTree::Scalar {
+            r#type: Box::new(nat.clone()),
+        };
+        let pair = T::ShapeTy {
+            s: c::tree::positional("Pair", vec![scalar.clone(), scalar]),
+        };
+        let l = vec![
+            ("old".into(), prop(st, &pair)),
+            ("fresh".into(), prop(st, &nat)),
+            ("next".into(), prop(st, &nat)),
+            (
+                "given".into(),
+                prop(st, &eq(nat.clone(), var("fresh"), var("next"))),
+            ),
+        ];
+        let updated = T::SetField {
+            t: Box::new(var("old")),
+            f: "0".into(),
+            v: Box::new(var("fresh")),
+        };
+        let goal = |field: &str| {
+            eq(
+                nat.clone(),
+                T::Field {
+                    t: Box::new(updated.clone()),
+                    f: field.into(),
+                },
+                var("next"),
+            )
+        };
+        let proof = field_writeback(&k, st, &l, &goal("0")).unwrap();
+        let ty = prop(st, &goal("0"));
+        assert!(has_type(&k, st, &l, &proof, &ty));
+        assert!(field_writeback(&k, st, &l[..3], &goal("0")).is_none());
+        assert!(field_writeback(&k, st, &l, &goal("1")).is_none());
+    }
+
     #[test]
     fn written_rewrite_keeps_the_carrier_universe_in_both_directions() {
         let st = &mut c::new_store();
