@@ -1995,7 +1995,13 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         let file = resolved.world.files.last().unwrap();
         let mut found = Vec::new();
-        for body in checked.bodies.iter().flatten() {
+        // Node indices belong to one file. The std prefix can also
+        // contain primitive calls, such as slice lengths in ASCII.
+        for (sig, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+            if sig.file.0 as usize != resolved.world.files.len() - 1 {
+                continue;
+            }
+            let Some(body) = body else { continue };
             for (&call, &(op, operand)) in &body.builtins {
                 let text = |index| file.parsed.tree.node(index).text(&file.text);
                 found.push((call, op, text(call), text(operand)));

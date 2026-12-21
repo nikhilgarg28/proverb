@@ -31,7 +31,7 @@ impl Char {
 // Byte classification follows Rust. ASCII whitespace excludes vertical tab.
 
 pub fn is_ascii(byte: u8) -> (r: bool) gives(@(r <==> ((0 <= byte && byte <= 127)))) {
-    (byte >= 0u8 && byte <= 127u8)
+    byte <= 127u8
 }
 
 pub fn is_ascii_uppercase(byte: u8) -> (r: bool) gives(@(r <==> ((65 <= byte && byte <= 90)))) {
