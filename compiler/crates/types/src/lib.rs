@@ -419,6 +419,14 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+/// Recover a single body omitted by prefix checking for a provisional
+/// source transformation. The expanded program still requires a full check.
+pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
+    let foreign = foreign::Values::new(&checked.sigs);
+    let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
+    check::check_fn(&cx, id).body
+}
+
 fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,

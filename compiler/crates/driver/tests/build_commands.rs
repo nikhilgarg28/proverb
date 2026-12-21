@@ -9097,10 +9097,18 @@ trait Act { fn run(&mut self) -> bool; }
 fn change(n: &mut u32) -> u32 { n = 1u32; n }
 fn call<F: Act>(mut f: F, _n: u32) -> bool { f.run() }
 fn escape<F: Act>(mut f: F) -> F { let _b = f.run(); f }
+fn relay<F: Act>(f: F) -> F { escape(f) }
+struct Saved<F> { f: F }
+fn store<F: Act>(f: F) -> Saved<F> { Saved { f: f } }
+fn save<F: Act>(f: F) -> Saved<F> { store(f) }
+fn forward<F: Act>(f: F, n: u32) -> bool { call(f, n) }
 "#;
     for (body, code) in [
         ("let _m=r.map([&k] |x| x.wrapping_add(k));", "P0211"),
         ("let _m=escape([&k] || k==1u32);", "P0211"),
+        ("let _m=relay([&k] || k==1u32);", "P0211"),
+        ("let _m=save([&k] || k==1u32);", "P0211"),
+        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
         ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
         ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
         ("let _b=call([&k] || k,0u32);", "P0200"),
@@ -9143,7 +9151,8 @@ fn main() -> u32 {
         r#"
 pub trait Test { fn check(&self, v: u32) -> bool; }
 pub fn adjust(v: u32) -> u32 { v.wrapping_add(2u32) }
-pub fn consume<F: Test>(v: u32, f: F) -> bool { f.check(adjust(v)) }
+pub fn consume<F: Test>(v: u32, f: F) -> bool { finish(f, v) }
+pub fn finish<F: Test>(f: F, v: u32) -> bool { f.check(adjust(v)) }
 "#,
     );
     let run = w.run(&["run"]);
