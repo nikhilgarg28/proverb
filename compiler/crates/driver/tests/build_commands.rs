@@ -8381,3 +8381,51 @@ fn dependent_components_inside_option_patterns() {
         }
     }
 }
+
+#[test]
+fn nested_mutable_place_keeps_the_issuing_corp() {
+    let w = Workspace::new();
+    let source = r#"use foundation::logical::len;
+use foundation::corp::{Corp, Holding};
+use std::perm::Charter;
+use std::boxed::Box;
+use std::vec::Vec;
+
+#[derive(!Discard)]
+pub struct Ticket<S: Charter, K: Corp<Stake = S>, x: S> {
+    permission: Holding<S, K, x>,
+    history: S -> Prop,
+}
+
+fn edit<S: Charter, K: Corp<Stake = S>, x: S>(
+    values: &mut Box<Vec<Box<Ticket<S, K, x>>>>, i: usize,
+) -> (out: &mut Ticket<S, K, x>)
+    needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
+{
+    values.get_mut().at_mut(i).get_mut()
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+
+    // Identical stake and index, but another issuer. Keep the input
+    // unchanged so the diagnostic must come from the projected result.
+    w.write(
+        "main.prvb",
+        source
+            .replace(
+                "fn edit<S: Charter,",
+                "fn edit<S: Charter, Other: Corp<Stake = S>,",
+            )
+            .replace("out: &mut Ticket<S, K, x>", "out: &mut Ticket<S, Other, x>"),
+    );
+    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("expected `Ticket<S, Other, x>`, found `Ticket<S, K, x>`"),
+        "{}",
+        text(&bad)
+    );
+}
