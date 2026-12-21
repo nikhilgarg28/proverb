@@ -150,8 +150,15 @@ private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := f
   let ps ← parameters w fi (slots.map Prod.fst)
   let indices := gs.zipIdx.filterMap fun (g,i) =>
     if g.kind == .logical then some (parameter traitScope i) else none
-  let ps := (ps.zip slots.toList).map fun (p,_,i) =>
-    {p with name := parameter traitScope i, discard := if traitScope && i == 0 then false else p.discard}
+  let ps := (ps.zip slots.toList).map fun (p,g,i) =>
+    -- Self has no implicit Discard, but an explicit class bound holds.
+    let discard := if traitScope && i == 0 then g.boundNodes.any fun b =>
+      let f := w.files[fi]!.src
+      let tok := (f.child b "PathType").bind fun path => (segments f path).1.back?
+      !f.has b "Question" && (tok.bind (fun t => w.files[fi]!.names[t]?)).any
+        (fun d => match d with | .builtin _ "Discard" | .planned _ "Discard" => true | _ => false)
+      else p.discard
+    {p with name := parameter traitScope i, discard}
   return (ps, indices.toList)
 
 /-- A direct nominal implementation head may bind value indices. Only

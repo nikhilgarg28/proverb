@@ -1633,6 +1633,14 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
   let f := w.files[fi]!.src
   let tf := w.files[fi]!
   let mut gens := outer ++ genericsOf w fi n
+  -- A constraint on a binder in a method's where clause refines
+  -- that binder for the body, including inherited Self and class bounds.
+  let context : TyScope := {file := fi, generics := gens, selfTy := owner, traitContext}
+  for pred in ((f.child n "WhereClause").map f.nodes).getD #[] do
+    let some subject := (f.nodes pred).find? (fun c => isType (f.kind c)) | continue
+    let .param i := readTy w context subject | continue
+    let bs := ((f.child pred "Bounds").map f.nodes).getD #[]
+    gens := gens.modify i fun g => {g with boundNodes := g.boundNodes ++ bs}
   -- the parameters a `needs` or `gives` entry mentions
   for clause in (f.nodes n).filter (fun c => f.kind c == "Needs" || f.kind c == "Gives") do
     for tok in [clause:f.elems[clause]!.next] do

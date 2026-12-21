@@ -6080,7 +6080,7 @@ receiver, parameters and result, modes and types, with `Self` and the
 trait's parameters in place, the member's own renamed in order, and the
 projections of exactly known implementations taken. The first difference
 of each member, as (file, code, node). -/
-def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
+def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat) := Id.run do
   let mut out := #[]
   for i in w.instances do
     let key := i.application.key
@@ -6106,9 +6106,21 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
         out := out.push (i.file, "P0201", nameAt); continue
       let args := #[i.application.receiver] ++ i.application.arguments ++
         (Array.range ownGenerics.size).map (fun j => Ty.param (implCount + j))
+      -- A supertrait can supply an associated type through a separate
+      -- generic implementation. Instantiate its definition under the
+      -- same bounds as the member being checked.
+      let sc : TyScope := {file := own.file, generics := own.generics,
+                           selfTy := own.owner, traitContext := own.traitContext}
+      let rec project : Ty → Ty
+        | .adt key ts => .adt key (ts.map project)
+        | .tuple ts => .tuple (ts.map project)
+        | .assoc key name [receiver] =>
+          (Founded.project w tb sc own own.bounds key name receiver).getD (.assoc key name [receiver])
+        | t => t
       let same (a b : Ty) : Bool :=
         let a := directProjection w own 65 a
         let b := directProjection w own 65 (b.subst args)
+        let b := if a != b then equalitiesApplied own.equalities (project b) else b
         a == b || unclearTy a || unclearTy b
       match own.receiver, declared.receiver with
       | some (a, _), some (b, _) =>
@@ -6444,7 +6456,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       | .ok (some (.copy _)) | .ok (some (.discard _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
       | _ => pure ()
-  for (fi, code, pos) in memberErrors w do
+  for (fi, code, pos) in memberErrors w tb do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
