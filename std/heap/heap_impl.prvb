@@ -61,6 +61,18 @@ impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
         rewrite <Self as Place<T, a>>::ready(self) => unfold!(<Self as Place<T, a>>::ready(self));
         r
     }
+
+    logic fn value_of(
+        self: Snap<Self>,
+        v: Snap<T>,
+        e: @(self.slot === Slot::Init(v)),
+        r: @(<Self as Place<T, a>>::ready(self)),
+    ) -> @(<Self as Place<T, a>>::value(self, r) === v)
+    {
+        rewrite <Self as Place<T, a>>::value(self, r) => unfold!(<Self as Place<T, a>>::value(self, r));
+        rewrite self.slot => Slot::Init(v) by e;
+        _
+    }
 }
 
 impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {

@@ -46,7 +46,7 @@ pub trait Allocator: Fungible {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
@@ -68,7 +68,7 @@ impl Allocator for System {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
@@ -92,7 +92,7 @@ impl Allocator for Global {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id()),
+        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 

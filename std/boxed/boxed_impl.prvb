@@ -5,12 +5,22 @@
 // (`ops.deref`: the traits are not declared yet). `release` below is the
 // body `drop` will have; until then a box is linear, as its Grant is.
 
-use std::alloc::Raw;
+use std::alloc::{AllocId, Raw};
 use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
 use foundation::mem::{FULL, Loc, Place, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::ops::{abort, unreachable};
 
 // `x` is a power of two, as `y` is, which it equals.
+logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x === z) {
+    rewrite x => y by e;
+    h
+}
+
+logic fn same_origin(x: AllocId, y: AllocId, z: AllocId, e: @(x === y), h: @(y === z)) -> @(x === z) {
+    rewrite x => y by e;
+    h
+}
+
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
     rewrite x => y by e;
     h
@@ -27,6 +37,7 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     raw: Ptr<u8>,
     raw_at: @(raw.loc() === a),
     from: @(rest.origin() === A::id()),
@@ -36,6 +47,17 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     // the value its cell holds, which is ready
     logic fn value(self: Snap<Self>) -> Snap<T> {
         Grant::value(self.grant, Grant::ready_of(self.grant, self.full))
+    }
+
+    logic fn flip(v: Snap<T>, w: Snap<T>, e: @(v === w)) -> @(w === v) {
+        rewrite v => w by e;
+        _
+    }
+
+    // A box whose cell holds `v` has the value `v`.
+    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.grant.slot === Slot::Init(v))) -> @(Self::value(b) === v) {
+        rewrite Self::value(b) => unfold!(Self::value(b));
+        Grant::value_of(b.grant, v, e, Grant::ready_of(b.grant, b.full))
     }
 
     fn try_new_in(x: T) -> (r: Result<Self, T>)
@@ -54,30 +76,56 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         // the alignment is a power of two
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         // a zero-sized value takes no memory and never fails
-        let (a, n, block): (a: Loc, n: Nat, r: Raw<a, n>) = if size == 0 {
+        let (a, n, raw, raw_at, bytes, fit): (
+            a: Loc,
+            n: Nat,
+            raw: Ptr<u8>,
+            at: @(raw.loc() === a),
+            bytes: Bytes<a, n>,
+            fit: @(
+                n === layout_size<T>()
+                    && layout_align<T>() <= bytes.align()
+                    && bytes.origin() === A::id()
+            ),
+        ) = if size == 0 {
             let (a, p, b) = nothing(A::id(), align);
-            (a, 0, Raw { ptr: p, at: _, bytes: b })
+            (a, 0, p, _, b, _)
         } else {
             match alloc.alloc(size, align) {
-                Some((a, n, raw, h)) => (a, n, raw),
+                Some((a, n, block, h)) => {
+                    let Raw { ptr, at, bytes } = block;
+                    (a, n, ptr, at, bytes, _)
+                }
                 None => return Err(x),
             }
         };
-        let Raw { ptr: raw, at: raw_at, bytes } = block;
         let bytes: Bytes<a, n> = bytes;
+        let origin: AllocId = Bytes::origin(snap!(bytes));
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
-        let grant = init(ptr, grant, x);
-        Ok(Box { ptr, a, at: _, grant, full: _, n, sized: _, rest, raw, raw_at, from: _ })
+        let mut grant = grant;
+        // the cast keeps the location
+        let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
+        let v: Snap<T> = snap!(x);
+        init(ptr, &mut grant, x);
+        let f3 = same_origin(Spent::origin(snap!(rest)), origin, A::id(), _, _);
+        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, raw, raw_at, from: f3 };
+        let holds = Self::value_is(snap!(b), v, _);
+        Ok(b)
     }
 
     fn into_inner(self) -> (x: T)
         needs(alloc: &mut A)
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
-        let Box { ptr, a, grant, n, rest, raw, raw_at, .. } = self;
-        let (x, grant) = take(ptr, grant);
+        let me: Snap<Self> = snap!(self);
+        let Box { ptr, a, at, grant, full, n, sized, rest, carved, raw, raw_at, from } = self;
+        let mut grant = grant;
+        let x = take(ptr, &mut grant);
+        let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
+        let origin: AllocId = Spent::origin(snap!(rest));
         let bytes = Bytes::from_grant(grant, rest);
+        let mine = same_origin(Bytes::origin(snap!(bytes)), origin, A::id(), _, from);
         if size_of<T>() == 0 {
             forget_nothing(bytes);
         } else {
