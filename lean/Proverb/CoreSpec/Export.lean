@@ -206,7 +206,6 @@ partial def KTm.toJson : KTm → Json
       (if u == 1 then [] else [("u", Json.num u)]) ++
       [("arms", Json.arr (arms.toList.map KTm.toJson).toArray)])
   | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
-  | .storeOf T => tagged "storeOf" [("t", T.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
   | .hole id => tagged "hole" [("id", id)]
   | .now id x => tagged "now" [("id", id), ("x", x)]
@@ -253,7 +252,6 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
     let u := (v.getObjValAs? Nat "u").toOption.getD 1
     return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") u (.ofList arms)
   | "model" => return .model (← tm "t") (← tm "r")
-  | "storeOf" => return .storeOf (← tm "t")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
   | "hole" => return .hole (← v.getObjValAs? Nat "id")
   | "now" => return .now (← v.getObjValAs? Nat "id") (← v.getObjValAs? String "x")

@@ -54,7 +54,6 @@ def tagModel : UInt32 := 40
 def tagUnrepresented : UInt32 := 41
 def tagHole : UInt32 := 42
 def tagNow : UInt32 := 43
-def tagStoreOf : UInt32 := 44
 -- shapes, and a shape's named part
 def tagShapeScalar : UInt32 := 48
 def tagShapeRecord : UInt32 := 49
@@ -68,7 +67,7 @@ inductive NodeSort where
   deriving BEq
 
 def sortOf (tag : UInt32) : Option NodeSort :=
-  if (1 ≤ tag && tag ≤ 8) || (32 ≤ tag && tag ≤ 44) then some .term
+  if (1 ≤ tag && tag ≤ 8) || (32 ≤ tag && tag ≤ 43) then some .term
   else if (48 ≤ tag && tag ≤ 50) || tag == 52 then some .shape
   else if tag == 51 then some .part
   else none
@@ -97,7 +96,6 @@ def ops (tag : UInt32) : Option (List Op) :=
   else if tag == tagShapeScalar || tag == tagShapeProof then some [T, .unused, .unused]
   else if tag == tagCases then some [S, T, .ids .term]
   else if tag == tagModel then some [T, T, .unused]
-  else if tag == tagStoreOf then some [T, .unused, .unused]
   else if tag == tagHole then some [.num, .unused, .unused]
   else if tag == tagNow then some [.num, .sym, .unused]
   else if tag == tagShapeRecord || tag == tagShapeEnum then some [.sym, .ids .part, .unused]

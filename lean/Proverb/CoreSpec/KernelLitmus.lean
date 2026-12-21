@@ -718,13 +718,12 @@ def wrapModelDef : ProofKernel.Definition :=
 definition: the snapshot's field type names `T` by the index it has at the
 snapshot binder, one binder outside the body that reads the field. -/
 def wrapModelBoundDef : ProofKernel.Definition :=
-  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 3))])
-  let store := KTm.app (c "Store") (.bound 2)
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 2))])
   let telescope (body : KTm) (last : KTm → KTm → KTm) :=
-    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (.lam store (last (.shapeTy shape) body))))
-  let value := lower [] [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
+    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (last (.shapeTy shape) body)))
+  let value := lower [] [] [] [] (telescope (.app (.bound 1) (.field (.bound 0) "v")) .lam)
   let type := lower [] [] [] []
-    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi store (.pi (.shapeTy shape) (.bound 3))))))
+    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.shapeTy shape) (.bound 2)))))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -2943,21 +2942,7 @@ def valCases : List TraitCase :=
   let natRefl := .lam nat (eq nat (.bound 0) (.bound 0))
   let sub := apps (c "PSigma" [1, 0]) [nat, natRefl]
   let guarded := apps (c "PSigma" [0, 1]) [refl0, .lam refl0 val]
-  -- `store_of`: concrete types' proofs, built by the kernel from their
-  -- snapshot types
-  let recShape : Shape := .record "R" (.ofList [("x", .scalar nat),
-    ("h", .proof (eq nat (.bound 0) (.bound 0))), ("v", .scalar val)])
-  let setOfVal := Shape.record "S" (.ofList [("s", .scalar (.pi val (.sort 0)))])
-  let storeOf (A : KTm) := KTm.storeOf A
-  [case "store_of a u32" (store (intTy 32 false)) (storeOf (intTy 32 false)) "ok",
-   case "store_of a struct with a proof field and a Val" (store (.shapeTy recShape)) (storeOf (.shapeTy recShape)) "ok",
-   case "store_of an enum" (store (.shapeTy optShape)) (storeOf (.shapeTy optShape)) "ok",
-   case "store_of a set of naturals" (store (.pi nat (.sort 0))) (storeOf (.pi nat (.sort 0))) "ok",
-   case "store_of a set over Val is not storable" (store (.shapeTy setOfVal)) (storeOf (.shapeTy setOfVal))
-     "core.check.join",
-   case "store_of proves only its own type" (store (.shapeTy recShape)) (storeOf (.shapeTy optShape))
-     "core.check.join",
-   case "a value with a proof about it is plain" (plain sub)
+  [case "a value with a proof about it is plain" (plain sub)
      (apps (c "Plain.sigma_prop") [nat, natRefl, c "Plain.nat"]) "ok",
    case "a storable value with a proof about it is storable" (store (apps (c "PSigma" [1, 0]) [val, .lam val (eq val (.bound 0) (.bound 0))]))
      (apps (c "Store.sigma_prop") [val, .lam val (eq val (.bound 0) (.bound 0)), c "Store.val"]) "ok",

@@ -993,12 +993,6 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
-/// The logical variable for the proof that `a`'s snapshots are storable
-/// (`Kernel.storeName`, `logic.store`).
-pub fn store_name(a: &str) -> String {
-    format!("{a}::store")
-}
-
 /// The logical variables of the parameters `types` replaces by other type
 /// parameters, renamed to theirs, for [`Bound::subst_all`]
 /// (`Kernel.paramRenaming`). A parameter replaced by any other type keeps
@@ -1013,25 +1007,20 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(Str
         out.push((a.clone(), mk::var(st, b)));
         out.push((model_name(a), mk::var(st, &model_name(b))));
         out.push((model_fn_name(a), mk::var(st, &model_fn_name(b))));
-        out.push((store_name(a), mk::var(st, &store_name(b))));
     }
     out
 }
 
-/// A type variable's snapshot type, model type, model function and proof
-/// that its snapshots are storable (`Kernel.typeVarContext`).
-fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 4] {
+/// A type variable's snapshot type, model type and model function
+/// (`Kernel.typeVarContext`).
+fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
     let sort = mk::sort(st, 1);
     let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let f = mk::pi(st, dom, body);
-    let store = mk::c(st, "Store", &[]);
-    let me = mk::var(st, v);
-    let stored = mk::app(st, store, me);
     [
         (v.to_string(), LogicalTy::Ty { r#type: sort }),
         (model_name(v), LogicalTy::Ty { r#type: sort }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
-        (store_name(v), LogicalTy::Ty { r#type: stored }),
     ]
 }
 
@@ -2961,7 +2950,6 @@ impl<'p> Kernel<'p> {
             if models {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
-                out.push((store_name(&v), self.store_proof(st, t)));
             }
         };
         let mut out = vec![];
@@ -3430,33 +3418,6 @@ impl<'p> Kernel<'p> {
         self.model_fn_fuel(st, FUEL, t)
     }
 
-    /// A proof that `t`'s snapshot type is storable (`Kernel.storeProof`,
-    /// `logic.store`): a type variable's is its own proof variable.
-    /// PENDING: a concrete type's, built from its snapshot's shape.
-    pub(crate) fn store_proof(&self, st: &mut Store, t: &Ty) -> Tm {
-        match self.norm_ty(st, t) {
-            Ty::Param { name } => mk::var(st, &store_name(&name)),
-            Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                ..
-            } if matches!(args.first(), Some(Ty::Param { .. })) => {
-                let Some(Ty::Param { name: a }) = args.first() else {
-                    unreachable!()
-                };
-                let key = self.bound_key(st, a, &r#trait, &args[1..]);
-                mk::var(st, &store_name(&assoc_name(a, &key, &name)))
-            }
-            // any other type's: `store_of` its snapshot type, which the
-            // kernel builds from the snapshot's shape
-            _ => {
-                let ty = self.image(st, t);
-                mk::store_of(st, ty)
-            }
-        }
-    }
-
     fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
@@ -3537,7 +3498,6 @@ impl<'p> Kernel<'p> {
                         xs.push(self.image(st, u));
                         xs.push(self.model_image(st, u));
                         xs.push(self.model_fn_fuel(st, fuel - 1, u));
-                        xs.push(self.store_proof(st, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
@@ -5073,191 +5033,6 @@ struct Product {
     unit: Term,
 }
 
-/// A term's head and arguments.
-fn term_spine(t: &Term) -> (&Term, Vec<&Term>) {
-    let mut t = t;
-    let mut args = vec![];
-    while let Term::App { r#fn, arg } = t {
-        args.push(&**arg);
-        t = r#fn;
-    }
-    args.reverse();
-    (t, args)
-}
-
-/// A proof that the kernel type `t` is in a class (`logic.store`): `Plain`
-/// when `plain`, else `Store`, as the Lean model's `classProof`. It is
-/// built from `t`'s structure by the memory prelude's closure facts and
-/// each admitted type's own (`store_hyps_of`), as `store_of` asks; the
-/// kernel checks it like any proof. `var(i)` is the proof for the
-/// context's variable `i`, a type variable's own, where `t` stands. A
-/// function from an equation, a snapshot's marker, is a function from a
-/// proposition.
-fn class_proof(
-    inds: &LayeredVec<Inductive>,
-    var: &dyn Fn(u32) -> Option<Term>,
-    plain: bool,
-    t: &Term,
-) -> Result<Term, String> {
-    let c = |name: &str| kc(name, &[]);
-    let app = |f: Term, a: Term| kapps(f, [a]);
-    let cls = if plain { "Plain" } else { "Store" };
-    let lift = |p: Term| {
-        if plain {
-            p
-        } else {
-            kapps(c("Plain.store"), [t.clone(), p])
-        }
-    };
-    let fail = || Err("a proof that this type is storable".to_string());
-    // the same, of a type under one more binder
-    let under = |b: &Term| {
-        let inner = |i: u32| {
-            if i == 0 {
-                None
-            } else {
-                var(i - 1).and_then(|p| runtime_model::shift(&p, 1, 0).ok())
-            }
-        };
-        class_proof(inds, &inner, plain, b)
-    };
-    let lam = |d: &Term, b: Term| Term::Lam {
-        domain: Box::new(d.clone()),
-        body: Box::new(b),
-    };
-    match t {
-        Term::Sort { level: 0 } => return Ok(lift(c("Plain.prop"))),
-        Term::Constant { name, levels } => {
-            return match (name.as_str(), levels.as_slice()) {
-                ("Nat", []) => Ok(lift(c("Plain.nat"))),
-                ("Int", []) => Ok(lift(c("Plain.int"))),
-                ("Bool", []) => Ok(lift(c("Plain.bool"))),
-                ("PUnit", [1]) => Ok(lift(c("Plain.unit"))),
-                ("Val", []) if !plain => Ok(c("Store.val")),
-                _ => class_of_inductive(inds, var, plain, t),
-            };
-        }
-        Term::Bound { index } => {
-            return match (!plain).then(|| var(*index)).flatten() {
-                Some(p) => Ok(p),
-                None => fail(),
-            };
-        }
-        Term::Pi { domain, body } => {
-            let family = lam(domain, (**body).clone());
-            let each = lam(domain, under(body)?);
-            return Ok(
-                if matches!(term_spine(domain).0, Term::Constant { name, .. } if name == "Eq") {
-                    kapps(
-                        c(&format!("{cls}.prop_pi")),
-                        [(**domain).clone(), family, each],
-                    )
-                } else {
-                    let d = class_proof(inds, var, true, domain)?;
-                    kapps(
-                        c(&format!("{cls}.pi")),
-                        [(**domain).clone(), family, d, each],
-                    )
-                },
-            );
-        }
-        _ => {}
-    }
-    let (head, args) = term_spine(t);
-    let Term::Constant { name, levels } = head else {
-        return fail();
-    };
-    match (name.as_str(), levels.as_slice(), args.as_slice()) {
-        ("PSigma", [1, 1], [a, f @ Term::Lam { body, .. }]) => {
-            // an enum's payload: by cases on the tag
-            let (bh, bargs) = term_spine(body);
-            let each = match (a, bh, bargs.as_slice()) {
-                (
-                    Term::Constant {
-                        name: b,
-                        levels: bl,
-                    },
-                    Term::Constant {
-                        name: r,
-                        levels: rl,
-                    },
-                    [_, first, rest, Term::Bound { index: 0 }],
-                ) if b == "Bool" && bl.is_empty() && r == "Bool.rec" && rl == &[2] => {
-                    let shifted = runtime_model::shift(f, 2, 0)?;
-                    let motive = lam(
-                        &c("Bool"),
-                        app(c(cls), app(shifted, Term::Bound { index: 0 })),
-                    );
-                    kapps(
-                        Term::Constant {
-                            name: "Bool.rec".into(),
-                            levels: vec![0],
-                        },
-                        [
-                            motive,
-                            under(first)?,
-                            under(rest)?,
-                            Term::Bound { index: 0 },
-                        ],
-                    )
-                }
-                _ => under(body)?,
-            };
-            let pa = class_proof(inds, var, plain, a)?;
-            Ok(kapps(
-                c(&format!("{cls}.sigma")),
-                [(*a).clone(), (*f).clone(), pa, lam(a, each)],
-            ))
-        }
-        ("PSigma", [1, 0], [a, f]) => {
-            let pa = class_proof(inds, var, plain, a)?;
-            Ok(kapps(
-                c(&format!("{cls}.sigma_prop")),
-                [(*a).clone(), (*f).clone(), pa],
-            ))
-        }
-        ("PSigma", [0, 1], [a, f @ Term::Lam { body, .. }]) => Ok(kapps(
-            c(&format!("{cls}.prop_sigma")),
-            [(*a).clone(), (*f).clone(), lam(a, under(body)?)],
-        )),
-        ("PSigma", ..) => fail(),
-        _ => class_of_inductive(inds, var, plain, t),
-    }
-}
-
-/// [`class_proof`] of an admitted type at its arguments: its closure fact,
-/// with a proof of each type argument's hypothesis.
-fn class_of_inductive(
-    inds: &LayeredVec<Inductive>,
-    var: &dyn Fn(u32) -> Option<Term>,
-    plain: bool,
-    t: &Term,
-) -> Result<Term, String> {
-    let fail = || Err("a proof that this type is storable".to_string());
-    let (head, args) = term_spine(t);
-    let Term::Constant { name, levels } = head else {
-        return fail();
-    };
-    if !levels.is_empty() {
-        return fail();
-    }
-    let Some(i) = inds.iter().find(|i| &i.name == name) else {
-        return fail();
-    };
-    let hyps = crate::proof_kernel::store_hyps_of(i);
-    if hyps.len() != args.len() {
-        return fail();
-    }
-    let mut xs: Vec<Term> = args.iter().map(|a| (*a).clone()).collect();
-    for (h, a) in hyps.iter().zip(&args) {
-        if let Some(needs_plain) = h {
-            xs.push(class_proof(inds, var, plain || *needs_plain, a)?);
-        }
-    }
-    let cls = if plain { "Plain" } else { "Store" };
-    Ok(kapps(kc(&format!("{cls}[{name}]"), &[]), xs))
-}
-
 pub(super) fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
     match names.iter().rev().position(|n| n == x) {
         Some(i) => Ok(i as u32 + depth),
@@ -5802,19 +5577,6 @@ impl Lo<'_> {
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(bound, inner)?;
                 self.component_model(bound, k, source, self.tm(bound, inner)?, At::HERE, r)?
-            }
-            View::StoreOf { t: ty } => {
-                // a type variable's proof is its own variable (`store_name`)
-                let depth = bound.len() as u32;
-                let names = self.names;
-                let var = |i: u32| {
-                    let j = i.checked_sub(depth)? as usize;
-                    let x = names.iter().rev().nth(j)?;
-                    var_index(names, depth, &store_name(x))
-                        .ok()
-                        .map(|index| Term::Bound { index })
-                };
-                class_proof(self.inds, &var, false, &self.tm(bound, ty)?)?
             }
             View::Unrepresented { what } => {
                 return Err(format!(

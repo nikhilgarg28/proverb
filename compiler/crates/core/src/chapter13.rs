@@ -124,13 +124,6 @@ pub enum TmTree {
         t: Box<TmTree>,
         r: Box<TmTree>,
     },
-    /// `store_of t`: a proof that `t`, a type in `Type`, is storable
-    /// (`logic.store`). The kernel builds it from `t`'s structure with the
-    /// memory prelude's closure facts and each admitted type's own, and
-    /// checks it as any proof.
-    StoreOf {
-        t: Box<TmTree>,
-    },
     /// A term of a type that is not represented.
     Unrepresented {
         what: String,

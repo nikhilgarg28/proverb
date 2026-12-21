@@ -1,4 +1,4 @@
-def wrap_model: @876c56b4 := @4fb54a5e
+def wrap_model: @acec3975 := @b82ef6d8
 
 #[plain]
 struct Pair { a: bool, b: bool }
@@ -70,18 +70,16 @@ fn main(p: Pair) -> (result: val bool) {
     return (copy r)
 }
 
+@aaee7dd1 := fun _: #2 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
+@6fdb3107 := PSigma.{1, 1} #2 @aaee7dd1
+@823b72d8 := (_: @6fdb3107) -> #2
+@dd5eb635 := (_: (_: #1) -> #1) -> @823b72d8
+@44969c5d := (_: Sort 1) -> @dd5eb635
+@acec3975 := (_: Sort 1) -> @44969c5d
 @e156dfb6 := fun _: #3 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
-@fa7fa1db := PSigma.{1, 1} #3 @e156dfb6
-@a52b347e := (_: @fa7fa1db) -> #3
-@698e64ff := (_: Store #2) -> @a52b347e
-@a73d4eeb := (_: (_: #1) -> #1) -> @698e64ff
-@816aa930 := (_: Sort 1) -> @a73d4eeb
-@876c56b4 := (_: Sort 1) -> @816aa930
-@b27b391b := fun _: #4 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
-@645462bb := PSigma.fst.{1, 1} #4 @b27b391b #0
-@9d8882d7 := #2 @645462bb
-@7f3f5bf4 := fun _: @fa7fa1db => @9d8882d7
-@529c96e3 := fun _: Store #2 => @7f3f5bf4
-@06d27777 := fun _: (_: #1) -> #1 => @529c96e3
-@23e2d07d := fun _: Sort 1 => @06d27777
-@4fb54a5e := fun _: Sort 1 => @23e2d07d
+@a8c32617 := PSigma.fst.{1, 1} #3 @e156dfb6 #0
+@8d21bbbe := #1 @a8c32617
+@c0e07f5b := fun _: @6fdb3107 => @8d21bbbe
+@5a002f7f := fun _: (_: #1) -> #1 => @c0e07f5b
+@7f513986 := fun _: Sort 1 => @5a002f7f
+@b82ef6d8 := fun _: Sort 1 => @7f513986

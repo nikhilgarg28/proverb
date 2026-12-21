@@ -68,7 +68,6 @@ def internTm : KTm → SM UInt32
   | .model t R => do
     let t ← internTm t; let R ← internTm R
     mk { tag := tagModel, a := t, b := R }
-  | .storeOf T => do mk { tag := tagStoreOf, a := ← internTm T }
   | .unrepresented what => do mk { tag := tagUnrepresented, a := ← sym what }
   | .hole id => do mk { tag := tagHole, a := ← small id }
   | .now id x => do
@@ -135,7 +134,6 @@ def unfoldTmF (s : Store) : Nat → Nat → Option KTm
       | .cons (.sort u) (.cons R arms) => pure (.cases (← shape n.a) (← sub n.b) R u arms)
       | _ => none
     else if n.tag == tagModel then pure (.model (← sub n.a) (← sub n.b))
-    else if n.tag == tagStoreOf then pure (.storeOf (← sub n.a))
     else if n.tag == tagUnrepresented then pure (.unrepresented (← name n.a))
     else if n.tag == tagHole then pure (.hole n.a.toNat)
     else if n.tag == tagNow then pure (.now n.a.toNat (← name n.b))

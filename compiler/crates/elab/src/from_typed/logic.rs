@@ -2980,7 +2980,6 @@ impl Types<'_> {
                 out.push(a.clone());
                 out.push(k::model_name(a));
                 out.push(k::model_fn_name(a));
-                out.push(k::store_name(a));
                 continue;
             }
             out.push(k::model_name(a));
@@ -3013,7 +3012,6 @@ impl Types<'_> {
                         out.push(x.clone());
                         out.push(k::model_name(&x));
                         out.push(k::model_fn_name(&x));
-                        out.push(k::store_name(&x));
                         continue;
                     }
                     out.push(k::model_name(&x));
@@ -3100,7 +3098,7 @@ impl Types<'_> {
         impls: &[t::ImplRef],
         interface: Option<&str>,
         n: &str,
-    ) -> R<[c::TmTree; 4]> {
+    ) -> R<[c::TmTree; 3]> {
         let Some(terms) = self
             .env
             .assoc_terms
@@ -6092,7 +6090,6 @@ impl Types<'_> {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
                 out.push((m.clone(), c::TmTree::Sort { u: 1 }));
                 out.push((k::model_fn_name(&q.name), pi(var(q.name.clone()), var(m))));
-                out.push((k::store_name(&q.name), store(var(q.name.clone()))));
             }
             return Ok(out);
         }
@@ -6108,7 +6105,6 @@ impl Types<'_> {
                 let m = k::model_name(&q.name);
                 out.push((m.clone(), c::TmTree::Sort { u: 1 }));
                 out.push((k::model_fn_name(&q.name), pi(var(q.name.clone()), var(m))));
-                out.push((k::store_name(&q.name), store(var(q.name.clone()))));
             }
         }
         for q in params {
@@ -6186,7 +6182,6 @@ impl Types<'_> {
                         out.push((x.clone(), c::TmTree::Sort { u: 1 }));
                         out.push((m.clone(), c::TmTree::Sort { u: 1 }));
                         out.push((k::model_fn_name(&x), pi(var(x.clone()), var(m.clone()))));
-                        out.push((k::store_name(&x), store(var(x.clone()))));
                         args.push(var(m));
                         continue;
                     }
@@ -7867,34 +7862,7 @@ impl super::Env {
         for path in omitted {
             self.models.remove(path);
         }
-        self.kernel_inductives.extend(inductives.iter().cloned());
         self.model_inductives.extend(inductives);
-    }
-
-    /// Each logical struct and enum of `decls` as the kernel declares it,
-    /// once (`logical_inductives`). One whose fields do not lower keeps
-    /// none, and its own elaboration reports why.
-    pub(super) fn declare_logical_inductives(&mut self, decls: &[&t::TypedDecl]) {
-        let mut out = vec![];
-        for &d in decls {
-            let logical = match &d.kind {
-                t::DeclKind::Struct(s) => s.logical && s.indices.is_empty(),
-                t::DeclKind::Enum(e) => e.logical,
-                _ => false,
-            };
-            let path = d.path_of(d.path);
-            let Some(adt) = self.logical_adts.get(path).filter(|_| logical) else {
-                continue;
-            };
-            let tys = Types::new(self, d);
-            if let Some(Ok(ctors)) = tys.logical_ctors()
-                && let Ok(i) = tys.inductive_from(&adt.name, &adt.params, ctors)
-            {
-                out.push(i);
-            }
-        }
-        self.kernel_inductives.extend(out.iter().cloned());
-        self.logical_inductives.extend(out);
     }
 }
 
@@ -7988,7 +7956,7 @@ impl Types<'_> {
         };
         let mut sigma = vec![];
         for (q, a) in d.type_params.iter().zip(args) {
-            let [snapshot, model, _, _] = self.type_arg_terms(node, *a)?;
+            let [snapshot, model, _] = self.type_arg_terms(node, *a)?;
             sigma.push((q.name.clone(), snapshot));
             sigma.push((k::model_name(&q.name), model));
         }
@@ -7998,32 +7966,26 @@ impl Types<'_> {
     /// The three terms of a bound's associated type that the caller's own
     /// bound leaves open, from the term its dictionary passes for it: a
     /// run-time parameter's model variable or a logic fn's parameter.
-    fn assoc_terms_of_bound(&self, node: t::NodeId, u: c::TmTree) -> R<[c::TmTree; 4]> {
+    fn assoc_terms_of_bound(&self, node: t::NodeId, u: c::TmTree) -> R<[c::TmTree; 3]> {
         let var = |x: String| c::TmTree::Var { x };
         let c::TmTree::Var { x } = &u else {
             return unsupported(node, "a bound fixing an associated type a call leaves open");
         };
         if let Some(a) = x.strip_suffix("::model") {
-            return Ok([
-                var(a.to_string()),
-                u.clone(),
-                var(k::model_fn_name(a)),
-                var(k::store_name(a)),
-            ]);
+            return Ok([var(a.to_string()), u.clone(), var(k::model_fn_name(a))]);
         }
         let id = c::TmTree::Lam {
             domain: Box::new(u.clone()),
             body: Box::new(c::TmTree::Bound { i: 0 }),
         };
-        let store = store_of(u.clone());
-        Ok([u.clone(), u, id, store])
+        Ok([u.clone(), u, id])
     }
 
     /// A type argument's snapshot type, model type and model function, as
     /// Core instantiates a type parameter's three variables
     /// (`Kernel.typeVarTerms`). A logic fn's own type parameter stands
     /// for its model: it is all three, its function the identity.
-    pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
+    pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 3]> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -8031,18 +7993,12 @@ impl Types<'_> {
                     domain: Box::new(var(n.clone())),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([
-                    var(n.clone()),
-                    var(n.clone()),
-                    id,
-                    self.logic_store(node, n),
-                ]);
+                return Ok([var(n.clone()), var(n.clone()), id]);
             }
             return Ok([
                 var(n.clone()),
                 var(k::model_name(n)),
                 var(k::model_fn_name(n)),
-                var(k::store_name(n)),
             ]);
         }
         let snapshot = self.snapshot_type(node, a)?;
@@ -8055,7 +8011,6 @@ impl Types<'_> {
                 snapshot.clone(),
                 var(k::model_name(x)),
                 var(k::model_fn_name(x)),
-                var(k::store_name(x)),
             ]);
         }
         let model = self
@@ -8071,48 +8026,7 @@ impl Types<'_> {
             domain: Box::new(snapshot.clone()),
             body: Box::new(body),
         };
-        // a run-time parameter's snapshot, `Snap<T>`, is `T`'s own snapshot
-        // type, stored by `T`'s hypothesis; a concrete type's proof the
-        // kernel builds from the snapshot type (`store_of`)
-        let store = match self.d.ty(a) {
-            t::Ty::Snap(u) => match self.d.ty(*u) {
-                t::Ty::Param(p) if !self.logic_generic(p) => var(k::store_name(p)),
-                t::Ty::Param(p) => self.logic_store(node, p),
-                _ => store_of(snapshot.clone()),
-            },
-            _ => store_of(snapshot.clone()),
-        };
-        Ok([snapshot, model, f, store])
-    }
-
-    /// The proof that a logic fn's own type parameter `n` is storable: its
-    /// `Store` bound's hypothesis, if it has one; else the kernel's
-    /// attempt from the variable, which a scope without one rejects.
-    fn logic_store(&self, node: t::NodeId, n: &str) -> c::TmTree {
-        let bounded = self
-            .scope_params()
-            .iter()
-            .filter(|q| q.name == n)
-            .flat_map(|q| &q.bounds)
-            .find(|b| {
-                self.env
-                    .opaque
-                    .get(self.d.path_of(b.r#trait))
-                    .is_some_and(|c| c == "Store")
-            });
-        match bounded {
-            Some(b) => {
-                let tr = self.d.path_of(b.r#trait);
-                let class = &self.env.opaque[tr];
-                match self.bound_index(node, n, tr, &b.args) {
-                    Ok(i) => c::TmTree::Var {
-                        x: k::dict_name(n, &k::slot_trait(class, i)),
-                    },
-                    Err(_) => store_of(c::TmTree::Var { x: n.to_string() }),
-                }
-            }
-            None => store_of(c::TmTree::Var { x: n.to_string() }),
-        }
+        Ok([snapshot, model, f])
     }
 
     /// A logical struct or enum's inductive: the one the environment
@@ -8308,21 +8222,4 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
         }
         _ => None,
     }
-}
-
-/// `Store(t)`: the type of a proof that `t` is storable (`logic.store`).
-fn store(t: c::TmTree) -> c::TmTree {
-    c::TmTree::App {
-        f: Box::new(c::TmTree::Const {
-            name: "Store".into(),
-            levels: vec![],
-        }),
-        a: Box::new(t),
-    }
-}
-
-/// `store_of t`: the kernel's proof that `t` is storable, built from its
-/// structure (`logic.store`).
-fn store_of(t: c::TmTree) -> c::TmTree {
-    c::TmTree::StoreOf { t: Box::new(t) }
 }

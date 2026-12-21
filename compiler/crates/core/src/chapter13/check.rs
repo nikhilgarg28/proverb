@@ -7487,7 +7487,6 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             xs.push(mk::var(st, &a.name));
             xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
-            xs.push(mk::var(st, &super::kernel::store_name(&a.name)));
         }
         xs.push(mk::var(st, "s"));
         let f = super::kernel::c(st, &o.r#fn, &[]);

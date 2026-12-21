@@ -428,7 +428,6 @@ impl Tm {
                 arms: arms.iter().map(|a| a.subst(s)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            Tm::StoreOf { t } => Tm::StoreOf { t: b(t) },
             _ => self.clone(),
         }
     }
@@ -495,7 +494,6 @@ impl Tm {
                 t: b(t, d),
                 r: b(r, d),
             },
-            Tm::StoreOf { t } => Tm::StoreOf { t: b(t, d) },
             _ => self.clone(),
         }
     }
@@ -518,7 +516,6 @@ impl Tm {
                 s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
             }
             Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
-            Tm::StoreOf { t } => t.any_var(p),
             _ => false,
         }
     }
@@ -575,7 +572,6 @@ impl Tm {
                 arms: arms.iter().map(|a| a.fill(fs)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            Tm::StoreOf { t } => Tm::StoreOf { t: b(t) },
             _ => self.clone(),
         }
     }
@@ -625,7 +621,6 @@ impl Tm {
                 t.holes_into(out);
                 r.holes_into(out);
             }
-            Tm::StoreOf { t } => t.holes_into(out),
             _ => {}
         }
     }

@@ -120,7 +120,6 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
             arms: all(arms),
         },
         c::TmTree::Model { t, r } => c::TmTree::Model { t: go(t), r: go(r) },
-        c::TmTree::StoreOf { t } => c::TmTree::StoreOf { t: go(t) },
         _ => t.clone(),
     }
 }
@@ -368,7 +367,6 @@ impl Walk<'_, '_> {
                 t: go(self, t)?,
                 r: go(self, r)?,
             },
-            c::TmTree::StoreOf { t } => c::TmTree::StoreOf { t: go(self, t)? },
             _ => t.clone(),
         })
     }
@@ -486,7 +484,6 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
                 todo.extend(arms);
             }
             c::TmTree::Model { t, r } => todo.extend([&**t, &**r]),
-            c::TmTree::StoreOf { t } => todo.push(t),
             _ => {}
         }
     }

@@ -84,7 +84,6 @@ pub mod tag {
     pub const UNREPRESENTED: u32 = 41;
     pub const HOLE: u32 = 42;
     pub const NOW: u32 = 43;
-    pub const STORE_OF: u32 = 44;
     // shapes, and a shape's named part
     pub const SHAPE_SCALAR: u32 = 48;
     pub const SHAPE_RECORD: u32 = 49;
@@ -104,7 +103,7 @@ pub enum Sort {
 /// The sort of a node of `tag`, if `tag` is known.
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
-        1..=8 | 32..=44 => Some(Sort::Term),
+        1..=8 | 32..=43 => Some(Sort::Term),
         48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
@@ -152,7 +151,6 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::SHAPE_SCALAR | tag::SHAPE_PROOF => [T, Unused, Unused],
         tag::CASES => [S, T, Ids(Sort::Term)],
         tag::MODEL => [T, T, Unused],
-        tag::STORE_OF => [T, Unused, Unused],
         tag::HOLE => [Num, Unused, Unused],
         tag::NOW => [Num, Sym, Unused],
         tag::SHAPE_RECORD | tag::SHAPE_ENUM => [Sym, Ids(Sort::Part), Unused],

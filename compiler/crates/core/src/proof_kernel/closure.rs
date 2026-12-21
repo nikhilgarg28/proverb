@@ -171,6 +171,15 @@ impl Kernel {
             is_type.push(matches!(self.node(w), Node::Sort(1)));
             self.bind(&mut cx, id);
         }
+        let in_domain: Vec<bool> = (0..n)
+            .map(|p| {
+                ctor_fields.iter().any(|fs| {
+                    fs.iter()
+                        .enumerate()
+                        .any(|(j, f)| in_domain(f, (j + n - 1 - p) as u32))
+                })
+            })
+            .collect();
         let attempt = |k: &mut Kernel, c: Cls, hyps: &Hyps| -> Result<bool> {
             for fs in ctor_fields {
                 let mut cx = Context::default();
@@ -192,13 +201,16 @@ impl Kernel {
             (0..n).map(|p| is_type[p].then(|| f(p))).collect()
         };
         let plain_hyps = by(&|_| Cls::Plain);
-        // read off the declaration (`store_hyps`), so the core can apply it
-        let store_hyps: Hyps = store_hyps(param_types, ctor_fields)
-            .into_iter()
-            .map(|h| h.map(|plain| if plain { Cls::Plain } else { Cls::Store }))
-            .collect();
+        let store_all = by(&|_| Cls::Store);
+        let store_mixed = by(&|p| if in_domain[p] { Cls::Plain } else { Cls::Store });
         let plain = attempt(self, Cls::Plain, &plain_hyps)?.then_some(plain_hyps);
-        let store = attempt(self, Cls::Store, &store_hyps)?.then_some(store_hyps);
+        let store = if attempt(self, Cls::Store, &store_all)? {
+            Some(store_all)
+        } else if attempt(self, Cls::Store, &store_mixed)? {
+            Some(store_mixed)
+        } else {
+            None
+        };
         for (c, hyps) in [(Cls::Plain, &plain), (Cls::Store, &store)] {
             if let Some(h) = hyps {
                 let statement = fact_statement(name, param_types, c, h);
@@ -237,58 +249,6 @@ fn fact_statement(name: &str, param_types: &[Term], c: Cls, hyps: &Hyps) -> Term
 }
 
 /// `t` mentions the bound variable `x` inside some function argument.
-/// The hypotheses of the storable closure fact of an inductive whose
-/// parameters' types are `param_types` and constructors' fields
-/// `ctor_fields`, for each parameter: none for one that is not a type,
-/// `Plain` (`true`) for a type parameter some field takes a function from,
-/// `Store` (`false`) for any other. As the Lean model's `storeHyps`, read
-/// off the declaration.
-pub(crate) fn store_hyps_of(i: &super::Inductive) -> Vec<Option<bool>> {
-    // the parameters' types, and each constructor's fields after them
-    let n = i.params as usize;
-    let mut params = vec![];
-    let mut t = &i.r#type;
-    while params.len() < n {
-        let Term::Pi { domain, body } = t else { break };
-        params.push((**domain).clone());
-        t = body;
-    }
-    let fields: Vec<Vec<Term>> = i
-        .ctors
-        .iter()
-        .map(|c| {
-            let mut t = &c.r#type;
-            for _ in 0..n {
-                if let Term::Pi { body, .. } = t {
-                    t = body;
-                }
-            }
-            let mut out = vec![];
-            while let Term::Pi { domain, body } = t {
-                out.push((**domain).clone());
-                t = body;
-            }
-            out
-        })
-        .collect();
-    store_hyps(&params, &fields)
-}
-
-fn store_hyps(param_types: &[Term], ctor_fields: &[Vec<Term>]) -> Vec<Option<bool>> {
-    let n = param_types.len();
-    (0..n)
-        .map(|p| {
-            matches!(param_types[p], Term::Sort { level: 1 }).then(|| {
-                ctor_fields.iter().any(|fs| {
-                    fs.iter()
-                        .enumerate()
-                        .any(|(j, f)| in_domain(f, (j + n - 1 - p) as u32))
-                })
-            })
-        })
-        .collect()
-}
-
 fn in_domain(t: &Term, x: u32) -> bool {
     match t {
         Term::Pi { domain, body } => mentions(domain, x) || in_domain(body, x + 1),
