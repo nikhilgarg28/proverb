@@ -230,6 +230,11 @@ pub fn expand_expressions(
         parser.direct_captures = true;
         if node.kind() == Kind::FnItem {
             parser.item();
+            // A scoped variant may be paired with the original method
+            // in the same trait or implementation.
+            if parser.at(Kind::Fn) {
+                parser.item();
+            }
         } else if node.kind() == Kind::Block {
             parser.block();
         } else {

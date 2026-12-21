@@ -8,7 +8,14 @@ use proverb_resolve::{
 use proverb_syntax::Diagnostic;
 use proverb_types::{Body, Checked, codes};
 
-pub(crate) fn validate(resolved: &mut Resolved, checked: &Checked, first: usize) {
+pub(crate) fn validate(
+    resolved: &mut Resolved,
+    checked: &Checked,
+    first: usize,
+) -> Vec<Vec<super::Edit>> {
+    let mut edits: Vec<Vec<super::Edit>> = (first..resolved.world.files.len())
+        .map(|_| Vec::new())
+        .collect();
     for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
         let Some(body) = body else { continue };
         if (f.file.0 as usize) < first || f.logic || f.erase {
@@ -25,10 +32,25 @@ pub(crate) fn validate(resolved: &mut Resolved, checked: &Checked, first: usize)
                 continue;
             }
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
-                let stored = call
-                    .callback_inputs
-                    .iter()
-                    .any(|(_, lit, _)| *lit == c.index());
+                let stored = super::immediate::has_loans(c)
+                    && call.callback_inputs.iter().any(|(pos, lit, _)| {
+                        if *lit != c.index() {
+                            return false;
+                        }
+                        if let Some(edit) = super::immediate::expand(
+                            resolved, checked, f.file, body, at, call, *pos,
+                        ) {
+                            let slot = &mut edits[f.file.0 as usize - first];
+                            // Two uses may need siblings on the same method.
+                            // Expand them on successive resolution passes.
+                            if !edit.iter().any(|(i, _, _)| slot.iter().any(|e| e.0 == *i)) {
+                                slot.extend(edit);
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
                 literals.push((c, stored));
             }
         }
@@ -41,9 +63,7 @@ pub(crate) fn validate(resolved: &mut Resolved, checked: &Checked, first: usize)
                     .and_then(|p| p.child(K::Ident))
                     .is_some_and(|id| body.locals.contains_key(&id.index()))
             {
-                let stored = c
-                    .child(K::CaptureList)
-                    .is_some_and(|list| list.children().any(|e| e.child(K::Amp).is_some()))
+                let stored = super::immediate::has_loans(c)
                     && super::local::sites(resolved, checked, f, body, n)
                         .is_some_and(|s| s.escapes);
                 literals.push((c, stored));
@@ -56,6 +76,7 @@ pub(crate) fn validate(resolved: &mut Resolved, checked: &Checked, first: usize)
             }
         }
     }
+    edits
 }
 
 fn diagnose(
@@ -152,7 +173,7 @@ fn diagnose(
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
-                "a stored callback cannot keep a borrowed capture of",
+                "this callback cannot keep a borrowed capture of",
                 "this loan cannot become a field",
                 "Use an owned capture or pass the literal to a closure-typed parameter for an immediate call.",
             );

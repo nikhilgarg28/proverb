@@ -9,6 +9,7 @@ use proverb_syntax::{
 use proverb_types::{Body, BodyCall, Checked, FnSig, Generic, GenericKind, Kind, Mode, View};
 
 pub(super) mod diagnostics;
+mod immediate;
 mod scoped;
 
 type Edit = (u32, Tokens, Tokens);
@@ -471,6 +472,7 @@ pub(super) fn lower(
     sources: &mut [PackageSource],
     parsed: &mut [Parsed],
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
+    immediate: Vec<Vec<Edit>>,
 ) -> bool {
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
@@ -498,6 +500,9 @@ pub(super) fn lower(
                 );
             }
         }
+    }
+    if edits.iter().all(Vec::is_empty) {
+        edits = immediate;
     }
     // A changed signature needs a fresh check before its arguments
     // have contextual types, including calls from other source files.
