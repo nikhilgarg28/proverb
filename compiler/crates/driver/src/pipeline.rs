@@ -528,7 +528,7 @@ fn resolve_manifest_sources(
         };
 
         let start = provisional.world.files.len() - clients;
-        callbacks::diagnostics::validate(&mut provisional, &checked, start);
+        let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
         if provisional.errors() != 0 {
             return Ok(provisional);
         }
@@ -538,6 +538,7 @@ fn resolve_manifest_sources(
             &mut sources[first_package..],
             &mut parsed[first..],
             wrappers,
+            immediate,
         ) {
             break;
         }

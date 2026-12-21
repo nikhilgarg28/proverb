@@ -1,0 +1,214 @@
+trait Check<T> {
+    fn accepts(&mut self, x: &T) -> bool;
+}
+
+fn either<T, F: Check<T>>(first: T, mut check: F, second: T) -> bool {
+    check.accepts(&first) || check.accepts(&second)
+}
+
+#[test]
+fn immediate_generic_function() needs(Abort) {
+    let mut count = 0u32;
+    let limit = 5u32;
+    let found =
+        either(
+            3u32,
+            [& limit, & mut count] |x| {
+                count = count.wrapping_add(1u32);
+                x > limit
+            },
+            7u32,
+        );
+    assert(found);
+    assert(count == 2u32);
+}
+
+#[test]
+fn borrowed_predicate() needs(Abort) {
+    let limit = 3u32;
+    let mut cursor = 0u32..8u32;
+    assert(cursor.any([& limit] |n| n > limit));
+    assert(cursor.next() == Some(5u32));
+    let mut calls = 0u32;
+    assert(
+        cursor
+            .any(
+                [& mut calls] |n| {
+                    calls = calls.wrapping_add(1u32);
+                    n == 7u32
+                },
+            ),
+    );
+    assert(calls == 2u32);
+}
+
+#[test]
+fn mapped_receiver() needs(Abort) {
+    let limit = 3u32;
+    let mut m = (0u32..6u32).map(|x| x.wrapping_add(1u32));
+    assert(m.any([& limit] |x| x > limit));
+    assert(m.next() == Some(5u32));
+}
+
+#[test]
+fn borrowed_on_temporary() needs(Abort) {
+    let x = 1u32..6u32;
+    let limit = 3u32;
+    assert(x.iter().any([& limit] |n| n == limit));
+    assert(x.iter().map(|x| x.wrapping_add(1u32)).any([& limit] |n| n == limit));
+    assert((1u32..6u32).any([& limit] |n| n == limit));
+}
+
+#[test]
+fn borrowed_find_and_empty() needs(Abort) {
+    let mut calls = 0u32;
+    let mut it = 0u32..3u32;
+    let limit = 1u32;
+    assert(
+        it
+            .find(
+                [& mut calls, limit] |n| {
+                    calls = calls.wrapping_add(1u32);
+                    n == limit
+                },
+            )
+            == Some(1u32),
+    );
+    assert(calls == 2u32);
+    assert(it.next() == Some(2u32));
+    assert(
+        !it
+            .any(
+                [& mut calls] |_| {
+                    calls = calls.wrapping_add(1u32);
+                    true
+                },
+            ),
+    );
+    assert(calls == 2u32);
+}
+
+#[test]
+fn named_borrowed_predicate() needs(Abort) {
+    let mut n = 0usize;
+    let limit = 2u32;
+    {
+        let test =
+            [& limit, & mut n] |x| {
+                n = n.wrapping_add(1usize);
+                x == limit
+            };
+        let mut r = 0u32..4u32;
+        assert(r.any(test));
+        assert(!r.any(test));
+    }
+    assert(n == 4usize);
+}
+
+fn increase(n: &mut u32) -> u32 {
+    n = n.wrapping_add(1u32);
+    n
+}
+
+#[test]
+fn earlier_effects_happen_before_capture() needs(Abort) {
+    let mut n = 40u32;
+    assert(either(increase(&mut n), [& n] |x| x == n, 0u32));
+    assert(n == 41u32);
+}
+
+#[test]
+fn borrowed_distinct_output() needs(Abort) {
+    let limit = 2u32;
+    let mut it = 0u32..6u32;
+    assert(
+        it
+            .find_map(
+                [& limit] |x| if x > limit {
+                    Some(true)
+                } else {
+                    None
+                },
+            )
+            == Some(true),
+    );
+    assert(it.next() == Some(4u32));
+}
+
+#[test]
+fn borrowed_reduction() needs(Abort) {
+    let mut total = 0u32;
+    let x = 1u32..5u32;
+    x.iter()
+        .for_each(
+            [& mut total] |n| {
+                total = total.wrapping_add(n);
+            },
+        );
+    assert(total == 10u32);
+    let sum = x.iter().fold(0u32, [& total] |acc, n| acc.wrapping_add(n).wrapping_add(total));
+    assert(sum == 50u32);
+}
+
+fn generic_source<I: Iterator<Item = u32>>(mut it: I, limit: u32) -> bool needs(&I::Needs) {
+    it.any([& limit] |x| x == limit)
+}
+
+#[test]
+fn borrowed_in_generic_context() needs(Abort) {
+    assert(generic_source(0u32..4u32, 3u32));
+    assert(!generic_source(0u32..4u32, 4u32));
+}
+
+#[test]
+fn borrowed_position() needs(Abort) {
+    let mut it = 1u32..8u32;
+    let n = 4u32;
+    let index = it.position([& n] |x| x == n);
+    assert(index == Some(3usize));
+    assert(it.next() == Some(5u32));
+}
+
+trait Source {
+    fn ask<F: Check<u32>>(&self, mut f: F) -> bool {
+        let v = self.value();
+        f.accepts(&v)
+    }
+
+    fn value(&self) -> u32;
+}
+
+struct DefaultSource {}
+
+impl Source for DefaultSource {
+    fn value(&self) -> u32 {
+        0u32
+    }
+}
+
+struct Override {}
+
+impl Source for Override {
+    fn value(&self) -> u32 {
+        0u32
+    }
+
+    fn ask<F: Check<u32>>(&self, mut f: F) -> bool {
+        let v = 1u32;
+        f.accepts(&v)
+    }
+}
+
+fn through_source<S: Source>(s: S) -> bool {
+    let n = 1u32;
+    s.ask([& n] |x| n == x)
+}
+
+#[test]
+fn borrowed_override_dispatch() needs(Abort) {
+    let n = 1u32;
+    let s = Override {};
+    assert(s.ask([& n] |x| n == x));
+    assert(through_source(s));
+    assert(!through_source(DefaultSource {}));
+}

@@ -57,6 +57,39 @@ function or store it in a record. See the
 [local callback tests](../../examples/iterators/tests/local_closures.prvb)
 for explicit signatures, nested calls and receiver captures.
 
+## Borrowing in generic calls
+
+A closure literal can borrow for the duration of a call when the
+consumer only invokes it directly. Here `any` stops at 4. The loan ends
+when the call returns, so the caller can read `visited` immediately.
+This example returns 5.
+
+```proverb
+fn main() -> u32 {
+    let mut xs = 0u32..8u32;
+    let limit = 3u32;
+    let mut visited = 0u32;
+    let found = xs.any([&limit, &mut visited] |x| {
+        visited = visited.wrapping_add(1u32);
+        x > limit
+    });
+    if found { visited } else { 0u32 }
+}
+```
+
+The same rule works for [user-defined generic functions](../../examples/iterators/tests/borrowed.prvb)
+and [custom iterators](../../examples/iterators/tests/countdown.prvb).
+A named closure still holds its captures for the enclosing block.
+The compiler checks the consumer body for direct calls to the callback
+trait's single method. It passes borrowed places separately and checks
+each reborrow with the ordinary argument rules.
+
+For now, use inferred call type arguments and a single inline callback
+bound. The compiler needs the body and cannot follow forwarding through
+another generic function or overrides spread across modules. A lazy
+adapter such as `map` stores its callback, even in `map(...).any(...)`,
+so use owned captures for the mapper.
+
 ## Cursor capabilities
 
 A custom source can override `size_hint` without implementing `ExactSize`.
@@ -135,7 +168,7 @@ with `proverb test --manifest-path examples/iterators/Proverb.toml`.
 |---|---|
 | Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors`, `chain` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
 | Method lookup | All 61 names are on Iterator. Existing Iter methods remain available. Reverse traversal requires Back and rposition also requires ExactSize. Cycle uses Restart. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
-| Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
+| Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. Generic consumers such as `any` can call a borrowed closure directly. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
 | Adapters | Folds infer a separate accumulator. Filter_map, map_while, find_map and scan infer an optional output, and scan has independent state. Try operations use Fallible for Option and Result and leave the cursor after the stopping item. Comparators can return Ordering or bool. Keys need PartialOrd. Some operations require Copy. |
 | Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Write a `using` block around the chain or loop for shared or exclusive lending. Loop heads require iterators. Call `into_iter()` explicitly to convert a collection. |
 | Reductions | Both Iterator and Iter can sum or multiply into a different result type implementing SumItem or ProductItem. Use an expected result type or an explicit generic argument. These operations and count need Abort for overflow. The checked variants return None at the first overflowing prefix. On Iter the checked versions use the item type. Position checks index overflow. Enumerate wraps its usize index. |
