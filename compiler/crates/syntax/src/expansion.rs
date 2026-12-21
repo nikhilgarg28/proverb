@@ -133,9 +133,8 @@ impl Tokens {
         self.append_in_mode(tree, storage, false)
     }
 
-    // Derives use loose-file imports. Closure expansion can splice module
-    // paths and nested direct captures from the original source.
-    fn append_in_mode(
+    /// Parse generated items in the same import grammar as the enclosing file.
+    pub fn append_in_mode(
         self,
         tree: &mut Tree,
         storage: &mut String,

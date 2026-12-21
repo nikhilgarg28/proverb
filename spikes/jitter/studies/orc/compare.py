@@ -99,8 +99,7 @@ int main(int argc, char **argv) {
                 [
                     driver,
                     "build",
-                    "--loose",
-                    src,
+                    src / "main.prvb",
                     "--emit",
                     "obj",
                     "--backend",

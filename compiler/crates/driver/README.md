@@ -5,7 +5,7 @@ current directory or the supplied directory. `--manifest-path` selects a
 manifest exactly. Their aliases are `b`, `c` and `r`. The developer stages
 `resolve`, `typecheck` and `elab` accept the same package and crate selectors.
 
-Passing a source file selects loose-source mode. Use `--loose` to inspect a
+Passing a `.prvb` file selects a single-file package. Use `--loose` to inspect a
 legacy directory tree. In that mode each directory argument is a package,
 each file argument is a single-file package and the first input supplies
 the executable entry. `--core` takes an explicit core JSON file or fixture.
