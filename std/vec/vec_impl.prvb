@@ -183,8 +183,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let i = self.len;
         // cell `i`, alone: split, fill it, join back
         let me = snap!(self);
-        let (b, m, front, back) = split_at(self.cells, i);
-        let (d, k, one, tail) = split_at(back, 1);
+        let (_b, _m, front, back) = split_at(self.cells, i);
+        let (_d, _k, one, tail) = split_at(back, 1);
         let cell = single(one);
         let cell = init(self.ptr.add(i), cell, x);
         let (_back_count, back) = join(range(cell), tail);
@@ -219,8 +219,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         }
         let i = self.len - 1;
         let me = snap!(self);
-        let (b, m, front, back) = split_at(self.cells, i);
-        let (d, k, one, tail) = split_at(back, 1);
+        let (_b, _m, front, back) = split_at(self.cells, i);
+        let (_d, _k, one, tail) = split_at(back, 1);
         let cell = single(one);
         let (x, cell) = take(self.ptr.add(i), cell);
         let (_back_count, back) = join(range(cell), tail);
@@ -304,8 +304,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (fresh, rest) = bytes.into_grants<T>(capacity);
         // the first `len` cells of each, then the rest
         let len = self.len;
-        let (ob, om, old, old_spare) = split_at(self.cells, len);
-        let (nb, nm, new, new_spare) = split_at(fresh, len);
+        let (_ob, _om, old, old_spare) = split_at(self.cells, len);
+        let (_nb, _nm, new, new_spare) = split_at(fresh, len);
         let (old, new) = move_cells(self.ptr, ptr, len, old, new);
         let (_old_cells_count, old_cells) = join(old, old_spare);
         let (c, cells) = join(new, new_spare);

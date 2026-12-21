@@ -226,8 +226,8 @@ pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
 // A location is built from its parts.
 logic fn loc_eta(a: Loc) -> @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) {
     match a {
-        Loc { addr: x, cell: i } => match x {
-            Addr { blk: p, off: o } => _,
+        Loc { addr: x, cell: _i } => match x {
+            Addr { blk: _p, off: _o } => _,
         },
     }
 }

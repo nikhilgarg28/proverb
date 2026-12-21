@@ -726,10 +726,10 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         && append(logical::take(target.slots, i), skip(source.slots, i)) === original.slots
     ) = _;
     while i < count {
-        let (sa, sn, left, suffix) = split_at(source, i);
-        let (sb, sm, one, right) = split_at(suffix, 1);
-        let (da, dn, done, spare) = split_at(target, i);
-        let (db, dm, hole, tail) = split_at(spare, 1);
+        let (_sa, _sn, left, suffix) = split_at(source, i);
+        let (_sb, _sm, one, right) = split_at(suffix, 1);
+        let (_da, _dn, done, spare) = split_at(target, i);
+        let (_db, _dm, hole, tail) = split_at(spare, 1);
         let input = single(one);
         let output = single(hole);
         let (value, input) = take(src.add(i), input);
@@ -784,7 +784,7 @@ impl Charter for BlkPart {
         match a {
             BlkPart::Nothing => b,
             BlkPart::Bad => BlkPart::Bad,
-            BlkPart::Tok(n, al, r) => match b {
+            BlkPart::Tok(_n, _al, _r) => match b {
                 BlkPart::Nothing => a,
                 _ => BlkPart::Bad,
             },
@@ -795,18 +795,18 @@ impl Charter for BlkPart {
         rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
         rewrite Self::join(b, a) => unfold!(Self::join(b, a)) by prove!(Self::join(b, a) === unfold!(Self::join(b, a)));
         match a {
-            BlkPart::Nothing => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
-            BlkPart::Bad => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
-            BlkPart::Tok(n, al, r) => match b { BlkPart::Nothing => _, BlkPart::Tok(n, al, r) => _, BlkPart::Bad => _ },
+            BlkPart::Nothing => match b { BlkPart::Nothing => _, BlkPart::Tok(_n, _al, _r) => _, BlkPart::Bad => _ },
+            BlkPart::Bad => match b { BlkPart::Nothing => _, BlkPart::Tok(_n, _al, _r) => _, BlkPart::Bad => _ },
+            BlkPart::Tok(_n, _al, _r) => match b { BlkPart::Nothing => _, BlkPart::Tok(_n, _al, _r) => _, BlkPart::Bad => _ },
         }
     }
     logic fn assoc(a: BlkPart, b: BlkPart, c: BlkPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) { rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
         rewrite Self::join(b, c) => unfold!(Self::join(b, c)) by prove!(Self::join(b, c) === unfold!(Self::join(b, c)));
         rewrite Self::join(unfold!(Self::join(a, b)), c) => unfold!(Self::join(unfold!(Self::join(a, b)), c)) by prove!(Self::join(unfold!(Self::join(a, b)), c) === unfold!(Self::join(unfold!(Self::join(a, b)), c)));
         rewrite Self::join(a, unfold!(Self::join(b, c))) => unfold!(Self::join(a, unfold!(Self::join(b, c)))) by prove!(Self::join(a, unfold!(Self::join(b, c))) === unfold!(Self::join(a, unfold!(Self::join(b, c)))));
-        match a { BlkPart::Nothing => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } }, BlkPart::Tok(n1, al1, r1) => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } }, BlkPart::Bad => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(n2, al2, r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(n3, al3, r3) => _, BlkPart::Bad => _ } } } }
+        match a { BlkPart::Nothing => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(_n2, _al2, _r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ } }, BlkPart::Tok(_n1, _al1, _r1) => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(_n2, _al2, _r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ } }, BlkPart::Bad => match b { BlkPart::Nothing => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Tok(_n2, _al2, _r2) => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ }, BlkPart::Bad => match c { BlkPart::Nothing => _, BlkPart::Tok(_n3, _al3, _r3) => _, BlkPart::Bad => _ } } } }
     logic fn unit(a: BlkPart) -> @(Self::join(a, Self::empty()) === a) { rewrite Self::empty() => BlkPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::join(a, BlkPart::Nothing) => unfold!(Self::join(a, BlkPart::Nothing)) by prove!(Self::join(a, BlkPart::Nothing) === unfold!(Self::join(a, BlkPart::Nothing)));
-        match a { BlkPart::Nothing => _, BlkPart::Tok(n1, al1, r1) => _, BlkPart::Bad => _ } }
+        match a { BlkPart::Nothing => _, BlkPart::Tok(_n1, _al1, _r1) => _, BlkPart::Bad => _ } }
     logic fn valid_part(a: BlkPart, b: BlkPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
         rewrite Self::valid(a) => (a !== BlkPart::Bad) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
         rewrite Self::valid(Self::join(a, b)) => (Self::join(a, b) !== BlkPart::Bad)
@@ -817,7 +817,7 @@ impl Charter for BlkPart {
             unreachable(_)
         }
     }
-    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => BlkPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(BlkPart::Nothing) => (BlkPart::Nothing !== BlkPart::Bad) by prove!(Self::valid(BlkPart::Nothing) === unfold!(Self::valid(BlkPart::Nothing))); |e| unreachable(_) }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => BlkPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(BlkPart::Nothing) => (BlkPart::Nothing !== BlkPart::Bad) by prove!(Self::valid(BlkPart::Nothing) === unfold!(Self::valid(BlkPart::Nothing))); |_e| unreachable(_) }
 }
 
 
@@ -827,7 +827,7 @@ impl Charter for CellPart {
         match a {
             CellPart::Nothing => b,
             CellPart::Bad => CellPart::Bad,
-            CellPart::Whole(n, al, r) => match b {
+            CellPart::Whole(_n, _al, _r) => match b {
                 CellPart::Nothing => a,
                 _ => CellPart::Bad,
             },
@@ -838,18 +838,18 @@ impl Charter for CellPart {
         rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
         rewrite Self::join(b, a) => unfold!(Self::join(b, a)) by prove!(Self::join(b, a) === unfold!(Self::join(b, a)));
         match a {
-            CellPart::Nothing => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
-            CellPart::Bad => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
-            CellPart::Whole(n, al, r) => match b { CellPart::Nothing => _, CellPart::Whole(n, al, r) => _, CellPart::Bad => _ },
+            CellPart::Nothing => match b { CellPart::Nothing => _, CellPart::Whole(_n, _al, _r) => _, CellPart::Bad => _ },
+            CellPart::Bad => match b { CellPart::Nothing => _, CellPart::Whole(_n, _al, _r) => _, CellPart::Bad => _ },
+            CellPart::Whole(_n, _al, _r) => match b { CellPart::Nothing => _, CellPart::Whole(_n, _al, _r) => _, CellPart::Bad => _ },
         }
     }
     logic fn assoc(a: CellPart, b: CellPart, c: CellPart) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) { rewrite Self::join(a, b) => unfold!(Self::join(a, b)) by prove!(Self::join(a, b) === unfold!(Self::join(a, b)));
         rewrite Self::join(b, c) => unfold!(Self::join(b, c)) by prove!(Self::join(b, c) === unfold!(Self::join(b, c)));
         rewrite Self::join(unfold!(Self::join(a, b)), c) => unfold!(Self::join(unfold!(Self::join(a, b)), c)) by prove!(Self::join(unfold!(Self::join(a, b)), c) === unfold!(Self::join(unfold!(Self::join(a, b)), c)));
         rewrite Self::join(a, unfold!(Self::join(b, c))) => unfold!(Self::join(a, unfold!(Self::join(b, c)))) by prove!(Self::join(a, unfold!(Self::join(b, c))) === unfold!(Self::join(a, unfold!(Self::join(b, c)))));
-        match a { CellPart::Nothing => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } }, CellPart::Whole(n1, al1, r1) => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } }, CellPart::Bad => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Whole(n2, al2, r2) => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(n3, al3, r3) => _, CellPart::Bad => _ } } } }
+        match a { CellPart::Nothing => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Whole(_n2, _al2, _r2) => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ } }, CellPart::Whole(_n1, _al1, _r1) => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Whole(_n2, _al2, _r2) => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ } }, CellPart::Bad => match b { CellPart::Nothing => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Whole(_n2, _al2, _r2) => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ }, CellPart::Bad => match c { CellPart::Nothing => _, CellPart::Whole(_n3, _al3, _r3) => _, CellPart::Bad => _ } } } }
     logic fn unit(a: CellPart) -> @(Self::join(a, Self::empty()) === a) { rewrite Self::empty() => CellPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::join(a, CellPart::Nothing) => unfold!(Self::join(a, CellPart::Nothing)) by prove!(Self::join(a, CellPart::Nothing) === unfold!(Self::join(a, CellPart::Nothing)));
-        match a { CellPart::Nothing => _, CellPart::Whole(n1, al1, r1) => _, CellPart::Bad => _ } }
+        match a { CellPart::Nothing => _, CellPart::Whole(_n1, _al1, _r1) => _, CellPart::Bad => _ } }
     logic fn valid_part(a: CellPart, b: CellPart, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
         rewrite Self::valid(a) => (a !== CellPart::Bad) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
         rewrite Self::valid(Self::join(a, b)) => (Self::join(a, b) !== CellPart::Bad)
@@ -860,7 +860,7 @@ impl Charter for CellPart {
             unreachable(_)
         }
     }
-    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => CellPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(CellPart::Nothing) => (CellPart::Nothing !== CellPart::Bad) by prove!(Self::valid(CellPart::Nothing) === unfold!(Self::valid(CellPart::Nothing))); |e| unreachable(_) }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { rewrite Self::empty() => CellPart::Nothing by prove!(Self::empty() === unfold!(Self::empty())); rewrite Self::valid(CellPart::Nothing) => (CellPart::Nothing !== CellPart::Bad) by prove!(Self::valid(CellPart::Nothing) === unfold!(Self::valid(CellPart::Nothing))); |_e| unreachable(_) }
 }
 
 
@@ -871,7 +871,7 @@ struct HeapStake {
 }
 
 logic fn eta(s: HeapStake) -> @(HeapStake { blk: s.blk, cell: s.cell } === s) {
-    match s { HeapStake { blk, cell } => _ }
+    match s { HeapStake { blk: _blk, cell: _cell } => _ }
 }
 
 logic fn mk_eq(a: Nat -> BlkPart, b: Nat -> BlkPart, c: Loc -> CellPart, d: Loc -> CellPart, e1: @(a === b), e2: @(c === d))
@@ -945,7 +945,7 @@ logic fn hassoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(hjoin(hjoin(x, y)
 }
 
 logic fn hempty() -> HeapStake {
-    HeapStake { blk: |i: Nat| BlkPart::empty(), cell: |l: Loc| CellPart::empty() }
+    HeapStake { blk: |_i: Nat| BlkPart::empty(), cell: |_l: Loc| CellPart::empty() }
 }
 
 logic fn hempty_blk(i: Nat) -> @((hempty().blk)(i) === BlkPart::empty()) {
@@ -1092,7 +1092,7 @@ logic fn blk_ok(v: View, cells: Loc -> CellPart, i: Nat, p: BlkPart) -> Prop {
 logic fn cell_ok(v: View, l: Loc, p: CellPart) -> Prop {
     match p {
         CellPart::Nothing => true === true,
-        CellPart::Whole(sz, al, s) => fits_at(v.blocks, l, sz) && (v.recs)(l) === s,
+        CellPart::Whole(sz, _al, s) => fits_at(v.blocks, l, sz) && (v.recs)(l) === s,
         CellPart::Bad => true === false,
     }
 }
@@ -1300,7 +1300,7 @@ logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x
 logic fn hborn(i: Nat, n: Nat, al: Nat) -> HeapStake {
     HeapStake {
         blk: |j: Nat| if decide!(j === i) { BlkPart::Tok(n, al, Carve::Raw) } else { BlkPart::Nothing },
-        cell: |l: Loc| CellPart::Nothing,
+        cell: |_l: Loc| CellPart::Nothing,
     }
 }
 
@@ -1978,7 +1978,7 @@ impl HeapStake {
 logic fn hspent(i: Nat, n: Nat, al: Nat, sz: Nat, cnt: Nat) -> HeapStake {
     HeapStake {
         blk: |j: Nat| if decide!(j === i) { BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) } else { BlkPart::Nothing },
-        cell: |l: Loc| CellPart::Nothing,
+        cell: |_l: Loc| CellPart::Nothing,
     }
 }
 

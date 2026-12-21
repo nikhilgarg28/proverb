@@ -56,7 +56,7 @@ pub logic fn id_eq(a: TypeId, b: TypeId) -> bool {
 // A key is equal to itself.
 pub logic fn id_eq_refl(a: TypeId) -> @(id_eq(a, a) === true) {
     match a {
-        TypeId::Atom(m) => {
+        TypeId::Atom(_m) => {
             rewrite id_eq(a, a) => unfold!(id_eq(a, a));
             _
         },

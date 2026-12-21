@@ -8,7 +8,7 @@
 use std::alloc::Raw;
 use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
 use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align, layout_align_is_pow2, layout_size};
-use std::ops::{abort, unreachable};
+use std::ops::abort;
 
 // Bind the location once for the pointer and the place. In particular,
 // the mutable call must keep that same index through writeback.
@@ -164,7 +164,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let me: Snap<Self> = snap!(self);
-        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Box { ptr, a, at, cell, n: _n, sized, rest, carved, ticket, from } = self;
         let Initialized { grant, full } = cell;
         let (x, grant) = take(ptr, grant);
         let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
