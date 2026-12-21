@@ -1,4 +1,4 @@
-std/logical/mod.prvb:
+std/logical.prvb:
   23:20 a: Nat
   23:28 b: Nat
   29:20 a: Int
@@ -2341,7 +2341,7 @@ std/prim.prvb:
   12915:26 x: usize
   12916:14 product: usize
   12916:23 overflow: bool
-std/cmp/cmp.prvb:
+std/cmp.prvb:
   19:12 self: Self, held by `&`
   19:18 other: Self, held by `&`
   19:36 r: bool
@@ -2369,7 +2369,7 @@ std/cmp/cmp.prvb:
   145:13 self: char, held by `&`
   145:19 other: char, held by `&`
   145:37 r: Ordering
-std/tuple/tuple.prvb:
+std/tuple.prvb:
   13:20 a: ()
   13:29 b: ()
   19:12 self: (), held by `&`
@@ -3635,7 +3635,7 @@ std/iter/api.prvb:
   2512:9 a: <FiniteRepeat<I, A> as Model>::M
   2513:9 w: @(..)
   2514:9 s: @(..)
-std/lifetime/lifetime.prvb:
+std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
   48:19 a: Snap<Alive<k>>
   48:34 b: Snap<Alive<k>>
@@ -3726,7 +3726,7 @@ std/lifetime/lifetime.prvb:
   903:7 e: State
   903:17 ended: Share<State, asset, a tuple component>
   904:9 ended: Share<State, asset, State::Ended>
-std/mem/mem.prvb:
+std/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T
   19:57 old: T
@@ -3734,7 +3734,7 @@ std/mem/mem.prvb:
   28:26 a: T, held by `&mut`
   28:37 b: T, held by `&mut`
   29:9 x: T
-std/ops/ops.prvb:
+std/ops.prvb:
   24:20 p: @(..)
   36:15 c: bool
   76:20 p: Prop
@@ -3747,7 +3747,7 @@ std/ops/ops.prvb:
   100:61 h: @(..)
   104:22 b: @(..)
   104:44 h: @(..)
-std/ops/range.prvb:
+std/range.prvb:
   26:18 self: Range<T>, held by `&`
   34:17 self: Range<T>, held by `&`
   40:13 self: Range<usize>, held by `&`
@@ -4015,7 +4015,7 @@ std/ops/range.prvb:
   1083:17 i: isize
   1095:23 self: Range<isize>, held by `&mut`
   1096:12 h: @(..)
-std/option/option.prvb:
+std/option.prvb:
   13:21 self: Option<T>, held by `&`
   13:31 r: bool
   30:21 self: Option<T>, held by `&`
@@ -4044,7 +4044,7 @@ std/option/option.prvb:
   114:37 r: Ordering
   129:18 a: T, held by `&`
   131:22 b: T, held by `&`
-std/perm/perm.prvb:
+std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
   46:19 a: Snap<Abort>
@@ -4055,7 +4055,7 @@ std/perm/perm.prvb:
   58:34 b: Snap<Globals>
   100:19 a: Snap<Share<C, asset, stake>>
   100:34 b: Snap<Share<C, asset, stake>>
-std/result/result.prvb:
+std/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool
   30:20 self: Result<T, E>, held by `&`
@@ -4092,7 +4092,7 @@ std/result/result.prvb:
   127:20 b: T, held by `&`
   130:17 a: E, held by `&`
   132:21 b: E, held by `&`
-std/test/test.prvb:
+std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure
   33:26 self: u32
