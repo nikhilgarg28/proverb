@@ -1,7 +1,7 @@
 # 93. Proposed iterator combinators
 
 [Draft RFC 0093](../design/rfcs/0093-iterator-combinators.md) extends
-[std::iter](../std/iter/iter.prvb). These declarations are proposed
+[std::iter](../std/iter/api.prvb). These declarations are proposed
 library signatures. Bodies and the existing iterator members are omitted.
 `Item` and `Needs` in the method tables mean `Self::Item` and `Self::Needs`.
 All fifteen defaults below carry the additional method bound
