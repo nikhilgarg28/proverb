@@ -945,6 +945,9 @@ logic fn move_order<A: Logical + Copy>(xs: List<A>, ys: List<A>, i: Nat, k: Nat,
     old
 }
 
+logic fn step_at(i: Nat, k: Nat, n: Nat, step: @(i === k + 1), length: @(n === k))
+    -> @(i === n + 1) { _ }
+
 logic fn move_next<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, i: Nat, count: Nat,
     original: List<Snap<Slot<T>>>, l: List<Snap<Slot<T>>>, d: List<Snap<Slot<T>>>, x: Snap<Slot<T>>,
     r: List<Snap<Slot<T>>>, t: List<Snap<Slot<T>>>,
@@ -1077,10 +1080,13 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         && append(logical::take(target.slots, i), skip(source.slots, i)) === original.slots
     ) = move_start<T>(source.slots, target.slots, i, count, _, _, _);
     while i < count gives(@(i === count)) {
+        let next = i + 1;
+        let bounded: @(next <= count) = _;
         let k: Nat = cut_index(i);
         let current: @(k === i) = cut_eq(i);
         let inside: @(k < n) = _;
         let fits: @(k <= n) = _;
+        let advanced: @(next === k + 1) = _;
         let before = snap!(source);
         let after = snap!(target);
         let old_empty: @(every_is(logical::take(before.slots, i), snap!(Slot::Uninit))) = _;
@@ -1168,9 +1174,11 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
             joined_one(l.slots, snap!(Slot::Uninit), r.slots, s1.slots, sb.slots, sr.slots, source.slots, erased, _, _, _);
         let transferred: @(target.slots === append(d.slots, List::Cons(x.slot, t.slots))) =
             joined_one(d.slots, x.slot, t.slots, d1.slots, db.slots, dr.slots, target.slots, saved, _, _, _);
-        i = i + 1;
+        let advance_src: @(next === len(l.slots) + 1) = step_at(next, k, len(l.slots), advanced, nl);
+        let advance_dst: @(next === len(d.slots) + 1) = step_at(next, k, len(d.slots), advanced, nd);
+        i = next;
         progress = move_next<T>(source.slots, target.slots, i, count, original.slots, l.slots,
-            d.slots, x.slot, r.slots, t.slots, _, _, _, rebuilt, transferred, cleared, _, _, order);
+            d.slots, x.slot, r.slots, t.slots, bounded, advance_src, advance_dst, rebuilt, transferred, cleared, _, _, order);
     }
     let size_src: @(len(source.slots) === n) = run_count(snap!(source));
     let size_dst: @(len(target.slots) === n) = run_count(snap!(target));
