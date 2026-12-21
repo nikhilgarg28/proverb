@@ -1604,11 +1604,12 @@ logic fn hborn_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
     let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bs: @(forall |j: Nat| blk_ok(v, x.cell, j, (x.blk)(j))) = _;
     let cs: @(forall |l: Loc| cell_ok(v, l, (x.cell)(l))) = _;
-    let xc: @(hjoin(x, hborn(i, n, al)).cell === x.cell) = funext(hjoin(x, hborn(i, n, al)).cell, x.cell, |l: Loc| {
+    let pointwise: @(forall |l: Loc| (hjoin(x, hborn(i, n, al)).cell)(l) === (x.cell)(l)) = |l: Loc| {
         rewrite (hjoin(x, hborn(i, n, al)).cell)(l) => <CellPart as Charter>::join((x.cell)(l), (hborn(i, n, al).cell)(l)) by hcell(x, hborn(i, n, al), l);
         rewrite (hborn(i, n, al).cell)(l) => CellPart::Nothing by hborn_cell(i, n, al, l);
         CellPart::join_nothing((x.cell)(l))
-    });
+    };
+    let xc: @(hjoin(x, hborn(i, n, al)).cell === x.cell) = funext(hjoin(x, hborn(i, n, al)).cell, x.cell, pointwise);
     let vr: @(put_fresh(v, i, n, al).recs === v.recs) = put_fresh_recs(v, i, n, al);
     let rv: @(v.recs === put_fresh(v, i, n, al).recs) = flip_table(put_fresh(v, i, n, al).recs, v.recs, vr);
     let xi: @((x.blk)(i) === BlkPart::Nothing) = {
