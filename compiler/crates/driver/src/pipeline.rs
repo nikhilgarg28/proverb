@@ -470,9 +470,9 @@ fn resolve_manifest_sources(
     let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
         use proverb_syntax::Kind as K;
         parsed.iter().any(|p| {
-            p.tree
-                .all()
-                .any(|n| n.kind() == K::Args && n.child(K::ClosureExpr).is_some())
+            p.tree.all().any(|n| {
+                matches!(n.kind(), K::Args | K::LetStmt) && n.child(K::ClosureExpr).is_some()
+            })
         })
     };
     let clients = parsed.len();
@@ -500,11 +500,12 @@ fn resolve_manifest_sources(
     // Infer contextual callback signatures from ordinary calls. This pass
     // never admits code. Resolve and check the expanded package as usual.
     // An earlier callback may determine the input of a later one through
-    // an associated output. Each expansion removes a literal.
+    // an associated output. Bindings and closure-typed parameters acquire
+    // their call signatures before the literals become concrete records.
     let first = parsed.len() - clients;
     let first_package = sources.len() - packages;
     while requires_expansion(&parsed[first..]) {
-        let provisional = resolve(
+        let mut provisional = resolve(
             sources.clone(),
             parsed.clone(),
             organization.clone(),
@@ -526,6 +527,11 @@ fn resolve_manifest_sources(
             }
         };
 
+        let start = provisional.world.files.len() - clients;
+        callbacks::diagnostics::validate(&mut provisional, &checked, start);
+        if provisional.errors() != 0 {
+            return Ok(provisional);
+        }
         if !callbacks::lower(
             &provisional,
             &checked,

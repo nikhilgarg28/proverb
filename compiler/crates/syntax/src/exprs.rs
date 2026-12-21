@@ -803,7 +803,7 @@ impl P<'_> {
                 self.list(
                     RBracket,
                     CaptureList,
-                    "the capture list",
+                    "the list of capture names",
                     |p| p.at_any(&[Amp, Mut, Ident, SelfLower]),
                     |p| {
                         let entry = p.open();
