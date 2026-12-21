@@ -463,6 +463,13 @@ impl UnitCatalog {
         })
     }
 
+    /// Exact identity, including data, linkage overrides and selected roots.
+    /// The catalog pins both allocations so addresses cannot be recycled.
+    pub fn matches_image(&self, input: &Prepared<'_>) -> bool {
+        std::ptr::eq(self.verified.program.as_ref(), input.program())
+            && Arc::ptr_eq(&self.directory.selection, &input.selection)
+    }
+
     pub fn externals(&self) -> impl Iterator<Item = (&Linkage, String)> {
         let p = &self.verified.program;
         self.directory

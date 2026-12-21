@@ -165,7 +165,7 @@ fn damaged_programs_are_resolved() {
                     name: format!("p{i}"),
                     standard: false,
                     shown_under: String::new(),
-                    files: vec![("f.prvb".to_string(), text.clone())],
+                    files: vec![("f.prvb".to_string(), text.clone().into())],
                 })
                 .collect(),
         );
@@ -473,13 +473,13 @@ fn comparison_derives_do_not_depend_on_file_order() {
             .files
             .iter()
             .filter(|file| file.expansion.is_some())
-            .map(|file| (&file.path, &file.text))
+            .map(|file| (&file.path, file.text.as_str()))
             .collect::<Vec<_>>();
         generated.sort();
         assert_eq!(generated.len(), 2);
         generated
             .into_iter()
-            .map(|(_, text)| text.clone())
+            .map(|(_, text)| text.to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(collect(false), collect(true));

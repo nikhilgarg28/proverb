@@ -30,6 +30,8 @@ struct Item {
 struct Compiler {
     catalog: UnitCatalog,
     items: Mutex<BTreeMap<String, Arc<Item>>>,
+    // Only newly resolved units contribute plan work in this request.
+    resolved: Mutex<Vec<Arc<Item>>>,
     environment: jitter::Key,
     storage: Vec<jitter::Zeroed>,
     data: BTreeMap<String, jitter::Initializer>,
@@ -92,6 +94,11 @@ impl jitter::Revision for View {
             .fingerprint()
             .context("qualified unit failed localization")?;
         let input = item.input.get_or_init(|| {
+            self.0
+                .resolved
+                .lock()
+                .expect("unit stats")
+                .push(item.clone());
             Function::new(name, digest.into(), self.0.environment)
                 .expect("generated symbols are fixed-width hexadecimal")
         });
@@ -144,20 +151,36 @@ struct DataRecipe {
     functions: Vec<(u32, String)>,
 }
 
-/// Keep artifact bytes and the host runtime across requests, without
-/// retaining a guest image or a compiler revision.
+/// One idle template per session. The session fixes native options,
+/// worker limits and runtime. Only the single coordinator takes this slot.
 #[derive(Default)]
 pub struct Resources {
+    idle: Mutex<Option<Box<Runner>>>,
     pub(super) factory: Option<jitter::isolate::ImageFactory>,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
     runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
 }
 
+impl Drop for Resources {
+    fn drop(&mut self) {
+        if let Err(e) = self.retire() {
+            eprintln!("warning: closing Jitter image: {e:#}");
+        }
+    }
+}
 impl Resources {
+    pub(super) fn retire(&self) -> Result<()> {
+        let idle = self.idle.lock().expect("idle runner").take();
+        if let Some(runner) = idle {
+            runner.close()?;
+        }
+        Ok(())
+    }
+
     fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
         if let Some(db) = crate::kv::database() {
-            return Ok((db.runtime.clone(), db.store.clone()));
+            return Ok((db.runtime.clone(), db.store()));
         }
         let runtime = self
             .runtime
@@ -175,6 +198,7 @@ impl Resources {
 }
 
 pub struct Runner {
+    reused: bool,
     factory_hit: Option<bool>,
     entries: BTreeMap<String, String>,
     image: Arc<Image>,
@@ -190,8 +214,8 @@ impl Runner {
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
         options: &NativeOptions,
-        jobs: usize,
-        timeout: Duration,
+        (jobs, timeout): (usize, Duration),
+        timings: &mut Timings,
     ) -> Result<Option<Self>> {
         let mut entries = BTreeMap::new();
         let p = input.program();
@@ -200,6 +224,23 @@ impl Runner {
                 .is_some_and(|t| t != proverb_target::Target::host())
         {
             return Ok(None);
+        }
+        let idle = resources.idle.lock().expect("idle runner").take();
+        if let Some(mut runner) = idle {
+            if runner.compiler.catalog.matches_image(input)
+                && runner
+                    .entries
+                    .keys()
+                    .map(String::as_str)
+                    .eq(bridges.iter().copied())
+                && runner.image.is_live()
+            {
+                runner.reused = true;
+                runner.factory_hit = None;
+                timings.mark("jitter-image-reuse");
+                return Ok(Some(*runner));
+            }
+            runner.close()?;
         }
         let mut data = BTreeMap::new();
         let mut previous = std::mem::take(&mut *resources.recipes.lock().expect("data recipes"));
@@ -270,6 +311,7 @@ impl Runner {
         let compiler = Arc::new(Compiler {
             catalog,
             items: Mutex::default(),
+            resolved: Mutex::default(),
             data,
             reused_data,
             storage,
@@ -280,6 +322,7 @@ impl Runner {
             environment: crate::cache::compiler().context("reading compiler identity")?,
         });
         let program = View(compiler.clone());
+        timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
         let (service, image, factory_hit) = runtime.block_on(async {
             let service = Service::start(
@@ -293,6 +336,7 @@ impl Runner {
                 test: timeout,
                 ..Default::default()
             };
+            timings.mark("jitter-service");
             let prepared = match &resources.factory {
                 Some(factory) => factory
                     .prepare(&pool, program, &[], &limits)
@@ -311,8 +355,10 @@ impl Runner {
                 }
             }
         })?;
+        timings.mark("jitter-image");
         *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
+            reused: false,
             factory_hit,
             runtime,
             service,
@@ -333,69 +379,98 @@ impl Runner {
         })
     }
 
-    pub fn finish(self, timings: &mut Timings) -> Result<()> {
+    fn close(self) -> Result<()> {
         self.runtime.block_on(async {
-            let flushed = self.image.flush_promotions().await;
-            drop(self.image);
-            let client = self.service.client();
+            // Only this runner owns the template after test workers join.
+            // Wait for cancellation to release the promoter's snapshot.
+            let retired = match Arc::try_unwrap(self.image) {
+                Ok(image) => image.retire().await,
+                Err(_) => Err(anyhow::anyhow!(
+                    "Jitter image still in use after joining workers"
+                )),
+            };
             self.service.shutdown().await?;
-            if let Some(hit) = self.factory_hit {
-                timings.reuse("jitter-factory", usize::from(hit), usize::from(!hit));
+            retired
+        })
+    }
+
+    pub fn finish(self, resources: &Resources, timings: &mut Timings) -> Result<()> {
+        let flushed = self.runtime.block_on(self.image.promotion_barrier());
+        let client = self.service.client();
+        timings.reuse(
+            "jitter-template",
+            usize::from(self.reused),
+            usize::from(!self.reused),
+        );
+        if let Some(hit) = self.factory_hit {
+            timings.reuse("jitter-factory", usize::from(hit), usize::from(!hit));
+        }
+        let stats = client.stats();
+        let count =
+            |counter: &std::sync::atomic::AtomicU64| counter.swap(0, Ordering::Relaxed) as usize;
+        timings.reuse(
+            "jitter-object",
+            count(&stats.native_hits),
+            count(&stats.emits),
+        );
+        timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
+        let (qualified, fresh) = self.compiler.catalog.qualification_counts();
+        let (qualified, fresh) = if self.reused {
+            (qualified + fresh, 0)
+        } else {
+            (qualified, fresh)
+        };
+        let directory = usize::from(self.reused || self.compiler.catalog.reused_directory());
+        timings.reuse("jitter-directory", directory, 1 - directory);
+        timings.reuse("jitter-qualification", qualified, fresh);
+        let mut demanded = 0;
+        let mut reused = 0;
+        let mut digest_only = 0;
+        for item in self.compiler.resolved.lock().expect("unit stats").drain(..) {
+            demanded += 1;
+            if item.request.is_materialized() {
+                reused += usize::from(item.request.reused_plan());
+            } else {
+                digest_only += 1;
+                reused += 1;
             }
-            let stats = client.stats();
-            let count =
-                |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed) as usize;
-            timings.reuse(
-                "jitter-object",
-                count(&stats.native_hits),
-                count(&stats.emits),
-            );
-            timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
-            let (qualified, fresh) = self.compiler.catalog.qualification_counts();
-            let directory = usize::from(self.compiler.catalog.reused_directory());
-            timings.reuse("jitter-directory", directory, 1 - directory);
-            timings.reuse("jitter-qualification", qualified, fresh);
-            let mut demanded = 0;
-            let mut reused = 0;
-            let mut digest_only = 0;
-            for item in self.compiler.items.lock().expect("demanded units").values() {
-                if item.input.get().is_none() {
-                    continue;
-                }
-                demanded += 1;
-                if item.request.is_materialized() {
-                    reused += usize::from(item.request.reused_plan());
-                } else {
-                    digest_only += 1;
-                    reused += 1;
-                }
+        }
+        timings.reuse("jitter-plan", reused, demanded - reused);
+        let data_hits = if self.reused {
+            self.compiler.data.len()
+        } else {
+            self.compiler.reused_data
+        };
+        timings.reuse(
+            "jitter-data",
+            data_hits,
+            self.compiler.data.len() - data_hits,
+        );
+        let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
+        let mut tables_ready = 0;
+        for item in self.compiler.data.values() {
+            if item.functions.is_empty() {
+                plain += 1;
+                ready += usize::from(item.is_materialized());
+            } else {
+                tables_ready += usize::from(item.is_materialized());
+                relocations += item.functions.len();
             }
-            timings.reuse("jitter-plan", reused, demanded - reused);
-            timings.reuse(
-                "jitter-data",
-                self.compiler.reused_data,
-                self.compiler.data.len() - self.compiler.reused_data,
-            );
-            let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
-            let mut tables_ready = 0;
-            for item in self.compiler.data.values() {
-                if item.functions.is_empty() {
-                    plain += 1;
-                    ready += usize::from(item.is_materialized());
-                } else {
-                    tables_ready += usize::from(item.is_materialized());
-                    relocations += item.functions.len();
-                }
-            }
-            timings.stages.push(serde_json::json!({
+        }
+        timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":qualified + fresh,
                 "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
                 "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
                 "resolved":demanded,"digest_only":digest_only,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));
-            flushed?;
-            Ok(())
-        })
+        // Never carry a failed promotion barrier across requests.
+        if resources.factory.is_some() && flushed.is_ok() && self.image.is_live() {
+            *resources.idle.lock().expect("idle runner") = Some(Box::new(self));
+        } else {
+            self.close()?;
+        }
+        flushed?;
+        Ok(())
     }
 }

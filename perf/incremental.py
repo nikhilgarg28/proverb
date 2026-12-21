@@ -1,0 +1,163 @@
+"""Exercise the live compiler's work budgets, independent of machine speed."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def records(row, name, count=2):
+    stages = [s for s in row["stages"] if s["stage"] == name]
+    if len(stages) != count:
+        raise RuntimeError(f"{name} expected {count} records, got {len(stages)}")
+    return stages
+
+
+def budget(row, name, limits, field="recomputed"):
+    actual = [s[field] for s in records(row, name, len(limits))]
+    if any(not isinstance(v, int) or v < 0 or v > limit
+           for v, limit in zip(actual, limits, strict=True)):
+        raise RuntimeError(f"{name}.{field} budget {limits}, observed {actual}")
+
+
+def check_timeline(row):
+    phases = row["phases_ms"]
+    required = {"request", "manifest", "production-load", "test-load",
+                "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    if row["mode"] == "jitter":
+        lookup, = records(row, "runner-lookup", 1)
+        if lookup["toolchain_probed"]:
+            raise RuntimeError("probed host tools without any AOT runner")
+        template, = records(row, "jitter-template", 1)
+        if template["reused"]:
+            required.add("jitter-image-reuse")
+        else:
+            required.update(("jitter-service", "jitter-image", "jitter-catalog"))
+    elif "aot-reuse" not in phases:
+        required.update(("aot-objects", "aot-link"))
+    if required - phases.keys() or row["outside_ms"] < 0:
+        raise RuntimeError(f"incomplete timing coverage {phases}")
+    cache = row["cache"]
+    if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
+            cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
+        raise RuntimeError(f"unexpected persistence path {cache}")
+
+
+def check(row, workload):
+    if not row["sample"]:
+        return
+    if row["fresh"]:
+        cache = row["cache"]
+        if cache["backend"] == "gravel" and not (
+                1 <= cache["read_batches"] <= 20 and cache["hits"] >= 3 * row["functions"]):
+            raise RuntimeError(f"cold typed replay missed batching or reuse {cache}")
+        return
+    if row["cache"].get("read_batches", 0) and workload == "unchanged":
+        raise RuntimeError("resident replay issued speculative batches")
+    n = row["functions"]
+    both = (1, 1)
+    zero = (0, 0)
+    # Per-target upper bounds. session.py also checks each executable
+    # result and exact reuse counts for the single-body workloads.
+    typed, elab, core, erased, native = {
+        "unchanged": (zero, zero, zero, zero, 0),
+        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, (n-2,)*2, 1),
+        "edit-predicates": (both, both, zero, zero, 0),
+        "edit-signature": (None, (1, 2), (1, 2), (1, 2), 2),
+        "edit-static": (None, both, both, zero, 0),
+        "edit-generic-body": (both, both, both, (0, 2), 1),
+        "edit-generic-edge": (both, both, both, both, 3),
+    }.get(workload, (both, both, both, both, 1))
+    # A changed call edge demands the second helper for the first time.
+    # Returning to the first helper must reuse its native object.
+    edge = workload in ("edit-method", "edit-body")
+    if edge and row["sample"] == 1:
+        native = 2
+    if typed is not None:
+        budget(row, "resolved-environment", zero)
+        budget(row, "typed-export", typed)
+        budget(row, "resident-bodies", typed, "visited")
+    budget(row, "elaborated-decl", elab)
+    budget(row, "checked-body", core)
+    for stage in ("erased-instance", "linked-instance", "verified-ir-body"):
+        budget(row, stage, erased)
+    if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
+        # A retiring template must release the old snapshot before patching.
+        budget(row, "published-function", (0, int(workload != "unchanged")))
+    if row["mode"] == "jitter":
+        if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
+            hit = int(workload == "unchanged")
+            template, = records(row, "jitter-template", 1)
+            if (template["reused"], template["recomputed"]) != (hit, 1-hit):
+                raise RuntimeError(f"wrong template reuse {template}")
+            if hit:
+                budget(row, "jitter-object", (0,), "reused")
+                budget(row, "jitter-plan", (0,), "reused")
+        for stage in ("jitter-object", "jitter-ir"):
+            budget(row, stage, (native,))
+    if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",
+                    "call-chain", "edit-caller", "unchanged"):
+        budget(row, "declaration-validation", zero)
+        budget(row, "finite-instantiation", zero)
+        budget(row, "admission-work", core, "body_jobs")
+        budget(row, "elaboration-ready", elab, "visited")
+        if row["mode"] == "jitter":
+            budget(row, "jitter-directory", (int(edge),))
+            budget(row, "jitter-plan", (native,))
+            budget(row, "jitter-qualification", (native,))
+        for s in records(row, "position-work"):
+            if (s["bulk_headers"] or s["packed_copy"] or
+                    max(s["translated_headers"], s["translated_names"]) > 8):
+                raise RuntimeError(f"unexpected position work {s}")
+            if row.get("ranges"):
+                work = s["source_splice"]
+                if (not work or not 0 < work["copied_bytes"] <= 512 or
+                        not 1 <= work["pieces"] <= 3 or work["flattened"]):
+                    raise RuntimeError(f"unexpected range edit work {work}")
+            if workload in ("edit-method", "edit-body", "edit-width") and s["function_regions"] != 1:
+                raise RuntimeError(f"expected one shared replacement region, got {s}")
+
+
+def run(compiler, workload, size, samples=2, *extra):
+    cmd = [sys.executable, str(Path(__file__).with_name("session.py")), compiler,
+           "--" + workload, *extra, "--functions", str(size), "--samples", str(samples),
+           "--jobs", "2"]
+    print(" ".join(cmd), flush=True)
+    rows = [json.loads(line) for line in subprocess.check_output(cmd, text=True).splitlines()]
+    for mode in ("aot", "jitter"):
+        actual = [row["sample"] for row in rows if row["mode"] == mode]
+        if actual != list(range(samples+1)):
+            raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
+    for row in rows:
+        check_timeline(row)
+    if "--verify-incremental" not in extra:
+        for row in rows:
+            try:
+                check(row, workload)
+            except (KeyError, RuntimeError) as error:
+                raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler")
+    args = parser.parse_args()
+    for workload in ("unchanged", "edit-many", "call-chain", "edit-caller",
+                     "edit-predicates", "edit-signature", "edit-static",
+                     "edit-generic-body", "edit-generic-edge"):
+        run(args.compiler, workload, 32)
+    run(args.compiler, "edit-method", 100, 2, "--fresh")
+    run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
+    for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
+        run(args.compiler, workload, 127)
+        flags = () if workload == "check-leaf" else ("--ranges",)
+        run(args.compiler, workload, 2048, 2, *flags)
+    # A distinct pass uses the slower independent compiler comparison.
+    run(args.compiler, "edit-mixed", 16, 14, "--verify-incremental")
+    run(args.compiler, "edit-method", 16, 2, "--verify-incremental")
+    run(args.compiler, "edit-method", 127, 4, "--ranges", "--verify-incremental")
+
+
+if __name__ == "__main__":
+    main()
