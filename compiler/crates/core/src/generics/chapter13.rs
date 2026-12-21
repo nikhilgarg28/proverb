@@ -76,7 +76,31 @@ struct Member<'a> {
 /// Diagnostic paths matter only on failure, which is never retained.
 /// No store is consulted by this check.
 #[derive(Default)]
-pub struct GrowthSession(Option<Arc<Finite>>);
+pub struct GrowthSession {
+    finite: Option<Arc<Finite>>,
+    // Always paired with the last successful comparison, including when
+    // another target supplies the original finite graph.
+    pages: Option<Pages>,
+}
+
+#[derive(Clone)]
+struct Pages {
+    functions: LayeredVec<(String, FnSig)>,
+    bodies: LayeredVec<(String, Stmt)>,
+}
+impl Pages {
+    fn preserves(&self, p: &Program, old: &Finite) -> bool {
+        self.functions
+            .client_changes(&p.fns)
+            .is_some_and(|diff| diff.is_empty())
+            && self.bodies.client_changes(&p.bodies).is_some_and(|diff| {
+                diff.into_iter().all(|i| {
+                    let name = &self.bodies[i].0;
+                    name == &p.bodies[i].0 && !old.names.contains(name)
+                })
+            })
+    }
+}
 
 struct Finite {
     names: FxSet<String>,
@@ -144,20 +168,21 @@ impl GrowthSession {
         sibling: Option<&mut Self>,
     ) -> (Option<Growth<'p>>, bool) {
         let generic = |row: &(String, FnSig)| !row.1.type_params.is_empty();
-        let matches = |old: &&Arc<Finite>| {
-            old.functions.matches_clients(&p.fns, generic)
-                && old.traits == p.traits
+        let matches = |session: &Self| {
+            let old = session.finite.as_ref()?;
+            (old.traits == p.traits
                 && old.impls == p.impls
-                && old.matches_bodies(p)
+                && (session
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| pages.preserves(p, old))
+                    || (old.functions.matches_clients(&p.fns, generic) && old.matches_bodies(p))))
+            .then(|| old.clone())
         };
-        let prior = self
-            .0
-            .as_ref()
-            .filter(matches)
-            .or_else(|| sibling.as_ref()?.0.as_ref().filter(matches));
+        let prior = matches(self).or_else(|| matches(sibling.as_deref()?));
         let reused = prior.is_some();
-        self.0 = Some(if let Some(old) = prior {
-            old.clone()
+        self.finite = Some(if let Some(old) = prior {
+            old
         } else {
             if let Some(edge) = growing_call(p) {
                 return (Some(edge), false);
@@ -193,8 +218,13 @@ impl GrowthSession {
                 impls: p.impls.clone(),
             })
         });
+        self.pages = (p.fns.shared_clients() && p.bodies.shared_clients()).then(|| Pages {
+            functions: p.fns.clone(),
+            bodies: p.bodies.clone(),
+        });
         if let Some(peer) = sibling {
-            peer.0.clone_from(&self.0);
+            peer.finite.clone_from(&self.finite);
+            peer.pages.clone_from(&self.pages);
         }
         (None, reused)
     }

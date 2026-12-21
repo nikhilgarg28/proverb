@@ -42,11 +42,20 @@ pub trait SourceCache: Sync {
 /// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
-    pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    pub(crate) snapshot: Option<crate::Snapshot>,
+    pub visited: usize,
+    pub relocated_exports: usize,
+    pub sparse: bool,
+    pub(crate) declarations: Option<Declarations>,
+    pub declarations_reused: bool,
+    // FnId is only a hint for a portable candidate. On renumbering build
+    // the identity index once, off the unchanged dispatch path.
+    pub(crate) entries: proverb_layered::Pages<Option<std::sync::Arc<Candidate>>>,
+    relocated: std::sync::OnceLock<FastMap<Identity, usize>>,
     // Separate from the portable entries. These use current node and call
     // numbers and can only be consumed after validating the entire index.
     pub(crate) namespace: Option<Revision>,
-    pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
+    pub(crate) exports: proverb_layered::Pages<Option<std::sync::Arc<Export>>>,
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
     sources: FastMap<FileId, std::sync::Arc<str>>,
@@ -54,6 +63,17 @@ pub struct ResidentBodies {
     pub signature_hits: usize,
     pub hits: usize,
     pub bytes: usize,
+}
+
+/// The numbered inputs shared by resolution, checking and export. Body
+/// contents and dependency answers are deliberately outside this record.
+pub(crate) struct Declarations {
+    pub positions: std::sync::Arc<crate::items::PositionIndex>,
+    pub epoch: proverb_resolve::DeclarationEpoch,
+    pub prefix: std::sync::Arc<Identities>,
+    pub sigs: std::sync::Arc<crate::items::Sigs>,
+    pub revisions: std::sync::Arc<Revisions>,
+    pub files: usize,
 }
 
 /// An exported function and the observations that still have to
@@ -69,6 +89,20 @@ pub(crate) struct Export {
 }
 
 impl Export {
+    pub(crate) fn relocatable(
+        &self,
+        current: &crate::keys::Current<'_>,
+        f: &crate::items::FnSig,
+        resolved: &Resolved,
+    ) -> bool {
+        self.locals.is_empty()
+            && self.at == (f.file, f.node)
+            && current.header_reads(&self.entry.keys)
+            && current.list(&self.entry.keys) == Some(self.entry.revision)
+            && current.content(f.file, resolved.world.file(f.file).parsed.tree.node(f.node))
+                == self.entry.content
+    }
+
     pub fn capture(
         entry: &std::sync::Arc<Candidate>,
         signature: &crate::items::FnSig,
@@ -99,10 +133,11 @@ impl Export {
     }
 
     pub fn agrees(&self, fresh: &FnResult) -> bool {
-        fresh.diags.is_empty()
-            && self.locals == fresh.locals
-            && same_calls(&self.callees, &fresh.callees)
-            && self.exposure == fresh.exposure
+        self.same_interface(fresh) && same_calls(&self.callees, &fresh.callees)
+    }
+
+    pub fn same_interface(&self, fresh: &FnResult) -> bool {
+        fresh.diags.is_empty() && self.locals == fresh.locals && self.exposure == fresh.exposure
     }
 }
 
@@ -135,6 +170,7 @@ fn export_validation_checks_call_sites_independently_of_map_order() {
 }
 
 /// Downstream queries and the next revision share the same read set.
+#[derive(Clone)]
 pub(crate) enum BodyKeys {
     Owned(Vec<crate::keys::Key>),
     Resident(std::sync::Arc<Candidate>, bool),
@@ -187,6 +223,66 @@ impl Candidate {
 }
 
 impl ResidentBodies {
+    /// Advance a uniquely owned signature table across a validated change
+    /// of layout. Leave shared snapshots and disk shards in their old layout.
+    /// A failure discards the private table, never a partially updated result.
+    pub fn project_positions(&mut self, resolved: &Resolved) {
+        let Some(saved) = self.declarations.as_ref() else {
+            return;
+        };
+        let Some(source) = resolved.body_revision() else {
+            return;
+        };
+        let Some(change) = source.displacement(&saved.epoch) else {
+            return;
+        };
+        let Some(base) = self.snapshot.as_ref() else {
+            return;
+        };
+        if source.changes_since(&base.source).is_none()
+            || base.files.iter().any(|f| !f.locals.is_empty())
+            || !saved.sigs.diags.is_empty()
+        {
+            return;
+        }
+        let Some(mut saved) = self.declarations.take() else {
+            return;
+        };
+        let Some(sigs) = std::sync::Arc::get_mut(&mut saved.sigs) else {
+            self.declarations = Some(saved);
+            return;
+        };
+        if sigs.project_positions(change, &saved.positions).is_none() {
+            self.snapshot = None;
+            return;
+        }
+        let file = change.file();
+        // Units contain declaration identities and node ranges only.
+        // The portable shard hash also covers physical positions.
+        std::sync::Arc::make_mut(&mut saved.revisions).signature_files[file.0 as usize].take();
+        self.signatures.remove(&file);
+        saved.epoch = resolved.declaration_epoch().unwrap().clone();
+        self.declarations = Some(saved);
+        self.namespace = None;
+    }
+
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            exports: self.exports.clone(),
+            namespace: self.namespace,
+            sources: self.sources.clone(),
+            bytes: self.bytes,
+            ..Default::default()
+        }
+    }
+    pub(crate) fn update_source(&mut self, resolved: &Resolved, id: FileId) {
+        let text = resolved.world.file(id).text.as_str();
+        if self.sources.get(&id).map(AsRef::as_ref) != Some(text) {
+            self.sources.insert(id, text.into());
+        }
+    }
+
     /// Selected source bytes held alongside portable records in this revision.
     pub fn source_bytes(&self) -> usize {
         self.sources.values().map(|source| source.len()).sum()
@@ -196,6 +292,7 @@ impl ResidentBodies {
         &mut self,
         resolved: &Resolved,
         prior: Option<&Self>,
+        index: usize,
         export: std::sync::Arc<Export>,
     ) {
         let id = export.at.0;
@@ -212,7 +309,7 @@ impl ResidentBodies {
                 .cloned()
                 .unwrap_or_else(|| text.into())
         });
-        self.exports.insert(export.entry.slot, export);
+        self.exports[index] = Some(export);
     }
 
     /// The caller established export_namespace equality. Its file-wide
@@ -222,13 +319,14 @@ impl ResidentBodies {
     pub(crate) fn live_export(
         &self,
         resolved: &Resolved,
+        index: usize,
         signature: &crate::items::FnSig,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Export>> {
         let at = (signature.file, signature.node);
         let ids = current.identities();
-        let old = self.exports.get(&ids.of(at.0, at.1)?)?;
-        if old.at != at {
+        let old = self.exports.get(index)?.as_ref()?;
+        if old.at != at || old.entry.slot != ids.of(at.0, at.1)? {
             return None;
         }
         let file = resolved.world.file(at.0);
@@ -238,17 +336,37 @@ impl ResidentBodies {
             .sources
             .get(&at.0)?
             .get(span.start as usize..span.end as usize)?;
-        (text == decl.text(&file.text) && old.entry.valid(ids.file(at.0), current)).then_some(old)
+        if text != decl.text(&file.text) || old.entry.archive != ids.file(at.0) {
+            return None;
+        }
+        let unchanged = self
+            .declarations
+            .as_ref()
+            .is_some_and(|tables| current.unchanged(tables, &old.entry.keys));
+        (unchanged || current.list(&old.entry.keys) == Some(old.entry.revision)).then_some(old)
     }
 
     pub(crate) fn lookup(
         &self,
+        index: usize,
         archive: Identity,
         slot: Identity,
         content: Revision,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Candidate>> {
-        let entry = self.entries.get(&slot)?;
+        let entry = match self.entries.get(index).and_then(Option::as_ref) {
+            Some(entry) if entry.slot == slot => entry,
+            _ => {
+                let locations = self.relocated.get_or_init(|| {
+                    self.entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, e)| Some((e.as_ref()?.slot, i)))
+                        .collect()
+                });
+                self.entries[*locations.get(&slot)?].as_ref()?
+            }
+        };
         (entry.content == content && entry.valid(archive, current)).then_some(entry)
     }
 }
@@ -266,12 +384,13 @@ impl Reuse {
     }
 }
 
+#[derive(Clone)]
 pub struct Revisions {
     signature_files: Vec<std::sync::OnceLock<Revision>>,
     bodies: Revision,
     standard: Vec<bool>,
     pub(crate) identities: std::sync::Arc<Identities>,
-    pub(crate) units: Units,
+    pub(crate) units: std::sync::Arc<Units>,
     /// the standard library's texts by path (`Dep::Std`)
     pub(crate) std: Revision,
     /// each module's own trait imports, by identity
@@ -710,7 +829,17 @@ impl Revisions {
                     shared_headers.extend(dependencies.iter().copied());
                 }
                 let unit = units.own.len() as u32;
-                at.push((decl.index(), decl.end_index(), unit));
+                let limit = decl.declaration_limit();
+                for (block, end, owner) in &mut skipped {
+                    let function = file.parsed.tree.node(*owner);
+                    if function.kind() == Kind::FnItem
+                        && *block < *end
+                        && *end == function.end_index()
+                    {
+                        *end = function.declaration_limit();
+                    }
+                }
+                at.push((decl.index(), limit, unit));
                 units.bodies.push(skipped);
                 units.file.push(FileId(index as u32));
                 units.root.push(decl.index());
@@ -795,7 +924,7 @@ impl Revisions {
             bodies: finish(environment),
             standard,
             identities,
-            units,
+            units: units.into(),
             std: finish(std),
             module_traits: world.modules.iter().map(|_| Default::default()).collect(),
         }
@@ -924,8 +1053,14 @@ impl Revisions {
         // The tree may contain synthesized/selected cfg forms. Hash relative
         // shape and spans as used by cached node references.
         hash.update(&(u64::from(decl.end_index() - decl.index()) * 13).to_le_bytes());
-        for index in decl.index()..decl.end_index() {
-            let node = file.parsed.tree.node(index);
+        if decl.index() == 0 && file.parsed.tree.addressed() {
+            hash.update(b"addressed-functions-v1");
+        }
+        for node in decl.subtree() {
+            let index = node.index();
+            if decl.index() == 0 && file.parsed.tree.addressed() {
+                hash.update(&index.to_le_bytes());
+            }
             let mut entry = [0u8; 13];
             entry[0] = node.kind() as u8;
             entry[1..5].copy_from_slice(&(node.end_index() - index).to_le_bytes());

@@ -38,12 +38,31 @@ pub struct Test {
     ignored: bool,
 }
 
+#[derive(Clone)]
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,
     report_start: u32,
     name: String,
     span: Span,
+}
+
+impl ReportWrapper {
+    pub(super) fn address(&mut self, tree: &proverb_syntax::Tree) {
+        self.declaration = tree.address(self.declaration);
+    }
+    pub(super) fn project(
+        &mut self,
+        edit: proverb_syntax::tree::TokenEdit,
+        body: Option<proverb_syntax::tree::BodyEdit>,
+    ) {
+        if let Some(body) = body {
+            self.declaration = body.index(self.declaration);
+        }
+        let relative = self.report_start - self.span.start;
+        self.span = edit.span(self.span);
+        self.report_start = self.span.start + relative;
+    }
 }
 
 /// The wrappers of each file of the package being compiled, in order.
@@ -67,12 +86,14 @@ fn wrappers_of<'a>(
     }
 }
 
+pub(super) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
+
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
 ) -> Result<ReportWrappers> {
-    let prefix = "proverb_test_bridge_";
+    let prefix = BRIDGE_PREFIX;
     let mut used = std::collections::HashSet::new();
     for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
         for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
@@ -982,9 +1003,17 @@ fn check(
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
-    host_test_entries(input, &loaded.tests)?;
+    let mut target = live.map(|session| session.target(options));
+    let indices = if let Some(state) = &mut target {
+        state.bridge_slots(input, &loaded.tests, timings)?
+    } else {
+        host_test_entries(input, &loaded.tests)?;
+        bridge_indices(
+            &loaded.tests,
+            input.program.fns.iter().map(|(name, _)| name.as_str()),
+        )?
+    };
     let fns = &input.program.fns;
-    let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
     for (test, i) in loaded.tests.iter().zip(&indices) {
         proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
             .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
@@ -1000,10 +1029,8 @@ fn check(
         }
         Ok(())
     };
-    if let Some(session) = live {
-        return session
-            .target(options)
-            .check(input, loaded, options, timings, flags, validate);
+    if let Some(state) = target {
+        return state.check(input, loaded, options, timings, flags, validate);
     }
     let checked = crate::build::check_chapter13(
         &input.source,

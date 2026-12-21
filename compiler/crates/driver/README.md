@@ -397,6 +397,22 @@ number counts requests in this process. The `success` field covers all
 targets and tests. A failed check or test leaves the process ready for the
 next request. Closing standard input exits with the last request's status.
 
+For an in-memory change to one module in a manifest package, send a line
+like this after revision 1.
+
+```text
+run {"base":1,"path":"src/lib.prvb","start":19,"end":20,"text":"123"}
+```
+
+The half-open byte range refers to the preceding request's clean raw
+parse. Paths resolve from the driver's working directory. Both targets
+use the replacement and the source file stays untouched. Further range
+requests can edit that same module again. Each request overrides just one
+path. Other paths and a plain `run` read from disk. Scripts with embedded
+manifests are disk inputs. A stale base, an unavailable parse, a reversed
+range or a boundary inside a UTF-8 character is a protocol error (exit 2).
+After a syntax error, resume with a plain request.
+
 A name filter such as `proverb test --session --timings parse` gives
 matching tests and their generated report bridges priority during typing, elaboration, Core
 checking and erasure. When a root finishes typing or replays a validated
@@ -410,9 +426,11 @@ hints and play no role in cache validation.
 The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
 the subset in erasure, including instances discovered while lowering.
-The `identity_index_built` flag records whether Core or erasure needed
-the shared mapping from body names to declaration identities. Each request
-builds it at most once, on the first lookup. A reused proof or an
+The `identity_index_built` flag records whether Core or erasure built
+the mapping from names to declaration identities on first use.
+`identity_index_retained` reports whether an earlier mapping was
+available under the current origin layout. Synthesizing a host entry
+that renames origins requires a local mapping. A reused proof or an
 unchanged linked image needs no dispatch. The filter
 cannot remove a checking obligation or change which diagnostic appears first.
 
@@ -430,6 +448,92 @@ When appending to the index, the dispatcher discards a consumed prefix
 once it covers at least half the old slots. Pending positions stay
 absolute, including jobs pulled ahead of their siblings. Ordinary
 passes without requests allocate neither index.
+
+The session shares raw module parses across targets by path and exact
+text, before configuration or wrapper generation. A single edit inside
+a top-level function or an impl method may reparse it alone and shift the
+remaining syntax. Other edits use the file parser. For an integer
+expression edit that keeps all tokens, spans and nesting in place,
+the parser shares the immutable element array. A target may then reuse
+a single physical root's selected syntax, dependency declaration and
+test bridges under the same configuration and package identity. The
+loader checks canonical paths and nested package boundaries on every
+request. Additional modules still require ordinary discovery. With `--verify-incremental` the driver compares clean
+raw syntax with a fresh parse, including comments and offsets.
+
+For eligible runtime body edits, each producer
+identifies its exact output and reports changes against one parent.
+An unchanged declaration environment alone cannot identify a predecessor
+after an error. Typed export and elaboration patch shared pages only
+when the parent matches and all required summaries remain valid. Core
+derives its own changed rows from the program, compares admission inputs
+and checks replacement bodies before advancing. Any failed guard falls
+back to the ordinary path. No parent chain is needed to find edits.
+
+An integer token can change width without changing the selected nodes.
+The parser validates a fresh function, checks unchanged text on both
+sides, and records the moved boundary on the shared syntax array. Repeated
+edits of one token coalesce. The seventeenth distinct consecutive change
+that cannot coalesce materializes the array. Bulk consumers can request
+a flat view at any time. Selection and generated reports each translate
+their own layouts and require the exact predecessor.
+
+For a structural edit the parser records a weak reference to the prior
+layout and the bounds of one replaced block. A new attribute, configuration
+expression or nested declaration in the block requires fresh selection.
+Selection and test report generation can carry a splice forward when the
+same function is still present. Report generation also checks for source
+names that could collide with its generated names. The loader can keep
+the raw layout of a leaf module even when it rediscovers its parents.
+
+After selection and report generation, cacheable live targets can give
+each top-level function, struct, enum and impl header a range of 4,096
+node addresses. Each direct impl member and the closing brace have
+independent ranges. An edit to a method moves packed indices but leaves
+sibling addresses stable. Use `subtree()` to visit allocated nodes across
+ranges. Each function is contiguous. Other top-level items, oversized
+regions and files exceeding the address budget keep dense numbering.
+Generated comparison declarations can append a dense suffix. Expansion
+prevents live resolution reuse. Stable declaration identities still come
+from the identity index.
+
+The resolver re-enters the enclosing impl scope, including generics and
+associated names, and replaces just the changed method's uses. The typer
+retains data and impl header jobs alongside body jobs. Elaboration maps
+export positions to runtime slots by identity and validates body names
+before allowing replacements. A header consumes no runtime slot.
+Resolver and signature position indexes group owners by file. With a byte
+displacement, only the affected file's name and function suffixes, data
+headers and default argument sites need translation. Equal-length changes
+skip translation. The signature table must be private and clean.
+The header dependency graph stays shared. Absolute shard keys and the
+portable export namespace are invalidated. The direct parent must match,
+each edited function must still pass checking, and its interface must
+remain compatible. The ordinary resolver rebinds one changed function.
+A change to imports or assumptions needs file-level resolution. Typing
+updates that function’s calls along with its tree. A changed call summary
+in a target with pending trait imports requires the ordinary reduction.
+The display-only local spans for `--types` stay out of the live execution
+snapshot. Incompatible layouts and shared snapshots use ordinary replay
+or fresh checking. After fresh
+resolution, exports can still be validated individually. In both cases
+`relocated_exports` counts retained exports across the displacement.
+The `resident-signature-positions` timing includes taking the private
+session table and translating its absolute spans. A change at the start
+of a large file can still move every following signature in that file.
+Core maps retained proofs to unchanged body slots only after checking
+the directory and the environment. It replaces or drops the edited
+body’s solutions after a successful check. A rejected revision leaves
+the previous proofs available for a repair. Replaying retained proofs
+can still visit all bodies that need substitutions.
+Diagnostics resolve identifier nodes in the current tree. Header probes
+continue to use current directories.
+
+The `resident-bodies` and `elaboration-ready` timing records count
+`visited` jobs. `admission-work` counts `body_jobs`. Their `sparse`
+flag indicates a page update, which can also require a validation scan.
+`module-revisions` reports file hits and successful single-function
+reparses. `parse-files` also counts full file parses among misses.
 
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
@@ -484,6 +588,26 @@ These counts include functions behind an untaken branch.
 
 With `--timings`, the completion event includes the ordered stage records.
 `module-signatures` counts files reused from either memory or storage.
+A live manifest target can retain one resolved environment and its
+numbered declaration tables. `resolved-environment` reports a hit only
+with the same library prefix, package graph and module inputs. The driver
+still reads and selects the current source. The resolver compares tree
+shape, positions, comments, ordinals and text. Literal replacements in
+functions and methods can retain bindings. A structural splice requires
+the parent and resolver checks above. Header changes require fresh
+resolution. Local
+functions, expansions, resolver diagnostics or a still-borrowed snapshot
+also disable this path.
+
+`declarations_reused` in `resident-bodies` indicates reuse of identities,
+signatures and their revision tables. This requires the same live resolution
+epoch, type prefix and target. Each body still needs matching source and
+valid reads. The function number selects a candidate only. Portable
+entries can move by identity and reads of body contents still require
+current revision checks. A failed body check blocks execution even for
+functions the selected test never calls. `--verify-incremental` resolves
+the current inputs independently for comparison and rebuilds declarations.
+
 The `signature_hits` field of `resident-bodies` counts the subset that
 skipped decoding. A live target saves the portable signature fields on
 fresh collection or on a storage hit, before checking class arguments.
