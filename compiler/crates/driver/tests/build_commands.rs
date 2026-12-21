@@ -8751,6 +8751,36 @@ fn main() {}
 }
 
 #[test]
+fn moving_linear_containers_preserves_both_range_indices() {
+    let w = Workspace::new();
+    let source = r#"use foundation::logical::{Nat, every_is};
+use foundation::mem::{Loc, FULL};
+use std::heap::{Grants, Slot, all_init, move_cells};
+use std::boxed::Box;
+use std::vec::Vec;
+
+fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize,
+    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
+) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
+    needs(@(p.loc() === a && q.loc() === b && len === n),
+        @(all_init(src.slots)), @(every_is(dst.slots, snap!(Slot::Uninit))))
+    gives(@(every_is(empty.slots, snap!(Slot::Uninit)) && live.slots === src.slots))
+{
+    move_cells(p, q, len, src, dst)
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    w.write("main.prvb", source.replace(", src, dst)", ", dst, src)"));
+    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+}
+
+#[test]
 fn nested_mutable_place_keeps_the_issuing_corp() {
     let w = Workspace::new();
     let source = r#"use foundation::logical::len;
