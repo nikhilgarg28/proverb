@@ -101,11 +101,16 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 impl TargetCache {
     // Archive-backed builds track every read for eviction. Only bypass
     // storage in the KV namespace, and never across a target change.
-    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+    pub(crate) fn begin_session(
+        &mut self,
+        _state: &mut SessionBodies,
+        _resolved: &proverb_resolve::Resolved,
+    ) {
         #[cfg(feature = "kv")]
         if self.db.is_some() {
             let state = _state;
             self.prior = Some(if state.context == self.item_context {
+                state.bodies.project_positions(_resolved);
                 std::mem::take(&mut state.bodies)
             } else {
                 *state = SessionBodies {
