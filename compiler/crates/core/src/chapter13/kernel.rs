@@ -6248,7 +6248,7 @@ fn model_term(
                     parts.push(model_term(inds, f, at, r)?);
                 }
                 let unit = marker_value(&rtail)?;
-                return Ok(runtime_model::product_value(&rs, rtail, &parts, unit)?);
+                return runtime_model::product_value(&rs, rtail, &parts, unit);
             }
             let (ctors, args) = ctors_at(inds, r)?;
             let [(ctor, rs)] = &ctors[..] else {

@@ -5328,7 +5328,7 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                         if proofs.is_empty()
                             && elems.len() >= 2
                             && is_param(&elems[0], t)
-                            && elems[1..].iter().all(|e| phantom(e)))
+                            && elems[1..].iter().all(phantom))
             }
         };
     }
