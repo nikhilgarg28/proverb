@@ -148,7 +148,7 @@ pub struct Env {
     /// Proof-only aggregates containing a typed snapshot record, transitively.
     pub large_types: BTreeSet<String>,
     #[serde(default)]
-    semantic_access: BTreeSet<String>,
+    pub(super) semantic_access: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
@@ -1047,6 +1047,24 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
+        // Only bodyless, erased rules on the language's sealed claim
+        // can reuse their authority at a concrete semantic carrier.
+        for decl in decls {
+            let d = decl.borrow();
+            let path = d.path_of(d.path);
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.trusted
+                && (f.attrs.erase || f.attrs.erased)
+                && f.body.is_none()
+                && let Some((owner, "split" | "join" | "exchange")) = path.rsplit_once("::")
+                && env
+                    .lifted_models
+                    .get(&format!("{owner}.model"))
+                    .is_some_and(|m| m == "$semantic.Holding")
+            {
+                env.semantic_access.insert(path.to_owned());
+            }
+        }
         // The fields' types name other logical types, so all are known
         // first; a declaration whose fields do not lower keeps none, and
         // its own elaboration reports why.
@@ -3472,18 +3490,18 @@ fn semantic_memory(
         };
         let k = c::kernel::Kernel::new(st, &context);
         for (path, sig) in p.fns.iter().chain(base.fns.iter()) {
-            if !env.semantic_access.contains(path)
-                || !matches!(
-                    sig.intrinsic,
-                    Some(c::Intrinsic::Mem {
-                        op: c::MemOp::Store | c::MemOp::Take
-                    })
-                )
-            {
+            if !env.semantic_access.contains(path) {
                 continue;
             }
-            let [_, s, corp] = sig.type_params.as_slice() else {
-                continue;
+            let (kept, s, corp) = match (sig.intrinsic, sig.type_params.as_slice()) {
+                (
+                    Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Store | c::MemOp::Take,
+                    }),
+                    [_, s, corp],
+                ) => (1, s, corp),
+                (None, [s, corp]) if sig.erased => (0, s, corp),
+                _ => continue,
             };
             let types = [
                 (s.name.clone(), stake.clone()),
@@ -3497,9 +3515,11 @@ fn semantic_memory(
             // the issuer itself even when the ordinary Corp implementation
             // has been moved to the higher universe.
             let mut params = sig.type_params.clone();
-            params[2].bounds.push(c::Bound::new(c::typeid::TYPED));
+            params[kept + 1]
+                .bounds
+                .push(c::Bound::new(c::typeid::TYPED));
             let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
-            closed.type_params.truncate(1);
+            closed.type_params.truncate(kept);
             fn lift(env: &Env, ty: &mut c::Ty) {
                 match ty {
                     c::Ty::Named { name, .. }
@@ -3524,10 +3544,23 @@ fn semantic_memory(
             if let c::FnResult::Owned { ty } = &mut closed.ret {
                 lift(env, ty);
             }
-            for need in &mut closed.needs {
-                if let Some(mut term) = search::prop_of(st, &need.ty) {
+            // Split's premise and join's logical result compare stakes,
+            // so their equality lives at the carrier's own universe.
+            for ty in closed
+                .needs
+                .iter_mut()
+                .map(|n| &mut n.ty)
+                .chain(closed.gives.iter_mut().map(|(_, t)| t))
+            {
+                if let Some(mut term) = search::prop_of(st, ty) {
                     tys.specialize_large(&mut term, 16);
-                    need.ty = search::prop(st, &term);
+                    if let Some(("Eq", _, args)) = opening::spine(&term)
+                        && let [carrier, lhs, rhs] = args.as_slice()
+                        && env.large(carrier)
+                    {
+                        term = env.eq((*carrier).clone(), (*lhs).clone(), (*rhs).clone());
+                    }
+                    *ty = search::prop(st, &term);
                 }
             }
             out.push((format!("$semantic.{name}.{path}"), closed));
@@ -11901,7 +11934,7 @@ impl<'a> Body<'a> {
             .collect::<R<Vec<_>>>()?;
         if self.tys.env.semantic_access.contains(&path)
             && let [
-                element,
+                kept @ ..,
                 c::Ty::Logical { ty },
                 c::Ty::Named {
                     name,
@@ -11918,7 +11951,7 @@ impl<'a> Body<'a> {
                 callee: c::Callee::Fn {
                     g: format!("$semantic.{name}.{path}"),
                 },
-                types: vec![element.clone()],
+                types: kept.to_vec(),
                 indices,
             });
         }

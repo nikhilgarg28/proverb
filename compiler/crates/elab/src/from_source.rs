@@ -1847,6 +1847,37 @@ impl Get for S {
     }
 
     #[test]
+    fn semantic_claim_rules_require_the_erased_holding_declaration() {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &decls);
+        for op in ["split", "join", "exchange"] {
+            assert!(
+                env.semantic_access
+                    .contains(&format!("foundation::corp::Holding::{op}"))
+            );
+        }
+        assert!(
+            !env.semantic_access
+                .contains("foundation::perm::Share::split")
+        );
+        let split = "foundation::corp::Holding::split";
+        let d = decls
+            .iter_mut()
+            .find(|d| d.path_of(d.path) == split)
+            .unwrap();
+        let proverb_typed::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.attrs.erase = false;
+        f.attrs.erased = false;
+        assert!(!Env::of(&mut st, 64, &decls).semantic_access.contains(split));
+    }
+
+    #[test]
     fn model_lookup_uses_the_type_namespace_in_either_order() {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(
             "fn value() -> u32 { 1u32 }",
