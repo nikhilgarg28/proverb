@@ -10,6 +10,7 @@
 //! Files are parsed in parallel, the tables of declarations are built
 //! once, and files are then resolved in parallel against the tables.
 
+pub mod captures;
 pub mod codes;
 mod comparison_derives;
 mod exposure;

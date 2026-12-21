@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-20
+
+### Explicit lending and iterator loop heads (RFC 0092)
+
+- Write `using` around shared and exclusive loans. The proposed implicit
+  receiver adjustment is withdrawn. Collection loops now require a
+  written iterator or conversion. Existing iterator places can still be
+  stepped in place (`ops.for.consume`, `ops.for.lend`, `ops.for.place`).
+
 ## 2026-12-19
 
 ### A rewrite takes its proof after `by` (RFC 0086, accepted, being built)

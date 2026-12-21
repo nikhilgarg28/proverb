@@ -40,7 +40,10 @@ pub fn combined_primitives<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) 
 }
 
 pub fn explicit_layout_file(path: &str) -> bool {
-    matches!(path, "lib.prvb" | "prim.prvb")
+    matches!(
+        path,
+        "lib.prvb" | "prim.prvb" | "iter/api.prvb" | "iter/body.prvb"
+    )
 }
 
 /// The C type names of `std::ffi` as the target's C model has them. The
