@@ -412,6 +412,7 @@ impl LiveSession {
             .prepare(
                 checked,
                 retained,
+                false,
                 self.checker.admission_reused(),
                 self.checker.definition_reuse(),
                 self.checker.changes(),
@@ -459,6 +460,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         Ok(self.link.prepare(
             Checked13 { st, program },
             retained,
+            self.checker.sparse(),
             self.checker.admission_reused(),
             self.checker.definition_reuse(),
             self.checker.changes(),
@@ -469,6 +471,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 /// An admitted revision waiting for the caller's remaining validation.
 /// The borrow ties the body delta to exactly one previous IR snapshot.
 pub struct PendingRevision<'s, 'p> {
+    pub sparse: bool,
     checked: Checked13<'p>,
     pub retained_checks: usize,
     pub admission_reused: bool,
@@ -527,6 +530,7 @@ impl LinkSession {
         &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
+        sparse: bool,
         admission_reused: bool,
         definition_reuse: (usize, usize),
         edits: Option<&'s c::check::Changes>,
@@ -534,6 +538,7 @@ impl LinkSession {
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
         PendingRevision {
+            sparse,
             checked,
             retained_checks,
             admission_reused,

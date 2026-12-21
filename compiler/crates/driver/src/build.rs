@@ -259,7 +259,7 @@ pub(crate) fn chapter13_rejection(
             "Supply complete checked Core, including all proof terms.",
         );
     }
-    let result = proverb_elab::diagnostics::rejection(e, &source.origins, |index| {
+    let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
         loaded.files.get(index as usize).map(|file| file.source())
     });
     match result {
@@ -810,6 +810,7 @@ pub(crate) fn cranelift_objects(
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
+        .declarations
         .locations
         .iter()
         .map(|location| (location.name.as_str(), location.file))
