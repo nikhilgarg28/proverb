@@ -38,8 +38,6 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    raw: Ptr<u8>,
-    raw_at: @(raw.loc() === a),
     from: @(rest.origin() === A::id()),
 }
 
@@ -109,7 +107,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let v: Snap<T> = snap!(x);
         init(ptr, &mut grant, x);
         let f3 = same_origin(Spent::origin(snap!(rest)), origin, A::id(), _, _);
-        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, raw, raw_at, from: f3 };
+        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, from: f3 };
         let holds = Self::value_is(snap!(b), v, _);
         Ok(b)
     }
@@ -119,7 +117,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let me: Snap<Self> = snap!(self);
-        let Box { ptr, a, at, grant, full, n, sized, rest, carved, raw, raw_at, from } = self;
+        let Box { ptr, a, at, grant, full, n, sized, rest, carved, from } = self;
         let mut grant = grant;
         let x = take(ptr, &mut grant);
         let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
@@ -129,6 +127,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         if size_of<T>() == 0 {
             forget_nothing(bytes);
         } else {
+            let raw: Ptr<u8> = ptr.cast();
+            let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
             alloc.free(Raw { ptr: raw, at: raw_at, bytes });
         }
         x
