@@ -61,4 +61,43 @@ theorem ExactTake.run {m : Mem S.Vs} {frame : Holding S.F}
   subst r
   exact ⟨rfl, (triple_step inv h.triple (o := frame) (by simp [moveIn, unit_left])).2 _ _ st⟩
 
+/-- Observation does not consume the claim. No copyability premise is
+    needed to borrow the value. -/
+theorem ExactTake.readable (h : ExactTake S c t a v x y) : reads S c t x a v := by
+  intro m rest wf books
+  obtain ⟨b,live,tag,read,_⟩ := h m rest wf books
+  exact ⟨⟨b, by simp [Mem.view,live,tag]⟩, by simp [observe,live,read]⟩
+
+/-- A take followed by a store suffices to implement a mutable place.
+    The intermediate claim y is private to the proof. Store safety at y
+    excludes interference with a neighboring linear record. -/
+theorem ExactTake.writable {z : S.F.S c} {new : S.Vs.V}
+    (h : ExactTake S c t a v x y)
+    (put : Triple S c y (.store t a new) (fun _ => z)) :
+    writes S c t x a new z := by
+  intro m rest wf books
+  obtain ⟨liveC,seen⟩ := h.readable m rest wf books
+  obtain ⟨b,live,_,read,after⟩ := h m rest wf books
+  have removed := Step.take m t a v b live read
+  obtain ⟨safe,post⟩ := put _ rest (removed.wf wf) after
+  refine ⟨liveC,⟨v,seen⟩,?_,?_⟩
+  · intro b' live' r hr hit away
+    rw [live] at live'
+    cases live'
+    obtain ⟨_,_,store⟩ := Classical.byContradiction safe
+    cases store with
+    | store _ _ _ cleared _ present _ allowed =>
+      have e : cleared = { b with recs := b.unrec a.addr.off a.cell } := by
+        obtain ⟨_,lv⟩ := Mem.live_some live
+        simp [Mem.live,Mem.set_blocks,lv] at present
+        exact present.symm
+      subst cleared
+      exact allowed r (List.mem_filter.mpr ⟨hr,by simp [away]⟩) hit
+  · rintro old m2 ⟨m1,take,store⟩
+    cases take with
+    | take _ _ _ b' live' _ =>
+      rw [live] at live'
+      cases live'
+      exact (post _ _ store).2
+
 end Proverb.Machine
