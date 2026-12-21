@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0085
 - **Audit:** —
+- **Superseded by:** [typed-claim-direction](typed-claim-direction.md)

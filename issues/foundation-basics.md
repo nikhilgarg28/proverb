@@ -1,16 +1,15 @@
-# The basics in `foundation`, and one value type for memory
+# The basics in `foundation`
 
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** layer 1 of RFC 0082 (typed memory in `foundation`), and through it Corps, the Heap, `Box` and `Vec`
-- **Rules:** `mod.foundation.basics`, `logic.val`, `logic.store`
+- **Rules:** `mod.foundation.basics`
 
 ## Question
 
-Accept [RFC 0085](../design/rfcs/0085-foundation-basics.md): the basics that
-`foundation` needs move from `std` into it, and `std` re-exports them;
-memory's ghost records hold `Val`, one small logical type, with one trusted
-law, that decoding inverts its encoding at each storable type.
+Review the narrowed foundation move in RFC 0085. The
+[typed claim work](typed-claim-interpretation.md) tracks the replacement
+for the encoding proposal. The December 19 storage choices below are historical.
 
 ## Decided in the thread (2026-12-19)
 
@@ -25,7 +24,7 @@ law, that decoding inverts its encoding at each storable type.
   the trusted lemma `Val::of_inj` restricted to storable types. The Heap
   keeps one stake type, so `Grant`, `Box` and `Vec` stay ordinary.
 
-## Open
+## Earlier questions (storage direction superseded)
 
 - **Q1. Which basics move.** Decided 2026-12-19 19:24Z (owner, card):
   move the minimum now and more as needed: the marker classes, the logical
@@ -61,7 +60,7 @@ law, that decoding inverts its encoding at each storable type.
   at most κ₁ elements, which is still at most κ₁. This needs the kernel's
   hypothesis on runtime parameters to say "a runtime type" (a closure fact
   per runtime type former), not only `Store`. Checked by the Lean spike
-  `lean/Proverb/Machine/ValModel.lean` (PR 324): a trait value is a code
+  `spikes/typed-storage/PreviousEncoding.lean` (PR 324): a trait value is a code
   with an encoding, and the encoding stays injective at every code,
   trait values nested at any depth included. Alternative: keep
   trait values unstorable, so a `Box<dyn ..>` cannot be on the heap.
@@ -112,3 +111,10 @@ Owner, 22:15Z (card): typed loads need a value read back from a `Val`, which
 `choose` gives only as a proof-relevant witness. Decided: swap the trusted
 `Val::of_inj` for `Val::decode(d, v)` and its law `Val::decode_of`;
 injectivity is proved from them. Built in both kernels on PR 329.
+
+### 2026-12-21
+
+The owner directed the build to remove the proposed encoding and its
+classes. PR 324 archives the old model and tests typed claims. PR 329
+replaces the prelude changes with a typed write theorem. The discarded
+proposal and its conditional examples are preserved in commit 99940ecd5.
