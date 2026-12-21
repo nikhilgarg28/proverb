@@ -6,6 +6,8 @@ mod chapter13_corpus;
 mod configuration_reference;
 mod core_input;
 mod decisions;
+#[path = "../../crates/resolve/tests/common/fixture.rs"]
+mod fixture;
 mod lean_erase;
 mod messages;
 mod package_matrix;
