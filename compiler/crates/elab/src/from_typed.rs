@@ -2288,7 +2288,7 @@ fn elaborate_with_reads(
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| tys.bound(st, d.node, b))
+                .map(|b| tys.bound_on(st, d.node, b, "Self"))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -5165,6 +5165,36 @@ impl Types<'_> {
         })
     }
 
+    /// A bound on the receiver `recv`, a type parameter or `Self`: one whose
+    /// trait's interface takes the receiver's snapshot type
+    /// (`build_interface`) also fixes that hidden associated type to the
+    /// receiver's own, so Core sees through it as the logic functions do
+    /// (`core.ty.assoc`).
+    fn bound_on(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        b: &t::TraitRef,
+        recv: &str,
+    ) -> R<c::Bound> {
+        let mut out = self.bound(st, node, b)?;
+        let takes = self
+            .env
+            .interfaces
+            .get(&out.r#trait)
+            .is_some_and(|i| i.assocs.iter().any(|n| n == RECEIVER_SNAPSHOT));
+        if takes && !out.bindings.iter().any(|(n, _)| n == RECEIVER_SNAPSHOT) {
+            let me = c::tree::id(st, &c::TmTree::Var { x: recv.into() });
+            out.bindings.push((
+                RECEIVER_SNAPSHOT.into(),
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Ty { r#type: me },
+                },
+            ));
+        }
+        Ok(out)
+    }
+
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -5172,7 +5202,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| self.bound(st, node, b))
+                    .map(|b| self.bound_on(st, node, b, &p.name))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),
