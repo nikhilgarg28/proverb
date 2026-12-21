@@ -565,12 +565,30 @@ impl<'a> Emit<'a> {
     /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
     /// is within the list to be found (`logic.index`).
     fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let parts: Vec<_> = n.children().filter(|c| !c.is_token()).collect();
         let [base, idx] = parts[..] else {
             return unsupported(n, "an index with no base or no index");
         };
         if idx.kind() == K::RangeExpr {
-            return unsupported(n, "a range of a list in logical code");
+            let range = idx;
+            if range.child(K::DotDotEq).is_some() {
+                return unsupported(n, "an inclusive range in logical code");
+            }
+            let (lo, hi) = super::range_ends(range)?;
+            let base = self.term(base)?;
+            let start = lo.map(|v| self.term(v).map(Box::new)).transpose()?;
+            let end = hi.map(|v| self.term(v).map(Box::new)).transpose()?;
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: base.ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::IndexRange {
+                    base: Box::new(base),
+                    start,
+                    end,
+                    proof: None,
+                },
+            });
         }
         let Some(function) = self
             .resolved
