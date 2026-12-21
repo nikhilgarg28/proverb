@@ -1879,9 +1879,12 @@ impl Fx<'_, '_> {
                 let mut i = 0;
                 for (_, t) in components {
                     if self.rty(t)?.is_runtime() {
-                        parts.push(Some(
-                            Place::local(tmp).then(Proj::Field(i)).then(Proj::Deref),
-                        ));
+                        let field = Place::local(tmp).field(i);
+                        parts.push(Some(if matches!(t, Ty::Slice { .. }) {
+                            field
+                        } else {
+                            field.deref()
+                        }));
                         i += 1;
                     } else {
                         parts.push(None);
@@ -1907,9 +1910,15 @@ impl Fx<'_, '_> {
                     if !rt.is_runtime() {
                         continue;
                     }
-                    let place = path.clone();
-                    let tmp = self.temp(RTy::Ptr(Box::new(rt)));
-                    self.emit(Stmt::Assign(Place::local(tmp), Value::Address(place)));
+                    // A range descriptor lives in this frame. Return its data
+                    // pointer and length together, never the address of the slot.
+                    let (ty, value) = if ps.len() > 1 && matches!(rt, RTy::Slice(_)) {
+                        (rt, Value::Use(Operand::Read(path)))
+                    } else {
+                        (RTy::Ptr(Box::new(rt)), Value::Address(path))
+                    };
+                    let tmp = self.temp(ty);
+                    self.emit(Stmt::Assign(Place::local(tmp), value));
                     addrs.push((tmp, self.locals[tmp.0].ty));
                 }
                 PlaceL::Erased(_) => {}
@@ -2175,7 +2184,7 @@ pub(crate) fn close_sig_in(
 }
 
 /// The runtime result of a function: its value, or a pointer per yielded
-/// place (a tuple of them for more than one).
+/// place. In a tuple, each slice is its own (data, length) descriptor.
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => match cx.rty(ty)? {
@@ -2187,7 +2196,11 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(RTy::Ptr(Box::new(rt)));
+                    ptrs.push(if components.len() > 1 && matches!(rt, RTy::Slice(_)) {
+                        rt
+                    } else {
+                        RTy::Ptr(Box::new(rt))
+                    });
                 }
             }
             match ptrs.len() {

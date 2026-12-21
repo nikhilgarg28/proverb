@@ -3434,7 +3434,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // are apart
                     for (q, qex) in rps.clone() {
                         need!(
-                            !(*ex || qex) || !self.overlaps(&rp, &q),
+                            !(*ex || qex) || !self.overlaps(&rp, &q) || rp.adjacent_ranges(&q),
                             Rule::CheckAccessorDef,
                             Cause::OverlappingResults,
                             "an exclusive yielded place overlaps another"

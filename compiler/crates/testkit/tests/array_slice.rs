@@ -31,3 +31,88 @@ fn main() -> u32 needs(Abort) {
 "#;
     source::compare(text, "returns 42", false);
 }
+
+#[test]
+fn adjacent_mutable_results_update_the_original_subslice() {
+    let text = r#"
+fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T])
+    needs(@(mid <= s.len()))
+{
+    (s[..mid], s[mid..])
+}
+
+fn paint(s: &mut [u32], mid: usize) -> bool {
+    let n = s.len();
+    if mid > n { return false; }
+    let (left, right) = &mut split_at_mut(&mut s, mid);
+    if left.len() > 0 { left[0] = 20; }
+    if right.len() > 0 { right[0] = 22; }
+    left.len() == mid && right.len() == n - mid
+}
+
+fn main() -> u32 {
+    let mut a = [1u32, 2u32, 3u32, 4u32];
+    if !paint(&mut a[1..3], 0) { return 8; }
+    if a[1] != 22 { return 1; }
+    if !paint(&mut a[1..3], 2) { return 8; }
+    if a[1] != 20 { return 2; }
+    if a[2] != 3 { return 3; }
+    if !paint(&mut a[1..3], 1) { return 8; }
+    if a[1] != 20 { return 4; }
+    if a[2] != 22 { return 5; }
+    if !paint(&mut a[2..2], 0) { return 8; }
+    if a[0] != 1 { return 6; }
+    if a[3] != 4 { return 7; }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn exclusive_range_results_require_a_common_cut_on_the_same_parent() {
+    use proverb_testkit::litmus;
+
+    for (places, expected) in [
+        ("(s[mid..], s[..mid])", None),
+        ("(s[..mid], s[..])", Some("P0307")),
+        ("(s[..mid], s[..mid])", Some("P0307")),
+        ("(s[..], s[mid..])", Some("P0307")),
+    ] {
+        let text = format!(
+            "fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
+             needs(@(mid <= s.len())) {{ {places} }}"
+        );
+        let report = litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert_eq!(errors, expected.into_iter().collect::<Vec<_>>(), "{text}");
+    }
+}
+
+#[test]
+fn splitting_keeps_the_parent_held_and_still_requires_bounds() {
+    use proverb_testkit::litmus;
+
+    let split = r#"
+fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
+    needs(@(mid <= s.len()))
+{
+    (s[..mid], s[mid..])
+}
+"#;
+    let early = r#"
+fn early(s: &mut [u32]) -> usize {
+    let (a, b) = &mut parts(&mut s, 0);
+    let n = s.len();
+    if a.len() == 0 { b.len() } else { n }
+}
+"#;
+    for (text, expected) in [
+        (format!("{split}{early}"), "P0307"),
+        (split.replace("needs(@(mid <= s.len()))", ""), "P0312"),
+    ] {
+        let report = litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert_eq!(errors, [expected], "{text}");
+    }
+}
