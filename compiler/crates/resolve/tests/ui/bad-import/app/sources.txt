@@ -1,2 +1,2 @@
 main.prvb
-tools/hammer.prvb
+tools tools/hammer.prvb

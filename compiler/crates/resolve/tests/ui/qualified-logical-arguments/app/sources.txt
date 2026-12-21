@@ -1,2 +1,2 @@
 main.prvb
-types/family.prvb
+types types/family.prvb

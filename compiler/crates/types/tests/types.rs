@@ -352,6 +352,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
         .iter()
         .enumerate()
         .map(|(i, text)| PackageSource {
+            layout: Default::default(),
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
@@ -1266,6 +1267,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         let added = if extra { "fn added() {}" } else { "" };
         let first = format!("pub(mod) type Word = {word}; {added}");
         let sources = vec![PackageSource {
+            layout: Default::default(),
             name: "example".into(),
             standard: false,
             shown_under: String::new(),

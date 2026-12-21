@@ -1,9 +1,7 @@
 //! Packages, modules, files and the declarations in them.
 //!
-//! A package is a directory tree: each directory is a module, and the
-//! files of a directory share the module's names (`mod.module`,
-//! `mod.package`). This is built once from the parsed files and then only
-//! read, so files can be resolved against it on any number of threads.
+//! The loader supplies each module identity. Fixture paths are diagnostic
+//! names, independent of the host filesystem.
 
 use crate::names;
 use crate::resolve::Def;
@@ -317,10 +315,19 @@ pub struct Package {
     pub root: ModuleId,
 }
 
+#[derive(Clone, Default)]
+pub enum Layout {
+    #[default]
+    Root,
+    Fixture(HashMap<String, Vec<String>>),
+    Embedded(&'static crate::organization::OrganizedCrate),
+}
+
 /// The source of one package: its name and its files, each with a path
 /// from the package's root, `/` between directories.
 #[derive(Clone)]
 pub struct PackageSource {
+    pub layout: Layout,
     pub name: String,
     /// whether this is the standard library, which only the compiler
     /// loads (`mod.std`)
@@ -378,6 +385,7 @@ impl PackageSource {
                 Some(i) => i,
                 None => {
                     packages.push(PackageSource {
+                        layout: Layout::Fixture(HashMap::new()),
                         name: package.to_string(),
                         standard: false,
                         shown_under: package.to_string(),
@@ -386,6 +394,13 @@ impl PackageSource {
                     packages.len() - 1
                 }
             };
+            // Virtual litmus headers explicitly name a package and module path.
+            if let Some((module, _)) = rest.rsplit_once('/') {
+                let Layout::Fixture(paths) = &mut packages[at].layout else {
+                    unreachable!()
+                };
+                paths.insert(rest.into(), module.split('/').map(String::from).collect());
+            }
             packages[at].files.push((rest.to_string(), body));
         }
         packages
@@ -419,6 +434,7 @@ impl PackageSource {
             .map(|file| Ok((file.to_string(), std::fs::read_to_string(path.join(file))?)))
             .collect::<std::io::Result<_>>()?;
         Ok(PackageSource {
+            layout: Layout::Root,
             name: name.into(),
             standard: false,
             shown_under: path.display().to_string(),
@@ -432,6 +448,7 @@ impl PackageSource {
             .file_name()
             .ok_or_else(|| std::io::Error::other("expected a file"))?;
         Ok(PackageSource {
+            layout: Layout::Root,
             name: path
                 .file_stem()
                 .unwrap_or(file)
@@ -702,7 +719,19 @@ impl World {
     /// Build the world from parsed files. `parsed` has one entry per file,
     /// in the order of the sources.
     pub fn new(sources: Vec<PackageSource>, parsed: Vec<Parsed>) -> World {
-        Self::with_organizations(sources, parsed, Vec::new())
+        let modules = sources
+            .iter()
+            .flat_map(|source| {
+                let mut inputs = vec![None; source.files.len()];
+                if let Layout::Embedded(input) = &source.layout {
+                    for (slot, module) in inputs.iter_mut().zip(&input.modules) {
+                        *slot = Some(module.clone());
+                    }
+                }
+                inputs
+            })
+            .collect();
+        Self::with_organizations(sources, parsed, modules)
     }
 
     pub(crate) fn with_organizations(
@@ -796,11 +825,12 @@ impl World {
                     }
                     module
                 } else {
-                    let dirs = path
-                        .rsplit_once('/')
-                        .into_iter()
-                        .flat_map(|(parent, _)| parent.split('/'));
-                    world.module_at(package, dirs)
+                    match &source.layout {
+                        Layout::Fixture(paths) if paths.contains_key(&path) => {
+                            world.module_at(package, paths[&path].iter().map(String::as_str))
+                        }
+                        _ => root,
+                    }
                 };
                 let id = FileId(world.files.len() as u32);
                 world.modules[module.0 as usize].files.push(id);

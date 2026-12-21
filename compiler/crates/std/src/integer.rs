@@ -6,7 +6,7 @@ pub fn integer_instance(template: &str, name: &str, width: u32, signed: bool) ->
 
 /// The integer types, with their widths at this pointer width, and whether
 /// they are signed.
-fn integers(pointer_width: u32) -> [(&'static str, u32, bool); 12] {
+pub(crate) fn integers(pointer_width: u32) -> [(&'static str, u32, bool); 12] {
     [
         ("u8", 8, false),
         ("u16", 16, false),

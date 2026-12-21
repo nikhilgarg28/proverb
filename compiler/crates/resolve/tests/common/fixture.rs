@@ -12,5 +12,19 @@ pub fn read(dir: &Path) -> io::Result<PackageSource> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => "main.prvb".into(),
         Err(e) => return Err(e),
     };
-    PackageSource::read_files(dir, package, &files.lines().collect::<Vec<_>>())
+    let mut paths = std::collections::HashMap::new();
+    let files: Vec<_> = files
+        .lines()
+        .map(|entry| {
+            if let Some((module, file)) = entry.split_once(' ') {
+                paths.insert(file.into(), module.split("::").map(String::from).collect());
+                file
+            } else {
+                entry
+            }
+        })
+        .collect();
+    let mut source = PackageSource::read_files(dir, package, &files)?;
+    source.layout = proverb_resolve::package::Layout::Fixture(paths);
+    Ok(source)
 }
