@@ -106,4 +106,31 @@ theorem stale {b : Book r k} {s : Interval r} (h : Free b s) :
   have e : b.next = b.next + 1 := congrArg Ticket.serial same
   omega
 
+/-- Closing returns the backing receipt. The empty loan book, whole
+    backing stake and the Corp's record cleanup law are independent
+    obligations. Only the backing receipt enters the direct ledger. -/
+inductive Close (S : Setting) (b : Book r k) (c : Nat) (w : World S) (l : Ledger) :
+    World S → Ledger → Prop where
+  | finish (rest : Holding S.F) (clear : Clear b)
+      (active : l r.base = some (r, .tagged c))
+      (clean : Clean S r c) (whole : w.own = Charter.join rest (stake S r c)) :
+      Close S b c w l (release w r rest) (Adoption.mark l r .fresh)
+
+variable {S : Setting} {b : Book r k} {c : Nat} {w w' : World S} {l l' : Ledger}
+
+theorem Close.safe (h : Close S b c w l w' l') (inv : Inv S w) :
+    Transition S w l w' l' ∧ Inv S w' ∧ l' r.base = some (r, .fresh) ∧
+    (∀ d, recTotal S w'.mem d = recTotal S w.mem d) ∧
+    ∀ t, ¬ Active b t := by
+  cases h with
+  | finish rest clear tagged clean whole =>
+    obtain ⟨after,_,unchanged⟩ := release_ok inv clean whole
+    exact ⟨.giveBack r c rest tagged clean whole,after,by simp [Adoption.mark],
+      unchanged,fun _ live => cannot_release live clear⟩
+
+theorem blocked {t : Ticket r k} (active : Active b t) : ¬ Close S b c w l w' l' := by
+  intro done
+  cases done with
+  | finish _ clear _ _ _ => exact cannot_release active clear
+
 end Proverb.Machine.Adoption.Arena
