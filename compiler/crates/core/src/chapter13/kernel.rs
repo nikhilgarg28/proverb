@@ -999,6 +999,25 @@ pub fn store_name(a: &str) -> String {
     format!("{a}::store")
 }
 
+/// The logical variables of the parameters `types` replaces by other type
+/// parameters, renamed to theirs, for [`Bound::subst_all`]
+/// (`Kernel.paramRenaming`). A parameter replaced by any other type keeps
+/// its variables: those sites substitute types alone.
+pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(String, Tm)> {
+    let mut out = vec![];
+    for (a, t) in types {
+        let Ty::Param { name: b } = t else { continue };
+        if a == b {
+            continue;
+        }
+        out.push((a.clone(), mk::var(st, b)));
+        out.push((model_name(a), mk::var(st, &model_name(b))));
+        out.push((model_fn_name(a), mk::var(st, &model_fn_name(b))));
+        out.push((store_name(a), mk::var(st, &store_name(b))));
+    }
+    out
+}
+
 /// A type variable's snapshot type, model type, model function and proof
 /// that its snapshots are storable (`Kernel.typeVarContext`).
 fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 4] {
@@ -1951,8 +1970,11 @@ impl<'p> Impls<'p, '_> {
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 // the trait's indices are the bound's
                 let iota = index_names(&tr.indices, &c.indices);
+                // a binding may name the receiver's logical variables, as
+                // its snapshot type (`core.ty.assoc`)
+                let renaming = param_renaming(st, &sigma);
                 todo.extend(tr.supers.iter().map(|s| {
-                    let mut s = s.subst(&sigma);
+                    let mut s = s.subst_all(st, &sigma, &renaming);
                     s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
                     s
                 }));
@@ -1979,11 +2001,12 @@ impl<'p> Impls<'p, '_> {
         let mut sigma = vec![("Self".to_string(), recv.clone())];
         sigma.extend(tr.params.iter().cloned().zip(args.iter().cloned()));
         let iota = index_names(&tr.indices, indices);
+        let renaming = param_renaming(st, &sigma);
         tr.assoc_bounds
             .iter()
             .filter(|(n, _)| n == name)
             .map(|(_, b)| {
-                let mut b = b.subst(&sigma);
+                let mut b = b.subst_all(st, &sigma, &renaming);
                 for a in &mut b.args {
                     *a = self.norm_ty(st, a);
                 }
@@ -2971,6 +2994,18 @@ impl<'p> Kernel<'p> {
             }
         }
         out
+    }
+
+    /// Type arguments as terms for every logical variable of the type
+    /// parameters `params`, under this kernel's scope
+    /// (`Kernel.typeModelTerms` at `image`).
+    pub(crate) fn type_model_terms(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+        params: &[TyParam],
+    ) -> Vec<(String, Tm)> {
+        self.type_terms(st, &|st, t| self.image(st, t), types, params, true)
     }
 
     /// The fields of `d` at type arguments and indices

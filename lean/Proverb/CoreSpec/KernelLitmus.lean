@@ -593,6 +593,45 @@ def bindingCases : List TraitCase :=
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
                 body := retBool true, expect := "core.check.trait" } ]
 
+/-- `fn own<U: Flag<Out = Snap<U>>>() -> bool { true }`: a bound that fixes
+an associated type to the receiver's snapshot type, a logical type. -/
+def ownSig (out : KTm := .var "U") : Sig :=
+  { typeParams := [{ name := "U", bounds := [{ trait := "Flag", bindings := [("Out", .logical (.ty out))] }] }]
+    params := [], ret := .owned .bool }
+
+/-- `let r = own::<T>(); r`. -/
+def ownCall (T : Ty) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "own", types := [T] } [] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Bindings that name the receiver's snapshot type (`core.ty.assoc`,
+`core.check.trait`): `trait Strict: Flag<Out = Snap<Self>>`. Substituting
+the supertrait's `Self` also replaces its logical variables: by the
+implementation's type's snapshot type at an implementation, and by the
+bound's parameter's at a bound. -/
+def snapBindingCases : List TraitCase :=
+  let strictSnap := strictTrait [{ trait := "Flag", bindings := [("Out", .logical (.ty (.var "Self")))] }]
+  let boolFlag (out : KTm := boolTy) : Impl :=
+    { ty := .bool, trait := "Flag", witness := star, assocTys := [("Out", .logical (.ty out))]
+      members := [("get", "bool_get")] }
+  let boolGetSig : Sig := { params := [("x", .shr, .bool)], ret := .owned .bool }
+  let strictT : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Strict"] }], params := [], ret := .owned .bool }
+  let base : TraitCase :=
+    { name := "", traits := [strictSnap], impls := [boolFlag, strictImpl [] .bool]
+      fns := [("bool_get", boolGetSig), ("own", ownSig)]
+      bodies := [("bool_get", retBool true), ("own", retBool true)]
+      sig := callerSig, body := retBool true, expect := "ok" }
+  [ { base with name := "an implementation whose supertrait's bound fixes the receiver's snapshot type" },
+    { base with name := "an implementation whose supertrait's bound fixes another type than the receiver's snapshot type"
+                impls := [boolFlag (c "Nat"), strictImpl [] .bool], expect := "core.check.trait" },
+    { base with name := "a bound whose supertrait fixes the receiver's snapshot type, met at a type parameter"
+                sig := strictT, body := ownCall (.param "T") },
+    { base with name := "a bound whose supertrait fixes the receiver's snapshot type, unmet at another type"
+                fns := [("bool_get", boolGetSig), ("own", ownSig (c "Nat"))]
+                sig := strictT, body := ownCall (.param "T"), expect := "core.check.trait" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -938,7 +977,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
