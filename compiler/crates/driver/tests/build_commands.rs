@@ -8429,3 +8429,46 @@ fn main() {}
         text(&bad)
     );
 }
+
+#[test]
+fn return_receipts_are_sealed_and_indexed_by_the_exact_allocation() {
+    let w = Workspace::new();
+    let source = r#"use std::heap::Receipt;
+use foundation::mem::Loc;
+fn keep<a: Loc, b: Loc, n: Nat, m: Nat>(r: Receipt<a, n>) -> Receipt<a, n> { r }
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    for wrong in ["Receipt<b, n>", "Receipt<a, m>"] {
+        w.write(
+            "main.prvb",
+            source.replace("-> Receipt<a, n>", &format!("-> {wrong}")),
+        );
+        let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(
+            text(&bad).contains(&format!("expected `{wrong}`, found `Receipt<a, n>`")),
+            "{}",
+            text(&bad)
+        );
+    }
+    w.write(
+        "main.prvb",
+        r#"use std::heap::Receipt;
+use std::alloc::AllocId;
+use foundation::mem::Loc;
+fn fake<a: Loc, n: Nat>(owner: AllocId) -> Receipt<a, n> {
+    Receipt { owner, backing: 1 }
+}
+fn main() {}
+"#,
+    );
+    let forged = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!forged.status.success());
+    assert!(
+        text(&forged).contains("the field `owner` of `Receipt` is visible only"),
+        "{}",
+        text(&forged)
+    );
+}

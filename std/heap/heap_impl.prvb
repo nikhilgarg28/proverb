@@ -220,6 +220,19 @@ logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Ini
     }
 }
 
+// Sealed and linear. A real allocation needs its matching birth or
+// ledger entry when adopt/release are wired in. A zero-byte receipt
+// never permits a direct release.
+struct Receipt<a: Loc, n: Nat> {
+    owner: AllocId,
+    backing: Nat,
+}
+
+impl<a: Loc, n: Nat> Receipt<a, n> {
+    logic fn issuer(self: Snap<Self>) -> AllocId { self.owner }
+    logic fn direct(self: Snap<Self>) -> Prop { self.backing === 1 }
+}
+
 // A block born whole: its alignment, the allocator it came from, that it
 // starts at `a`, and the Heap's claim to it. The start is stated through
 // `same`: as an equation with `a` alone on one side, proof search would
@@ -664,12 +677,13 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
 }
 
 // PENDING: a zero-sized block of the machine model, with its own location.
-fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
+fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(p.loc() === a && b.origin() === origin && b.align() === align))
+    gives(@(ticket.issuer() === origin && !ticket.direct()),
+          @(p.loc() === a && b.origin() === origin && b.align() === align))
 { .. }
 
-fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0)) { .. }
+fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0)) { .. }
 
 // Every cell holds a value.
 logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
@@ -1550,6 +1564,21 @@ impl BlkPart {
 
 
 // Equality read the other way.
+logic fn flip_table(a: Loc -> Option<Rec>, b: Loc -> Option<Rec>, e: @(a === b)) -> @(b === a) {
+    rewrite a => b by e;
+    _
+}
+
+logic fn flip_entry(a: Option<Rec>, b: Option<Rec>, e: @(a === b)) -> @(b === a) {
+    rewrite a => b by e;
+    _
+}
+
+logic fn flip_memory(a: Mem, b: Mem, e: @(a === b)) -> @(b === a) {
+    rewrite a => b by e;
+    _
+}
+
 logic fn flip<T: Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
     rewrite a => b by e;
     _
@@ -1581,7 +1610,7 @@ logic fn hborn_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
         CellPart::join_nothing((x.cell)(l))
     });
     let vr: @(put_fresh(v, i, n, al).recs === v.recs) = put_fresh_recs(v, i, n, al);
-    let rv: @(v.recs === put_fresh(v, i, n, al).recs) = flip(put_fresh(v, i, n, al).recs, v.recs, vr);
+    let rv: @(v.recs === put_fresh(v, i, n, al).recs) = flip_table(put_fresh(v, i, n, al).recs, v.recs, vr);
     let xi: @((x.blk)(i) === BlkPart::Nothing) = {
         let b: @(blk_ok(v, x.cell, i, (x.blk)(i))) = bs(i);
         let g: @(blk_ok(v, x.cell, i, (x.blk)(i)) ==> (x.blk)(i) === BlkPart::Nothing) = BlkPart::gone(v, x.cell, i, (x.blk)(i), f);
@@ -1841,7 +1870,7 @@ logic fn hretire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(
                     _
                 };
                 let r0: @((drop_block(v, i).recs)(l) === (v.recs)(l)) = drop_block_out(v, i, l, dl);
-                flip((drop_block(v, i).recs)(l), (v.recs)(l), r0)
+                flip_entry((drop_block(v, i).recs)(l), (v.recs)(l), r0)
             };
             let m: @(blk_ok(v, x.cell, k, (x.blk)(k)) ==> blk_ok(drop_block(v, i), x.cell, k, (x.blk)(k))) =
                 BlkPart::moved(v, drop_block(v, i), x.cell, k, (x.blk)(k), eb, er);
@@ -1863,7 +1892,7 @@ logic fn hretire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(
             let eb0: @((drop_block(v, i).blocks)(l.addr().blk) === (v.blocks)(l.addr().blk)) = drop_block_other(v, i, l.addr().blk, d2);
             let eb: @((v.blocks)(l.addr().blk) === (drop_block(v, i).blocks)(l.addr().blk)) = flip((drop_block(v, i).blocks)(l.addr().blk), (v.blocks)(l.addr().blk), eb0);
             let r0: @((drop_block(v, i).recs)(l) === (v.recs)(l)) = drop_block_out(v, i, l, d);
-            let er: @((v.recs)(l) === (drop_block(v, i).recs)(l)) = flip((drop_block(v, i).recs)(l), (v.recs)(l), r0);
+            let er: @((v.recs)(l) === (drop_block(v, i).recs)(l)) = flip_entry((drop_block(v, i).recs)(l), (v.recs)(l), r0);
             let m: @(cell_ok(v, l, (x.cell)(l)) ==> cell_ok(drop_block(v, i), l, (x.cell)(l))) =
                 CellPart::moved(v, drop_block(v, i), l, (x.cell)(l), eb, er);
             m(cs(l))
@@ -2806,7 +2835,7 @@ impl Heap {
         let e2: @(store(m, a, v, cp) === Option::Some(m2)) = e;
         rewrite store(m, a, v, cp) => Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))) by st;
         let q: @(with_rec(m, a, Option::Some(rec_of(v, cp))) === m2) = some_inj(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, e2);
-        rewrite m2 => with_rec(m, a, Option::Some(rec_of(v, cp))) by flip(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, q);
+        rewrite m2 => with_rec(m, a, Option::Some(rec_of(v, cp))) by flip_memory(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, q);
         rewrite <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
         rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) => hbooks(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))));
         let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =

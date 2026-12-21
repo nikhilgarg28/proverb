@@ -9,7 +9,7 @@ use foundation::logical;
 use foundation::logical::{every_is, skip};
 use foundation::mem::{FULL, Loc, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::abort;
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
@@ -37,7 +37,8 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     sized: @(n === c * layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === c),
-    from: @(rest.origin() === A::id()),
+    ticket: Receipt<a, n>,
+    from: @(ticket.issuer() === A::id()),
 }
 
 // The values the cells hold, in order.
@@ -62,7 +63,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         } else {
             0
         };
-        let (a, p, bytes) = nothing(A::id(), align_of<T>());
+        let (a, p, bytes, ticket) = nothing(A::id(), align_of<T>());
         let capacity: Nat = cap;
         let (cells, rest) = bytes.into_grants<T>(capacity);
         Vec {
@@ -85,6 +86,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             sized: _,
             rest,
             carved: _,
+            ticket,
             from: _,
         }
     }
@@ -175,8 +177,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
-        let Vec { cap, ptr, at, cells, rest, .. } = self;
-        Self::give_back(ptr, at, cap, cells, rest)
+        let Vec { cap, ptr, at, cells, rest, ticket, .. } = self;
+        Self::give_back(ptr, at, cap, cells, rest, ticket)
     }
 
     // Doubles the capacity: a new block, the elements moved into it, and
@@ -206,12 +208,12 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             a: Loc,
             n: Nat,
             block: Raw<a, n>,
-            h: @(n === size && block.bytes.origin() === A::id() && block.bytes.align() === align),
+            h: @(n === size && block.ticket.issuer() === A::id() && block.bytes.align() >= align),
         ) = match alloc.alloc(size, align) {
             Some((a, n, block, h)) => (a, n, block, _),
             None => return false,
         };
-        let Raw { ptr: raw, at: raw_at, bytes } = block;
+        let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
         let ptr: Ptr<T> = raw.cast();
         let capacity: Nat = cap;
         let (fresh, rest) = bytes.into_grants<T>(capacity);
@@ -223,38 +225,38 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (_old_cells_count, old_cells) = join(old, old_spare);
         let (_cells_count, cells) = join(new, new_spare);
         // give the old block back
-        Self::give_back(self.ptr, self.at, self.cap, old_cells, self.rest);
+        Self::give_back(self.ptr, self.at, self.cap, old_cells, self.rest, self.ticket);
         let l: Nat = len;
         self = Vec {
             ptr, a, at: _, len, cap, fits: _,
             l, counted: _, c: capacity, capped: _,
             spare: logical::to_nat(capacity - l), split: _,
             cells, full: _, empty: _, n, sized: _,
-            rest, carved: _, from: _,
+            rest, carved: _, ticket, from: _,
         };
         true
     }
 
     // Gives back a block whose `cap` cells are all empty: to the allocator,
     // or, for a block of no bytes, nowhere.
-    fn give_back<a: Loc, c: Nat, n: Nat>(ptr: Ptr<T>, at: @(ptr.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>)
+    fn give_back<a: Loc, c: Nat, n: Nat>(ptr: Ptr<T>, at: @(ptr.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>, ticket: Receipt<a, n>)
         needs(
             alloc: &mut A,
-            @(c === cap && n === c * layout_size<T>() && rest.origin() === A::id()),
+            @(c === cap && n === c * layout_size<T>() && ticket.issuer() === A::id()),
             @(rest.size() === layout_size<T>() && rest.count() === c),
             @(every_is(cells.slots, snap!(Slot::Uninit))),
         )
     {
         let bytes = Bytes::from_grants(cells, rest);
         if cap == 0 || size_of<T>() == 0 {
-            forget_nothing(bytes);
+            forget_nothing(bytes, ticket);
         } else {
             let raw: Ptr<u8> = ptr.cast();
             let raw_at: @(raw.loc() === a) = {
                 rewrite raw.loc() => ptr.loc();
                 at
             };
-            alloc.free(Raw { ptr: raw, at: raw_at, bytes });
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
         }
     }
 }

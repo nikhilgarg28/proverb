@@ -13,7 +13,7 @@
 use foundation::logical::{Nat, Snap};
 use foundation::mem::{Loc, aligned};
 use foundation::perm::Fungible;
-use std::heap::Bytes;
+use std::heap::{Bytes, Receipt};
 use std::perm::Heap;
 
 // An allocator's identity (`mem.alloc.id`): an opaque logical type, since
@@ -32,6 +32,7 @@ pub struct Raw<a: Loc, n: Nat> {
     pub ptr: Ptr<u8>,
     pub at: @(ptr.loc() === a),
     pub bytes: Bytes<a, n>,
+    pub ticket: Receipt<a, n>,
 }
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
@@ -46,12 +47,12 @@ pub trait Allocator: Fungible {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // The C library's allocator (`mem.alloc.sys`).
@@ -68,11 +69,11 @@ impl Allocator for System {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // The program's allocator (D168): `System` unless the program names
@@ -92,9 +93,9 @@ impl Allocator for Global {
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.bytes.origin() === Self::id() && raw.bytes.align() === align),
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(raw.bytes.origin() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }

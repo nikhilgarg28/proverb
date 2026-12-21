@@ -222,6 +222,18 @@ pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (x: T)
 // Bytes (`heap.bytes`)
 // ---------------------------------------------------------------------
 
+// Return authority belongs to the original allocation. An interval
+// obtained by splitting Bytes must never duplicate this receipt.
+#[derive(Phantom, !Discard)]
+pub struct Receipt<a: Loc, n: Nat> {
+    ..
+}
+
+impl<a: Loc, n: Nat> Receipt<a, n> {
+    pub logic fn issuer(self: Snap<Self>) -> AllocId;
+    pub logic fn direct(self: Snap<Self>) -> Prop;
+}
+
 // `n` uninitialized bytes at `a` in the Heap, from the allocator `origin`.
 #[derive(Phantom, !Discard)]
 pub struct Bytes<a: Loc, n: Nat> {
@@ -337,12 +349,13 @@ pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a
 // (RFC 0082 `mach.model`), and the container that holds it keeps one
 // shape whatever its element's size. PENDING: RFC 0090 has no such
 // function yet; the machine model thread is asked for one.
-pub fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)
+pub fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(p.loc() === a && b.origin() === origin && b.align() === align));
+    gives(@(ticket.issuer() === origin && !ticket.direct()),
+          @(p.loc() === a && b.origin() === origin && b.align() === align));
 
 // Ends what `nothing` made.
-pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0));
+pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0));
 
 // All cells of a typed move must be initialized. Slots erase at run time.
 pub logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop;

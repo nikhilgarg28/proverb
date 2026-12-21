@@ -5,18 +5,13 @@
 // (`ops.deref`: the traits are not declared yet). `release` below is the
 // body `drop` will have; until then a box is linear, as its Grant is.
 
-use std::alloc::{AllocId, Raw};
-use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
+use std::alloc::Raw;
+use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
 use foundation::mem::{FULL, Loc, Place, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::ops::{abort, unreachable};
 
 // `x` is a power of two, as `y` is, which it equals.
 logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x === z) {
-    rewrite x => y by e;
-    h
-}
-
-logic fn same_origin(x: AllocId, y: AllocId, z: AllocId, e: @(x === y), h: @(y === z)) -> @(x === z) {
     rewrite x => y by e;
     h
 }
@@ -38,7 +33,8 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
-    from: @(rest.origin() === A::id()),
+    ticket: Receipt<a, n>,
+    from: @(ticket.issuer() === A::id()),
 }
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
@@ -74,31 +70,31 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         // the alignment is a power of two
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         // a zero-sized value takes no memory and never fails
-        let (a, n, raw, raw_at, bytes, fit): (
+        let (a, n, raw, raw_at, bytes, ticket, fit): (
             a: Loc,
             n: Nat,
             raw: Ptr<u8>,
             at: @(raw.loc() === a),
             bytes: Bytes<a, n>,
+            ticket: Receipt<a, n>,
             fit: @(
                 n === layout_size<T>()
                     && layout_align<T>() <= bytes.align()
-                    && bytes.origin() === A::id()
+                    && ticket.issuer() === A::id()
             ),
         ) = if size == 0 {
-            let (a, p, b) = nothing(A::id(), align);
-            (a, 0, p, _, b, _)
+            let (a, p, b, ticket) = nothing(A::id(), align);
+            (a, 0, p, _, b, ticket, _)
         } else {
             match alloc.alloc(size, align) {
                 Some((a, n, block, h)) => {
-                    let Raw { ptr, at, bytes } = block;
-                    (a, n, ptr, at, bytes, _)
+                    let Raw { ptr, at, bytes, ticket } = block;
+                    (a, n, ptr, at, bytes, ticket, _)
                 }
                 None => return Err(x),
             }
         };
         let bytes: Bytes<a, n> = bytes;
-        let origin: AllocId = Bytes::origin(snap!(bytes));
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
         let mut grant = grant;
@@ -106,8 +102,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let v: Snap<T> = snap!(x);
         init(ptr, &mut grant, x);
-        let f3 = same_origin(Spent::origin(snap!(rest)), origin, A::id(), _, _);
-        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, from: f3 };
+        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, ticket, from: _ };
         let holds = Self::value_is(snap!(b), v, _);
         Ok(b)
     }
@@ -117,19 +112,17 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let me: Snap<Self> = snap!(self);
-        let Box { ptr, a, at, grant, full, n, sized, rest, carved, from } = self;
+        let Box { ptr, a, at, grant, full, n, sized, rest, carved, ticket, from } = self;
         let mut grant = grant;
         let x = take(ptr, &mut grant);
         let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
-        let origin: AllocId = Spent::origin(snap!(rest));
         let bytes = Bytes::from_grant(grant, rest);
-        let mine = same_origin(Bytes::origin(snap!(bytes)), origin, A::id(), _, from);
         if size_of<T>() == 0 {
-            forget_nothing(bytes);
+            forget_nothing(bytes, ticket);
         } else {
             let raw: Ptr<u8> = ptr.cast();
             let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
-            alloc.free(Raw { ptr: raw, at: raw_at, bytes });
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
         }
         x
     }
