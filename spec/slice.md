@@ -148,6 +148,87 @@ pub fn split_last<T: ?Discard>(s: &[T], i: usize) -> (e: &T, rest: &[T])
     gives(@(e === s[i]), @(rest === s[..i]))
 ```
 
+## Exclusive loans and writes
+
+A caller may read the entry facts immediately. Release all derived loans
+before using the parent's final facts. Each update describes the entire
+slice, including elements the caller did not touch.
+
+In these contracts, `s.update(i, x)` replaces one element of the entry
+model. `s.splice(lo, hi, part)` writes the final elements of a borrowed
+range back at their original offsets. Both require proved bounds and
+preserve the parent's length. A split restores the prefix and suffix in
+order, even if one of them is empty. These operations describe snapshots
+in proofs and do not copy or allocate storage at runtime.
+
+The underlying overwrite stops at the end of either the input or the
+destination range. A short input leaves the remaining positions unchanged.
+`try_set` consumes its argument even on failure and leaves the slice
+unchanged in that case. `replace` and `swap` currently require `Copy`.
+Both indices of `swap` refer to the entry slice and may be equal.
+
+```
+pub fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+
+pub fn first_mut<T: ?Discard>(s: &mut [T]) -> (e: &mut T)
+    needs(@(0 < s.len()))
+    gives(@(e === s[0]), @(final!(s) === s.update(0, final!(e))))
+
+pub fn last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+
+pub fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [T])
+    needs(@(mid <= s.len()))
+    gives(
+        @(a === s[..mid]),
+        @(b === s[mid..]),
+        @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))),
+    )
+
+pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
+    needs(@(0 < s.len()))
+    gives(
+        @(a === s[0]),
+        @(b === s[1..]),
+        @(final!(s) === s.update(0, final!(a)).splice(1, s.len(), final!(b))),
+    )
+
+pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut [T])
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(
+        @(a === s[i]),
+        @(b === s[..i]),
+        @(final!(s) === s.update(i, final!(a)).splice(0, i, final!(b))),
+    )
+
+pub fn set<T>(s: &mut [T], i: usize, x: T)
+    needs(@(i < s.len()))
+    gives(@(final!(s) === s.update(i, x)))
+
+pub fn try_set<T>(s: &mut [T], i: usize, x: T) -> (ok: bool)
+    gives(
+        @(ok <==> i < s.len()),
+        @(
+            if decide!(i < s.len()) {
+                final!(s) === s.update(i, x)
+            } else {
+                final!(s) === s
+            }
+        ),
+    )
+
+pub fn replace<T: Copy>(s: &mut [T], i: usize, x: T) -> (old: T)
+    needs(@(i < s.len()))
+    gives(@(old === s[i]), @(final!(s) === s.update(i, x)))
+
+pub fn swap<T: Copy>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(final!(s) === s.update(i, s[j]).update(j, s[i])))
+```
+
 ## Rust coverage and implementation order
 
 The comparison uses the Rust 1.100.1 [slice methods](https://doc.rust-lang.org/1.100.1/std/primitive.slice.html)
@@ -164,23 +245,32 @@ capability.
 | `first`, `last` | Borrow under a nonempty proof. Obtain the last index with `last_index`. `first_copy` accepts empty inputs. |
 | `split_first`, `split_last` | Return the element and remainder. Empty inputs require a guard. |
 | `split_at`, `split_at_checked` | `split_at` takes a proved cut. `has_range(&s, 0, mid)` supplies the checked branch. |
+| `get_mut`, `first_mut`, `last_mut` | Use a bounds guard and borrow with `at_mut`, `first_mut` or `last_mut`. |
+| `split_first_mut`, `split_last_mut` | Borrow the endpoint and remainder together. Supply the last index for the latter. |
+| `swap`, `mem::replace` | Use `swap` and `replace` with bounds proofs and copyable elements. |
+| `split_at_mut_checked` | Guard the cut and use `split_at_mut`. Both parts share the parent hold. |
 | `get(lo..hi)` | Guard with `has_range` and take the middle of `split_around`. |
 
 Run `python3 std/slice/check.py` after building the driver. The Rust
 reference enumerates all ten subslices of three distinct values and all
 cuts through one past each view's end. The Proverb program checks the
 returned elements and lengths, including the two neighbors of each cut.
-The proof rejection tests run separately.
+A second Rust reference runs the same 30 cuts on mutable subslices. It
+writes to the last element on the left and the first on the right when
+present. The Proverb test compares the entire backing array after release,
+including guard values on both ends. It also checks all nine ordered swaps,
+five indexed edits and an endpoint split sequence. The proof rejection
+tests run separately.
 
 ### Remaining families
 
 | Priority | Family | Next capability or proof |
 | --- | --- | --- |
-| P0 | Mutable indexing, endpoints, splits, disjoint access | [Restore the parent](../issues/slice-accessor-proofs.md) from the exact final models of the loans. |
+| P0 | Arbitrary disjoint mutable selections | Establish separation for each returned pair and preserve the unselected remainder. |
 | P0 | `iter`, `iter_mut`, windows, forward and reverse chunks, exact chunks, predicate splits | Use the iterator protocol and prove remaining contents and progress. Require a positive chunk size. Mutable variants also require restoration. |
 | P0 | Contains, starts/ends with, strip prefix/suffix | Prove the scanned region with a loop invariant and element comparisons. Returning a single view also requires a descriptor that survives return. |
 | P1 | `from_ref`, `from_mut`, array views, fixed-size chunks, flattening, split-off operations | Borrow conversion, shape equality, stable returned descriptors and write-back for mutable views. |
-| P1 | Swap, reverse, rotate, shift, fill, copy, clone | Prove updates preserve unrelated elements. Overlapping copies read from the entry snapshot. |
+| P1 | Reverse, rotate, shift, fill, copy, clone | Prove updates preserve unrelated elements. Overlapping copies read from the entry snapshot. |
 | P1 | Sortedness, binary search, partition point | Prove order and comparator laws, then preserve the search interval. |
 | P1 | Unstable sort, selection, deduplication | Permutation and partition proofs plus mutable access. |
 | P2 | Stable sort, owned conversion, repeat, concatenation and join | Fallible allocation and initialized-prefix guarantees from the owning container. |

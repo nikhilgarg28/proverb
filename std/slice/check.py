@@ -83,6 +83,14 @@ fn main() -> u32 {
 
 # Each mutant drops a necessary fact or claims a false one.
 REJECT = [
+    "fn bad(s: &mut [u32], i: usize) needs(@(0 < s.len())) { swap(&mut s, 0, i); }",
+    "fn bad(s: &mut [u32]) { let n = s.len(); set(&mut s, n, 1); }",
+    "fn bad(s: &mut [u32]) { let (e,r) = &mut split_first_mut(&mut s); e = 0; }",
+    "fn bad(s: &mut [u32]) needs(@(0 < s.len())) gives(@(final!(s) === s)) { set(&mut s, 0, 2); }",
+    "fn bad(s: &mut [u32], i: usize) { let e = &mut at_mut(&mut s, i); e = 2; }",
+    "fn bad(s: &mut [u32]) { let e = &mut first_mut(&mut s); e = 2; }",
+    "fn bad(s: &mut [u32]) needs(@(0 < s.len())) { let e = &mut last_mut(&mut s, 0); e = 2; }",
+    "fn bad(s: &mut [u32], mid: usize) -> usize { let (a,b) = &mut split_at_mut(&mut s,mid); a.len() }",
     "fn bad(s: &[u32]) -> usize { last_index(&s) }",
     "fn bad(s: &[u32]) -> u32 needs(@(0 < s.len())) { last(&s, 0) }",
     "fn bad(s: &[u32], i: usize) -> usize { let (a,b) = &split_at(&s,i); a.len() }",
@@ -95,24 +103,38 @@ REJECT = [
 ]
 
 
-def parity(tmp):
-    oracle = Path(tmp) / "reference"
-    subprocess.run(["rustc", "--edition=2024", ROOT / "std/slice/reference.rs",
+def parity(tmp, mutable=False):
+    stem = "mutable" if mutable else "reference"
+    oracle = Path(tmp) / stem
+    subprocess.run(["rustc", "--edition=2024", ROOT / f"std/slice/{stem}.rs",
                     "-o", oracle], check=True)
     rows = subprocess.check_output([oracle], text=True).splitlines()
-    if len(rows) != 30:
+    if len(rows) != (45 if mutable else 30):
         sys.exit("incomplete Rust split matrix")
-    program = (ROOT / "std/slice/parity.prvb.in").read_text()
-    program += "\nfn main() -> u32 {\n    let data = [13u32, 29u32, 41u32];\n"
-    for index, row in enumerate(rows, 1):
+    if mutable:
+        program = (ROOT / "std/slice/mutable.prvb.in").read_text()
+        program += "\nfn main() -> u32 {\n"
+        calls = (
+            ["endpoints("] + ["indexed("] * 5
+            + ["exchange("] * 9 + ["run_cut("] * 30
+        )
+    else:
+        program = (ROOT / "std/slice/parity.prvb.in").read_text()
+        program += "\nfn main() -> u32 {\n    let data = [13u32, 29u32, 41u32];\n"
+        calls = ["partition(&data[..], "] * 30
+    for index, (call, row) in enumerate(zip(calls, rows, strict=True), 101):
         args = ", ".join(row.split())
-        program += f"    if !partition(&data[..], {args}) {{ return {index}; }}\n"
+        program += f"    if !{call}{args}) {{ return {index}; }}\n"
     return program + "    42\n}\n"
 
 
 with tempfile.TemporaryDirectory() as tmp:
     case = Path(tmp) / "client.prvb"
-    for name, program in [("client", CLIENT), ("Rust parity", IMPORT + "\n" + parity(tmp))]:
+    for name, program in [
+        ("client", CLIENT),
+        ("Rust parity", IMPORT + "\n" + parity(tmp)),
+        ("Mutable Rust parity", IMPORT + "\n" + parity(tmp, mutable=True)),
+    ]:
         case.write_text(program)
         for backend in sys.argv[1:] or ["c", "cranelift", "llvm"]:
             run = subprocess.run([DRIVER, "run", "--loose", case, "--backend", backend], cwd=tmp)

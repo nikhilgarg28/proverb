@@ -48,3 +48,15 @@ Support final snapshots of individual exclusive results, preserve both
 slice lengths, and model the splice in Lean and Core. Check that swapping
 the final halves or changing any element outside the loan fails. Keep
 `split_at_mut` out of the public module until these checks pass.
+
+### 2026-12-21
+
+The restoration branch projects the individual final results and checks
+the parent's complete model against two bounded writes. The Lean length
+theorem covers arbitrary replacements. In the public signatures each
+replacement is the final value of the corresponding loan. The library
+tests compare the backing array with Rust after nested loans end.
+
+Remaining work for clients is to prove arithmetic facts about the two
+view lengths directly from the range models and to support arbitrary
+disjoint selections. The public split does not assume either theorem.

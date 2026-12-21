@@ -164,3 +164,102 @@ pub fn split_last<T: ?Discard>(s: &[T], i: usize) -> (e: &T, rest: &[T])
 {
     (s[i], s[..i])
 }
+
+// Exclusive loans and writes. All final facts apply at release.
+pub fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+{
+    s[i]
+}
+
+pub fn first_mut<T: ?Discard>(s: &mut [T]) -> (e: &mut T)
+    needs(@(0 < s.len()))
+    gives(@(e === s[0]), @(final!(s) === s.update(0, final!(e))))
+{
+    s[0]
+}
+
+pub fn last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+{
+    s[i]
+}
+
+pub fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [T])
+    needs(@(mid <= s.len()))
+    gives(
+        @(a === s[..mid]),
+        @(b === s[mid..]),
+        @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))),
+    )
+{
+    (s[..mid], s[mid..])
+}
+
+pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
+    needs(@(0 < s.len()))
+    gives(
+        @(a === s[0]),
+        @(b === s[1..]),
+        @(final!(s) === s.update(0, final!(a)).splice(1, s.len(), final!(b))),
+    )
+{
+    (s[0], s[1..])
+}
+
+pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut [T])
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(
+        @(a === s[i]),
+        @(b === s[..i]),
+        @(final!(s) === s.update(i, final!(a)).splice(0, i, final!(b))),
+    )
+{
+    (s[i], s[..i])
+}
+
+pub fn set<T>(s: &mut [T], i: usize, x: T)
+    needs(@(i < s.len()))
+    gives(@(final!(s) === s.update(i, x)))
+{
+    s[i] = x;
+}
+
+pub fn try_set<T>(s: &mut [T], i: usize, x: T) -> (ok: bool)
+    gives(
+        @(ok <==> i < s.len()),
+        @(
+            if decide!(i < s.len()) {
+                final!(s) === s.update(i, x)
+            } else {
+                final!(s) === s
+            }
+        ),
+    )
+{
+    if i < s.len() {
+        s[i] = x;
+        return true;
+    }
+    false
+}
+
+pub fn replace<T: Copy>(s: &mut [T], i: usize, x: T) -> (old: T)
+    needs(@(i < s.len()))
+    gives(@(old === s[i]), @(final!(s) === s.update(i, x)))
+{
+    let old = s[i];
+    s[i] = x;
+    old
+}
+
+pub fn swap<T: Copy>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(final!(s) === s.update(i, s[j]).update(j, s[i])))
+{
+    let x = s[i];
+    s[i] = s[j];
+    s[j] = x;
+}
