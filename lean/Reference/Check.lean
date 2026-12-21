@@ -40,6 +40,9 @@ structure Local where
   deriving Inhabited
 
 structure BCx where
+  /-- Source evidence for projections when an unrelated implementation
+  uses requirements outside the generic query language. -/
+  project : Array TraitApplication → String → String → Ty → Option Ty := fun _ _ _ _ => none
   /-- Only the immediate target of unfold! gets the opening diagnostic. -/
   opening : Option Nat := none
   /-- The call immediately under a written contract and its wrapper. -/
@@ -1474,8 +1477,7 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
 
 
 def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
-  if (← read).sig.retMode != .val then
-    modify fun st => {st with resultModes := st.resultModes.insert n mode}
+  modify fun st => {st with resultModes := st.resultModes.insert n mode}
 
 /-- `T::Name<{e}, p, ..>`: the terms that index an associated type with
 logical parameters (`gen.assoc`), each a block or a bare name. -/
@@ -2672,7 +2674,10 @@ and normalization query for its associated value. -/
 private partial def iterationProjection (receiver : Ty) (protocol member : String) : B (Except String (Option Ty)) := do
   let cx ← read
   let some key := cx.w.lang.get? protocol | return .error "missing standard iteration protocol"
-  return Queries.protocolMember cx.w (← scope) (← bounds) key member receiver
+  let available ← bounds
+  match Queries.protocolMember cx.w (← scope) available key member receiver with
+  | .ok value => return .ok value
+  | .error _ => return .ok (cx.project available key member receiver)
 
 /-- Give each number in `t` that nothing has fixed its default: `i32`, or
 `f64` (`types.primitive`). -/
@@ -2710,17 +2715,6 @@ partial def recordNext (n : Nat) (item : Ty) : B Unit := do
   let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "next") | return
   if let .adt k _ := w.fns[i]!.ret then record inTok (.adt k [item])
 
-private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
-  let receiver ← zonk receiver
-  let .ok direct ← iterationProjection receiver "iterator" "Item" | return .unknown
-  if let some item := direct then return item
-  let .ok owned ← iterationProjection receiver "consume" "IntoIter" | return .unknown
-  if let some iter := owned then
-    let .ok result ← iterationProjection iter "iterator" "Item" | return .unknown
-    if let some item := result then return item
-  report "P0225" head
-  return .error
-
 partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let parts := f.nodes n
@@ -2732,38 +2726,28 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let els := rest[2]?
   let elem ← match head with
     | some h =>
-      if f.kind h == "RefExpr" then
-        -- `for x in &mut it` steps the iterator `it` in place
-        -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
-        let t ← expr (f.nodes h)[0]! none
-        if f.has h "Mut" then
-          if let some item ← unsettledRange t then
-            recordNext n item
-            pure item
-          else
-          settleNumbers t
-          let r ← zonk t
-          match ← iterationProjection r "iterator" "Item" with
-          | .ok (some item) =>
-            recordNext n item
-            pure item
-          | _ => pure .unknown
-        else pure .unknown
+      -- A borrowed head steps an existing mutable iterator in place.
+      -- Conversions and lending scopes are always explicit.
+      let borrowed := f.kind h == "RefExpr"
+      let source := if borrowed then (f.nodes h)[0]! else h
+      let r ← expr source none
+      if borrowed && (!f.has h "Mut" || !(← isPlaceExpr source) ||
+          (← get).resultModes[source]? == some .val) then
+        report "P0225" h
+        pure .error
       else
-        -- the iterator is chosen at the head: a number nothing has fixed
-        -- takes its default (`types.primitive`, `ops.range`), but for a
-        -- range's ends, which its item's uses may fix
-        let r ← expr h none
+        if borrowed then changeable source source
         if let some item ← unsettledRange r then
           recordNext n item
           pure item
         else
-        settleNumbers r
-        match ← iterationProjection (← zonk r) "iterator" "Item" with
-        | .ok (some item) =>
-          recordNext n item
-          pure item
-        | _ => iterationItem h r
+          settleNumbers r
+          match ← iterationProjection (← zonk r) "iterator" "Item" with
+          | .ok (some item) =>
+            recordNext n item
+            pure item
+          | .ok none => report "P0225" h; pure .error
+          | .error _ => pure .unknown
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
@@ -3534,6 +3518,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0203" tok
       unknownArgs n
       return .error
+    if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text tok) then
+      report "P0229" tok
+      return .error
     let sc := (← scope)
     for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
     let receiver := readTy w sc receiver
@@ -3654,6 +3641,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         let qualifier := toks[toks.size - 2]!
         if let .item key ← nameOf qualifier then
           if w.kinds[key]? == some "TraitItem" then
+            if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text last) then
+              report "P0229" last
+              return .error
             let some member := ((w.traitMembers[key]?).getD #[]).find?
                 (fun i => w.fns[i]!.name == f.text last) | do
               report "P0203" last
@@ -4928,6 +4918,28 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
   | .adt k _ => (w.adts[k]?).isNone || selected ()
   | _ => selected ()
 
+/-- Resolve a projection from declared bounds or the unique applicable
+implementation. Keep the head substitution when reading the definition. -/
+def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
+    (available : Array TraitApplication) (key member : String) (receiver : Ty) : Option Ty := do
+  let mut roots := available
+  if let .assoc owner name args := receiver then
+    roots := roots ++ (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
+  let assumed := assume w tb s roots.toList #[]
+  if assumed.contains {key, receiver} then return .assoc key member [receiver]
+  let classes := Queries.instanceClasses w sc available
+  let mut found := none
+  for ix in tb.byTrait.getD key #[] do
+    let inst := w.instances[ix]!
+    if !inst.application.arguments.isEmpty then continue
+    let some sub := matchTy inst.application.receiver receiver (Array.replicate inst.generics.size none) | continue
+    let some args := sub.mapM id | continue
+    if !classes inst args || !tb.bounds[ix]!.all (fun b =>
+        holdsWith classes w tb s assumed (substApp args b) 257) then continue
+    if found.isSome then return ← none
+    found := some ((← implAssociatedValue w inst member).subst args)
+  found
+
 end Founded
 
 /-- Logical equivalence uses the same implementation and prerequisite
@@ -5234,7 +5246,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let _ ← exprR b (some s.ret) true
     finishChecks w tb s sc
     if runtime.isSome then unusedLocals
-  let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
+  let ((), st) := (run { w, fi := s.file, sig := s, sc, project := Founded.project w tb sc s }).run {}
   match st.unsupported with
   | some why => some (.error why)
   | none =>
@@ -5318,7 +5330,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0229", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

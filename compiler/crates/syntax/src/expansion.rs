@@ -130,6 +130,17 @@ impl Tokens {
         tree: &mut Tree,
         storage: &mut String,
     ) -> Result<(), Vec<crate::Diagnostic>> {
+        self.append_in_mode(tree, storage, false)
+    }
+
+    // Derives use loose-file imports. Closure expansion can splice module
+    // paths and nested direct captures from the original source.
+    fn append_in_mode(
+        self,
+        tree: &mut Tree,
+        storage: &mut String,
+        modules: bool,
+    ) -> Result<(), Vec<crate::Diagnostic>> {
         if self.is_empty() {
             return Ok(());
         }
@@ -147,8 +158,8 @@ impl Tokens {
             end,
         });
         let mut parser = P::new(&backing, &tokens, vec![]);
-        parser.explicit_modules = true;
-        parser.direct_captures = true;
+        parser.explicit_modules = modules;
+        parser.direct_captures = modules;
         parser.file();
         let (suffix, errors) = parser.finish();
         if !errors.is_empty() {
@@ -277,7 +288,7 @@ pub fn expand_expressions(
         elem.next = indices[old.next as usize];
     }
     source.push_str(&text[prev as usize..]);
-    if suffix.append_items(&mut tree, &mut source).is_err() {
+    if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
         return false;
     }
     for (at, _) in parsed.ordinals.iter_mut().flatten() {
