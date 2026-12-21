@@ -2914,7 +2914,7 @@ impl Heap {
     logic fn cell_take_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
         h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))))
         -> @((m.tags)(a.addr().blk) === typeid<Heap>()
-            && foundation::typed::take(m, a, v, cp, with_rec(m, a, Option::None))
+            && typed::take(m, a, v, cp, with_rec(m, a, Option::None))
             && <Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::None)), rest)))
     {
         let h2: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellPart::Whole(sz, al, Option::Some(rec_of(v, cp)))), rest))) = h;
