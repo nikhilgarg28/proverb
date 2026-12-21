@@ -517,14 +517,6 @@ fn measured_imports(
     proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
 }
 
-fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
-    if path.is_dir() {
-        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
-    } else {
-        proverb_resolve::PackageSource::read_file(path)
-    }
-}
-
 /// One measurement of name resolution on the organized package in `dir`,
 /// with the standard library. Reading and parsing are not measured.
 fn one_imports(dir: &Path, threads: usize, runs: usize) -> bool {
