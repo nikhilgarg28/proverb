@@ -853,9 +853,7 @@ pub logic fn set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> List<T> {
     }
 }
 
-// Whether every element of `l` is `x`. (`n` copies of `x` are the list of
-// length `n` for which this holds; a generic fn with a measure does not
-// elaborate yet, so there is no `repeat`.)
+// Whether every element of `l` is `x`.
 pub logic fn every_is<T: Logical + Copy>(l: List<T>, x: T) -> Prop {
     match l {
         List::Nil => true,
@@ -879,6 +877,93 @@ pub logic fn every_prepend<A: Logical + Copy>(x: A, xs: List<A>, h: @(every_is(x
     -> @(every_is(List::Cons(x, xs), x))
 {
     rewrite every_is(List::Cons(x, xs), x) => unfold!(every_is(List::Cons(x, xs), x));
+    _
+}
+
+// Recursion by a numeric measure produces a list of positions. The
+// polymorphic part recurses structurally on this erased list.
+#[decreases(n)]
+logic fn positions(n: Nat) -> List<Nat> {
+    if decide!(n === 0) { List::Nil } else {
+        let dec: @(pred(n) + 1 === n) = pred_pos(n, _);
+        List::Cons(n, positions(pred(n)))
+    }
+}
+
+logic fn positions_step(m: Nat)
+    -> @(positions(m + 1) === List::Cons(m + 1, positions(m)))
+{
+    rewrite positions(m + 1) => unfold!(positions(m + 1));
+    _
+}
+
+#[decreases(n)]
+logic fn positions_len(n: Nat) -> @(len(positions(n)) === n) {
+    if decide!(n === 0) {
+        rewrite n => 0 by prove!(n === 0);
+        rewrite positions(0) => unfold!(positions(0));
+        len_nil<Nat>()
+    } else {
+        let m: Nat = pred(n);
+        let dec: @(pred(n) + 1 === n) = pred_pos(n, _);
+        let ih: @(len(positions(m)) === m) = positions_len(m);
+        let eq: @(m + 1 === n) = dec;
+        let step: @(positions(n) === List::Cons(n, positions(m))) = {
+            let next: @(positions(m + 1) === List::Cons(m + 1, positions(m))) = positions_step(m);
+            rewrite m + 1 => n by eq;
+            next
+        };
+        rewrite positions(n) => List::Cons(n, positions(m)) by step;
+        rewrite len(List::Cons(n, positions(m))) => len(positions(m)) + 1 by len_cons(n, positions(m));
+        rewrite len(positions(m)) => m by ih;
+        eq
+    }
+}
+
+logic fn fill_positions<A: Logical + Copy>(ps: List<Nat>, x: A) -> List<A> {
+    match ps {
+        List::Nil => List::Nil,
+        List::Cons(_, rest) => List::Cons(x, fill_positions(rest, x)),
+    }
+}
+
+logic fn filled<A: Logical + Copy>(ps: List<Nat>, x: A)
+    -> @(len(fill_positions(ps, x)) === len(ps) && every_is(fill_positions(ps, x), x))
+{
+    match ps {
+        List::Nil => {
+            rewrite fill_positions(List::Nil, x) => unfold!(fill_positions(List::Nil, x));
+            let size: @(len<A>(List::Nil) === 0) = len_nil<A>();
+            let zero: @(len<Nat>(List::Nil) === 0) = len_nil<Nat>();
+            let empty: @(every_is(List::Nil, x)) = every_nil(x);
+            _
+        },
+        List::Cons(i, rest) => {
+            let ih: @(len(fill_positions(rest, x)) === len(rest) && every_is(fill_positions(rest, x), x)) =
+                filled(rest, x);
+            let same: @(every_is(List::Cons(x, fill_positions(rest, x)), x)) =
+                every_prepend(x, fill_positions(rest, x), _);
+            rewrite fill_positions(List::Cons(i, rest), x) => List::Cons(x, fill_positions(rest, x))
+                by prove!(fill_positions(List::Cons(i, rest), x) === unfold!(fill_positions(List::Cons(i, rest), x)));
+            rewrite len(List::Cons(i, rest)) => len(rest) + 1 by len_cons(i, rest);
+            rewrite len(List::Cons(x, fill_positions(rest, x))) => len(fill_positions(rest, x)) + 1
+                by len_cons(x, fill_positions(rest, x));
+            _
+        }
+    }
+}
+
+pub logic fn repeat<A: Logical + Copy>(n: Nat, x: A) -> List<A> {
+    fill_positions(positions(n), x)
+}
+
+pub logic fn repeat_spec<A: Logical + Copy>(n: Nat, x: A)
+    -> @(len(repeat(n, x)) === n && every_is(repeat(n, x), x))
+{
+    let size: @(len(positions(n)) === n) = positions_len(n);
+    let copies: @(len(fill_positions(positions(n), x)) === len(positions(n))
+        && every_is(fill_positions(positions(n), x), x)) = filled(positions(n), x);
+    rewrite repeat(n, x) => unfold!(repeat(n, x));
     _
 }
 
@@ -1183,6 +1268,27 @@ pub logic fn zero_mul(n: Nat) -> @(0 * n === 0) {
         };
         rewrite m + 1 => n by e;
         s
+    }
+}
+
+// Ranges count cells first. The block token records size first.
+#[decreases(n)]
+pub logic fn mul_comm(k: Nat, n: Nat) -> @(k * n === n * k) {
+    if decide!(n === 0) {
+        rewrite n => 0 by prove!(n === 0);
+        rewrite 0 * k => 0 by zero_mul(k);
+        _
+    } else {
+        let m: Nat = n - 1;
+        let e: @(m + 1 === n) = _;
+        let ih: @(k * m === m * k) = mul_comm(k, m);
+        let step: @(k * (m + 1) === (m + 1) * k) = {
+            let left: @(k * (m + 1) === k * m + k) = _;
+            let right: @((m + 1) * k === m * k + k) = succ_mul(m, k);
+            _
+        };
+        rewrite m + 1 => n by e;
+        step
     }
 }
 
