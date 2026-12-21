@@ -31,6 +31,7 @@ fn rewrite(t: &mut Tm, depth: u32, index: &dyn Fn(&Tm) -> Option<u32>) -> Option
             go(f)?;
             go(a)
         }
+        Tm::StoreOf { t } => go(t),
         Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
             go(domain)?;
             rewrite(body, depth + 1, index)
@@ -124,6 +125,7 @@ pub(super) fn visit(t: &Tm, depth: u32, matched: &mut dyn FnMut(&Tm, u32) -> boo
             go(f, 0)?;
             go(a, 0)
         }
+        Tm::StoreOf { t } => go(t, 0),
         Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
             go(domain, 0)?;
             go(body, 1)

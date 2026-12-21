@@ -83,6 +83,7 @@ pub fn key(st: &Store, t: Tm) -> String {
             keys(st, &st.tms_items(arms))
         ),
         View::Model { t, r } => format!("(model {} {})", k(t), k(r)),
+        View::StoreOf { t } => format!("(store_of {})", k(t)),
         View::Unrepresented { what } => format!("(unrepresented {})", n(what)),
         View::Hole { id } => format!("(hole {id})"),
         View::Now { id, x } => format!("(now {id} {})", n(x)),

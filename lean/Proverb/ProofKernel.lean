@@ -265,13 +265,57 @@ function type is in a class when its argument is plain and its result is
 in the class; `PSigma A B` when `A` and each `B x` are; a parameter by its
 hypothesis; `T` itself, inside its own constructors, by the fact being
 computed; and another admitted type by its own fact, applied to its
-arguments. The storable fact assumes `Store` of each type parameter, or,
-when that does not suffice, `Plain` of each one that appears in a
-function argument. The names hold brackets, so no declaration can take
+arguments. The storable fact assumes `Plain` of each type parameter that a
+constructor field takes a function from and `Store` of every other
+(`storeHyps`, read off the declaration, so the core can apply it). The names hold brackets, so no declaration can take
 them. -/
 
 private inductive Cls | plain | store
   deriving BEq
+
+/-- `t` names the bound variable `target`. -/
+private def Term.names (target : Nat) : Term → Bool
+  | .bound i => i == target
+  | .app f a => f.names target || a.names target
+  | .lam d b | .pi d b => d.names target || b.names (target + 1)
+  | .letE a v b => a.names target || v.names target || b.names (target + 1)
+  | _ => false
+
+/-- `t` names the bound variable `target` inside some function argument. -/
+private def Term.inDomain (target : Nat) : Term → Bool
+  | .pi d b => d.names target || b.inDomain (target + 1)
+  | .app f a => f.inDomain target || a.inDomain target
+  | .lam d b => d.inDomain target || b.inDomain (target + 1)
+  | .letE a v b => a.inDomain target || v.inDomain target || b.inDomain (target + 1)
+  | _ => false
+
+/-- A constructor's field types, each with the index of the parameter `k`
+seen from it. -/
+private def Term.fieldsFrom (nparams k : Nat) (ctor : Term) : List (Nat × Term) :=
+  let rec params : Nat → Term → Term
+    | 0, t => t
+    | n + 1, .pi _ b => params n b
+    | _, t => t
+  let rec go (target : Nat) : Term → List (Nat × Term)
+    | .pi a b => (target, a) :: go (target + 1) b
+    | _ => []
+  go (nparams - 1 - k) (params nparams ctor)
+
+/-- The hypotheses of the storable closure fact of `i` (`Store[T]`), for
+each parameter: none for one that is not a type, `Plain` for a type
+parameter some constructor field takes a function from, `Store` for any
+other. The plain fact assumes `Plain` of every type parameter. The rule is
+read off the declaration, so the core builds the same arguments. -/
+def storeHyps (i : Inductive) : List (Option Bool) :=
+  let rec domains : Nat → Term → List Bool
+    | 0, _ => []
+    | n + 1, .pi (.sort 1) b => true :: domains n b
+    | n + 1, .pi _ b => false :: domains n b
+    | _, _ => []
+  (domains i.params i.type).zipIdx.map fun (isType, k) =>
+    if !isType then none
+    else some (i.ctors.any fun c =>
+      (c.type.fieldsFrom i.params k).any fun (t, a) => a.inDomain t)
 
 private def Cls.name : Cls → String | .plain => "Plain" | .store => "Store"
 
@@ -339,15 +383,6 @@ private partial def holds (env : Environment) (facts : List (Name × Facts)) (se
           | none => false
       | _ => false
 
-/-- `e` mentions the free variable `x` inside some function argument. -/
-private partial def inDomain (x : FVarId) : Expr → Bool
-  | .forallE _ a b _ => a.containsFVar x || inDomain x b
-  | .app f a => inDomain x f || inDomain x a
-  | .lam _ a b _ => inDomain x a || inDomain x b
-  | .letE _ a v b _ => inDomain x a || inDomain x v || inDomain x b
-  | .mdata _ e => inDomain x e
-  | _ => false
-
 /-- The fields' types of a constructor type, under the parameters `ps`, as
 the context grows with each field. -/
 private def fields (lctx : LocalContext) (ps : Array Expr) (nparams : Nat) (ctorTy : Expr) :
@@ -373,8 +408,10 @@ private def fields (lctx : LocalContext) (ps : Array Expr) (nparams : Nat) (ctor
 
 /-- The closure facts of the admitted inductive `name`, as axioms to add,
 and its hypotheses. -/
-private def closureFacts (env : Environment) (facts : List (Name × Facts)) (name : String)
-    (nparams : Nat) : Facts × List (String × Expr) := Id.run do
+private def closureFacts (env : Environment) (facts : List (Name × Facts)) (decl : Inductive) :
+    Facts × List (String × Expr) := Id.run do
+  let name := decl.name
+  let nparams := decl.params
   let self := declName name
   let some info := env.find? self | return ({}, [])
   let some (.inductInfo ind) := some info | return ({}, [])
@@ -402,14 +439,9 @@ private def closureFacts (env : Environment) (facts : List (Name × Facts)) (nam
     let assumed := (ps.toList.zip hyps).filterMap fun (p, h) => h.map (p.fvarId!, ·)
     ctorFields.all fun (lctx, depth, a) => holds env facts self assumed lctx depth c a
   let plainHyps : Hyps := ps.toList.map fun p => if isType p then some .plain else none
-  let storeAll : Hyps := ps.toList.map fun p => if isType p then some .store else none
-  let storeMixed : Hyps := ps.toList.map fun p =>
-    if !isType p then none
-    else if ctorFields.any (fun (_, _, a) => inDomain p.fvarId! a) then some .plain
-    else some .store
+  let storeHyps : Hyps := (storeHyps decl).map (·.map fun plain => if plain then .plain else .store)
   let plain := if attempt .plain plainHyps then some plainHyps else none
-  let store := if attempt .store storeAll then some storeAll
-    else if attempt .store storeMixed then some storeMixed else none
+  let store := if storeHyps.length == ps.size && attempt .store storeHyps then some storeHyps else none
   let statement (c : Cls) (hyps : Hyps) : Expr := Id.run do
     let mut body : Expr := .app (.const (declName c.name) []) (mkAppN (.const self []) ps)
     -- hypotheses, innermost last
@@ -466,7 +498,7 @@ private def admitInductive (s : Admitting) (reserved : List String) (i : Inducti
   let recs := (i.name ++ ".rec") :: auxRecs
   taken := taken ++ names ++ recs
   known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
-  let (fs, axioms) := closureFacts env s.facts i.name i.params
+  let (fs, axioms) := closureFacts env s.facts i
   for (n, ty) in axioms do
     let decl := Declaration.axiomDecl { name := declName n, levelParams := [], type := ty, isUnsafe := false }
     env ← match env.addDeclCore 0 0 decl none with

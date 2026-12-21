@@ -114,6 +114,9 @@ pub enum View {
         t: TmId,
         r: TmId,
     },
+    StoreOf {
+        t: TmId,
+    },
     Unrepresented {
         what: Sym,
     },
@@ -194,6 +197,7 @@ impl Terms for Store {
                 node(tag::CASES, [s.0.0, t.0.0, l.list.0])
             }
             View::Model { t, r } => node(tag::MODEL, [t.0.0, r.0.0, 0]),
+            View::StoreOf { t } => node(tag::STORE_OF, [t.0.0, 0, 0]),
             View::Unrepresented { what } => node(tag::UNREPRESENTED, [what.0, 0, 0]),
             View::Hole { id } => node(tag::HOLE, [id, 0, 0]),
             View::Now { id, x } => node(tag::NOW, [id, x.0, 0]),
@@ -272,6 +276,7 @@ impl Terms for Store {
                 }
             }
             tag::MODEL => View::Model { t: id(a), r: id(b) },
+            tag::STORE_OF => View::StoreOf { t: id(a) },
             tag::UNREPRESENTED => View::Unrepresented { what: Sym(a) },
             tag::HOLE => View::Hole { id: a },
             tag::NOW => View::Now { id: a, x: Sym(b) },
@@ -427,6 +432,9 @@ pub mod mk {
     pub fn model(st: &mut Store, t: TmId, r: TmId) -> TmId {
         st.tm(View::Model { t, r })
     }
+    pub fn store_of(st: &mut Store, t: TmId) -> TmId {
+        st.tm(View::StoreOf { t })
+    }
     pub fn unrepresented(st: &mut Store, what: &str) -> TmId {
         let what = st.sym(what);
         st.tm(View::Unrepresented { what })
@@ -581,6 +589,10 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
             let (t, r) = (intern(s, t)?, intern(s, r)?);
             s.tm(View::Model { t, r })
         }
+        Tm::StoreOf { t } => {
+            let t = intern(s, t)?;
+            s.tm(View::StoreOf { t })
+        }
         Tm::Unrepresented { what } => {
             let what = s.sym(what);
             s.tm(View::Unrepresented { what })
@@ -699,6 +711,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             arms: all(arms),
         },
         View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
+        View::StoreOf { t } => Tm::StoreOf { t: bx(t) },
         View::Unrepresented { what } => Tm::Unrepresented { what: name(what) },
         View::Hole { id } => Tm::Hole { id },
         View::Now { id, x } => Tm::Now { id, x: name(x) },
@@ -921,6 +934,9 @@ pub fn map_children<E>(
                 r: f(st, r, false)?,
             }
         }
+        View::StoreOf { t } => View::StoreOf {
+            t: f(st, t, false)?,
+        },
         _ => return Ok(t),
     };
     Ok(if w == v { t } else { st.tm(w) })

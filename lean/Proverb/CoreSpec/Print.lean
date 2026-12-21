@@ -91,6 +91,7 @@ partial def raw : KTm → String
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
   | .cases _ t R u arms => "cases " ++ atom t ++ " : " ++ atom R ++ (if u == 1 then "" else " in Sort " ++ toString u) ++ " {" ++ commas (arms.toList.map term) ++ "}"
   | .model t R => "model " ++ atom t ++ " : " ++ atom R
+  | .storeOf T => "store_of " ++ atom T
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
   | .hole i => s!"?{i}"
   | .now i x => s!"now{i}({x})"

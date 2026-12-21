@@ -154,6 +154,16 @@ pub struct Env {
     /// with a field whose model is not represented, has none.
     pub models: LayeredMap<String, LogicalAdt>,
     pub model_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
+    /// The logical structs and enums as the kernel declares them, built
+    /// once from `logical_adts`: their declarations take them from here,
+    /// and a proof that a type is storable reads which classes each one
+    /// asks of its parameters (`logic.store`).
+    #[serde(default)]
+    pub logical_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
+    /// `model_inductives` and `logical_inductives` together: what lowering
+    /// a closed term may name.
+    #[serde(default)]
+    pub kernel_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
@@ -244,7 +254,7 @@ pub struct Env {
     /// Each implementation's associated types, by name: the snapshot type,
     /// model type and model function a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
-    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 3])>>,
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 4])>>,
     /// Run-time proof parameters by function path. A caller uses their
     /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
@@ -324,6 +334,8 @@ impl Env {
         self.adts.0.freeze();
         self.adts.1.freeze();
         self.model_inductives.freeze();
+        self.logical_inductives.freeze();
+        self.kernel_inductives.freeze();
         self.members.freeze();
         self.structs.freeze();
         self.perms.freeze();
@@ -781,6 +793,8 @@ impl Env {
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
             model_inductives: LayeredVec::new(),
+            logical_inductives: LayeredVec::new(),
+            kernel_inductives: LayeredVec::new(),
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
             gives: LayeredMap::new(),
@@ -1399,6 +1413,7 @@ impl Env {
                 break;
             }
         }
+        env.declare_logical_inductives(&aggregates);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -2065,7 +2080,7 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed_at(&env.model_inductives, t).or_else(|_| {
+                c::tree::lower_closed_at(&env.kernel_inductives, t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -2127,7 +2142,10 @@ fn elaborate_with_reads(
             else {
                 return unsupported(d.node, "a bound type that is not Core's");
             };
-            let d = tys.inductive_from(&core, &adt.params, ctors?)?;
+            let d = match env.logical_inductives.iter().find(|i| i.name == core) {
+                Some(i) => i.clone(),
+                None => tys.inductive_from(&core, &adt.params, ctors?)?,
+            };
             Ok(Elaborated::Bound(vec![(
                 core,
                 c::BoundDecl::Inductive { d },
@@ -2137,9 +2155,11 @@ fn elaborate_with_reads(
             if !s.indices.is_empty() {
                 return unsupported(d.node, "a logical struct with indices");
             }
-            Ok(Elaborated::Inductive(tys.inductive(&name)?))
+            Ok(Elaborated::Inductive(tys.declared_inductive(&name)?))
         }
-        t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
+        t::DeclKind::Enum(e) if e.logical => {
+            Ok(Elaborated::Inductive(tys.declared_inductive(&name)?))
+        }
         t::DeclKind::Struct(s) => {
             // an index keys the struct's type, outside its fields' values:
             // an opaque key (`types.logical.opaque`) or a logical parameter
@@ -3578,7 +3598,7 @@ fn fill_definitions(
             }
         }?;
         let lower = |t: &c::TmTree| {
-            c::tree::lower_closed_at(&env.model_inductives, t)
+            c::tree::lower_closed_at(&env.kernel_inductives, t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {

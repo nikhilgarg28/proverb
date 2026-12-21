@@ -77,6 +77,11 @@ inductive KTm where
   to the variants in order (one for a struct), each taking the models of
   the variant's fields (`EnumModel.modelTerm`). -/
   | model (t : KTm) (R : KTm)
+  /-- `store_of T`: a proof that `T`, a type in `Type`, is storable
+  (`logic.store`). The kernel builds it from `T`'s structure with the
+  memory prelude's closure facts and each admitted type's own, and checks
+  it as any proof. -/
+  | storeOf (type : KTm)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
   /-- A proof left for the checker to find (`elab.hole`): elaboration
@@ -143,6 +148,7 @@ def KTm.key : KTm → String
   | .shapeTy s => s!"(shape {s.key})"
   | .cases s t R u arms => s!"(cases {s.key} {t.key} {R.key} {u}{arms.key})"
   | .model t R => s!"(model {t.key} {R.key})"
+  | .storeOf T => s!"(store_of {T.key})"
   | .unrepresented w => s!"(unrepresented {keyName w})"
   | .hole i => s!"(hole {i})"
   | .now i x => s!"(now {i} {keyName x})"
@@ -198,6 +204,7 @@ def KTm.subst (σ : List (String × KTm)) : KTm → KTm
   | .shapeTy s => .shapeTy (s.subst σ)
   | .cases s t R u arms => .cases (s.subst σ) (t.subst σ) (R.subst σ) u (arms.subst σ)
   | .model t R => .model (t.subst σ) (R.subst σ)
+  | .storeOf T => .storeOf (T.subst σ)
   | t => t
 def KTms.subst (σ : List (String × KTm)) : KTms → KTms
   | .nil => .nil
@@ -225,6 +232,7 @@ def KTm.anyVar (p : String → Bool) : KTm → Bool
   | .shapeTy s => s.anyVar p
   | .cases s t R _ arms => s.anyVar p || t.anyVar p || R.anyVar p || arms.anyVar p
   | .model t R => t.anyVar p || R.anyVar p
+  | .storeOf T => T.anyVar p
   | _ => false
 def KTms.anyVar (p : String → Bool) : KTms → Bool
   | .nil => false
@@ -250,6 +258,7 @@ def KTm.loose (d : Nat) : KTm → Bool
   | .shapeTy s => s.loose d
   | .cases s t R _ arms => s.loose d || t.loose d || R.loose d || arms.loose d
   | .model t R => t.loose d || R.loose d
+  | .storeOf T => T.loose d
   | _ => false
 def KTms.loose (d : Nat) : KTms → Bool
   | .nil => false
@@ -278,6 +287,7 @@ def KTm.boundBelow (n d : Nat) : KTm → Bool
   | .shapeTy s => s.boundBelow n d
   | .cases s t R _ arms => s.boundBelow n d || t.boundBelow n d || R.boundBelow n d || arms.boundBelow n d
   | .model t R => t.boundBelow n d || R.boundBelow n d
+  | .storeOf T => T.boundBelow n d
   | _ => false
 def KTms.boundBelow (n d : Nat) : KTms → Bool
   | .nil => false
@@ -309,6 +319,7 @@ def KTm.lift (k c : Nat) : KTm → KTm
   | .shapeTy s => .shapeTy (s.lift k c)
   | .cases s t R u arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) u (arms.lift k c)
   | .model t R => .model (t.lift k c) (R.lift k c)
+  | .storeOf T => .storeOf (T.lift k c)
   | t => t
 def KTms.lift (k c : Nat) : KTms → KTms
   | .nil => .nil
@@ -341,6 +352,7 @@ def KTm.drop (k c : Nat) : KTm → KTm
   | .shapeTy s => .shapeTy (s.drop k c)
   | .cases s t R u arms => .cases (s.drop k c) (t.drop k c) (R.drop k c) u (arms.drop k c)
   | .model t R => .model (t.drop k c) (R.drop k c)
+  | .storeOf T => .storeOf (T.drop k c)
   | t => t
 def KTms.drop (k c : Nat) : KTms → KTms
   | .nil => .nil
@@ -373,6 +385,7 @@ def KTm.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTm → KTm
   | .shapeTy s => .shapeTy (s.mapFree f d)
   | .cases s t R u arms => .cases (s.mapFree f d) (t.mapFree f d) (R.mapFree f d) u (arms.mapFree f d)
   | .model t R => .model (t.mapFree f d) (R.mapFree f d)
+  | .storeOf T => .storeOf (T.mapFree f d)
   | t => t
 def KTms.mapFree (f : Nat → Nat → KTm) (d : Nat) : KTms → KTms
   | .nil => .nil
@@ -406,6 +419,7 @@ def KTm.instNames (σ : List (String × KTm)) (d : Nat) : KTm → KTm
   | .shapeTy s => .shapeTy (s.instNames σ d)
   | .cases s t R u arms => .cases (s.instNames σ d) (t.instNames σ d) (R.instNames σ d) u (arms.instNames σ d)
   | .model t R => .model (t.instNames σ d) (R.instNames σ d)
+  | .storeOf T => .storeOf (T.instNames σ d)
   | t => t
 def KTms.instNames (σ : List (String × KTm)) (d : Nat) : KTms → KTms
   | .nil => .nil
@@ -444,6 +458,7 @@ partial def KTm.abstr (p : String → Bool) (t : KTm) : StateM (List KTm) KTm :=
   | .shapeTy s => return .shapeTy (← s.abstr p)
   | .cases s t R u arms => return .cases (← s.abstr p) (← t.abstr p) (← R.abstr p) u (← arms.abstr p)
   | .model t R => return .model (← t.abstr p) (← R.abstr p)
+  | .storeOf T => return .storeOf (← T.abstr p)
   | t => pure t
 partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
   | .nil => pure .nil
@@ -478,6 +493,7 @@ def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
   | .shapeTy s => .shapeTy (s.fill σ)
   | .cases s t R u arms => .cases (s.fill σ) (t.fill σ) (R.fill σ) u (arms.fill σ)
   | .model t R => .model (t.fill σ) (R.fill σ)
+  | .storeOf T => .storeOf (T.fill σ)
   | t => t
 def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
   | .nil => .nil
@@ -507,6 +523,7 @@ def KTm.holes : KTm → List (Nat × Option String)
   | .shapeTy s => s.holes
   | .cases s t R _ arms => s.holes ++ t.holes ++ R.holes ++ arms.holes
   | .model t R => t.holes ++ R.holes
+  | .storeOf T => T.holes
   | _ => []
 def KTms.holes : KTms → List (Nat × Option String)
   | .nil => []
@@ -1351,6 +1368,11 @@ def modelName (a : String) : String := a ++ "::model"
 models (`logic.model`). -/
 def modelFnName (a : String) : String := a ++ "::model_of"
 
+/-- The logical variable for the proof that `a`'s snapshots are storable
+(`logic.store`): every runtime type is, so every type variable carries
+one, which an instantiation supplies. -/
+def storeName (a : String) : String := a ++ "::store"
+
 deriving instance BEq for CTy, NeedsParam, Proverb.CoreSpec.Bound, Proverb.CoreSpec.TyParam,
   Result, FnSig
 deriving instance BEq for TraitDecl
@@ -2050,6 +2072,15 @@ type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
 
+/-- A proof that `T`'s snapshot type is storable (`logic.store`): a type
+variable's is its own proof variable, any other type's `store_of` its
+snapshot type, which the kernel builds from the snapshot's shape. -/
+def storeProof (P : Program) (T : Ty) : KTm :=
+  match normTy P T with
+  | .param a => .var (storeName a)
+  | .assoc I N (.param a :: args) _ => .var (storeName (assocName a (boundKey P a I args) N))
+  | _ => .storeOf (image P T)
+
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
@@ -2076,7 +2107,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
     -- variables, applied to the snapshot (`types.logical.model.replace`)
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
-        [image P U, modelImage P U, modelFnF P k U]
+        [image P U, modelImage P U, modelFnF P k U, storeProof P U]
       let dom := match shapeOfTy P fuel T' with
         | some s => .shapeTy s
         | none => image P T'
@@ -2096,16 +2127,18 @@ def modelFnF (P : Program) : Nat → Ty → KTm
 
 def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
-/-- A type variable's snapshot type, model type and model function, each a
-type in `Type` but the function. -/
+/-- A type variable's snapshot type, model type, model function and proof
+that its snapshots are storable, each a type in `Type` but the last two. -/
 def typeVarContext (v : String) : List (String × KTy) :=
   [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
-   (modelFnName v, .ty (.pi (.var v) (.var (modelName v))))]
+   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))),
+   (storeName v, .ty (.app (c "Store") (.var v)))]
 
 /-- What a type variable `v` instantiated at `T` replaces: its snapshot
 type, model type and model function. -/
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
-  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)]
+  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T),
+   (storeName v, storeProof P T)]
 
 /-- Type arguments as terms for every logical variable of the type
 parameters `params`: snapshot types, model types and model functions,
@@ -2250,11 +2283,79 @@ private def varIndex (names : List String) (depth : Nat) (x : String) : Except S
   | some i => pure (i + depth)
   | none => throw s!"no logical variable {x} in scope"
 
+/-- A term's head and arguments. -/
+private def kspine (t : KTerm) : KTerm × List KTerm :=
+  let rec go : KTerm → List KTerm → KTerm × List KTerm
+    | .app f a, xs => go f (a :: xs)
+    | f, xs => (f, xs)
+  go t []
+
+/-- A proof that the kernel type `T` is in a class (`logic.store`):
+`Plain` when `plain`, else `Store`. It is built from `T`'s structure by the
+memory prelude's closure facts and each admitted type's own
+(`ProofKernel.storeHyps`), as `store_of` asks; the kernel checks it like
+any proof. `var i` is the proof for the context's variable `i`, a type
+variable's own, where `T` stands. A function from an equation, a
+snapshot's marker, is a function from a proposition. -/
+partial def classProof (inds : List ProofKernel.Inductive) (var : Nat → Option KTerm)
+    (plain : Bool) (T : KTerm) : Except String KTerm := do
+  let cls := if plain then "Plain" else "Store"
+  let lift (p : KTerm) : KTerm := if plain then p else kapps (kc "Plain.store") [T, p]
+  -- the same, of a type under one more binder
+  let under (b : KTerm) : Except String KTerm :=
+    classProof inds (fun i => if i == 0 then none else (var (i - 1)).map (RuntimeModel.shift 1)) plain b
+  let fail {α : Type} : Except String α := throw "a proof that this type is storable"
+  match T with
+  | .sort 0 => return lift (kc "Plain.prop")
+  | .constant "Nat" [] => return lift (kc "Plain.nat")
+  | .constant "Int" [] => return lift (kc "Plain.int")
+  | .constant "Bool" [] => return lift (kc "Plain.bool")
+  | .constant "PUnit" [1] => return lift (kc "Plain.unit")
+  | .constant "Val" [] => if plain then fail else return kc "Store.val"
+  | .bound i => match (if plain then none else var i) with
+    | some p => pure p
+    | none => fail
+  | .pi D B =>
+    if (kspine D).1 matches .constant "Eq" _ then
+      return kapps (kc s!"{cls}.prop_pi") [D, .lam D B, .lam D (← under B)]
+    else
+      return kapps (kc s!"{cls}.pi") [D, .lam D B, ← classProof inds var true D, .lam D (← under B)]
+  | _ =>
+    match kspine T with
+    | (.constant "PSigma" [1, 1], [A, F@(.lam _ body)]) =>
+      -- an enum's payload: by cases on the tag
+      let each ← match A, kspine body with
+        | .constant "Bool" [], (.constant "Bool.rec" [2], [_, first, rest, .bound 0]) =>
+          let motive : KTerm := .lam (kc "Bool") (.app (kc cls) (.app (RuntimeModel.shift 2 F) (.bound 0)))
+          pure (kapps (kc "Bool.rec" [0]) [motive, ← under first, ← under rest, .bound 0])
+        | _, _ => under body
+      return kapps (kc s!"{cls}.sigma") [A, F, ← classProof inds var plain A, .lam A each]
+    | (.constant "PSigma" [1, 0], [A, F]) =>
+      return kapps (kc s!"{cls}.sigma_prop") [A, F, ← classProof inds var plain A]
+    | (.constant "PSigma" [0, 1], [A, F@(.lam _ body)]) =>
+      return kapps (kc s!"{cls}.prop_sigma") [A, F, .lam A (← under body)]
+    | (.constant C [], args) =>
+      let some i := inds.find? (·.name == C) | fail
+      let hyps := ProofKernel.storeHyps i
+      unless hyps.length == args.length do fail
+      let proofs ← (hyps.zip args).filterMapM fun
+        | (none, _) => pure none
+        | (some needsPlain, a) => some <$> classProof inds var (plain || needsPlain) a
+      return kapps (kc s!"{cls}[{C}]") (args ++ proofs)
+    | _ => fail
+
 mutual
 partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
   | .var x => return .bound (← varIndex names bound.length x)
   | .bound i => pure (.bound i)
+  | .storeOf A => do
+    -- a type variable's proof is its own variable (`storeName`)
+    let var (i : Nat) : Option KTerm := do
+      guard (bound.length ≤ i)
+      let x ← names.reverse[i - bound.length]?
+      (varIndex names bound.length (storeName x)).toOption.map .bound
+    classProof inds var false (← lower inds L names bound A)
   | .sort u => pure (.sort u)
   | .const n us => pure (.constant n us)
   | .app f a => return .app (← lower inds L names bound f) (← lower inds L names bound a)
@@ -3859,7 +3960,7 @@ def Program.check (P : Program) : Chk Unit := do
           (d.indices.map .var))
         | fail "the struct has no snapshot type"
       let args := d.typeParams.flatMap fun a =>
-        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
+        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (storeName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do

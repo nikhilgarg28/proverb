@@ -518,6 +518,7 @@ fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)
             proofs_at(t, u, fills)?;
             proofs_at(r, q, fills)
         }
+        (T::StoreOf { t }, T::StoreOf { t: u }) => proofs_at(t, u, fills),
         _ => None,
     }
 }

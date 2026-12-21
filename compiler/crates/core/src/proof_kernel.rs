@@ -7,6 +7,7 @@
 //! can enter this environment.
 
 mod closure;
+pub(crate) use closure::store_hyps_of;
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
