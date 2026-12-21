@@ -183,6 +183,25 @@ pub logic fn pred(n: Nat) -> Nat {
     ..
 }
 
+// `pred` of a successor, by computation.
+pub logic fn pred_succ(j: Nat) -> @(pred(j + 1) === j) {
+    prove!(pred(j + 1) === j)
+}
+
+// A successor's `pred`, stated over any name for the successor.
+logic fn pred_of_succ(j: Nat, k: Nat, e: @(j + 1 === k)) -> @(pred(k) + 1 === k) {
+    rewrite k => j + 1 by sym(e);
+    let s: @(pred(j + 1) === j) = pred_succ(j);
+    _
+}
+
+// A positive number is one more than its `pred`.
+pub logic fn pred_pos(k: Nat, h: @(1 <= k)) -> @(pred(k) + 1 === k) {
+    let p: @(1 <= k) = h;
+    let j: Nat = k - 1;
+    pred_of_succ(j, k, _)
+}
+
 // Core's unsigned representation at modulus m = 2^max(source width, destination width).
 #[attr(Lang { item: "int.to_bits" })]
 pub logic fn integer_bits(m: Nat, x: Int) -> Nat {
@@ -902,6 +921,17 @@ pub logic fn len_cons<T: Logical + Copy>(x: T, rest: List<T>) -> @(len(List::Con
     prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))))
 }
 
+pub logic fn len_nil<T: Logical + Copy>() -> @(len<T>(List::Nil) === 0) {
+    prove!(len<T>(List::Nil) === unfold!(len<T>(List::Nil)))
+}
+
+pub logic fn take_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(take(List::Cons(x, rest), k) === List::Cons(x, take(rest, pred(k)))) {
+    rewrite take(List::Cons(x, rest), k) => unfold!(take(List::Cons(x, rest), k))
+        by prove!(take(List::Cons(x, rest), k) === unfold!(take(List::Cons(x, rest), k)));
+    rewrite decide!(k === 0) => false by nat_ne_decide(k, 0, _);
+    _
+}
+
 pub logic fn take_nil<T: Logical + Copy>(k: Nat) -> @(take<T>(List::Nil, k) === List::Nil) {
     prove!(take<T>(List::Nil, k) === unfold!(take<T>(List::Nil, k)))
 }
@@ -918,6 +948,13 @@ pub logic fn take_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @
     rewrite take(List::Cons(x, rest), k + 1) => unfold!(take(List::Cons(x, rest), k + 1))
         by prove!(take(List::Cons(x, rest), k + 1) === unfold!(take(List::Cons(x, rest), k + 1)));
     rewrite decide!(k + 1 === 0) => false by nat_ne_decide(k + 1, 0, _);
+    _
+}
+
+pub logic fn skip_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(skip(List::Cons(x, rest), k) === skip(rest, pred(k))) {
+    rewrite skip(List::Cons(x, rest), k) => unfold!(skip(List::Cons(x, rest), k))
+        by prove!(skip(List::Cons(x, rest), k) === unfold!(skip(List::Cons(x, rest), k)));
+    rewrite decide!(k === 0) => false by nat_ne_decide(k, 0, _);
     _
 }
 
@@ -1005,6 +1042,51 @@ pub logic fn succ_mul(k: Nat, n: Nat) -> @((k + 1) * n === k * n + n) {
         let m: Nat = n - 1;
         let e: @(m + 1 === n) = _;
         let s: @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) = succ_step(k, m, succ_mul(k, m));
+        rewrite m + 1 => n by e;
+        s
+    }
+}
+
+// `0 * n` is 0.
+#[decreases(n)]
+pub logic fn zero_mul(n: Nat) -> @(0 * n === 0) {
+    if decide!(n === 0) {
+        let z: @(n === 0) = _;
+        rewrite n => 0 by z;
+        prove!(0 * 0 === 0)
+    } else {
+        let p: @(1 <= n) = _;
+        let m: Nat = n - 1;
+        let e: @(m + 1 === n) = _;
+        let ih: @(0 * m === 0) = zero_mul(m);
+        let s: @(0 * (m + 1) === 0) = {
+            let st: @(0 * (m + 1) === 0 * m + 0) = _;
+            _
+        };
+        rewrite m + 1 => n by e;
+        s
+    }
+}
+
+logic fn add_step(k: Nat, i: Nat, m: Nat, ih: @((k + i) * m === k * m + i * m)) -> @((k + i) * (m + 1) === k * (m + 1) + i * (m + 1)) {
+    let l: @((k + i) * (m + 1) === (k + i) * m + (k + i)) = _;
+    let x: @(k * (m + 1) === k * m + k) = _;
+    let y: @(i * (m + 1) === i * m + i) = _;
+    _
+}
+
+// `*` distributes over `+` on its left.
+#[decreases(n)]
+pub logic fn add_mul(k: Nat, i: Nat, n: Nat) -> @((k + i) * n === k * n + i * n) {
+    if decide!(n === 0) {
+        let z: @(n === 0) = _;
+        rewrite n => 0 by z;
+        prove!((k + i) * 0 === k * 0 + i * 0)
+    } else {
+        let p: @(1 <= n) = _;
+        let m: Nat = n - 1;
+        let e: @(m + 1 === n) = _;
+        let s: @((k + i) * (m + 1) === k * (m + 1) + i * (m + 1)) = add_step(k, i, m, add_mul(k, i, m));
         rewrite m + 1 => n by e;
         s
     }

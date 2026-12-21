@@ -6,7 +6,7 @@
 // typed operations read and write records, and fault, by layer 0's rules,
 // only on a block that is not live.
 
-use foundation::logical::Nat;
+use foundation::logical::{Nat, add_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, Store, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
@@ -38,6 +38,36 @@ impl Loc {
             cell: self.cell + i,
         }
     }
+
+    // Element 0 of a run is where the run starts.
+    pub logic fn elem_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
+        rewrite a.elem<T>(0) => unfold!(a.elem<T>(0)) by prove!(a.elem<T>(0) === unfold!(a.elem<T>(0)));
+        let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
+        let m: @(Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() }, cell: a.cell + 0 }
+            === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) =
+            loc_parts(a.addr.blk, a.addr.off + 0 * layout_size<T>(), a.addr.off, a.cell + 0, a.cell, _, _);
+        trans(m, sym(loc_eta(a)))
+    }
+
+    // Element `i` of the run from element `k` is element `k + i`.
+    pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)) {
+        rewrite a.elem<T>(k).elem<T>(i) => unfold!(a.elem<T>(k).elem<T>(i))
+            by prove!(a.elem<T>(k).elem<T>(i) === unfold!(a.elem<T>(k).elem<T>(i)));
+        rewrite a.elem<T>(k + i) => unfold!(a.elem<T>(k + i)) by prove!(a.elem<T>(k + i) === unfold!(a.elem<T>(k + i)));
+        rewrite a.elem<T>(k) => unfold!(a.elem<T>(k)) by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
+        let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) = add_mul(k, i, layout_size<T>());
+        loc_parts(a.addr.blk, a.addr.off + k * layout_size<T>() + i * layout_size<T>(), a.addr.off + (k + i) * layout_size<T>(),
+            a.cell + k + i, a.cell + (k + i), _, _)
+    }
+}
+
+// Equal offsets and cells in one block are one location.
+logic fn loc_parts(b: Nat, o1: Nat, o2: Nat, c1: Nat, c2: Nat, e1: @(o1 === o2), e2: @(c1 === c2))
+    -> @(Loc { addr: Addr { blk: b, off: o1 }, cell: c1 } === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 })
+{
+    rewrite o1 => o2 by e1;
+    rewrite c1 => c2 by e2;
+    _
 }
 
 // Cell `k` of block `blk` cut into cells of `size` bytes from offset 0:
