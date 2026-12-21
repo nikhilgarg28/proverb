@@ -8472,3 +8472,48 @@ fn main() {}
         text(&forged)
     );
 }
+
+// RFC 0094 owns the paper cases on #349. Exercise their unchanged source
+// on this implementation branch, including the proof checker.
+#[test]
+fn logical_constants_in_claim_indices_and_proofs() {
+    for (source, diagnostic) in [
+        (
+            include_str!("const-logical/index-names-constant.accept.prvb"),
+            None,
+        ),
+        (
+            include_str!("const-logical/initializer-calls-logic-fn.accept.prvb"),
+            None,
+        ),
+        (
+            include_str!("const-logical/value-in-logic.accept.prvb"),
+            None,
+        ),
+        (
+            include_str!("const-logical/index-other-constant.reject.prvb"),
+            Some("P0200"),
+        ),
+        (
+            include_str!("const-logical/initializer-calls-runtime-fn.reject.prvb"),
+            Some("P0230"),
+        ),
+        (
+            include_str!("const-logical/unfold-wrong-value.reject.prvb"),
+            Some("P0312"),
+        ),
+    ] {
+        let w = Workspace::new();
+        w.write("main.prvb", source);
+        let result = w.run(&["check", "--loose", "main.prvb"]);
+        if let Some(code) = diagnostic {
+            assert!(
+                !result.status.success() && text(&result).contains(code),
+                "{source}\n{}",
+                text(&result)
+            );
+        } else {
+            success(result);
+        }
+    }
+}

@@ -12,9 +12,6 @@ conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
 conservative-extern/ordinary-callback.reject.prvb:7 P0200: reported
 conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
 const-item/const-not-literal.reject.prvb:7 P0262: not yet: the compiler cannot yet emit this initializer
-const-logical/index-other-constant.reject.prvb:13 P0200: reported
-const-logical/initializer-calls-runtime-fn.reject.prvb:7 P0230: reported
-const-logical/unfold-wrong-value.reject.prvb:8 P0312: reported
 core-case-consume/generic-enum-matched.reject.prvb:8 P0305: wrong: accepted
 core-case-consume/linear-payload-not-dropped.reject.prvb:7 P0311: wrong: reports P0225
 core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
