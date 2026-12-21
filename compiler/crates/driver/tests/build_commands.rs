@@ -9251,6 +9251,48 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 }
 
 #[test]
+fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scoped_mapper\"\n");
+    for (source, code) in [
+        (
+            r#"
+fn main() -> u32 needs(Abort) {
+    let n = 20u32;
+    let mapped = using n.lend() as r {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    };
+    mapped.sum()
+}
+"#,
+            "P0234",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let other = 1u32;
+    using other.lend() as _ {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{source}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
 fn callback_loans_use_public_spec_and_check_implementation() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

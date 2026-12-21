@@ -786,7 +786,7 @@ impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, 
     }
 
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -1759,7 +1759,7 @@ impl<A, I: Back<A> + ExactSize, C, F: Pairing<usize, A, C>> Back<C> for Enumerat
     }
 }
 
-impl<A, B, I: Back<A>, F: Mapper<A, Output = B>> Back<B> for Map<I, F, A, B> {
+impl<A, B, I: Back<A>, F: Mapper<A, Output = B, Needs = ()>> Back<B> for Map<I, F, A, B> {
     fn next_back(&mut self) -> Option<B> {
         match self.source.next_back() {
             None => None,

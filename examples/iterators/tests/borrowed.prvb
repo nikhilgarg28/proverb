@@ -494,3 +494,11 @@ fn borrowed_short_circuit() needs(Abort) {
     assert(seen == 2u32);
     assert(cursor.next() == Some(3u32));
 }
+
+#[test]
+fn scoped_capture_supplies_a_user_defined_callback_permission() needs(Abort) {
+    let n = 1u32;
+    using n.lend() as r {
+        assert(run_action([r] |x| x.wrapping_add(r.get())) == 42u32);
+    }
+}

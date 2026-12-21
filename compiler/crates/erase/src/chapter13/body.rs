@@ -558,10 +558,26 @@ impl Fx<'_, '_> {
                     if !self.rty(et)?.is_runtime() {
                         continue;
                     }
-                    let PlaceL::Whole(path, _) = self.place(p)? else {
-                        return Err(unsupported("a part of a tuple of places that is not whole"));
+                    let path = match self.place(p)? {
+                        PlaceL::Whole(path, _) => path,
+                        // A shared unit parameter splits into zero arguments. When
+                        // forwarded inside another tuple it needs a unit address.
+                        PlaceL::Split(parts, Ty::Tuple { elems, .. })
+                            if parts.is_empty()
+                                && elems.is_empty()
+                                && matches!(mode, CMode::Shr) =>
+                        {
+                            let place = Place::local(self.temp(self.rty(et)?));
+                            self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+                            place
+                        }
+                        _ => {
+                            return Err(unsupported(
+                                "a part of a tuple of places that is not whole",
+                            ));
+                        }
                     };
-                    out.push(lend(path.clone()));
+                    out.push(lend(path));
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {

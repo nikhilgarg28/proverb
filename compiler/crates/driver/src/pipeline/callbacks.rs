@@ -98,8 +98,22 @@ fn input_type(
     scope: &[Generic],
     path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
 ) -> Option<Tokens> {
+    indexed_type(view, ty, scope, path, &mut |_, _| None)
+}
+
+// A scoped index has no source spelling outside its introducing block.
+// Abstract it in the generated item, preserving identity across fields
+// and permission types. Callers without an environment cannot bind one.
+fn indexed_type(
+    view: &View<'_>,
+    ty: proverb_types::Ty,
+    scope: &[Generic],
+    path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+    index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
+) -> Option<Tokens> {
     let kind = view.kind(ty);
     let (mut out, list, end) = match kind {
+        Kind::ScopedIndex(key, id) => return index(key, id),
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
         Kind::Adt(id, l) => {
             let mut out = path(id)?;
@@ -112,14 +126,14 @@ fn input_type(
         Kind::FnPtr(inputs, ret, false) => {
             let mut params = Tokens::default();
             for &t in view.list(inputs) {
-                let t = input_type(view, t, scope, path)?;
+                let t = indexed_type(view, t, scope, path, index)?;
                 params.splice(&quote!([t] ","));
             }
-            let ret = input_type(view, ret, scope, path)?;
+            let ret = indexed_type(view, ret, scope, path, index)?;
             return Some(quote!("fn(" [params] ") ->" [ret]));
         }
         Kind::Lent(inner, mutable) => {
-            let ty = input_type(view, inner, scope, path)?;
+            let ty = indexed_type(view, inner, scope, path, index)?;
             return Some(if mutable {
                 quote!("&mut"[ty])
             } else {
@@ -127,7 +141,7 @@ fn input_type(
             });
         }
         Kind::Array(elem, Some(len)) => {
-            let elem = input_type(view, elem, scope, path)?;
+            let elem = indexed_type(view, elem, scope, path, index)?;
             let len = Tokens::index(len.try_into().ok()?);
             return Some(quote!("[" [elem] ";" [len] "]"));
         }
@@ -135,7 +149,7 @@ fn input_type(
         _ => return scalar(kind),
     };
     for &arg in view.list(list) {
-        out.splice(&input_type(view, arg, scope, path)?);
+        out.splice(&indexed_type(view, arg, scope, path, index)?);
         out.splice(&Tokens::literal(","));
     }
     out.splice(&Tokens::literal(end));
@@ -163,7 +177,10 @@ impl<'a> Scope<'a> {
         };
         if owner.inherited_generics != 0
             || owner.generics.is_empty()
-            || owner.generics.iter().any(|g| g.kind != GenericKind::Type)
+            || owner
+                .generics
+                .iter()
+                .any(|g| g.kind != GenericKind::Type && g.opaque_index.is_none())
         {
             return Self::default();
         }
@@ -412,8 +429,9 @@ fn callback(
         outer.iter().copied(),
     )
     .ok()?;
-    let mut fields = Tokens::default();
+    let mut indices = std::collections::BTreeMap::new();
     let mut init = Tokens::default();
+    let mut fields = Tokens::default();
     let mut bindings = Tokens::default();
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
@@ -429,7 +447,16 @@ fn callback(
         }
         let value = Tokens::capture(tree.node(entry.token), &file.text);
         let field = capture_name(tree.node(entry.token), &file.text);
-        let t = input_type(&view, local.ty, scope.params, &path)?;
+        let t = indexed_type(&view, local.ty, scope.params, &path, &mut |key, id| {
+            let binder = indices.entry(key).or_insert_with(|| {
+                let mut name = format!("ProverbIndex{key}");
+                while file.text.contains(&name) {
+                    name.push('_');
+                }
+                (id, Tokens::ident(name))
+            });
+            (binder.0 == id).then(|| quote!([binder.1]))
+        })?;
         let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
         copy &= field_copy;
         fields.splice(&quote!([field] ":" [t] ","));
@@ -557,7 +584,20 @@ fn callback(
                             _ => {}
                         }
                         if seen.insert(ty) {
-                            needs.push(input_type(&view, ty, scope.params, &path)?);
+                            let mut internal = false;
+                            let rendered =
+                                indexed_type(&view, ty, scope.params, &path, &mut |key, id| {
+                                    // A loan opened in the body is supplied there, not by the caller.
+                                    if (expr.index()..expr.end_index()).contains(&key) {
+                                        internal = true;
+                                        return None;
+                                    }
+                                    let (owner, name) = indices.get(&key)?;
+                                    (*owner == id).then(|| quote!([name]))
+                                });
+                            if !internal {
+                                needs.push(rendered?);
+                            }
                         }
                     }
                 }
@@ -583,10 +623,25 @@ fn callback(
     } else {
         Tokens::default()
     };
+    let mut scope = scope;
+    if !indices.is_empty() {
+        let mut args = Tokens::default();
+        for param in scope.params {
+            let name = Tokens::capture(tree.node(param.decl), &file.text);
+            args.splice(&quote!([name] ","));
+        }
+        for (id, name) in indices.values() {
+            let ty = path(*id)?;
+            scope.formals.splice(&quote!([name] ":" [ty] ","));
+            args.splice(&quote!([name] ","));
+        }
+        scope.declarations = quote!("<" [scope.formals] ">");
+        scope.arguments = quote!("<" [args] ">");
+    }
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [scope.declarations] [interface] [generics] "for" [record] [scope.arguments]
         "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [bindings] [body] "} }");
     let mut value = quote!([record] "{" [init] "}");
-    if !scope.params.is_empty() {
+    if !scope.params.is_empty() && indices.is_empty() {
         value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
     }
     let qualified =

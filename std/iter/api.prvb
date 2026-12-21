@@ -610,9 +610,11 @@ pub trait Consume {
 
 // The explicit A keeps both implementation bounds structural.
 pub trait Mapper<A> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn apply(&mut self, x: A) -> Self::Output;
+    fn apply(&mut self, x: A) -> Self::Output needs(&Self::Needs);
 }
 
 // Independent sources. A generator runs only when next requests an item.
@@ -840,7 +842,7 @@ impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, 
 
     type Item = B;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<B>>, a: ModelOf<Self>) -> Prop {
         true
@@ -866,7 +868,7 @@ impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, 
     }
 
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))));
 }
 
@@ -2300,7 +2302,7 @@ impl<A, I: Back<A> + ExactSize, C, F: Pairing<usize, A, C>> Back<C> for Enumerat
     fn next_back(&mut self) -> Option<C>;
 }
 
-impl<A, B, I: Back<A>, F: Mapper<A, Output = B>> Back<B> for Map<I, F, A, B> {
+impl<A, B, I: Back<A>, F: Mapper<A, Output = B, Needs = ()>> Back<B> for Map<I, F, A, B> {
     fn next_back(&mut self) -> Option<B>;
 }
 

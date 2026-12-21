@@ -10695,6 +10695,17 @@ impl<'a> Body<'a> {
                 Some(x) => written[slot].then_some(*x),
                 None => self.find_entry(node, *ty, *m, &used)?,
             };
+            // A shared permission group lends its components for this
+            // call. Only declared needs participate, never arbitrary fields.
+            if local.is_none()
+                && explicit.is_none()
+                && *m == t::Mode::Shr
+                && let Some((root, p)) = self.shared_component(*ty, &used)
+            {
+                used.push((root, t::Mode::Shr));
+                out[slot] = Some(c::Arg::Shr { p });
+                continue;
+            }
             // Prefer a whole place. Only an omitted shared entry may
             // borrow separate components, including the same place twice.
             if local.is_none()
@@ -10705,14 +10716,16 @@ impl<'a> Body<'a> {
             {
                 let mut ps = Vec::with_capacity(parts.len());
                 for part in parts.clone() {
-                    if self.tys.unit_entry(part) {
-                        ps.push(self.unit_place());
-                    } else {
-                        let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? else {
-                            return Err(self.tys.missing_entry(node, *ty));
-                        };
+                    if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
                         used.push((x, t::Mode::Shr));
                         ps.push(self.entry_place(x));
+                    } else if let Some((root, p)) = self.shared_component(part, &used) {
+                        used.push((root, t::Mode::Shr));
+                        ps.push(p);
+                    } else if let Some(p) = self.empty_group(node, part)? {
+                        ps.push(p);
+                    } else {
+                        return Err(self.tys.missing_entry(node, *ty));
                     }
                 }
                 out[slot] = Some(c::Arg::Shrs { ps });
@@ -10766,6 +10779,43 @@ impl<'a> Body<'a> {
         Ok(out.into_iter().flatten().collect())
     }
 
+    fn shared_component(
+        &self,
+        wanted: t::TyId,
+        used: &[(t::LocalId, t::Mode)],
+    ) -> Option<(t::LocalId, c::Place)> {
+        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
+            return None;
+        };
+        for root in self.usable_entries(t::Mode::Shr, used) {
+            if !f
+                .needs
+                .iter()
+                .any(|n| n.local == root && n.mode == t::Mode::Shr)
+            {
+                continue;
+            }
+            let mut pending = vec![(self.f_local_ty(root), self.entry_place(root))];
+            while let Some((ty, p)) = pending.pop() {
+                if self.tys.same_ty(ty, wanted) {
+                    return Some((root, p));
+                }
+                if let t::Ty::Tuple(parts) = self.tys.d.ty(ty) {
+                    for (i, &part) in parts.iter().enumerate().rev() {
+                        pending.push((
+                            part,
+                            c::Place::Field {
+                                p: Box::new(p.clone()),
+                                f: i.to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn entry_place(&self, local: t::LocalId) -> c::Place {
         self.aliases
             .get(&local)
@@ -10773,6 +10823,34 @@ impl<'a> Body<'a> {
             .unwrap_or_else(|| c::Place::Loc {
                 x: self.local(local),
             })
+    }
+
+    // A nested group of unit requirements needs no caller-supplied permission.
+    fn empty_group(&mut self, node: t::NodeId, ty: t::TyId) -> R<Option<c::Place>> {
+        if self.tys.unit_entry(ty) {
+            return Ok(Some(self.unit_place()));
+        }
+        let t::Ty::Tuple(parts) = self.tys.d.ty(ty) else {
+            return Ok(None);
+        };
+        let mut elems = vec![];
+        for part in parts.clone() {
+            let Some(p) = self.empty_group(node, part)? else {
+                return Ok(None);
+            };
+            elems.push(c::Operand::Copy { p });
+        }
+        let t = self.body_ty(node, ty)?;
+        let p = c::Place::Loc { x: self.temp(t) };
+        self.write(
+            p.clone(),
+            c::RVal::Tuple {
+                elems,
+                ty: None,
+                logical: vec![],
+            },
+        );
+        Ok(Some(p))
     }
 
     fn unit_place(&mut self) -> c::Place {
@@ -10808,6 +10886,15 @@ impl<'a> Body<'a> {
             .copied())
     }
 
+    fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
+        let ty = self.body_ty(node, ty)?;
+        Ok(c::kernel::Impls {
+            program: &c::Program::default(),
+            scope: &self.scope,
+        }
+        .norm_ty(self.st, &ty))
+    }
+
     /// The locals [`Self::find_entry`] may take, latest first. The type is
     /// exact once the body's logical `let`s stand for their values, as
     /// they do in every Core type of the body (`let e: Piece = ..` names
@@ -10825,13 +10912,17 @@ impl<'a> Body<'a> {
         for local in candidates {
             let lty = self.locals[local.0 as usize].ty;
             let same = self.tys.same_ty(lty, ty)
-                || !self.let_values.is_empty() && {
-                    if wanted.is_none() {
-                        wanted = Some(self.body_ty(node, ty)?);
-                    }
-                    // a type Core cannot hold is no entry's
-                    self.body_ty(node, lty).ok() == wanted
-                };
+                || (!self.let_values.is_empty()
+                    || matches!(self.tys.d.ty(ty), t::Ty::Assoc { .. })
+                    || matches!(self.tys.d.ty(lty), t::Ty::Assoc { .. }))
+                    && {
+                        // A nested trait argument can be written as either a
+                        // projection or its binding. Use only the caller's bounds.
+                        if wanted.is_none() {
+                            wanted = Some(self.entry_type(node, ty)?);
+                        }
+                        self.entry_type(node, lty).ok() == wanted
+                    };
             if same {
                 out.push(local);
             }

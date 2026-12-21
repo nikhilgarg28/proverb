@@ -98,27 +98,35 @@ exercise this on a custom `Back<A>` implementation.
 
 `map` stores its mapper, even in `map(...).sum()`. A direct loan such as
 `[&offset]` cannot become a field. Use `[offset]` to copy a scalar.
-A lazy adapter can also hold a `Ref<k, T>` value and require `Alive<k>`
-when pulling items. The following pipeline reads the reference twice.
+To read through a shared reference on each pull, capture the handle by value
+inside its scope.
 
 ```proverb
-use std::iter::repeat;
-
 fn main() -> u32 needs(Abort) {
     let offset = 19u32;
     let xs = 1u32..3u32;
     using offset.lend() as r {
-        repeat(r).copied().zip(xs).map(|pair| pair.0.wrapping_add(pair.1)).sum()
+        xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
     }
 }
 ```
 
-Here `copied()` reads through the reference. The mapper receives the
-pair `(19, 1)` and then `(19, 2)`, giving a total of 41.
-See the [lazy reference tests](../../examples/iterators/tests/sources.prvb).
-Calling `r.get()` inside a stored mapper would require a way to
-declare the mapper's permission and combine it with the source iterator's
-requirements. `Mapper.apply` currently has no such permission parameter.
+The mapper stores `Ref<k, u32>`. The call to `get()` requires `Alive<k>`,
+which the compiler infers as the mapper's `Needs`. The enclosing scope
+supplies that permission for both pulls, giving 20 + 21 = 41. The adapter
+cannot leave the scope. See the [lazy reference tests](../../examples/iterators/tests/lending.prvb).
+
+`Map` combines the source and mapper requirements as `(I::Needs, F::Needs)`.
+Handwritten implementations of `Mapper` must define `type Needs` and declare
+the shared requirement on `apply`. For a pure mapper use `type Needs = ();`
+and `needs(&())`. Reverse iteration through `Back` requires a mapper with
+`Needs = ()` because `next_back` takes no permissions.
+
+The compiler can supply two separate shared permissions, including the same
+one twice. It cannot yet assemble nested groups such as `(((), Alive<k>), ())`
+from individual loans. Keep the reference read in the last map, or combine
+the two transformations into one mapper. Methods requiring exactly
+`Needs = ()` also distinguish that type from a pure map's `((), ())`.
 
 ## Callback types and permissions
 
@@ -167,7 +175,7 @@ caller's mapper knows the concrete input and output types.
 use std::iter::Mapper;
 
 fn first_mapped<I: Iterator, F: Mapper<I::Item>>(it: I, f: F) -> Option<F::Output>
-    needs(&I::Needs)
+    needs(&I::Needs, &F::Needs)
 {
     let mut mapped = it.map(f);
     mapped.next()

@@ -82,9 +82,11 @@ fn callback_without_an_iterator() -> TestResult {
 struct Double {}
 
 impl Mapper<u32> for Double {
+    type Needs = ();
+
     type Output = u32;
 
-    fn apply(&mut self, x: u32) -> u32 {
+    fn apply(&mut self, x: u32) -> u32 needs(&()) {
         x.wrapping_add(x)
     }
 }
@@ -93,13 +95,13 @@ fn mapped_sum<A: SumItem, I: Iterator<Item = A>, F: Mapper<A, Output = A>>(
     it: Iter<I, A>,
     f: F,
 ) -> A
-    needs(&I::Needs, &Abort)
+    needs(&I::Needs, &F::Needs, &Abort)
 {
     it.map(f).sum()
 }
 
 fn projected_sum<I: Iterator<Item = u32>, F: Mapper<I::Item, Output = u32>>(it: I, f: F) -> u32
-    needs(&I::Needs, &Abort)
+    needs(&I::Needs, &F::Needs, &Abort)
 {
     it.map(f).sum()
 }
@@ -114,7 +116,7 @@ fn generic_mapper_bound() needs(Abort) {
 // The input here is any iterator. Neither the concrete cursor nor the
 // mapper's input and output types are named at the definition site.
 fn first_mapped<I: Iterator, F: Mapper<I::Item>>(it: I, f: F) -> Option<F::Output>
-    needs(&I::Needs)
+    needs(&I::Needs, &F::Needs)
 {
     let mut mapped = it.map(f);
     mapped.next()
