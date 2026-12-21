@@ -3,4 +3,4 @@
 //~ rfc: 0084
 
 use std::logical::Equiv;
-logic fn weak<T: Copy + Equiv>(a: T, b: T, h: @(a == b)) -> @(a === b) { _ } //~ error[P0312]: no fact in scope proves
+logic fn weak<T: Equiv>(a: T, b: T, h: @(a == b)) -> @(a === b) { _ } //~ error[P0312]: no fact in scope proves

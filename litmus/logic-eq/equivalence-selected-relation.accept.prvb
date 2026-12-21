@@ -7,14 +7,6 @@
         enum Flag { On, Off }
         impl PartialEquiv for Flag {
             logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
-            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-                rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
-                _
-            }
-            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-                rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
-                _
-            }
         }
         logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(Flag::equiv(a,b)) { h }
         logic fn apart(a: Flag, b: Flag, h: @(a != b)) -> @(!Flag::equiv(a,b)) { h }

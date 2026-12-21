@@ -5,7 +5,7 @@
 use std::logical::PartialEquiv;
 logic fn same_key(a: Nat, b: Nat) -> Prop { a === b }
 #[derive(Logical, Copy)]
-pub struct J { key: Nat }
+struct J { key: Nat }
 impl PartialEquiv for J {
     logic fn equiv(a: J, b: J) -> Prop { same_key(a.key, b.key) }
     logic fn symm(a: J, b: J, h: @(a == b)) -> @(b == a) {

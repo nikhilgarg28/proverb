@@ -4,7 +4,7 @@
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]
-pub struct K { key: Nat, note: Nat }
+struct K { key: Nat, note: Nat }
 impl PartialEquiv for K {
     logic fn equiv(a: K, b: K) -> Prop { (a.key == b.key) }
     logic fn symm(a: K, b: K, h: @(a == b)) -> @(b == a) {

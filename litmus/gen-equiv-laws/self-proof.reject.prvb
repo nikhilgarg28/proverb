@@ -4,7 +4,7 @@
 
 use std::logical::PartialEquiv;
 #[derive(Logical, Copy)]
-pub struct Lt { n: Nat }
+struct Lt { n: Nat }
 impl PartialEquiv for Lt {
     logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n }
     logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) { _ } //~ error[P0312]: no fact in scope proves

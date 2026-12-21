@@ -7,7 +7,7 @@ use std::marker::Copy;
 logic fn back<T: Copy + PartialEquiv>(a: T, b: T, h: @(a == b)) -> @(b == a) { _ }
 
 #[derive(Logical, Copy)]
-pub struct Lt { n: Nat }
+struct Lt { n: Nat }
 impl PartialEquiv for Lt {
     logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n }
     logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) { back(a, b, h) } //~ error[P0312]: logical definition depends on itself

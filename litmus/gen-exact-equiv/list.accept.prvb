@@ -3,4 +3,4 @@
 //~ rfc: 0084
 
 use std::logical::{ExactEquiv, List};
-logic fn lists<T: Copy + ExactEquiv>(a: List<T>, b: List<T>, h: @(a == b)) -> @(a === b) { _ }
+logic fn lists<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(a == b)) -> @(a === b) { _ }
