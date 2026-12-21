@@ -24,8 +24,8 @@ rules. The [chapter 91 patch](../../spec/91-proposed-direct-captures.md)
 identifies each affected rule family. It replaces inferred runtime
 captures and `move` from [chapter 4](../../spec/04-functions.md) and
 [the owning-closure decision](../owning-closures.md). Acceptance would
-authorize a coordinated source migration. This draft changes no existing
-verdict and implements no syntax.
+authorize a coordinated source migration. The implementation branch exercises the proposed syntax. This draft
+leaves existing verdicts unchanged.
 
 ## Motivation
 
@@ -99,15 +99,34 @@ Here `[a]` copies a handle. The callable borrows the corresponding
 be stored by this filter. No conversion takes place in the capture list.
 A library adapter combines the two `Needs` and proves its own iterator
 laws. A plain callable bound alone proves no relation between input
-and output. Before this library example can run, reconcile
-[Iterator::Needs](../../std/iter/iter.prvb) with
-[the associated-type default](../../spec/07-generics.md#traits).
-The current declaration requires Discard, while Alive is linear. An
-adapter carrying that requirement needs `type Needs: ?Discard + Fungible`
-and corresponding tuple evidence. This change belongs with the library
-work. No mutable ambient requirement from the separate
-[drop proposal](https://github.com/nikhilgarg28/proverb/pull/162)
-is assumed.
+and output. The iterator build declares
+`type Needs: ?Discard + Fungible` on both the source and the callable.
+Nested tuples can share a permission. Distinct scope keys still require
+distinct evidence. No mutable ambient requirement is inferred.
+
+### Current implementation
+
+A closure-typed parameter promises that the callback cannot escape.
+A generic parameter such as `f: F` can store its value. An implementation
+that happens to call `f` immediately gives the caller no stronger guarantee.
+For a named closure, direct loans begin at the binding. Passing the value
+to an immediate consumer does not shorten its enclosing block.
+
+The compiler checks calls in a stored callback body even when the literal
+has a result annotation. For example, the range in the following callback
+determines the output and the read of `r` determines the permission.
+
+```
+using limit.lend() as r {
+    once(1u32).flat_map([r] |x| -> Range<u32> x..r.get()).count()
+}
+```
+
+The generated record stores the handle. The generated method borrows the
+shared requirement at invocation. The ordinary checker validates that
+method and every pull. The same mechanism works for a generator with no
+arguments. The [Proverb tests](../../examples/iterators/tests/) cover stored
+and immediate callbacks, including user-defined sources.
 
 ### What changes in the lowering
 
@@ -164,13 +183,9 @@ infer capture paths. Here the programmer lists bindings exhaustively.
 
 ## Unresolved questions
 
-[Review choices and migration](../../issues/direct-captures.md) cover the
-parser boundary and construction timing. First migrate each runtime
-literal explicitly, including RFC 0024's examples, in a reviewed change
-after acceptance. Preserve logic closures. Model the generated records
-and tuple calls in Lean, then build syntax, typing and lowering. Exercise
-zero, one and multiple calls, partial consumption, proof failures, cross-
-package forwarding and both shared and specialized execution. Package
-fixtures are paper cases. The old grammar can parse a bracketed list
-and bars as an array with operators. Require a closure node and the
-expected capture modes in future parser tests, even for clean parses.
+[Review choices and migration](../../issues/direct-captures.md) tracks
+formal acceptance and migration of earlier examples. The build exercises
+the direct-capture package cases, including stale facts and later writes.
+Keep the logic closure grammar separate. Full correspondence with Lean,
+including cleanup of partially consumed environments and both shared and
+specialized execution, remains a separate verification task.
