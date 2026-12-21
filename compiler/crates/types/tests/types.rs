@@ -141,6 +141,18 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     let parsed = parse_all(&sources, threads);
     let resolved = resolve_parsed(sources, parsed, threads);
     let checked = beside_std(&resolved, threads, true);
+    // Check the merged index against resolution itself. Comparing
+    // serial and parallel runs alone misses a consistent numbering bug.
+    let mut functions = 0;
+    for (i, item) in resolved.world.items.iter().enumerate() {
+        if item.kind == proverb_resolve::ItemKind::Fn {
+            functions += 1;
+            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let f = &checked.sigs.fns[id.0 as usize];
+            assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
+        }
+    }
+    assert_eq!(checked.sigs.fn_of_item.len(), functions);
     let mut out = String::new();
     out += &resolved.render();
     for (i, names) in resolved.files.iter().enumerate() {
@@ -344,6 +356,27 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             files: vec![("f.prvb".to_string(), text.clone())],
         })
         .collect()
+}
+
+#[test]
+fn a_library_only_prefix_checks_the_bodies_of_both_crates() {
+    let (std, prefix) = prefix();
+    let resolved = std.resolved();
+    assert!(resolved.world.packages.len() >= 2);
+    assert!(resolved.world.client_package().is_none());
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_checked_std(resolved, 1, true, target);
+    let cached = proverb_types::check_beside_prefix(prefix, resolved, 4, true, target);
+    assert_eq!(cached.errors(), 0, "{}", cached.render(resolved));
+    let bodies = |result: &proverb_types::Checked| {
+        result
+            .bodies
+            .iter()
+            .map(Option::is_some)
+            .collect::<Vec<_>>()
+    };
+    assert!(batch.bodies.iter().any(Option::is_some));
+    assert_eq!(bodies(&batch), bodies(&cached));
 }
 
 /// The standard library parses, resolves and type checks with no error.
@@ -613,6 +646,16 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
     bytes
 }
 
+#[test]
+fn sibling_targets_share_library_signatures_and_own_their_client_rows() {
+    let (_, a) = after_prefix(PackageSource::from_example("fn left() -> u32 { 1u32 }"));
+    let (_, b) = after_prefix(PackageSource::from_example("fn right() -> u32 { 2u32 }"));
+    assert!(std::ptr::eq(&a.sigs.fns[0], &b.sigs.fns[0]));
+    assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
+    assert_eq!(a.sigs.fns.iter().next_back().unwrap().name, "left");
+    assert_eq!(b.sigs.fns.iter().next_back().unwrap().name, "right");
+}
+
 /// A program checked after the standard library's prefix (its resolution,
 /// identities and signatures found alone) is checked as it is with the
 /// library: every test package and litmus program.
@@ -700,6 +743,34 @@ fn exporting_on_the_body_worker_matches_the_batch_walk() {
 }
 
 #[test]
+fn private_items_keep_distinct_paths_across_file_and_worker_order() {
+    let a = "// file: a.prvb\nstruct State { a: u32 }\nfn read(s: State) -> u32 { s.a }\n";
+    let b = "// file: b.prvb\nstruct State { b: u32 }\nfn read(s: State) -> u32 { s.b }\n";
+    let paths = |text: &str, workers| {
+        let resolved = resolve(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check_with_locals(&resolved, workers);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let mut paths = Vec::new();
+        for (file, tree) in proverb_types::typed_out::emit_all(&resolved, &checked) {
+            let file = &resolved.world.files[file as usize].path;
+            if file.ends_with("other.prvb") {
+                continue;
+            }
+            let tree = tree.unwrap();
+            paths.push((file.clone(), tree.path_of(tree.path).to_string()));
+        }
+        paths.sort();
+        paths
+    };
+    let original = paths(&format!("{a}{b}"), 1);
+    let unique: std::collections::BTreeSet<_> = original.iter().map(|(_, path)| path).collect();
+    assert_eq!(unique.len(), 4, "{original:?}");
+    let reordered = format!("// file: other.prvb\nstruct Other {{}}\n{b}{a}");
+    assert_eq!(paths(&reordered, 4), original);
+}
+
+#[test]
 fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     use proverb_types::identity::Identities;
     use proverb_work::{Priority, Requests};
@@ -732,12 +803,14 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
             let path = tree.path_of(tree.path);
             observed.lock().unwrap().push(path.to_owned());
             if path == "example::first" {
-                *ticket.lock().unwrap() = Some(requests.request(last, Priority::Blocking));
+                let callees = slot.callees().collect::<Vec<_>>();
+                assert_eq!(callees, [last]);
+                *ticket.lock().unwrap() = Some(requests.request(callees[0], Priority::Blocking));
             }
         };
         let stream = proverb_types::ExportRequests {
             indexed: None,
-            priorities: &requests,
+            priorities: Some(&requests),
             ready: &ready,
         };
         let (checked, _) = stream.check(types, &resolved, workers, target, None);
@@ -751,6 +824,54 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
             proverb_types::typed_out::into_trees(&resolved, checked),
             expected
         );
+    }
+}
+
+#[test]
+fn direct_call_hints_follow_replay_and_retargeting() {
+    use proverb_types::{ExportRequests, identity::Identities};
+    use std::sync::Mutex;
+
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    for (name, resident_hits) in [("left", 0), ("left", 3), ("next", 2), ("left", 2)] {
+        let sources = PackageSource::from_example(&format!(
+            "fn left() -> u32 {{ 1u32 }}
+             fn next() -> u32 {{ 2u32 }}
+             fn root() -> u32 {{ {name}(); {name}() }}"
+        ));
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        let ids = Identities::new(&resolved.world);
+        let target = Mutex::new(None);
+        let hints = Mutex::new(Vec::new());
+        let stream = ExportRequests {
+            indexed: None,
+            priorities: None,
+            ready: &|slot, tree| {
+                let path = tree.path_of(tree.path);
+                if path == format!("example::{name}") {
+                    *target.lock().unwrap() =
+                        ids.of(proverb_resolve::FileId(tree.file), tree.node.0);
+                } else if path == "example::root" {
+                    hints.lock().unwrap().extend(slot.callees());
+                }
+            },
+        };
+        let (checked, reuse) = stream.check(
+            types,
+            &resolved,
+            4,
+            proverb_target::Target::host(),
+            Some((&cache, false)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert_eq!(
+            hints.into_inner().unwrap(),
+            [target.into_inner().unwrap().unwrap(); 2]
+        );
+        cache.1 = reuse.resident;
+        assert_eq!(cache.1.as_ref().unwrap().hits, resident_hits);
     }
 }
 
@@ -801,7 +922,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
         let observed = Mutex::new(Vec::new());
         let _ticket = requests.request(keys[requested], Priority::Blocking);
         let stream = ExportRequests {
-            priorities: &requests,
+            priorities: Some(&requests),
             indexed: None,
             ready: &|slot, tree| {
                 assert_eq!(slot.key, identity(tree));
@@ -866,7 +987,7 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let names = std::sync::Mutex::new(Vec::new());
     let stream = proverb_types::ExportRequests {
         indexed: None,
-        priorities: &requests,
+        priorities: Some(&requests),
         ready: &|_, tree| {
             names
                 .lock()
@@ -896,12 +1017,20 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
     assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
     let expected = declaration_errors(&resolved, &batch);
-    assert_eq!(expected.len(), 2);
+    assert_eq!(expected.len(), 1);
+    let (file, error) = &expected[0];
+    assert_eq!(error.code, codes::UNTRUSTED_FOREIGN);
+    let source = resolved.world.file(*file).source();
+    let text = |span: proverb_syntax::Span| &source.text[span.start as usize..span.end as usize];
+    assert_eq!(text(error.primary.span), "reset_cache");
+    assert_eq!(error.secondary.len(), 2);
     assert!(
-        expected
+        error
+            .secondary
             .iter()
-            .all(|(_, d)| d.code == codes::UNTRUSTED_FOREIGN)
+            .all(|site| text(site.span) == "reset_cache()")
     );
+    assert!(error.secondary[0].span.start < error.secondary[1].span.start);
     // Exercise typed replay independently of the driver's decision to
     // publish a package's pending artifacts only after admission.
     let cache = Memory::default();
@@ -917,6 +1046,42 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         assert!(checked.bodies.is_empty() && checked.logical.is_empty());
         assert_eq!(declaration_errors(&resolved, &checked), expected);
+    }
+}
+
+#[test]
+fn written_contract_arguments_take_precedence_over_defaults() {
+    let head = r#"
+        use std::logical::Snap; use std::perm::Fungible;
+        struct Tag<T> {}
+        impl<T> Fungible for Tag<T> {
+            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+        }
+        fn use_tag<T = u32>() needs(v: &Tag<T>) {}
+        fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
+    "#;
+    for (body, errors) in [
+        ("use_tag() # (&x);", 0),
+        ("use_tag() # {v: &x};", 0),
+        ("use_tag<bool>() # (&x);", 0),
+        ("use_tag<u32>() # (&x);", 1),
+        ("let value: bool = get() # (&x);", 0),
+        ("let value: u32 = get() # (&x);", 1),
+        ("let value: u32 = get() # (_);", 0),
+        ("let value: bool = get() # (_);", 1),
+        ("let value: bool = get();", 1),
+    ] {
+        let source = format!("{head} fn caller(x: &Tag<bool>) {{ {body} }}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{body}: {shown}");
+        if errors != 0 {
+            assert!(
+                shown.contains("P0200") && shown.contains("bool") && shown.contains("u32"),
+                "{body}: {shown}"
+            );
+        }
     }
 }
 
@@ -1009,8 +1174,15 @@ use proverb_types::identity::Identity;
 use proverb_types::replay::{Revision, SourceCache};
 type Key = (&'static str, Identity, Identity, Revision);
 #[derive(Default)]
-struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
+struct Memory(
+    std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>,
+    Option<proverb_types::replay::ResidentBodies>,
+);
 impl SourceCache for Memory {
+    fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
+        self.1.as_ref()
+    }
+
     fn read(
         &self,
         stage: &'static str,
@@ -1040,12 +1212,111 @@ impl SourceCache for Memory {
 }
 
 #[test]
+fn decoded_file_signatures_survive_eviction_after_collection() {
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    for (workers, hits) in [(1, 0), (4, 1)] {
+        let sources = PackageSource::from_example(
+            "struct Token {}
+             trait Read { fn read(self) -> u32; }
+             impl Read for Token { fn read(self) -> u32 { 3u32 } }
+             fn run(x: Token) -> u32 { x.read() }",
+        );
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.signatures_differ.is_empty());
+        assert_eq!(reuse.signatures.reused, hits);
+        cache.1 = reuse.resident;
+        assert_eq!(cache.1.as_ref().unwrap().signature_hits, hits);
+        // No portable directory or payload can satisfy the next request.
+        cache.0.lock().unwrap().clear();
+    }
+}
+
+#[test]
+fn decoded_file_signatures_follow_numbering_and_external_aliases() {
+    let (std, types) = prefix();
+    let mut cache = Memory(Default::default(), Some(Default::default()));
+    // Adding a declaration in a.prvb changes R's number in b.prvb.
+    // Changing Word then changes only an answer read by b.prvb.
+    let mut prior = None;
+    for (extra, word, hits) in [
+        (false, "u32", 0),
+        (false, "u32", 2),
+        (false, "u32", 2),
+        (true, "u32", 0),
+        (true, "u32", 2),
+        (true, "u32", 2),
+        (true, "u64", 0),
+        (true, "u64", 2),
+        (true, "u64", 2),
+        (false, "u64", 0),
+    ] {
+        let added = if extra { "fn added() {}" } else { "" };
+        let first = format!("pub(mod) type Word = {word}; {added}");
+        let sources = vec![PackageSource {
+            name: "example".into(),
+            standard: false,
+            shown_under: String::new(),
+            files: vec![
+                ("a.prvb".into(), first),
+                (
+                    "b.prvb".into(),
+                    "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
+                ),
+            ],
+        }];
+        let parsed = parse_all(&sources, 2);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 2);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let id = resolved
+            .world
+            .items
+            .iter()
+            .rposition(|item| item.name == "R")
+            .unwrap();
+        if let Some((old, was_extra)) = prior.replace((id, extra)) {
+            assert_eq!(id != old, extra != was_extra);
+        }
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            2,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        cache.1 = reuse.resident;
+        assert_eq!(
+            cache.1.as_ref().unwrap().signature_hits,
+            hits,
+            "extra={extra} id={id}"
+        );
+    }
+}
+
+#[test]
 fn replayed_opening_checks_the_current_definition() {
     let (std, types) = prefix();
     let cache = Memory::default();
-    for (workers, expression, hits, errors) in
-        [(1, "true", 0, 0), (4, "hidden()", 1, 1), (2, "true", 1, 0)]
-    {
+    // Both the opener and the private helper hit on the edit. Even
+    // when all three bodies hit, exposure must inspect today's definition.
+    for (workers, expression, hits, errors) in [
+        (1, "true", 0, 0),
+        (4, "hidden()", 2, 1),
+        (2, "hidden()", 3, 1),
+        (2, "true", 3, 0),
+    ] {
         let sources = PackageSource::from_example(&format!(
             "pub fn check() needs(@(unfold!(predicate()))) {{}}
             logic fn hidden() -> Prop {{ true }}
@@ -1143,7 +1414,15 @@ fn trusted_returns_require_the_same_root_by_value() {
             ),
             Some("Abort"),
         ),
-        (format!("struct Abort {{}} {grant}"), None),
+        // The local namesake is an ordinary result. A contract entry
+        // would independently require a Fungible implementation.
+        (
+            format!(
+                "struct Abort {{}} {}",
+                grant.replace("gives(Abort)", "-> Abort")
+            ),
+            None,
+        ),
         (
             format!(
                 "struct Wrap<T: ?Discard> {{ value: T }} {}",
@@ -1349,6 +1628,36 @@ fn inherited_associated_types_still_require_the_declared_classes() {
     );
     let report = batch.render(&resolved);
     assert!(report.contains("is not `Copy`"), "{report}");
+}
+
+#[test]
+fn logic_rejects_runtime_calls_before_checking_argument_modes() {
+    for attr in ["", "#[attr(Erase)]"] {
+        let source = format!(
+            "#[derive(Phantom)] struct Token {{}}
+             {attr} fn observe(_x: &Token) {{}}
+             logic fn bad(t: Snap<Token>) -> @(observe(t) === ()) {{ _ }}"
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("P0230"), "{diagnostics}");
+    }
+}
+
+#[test]
+fn opening_a_logic_function_does_not_open_its_arguments() {
+    let source = "fn value() -> u32 { 0 }
+        logic fn same(n: Nat) -> Nat { n }
+        logic fn bad() -> Nat { unfold!(same(value())) }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check(&resolved, 1);
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0230"), "{diagnostics}");
 }
 
 #[test]
@@ -1755,4 +2064,52 @@ fn a_generic_model_definition_applies_at_its_declared_head() {
             );
         }
     }
+}
+
+#[test]
+fn replay_keeps_logical_definitions_separate_from_erased_functions() {
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    let sources = PackageSource::from_example(
+        "use std::lifetime::{Alive, Lifetime};
+         logic fn zero() -> Nat { 0 }
+         #[attr(Erase)] fn pass<k: Lifetime>(a: Alive<k>) -> Alive<k> { a }",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let target = proverb_target::Target::host();
+    // Only the client bodies enter the store on this pass.
+    let (cold, reuse) =
+        proverb_types::check_for_export(types, &resolved, 1, target, Some((&cache, true)));
+    assert_eq!(cold.errors(), 0, "{}", cold.render(&resolved));
+    assert_eq!(reuse.bodies.recomputed, 2);
+    let (checked, reuse) =
+        proverb_types::check_with_cache(&resolved, 4, target, &cache, true, Some(types));
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+    assert_eq!(reuse.bodies.reused, 2);
+    let n = checked.bodies.len();
+    assert!(checked.logical[n - 2].is_some() && checked.bodies[n - 2].is_none());
+    assert!(checked.logical[n - 1].is_none() && checked.bodies[n - 1].is_some());
+}
+
+#[test]
+fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Share};
+         use std::iter::Iterator;
+         fn use_deed<R: ?Discard + Charter, key: Asset<R>, stake: R>()
+             needs(&Share<R, key, stake>) {}
+         fn check_item<I: Iterator>(source: I) {
+             for value in source { let _wrong: bool = value; }
+         }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
 }

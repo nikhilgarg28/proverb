@@ -1,7 +1,8 @@
 # Retire the pre-Chapter 13 compiler
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
+- **Closed by:** PR #273, [M1 acceptance evidence](pipeline-exit.md#log) at 9d2a98758
 - **Blocks:** a single source compiler for check, build, run and test
 - **Rules:** `core.syntax.decls`, `elab.hole`, `fn.entry.roots`, `trust.import.roots`, `logic.facts.loop-exit`
 
@@ -12,12 +13,20 @@ erasure implementation. Keep the command line, model comparisons and
 regression suite usable as each old consumer is removed. New execution
 policies, storage engines and scheduling experiments are out of scope.
 
-## Required behavior
+## Original retirement checklist
+
+The [post-removal audit](#2026-12-18-pr-273-audit-after-c0036c21c)
+maps the owner decisions to their replacement tests. The original boxes
+below record the earlier plan, including features superseded by RFC 0080.
+The [pipeline gates](pipeline-exit.md) define completion for supported
+rules. A demonstrated loss on a supported program reopens M1.
 
 - [ ] Apply the [twelve owner decisions](m1-owner-decisions.md) and test
   both sides of each changed boundary. Record any use of the loop fallback.
-- [ ] Require C header validation during source checking, independently
-  of resolving runtime bindings at build time.
+- [x] Require C header validation during source checking, independently
+  of resolving runtime bindings at build time. The [runtime tests](../compiler/crates/driver/tests/chapter13_runs.rs)
+  cover missing and incompatible headers, target disagreement, a declared
+  function missing at link time and a linked call with a known exit.
 
 - [x] Give the runtime suite independent expected exits. Keep separate
   coverage for programs outside the executable entry ABI.
@@ -1370,3 +1379,166 @@ the last positive in its owner. The owner of 00c632 still has e5091d
 Keep the [owner decisions](m1-owner-decisions.md) distinct from completed
 implementation work. The seven historical Chapter 13 acceptances still
 include cases awaiting source migrations.
+
+### 2026-12-18, follow-up to #270
+
+At c6b86bd08 the legacy compiler has been removed. M1-218 in the
+[migration ledger](chapter13-migration-expectations.md) records how the
+source corpus moved. M1-307 separates the permission cases that require
+migration to RFC 0080. Use the driver acceptance and rejection lists
+together with the frozen execution tests to track the remaining work.
+A positive gap alone does not establish that the old compiler supported
+a program. Record the old behavior and current rule before porting one.
+
+M1-900 closes the borrowed logical receiver exception. The remaining
+rejection exception at this checkpoint is a runtime type in a contract
+entry. Recheck it after the standard library and contract migration.
+
+
+M1-902 removes the empty rejection gap list. Of 1,106 rejection files,
+1,105 must reject and the historical generic enum match must succeed under
+the later move rule. This counts acceptance outcomes. The separate
+litmus mark report still tracks incorrect error codes and locations.
+
+### 2026-12-18, PR #273, audit after c0036c21c
+
+The checklist above predates removal. Treat the 80 legacy positives, the
+frozen sources and today's litmus inputs as separate populations. At this
+parent the driver tracks 258 single-file and two package positive gaps.
+Those counts include features neither path implemented. They cannot measure
+lost coverage without a legacy verdict and a still-applicable rule. Use
+M1-218 and M1-307 in the [ledger](chapter13-migration-expectations.md) for
+the frozen corpus and RFC 0080 boundary. Do not restore the old permission
+surface to satisfy a frozen spelling.
+
+#### Where to verify the twelve decisions
+
+The [source regressions](../compiler/crates/testkit/tests/chapter13_regressions.rs)
+now carry several tests formerly run by source_parity. The table names the
+current checks so removal of that harness does not hide the evidence.
+
+| Decision | Current evidence |
+| --- | --- |
+| 1. Boolean conditions | Source regression `logical_conditions_decide_their_propositions_explicitly` |
+| 2. Defaults | [Generic defaults UI](../compiler/crates/types/tests/ui/generic-defaults) plus `a_logical_default_is_checked_and_can_be_selected` and `logical_requirements_apply_to_defaults_and_nominal_arguments` |
+| 3. Receiver dispatch | Source regressions `a_constructed_receiver_can_break_default_dispatch_recursion` and `mutual_recursion_across_traits_names_its_chain` |
+| 4. Runtime models | Source regression `a_runtime_type_parameter_enters_a_logical_signature_through_its_model` and the M1-900 receiver cases |
+| 5. Header validation | [Runtime tests](../compiler/crates/driver/tests/chapter13_runs.rs) separate missing and incompatible headers, a missing definition and a linked call |
+| 6. Common facts | [Join tests](../compiler/crates/elab/src/from_source/tests/proof_join_review.rs) cover scope, versions, invalid proof search and independent checking after filling |
+| 7. Dead code | Source regression `unreachable_statements_are_rejected_before_their_proofs` and runtime test `diverging_initializers_preserve_the_runtime_returns` |
+| 8. Explicit equivalence | [Type tests](../compiler/crates/types/tests/types.rs) require abstract and component evidence. [Driver tests](../compiler/crates/driver/tests/build_commands.rs) check generated implementations |
+| 9. Borrowed bindings | Source regression `a_let_pattern_on_a_borrowed_place_binds_by_borrow` and [elaboration test](../compiler/crates/elab/src/from_source.rs) `a_borrowed_match_checks_access_even_without_pattern_bindings` |
+| 10. Explicit pow2 | Driver test `proof_slot_packages_reach_their_decided_verdicts`. M1-130 records the parser exclusions |
+| 11. Loop exits | Elaboration test `loop_exits_keep_what_every_exit_knows`. M1-500 uses ordinary joins, with scope and compound-condition limits in M1-501 and M1-502 |
+| 12. Origins and diagnostics | [Rendered messages](../compiler/crates/driver/tests/elab-ui), [mark outcomes](../compiler/crates/testkit/tests/litmus_marks.txt) and the vocabulary scan. Location gaps remain even with zero vocabulary leaks |
+
+#### Verification through ee317a94a
+
+The 67 Core tests include the 918-program sequential and parallel
+comparisons. All 137 elaboration tests and 26 selected driver tests for
+admission reuse, dependency edits, AOT and Jitter passed. These are
+selected runs, independent of the full workspace and Lean gates.
+
+Single-threaded Callgrind over `check_program_bodies` with a warm standard
+library counted 149,336,292 instructions for 200 joins and 1,031,846,093
+for seven mixed functions. The pre-M1-908 measurements were 155,705,937
+and 1,403,851,519. Both workloads include proof filling on the new path.
+The baseline predates the dependent tuple changes. Valgrind warned about
+heap growth. These samples cannot establish the package-wide timing gate.
+
+#### Same-parent comparison
+
+The release driver from c0036c21c checked the same inputs with the same
+target and one worker. Each binary first checked the input outside
+Valgrind to populate its own standard library. The measured command used
+`valgrind --tool=callgrind '--toggle-collect=*::check::check_program_bodies'`
+followed by `proverb check --loose --threads 1 --timings main.prvb`.
+
+| Input | c0036c21c | ee317a94a | Change in instructions |
+| --- | ---: | ---: | ---: |
+| 200 joins | 155,753,720 | 149,336,292 | −4.12% |
+| Seven mixed functions | 1,397,395,828 | 1,031,846,093 | −26.16% |
+
+The first input starts with `PRELUDE` from the join tests, followed by
+200 copies of the following function, numbering the names 0 through 199.
+
+```proverb
+fn example0(b: bool, n: u32) -> u32 {
+    let x = if b { keep(n) } else { keep(n) };
+    prove(x === model(n));
+    x
+}
+```
+
+The second uses `source_program(UNITS.len(), &SPECS[1])` from
+[the benchmark generator](../compiler/xtask/src/bench.rs). These are
+instruction counts from one run of each input and binary. They exclude
+parsing, type checking, erasure, native compilation and execution.
+
+### 2026-12-19, PR #273 after RFC 0080 step eight
+
+As of 5f2d58b8a the branch includes 10822aed1 and main through b3a44067d.
+There is one source path. For this checkpoint use the following checks
+in place of the historical deletion checklist.
+
+- [x] Keep acceptance and diagnostic comparisons separate. The driver
+  records 213 single-file and two package positive gaps. Changes to the
+  language and the corpus mean that subtracting this count from an
+  earlier snapshot does not give the number of recovered programs.
+- [x] Restore anonymous nested shared loans. Run the recovered litmus
+  under C and Cranelift and check nested borrowing through AOT and Jitter
+  with independent expected results. See M1-944.
+- [x] Reconcile the [Charter relay examples](charter-relay-verdict.md)
+  with their intended rule in c51548a73. Keep the independent erased reborrow test.
+- [x] Review the mark differences in
+  M1-936 and M1-944 separately from compiler acceptance.
+- [x] For any remaining suspected regression, identify the old positive
+  and the applicable decision. The generic tuple witness in M1-945 has
+  no recorded legacy success. Treat it as separate language work unless
+  such evidence turns up.
+
+Track reuse of typed declarations and checked results under M3 and M4.
+An unchanged executable result alone cannot establish that the driver
+skipped a stage. Use the [driver counters and differential checks](../compiler/crates/driver/README.md#repeated-test-requests).
+
+### 2026-12-19, PR #273 with #270 through 914582f81
+
+The driver checks now record 202 single-file and two package positive
+gaps. The single-file difference from the parent is
+`shared-permission-tuples-erase.accept.prvb`, covered by M1-944. The
+11-entry change since the prior checkpoint includes changes to the corpus.
+It cannot be counted as 11 compiler fixes.
+
+The two Charter relay verdicts now differ at the intended call. All
+litmus files match this parent. Keep its written-proof handling alongside
+automatic search plans, preserve M1-932 in std and report failed return
+guarantees in context. See M1-947 through M1-949. Variants 3 and 5 still
+report argument errors before the runtime-call diagnostic.
+
+### 2026-12-19, diagnostic and retirement audit after 914582f81
+
+The previous checkpoint's two Charter call errors now report P0230.
+For the six other marks reviewed in M1-936 and M1-944, the driver's
+`permission_diagnostics_identify_the_invalid_declaration_or_call` checks
+exactly one error at each offending site. Keep the original litmus marks
+visible until the examples are revised.
+
+| Example | Expected driver result and reason |
+|---|---|
+| record-requirement-fungible variant 3 and record-requirement-law-bounds variant 2 | P0266 at the requirement. The record lacks the required Fungible law. |
+| opaque-keys-asset variant 3 | P0225 at Asset<Missing>. Missing does not implement Charter. |
+| shared-permission-tuples variant 3 | P0266 at the declaration. A u32 in the group violates the contract law before the call. |
+| shared-permission-tuples and variant 4 | Reborrowing the same key twice succeeds. The original lacks the other lifetime at pair (P0224). Variant 4 fails the proof at identity(41) (P0312). |
+
+M1-945 has no legacy parity requirement. At 5105150c3, immediately before
+legacy harness deletion, std/perm supplied the unit witness. The legacy
+implementation check in compiler/crates/elab/src/logic/traits.rs at
+1091–1103 admitted unit or qualifying named logical Copy data. The two
+generic positive litmus examples exercised unit and a named type. Neither
+establishes an implicit witness for a tuple of units. Keep
+`shared_tuple_groups_stop_at_generic_parameters` with an explicit witness.
+A future structural law would have to supply a checked proof of same.
+
+This closes the listed retirement checks for this parent. The gap lists
+remain active regression guards. Revisit any gap with a demonstrated
+earlier success on a still-supported rule.

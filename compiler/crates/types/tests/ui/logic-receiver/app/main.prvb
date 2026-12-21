@@ -1,0 +1,6 @@
+trait Read {
+    logic fn inspect(&self) -> Nat;
+    logic fn change(&mut self) -> Nat;
+    logic fn written(self: &Self) -> Nat;
+    logic fn exclusive(self: &mut Self) -> Nat;
+}

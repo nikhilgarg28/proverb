@@ -44,12 +44,12 @@ fn go(
     t: TmId,
 ) -> Result<Id, String> {
     let info = st.info(t.0);
-    if !info.has_var() && !info.has_core() {
+    if !info.has_core() {
         return Ok(t.0);
     }
     let depth = bound.len() as u32;
     let key = (t.0, depth);
-    if !info.has_core()
+    if !info.has_other_core()
         && let Some(&r) = memo.get(&key)
     {
         return Ok(r);
@@ -88,7 +88,7 @@ fn go(
             stored::intern(st, &k)?
         }
     };
-    if !info.has_core() {
+    if !info.has_other_core() {
         memo.insert(key, r);
     }
     Ok(r)
@@ -118,6 +118,33 @@ fn under(
 mod tests {
     use super::*;
     use crate::chapter13::terms::intern;
+
+    #[test]
+    fn stored_lowering_preserves_shadowing_and_binder_depth() {
+        use crate::chapter13::terms::mk;
+        let mut st = Store::new();
+        let names = ["x".to_owned(), "y".to_owned(), "x".to_owned()];
+        let x = mk::var(&mut st, "x");
+        let y = mk::var(&mut st, "y");
+        let local = mk::bound(&mut st, 0);
+        let app = mk::apps(&mut st, x, [y, local]);
+        let lam = mk::lam(&mut st, y, app);
+        let pi = mk::pi(&mut st, x, lam);
+        let term = mk::let_e(&mut st, y, x, pi);
+        let scope = Scope {
+            inds: &LayeredVec::new(),
+            l: &[],
+            names: &names,
+        };
+        let expected = lower(&st, scope.inds, &[], &names, &[], term).unwrap();
+        let got = lower_id(&mut st, &scope, term).unwrap();
+        assert_eq!(stored::unfold(&st, got), Some(expected));
+        let missing = Scope {
+            names: &[],
+            ..scope
+        };
+        assert!(lower_id(&mut st, &missing, term).is_err());
+    }
 
     /// Lowering in the store gives what lowering to a kernel tree gives, on
     /// every corpus term, its variables taken as binders.

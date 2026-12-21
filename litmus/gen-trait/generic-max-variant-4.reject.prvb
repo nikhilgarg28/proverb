@@ -13,13 +13,13 @@ impl Order for bool {
         a === true ==> b === true
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
+        rewrite Self::below(a,a) => (a === true ==> a === true) by prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
         _
     }
     fn compare(a: &bool, b: &bool) -> (r: bool)
         gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
-        rewrite Self::below(a,b) => (a === true ==> b === true) using prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
-        rewrite Self::below(b,a) => (b === true ==> a === true) using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
+        rewrite Self::below(a,b) => (a === true ==> b === true) by prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
+        rewrite Self::below(b,a) => (b === true ==> a === true) by prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
         if a { b } else { true }
     }
 }

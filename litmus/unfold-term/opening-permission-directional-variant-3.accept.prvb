@@ -5,4 +5,4 @@
 pub logic fn identity(n: Nat) -> Nat { n }
 // file: example/child/law.prvb
 use example::identity as alias;
-logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) using prove!(alias(n) === unfold!(alias(n))); _ }
+logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) by prove!(alias(n) === unfold!(alias(n))); _ }

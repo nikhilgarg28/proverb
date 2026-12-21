@@ -2,5 +2,5 @@
 //~ spec: logic.capture, logic.version
 
 logic fn same(a: bool, b: bool) -> Prop { a === b }
-fn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) using prove!(same(b,b) === unfold!(same(b,b))); b }
+fn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) by prove!(same(b,b) === unfold!(same(b,b))); b }
 fn choose(b: bool) -> (r: bool) gives(@(same(r,b))) { let mut test = keep(b); let old = test; if test { test = false; } else { test = true; } old }

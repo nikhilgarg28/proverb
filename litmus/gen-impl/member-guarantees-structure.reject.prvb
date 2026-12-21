@@ -7,7 +7,7 @@ trait Identity {
     fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r)));
 }
 impl Identity for u32 {
-    fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,x))) { rewrite same<Nat>(x,x) => (x === x) using prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x))); x } //~ error[P0200]: this method's `needs` and `gives` are not the contract its trait declares
+    fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,x))) { rewrite same<Nat>(x,x) => (x === x) by prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x))); x } //~ error[P0200]: this method's `needs` and `gives` are not the contract its trait declares
 }
 fn forward<T: Identity>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
     <T as Identity>::identity(x)

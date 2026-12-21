@@ -81,8 +81,11 @@ assigns program-wide numbers only at link time. It also expands witness
 tables and checks the whole erasure. For a linked subset, `Request::collect`
 places the requested instance at function slot zero and follows calls,
 table entries and named data imports. It gives reachable statics dense
-slots in discovery order. Neither this subset nor a single local body
-authorizes execution. The driver still requires whole-target validation.
+slots in discovery order. `Erasure::collect_roots` starts the same walk
+from a list of concrete function names. Each distinct root takes one
+slot in first-request order, before any imports. Unknown names and open
+generics fail the request. The empty list produces an empty selection.
+The driver still requires whole-target validation before execution.
 
 Chapter 13 uses the same lowering for a single checked request and eager
 collection. The [scheduler](../work/src/lib.rs) publishes results in input
@@ -140,6 +143,27 @@ check error the caller's program is unchanged. An erasure error leaves
 the checked solutions in the program. A strict session cannot see these
 cached results.
 
+Independent filling sessions may pass a common `LibraryInstances` to
+`PendingRevision::erase_with_library`. One-shot callers can use
+`LibraryInstances::collect` with the same cache. Each link owns its dense
+indices. A failed link leaves the cache unchanged.
+The first successful link publishes
+local bodies for ordinary functions, specialized instances, adapters and
+shared generic bodies of the admitted library. A lookup uses the full
+instance key and compares the original inputs. Keep logical arguments,
+indexed types, open parameters and existential packages local. Their
+term IDs or binders can depend on the client. A sibling
+can reuse a body only in the same store lineage, with an unchanged library
+prefix, target, specialization policy, runtime type and implementation
+tables and library static storage. A target may append its own statics.
+Every named data import of a shared root must resolve within the frozen
+prefix, including strings whose lengths are embedded in the local IR.
+Extending the library with function declarations
+is safe only for bodies whose signature reads all resolved inside the
+library and when no extension defines a bodyless library function.
+Imports, relocation and verification still belong to each linked program.
+An edit replaces a shared entry privately so earlier readers keep their IR.
+
 Core rebuilds the namespace on each revision. Within one store lineage
 and fixed library, the session can fork the admitted logic if the generated
 and written inductives, reserved names and full definitions still match.
@@ -164,6 +188,38 @@ Erasure does not consult these equations. After a successful check it can
 keep the linked program if the runtime environment, bodies and all newly
 filled terms match. A rejected edit publishes neither checks nor IR.
 
+For an unchanged ordered namespace, Core reports the previous signatures
+at the positions that changed. Core rechecks declarations and affected
+readers. Erasure can retain instances if only ordinary proof terms in
+requirements or guarantees changed. It compares the binders, modes,
+logical results, permission rows (including lifetime operations), calling
+convention and all other signature fields exactly. Changed bodies or new
+proof solutions still take the usual edit path.
+
+A change confined to the parameters of concrete, non-generic roots
+keeps the same root set. Rebuild sharing analysis and require the same
+choices for every existing instance. Lower the edited functions and all
+instances that read a changed signature. Stage the new bodies and maps
+until every relocation passes the usual local patch checks. A failed
+attempt leaves the old functions and maps paired for full rediscovery.
+
+Other runtime signature edits force fresh discovery, sharing analysis and
+linking. Live lowering records the signature positions each instance reads,
+including erased calls and primitives that leave no callee slot. An edit
+can replace that list even if the IR stays identical. Keep a local body
+only when its full instance input, own declaration, signature reads, body
+and forced specialization still agree. These positions never leave the
+session. One-shot lowering skips read recording.
+
+Batch and live lowering use one name index for signatures and bodies.
+Its rows own only positions. Lookups compare the full name against the
+current signature. A live body edit can retain the index when Core reused
+declaration checks, which confirms both signature order and which
+functions have bodies. The body order is independent. Validate the name
+at a requested body position, even after a no-op revision. The first
+mismatch rebuilds the index once for all workers. Only a successful link
+or patch publishes the repaired index.
+
 A no-op retains the linked program. In sharing profiles each generic declaration
 records whether it requires specialization or depends on the availability
 of shared callees. A Closed type parameter, a missing body or an unavailable
@@ -172,7 +228,7 @@ declarations' constraints. When an edge changes, walk reverse edges to the
 affected callers. Clear their decisions, then propagate concrete requirements
 and constraints from unaffected callees. A cycle can lose its last reason to
 specialize without revisiting unrelated components. Fully specialized builds skip that analysis. Changing the
-runtime declaration environment, store ancestry, target or profile prevents reuse
+ordered namespace, type environment, store ancestry, target or profile prevents reuse
 of local instances. Within one profile a change in forced specialization
 invalidates only definitions entering or leaving the forced set, including
 dependent callers. If any have live instances, rediscover their imports
@@ -194,14 +250,36 @@ that the functions survived unchanged. The patch owns the function rows
 displaced by relocation for the lifetime of the revision. This lets the
 verifier check old signatures even after the old arena has been released.
 
-All batch roots have fixed positions before discovery starts. A caller
-may add, remove or redirect calls to those roots if its remaining callees
-keep their exact inputs and order and its other imports still match.
-Rebuild the caller's call relocations even when its local instructions
-are identical. A different generic instance can change discovery order,
-so changing those imports still triggers a full relink. An instance with exactly matching inputs can supply its current
-local body. If speculative lowering failed, discard that attempt and run
-the ordinary collector. This preserves diagnostic order and avoids
+On a full signature relink, if a consumer holds a weak reference, move
+the prior image into the returned revision for
+comparison through `relinked_since`. The reference must identify that
+exact input. This provides no change list. Only the new image enters the
+session, so retaining successive revisions cannot form a history chain.
+
+During signature rediscovery, for a retained local body,
+a worker copies its previously linked instructions. The collector rebuilds
+the relocation maps and compares every function, data and type slot. A
+type slot must also have the same type table entry because constructors
+use the struct or enum index stored there. On a mismatch, relocate the
+local body again. Publish fresh discovery prefixes either way. A failed
+speculative patch can leave the old local and linked instructions out
+of sync, so rediscovery after a patch always relocates from local bodies.
+
+The batch collector reserves source statics and roots before discovery.
+Keep the instance and type indices and record their sizes immediately
+before each body. A previously discovered instance, including one
+registered by a witness table, already has a fixed slot. A later caller
+can add, remove or reorder references to that slot. Only the first
+request chooses the full lowering input. References to source statics
+can change independently of table discovery.
+
+Every other type and callee import must keep its exact input and order.
+Table requests must match. Apply the new relocations even when local
+instructions are identical. Adding a first caller or moving the first use
+of a type requires a full relink. During rediscovery, look up each request
+in the retained index as it arrives. An instance with exactly matching
+inputs can supply its current local body. If speculative lowering failed,
+discard that attempt and run the ordinary collector. This preserves diagnostic order and avoids
 reporting failures in instances no longer required. A new image always
 requires interface verification.
 

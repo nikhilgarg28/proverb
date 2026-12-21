@@ -86,6 +86,12 @@ pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) {
     ..
 }
 
+// Core's unsigned representation at modulus m = 2^max(source width, destination width).
+#[attr(Lang { item: "int.to_bits" })]
+pub logic fn integer_bits(m: Nat, x: Int) -> Nat {
+    ..
+}
+
 pub logic fn bit_and(a: Nat, b: Nat) -> Nat {
     a & b
 }
@@ -531,23 +537,23 @@ pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(@(i < len(l))
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
 // bodies: each rewrites along its equation and leaves the rest to search.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
-    rewrite x => y using e;
+    rewrite x => y by e;
     _
 }
 
 pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) {
-    rewrite x => y using e;
+    rewrite x => y by e;
     f
 }
 
 pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
     f(x) === f(y)
 ) {
-    rewrite x => y using e;
+    rewrite x => y by e;
     _
 }
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
-    rewrite x => y using e;
+    rewrite x => y by e;
     _
 }

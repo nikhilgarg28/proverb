@@ -1,10 +1,13 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
-use super::{Checked13, Cx, Erasure, Instance, Specialization, body::Lowered, c, link, rejected};
+use super::{
+    Checked13, Cx, Erasure, Instance, InstanceKey, Specialization, body::Lowered, c, link, rejected,
+};
 use crate::{Program, Result};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::Store;
 use proverb_target::Target;
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 /// A sequence of checks against the same live store. Consumers can pin
@@ -20,15 +23,193 @@ struct LinkSession {
     last: Option<Snapshot>,
 }
 
+/// Local runtime bodies shared by targets built over one admitted library.
+/// Never share a dense relocation, a proof decision or a client instance.
+pub struct LibraryInstances {
+    library: Arc<c::kernel::LibraryKernel>,
+    target: Target,
+    policy: Specialization,
+    instances: std::sync::OnceLock<FxMap<InstanceKey, Arc<Entry>>>,
+}
+
+// A sibling can assign the same term ID to a different logical index.
+// Keep such arguments local even when their erased runtime keys agree.
+// The declaration and its own terms already belong to the frozen prefix.
+fn store_independent(ty: &c::Ty) -> bool {
+    use c::Ty;
+    !super::ty::any_component(ty, &|t| match t {
+        Ty::Named { indices, .. } | Ty::Assoc { indices, .. } => !indices.is_empty(),
+        Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
+        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. }),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Ptr { .. }
+        | Ty::Slice { .. }
+        | Ty::Str
+        | Ty::Tuple { .. }
+        | Ty::FnPtr { .. }
+        | Ty::ExternFn { .. }
+        | Ty::Never => false,
+    })
+}
+
+impl LibraryInstances {
+    pub fn new(
+        library: Arc<c::kernel::LibraryKernel>,
+        target: Target,
+        policy: Specialization,
+    ) -> Self {
+        Self {
+            library,
+            target,
+            policy,
+            instances: Default::default(),
+        }
+    }
+
+    /// Lookup, normalization, classes and dispatch may depend on the
+    /// complete set of runtime types and implementations. For now allow
+    /// only extensions that preserve these tables. Static names are local
+    /// imports and can be checked individually at publication.
+    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<&c::Program> {
+        if cx.target != self.target || policy != self.policy {
+            return None;
+        }
+        let p = cx.p;
+        let base = self.library.prefix(cx.st, p)?;
+        let count = base.fns.len();
+        (p.structs.len() == base.structs.len()
+            && p.enums.len() == base.enums.len()
+            && p.traits.len() == base.traits.len()
+            && p.impls.len() == base.impls.len()
+            // No new definition of a previously bodyless library function.
+            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_id(n).is_some_and(|id| id >= count)))
+        .then_some(base)
+    }
+
+    // The same eligibility test guards both batch and live publication.
+    fn exportable(cx: &Cx<'_>, base: &c::Program, input: &Instance, body: &Lowered) -> bool {
+        let Some(i) = cx.fn_id(&input.name) else {
+            return false;
+        };
+        // Even an erased call can read a signature. A negative read can
+        // acquire an answer in another target. Every successful static read
+        // registers a relocation, including embedded string lengths.
+        let n = base.fns.len();
+        i < n
+            && body.reads.iter().all(|id| id.is_some_and(|id| id < n))
+            && body.slots.data.iter().all(|data| match data {
+                super::body::Data::Static(name) => base.statics.iter().any(|d| d.name == *name),
+                super::body::Data::Table(_) => true,
+            })
+            && matches!(
+                input.key,
+                InstanceKey::Function { .. } | InstanceKey::Shared(_)
+            )
+            && input.types.iter().all(store_independent)
+    }
+
+    /// Collect a one-shot target. Share only closed library instances, keeping
+    /// client functions and link state out of the cache. Return the number
+    /// of local functions reused. All imports are linked in this target.
+    pub fn collect(
+        &self,
+        checked: &Checked13<'_>,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<(Program, usize)> {
+        use super::body::LocalSlots;
+        enum Source<'a> {
+            Local(LocalSlots),
+            Candidate(Arc<Entry>),
+            Hit(&'a LocalSlots),
+        }
+        let mut plan = Erasure::new(checked, target, policy)?;
+        let Some(base) = self.prefix(&plan.cx, policy) else {
+            return Ok((plan.collect(threads)?, 0));
+        };
+        let instances = self.instances.get();
+        plan.cx.track_reads = instances.is_none();
+        let cx = &plan.cx;
+        let mut pending = FxMap::default();
+        let mut hits = 0;
+        let (ir, _) = link::link_with(
+            cx,
+            link::Roots::All(None),
+            threads.into(),
+            |input| {
+                if let Some(old) = instances.and_then(|r| r.get(&input.key))
+                    && old.input == input
+                {
+                    return Ok((old.body.function.clone(), Source::Hit(&old.body.slots)));
+                }
+                let body = link::lower_one(cx, policy, &input)?;
+                if instances.is_none() && Self::exportable(cx, base, &input, &body) {
+                    Ok((
+                        body.function.clone(),
+                        Source::Candidate(Arc::new(Entry { input, body })),
+                    ))
+                } else {
+                    Ok((body.function, Source::Local(body.slots)))
+                }
+            },
+            |source| match source {
+                Source::Local(slots) => slots,
+                Source::Candidate(entry) => &entry.body.slots,
+                Source::Hit(slots) => slots,
+            },
+            |source, _, _| match source {
+                Source::Candidate(entry) => {
+                    pending.insert(entry.input.key.clone(), entry);
+                }
+                Source::Hit(_) => hits += 1,
+                Source::Local(_) => {}
+            },
+        )?;
+        self.instances.get_or_init(|| pending);
+        Ok((ir, hits))
+    }
+}
+
 struct Slot {
     entry: Arc<Entry>,
     relocations: link::Relocations,
+}
+impl Slot {
+    fn replace(&mut self, body: Lowered) {
+        if let Some(entry) = Arc::get_mut(&mut self.entry) {
+            entry.body = body;
+        } else {
+            self.entry = Arc::new(Entry {
+                input: self.entry.input.clone(),
+                body,
+            });
+        }
+    }
 }
 struct Entry {
     input: Instance,
     body: Lowered,
 }
+impl Entry {
+    fn reads_changed(&self, cx: &Cx<'_>, signatures: &HashSet<usize>) -> bool {
+        cx.fn_id(&self.input.name)
+            .is_some_and(|i| signatures.contains(&i))
+            || self
+                .body
+                .reads
+                .iter()
+                .flatten()
+                .any(|i| signatures.contains(i))
+    }
+}
+
 struct Snapshot {
+    index: link::Discovery,
+    functions: super::functions::Rows,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -72,6 +253,7 @@ impl Snapshot {
         &mut self,
         cx: &Cx<'_>,
         edits: &c::check::Changes,
+        signatures: &HashSet<usize>,
         plan: c::check::BodySchedule<'_>,
     ) -> Result<Option<(usize, LinkedPatch)>> {
         let mut dirty: Vec<_> = edits
@@ -81,7 +263,16 @@ impl Snapshot {
             .flatten()
             .copied()
             .collect();
+        if !signatures.is_empty() {
+            dirty.extend(
+                self.slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, slot)| slot.entry.reads_changed(cx, signatures).then_some(i)),
+            );
+        }
         dirty.sort_unstable();
+        dirty.dedup();
         let mut updates = Vec::with_capacity(dirty.len());
         let slots = &self.slots;
         plan.schedule.discover(
@@ -95,47 +286,52 @@ impl Snapshot {
                 Ok::<_, crate::Error>(())
             },
         )?;
-        // Every root precedes all derived instances. Its first slot by
-        // name is fixed by the unchanged batch declaration environment.
-        let root = |inst: &Instance| {
-            let sig = cx.signature(inst.name.as_str())?;
-            if Instance::root(&inst.name, sig)? != *inst {
-                return None;
-            }
-            self.by_name.get(&inst.name)?.first().copied()
-        };
-        // On any miss all dense relocations are discarded together.
-        let stable = updates.iter().all(|(i, body)| {
-            let slot = &mut self.slots[*i];
-            slot.relocations
-                .retarget(&slot.entry.body.slots, &body.slots, root)
-        });
+        // Stage every change before writing. A signature miss must leave
+        // the prior local bodies, relocation maps and linked image paired
+        // for comparison during full rediscovery.
         let lowered = updates.len();
-        let mut linked = LinkedPatch::default();
-        for (i, body) in updates {
-            let slot = &mut self.slots[i];
-            if stable {
-                // A proof-only edit can leave the local function identical.
-                if slot.entry.body.function == body.function
-                    && slot.entry.body.slots.callees == body.slots.callees
-                {
-                    continue;
+        let mut pending = Vec::with_capacity(lowered);
+        for (i, body) in &updates {
+            let slot = &self.slots[*i];
+            let old = &slot.entry.body;
+            // A literal or proof edit normally keeps every import. In
+            // that case the existing map needs neither copying nor repair.
+            let mut relocations = (old.slots != body.slots).then(|| slot.relocations.clone());
+            if let Some(map) = &mut relocations
+                && !map.retarget(&old.slots, &body.slots, &self.index, cx)
+            {
+                if signatures.is_empty() {
+                    // Body-only fallback uses local entries, never old maps.
+                    for (i, body) in updates {
+                        self.slots[i].replace(body);
+                    }
                 }
-                let function = slot
-                    .relocations
-                    .apply(&self.ir.types, body.function.clone())?;
+                return Ok(None);
+            }
+            let function = if relocations.is_none() && old.function == body.function {
+                None
+            } else {
+                let map = relocations.as_ref().unwrap_or(&slot.relocations);
+                Some(map.apply(&self.ir.types, body.function.clone())?)
+            };
+            pending.push((relocations, function));
+        }
+        let mut linked = LinkedPatch {
+            statics: self.refresh_scalars(cx.p, &edits.initializers)?,
+            ..Default::default()
+        };
+        for ((i, body), (relocations, function)) in updates.into_iter().zip(pending) {
+            if let Some(function) = function {
                 let dst = &mut Arc::make_mut(&mut self.ir).functions[i];
                 linked.functions.push(i);
                 linked.replaced.push(std::mem::replace(dst, function));
             }
-            Arc::get_mut(&mut slot.entry)
-                .expect("private lowering")
-                .body = body;
+            let slot = &mut self.slots[i];
+            if let Some(map) = relocations {
+                slot.relocations = map;
+            }
+            slot.replace(body);
         }
-        if !stable {
-            return Ok(None);
-        }
-        linked.statics = self.refresh_scalars(cx.p, &edits.initializers)?;
         Ok(Some((lowered, linked)))
     }
 }
@@ -165,6 +361,9 @@ pub struct Revision<'p> {
     // Only a successful local patch has a predecessor. A weak handle
     // distinguishes allocation identity without keeping the old IR alive.
     patch: Option<(Weak<Program>, LinkedPatch)>,
+    // A failed signature patch leaves the old slots intact. Move the untouched
+    // image here for comparison during publication, never into the session.
+    relinked_from: Option<Arc<Program>>,
     pub retained_checks: usize,
     pub retained_instances: usize,
     pub lowered_instances: usize,
@@ -178,6 +377,15 @@ impl<'p> Revision<'p> {
     pub fn patch_since(&self, previous: &Weak<Program>) -> Option<&LinkedPatch> {
         let (base, patch) = self.patch.as_ref()?;
         base.ptr_eq(previous).then_some(patch)
+    }
+
+    /// Borrow the exact prior input for a full comparison. This gives no
+    /// evidence about which slots, if any, survived the relink.
+    pub fn relinked_since(&self, previous: &Weak<Program>) -> Option<&Program> {
+        self.relinked_from
+            .as_ref()
+            .filter(|old| previous.ptr_eq(&Arc::downgrade(old)))
+            .map(Arc::as_ref)
     }
 
     pub fn checked(&self) -> &Checked13<'p> {
@@ -205,6 +413,7 @@ impl LiveSession {
                 checked,
                 retained,
                 self.checker.admission_reused(),
+                self.checker.definition_reuse(),
                 self.checker.changes(),
             )
             .erase(target, policy, threads)
@@ -251,6 +460,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
             Checked13 { st, program },
             retained,
             self.checker.admission_reused(),
+            self.checker.definition_reuse(),
             self.checker.changes(),
         ))
     }
@@ -262,9 +472,54 @@ pub struct PendingRevision<'s, 'p> {
     checked: Checked13<'p>,
     pub retained_checks: usize,
     pub admission_reused: bool,
+    pub definition_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
+}
+
+/// Compare parameters separately. Elsewhere only logical term payloads
+/// may differ. Keep every permission and logical result. In particular, the
+/// lifetime operations inspect the permission rows of their contracts.
+/// Core has already rechecked the changed signatures and their readers.
+fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
+    macro_rules! same {
+        ($($field:ident),+ $(,)?) => {{
+            let c::FnSig { params: _, needs: _, gives: _, $($field),+ } = old;
+            true $(&& $field == &new.$field)+
+        }};
+    }
+    if !same!(
+        type_params,
+        generic,
+        ret,
+        result,
+        results,
+        scope_enter,
+        scope_exit,
+        c_abi,
+        drop_def,
+        erased,
+        intrinsic,
+        closed,
+        module
+    ) || old.needs.len() != new.needs.len()
+        || old.gives.len() != new.gives.len()
+    {
+        return false;
+    }
+    let terms = |x: &c::LogicalTy, y: &c::LogicalTy| {
+        matches!((x, y), (c::LogicalTy::Ty { .. }, c::LogicalTy::Ty { .. }))
+    };
+    old.needs.iter().zip(&new.needs).all(|(a, b)| {
+        let c::NeedsParam { name, ty } = a;
+        a == b || (name == &b.name && terms(ty, &b.ty))
+    }) && old
+        .gives
+        .iter()
+        .zip(&new.gives)
+        .enumerate()
+        .all(|(i, (a, b))| a == b || (i >= old.results && a.0 == b.0 && terms(&a.1, &b.1)))
 }
 
 impl LinkSession {
@@ -273,6 +528,7 @@ impl LinkSession {
         checked: Checked13<'p>,
         retained_checks: usize,
         admission_reused: bool,
+        definition_reuse: (usize, usize),
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
@@ -281,6 +537,7 @@ impl LinkSession {
             checked,
             retained_checks,
             admission_reused,
+            definition_reuse,
             edits,
             last: self.last.take(),
             publish: &mut self.last,
@@ -299,6 +556,18 @@ impl<'p> PendingRevision<'_, 'p> {
         policy: Specialization,
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> Result<Revision<'p>> {
+        self.erase_with_library(target, policy, schedule, None)
+    }
+
+    /// Offer the same immutable library instances to independent client targets.
+    /// The normal collector still visits and relocates every reachable import.
+    pub fn erase_with_library<'a>(
+        self,
+        target: Target,
+        policy: Specialization,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+        library: Option<&LibraryInstances>,
+    ) -> Result<Revision<'p>> {
         let schedule = schedule.into();
         let Self {
             checked,
@@ -310,7 +579,25 @@ impl<'p> PendingRevision<'_, 'p> {
         } = self;
         let mut last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
-        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+        // Changing only the parameters of an ordinary concrete root keeps
+        // its discovery input fixed. Recompute sharing and all readers of
+        // those signatures before attempting to keep any dense slots.
+        let mut signatures = HashSet::new();
+        let mut parameters_only = true;
+        if let Some(delta) = edits {
+            for (i, old) in &delta.previous_signatures {
+                let (name, new) = &checked.program.fns[*i];
+                let same = same_except_parameters(old, new);
+                if same && old.params == new.params {
+                    continue;
+                }
+                signatures.insert(*i);
+                parameters_only &=
+                    same && new.generic.is_empty() && Instance::root(name, new).is_some();
+            }
+        }
+        let local = edits.filter(|_| signatures.is_empty());
+        if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && delta.bodies.is_empty()
         {
             let base = Arc::downgrade(&old.ir);
@@ -322,6 +609,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances: old.slots.len(),
                 lowered_instances: 0,
                 linked_instances: 0,
+                relinked_from: None,
                 patch: Some((
                     base,
                     LinkedPatch {
@@ -334,21 +622,31 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let prior = last
-            .as_mut()
-            .zip(edits)
-            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
-        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        let prior = last.as_mut().zip(local).map(|(old, delta)| {
+            (
+                std::mem::take(&mut old.constraints),
+                std::mem::take(&mut old.functions),
+                delta,
+            )
+        });
+        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        plan.cx.track_reads = true;
         let cx = &plan.cx;
         // An adapter may become a direct implementation or vice versa.
         // Rediscover the graph in that case, without trying obsolete
         // shared instances. An unreachable change needs no rediscovery.
         let mut patched = false;
         if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+            && parameters_only
             && !changed.iter().any(|name| old.by_name.contains_key(name))
+            && (signatures.is_empty()
+                || old
+                    .by_name
+                    .keys()
+                    .all(|name| old.constraints.contains(name) == cx.constraints.contains(name)))
         {
             let base = Arc::downgrade(&old.ir);
-            match old.patch(cx, delta, schedule) {
+            match old.patch(cx, delta, &signatures, schedule) {
                 Ok(Some((lowered, linked))) => {
                     let revision = Revision {
                         checked,
@@ -357,13 +655,15 @@ impl<'p> PendingRevision<'_, 'p> {
                         retained_instances: old.slots.len() - lowered,
                         lowered_instances: lowered,
                         linked_instances: linked.functions.len(),
+                        relinked_from: None,
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;
+                    old.functions = plan.cx.functions.finish();
                     *publish = last;
                     return Ok(revision);
                 }
-                Ok(None) => patched = true,
+                Ok(None) => patched = signatures.is_empty(),
                 // Discard speculative work. The collector will diagnose
                 // a failure if the edited instance is still reachable.
                 Err(_) => {}
@@ -372,35 +672,64 @@ impl<'p> PendingRevision<'_, 'p> {
         // Only a completed patch refreshed the edited entries. In every
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
-        let prior: FxMap<_, _> = last
-            .iter()
-            .flat_map(|p| &p.slots)
-            .map(|slot| (&slot.entry.input.key, &slot.entry))
-            .collect();
+        let shared = library.and_then(|cache| Some((cache, cache.prefix(cx, policy)?)));
+        let instances = shared.and_then(|(cache, _)| cache.instances.get());
+        let prior = |input: &Instance| {
+            let snapshot = last.as_ref()?;
+            let slot = *snapshot.index.functions.get(&input.key)?;
+            let entry = &snapshot.slots[slot].entry;
+            if entry.input != *input || changed.contains(&input.name) {
+                return None;
+            }
+            let name = input.name.as_str();
+            if !signatures.is_empty()
+                && (entry.reads_changed(cx, &signatures)
+                    || snapshot.constraints.contains(name) != cx.constraints.contains(name))
+            {
+                return None;
+            }
+            Some((snapshot, slot, entry))
+        };
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
-        let ir = link::link_with(
+        let mut relocated = 0;
+        let (ir, index) = link::link_with(
             cx,
             link::Roots::All(None),
             schedule,
             |input| {
-                if let Some(&old) = prior.get(&input.key)
-                    && old.input == input
-                    && !changed.contains(&input.name)
-                {
+                if let Some((snapshot, slot, old)) = prior(&input) {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
-                        return Ok((old.body.function.clone(), (old.clone(), hit)));
+                        // Signature misses keep the snapshot intact. Body-only
+                        // misses can have refreshed just the local entries.
+                        let candidate = if signatures.is_empty() {
+                            link::Candidate::Local(old.body.function.clone())
+                        } else {
+                            link::Candidate::Linked {
+                                function: snapshot.ir.functions[slot].clone(),
+                                local: &old.body.function,
+                                slots: &snapshot.slots[slot].relocations,
+                                globals: &snapshot.ir.types,
+                            }
+                        };
+                        return Ok((candidate, (old.clone(), hit)));
                     }
+                }
+                if let Some(entry) = instances.and_then(|r| r.get(&input.key))
+                    && entry.input == input
+                {
+                    return Ok((entry.body.function.clone().into(), (entry.clone(), true)));
                 }
                 let body = link::lower_one(cx, policy, &input)?;
                 let function = body.function.clone();
                 let entry = Arc::new(Entry { input, body });
-                Ok((function, (entry, false)))
+                Ok((function.into(), (entry, false)))
             },
             |(entry, _)| &entry.body.slots,
-            |(entry, hit), relocations| {
+            |(entry, hit), relocations, reused| {
+                relocated += usize::from(!reused);
                 retained_instances += usize::from(hit);
                 by_name
                     .entry(entry.input.name.clone())
@@ -409,9 +738,18 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
+        if let Some((cache, base)) = shared {
+            cache.instances.get_or_init(|| {
+                slots
+                    .iter()
+                    .map(|s| &s.entry)
+                    .filter(|e| LibraryInstances::exportable(cx, base, &e.input, &e.body))
+                    .map(|e| (e.input.key.clone(), e.clone()))
+                    .collect()
+            });
+        }
         let ir = Arc::new(ir);
-        let linked_instances = slots.len();
-        let lowered_instances = linked_instances - retained_instances;
+        let lowered_instances = slots.len() - retained_instances;
         let scalars = checked
             .program
             .statics
@@ -421,10 +759,12 @@ impl<'p> PendingRevision<'_, 'p> {
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
         *publish = Some(Snapshot {
+            index,
             scalars,
             target,
             policy,
             constraints: plan.cx.constraints,
+            functions: plan.cx.functions.finish(),
             slots,
             by_name,
             ir: ir.clone(),
@@ -435,8 +775,32 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_checks,
             retained_instances,
             lowered_instances,
-            linked_instances,
+            linked_instances: relocated,
             patch: None,
+            relinked_from: last
+                .filter(|old| !signatures.is_empty() && Arc::weak_count(&old.ir) != 0)
+                .map(|old| old.ir),
         })
     }
+}
+
+#[test]
+fn sibling_arguments_exclude_nested_store_local_indices() {
+    let mut st = c::new_store();
+    let arg = |indices| c::Ty::FnPtr {
+        modes: vec![],
+        params: vec![],
+        ret: Box::new(c::Ty::Tuple {
+            elems: vec![c::Ty::Named {
+                name: "Family".into(),
+                args: vec![c::Ty::Bool],
+                indices,
+            }],
+            proofs: vec![],
+        }),
+    };
+    assert!(store_independent(&arg(vec![])));
+    assert!(!store_independent(&arg(vec![c::terms::mk::nat(
+        &mut st, 1
+    )])));
 }

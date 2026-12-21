@@ -2,5 +2,5 @@
 //~ spec: fn.contract.discharge, fn.contract.return
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n }
 fn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) { keep(n) }

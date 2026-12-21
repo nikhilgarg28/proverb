@@ -19,7 +19,50 @@ pub struct ImageCache {
     roots: Vec<String>,
     limits: Limits,
     entries: Mutex<VecDeque<(Key, Slot)>>,
-    factory: tokio::sync::Mutex<Option<Arc<Factory>>>,
+    factory: ImageFactory,
+}
+
+/// Reuse a blank worker across services on the same runtime. The worker
+/// executable and its environment must stay fixed over this lifetime.
+/// Each call forks a fresh template before installing revision data.
+#[derive(Default)]
+pub struct ImageFactory {
+    worker: tokio::sync::Mutex<Option<Arc<Factory>>>,
+}
+
+impl ImageFactory {
+    async fn acquire(&self, pool: &Pool, limits: &Limits) -> Result<(Arc<Factory>, bool)> {
+        limits.validate()?;
+        tokio::time::timeout(limits.prepare, async {
+            let mut slot = self.worker.lock().await;
+            if let Some(factory) = slot
+                .as_ref()
+                .filter(|f| f.matches(pool, limits) && f.live())
+            {
+                return Ok((factory.clone(), true));
+            }
+            let factory = Arc::new(Factory::start(pool, limits).await?);
+            *slot = Some(factory.clone());
+            Ok((factory, false))
+        })
+        .await
+        .context("factory startup timed out")?
+    }
+
+    /// The flag reports reuse of the blank process only.
+    pub async fn prepare(
+        &self,
+        pool: &Pool,
+        program: impl Into<Snapshot>,
+        roots: &[String],
+        limits: &Limits,
+    ) -> Result<(Arc<Image>, bool)> {
+        let (factory, reused) = self.acquire(pool, limits).await?;
+        let image = pool
+            .prepare_with(program.into(), roots, limits, Some(factory))
+            .await?;
+        Ok((image, reused))
+    }
 }
 
 impl ImageCache {
@@ -45,20 +88,10 @@ impl ImageCache {
     /// Start the shared blank worker during compiler startup. No user code
     /// or revision data enters the factory, even when roots are configured.
     pub async fn prewarm(&self) -> Result<()> {
-        self.factory().await.map(drop)
-    }
-    async fn factory(&self) -> Result<Arc<Factory>> {
-        tokio::time::timeout(self.limits.prepare, async {
-            let mut slot = self.factory.lock().await;
-            if let Some(factory) = slot.as_ref().filter(|f| f.live()) {
-                return Ok(factory.clone());
-            }
-            let factory = Arc::new(Factory::start(&self.pool, &self.limits).await?);
-            *slot = Some(factory.clone());
-            Ok(factory)
-        })
-        .await
-        .context("factory startup timed out")?
+        self.factory
+            .acquire(&self.pool, &self.limits)
+            .await
+            .map(drop)
     }
 
     pub async fn get(&self, program: impl Into<Snapshot>) -> Result<Arc<Image>> {
@@ -101,10 +134,10 @@ impl ImageCache {
         drop(retired);
         let image = slot
             .get_or_try_init(|| async {
-                let factory = self.factory().await?;
-                self.pool
-                    .prepare_with(program, &self.roots, &self.limits, Some(factory))
+                self.factory
+                    .prepare(&self.pool, program, &self.roots, &self.limits)
                     .await
+                    .map(|(image, _)| image)
             })
             .await?;
         Ok(image.clone())
