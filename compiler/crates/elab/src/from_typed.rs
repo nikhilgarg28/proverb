@@ -2505,7 +2505,6 @@ fn elaborate_with_reads(
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
 
-
 /// The interface's hidden associated type for the snapshot type of the
 /// trait's type parameter `i`, where a member names `Snap<T>`: like
 /// [`RECEIVER_SNAPSHOT`], fixed wherever the trait is applied, by the
@@ -12535,7 +12534,10 @@ impl<'a> Body<'a> {
             if let c::Callee::Member { r#trait, .. } = &f.callee
                 && a == "Self"
             {
-                renamed.push((c::kernel::dict_name(a, r#trait), c::kernel::dict_name(q, r#trait)));
+                renamed.push((
+                    c::kernel::dict_name(a, r#trait),
+                    c::kernel::dict_name(q, r#trait),
+                ));
             }
             for (x, y) in renamed {
                 let v = self.id(&c::TmTree::Var { x: y });
@@ -14613,9 +14615,26 @@ impl<'a> Body<'a> {
                 if fields.iter().any(|(_, p)| self.tys.has_open_index(p.ty)) =>
             {
                 let declared = self.fields_of(ty)?;
+                // a field's type names the earlier fields it depends on by
+                // their field names: here they are the locals bound to them
+                let mut renamed: Vec<(String, c::Tm)> = vec![];
+                for (f, p) in fields {
+                    if let t::PatKind::Bind { local, .. } = &p.kind {
+                        let x = self.local(*local);
+                        if x != *f {
+                            let v = self.id(&c::TmTree::Var { x });
+                            renamed.push((f.clone(), v));
+                        }
+                    }
+                }
                 for (f, p) in fields {
                     if let Some((_, u)) = declared.iter().find(|(g, _)| g == f) {
-                        self.part_types(p, u)?;
+                        let u = if renamed.is_empty() {
+                            u.clone()
+                        } else {
+                            u.subst(self.st, &[], &renamed)
+                        };
+                        self.part_types(p, &u)?;
                     }
                 }
             }

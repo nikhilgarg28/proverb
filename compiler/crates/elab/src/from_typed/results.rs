@@ -798,18 +798,24 @@ impl Body<'_> {
         let t::ExprKind::Tuple(parts) = &e.kind else {
             return unsupported(e.node, "a dependent result returned without its parts");
         };
-        let [rest] = &parts[k.min(parts.len())..] else {
-            return unsupported(e.node, "a dependent result with several run-time parts");
-        };
+        let rests = &parts[k.min(parts.len())..];
+        // as the body's types name them: a logical local the body defines
+        // stands for its value
         let mut terms = Vec::with_capacity(k);
         for p in &parts[..k] {
             terms.push(c::LArg::Term {
-                t: self.logic_id(p)?,
+                t: self.logic_part(p)?,
             });
         }
         // the run-time part's type names the logical results, which are
         // the terms given for them here
         self.result_terms = terms;
+        let rest = match rests {
+            [rest] => rest,
+            [] => return unsupported(e.node, "a dependent result without a run-time part"),
+            // several run-time parts: Core returns the tuple of them
+            _ => return self.return_parts(rests),
+        };
         let ty = self.ty(rest)?;
         let ty = self.at_given_results(ty);
         let outer = self.placed.replace((rest.node, ty.clone()));
@@ -820,6 +826,43 @@ impl Body<'_> {
             return Ok(());
         }
         self.ret(o, Some(ty), None)
+    }
+
+    /// Return the run-time parts `rests` of a dependent result as the
+    /// tuple of them that Core returns, each at its type with the logical
+    /// results given.
+    fn return_parts(&mut self, rests: &[t::Expr]) -> R<()> {
+        let mut tys = Vec::with_capacity(rests.len());
+        let mut operands = Vec::with_capacity(rests.len());
+        for rest in rests {
+            let ty = self.ty(rest)?;
+            let ty = self.at_given_results(ty);
+            let outer = self.placed.replace((rest.node, ty.clone()));
+            let o = self.operand(rest);
+            self.placed = outer;
+            let o = o?;
+            if self.ended() {
+                return Ok(());
+            }
+            tys.push(ty);
+            operands.push(o);
+        }
+        let whole = c::Ty::tuple(tys);
+        let x = self.temp(whole.clone());
+        self.write_at(
+            self.at,
+            c::Place::Loc { x: x.clone() },
+            c::RVal::Tuple {
+                elems: operands,
+                ty: Some(whole.clone()),
+                logical: vec![],
+            },
+        );
+        self.seg.flow.whole.remove(&x);
+        let o = c::Operand::Move {
+            p: c::Place::Loc { x },
+        };
+        self.ret(o, Some(whole), None)
     }
 
     /// `let h = f(..)` where `f` returns a proof alone: the call's
