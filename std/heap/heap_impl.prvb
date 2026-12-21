@@ -714,6 +714,16 @@ logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs) {
     }
 }
 
+logic fn empty_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>,
+    free: @(every_is(xs, snap!(Slot::Uninit))))
+    -> @(all_init(logical::take(xs, 0)) && every_is(skip(xs, 0), snap!(Slot::Uninit)))
+{
+    rewrite logical::take(xs, 0) => List::Nil by take_start(xs);
+    rewrite skip(xs, 0) => xs by skip_start(xs);
+    rewrite all_init<T>(List::Nil) => unfold!(all_init<T>(List::Nil));
+    _
+}
+
 logic fn move_start<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, i: Nat, count: Nat,
     zero: @(i === 0), live: @(all_init(xs)), free: @(every_is(ys, snap!(Slot::Uninit))))
     -> @(i <= count

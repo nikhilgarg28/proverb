@@ -9,15 +9,97 @@ use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, init_cons, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::{abort, unreachable};
 
 // Name the logical count before using it as a dependent index.
 logic fn as_count(n: Nat) -> Nat { n }
 
+logic fn count_eq(i: Nat) -> @(as_count(i) === i) {
+    rewrite as_count(i) => unfold!(as_count(i));
+    _
+}
+
+logic fn zero_bytes(cap: Nat, size: Nat, zero: @(size === 0))
+    -> @(cap * size === 0)
+{
+    rewrite size => 0 by zero;
+    _
+}
+
+logic fn capacity_bytes(cap: Nat, c: Nat, size: Nat, eq: @(c === cap),
+    zero: @(cap * size === 0)) -> @(c * size === 0)
+{
+    rewrite c => cap by eq;
+    zero
+}
+
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
     rewrite x => y by e;
     h
+}
+
+logic fn positive_block(c: Nat, sz: Nat, n: Nat, cap: @(1 <= c), size: @(1 <= sz),
+    area: @(n === c * sz)) -> @(n > 0)
+{
+    let fits: @(1 * sz <= c * sz) = logical::mul_le(1, c, sz, cap);
+    let one: @((0 + 1) * sz === 0 * sz + sz) = logical::succ_mul(0, sz);
+    let zero: @(0 * sz === 0) = logical::zero_mul(sz);
+    _
+}
+
+logic fn empty_block(c: Nat, sz: Nat, n: Nat, cap: @(c === 0), area: @(n === c * sz))
+    -> @(n === 0)
+{
+    rewrite n => c * sz by area;
+    rewrite c => 0 by cap;
+    logical::zero_mul(sz)
+}
+
+logic fn zst_block(c: Nat, sz: Nat, n: Nat, size: @(sz === 0), area: @(n === c * sz))
+    -> @(n === 0)
+{
+    rewrite n => c * sz by area;
+    zero_bytes(c, sz, size)
+}
+
+logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @(x === a) {
+    rewrite x => y by cast;
+    at
+}
+
+// An empty model forces the initialized prefix to have length zero.
+// Only then may deinit give the whole range back as uninitialized.
+logic fn zero_length<X: Logical + Copy>(xs: List<X>, n: Nat,
+    size: @(len(xs) === n), empty: @(xs === List::Nil)) -> @(n === 0)
+{
+    rewrite n => len(xs) by logical::sym(size);
+    rewrite xs => List::Nil by empty;
+    len_nil<X>()
+}
+
+logic fn skip_zero<X: Logical + Copy>(xs: List<X>) -> @(skip(xs, 0) === xs) {
+    match xs {
+        List::Nil => logical::skip_nil<X>(0),
+        List::Cons(x, rest) => logical::skip_cons_zero(x, rest, 0, _),
+    }
+}
+
+logic fn all_empty<X: Logical + Copy>(xs: List<X>, ys: List<X>, v: X,
+    same: @(ys === xs), free: @(every_is(ys, v))) -> @(every_is(xs, v))
+{
+    rewrite xs => ys by logical::sym(same);
+    free
+}
+
+logic fn empty_slots<X: Logical + Copy>(xs: List<X>, n: Nat, hole: X,
+    zero: @(n === 0), empty: @(every_is(skip(xs, n), hole))) -> @(every_is(xs, hole))
+{
+    let whole: @(skip(xs, n) === xs) = {
+        rewrite n => 0 by zero;
+        skip_zero(xs)
+    };
+    all_empty(xs, skip(xs, n), hole, whole, empty)
 }
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
@@ -119,39 +201,45 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
-        let cap = if size_of<T>() == 0 {
-            usize::MAX
+        if size_of<T>() == 0 {
+            let max = usize::MAX;
+            let zero: @(max * layout_size<T>() === 0) = zero_bytes(max, layout_size<T>(), _);
+            Self::empty_with_capacity(max)
         } else {
-            0
-        };
+            let zero: @(0 * layout_size<T>() === 0) = logical::zero_mul(layout_size<T>());
+            Self::empty_with_capacity(0)
+        }
+    }
+
+    fn empty_with_capacity(cap: usize) -> (v: Self)
+        needs(@(cap * layout_size<T>() === 0))
+        gives(@(Self::elems(snap!(v)) === List::Nil))
+    {
         let align = align_of<T>();
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         let (a, p, bytes, ticket) = nothing(A::id(), align);
         let capacity: Nat = as_count(cap);
+        let capped: @(capacity === cap) = count_eq(cap);
+        let size: @(capacity * layout_size<T>() === 0) =
+            capacity_bytes(cap, capacity, layout_size<T>(), capped, _);
         let (cells, rest) = bytes.into_grants<T>(capacity);
-        Vec {
-            ptr: p.cast(),
-            a,
-            at: _,
-            len: 0,
-            cap,
-            l: 0,
-            counted: _,
-            fits: _,
-            c: capacity,
-            capped: _,
-            spare: capacity,
-            split: _,
-            cells,
-            full: _,
-            empty: _,
-            n: 0,
-            sized: _,
-            rest,
-            carved: _,
-            ticket,
-            from: _,
-        }
+        let init = empty_prefix<T>(cells.slots, _);
+        let ptr: Ptr<T> = p.cast();
+        let at = same_loc(ptr.loc(), p.loc(), a, _, _);
+        let split: @(capacity === 0 + capacity) = _;
+        let full: @(all_init(logical::take(cells.slots, 0))) = _;
+        let empty: @(every_is(skip(cells.slots, 0), snap!(Slot::Uninit))) = _;
+        let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
+        let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
+        let from: @(ticket.issuer() === A::id()) = _;
+        let v = Vec {
+            ptr, a, at, len: 0, cap, l: 0, counted: _, fits: _,
+            c: capacity, capped, spare: capacity, split,
+            cells, full, empty, n: 0, sized, rest, carved, ticket, from,
+        };
+        let length = Self::elems_len(snap!(v));
+        let empty = logical::len_zero(Self::elems(snap!(v)), _);
+        v
     }
 
     fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
@@ -256,7 +344,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
-        let Vec { cap, ptr, at, cells, rest, ticket, .. } = self;
+        let me = snap!(self);
+        let zero = zero_length(Self::elems(me), me.l, Self::elems_len(me), _);
+        let free = empty_slots(me.cells.slots, me.l, snap!(Slot::Uninit), zero, me.empty);
+        let Vec { cap, ptr, at, cells, rest, ticket, capped, sized, carved, from, .. } = self;
         Self::give_back(ptr, at, cap, cells, rest, ticket)
     }
 
@@ -333,14 +424,16 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         )
     {
         let bytes = Bytes::from_grants(cells, rest);
-        if cap == 0 || size_of<T>() == 0 {
+        if cap == 0 {
+            let empty = empty_block(c, layout_size<T>(), n, _, _);
+            forget_nothing(bytes, ticket);
+        } else if size_of<T>() == 0 {
+            let empty = zst_block(c, layout_size<T>(), n, _, _);
             forget_nothing(bytes, ticket);
         } else {
+            let positive = positive_block(c, layout_size<T>(), n, _, _, _);
             let raw: Ptr<u8> = ptr.cast();
-            let raw_at: @(raw.loc() === a) = {
-                rewrite raw.loc() => ptr.loc();
-                at
-            };
+            let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
             alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
         }
     }

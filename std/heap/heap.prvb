@@ -361,6 +361,10 @@ pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) nee
 // All cells of a typed move must be initialized. Slots erase at run time.
 pub logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop;
 
+pub logic fn empty_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>,
+    free: @(every_is(xs, snap!(Slot::Uninit))))
+    -> @(all_init(logical::take(xs, 0)) && every_is(skip(xs, 0), snap!(Slot::Uninit)));
+
 pub logic fn init_cons<T: ?Discard>(s: Snap<Slot<T>>, rest: List<Snap<Slot<T>>>,
     h: @(all_init(List::Cons(s, rest))))
     -> @(matches!(s, Slot::Init(_)) && all_init(rest));
