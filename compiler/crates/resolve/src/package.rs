@@ -987,8 +987,12 @@ impl World {
                 .foundation_module(module)
                 .and_then(|m| self.prelude_in(m, name, true))
                 .or_else(|| {
-                    self.std_module(module)
-                        .and_then(|m| self.prelude_in(m, name, true))
+                    // A prelude module can publicly forward a declaration,
+                    // e.g. std::perm::Heap from std::heap.
+                    self.std_module(module).and_then(|m| {
+                        self.prelude_in(m, name, true)
+                            .or_else(|| self.reexports.get(&(m, name.to_owned())).copied())
+                    })
                 });
             if let Some(def) = def {
                 found.insert(name, def);

@@ -367,6 +367,10 @@ def preludeIn (w : World) (m : Nat) (name : String) (byRule : Bool) : Option Def
     | some d => some d
     | none => if byRule then w.byRule m name else none
 
+/-- A standard crate's re-export of `name` from module `m`. -/
+def reexport (w : World) (m : Nat) (name : String) : Option Def :=
+  (w.reexports.find? (fun (m', n, _) => m' == m && n == name)).map (·.2.2)
+
 /-- What each name of the prelude refers to: a declaration of its module, a
 variant of an enum of its module, or a name declared by rule. -/
 def preludeDefs (w : World) : List (String × Def) :=
@@ -374,12 +378,8 @@ def preludeDefs (w : World) : List (String × Def) :=
     -- a basic `foundation` declares is found there; `std` re-exports it
     -- (RFC 0085 `mod.foundation.basics`)
     let found := ((w.foundationModule m).bind (w.preludeIn · name true)) <|>
-      ((w.stdModule m).bind (w.preludeIn · name true))
+      ((w.stdModule m).bind fun mod => w.preludeIn mod name true <|> w.reexport mod name)
     found.map (name, ·)
-
-/-- A standard crate's re-export of `name` from module `m`. -/
-def reexport (w : World) (m : Nat) (name : String) : Option Def :=
-  (w.reexports.find? (fun (m', n, _) => m' == m && n == name)).map (·.2.2)
 
 /-- An import's path from a crate root: `self::` names the module the
 import is in (`mod.use`). -/
