@@ -836,6 +836,51 @@ pub logic fn every_is<T: Logical + Copy>(l: List<T>, x: T) -> Prop {
     }
 }
 
+// The first element, or `d` for the empty list.
+pub logic fn head_or<T: Logical + Copy>(l: List<T>, d: T) -> T {
+    match l {
+        List::Nil => d,
+        List::Cons(x, _) => x,
+    }
+}
+
+// The empty list is the only one of length 0.
+pub logic fn len_zero<T: Logical + Copy>(l: List<T>, h: @(len(l) === 0)) -> @(l === List::Nil) {
+    match l {
+        List::Nil => _,
+        List::Cons(x, rest) => {
+            let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
+            unreachable(_)
+        }
+    }
+}
+
+// One element is a list of length 1.
+pub logic fn len_one<T: Logical + Copy>(x: T) -> @(len(List::Cons(x, List::Nil)) === 1) {
+    let e = prove!(len(List::Cons(x, List::Nil)) === unfold!(len(List::Cons(x, List::Nil))));
+    let n = prove!(len<T>(List::Nil) === unfold!(len<T>(List::Nil)));
+    _
+}
+
+// A list of length 1 is its first element alone.
+pub logic fn one_list<T: Logical + Copy>(l: List<T>, d: T, h: @(len(l) === 1)) -> @(l === List::Cons(head_or(l, d), List::Nil)) {
+    match l {
+        List::Nil => {
+            let z = prove!(len(l) === unfold!(len(l)));
+            unreachable(_)
+        }
+        List::Cons(x, rest) => {
+            let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
+            let n: @(len(rest) === 0) = _;
+            let e: @(rest === List::Nil) = len_zero(rest, n);
+            let hd = prove!(head_or(List::Cons(x, rest), d) === unfold!(head_or(List::Cons(x, rest), d)));
+            rewrite head_or(List::Cons(x, rest), d) => x by hd;
+            rewrite rest => List::Nil by e;
+            _
+        }
+    }
+}
+
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
 // bodies: each rewrites along its equation and leaves the rest to search.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {

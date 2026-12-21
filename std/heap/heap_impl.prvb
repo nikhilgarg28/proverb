@@ -428,8 +428,27 @@ impl<a: Loc, n: Nat> Spent<a, n> {
 struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
     slots: List<Snap<Slot<T>>>,
     count: @(len(slots) === n),
-    // PENDING (RFC 0090): one Share at stake `cells<T>(a, n, f, slots)`.
-    _seal: (),
+    // the claim to the cells, at the stake their slots give. PENDING: parts
+    // of the cells for a fraction below `FULL` (whole cells first).
+    claim: Holding<HeapStake, Heap, {run_of<T>(a, slots)}>,
+}
+
+// The stake of the run of cells of `T` from `a` holding `s`, one after
+// another.
+logic fn run_of<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>) -> HeapStake {
+    match s {
+        List::Nil => hempty(),
+        List::Cons(x, rest) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest)),
+    }
+}
+
+// The stake of a run of one cell is that cell's.
+logic fn run_one<T: ?Discard>(a: Loc, x: Snap<Slot<T>>) -> @(run_of<T>(a, List::Cons(x, List::Nil)) === cell_of<T>(a, x)) {
+    let e = prove!(run_of<T>(a, List::Cons(x, List::Nil)) === unfold!(run_of<T>(a, List::Cons(x, List::Nil))));
+    let n = prove!(run_of<T>(a.elem<T>(1), List::Nil) === unfold!(run_of<T>(a.elem<T>(1), List::Nil)));
+    rewrite run_of<T>(a, List::Cons(x, List::Nil)) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), List::Nil)) by e;
+    rewrite run_of<T>(a.elem<T>(1), List::Nil) => hempty() by n;
+    hunit(cell_of<T>(a, x))
 }
 
 // PENDING (RFC 0090): exchanges in the Heap's books, proved once.
@@ -456,11 +475,45 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
 
 fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
     gives(@(List::Cons(c.slot, List::Nil) === g.slots))
-{ .. }
+{
+    let g0 = snap!(g);
+    let Grants { slots, count, claim } = g;
+    let link: @(slots === g0.slots) = _;
+    let x: Snap<Slot<T>> = head_or(slots, emptied<T>());
+    let one: @(slots === List::Cons(x, List::Nil)) = one_list(slots, emptied<T>(), count);
+    let r: @(run_of<T>(a, List::Cons(x, List::Nil)) === cell_of<T>(a, x)) = run_one<T>(a, x);
+    let whole: @(run_of<T>(a, slots) === <HeapStake as Charter>::join(cell_of<T>(a, x), hempty())) = {
+        rewrite <HeapStake as Charter>::join(cell_of<T>(a, x), hempty()) => hjoin(cell_of<T>(a, x), hempty())
+            by HeapStake::join_is(cell_of<T>(a, x), hempty());
+        rewrite hjoin(cell_of<T>(a, x), hempty()) => cell_of<T>(a, x) by hunit(cell_of<T>(a, x));
+        rewrite slots => List::Cons(x, List::Nil) by one;
+        rewrite run_of<T>(a, List::Cons(x, List::Nil)) => cell_of<T>(a, x) by r;
+        _
+    };
+    let (cell, _none) = Holding::split(cell_of<T>(a, x), hempty(), claim);
+    Grant { slot: x, claim: cell }
+}
 
 fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
     gives(@(g.slots === List::Cons(c.slot, List::Nil)))
-{ .. }
+{
+    let c0 = snap!(c);
+    let Grant { slot, claim } = c;
+    let link: @(slot === c0.slot) = _;
+    let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
+    let r: @(run_of<T>(a, List::Cons(slot, List::Nil)) === cell_of<T>(a, slot)) = run_one<T>(a, slot);
+    let whole: @(cell_of<T>(a, slot) === <HeapStake as Charter>::join(run_of<T>(a, List::Cons(slot, List::Nil)), hempty())) = {
+        rewrite <HeapStake as Charter>::join(run_of<T>(a, List::Cons(slot, List::Nil)), hempty())
+            => hjoin(run_of<T>(a, List::Cons(slot, List::Nil)), hempty())
+            by HeapStake::join_is(run_of<T>(a, List::Cons(slot, List::Nil)), hempty());
+        rewrite hjoin(run_of<T>(a, List::Cons(slot, List::Nil)), hempty()) => run_of<T>(a, List::Cons(slot, List::Nil))
+            by hunit(run_of<T>(a, List::Cons(slot, List::Nil)));
+        rewrite run_of<T>(a, List::Cons(slot, List::Nil)) => cell_of<T>(a, slot) by r;
+        _
+    };
+    let (run, _none) = Holding::split(run_of<T>(a, List::Cons(slot, List::Nil)), hempty(), claim);
+    Grants { slots: List::Cons(slot, List::Nil), count, claim: run }
+}
 
 // PENDING: a zero-sized block of the machine model, with its own location.
 fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>)

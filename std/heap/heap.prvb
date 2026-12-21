@@ -9,7 +9,7 @@
 // declaration here, and a program that reaches one cannot be built.
 
 use foundation::logical;
-use foundation::logical::{List, Nat, Snap, append, get, len, every_is, set, skip};
+use foundation::logical::{List, Nat, Snap, append, get, head_or, len, len_one, every_is, one_list, set, skip};
 use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut, layout_align, layout_size};
 use std::alloc::{AllocId, is_pow2};
 use std::marker::Phantom;
