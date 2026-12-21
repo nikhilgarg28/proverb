@@ -80,6 +80,40 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
+  -- A nested shared loan keeps each original place in the overlap check.
+  -- The postcondition observes the second leaf inside the first component.
+  let nested : Sig := { params := [("t", .shr, .tuple [boolPair, .bool])], ret := .owned .bool
+                        gives := [("pf", .ty (eq boolTy (v "result") (.field (.field (v "t") "0") "1")))] }
+  let grouped := { P with fns := ("nested", nested) :: P.fns }
+  for (shape, expected) in [([0,0,2,0,2], "ok"), ([0,0,0,2,2], "core.check.call"),
+                            ([0,0,2], "core.check.place-tuple"), ([0,0,4], "core.check.place-tuple")] do
+    let arg := Arg.group [loc "a", loc "b", loc "a"] shape
+    let got := match checkFn grouped (tupleMainSig (v "y")) (tupleMainBody "nested" arg "r") with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    unless got == expected do
+      IO.println s!"FAIL nested shared places {shape}: expected {expected}, got {got}"
+      bad := bad + 1
+  -- The grouped places remain distinct through execution and erasure.
+  let nestedRead : Sig := { params := [("g", .shr, .tuple [boolPair, .bool])], ret := .owned .bool }
+  let leaf : S := .ret (.copy (.field (.field (loc "g") "0") "1")) []
+  let entry : Sig := { ret := .owned .bool }
+  let entryBody : S :=
+    .var "a" .bool <| .var "b" .bool <| .var "r" .bool <|
+    .assign (loc "a") (.use (.const (.bool false))) <|
+    .assign (loc "b") (.use (.const (.bool true))) <|
+    .assign (loc "r") (.call { callee := .fn "nested" }
+      [.group [loc "a", loc "b", loc "a"] [0,0,2,0,2]] [] [] []) <|
+    .ret (.copy (loc "r")) []
+  let sample : Program := { env, fns := [("main",entry), ("nested",nestedRead)]
+                            bodies := [("main",entryBody), ("nested",leaf)] }
+  let good : Run.Outcome → Bool
+    | .returned [.bool true] => true
+    | _ => false
+  unless sample.check.isOk && good (Run.run sample "main") &&
+      (match Erase.link sample with | .ok ir => good (IRRun.run ir) | .error _ => false) do
+    IO.println "FAIL nested shared tuple execution"
+    bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
   let canOpen := access.destructible (.named "Locked" [] [])
@@ -372,7 +406,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 15
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

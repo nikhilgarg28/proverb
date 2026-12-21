@@ -1758,6 +1758,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
                 }
+                (Some(Arg::Group { ps: places, shape }), Some((x, (Mode::Shr, p)))) => {
+                    let parts = self.parts(&s, x, places, false)?;
+                    let Some((t, v)) = super::group_places(
+                        shape,
+                        parts.iter().map(|e| (e.1.clone(), e.2)),
+                        |children| {
+                            let (ts, vs) = children.into_iter().unzip();
+                            let ty = Ty::tuple(ts);
+                            let value = k.tuple(self.st, &ty, vs);
+                            (ty, value)
+                        },
+                    ) else {
+                        fail!(Rule::CheckPlaceTuple, "invalid shared tuple shape")
+                    };
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
+                    inst = inst.bind(x, v);
+                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
+                }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, places, false)?;
                     let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());

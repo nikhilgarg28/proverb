@@ -9251,6 +9251,44 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 }
 
 #[test]
+fn callback_loans_nested_groups_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn read(x: &((u32, bool), u32)) -> u32 {
+    if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
+}
+fn forward(f: fn(&((u32, bool), u32)) -> u32, x: &((u32, bool), u32)) -> u32 { f(&x) }
+fn main() -> u32 needs(Abort) {
+    let inputs = ((10u32, true), 9u32);
+    let a = forward(read, &inputs);
+    let b = 20u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            (3u32..4u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+                .map(|x| x).sum()
+        }
+    }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
 fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -9275,6 +9313,20 @@ fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let other = 1u32;
     using other.lend() as _ {
         (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let n = 1u32;
+    using n.lend() as s {
+        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+            .map(|x| x).sum()
     }
 }
 fn main() -> u32 { 0u32 }
