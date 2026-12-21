@@ -312,7 +312,7 @@ builder and its canonical encoding for integer cuts. The kernel checks
 the resulting proof. If it declines the compact form, the canonical
 retry runs without hints. The v2 key separates these derivations from
 the earlier proof builder's row numbering.
-An unusable plan falls back to search. Loose files skip this cache
+An unusable plan falls back to search. Single-file scripts skip this cache
 to avoid computing a compiler identity just for proof search.
 `--timings` reports these lookups under `linear-plan`.
 `--verify-incremental` compares the filled program or rejection against

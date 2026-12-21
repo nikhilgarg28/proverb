@@ -237,7 +237,6 @@ fn chapter13_single_file_acceptances() {
     );
 }
 
-/// Loose mode flattens the file boundaries these examples exercise.
 /// Preserve every module and run the full source checker in process.
 /// Every multi-file positive must check or match its tracked gap, removed
 /// once it checks.
