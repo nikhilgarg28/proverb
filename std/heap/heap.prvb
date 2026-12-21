@@ -322,6 +322,7 @@ pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: 
     needs(@(k <= n))
     gives(
         @(b === a.elem<T>(k) && m === n - k),
+        @(m + k === n),
         @(l.slots === logical::take(g.slots, k) && r.slots === skip(g.slots, k)),
     );
 

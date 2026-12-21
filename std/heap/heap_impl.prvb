@@ -555,6 +555,7 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     needs(@(k <= n))
     gives(
         @(b === a.elem<T>(k) && m === n - k),
+        @(m + k === n),
         @(l.slots === logical::take(g.slots, k) && r.slots === skip(g.slots, k)),
     )
 {
@@ -568,6 +569,7 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     let rk: @(len(skip(slots, k)) + k === len(slots)) = len_skip(slots, k, h);
     let m: Nat = logical::to_nat(n - k);
     let rc: @(len(skip(slots, k)) === m) = _;
+    let total: @(m + k === n) = _;
     let b: Loc = a.elem<T>(k);
     let whole: @(run_of<T>(a, slots)
         === <HeapStake as Charter>::join(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)))) = {
@@ -696,6 +698,355 @@ fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat)
     Grants { slots, count: after, claim }
 }
 
+// At the initial cut, taking nothing and skipping nothing are both
+// independent of the list's representation and of its element type.
+logic fn take_start<A: Logical + Copy>(xs: List<A>) -> @(logical::take(xs, 0) === List::Nil) {
+    match xs {
+        List::Nil => logical::take_nil<A>(0),
+        List::Cons(x, rest) => logical::take_cons_zero(x, rest, 0, _),
+    }
+}
+
+logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs) {
+    match xs {
+        List::Nil => logical::skip_nil<A>(0),
+        List::Cons(x, rest) => logical::skip_cons_zero(x, rest, 0, _),
+    }
+}
+
+logic fn move_start<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, i: Nat, count: Nat,
+    zero: @(i === 0), live: @(all_init(xs)), free: @(every_is(ys, snap!(Slot::Uninit))))
+    -> @(i <= count
+        && every_is(logical::take(xs, i), snap!(Slot::Uninit))
+        && (all_init(skip(xs, i))
+            && every_is(skip(ys, i), snap!(Slot::Uninit)))
+        && append(logical::take(ys, i), skip(xs, i)) === xs)
+{
+    rewrite i => 0 by zero;
+    rewrite logical::take(xs, 0) => List::Nil by take_start(xs);
+    rewrite logical::take(ys, 0) => List::Nil by take_start(ys);
+    rewrite skip(xs, 0) => xs by skip_start(xs);
+    rewrite skip(ys, 0) => ys by skip_start(ys);
+    rewrite append(List::Nil, xs) => xs by append_nil(xs);
+    let empty: @(every_is<Snap<Slot<T>>>(List::Nil, snap!(Slot::Uninit))) = logical::every_nil<Snap<Slot<T>>>(snap!(Slot::Uninit));
+    _
+}
+
+// Reassemble the head and remainder from the two contracts of split_at
+// followed by the contract of single. No inspection of erased data.
+logic fn head_split<A: Logical + Copy>(xs: List<A>, first: List<A>, x: A, rest: List<A>,
+    front: @(first === logical::take(xs, 1)), back: @(rest === skip(xs, 1)),
+    one: @(List::Cons(x, List::Nil) === first)) -> @(xs === List::Cons(x, rest))
+{
+    let whole: @(append(logical::take(xs, 1), skip(xs, 1)) === xs) = take_skip(xs, 1);
+    rewrite xs => append(logical::take(xs, 1), skip(xs, 1)) by sym(whole);
+    rewrite logical::take(xs, 1) => first by sym(front);
+    rewrite first => List::Cons(x, List::Nil) by sym(one);
+    rewrite skip(xs, 1) => rest by sym(back);
+    rewrite append(List::Cons(x, List::Nil), rest) => List::Cons(x, append(List::Nil, rest))
+        by append_cons(x, List::Nil, rest);
+    rewrite append(List::Nil, rest) => rest by append_nil(rest);
+    _
+}
+
+logic fn live_head<T: ?Discard>(xs: List<Snap<Slot<T>>>, x: Snap<Slot<T>>, rest: List<Snap<Slot<T>>>,
+    whole: @(xs === List::Cons(x, rest)), live: @(all_init(xs)))
+    -> @(matches!(x, Slot::Init(_)) && all_init(rest))
+{
+    let h: @(all_init(List::Cons(x, rest))) = {
+        rewrite List::Cons(x, rest) => xs by sym(whole);
+        live
+    };
+    init_cons<T>(x, rest, h)
+}
+
+logic fn free_head<A: Logical + Copy>(xs: List<A>, x: A, rest: List<A>, v: A,
+    whole: @(xs === List::Cons(x, rest)), free: @(every_is(xs, v)))
+    -> @(x === v && every_is(rest, v))
+{
+    let h: @(every_is(List::Cons(x, rest), v)) = {
+        rewrite List::Cons(x, rest) => xs by sym(whole);
+        free
+    };
+    logical::every_cons(x, rest, v, h)
+}
+
+// Advancing a cut after transferring one element preserves both the
+// prefix order and the exact remainder. Both sides may contain resources.
+logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>)
+    -> @(skip(append(xs, List::Cons(x, ys)), len(xs) + 1) === ys)
+{
+    match xs {
+        List::Nil => {
+            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
+            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
+            rewrite skip(List::Cons(x, ys), 0 + 1) => skip(ys, 0) by logical::skip_cons_succ(x, ys, 0);
+            skip_start(ys)
+        }
+        List::Cons(h, t) => {
+            let ih: @(skip(append(t, List::Cons(x, ys)), len(t) + 1) === ys) = advance_tail(t, x, ys);
+            rewrite len(List::Cons(h, t)) => len(t) + 1 by len_cons(h, t);
+            rewrite append(List::Cons(h, t), List::Cons(x, ys)) => List::Cons(h, append(t, List::Cons(x, ys)))
+                by append_cons(h, t, List::Cons(x, ys));
+            rewrite skip(List::Cons(h, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
+                => skip(append(t, List::Cons(x, ys)), len(t) + 1)
+                by logical::skip_cons_succ(h, append(t, List::Cons(x, ys)), len(t) + 1);
+            ih
+        }
+    }
+}
+
+logic fn advance_empty<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>, h: @(every_is(xs, x)))
+    -> @(every_is(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), x))
+{
+    match xs {
+        List::Nil => {
+            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
+            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
+            rewrite logical::take(List::Cons(x, ys), 0 + 1) => List::Cons(x, logical::take(ys, 0)) by logical::take_cons_succ(x, ys, 0);
+            rewrite logical::take(ys, 0) => List::Nil by take_start(ys);
+            logical::every_prepend(x, List::Nil, logical::every_nil(x))
+        }
+        List::Cons(y, t) => {
+            let step: @(y === x && every_is(t, x)) = logical::every_cons(y, t, x, h);
+            let same: @(y === x) = _;
+            let ih: @(every_is(logical::take(append(t, List::Cons(x, ys)), len(t) + 1), x)) = advance_empty(t, x, ys, _);
+            rewrite len(List::Cons(y, t)) => len(t) + 1 by len_cons(y, t);
+            rewrite append(List::Cons(y, t), List::Cons(x, ys)) => List::Cons(y, append(t, List::Cons(x, ys)))
+                by append_cons(y, t, List::Cons(x, ys));
+            rewrite logical::take(List::Cons(y, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
+                => List::Cons(y, logical::take(append(t, List::Cons(x, ys)), len(t) + 1))
+                by logical::take_cons_succ(y, append(t, List::Cons(x, ys)), len(t) + 1);
+            rewrite y => x by same;
+            logical::every_prepend(x, logical::take(append(t, List::Cons(x, ys)), len(t) + 1), ih)
+        }
+    }
+}
+
+logic fn at_cut<A: Logical + Copy>(l: List<A>, xs: List<A>, k: Nat, i: Nat,
+    at_k: @(l === skip(xs, k)), current: @(k === i)) -> @(l === skip(xs, i)) {
+    rewrite i => k by sym(current);
+    at_k
+}
+
+logic fn live_at_cut<T: ?Discard>(l: List<Snap<Slot<T>>>, xs: List<Snap<Slot<T>>>, k: Nat, i: Nat,
+    at_k: @(l === skip(xs, k)), current: @(k === i), old: @(all_init(skip(xs, i))))
+    -> @(all_init(l)) {
+    rewrite l => skip(xs, i) by at_cut(l, xs, k, i, at_k, current);
+    old
+}
+
+logic fn free_at_cut<A: Logical + Copy>(l: List<A>, xs: List<A>, k: Nat, i: Nat, x: A,
+    at_k: @(l === skip(xs, k)), current: @(k === i), old: @(every_is(skip(xs, i), x)))
+    -> @(every_is(l, x)) {
+    rewrite l => skip(xs, i) by at_cut(l, xs, k, i, at_k, current);
+    old
+}
+
+// Pointer arithmetic and the logical split must select the same cell,
+// including for a zero-sized T where the byte offset alone is ambiguous.
+logic fn at_cell<T: ?Discard>(p: Loc, q: Loc, a: Loc, b: Loc, k: Nat, i: Nat,
+    base: @(p === a), cell: @(b === a.elem<T>(k)), index: @(k === i), add: @(q === p.elem<T>(i)))
+    -> @(q === b)
+{
+    rewrite q => p.elem<T>(i) by add;
+    rewrite p => a by base;
+    rewrite b => a.elem<T>(k) by cell;
+    rewrite k => i by index;
+    _
+}
+
+// Reading the transferred prefix followed by the remaining live values
+// recovers the same sequence after the cut advances by one.
+logic fn advance_values<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>, zs: List<A>)
+    -> @(append(logical::take(append(xs, List::Cons(x, ys)), len(xs) + 1), zs)
+        === append(xs, List::Cons(x, zs)))
+{
+    match xs {
+        List::Nil => {
+            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
+            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
+            rewrite logical::take(List::Cons(x, ys), 0 + 1) => List::Cons(x, logical::take(ys, 0)) by logical::take_cons_succ(x, ys, 0);
+            rewrite logical::take(ys, 0) => List::Nil by take_start(ys);
+            rewrite append(List::Cons(x, List::Nil), zs) => List::Cons(x, append(List::Nil, zs))
+                by append_cons(x, List::Nil, zs);
+            rewrite append(List::Nil, zs) => zs by append_nil(zs);
+            rewrite append(List::Nil, List::Cons(x, zs)) => List::Cons(x, zs) by append_nil(List::Cons(x, zs));
+            _
+        }
+        List::Cons(h, t) => {
+            let ih: @(append(logical::take(append(t, List::Cons(x, ys)), len(t) + 1), zs)
+                === append(t, List::Cons(x, zs))) = advance_values(t, x, ys, zs);
+            rewrite len(List::Cons(h, t)) => len(t) + 1 by len_cons(h, t);
+            rewrite append(List::Cons(h, t), List::Cons(x, ys)) => List::Cons(h, append(t, List::Cons(x, ys)))
+                by append_cons(h, t, List::Cons(x, ys));
+            rewrite logical::take(List::Cons(h, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
+                => List::Cons(h, logical::take(append(t, List::Cons(x, ys)), len(t) + 1))
+                by logical::take_cons_succ(h, append(t, List::Cons(x, ys)), len(t) + 1);
+            rewrite append(List::Cons(h, logical::take(append(t, List::Cons(x, ys)), len(t) + 1)), zs)
+                => List::Cons(h, append(logical::take(append(t, List::Cons(x, ys)), len(t) + 1), zs))
+                by append_cons(h, logical::take(append(t, List::Cons(x, ys)), len(t) + 1), zs);
+            rewrite append(logical::take(append(t, List::Cons(x, ys)), len(t) + 1), zs)
+                => append(t, List::Cons(x, zs)) by ih;
+            rewrite append(List::Cons(h, t), List::Cons(x, zs))
+                => List::Cons(h, append(t, List::Cons(x, zs))) by append_cons(h, t, List::Cons(x, zs));
+            _
+        }
+    }
+}
+
+// Reassemble the two split lengths without searching through the
+// unrelated location and value facts in the loop.
+logic fn rejoined_count(k: Nat, rest: Nat, tail: Nat, back: Nat, whole: Nat, n: Nat,
+    first: @(rest + k === n), second: @(tail + 1 === rest),
+    inner: @(back === 1 + tail), outer: @(whole === k + back)) -> @(whole === n) { _ }
+
+logic fn singleton_as<A: Logical + Copy>(one: List<A>, y: A, x: A,
+    shape: @(one === List::Cons(y, List::Nil)), same: @(y === x))
+    -> @(one === List::Cons(x, List::Nil))
+{
+    rewrite x => y by logical::sym(same);
+    shape
+}
+
+logic fn joined_one<A: Logical + Copy>(l: List<A>, x: A, r: List<A>, one: List<A>, back: List<A>, run: List<A>, result: List<A>,
+    a: @(one === List::Cons(x, List::Nil)), b: @(back === append(one, r)), c: @(run === append(l, back)), same: @(result === run))
+    -> @(result === append(l, List::Cons(x, r)))
+{
+    rewrite result => run by same;
+    rewrite run => append(l, back) by c;
+    rewrite back => append(one, r) by b;
+    rewrite one => List::Cons(x, List::Nil) by a;
+    rewrite append(List::Cons(x, List::Nil), r) => List::Cons(x, append(List::Nil, r))
+        by append_cons(x, List::Nil, r);
+    rewrite append(List::Nil, r) => r by append_nil(r);
+    _
+}
+
+logic fn move_prefix<A: Logical + Copy>(xs: List<A>, l: List<A>, i: Nat, k: Nat, v: A,
+    front: @(l === logical::take(xs, k)), same: @(k === i), empty: @(every_is(logical::take(xs, i), v)))
+    -> @(every_is(l, v))
+{
+    rewrite l => logical::take(xs, k) by front;
+    rewrite k => i by same;
+    empty
+}
+
+logic fn move_order<A: Logical + Copy>(xs: List<A>, ys: List<A>, i: Nat, k: Nat, l: List<A>, s: List<A>,
+    x: A, r: List<A>, original: List<A>, same: @(k === i), front: @(l === logical::take(ys, k)),
+    suffix: @(s === skip(xs, k)), parts: @(s === List::Cons(x, r)),
+    old: @(append(logical::take(ys, i), skip(xs, i)) === original))
+    -> @(append(l, List::Cons(x, r)) === original)
+{
+    rewrite l => logical::take(ys, k) by front;
+    rewrite List::Cons(x, r) => s by sym(parts);
+    rewrite s => skip(xs, k) by suffix;
+    rewrite k => i by same;
+    old
+}
+
+logic fn move_next<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, i: Nat, count: Nat,
+    original: List<Snap<Slot<T>>>, l: List<Snap<Slot<T>>>, d: List<Snap<Slot<T>>>, x: Snap<Slot<T>>,
+    r: List<Snap<Slot<T>>>, t: List<Snap<Slot<T>>>,
+    bound: @(i <= count), a: @(i === len(l) + 1), b: @(i === len(d) + 1),
+    src: @(xs === append(l, List::Cons(snap!(Slot::Uninit), r))),
+    dst: @(ys === append(d, List::Cons(x, t))),
+    empty: @(every_is(l, snap!(Slot::Uninit))), live: @(all_init(r)),
+    vacant: @(every_is(t, snap!(Slot::Uninit))), order: @(append(d, List::Cons(x, r)) === original))
+    -> @(i <= count
+        && every_is(logical::take(xs, i), snap!(Slot::Uninit))
+        && (all_init(skip(xs, i))
+            && every_is(skip(ys, i), snap!(Slot::Uninit)))
+        && append(logical::take(ys, i), skip(xs, i)) === original)
+{
+    let sr: @(skip(xs, i) === r) = {
+        rewrite xs => append(l, List::Cons(snap!(Slot::Uninit), r)) by src;
+        rewrite i => len(l) + 1 by a;
+        advance_tail(l, snap!(Slot::Uninit), r)
+    };
+    let dt: @(skip(ys, i) === t) = {
+        rewrite ys => append(d, List::Cons(x, t)) by dst;
+        rewrite i => len(d) + 1 by b;
+        advance_tail(d, x, t)
+    };
+    let cleared: @(every_is(logical::take(xs, i), snap!(Slot::Uninit))) = {
+        rewrite xs => append(l, List::Cons(snap!(Slot::Uninit), r)) by src;
+        rewrite i => len(l) + 1 by a;
+        advance_empty(l, snap!(Slot::Uninit), r, empty)
+    };
+    let moved: @(append(logical::take(ys, i), r) === append(d, List::Cons(x, r))) = {
+        rewrite ys => append(d, List::Cons(x, t)) by dst;
+        rewrite i => len(d) + 1 by b;
+        advance_values(d, x, t, r)
+    };
+    rewrite skip(xs, i) => r by sr;
+    rewrite skip(ys, i) => t by dt;
+    rewrite append(logical::take(ys, i), r) => append(d, List::Cons(x, r)) by moved;
+    _
+}
+
+// The final cut has no remaining suffix. Take and skip name the
+// complete range and the empty list respectively, even when n is zero.
+logic fn skip_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n))
+    -> @(skip(xs, n) === List::Nil)
+{
+    let size: @(len(skip(xs, n)) + n === len(xs)) = len_skip(xs, n, _);
+    logical::len_zero(skip(xs, n), _)
+}
+
+logic fn append_end<A: Logical + Copy>(xs: List<A>) -> @(append(xs, List::Nil) === xs) {
+    match xs {
+        List::Nil => append_nil<A>(List::Nil),
+        List::Cons(x, rest) => {
+            let ih: @(append(rest, List::Nil) === rest) = append_end(rest);
+            rewrite append(List::Cons(x, rest), List::Nil) => List::Cons(x, append(rest, List::Nil))
+                by append_cons(x, rest, List::Nil);
+            rewrite append(rest, List::Nil) => rest by ih;
+            _
+        }
+    }
+}
+
+logic fn take_end<A: Logical + Copy>(xs: List<A>, n: Nat, h: @(len(xs) === n))
+    -> @(logical::take(xs, n) === xs)
+{
+    let joined: @(append(logical::take(xs, n), skip(xs, n)) === xs) = take_skip(xs, n);
+    let right: @(skip(xs, n) === List::Nil) = skip_end(xs, n, h);
+    let whole: @(append(logical::take(xs, n), skip(xs, n)) === logical::take(xs, n)) = {
+        rewrite skip(xs, n) => List::Nil by right;
+        append_end(logical::take(xs, n))
+    };
+    logical::trans(sym(whole), joined)
+}
+
+logic fn move_end<A: Logical + Copy>(xs: List<A>, ys: List<A>, i: Nat, v: A, original: List<A>,
+    source: @(len(xs) === i), target: @(len(ys) === i),
+    empty: @(every_is(logical::take(xs, i), v)),
+    moved: @(append(logical::take(ys, i), skip(xs, i)) === original))
+    -> @(every_is(xs, v) && ys === original)
+{
+    let whole: @(logical::take(xs, i) === xs) = take_end(xs, i, source);
+    let taken: @(xs === logical::take(xs, i)) = sym(whole);
+    let clear: @(every_is(xs, v)) = move_prefix(xs, xs, i, i, v, taken, _, empty);
+    let full: @(append(logical::take(ys, i), skip(xs, i)) === ys) = {
+        rewrite skip(xs, i) => List::Nil by skip_end(xs, i, source);
+        rewrite logical::take(ys, i) => ys by take_end(ys, i, target);
+        append_end(ys)
+    };
+    rewrite ys => append(logical::take(ys, i), skip(xs, i)) by sym(full);
+    _
+}
+
+logic fn run_count<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Snap<Grants<T, a, n, f>>)
+    -> @(len(g.slots) === n) { g.count }
+
+logic fn cut_index(i: Nat) -> Nat { i }
+
+logic fn cut_eq(i: Nat) -> @(cut_index(i) === i) {
+    rewrite cut_index(i) => unfold!(cut_index(i));
+    _
+}
+
 fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
@@ -721,28 +1072,110 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     let mut progress: @(
         i <= count
         && every_is(logical::take(source.slots, i), snap!(Slot::Uninit))
-        && all_init(skip(source.slots, i))
-        && every_is(skip(target.slots, i), snap!(Slot::Uninit))
+        && (all_init(skip(source.slots, i))
+            && every_is(skip(target.slots, i), snap!(Slot::Uninit)))
         && append(logical::take(target.slots, i), skip(source.slots, i)) === original.slots
-    ) = _;
-    while i < count {
-        let (_sa, _sn, left, suffix) = split_at(source, i);
+    ) = move_start<T>(source.slots, target.slots, i, count, _, _, _);
+    while i < count gives(@(i === count)) {
+        let k: Nat = cut_index(i);
+        let current: @(k === i) = cut_eq(i);
+        let inside: @(k < n) = _;
+        let fits: @(k <= n) = _;
+        let before = snap!(source);
+        let after = snap!(target);
+        let old_empty: @(every_is(logical::take(before.slots, i), snap!(Slot::Uninit))) = _;
+        let old_order: @(append(logical::take(after.slots, i), skip(before.slots, i)) === original.slots) = _;
+        let old_live: @(all_init(skip(before.slots, i))) = _;
+        let old_free: @(every_is(skip(after.slots, i), snap!(Slot::Uninit))) = _;
+        let (_sa, _sn, left, suffix) = split_at(source, k);
+        let live = snap!(suffix);
+        let at_src: @(live.slots === skip(before.slots, k)) = _;
+        let src_live: @(all_init(live.slots)) =
+            live_at_cut<T>(live.slots, before.slots, k, i, at_src, current, old_live);
+        let left_count: @(_sn + k === n) = _;
+        let left_room: @(1 <= _sn) = _;
         let (_sb, _sm, one, right) = split_at(suffix, 1);
-        let (_da, _dn, done, spare) = split_at(target, i);
+        let (_da, _dn, done, spare) = split_at(target, k);
+        let free = snap!(spare);
+        let at_dst: @(free.slots === skip(after.slots, k)) = _;
+        let dst_free: @(every_is(free.slots, snap!(Slot::Uninit))) =
+            free_at_cut(free.slots, after.slots, k, i, snap!(Slot::Uninit), at_dst, current, old_free);
+        let right_count: @(_dn + k === n) = _;
+        let right_room: @(1 <= _dn) = _;
         let (_db, _dm, hole, tail) = split_at(spare, 1);
+
+        let first = snap!(one);
+        let blank = snap!(hole);
         let input = single(one);
         let output = single(hole);
-        let (value, input) = take(src.add(i), input);
-        let output = init(dst.add(i), output, value);
-        let (_src_back_count, src_back) = join(range(input), right);
-        let (_dst_back_count, dst_back) = join(range(output), tail);
+        let src_parts: @(live.slots === List::Cons(input.slot, right.slots)) =
+            head_split(live.slots, first.slots, input.slot, right.slots, _, _, _);
+        let dst_parts: @(free.slots === List::Cons(output.slot, tail.slots)) =
+            head_split(free.slots, blank.slots, output.slot, tail.slots, _, _, _);
+        let ready: @(matches!(input.slot, Slot::Init(_)) && all_init(right.slots)) =
+            live_head<T>(live.slots, input.slot, right.slots, src_parts, src_live);
+        let vacant: @(output.slot === Slot::Uninit && every_is(tail.slots, snap!(Slot::Uninit))) =
+            free_head(free.slots, output.slot, tail.slots, snap!(Slot::Uninit), dst_parts, dst_free);
+        let p = src.add(i);
+        let q = dst.add(i);
+        let read_at: @(p.loc() === _sa) =
+            at_cell<T>(src.loc(), p.loc(), a, _sa, k, i, _, _, current, _);
+        let write_at: @(q.loc() === _da) =
+            at_cell<T>(dst.loc(), q.loc(), b, _da, k, i, _, _, current, _);
+        let l = snap!(left);
+        let d = snap!(done);
+        let r = snap!(right);
+        let t = snap!(tail);
+        let x = snap!(input);
+        let nl: @(len(l.slots) === k) = run_count(l);
+        let nd: @(len(d.slots) === k) = run_count(d);
+        let cleared: @(every_is(l.slots, snap!(Slot::Uninit))) =
+            move_prefix(before.slots, l.slots, i, k, snap!(Slot::Uninit), _, current, old_empty);
+        let order: @(append(d.slots, List::Cons(x.slot, r.slots)) === original.slots) =
+            move_order(before.slots, after.slots, i, k, d.slots, live.slots, x.slot, r.slots,
+                original.slots, current, _, at_src, src_parts, old_order);
+        let (value, input) = take(p, input);
+        let v = snap!(value);
+        let output = init(q, output, value);
+        let empty_cell = snap!(input);
+        let full_cell = snap!(output);
+        let taken: @(x.slot === Slot::Init(v)) = _;
+        let placed: @(full_cell.slot === Slot::Init(v)) = _;
+        let same: @(full_cell.slot === x.slot) = logical::trans(placed, logical::sym(taken));
+        let single_src = range(input);
+        let single_dst = range(output);
+        let s1 = snap!(single_src);
+        let d1 = snap!(single_dst);
+        let erased: @(s1.slots === List::Cons(snap!(Slot::Uninit), List::Nil)) =
+            singleton_as(s1.slots, empty_cell.slot, snap!(Slot::Uninit), _, _);
+        let saved: @(d1.slots === List::Cons(x.slot, List::Nil)) =
+            singleton_as(d1.slots, full_cell.slot, x.slot, _, same);
+        let (_src_back_count, src_back) = join(single_src, right);
+        let (_dst_back_count, dst_back) = join(single_dst, tail);
+        let sb = snap!(src_back);
+        let db = snap!(dst_back);
         let (_src_run_count, src_run) = join(left, src_back);
         let (_dst_run_count, dst_run) = join(done, dst_back);
+        let sr = snap!(src_run);
+        let dr = snap!(dst_run);
+        let src_size: @(_src_run_count === n) =
+            rejoined_count(k, _sn, _sm, _src_back_count, _src_run_count, n, left_count, _, _, _);
+        let dst_size: @(_dst_run_count === n) =
+            rejoined_count(k, _dn, _dm, _dst_back_count, _dst_run_count, n, right_count, _, _, _);
         source = recount(src_run, n);
         target = recount(dst_run, n);
+        let rebuilt: @(source.slots === append(l.slots, List::Cons(snap!(Slot::Uninit), r.slots))) =
+            joined_one(l.slots, snap!(Slot::Uninit), r.slots, s1.slots, sb.slots, sr.slots, source.slots, erased, _, _, _);
+        let transferred: @(target.slots === append(d.slots, List::Cons(x.slot, t.slots))) =
+            joined_one(d.slots, x.slot, t.slots, d1.slots, db.slots, dr.slots, target.slots, saved, _, _, _);
         i = i + 1;
-        progress = _;
+        progress = move_next<T>(source.slots, target.slots, i, count, original.slots, l.slots,
+            d.slots, x.slot, r.slots, t.slots, _, _, _, rebuilt, transferred, cleared, _, _, order);
     }
+    let size_src: @(len(source.slots) === n) = run_count(snap!(source));
+    let size_dst: @(len(target.slots) === n) = run_count(snap!(target));
+    let complete: @(every_is(source.slots, snap!(Slot::Uninit)) && target.slots === original.slots) =
+        move_end(source.slots, target.slots, i, snap!(Slot::Uninit), original.slots, _, _, _, _);
     (source, target)
 }
 

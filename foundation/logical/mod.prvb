@@ -863,6 +863,25 @@ pub logic fn every_is<T: Logical + Copy>(l: List<T>, x: T) -> Prop {
     }
 }
 
+pub logic fn every_nil<A: Logical + Copy>(x: A) -> @(every_is<A>(List::Nil, x)) {
+    rewrite every_is<A>(List::Nil, x) => unfold!(every_is<A>(List::Nil, x));
+    _
+}
+
+pub logic fn every_cons<A: Logical + Copy>(x: A, xs: List<A>, y: A, h: @(every_is(List::Cons(x, xs), y)))
+    -> @(x === y && every_is(xs, y))
+{
+    let step: @(unfold!(every_is(List::Cons(x, xs), y))) = h;
+    _
+}
+
+pub logic fn every_prepend<A: Logical + Copy>(x: A, xs: List<A>, h: @(every_is(xs, x)))
+    -> @(every_is(List::Cons(x, xs), x))
+{
+    rewrite every_is(List::Cons(x, xs), x) => unfold!(every_is(List::Cons(x, xs), x));
+    _
+}
+
 // The first element, or `d` for the empty list.
 pub logic fn head_or<T: Logical + Copy>(l: List<T>, d: T) -> T {
     match l {
