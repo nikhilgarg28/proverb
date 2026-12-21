@@ -19,18 +19,18 @@ fn first_three() -> Option<u32> {
 }
 ```
 
-[Chapter 93](../../spec/93-proposed-iterator-combinators.md) proposes
-15 default methods on [std::iter::Iterator](../../std/iter/iter.prvb),
-six concrete adapter types and three ordinary public traits. The
-[prelude](../../spec/16-modules.md) already includes `Iterator`. The
-examples show its import for clarity. No new syntax, compiler recognition of
-method names, allocator, heap allocation by the combinators themselves
-or implicit collection conversion is needed.
+[Chapter 93](../../spec/93-proposed-iterator-combinators.md) describes
+the original fifteen methods. The implementation branch covers the 61
+stable Iterator method names in the pinned Rust inventory. The
+[std API](../../std/iter/api.prvb) gives the signatures and the
+[implementation](../../std/iter/body.prvb) defines pull order and state.
+The inventory measures method coverage. Collection integration, arbitrary
+specialization and general sequence proofs remain separate work.
 
-The examples describe APIs under review. This draft changes neither std
-nor existing example verdicts. It uses [RFC 0091](0091-direct-captures.md)
-for callbacks. Ranges have ordinary iterator methods. Borrowing a collection
-through a scoped handle follows [explicit lending](0092-receiver-lending.md).
+The examples use [RFC 0091](0091-direct-captures.md) and
+[explicit lending](0092-receiver-lending.md). Iterator is in the prelude.
+Ranges support direct iteration. The collection examples below illustrate
+future entry points.
 
 ## Motivation
 
@@ -81,12 +81,14 @@ There is no `.access` or capture conversion.
 | `chain` | Iterator of T | Iterator of T |
 | `fold` | Initial A and immediate callback on A and T | A |
 | `for_each` | Immediate callback on T | Unit |
-| `any`, `all` | Immediate test consuming T | bool |
+| `any`, `all` | Immediate test borrowing T | bool |
 | `find` | Immediate test borrowing T | Option of T |
-| `sum`, `checked_sum` | T implements SumItem | T or Option of T |
+| `sum`, `checked_sum` | S implements SumItem<T> | S or Option of S |
 | `count`, `checked_count` | Any supported item | usize or Option of usize |
 
-All fifteen defaults take `self` by value and require `Self: Discard`.
+Consuming defaults require `Self: Discard`. Short-circuiting searches
+such as `any`, `all` and `find` take `&mut self` and leave the remainder
+available.
 A linear iterator can still implement the stepping protocol. An explicit `into_iter()` is enough
 for a collection on the right of a binary adapter. Loop heads likewise require an
 iterator, with explicit conversion or a surrounding loan where needed.
@@ -222,6 +224,29 @@ blankets. Generation alone gives generic callers no extra bound. If the
 language ever replaces direct stepping with conversion, first require
 a guaranteed effect-free identity for iterators, including user types.
 
+### Implementation audit
+
+The reduced blanket identity still fails with P0236 and P0238. Keep
+explicit identities for ranges and the public `Iter` wrapper. A custom
+cursor can implement `std::IntoIterator` explicitly. A generic caller
+that needs identity must state the equality bound. A loop steps its
+iterator directly.
+
+Constrained defaults returning owned values support overrides. The
+`by_ref` default yields a place and uses static dispatch. A reduced
+`fn view(&mut self) -> &mut Self where Self: Alias` override fails with
+P0300. Removing the bound alone still fails the default signature check.
+Both [Lean](../../lean/Proverb/CoreSpec/Kernel.lean) and
+[Core](../../compiler/crates/core/src/chapter13/check.rs) compare owned
+results for defaults. Supporting place-returning defaults needs matching
+rules for the result modes, the roots held through the call and their
+release on every exit.
+
+`Back` extends `Iterator` and reuses its item and permissions. The two
+ends share progress. `inspect` and `successors` borrow their inputs.
+`peek_ref` lends the cached option, so a non-Copy item stays available
+after a rejected `next_if`. The owned `peek` convenience requires Copy.
+
 ### What a call actually does
 
 ```
@@ -245,8 +270,8 @@ None. See the [step table](../../spec/93-proposed-iterator-combinators.md#steppi
 
 ### Permissions and arithmetic
 
-Change the associated bound on `Iterator::Needs` to `?Discard + Fungible`.
-The existing implicit Discard constraint excludes [Alive](../../std/lifetime/lifetime.prvb).
+The build uses `?Discard + Fungible` on `Iterator::Needs`.
+An implicit Discard constraint would exclude [Alive](../../std/lifetime/lifetime.prvb).
 Audit generic clients that currently rely on discarding an owned
 `I::Needs`. Add an explicit Discard bound there if needed. No change to
 `Iterator::Item` is proposed. Inputs that cannot be discarded need a
@@ -260,7 +285,17 @@ An immediate callback borrows its own ambient requirements under RFC 0091.
 No adapter can manufacture a token or serialize it into the callback.
 Do not assume every Fungible argument erases.
 
-For integer sum, fix the accumulator to the item type. Use the library's
+For stored callbacks, `Predicate`, `Choose`, `Visit`, `Scanner`, `Select`,
+`Expand`, `Mapper`, `Produce` and `Generate` each declare `Needs`.
+A source generator determines its item through its associated `Output`.
+`zip` and `chain` combine both sources. `flatten` includes its inner
+source and `flat_map` adds the expansion callback. The same requirements
+apply to reverse pulls where supported. An exclusive tuple permission
+must come from one whole mutable place.
+
+For integer sum, the accumulator can differ from the item type.
+`SumItem<T>` selects the input type for an accumulator. The corresponding
+product trait is `ProductItem<T>`. Use the library's
 `checked_add` and short-circuit on the first failed prefix. For example,
 summing 120, 10, -10 as i8 fails at the second item even though the final
 mathematical sum fits. The convenience forms require `&Abort`, consistent
@@ -349,25 +384,22 @@ are proposed trace assertions, separate from the typing cases below.
 
 An eager map needs storage and changes callback order. A uniform stored
 callback makes simple updates through `[&mut n]` impossible in `for_each`.
-A result-selected sum leaves `.sum()` ambiguous without an expected type.
+A result-selected sum may need an expected type or explicit type argument.
 Requiring a proof for every prefix would block generic inputs lacking a
-sequence contract. A silent wrapping default obscures overflow. More
-methods can follow separately. In particular, `collect` needs a destination,
-allocation policy and failure contract, and `enumerate` needs an index
-overflow policy.
+sequence contract. A silent wrapping default obscures overflow. The build uses `Gather` for collection destinations and a wrapping
+`usize` index for enumeration.
 
 ## Prior art
 
 [Rust Iterator](https://doc.rust-lang.org/std/iter/trait.Iterator.html)
 uses lazy by-value adapters and single-pass consumers. This proposal makes
-permission composition explicit and fixes the sum result to the item type.
+permission composition explicit and supports separate accumulator types.
 
 ## Unresolved questions
 
 The [decision issue](../../issues/iterator-combinators.md) records API,
-overflow and verification choices. Before implementation, check all
-signatures with the selected library and closure rules. The package cases
-are design fixtures. Exercise empty, singleton, resumed, truncated and
+overflow and verification choices. Keep the proposed chapter and the wider build API distinct until
+the additional signatures have been reviewed. Exercise empty, singleton, resumed, truncated and
 infinite sources with bounded consumers, plus zero-call cleanup and
 overflow on both target widths. Compare both build profiles and the
 Lean execution model before claiming conformance.
