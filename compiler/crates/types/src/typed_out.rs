@@ -27,7 +27,7 @@ use std::collections::HashSet;
 
 mod admission;
 mod logic;
-pub use admission::declaration_errors;
+pub use admission::{DeclarationSession, declaration_errors};
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.
@@ -507,7 +507,7 @@ struct Emit<'a> {
     /// ([`Self::expected_parts_ty`]).
     proofs_at: Option<Node<'a>>,
     file: FileId,
-    text: &'a str,
+    text: &'a proverb_syntax::SourceText,
     view: View<'a>,
     paths: Vec<String>,
     path_index: FastMap<String, u32>,
@@ -6265,12 +6265,16 @@ pub type SharedExport = (u32, Result<std::sync::Arc<t::TypedDecl>, Unsupported>)
 
 /// Transfer the worker output without deep-copying a retained tree.
 pub fn into_shared(resolved: &Resolved, mut checked: crate::Checked) -> Vec<SharedExport> {
-    checked.exported.take().unwrap_or_else(|| {
-        emit_all(resolved, &checked)
-            .into_iter()
-            .map(|(file, tree)| (file, tree.map(std::sync::Arc::new)))
-            .collect()
-    })
+    checked
+        .exported
+        .take()
+        .map(|trees| trees.iter().cloned().collect())
+        .unwrap_or_else(|| {
+            emit_all(resolved, &checked)
+                .into_iter()
+                .map(|(file, tree)| (file, tree.map(std::sync::Arc::new)))
+                .collect()
+        })
 }
 
 /// Take the ordered trees without visiting the declarations again.
@@ -6280,7 +6284,8 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
         .take()
         .map(|trees| {
             trees
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(|(f, t)| (f, t.map(std::sync::Arc::unwrap_or_clone)))
                 .collect()
         })

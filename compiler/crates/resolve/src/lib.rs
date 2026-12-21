@@ -17,7 +17,10 @@ mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
+pub mod positions;
 mod resolve;
+mod session;
+pub use session::{BodyRevision, DeclarationEpoch, Displacement, ResolutionSession};
 mod specs;
 
 pub use package::{
@@ -84,6 +87,8 @@ pub struct TraitImport {
 }
 
 pub struct Resolved {
+    epoch: Option<DeclarationEpoch>,
+    revision: Option<BodyRevision>,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -204,6 +209,7 @@ pub fn resolve_parsed(
 /// modules, files and items keep their ids in every program, since the
 /// library is loaded first and resolves the same whatever is beside it.
 pub struct StdPrefix {
+    identity: std::sync::Arc<()>,
     resolved: Resolved,
     target: proverb_target::Target,
 }
@@ -247,7 +253,11 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
-        StdPrefix { resolved, target }
+        StdPrefix {
+            identity: std::sync::Arc::new(()),
+            resolved,
+            target,
+        }
     }
 
     pub fn resolved(&self) -> &Resolved {
@@ -300,7 +310,7 @@ pub fn resolve_organized_beside(
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -387,6 +397,8 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         trait_imports.splice(0..0, p.trait_imports.iter().cloned());
     }
     Resolved {
+        epoch: None,
+        revision: None,
         world,
         files,
         trait_imports,
@@ -494,7 +506,7 @@ pub fn standard() -> PackageSource {
         standard: true,
         shown_under: "std".to_string(),
         files: legacy_std_files()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .map(|(path, text)| (path.to_string(), text.to_string().into()))
             .collect(),
     }
 }
@@ -508,7 +520,7 @@ pub fn foundation() -> PackageSource {
         shown_under: "foundation".to_string(),
         files: legacy_foundation_files()
             .iter()
-            .map(|(path, text)| (path.to_string(), text.to_string()))
+            .map(|(path, text)| (path.to_string(), text.to_string().into()))
             .collect(),
     }
 }
@@ -556,7 +568,13 @@ pub fn with_std_for_target(
             p.files
                 .retain(|(path, _)| !proverb_std::explicit_layout_file(path));
         }
-        proverb_std::specialize(&mut p.files, target);
+        let mut files: Vec<_> = p
+            .files
+            .iter()
+            .map(|(n, s)| (n.clone(), s.to_string()))
+            .collect();
+        proverb_std::specialize(&mut files, target);
+        p.files = files.into_iter().map(|(n, s)| (n, s.into())).collect();
     }
     sources
 }

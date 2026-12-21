@@ -1886,3 +1886,727 @@ programs. The branch reported 869 errors on c0 before and after this
 optimization, compared with 856 on main. The full runs reported 17,460
 on the branch and 17,200 on main. These timings do not measure leaf edits.
 The small Core check is recorded separately in perf/log.jsonl.
+
+### M7 — live declaration reuse
+
+Compared 5cf62d1d5 and df575460f on Linux x86-64, release, LLVM 19.
+Run `perf/session.py CANDIDATE --baseline BASE --baseline-sysroot BASE_ROOT
+--functions N --samples 10 --jobs 2 --check-leaf` with PROVERB_SYSROOT
+set to the candidate's matching prebuilt standard library. Alternate
+request order, separate artifact stores. Cold means a new process and
+empty target cache. Each cell shows base → M7. Report times in ms,
+nearest-rank p95 (the maximum of ten edits), peak driver RSS in KiB.
+
+| Functions | Mode | Cold | Warm median | Warm p95 | Peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 426.20 → 345.98 | 45.62 → 38.75 | 53.39 → 62.97 | 131284 → 136988 |
+| 100 | Jitter | 432.39 → 231.63 | 30.71 → 24.15 | 48.91 → 49.16 | 131780 → 137952 |
+| 1,000 | AOT | 334.81 → 347.26 | 69.00 → 52.56 | 79.77 → 92.39 | 151688 → 158856 |
+| 1,000 | Jitter | 308.13 → 306.49 | 50.06 → 35.92 | 127.55 → 84.98 | 153284 → 159848 |
+| 10,000 | AOT | 2258.34 → 2255.10 | 296.65 → 205.58 | 430.04 → 357.27 | 358140 → 389908 |
+| 10,000 | Jitter | 1782.21 → 1466.38 | 252.18 → 177.55 | 291.18 → 316.22 | 363232 → 383212 |
+
+All 60 warm edits passed the M7 gate in both the paired run and the
+standalone scale run. Each target reused resolution and declarations and
+rebuilt one typed export, elaboration, checked body and erased instance.
+All 70 mixed edits per mode with 18 functions and `--verify-incremental`
+matched fresh checking. An earlier run with a shared sysroot repeatedly
+rebuilt the library on compiler swaps. Its cold times and memory figures
+are excluded.
+
+At 10,000 functions the median combined resolution time fell from 25.52
+to 0.78 ms for AOT and 23.83 to 0.73 ms for Jitter. Type checking fell
+from 121.65 to 58.25 ms and 112.54 to 57.30 ms. Whole-file input and
+selection still run. Replay still visits every body. The Chapter 13
+frontend took 50.10 and 51.91 ms, including work on unchanged declarations.
+Stage times can overlap. The small pre-generated Core control measured
+115.19 → 101.28 ms serial and 86.72 → 87.77 ms automatic, with serial
+instructions up 0.09%. It does not exercise this frontend change.
+
+A repeat with 30 edits at 10,000 functions checked the noisy tails
+and the higher memory footprint. AOT median was 280.62 → 196.74 ms
+(p95 370.35 → 225.46), Jitter 264.92 → 176.17 ms (p95 295.89 → 219.09).
+M7 won 30/30 and 29/30 pairs respectively. Short-run tails vary.
+
+Peak RSS rose again, AOT 361920 → 385572 KiB, Jitter 364072 → 386140 KiB.
+This cost is visible on the cold request (+32052 and +34460 KiB), when
+the two targets first retain their resolution, identity, signature and
+revision tables. From edit 10 to 30 the M7 peaks grew by 1056 and
+1832 KiB. This is consistent with one retained snapshot per target.
+Sharing the common parts of those tables across targets is still open.
+
+### Sparse runtime revisions after M7
+
+Compared 7e2396439 with 283d6a671 plus the additional test and counter
+checks through f584e0b48. Release, Jitter enabled, two workers, same host,
+separate sysroots. Ran `perf/session.py --check-leaf --baseline ...`
+for ten alternating pairs after a cold request. Values in each cell
+are M7 → candidate. The cold number is one observation.
+
+| Functions | Mode | Cold ms | Median ms | p95 ms | Peak KiB |
+|---:|---|---:|---:|---:|---:|
+| 100 | AOT | 721.66 → 221.87 | 38.61 → 34.39 | 57.91 → 46.85 | 137644 → 138536 |
+| 100 | Jitter | 359.19 → 216.78 | 25.25 → 16.53 | 102.68 → 42.59 | 138536 → 139096 |
+| 1000 | AOT | 363.63 → 335.65 | 46.34 → 33.97 | 56.99 → 71.95 | 159332 → 159556 |
+| 1000 | Jitter | 302.96 → 387.62 | 30.72 → 17.82 | 33.21 → 44.61 | 160384 → 160956 |
+| 10000 | AOT | 1937.29 → 1461.95 | 184.47 → 56.09 | 258.64 → 111.57 | 383832 → 380424 |
+| 10000 | Jitter | 1364.70 → 1740.25 | 172.89 → 37.25 | 479.54 → 71.97 | 387896 → 379948 |
+
+At 10,000 the candidate won 10/10 pairs in each mode. The Jitter cold
+request was slower at 1,000 and 10,000. Tails at 1,000 worsened in both
+modes. With ten observations these are noisy. A separate `perf/scale.py`
+run reported medians of 55.44 and 34.07 ms at 10,000 and passed the
+work counts at all three sizes. A deliberately inflated typed visit count
+failed the check. Also ran 70 mixed edits per mode both normally and
+with fresh comparison. Every request returned its expected value.
+
+Median Jitter time summed across targets for each stage at 10,000 fell
+from 54.45 to 0.43 ms in typing, 51.72 to 0.26 ms in elaboration and
+12.83 to 6.05 ms loading modules. The 100-function candidate spent
+0.14 ms loading modules and 0.24 ms typing. At 10,000 selected source
+keys still took 1.41 ms, resolution 0.74 ms and test erasure 1.22 ms.
+These individual medians do not add up to wall time. Source scans,
+flat tree copies, scheduling, reclamation and runner costs remain.
+A length-changing edit can reuse syntax but still rebuilds semantics.
+
+The small cold control used the M7 and sparse admission xtask binaries
+before the final driver changes. Single-worker Chapter 13 check time
+was 98.35 → 89.60 ms, default workers 95.37 → 82.48 ms.
+Default-worker erase rose from 2.82 to 2.97 ms. These wall times are
+separate from the CI instruction gate.
+
+### M12–M13 — selected roots and moved positions
+
+Release with Jitter, two workers, separate warmed sysroots on the same
+machine. Compared #322 at 2f794362e with 4b6136aa5, alternating which
+compiler ran first. Every edit checked the returned value. The table
+shows #322 → candidate. Cold is one observation per session. Warm is
+the median time to the report. Fixed edits have 20 pairs per cell.
+Moving edits have six, so their p95 is the maximum.
+
+| Edit | Functions | Mode | Cold ms | Warm ms | p95 ms | Peak KiB |
+|---|---:|---|---:|---:|---:|---:|
+| Fixed | 100 | AOT | 247 → 305 | 32.76 → 32.28 | 38.92 → 37.38 | 138248 → 127560 |
+| Fixed | 100 | Jitter | 211 → 229 | 17.44 → 17.32 | 21.31 → 26.61 | 139044 → 128556 |
+| Fixed | 1000 | AOT | 758 → 306 | 34.41 → 33.16 | 40.63 → 35.78 | 159784 → 149076 |
+| Fixed | 1000 | Jitter | 327 → 699 | 19.51 → 15.76 | 22.32 → 21.06 | 160812 → 149400 |
+| Fixed | 10000 | AOT | 1972 → 1606 | 61.75 → 46.28 | 78.23 → 70.95 | 379860 → 359504 |
+| Fixed | 10000 | Jitter | 1523 → 1948 | 41.30 → 22.06 | 70.07 → 43.64 | 381368 → 356772 |
+| Moving | 100 | AOT | 216 → 223 | 43.77 → 38.89 | 53.54 → 47.59 | 145576 → 130424 |
+| Moving | 100 | Jitter | 508 → 296 | 33.36 → 29.87 | 39.36 → 48.32 | 146240 → 131220 |
+| Moving | 1000 | AOT | 299 → 334 | 75.00 → 48.51 | 269.29 → 51.12 | 174268 → 154736 |
+| Moving | 1000 | Jitter | 298 → 328 | 65.59 → 32.50 | 75.75 → 37.45 | 179940 → 156260 |
+| Moving | 10000 | AOT | 2695 → 1675 | 768.63 → 243.31 | 915.06 → 321.14 | 469796 → 405924 |
+| Moving | 10000 | Jitter | 2098 → 2709 | 556.54 → 221.26 | 614.04 → 425.72 | 533212 → 409288 |
+
+At 10,000 functions both fixed-width modes won 18/20 pairs. Jitter's
+100 → 10,000 gap fell from 23.86 to 4.74 ms. AOT's gap fell from 28.99
+to 14.00 ms. Jitter cold time grew in this sample. At 10,000 the
+standalone scale run gave 18.92 ms median Jitter and 51.33 ms AOT,
+with p95 of 22.08 and 238.75 ms. Separate stage medians do not sum to
+report time. Jitter's module loading, selected source key and resolution
+took 0.79, 0.73 and 0.51 ms at 10,000. Typing, elaboration and Core
+checking took 0.39, 0.26 and 0.88 ms. AOT linking alone took 18.78 ms.
+
+For moving edits the first function's literal changes width so every
+later position moves. Both modes won 6/6 pairs at 10,000. Jitter still
+spent 98.95 ms in typing, including signature work and validating every
+retained export, 32.86 ms resolving, 8.53 ms loading modules and 22.51 ms
+preparing execution. Elaboration took 0.27 ms. Each target visited one
+typing job. This path is linear in the number of declarations.
+
+The fixed and moving gates passed on all candidate rows and caught
+artificially inflated job counts. Also ran 70 mixed edits per mode with
+and without fresh comparison and six moving edits per mode with fresh
+comparison. Fresh comparison bypasses several reuse paths. The ordinary
+runs exercise reuse against the expected execution result.
+
+In the small cold control the Chapter 13 checker took 102.57 → 99.01 ms
+with one worker and 78.98 → 74.46 ms with default workers. Erasure took
+3.61 → 3.56 and 2.81 → 2.08 ms respectively. These wall times do not
+measure the CI instruction budget.
+
+### M14 — shared syntax layouts across width edits
+
+Release builds with Jitter, two workers, separate warmed sysroots on
+one machine. Compared #326 at 876f23bfe with f1bd85044. Ten warm edit
+pairs per size per mode, alternating the first compiler. Times are
+milliseconds from sending a request until the filtered test's report.
+The report code must equal the current literal. Cold is one opening
+request, and p95 is the maximum of ten edits. Range is a separate run
+on the candidate, sending the same edits in memory.
+
+| Functions | Path | Fixed median | Moving median | Range median | Moving p95 | Moving cold | Moving peak KiB |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 32.88 → 31.67 | 37.39 → 30.68 | 33.14 | 49.93 → 50.47 | 302 → 228 | 131172 → 128388 |
+| 100 | jitter | 16.26 → 19.10 | 26.56 → 20.33 | 13.89 | 41.56 → 53.27 | 675 → 254 | 132912 → 129032 |
+| 1000 | aot | 30.33 → 31.35 | 48.68 → 31.39 | 31.39 | 67.33 → 40.02 | 299 → 289 | 156004 → 148784 |
+| 1000 | jitter | 15.60 → 15.96 | 32.96 → 16.44 | 15.27 | 47.52 → 20.59 | 292 → 469 | 157768 → 149068 |
+| 10000 | aot | 37.45 → 38.82 | 167.35 → 42.37 | 39.78 | 287.62 → 183.36 | 1893 → 1277 | 405424 → 356116 |
+| 10000 | jitter | 20.71 → 19.92 | 155.02 → 19.62 | 19.65 | 393.48 → 39.43 | 1688 → 1877 | 409876 → 355940 |
+
+The candidate won all ten moving pairs per mode at 10,000 functions.
+Jitter resolution across production and test took 26.13 → 0.65 ms
+and the selected runner key took 0.68 → 0.05 ms. Signature movement
+was outside the typecheck timer in this comparison. The repeat below
+records it separately. The fixed-width comparison was mixed, including
+16.26 → 19.10 ms on Jitter at 100 functions and 37.45 → 38.82 ms on
+AOT at 10,000. Jitter cold start was slower at 1,000 and 10,000.
+The large moving AOT sample includes a 183 ms outlier.
+
+A second run at d5654275f used 30 warm requests per cell without
+a baseline process. The two latency columns show median / p95.
+Stage medians are for the moving workload, summed across targets
+within a request. The last column includes module loading, resolution,
+signature position updates, typing, the selected source key, Chapter 13
+frontend and Chapter 13 checking. It excludes other driver work,
+storage, code generation, linking and execution.
+
+| Functions | Path | Fixed | Moving | Resolve | Signature positions | Typecheck | Selected stages |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 32.93 / 89.02 | 35.58 / 78.63 | 0.03 | 0.02 | 0.35 | 1.71 |
+| 100 | jitter | 16.09 / 19.39 | 17.25 / 23.59 | 0.02 | 0.02 | 0.29 | 1.52 |
+| 1000 | aot | 33.83 / 41.41 | 31.91 / 36.59 | 0.07 | 0.07 | 0.25 | 1.43 |
+| 1000 | jitter | 16.84 / 162.07 | 15.58 / 26.40 | 0.07 | 0.07 | 0.24 | 1.36 |
+| 10000 | aot | 41.86 / 55.46 | 41.99 / 56.61 | 0.61 | 0.50 | 0.38 | 3.10 |
+| 10000 | jitter | 19.61 / 23.20 | 21.10 / 29.07 | 0.60 | 0.49 | 0.36 | 3.09 |
+
+Both edit shapes required one body job per target and one rehashed
+source group. The new moving gate rejects the previous compiler.
+Each of 27 mutations increasing a visit, group or admission count also
+failed. Separately, both modes passed 70 mixed edits and eight moving
+edits each via disk and byte ranges with fresh comparison enabled.
+Comparison mode bypasses some reuse. Ordinary runs checked each
+program result with reuse enabled.
+
+The moving case changes the width of an integer in the first function
+of a function-only module. The remaining growth includes updating
+absolute name and signature spans, copying and comparing source bytes,
+and folding group digests. AOT also links a runner. Edits changing
+bindings or syntax shape and files with other declaration kinds can
+require broader work.
+
+The full package generator exhausted local space. The small control
+recorded one-worker Chapter 13 time 187.50 → 220.98 ms and default-worker
+179.42 → 118.58 ms with other compilation active. These samples do not
+establish an instruction-count change.
+
+### M15 — structural function body edits
+
+Compared M14 at `124cd79d5` with M15 at `2bb435f59` on the same four-core
+host after the builds and tests finished. Release binaries with Jitter,
+separate sysroots and stores, ten alternating warm pairs per size and mode.
+Run `python3 perf/session.py CANDIDATE --edit-body --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+The first function alternates between two calls with different behavior,
+adding or removing a binding and a conditional. Every run checks the result.
+
+Times in ms from request to first report. Stage columns are candidate
+medians of the sum across production and test targets. Load includes
+module discovery and parsing. Positions is `resident-signature-positions`.
+Core is `chapter13-check`. With ten warm observations p95 is the maximum.
+Outliers are included.
+
+| Functions | Mode | M14 median | M15 median | M15 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 45.92 | 31.36 | 242.04 | 0.10 | 0.07 | 0.03 | 0.29 | 0.99 |
+| 100 | jitter | 27.47 | 14.40 | 24.28 | 0.08 | 0.06 | 0.02 | 0.24 | 0.85 |
+| 1000 | aot | 86.81 | 31.18 | 35.42 | 0.20 | 0.09 | 0.07 | 0.30 | 1.03 |
+| 1000 | jitter | 80.05 | 19.07 | 269.23 | 0.22 | 0.12 | 0.08 | 0.32 | 1.03 |
+| 10000 | aot | 662.04 | 46.50 | 54.65 | 1.61 | 0.38 | 0.47 | 0.48 | 1.18 |
+| 10000 | jitter | 582.58 | 22.50 | 57.14 | 1.58 | 0.32 | 0.47 | 0.41 | 1.04 |
+
+At 10,000 functions the candidate was faster on all ten pairs in each mode.
+Every warm structural edit scheduled one body for typing, elaboration and
+admission in each target, erased one instance and rehashed one source
+group. The gate caught a provisional implementation that checked one body
+but scheduled 99 and 101 after a branch edit. It also rejected all 27
+mutations increasing a gated work count. Separate 10,000-function fixed
+and moving integer gates passed. Eight range edits in each mode also
+passed with fresh comparison enabled, which bypasses some reuse.
+
+Work still grows with the file. The driver copies syntax and source,
+builds address tables, translates absolute spans and folds group hashes.
+The reverse lookup for decoding calls is now shared with the retained
+signature table. Reapplying proofs still visits retained substitutions.
+The stage medians do not account for all end-to-end growth. Measure
+allocation, destruction, runtime preparation and time between stages
+before attributing the rest. A mixed file or method edit can still use
+ordinary replay. These timings are for a function-only file.
+
+The small pre-generated Core control recorded 111.46 → 92.08 ms for one
+worker and 82.61 → 69.12 ms for the default worker count. The intermediate
+runs overlapped competing compilation or tests, including the run labeled
+“release builds finished” during which a further rebuild started. The last
+isolated control is used above. These wall times do not establish an
+instruction-count improvement. Disk capacity limited the control to small.
+
+### M16 — method edits in mixed files
+
+Compared M15 at `072050a23` with M16 at `1c87765d7`. Release builds with
+Jitter, separate stores and sysroots, ten warm pairs per mode and size
+after the builds and tests finished. Run
+`python3 perf/session.py CANDIDATE --edit-method --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+The first method alternates callees and introduces or removes a binding
+and conditional. The call goes through a second method in the same impl.
+The file includes a struct, an enum and free functions. Every request
+checks the runtime result. Times in ms from request to first report.
+Stage medians sum both targets per sample. Positions measures
+`resident-signature-positions`. With ten samples p95 is the maximum.
+
+| Functions | Mode | M15 median | M16 median | M16 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 46.67 | 31.34 | 42.45 | 0.09 | 0.08 | 0.03 | 0.33 | 1.15 |
+| 100 | jitter | 36.06 | 18.25 | 205.56 | 0.10 | 0.07 | 0.03 | 0.30 | 1.16 |
+| 1000 | aot | 93.54 | 37.29 | 170.95 | 0.21 | 0.10 | 0.08 | 0.38 | 1.17 |
+| 1000 | jitter | 74.95 | 16.25 | 32.20 | 0.20 | 0.10 | 0.08 | 0.34 | 0.98 |
+| 10000 | aot | 634.18 | 44.23 | 71.99 | 1.86 | 0.34 | 0.59 | 0.51 | 1.19 |
+| 10000 | jitter | 634.62 | 24.39 | 65.86 | 1.82 | 0.28 | 0.61 | 0.49 | 1.22 |
+
+At 10,000 functions M16 was faster on all ten pairs in both modes. Each
+warm request visited one body per target in typing, elaboration and Core
+and rebuilt one erased instance per target. The same work gates passed
+for byte-range input at 127 functions, where the extra top-level items
+cross the selection group boundary. Separate verification runs compared
+with fresh checking. M15 failed the new gate at module reuse.
+
+The single-file cost still grows. With Jitter, loading rose from 0.10 to
+1.82 ms and position projection from 0.03 to 0.61 ms. The file index skips
+unrelated files, but an early edit still moves later signatures. Packed
+syntax copies, module discovery and byte comparisons remain. These stage
+medians do not account for the entire wall-time difference. Measure
+allocation, cleanup and uninstrumented intervals before attributing it.
+At 100 functions the Jitter candidate won 7 of 10 pairs with a 206 ms
+outlier. This sample is too small for a stable tail-latency estimate.
+
+The small pre-generated Core control recorded 100.72 → 94.38 ms for one
+worker and 76.24 → 77.28 ms at the default worker count. This control
+bypasses the changed frontend. Disk space limited it to the small case.
+
+### M17 — shared body regions and on-demand declaration positions
+
+Compared M16 at `7828c1008` with M17 at `53c9aad4a` using the M16
+method workload and command above. Ten alternating warm pairs per size
+and mode, release with Jitter and separate stores and sysroots. Times in
+ms to first report. Columns after p95 are candidate stage medians summed
+over the two targets per request. With ten samples p95 is the maximum.
+
+| Functions | Mode | M16 median | M17 median | M17 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 30.59 | 29.88 | 77.66 | 0.10 | 0.08 | 0.02 | 0.34 | 1.03 |
+| 100 | jitter | 15.91 | 21.25 | 42.78 | 0.10 | 0.08 | 0.02 | 0.33 | 1.16 |
+| 1000 | aot | 34.52 | 31.82 | 52.64 | 0.27 | 0.09 | 0.02 | 0.39 | 1.12 |
+| 1000 | jitter | 17.74 | 19.67 | 37.09 | 0.28 | 0.10 | 0.02 | 0.48 | 1.25 |
+| 10000 | aot | 40.78 | 37.40 | 50.75 | 1.94 | 0.16 | 0.02 | 0.41 | 1.08 |
+| 10000 | jitter | 21.57 | 19.43 | 42.77 | 1.90 | 0.16 | 0.02 | 0.47 | 1.00 |
+
+At 10,000 functions the candidate won 9 of 10 AOT pairs and all 10
+Jitter pairs. The initial Jitter medians at 100 and 1,000 functions
+were slower. Repeating 100 functions with 30 pairs gave 21.08 → 19.81 ms
+for Jitter and 34.84 → 34.68 ms for AOT. Small-size results are noisy.
+
+For Jitter the signature position stage previously took 0.03, 0.11
+and 0.52 ms. It now takes about 0.02 ms at each size. Both targets
+passed the method work budgets across all three sizes. At 10,000
+functions the first warm edit translated one function header per target
+and one or two names, keeping one replacement region and no packed copy.
+
+A separate ten-sample M17 run with `--ranges` at 100 and 10,000 functions
+gave Jitter medians of 18.11 and 21.65 ms. Module loading still grew from
+0.09 to 2.12 ms. Range input still constructs contiguous text. Source
+copies, byte comparisons, selection, comments, data declarations and
+default sites can still depend on file size. Module discovery can depend
+on package size. The region index depends on distinct edited declarations.
+
+The small pre-generated Core control recorded 98.55 → 90.75 ms with
+one worker and 98.48 → 75.72 ms with the default worker count. This
+control bypasses the changed frontend. Disk space limited it to small.
+
+### M18 — source revisions and module loading
+
+Compared M17 `969386ab1` with M18 `712d2fec8` on the same machine.
+Release builds with Jitter, separate stores and sysroots, ten alternating
+warm pairs per mode and size after builds and tests. Run
+`python3 perf/session.py CANDIDATE --edit-method --ranges --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+Repeat with `--edit-body` and `--edit-width`. Load is the median of the sum
+of both targets' load-modules times per request. Result is median wall
+time to first report. Times are in ms. Faster counts paired wall-time
+wins. Bytes is the largest replacement source allocation, excluding
+metadata. Every request checked guest results and every warm candidate
+passed the incremental work budgets.
+
+| Edit | Functions | Mode | M17 load | M18 load | M17 result | M18 result | M18 faster | Bytes |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| method | 100 | aot | 0.091 | 0.070 | 32.32 | 32.45 | 5/10 | 84 |
+| method | 100 | jitter | 0.093 | 0.066 | 16.76 | 16.53 | 5/10 | 84 |
+| method | 1,000 | aot | 0.262 | 0.075 | 32.84 | 32.72 | 6/10 | 84 |
+| method | 1,000 | jitter | 0.302 | 0.076 | 17.41 | 17.60 | 4/10 | 84 |
+| method | 10,000 | aot | 1.989 | 0.093 | 41.06 | 40.13 | 7/10 | 84 |
+| method | 10,000 | jitter | 2.012 | 0.080 | 21.14 | 19.23 | 6/10 | 84 |
+| body | 100 | aot | 0.089 | 0.081 | 34.53 | 32.91 | 5/10 | 79 |
+| body | 100 | jitter | 0.093 | 0.067 | 16.03 | 16.62 | 3/10 | 79 |
+| body | 10,000 | aot | 2.164 | 0.098 | 47.82 | 38.99 | 8/10 | 79 |
+| body | 10,000 | jitter | 1.966 | 0.124 | 19.96 | 17.77 | 7/10 | 79 |
+| width | 100 | aot | 0.067 | 0.062 | 33.15 | 30.90 | 7/10 | 31 |
+| width | 100 | jitter | 0.066 | 0.062 | 16.32 | 17.30 | 3/10 | 31 |
+| width | 10,000 | aot | 0.275 | 0.076 | 41.22 | 40.45 | 5/10 | 31 |
+| width | 10,000 | jitter | 0.246 | 0.072 | 16.24 | 15.86 | 6/10 | 31 |
+
+The initial M18 Jitter run still took 1.67 ms to load the 10,000-function
+method case. Selection inspected a flat slice of the previous function
+body and packed its entire tree. A regression test failed on the second
+edit. Walking that block directly brought the median to 0.080 ms.
+Neither target materialized a contiguous source string in these runs.
+The small time differences and ten pairs give limited evidence for
+end-to-end speedups. At 100 functions some Jitter medians were slower.
+
+Remaining costs include discovery across modules, comments, duplicate
+declaration ordinals, selected group digests and the number of different
+functions edited. Plain disk requests still read source. From 100 to
+10,000 functions in the Jitter method case, type checking rose from 0.28
+to 0.42 ms and Jitter preparation from 3.51 to 4.30 ms. These measurements
+leave part of the wall time unattributed. AOT still has a larger slope.
+
+Disk space limited the pre-generated Core control to small. The one-worker
+and default times were 111.69 and 93.50 ms before, 105.59 and 87.78 ms
+at the intermediate measurement and 92.96 and 79.78 ms after. This control
+bypasses the changed frontend.
+
+### M19 — Gravel and wall time from edit to result
+
+Release driver with Jitter, two jobs, one method edit per request. For p100,
+p1000 and p10000 run the following with N set to the function count. Use
+the same binary and sysroot for both arms and separate cache directories.
+The harness alternates order and excludes sample zero. For cold use
+`--fresh` in place of `--ranges`, N=100 and five pairs. This restarts the
+process with the disk cache retained. For version substitute the M18
+binary (f8ca1e282) and its sysroot via `--baseline` and
+`--baseline-sysroot`, omit `--baseline-backend lmdb` and run ten pairs
+at N=10000. The version comparison includes all driver changes.
+
+```sh
+python perf/session.py "$bin" --baseline "$bin" --baseline-backend lmdb \
+    --edit-method --ranges --samples 12 --jobs 2 --functions "$N" > rows
+python perf/latency.py < rows
+```
+
+Medians in ms. The first two columns of times measure receipt of the
+result. Delta is the median of paired Gravel minus LMDB times. Remaining
+columns measure the Gravel run. Prepare includes lookup, runtime closure
+and object generation or Jitter catalog and service. Outside measures
+client time through completion less all server phases, including startup
+for fresh processes. Cleanup and summary follow the result. Medians
+are computed independently and do not sum to the total.
+
+| Run | Mode | LMDB | Gravel | Paired delta | Preflight | Load + check | Prepare | Link or image | Children | Finish + report | Outside |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| p100 | aot | 37.67 | 40.66 | 2.60 | 1.01 | 3.14 | 4.62 | 25.43 | 5.88 | 0.07 | 0.16 |
+| p100 | jitter | 17.57 | 14.77 | -2.28 | 0.93 | 2.75 | 1.56 | 3.31 | 5.44 | 0.44 | 0.15 |
+| p1000 | aot | 38.18 | 36.26 | -2.89 | 0.96 | 3.29 | 5.09 | 19.84 | 5.81 | 0.07 | 0.18 |
+| p1000 | jitter | 22.43 | 18.59 | -2.40 | 1.12 | 3.11 | 1.87 | 3.47 | 8.56 | 0.29 | 0.14 |
+| p10000 | aot | 35.40 | 34.11 | -1.10 | 0.57 | 3.22 | 7.30 | 17.07 | 5.56 | 0.06 | 0.13 |
+| p10000 | jitter | 17.07 | 14.93 | -1.49 | 0.72 | 3.22 | 1.58 | 2.97 | 5.62 | 0.42 | 0.13 |
+| cold | aot | 305.71 | 310.47 | 12.22 | 1.06 | 190.04 | 4.76 | 21.99 | 5.66 | 0.05 | 76.60 |
+| cold | jitter | 278.00 | 302.36 | 2.89 | 1.22 | 192.79 | 1.73 | 21.38 | 6.62 | 0.63 | 74.74 |
+| version | aot | 49.85 | 41.37 | -2.75 | 0.99 | 3.63 | 9.69 | 20.30 | 5.92 | 0.07 | 0.17 |
+| version | jitter | 24.83 | 17.23 | -5.65 | 1.13 | 3.48 | 1.76 | 3.47 | 6.71 | 0.23 | 0.14 |
+
+Warm Jitter used 15 reads (12 hits) and four puts in three batches at
+all sizes. Warm AOT used ten reads (eight hits) and three puts in two
+batches. At 10k, Jitter read and write work totaled about 1.18 ms and
+AOT about 0.75 ms. These are nested worker times and can overlap. Jitter
+completed in 15.78 ms and AOT in 35.27 ms. The separate final session
+exit took 143 and 132 ms respectively, once per session. That includes
+teardown of retained compiler state and WAL shutdown. This does not
+establish size independence for exit or for arbitrary edits.
+
+For warm Jitter, split child execution and image setup further before
+tuning store routing. For warm AOT, linking is the largest cost. In a
+fresh Jitter process 415 reads (408 hits) consumed 25.12 ms of work,
+with 192.79 ms in loading and checking and 74.74 ms outside the server
+phases. Measure grouped reads across independent compiler requests
+and isolate startup before changing shard counts. The fresh measurements
+give no evidence of a Gravel speedup. Differences across the two 10k
+runs also show why absolute times should stay out of CI gates.
+
+Small generated Core control, one run on each revision with
+`xtask bench-run --only small --record`. Single-thread check went from
+119.88 to 95.22 ms and default from 82.64 to 80.03 ms. This control
+does not exercise either store. No checker speedup is inferred.
+
+### M20 — restart, grouped reads and template lifetime
+
+Use a release Jitter driver from M19 (d1567a78d) and M20, with separate
+prepared sysroots and cache directories. Both use Gravel. The harness
+alternates order and discards sample zero. Run from the repository root
+with PROVERB_SYSROOT set for M20.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 12
+measure_pair same --unchanged --functions 10000 --samples 16
+measure_pair changed --edit-method --ranges --functions 10000 --samples 16
+measure_pair repeat --edit-method --ranges --functions 10000 --samples 48
+measure_pair logic --edit-predicates --functions 201 --samples 12
+measure_pair large --edit-method --fresh --functions 1000 --samples 6
+```
+
+Medians in ms to first result, paired delta M20 minus M19, and pairs
+where M20 finished sooner. Read work includes waits, overlaps other
+work and is already in the totals. Batches count calls to get_many per
+request. Template hits count requests reusing a complete Jitter image.
+Fresh and large restart the process with a populated cache. Other rows
+retain a session.
+
+| Workload | Mode | M19 | M20 | Paired delta | Wins | Read work M19 → M20 | Batches | Template hits |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 264.48 | 198.37 | -72.31 | 11/12 | 17.52 → 4.65 | 16 | — |
+| fresh | jitter | 281.17 | 205.90 | -76.82 | 9/12 | 20.36 → 5.76 | 16 | 0 |
+| large | aot | 461.97 | 307.50 | -162.90 | 6/6 | 111.45 → 13.80 | 128 | — |
+| large | jitter | 516.80 | 304.73 | -163.27 | 6/6 | 124.17 → 13.84 | 128 | 0 |
+| same | aot | 10.90 | 10.74 | +0.05 | 8/16 | 0.00 → 0.00 | 0 | — |
+| same | jitter | 11.49 | 3.49 | -8.74 | 16/16 | 0.41 → 0.00 | 0 | 16 |
+| logic | aot | 29.94 | 29.88 | +0.31 | 5/12 | 0.30 → 0.29 | 0 | — |
+| logic | jitter | 29.95 | 22.21 | -8.47 | 10/12 | 0.55 → 0.25 | 0 | 12 |
+| changed | aot | 40.84 | 39.39 | -1.55 | 11/16 | 0.55 → 0.53 | 0 | — |
+| changed | jitter | 15.79 | 15.06 | -1.11 | 12/16 | 0.99 → 0.76 | 0 | 0 |
+| repeat | aot | 40.26 | 41.37 | -0.06 | 24/48 | 0.51 → 0.55 | 0 | — |
+| repeat | jitter | 16.54 | 16.46 | -0.24 | 25/48 | 0.73 → 0.82 | 0 | 0 |
+
+At 100 functions the median fresh Jitter run still read 415 keys.
+Batching changed how often the workers exchanged messages. Production
+load fell from 95.26 to 23.04 ms. Part of this moved into startup, which
+overlaps library loading. Outside time rose from 80.36 to 91.58 ms.
+At 1,000 functions there were 4,015 reads and loading and checking the
+two targets still cost about 200 ms. Restart remains size dependent.
+Measure rehydration of the checked program and cross-target sharing next.
+
+On unchanged reruns the median Jitter request went from nine reads
+to zero. Children fell from 4.40 to 1.24 ms and template preparation
+was avoided. Proof edits reused the image after checking and publishing
+the same runtime program. Changing a method required a new image each
+time, even when the call edge returned to a cached object.
+
+The small generated Core control used `xtask bench-run --only small
+--record`. The initial after run overlapped stress tests and Clippy
+and took 133.44/141.07 ms. The idle rerun took 100.46/82.46 ms versus
+100.22/85.35 ms before (one thread/default). After deferring the toolchain probe, the control took 109.71/83.06 ms. All four are recorded.
+No checker improvement is inferred.
+
+Before deferring the C toolchain probe the 16-pair method edit cost
+an extra 0.96 ms in Jitter and the 48-pair repeat cost an extra 2.35 ms
+(paired medians). With the probe deferred, the longer comparison is
+essentially even. This measures the combined changes and does not
+isolate a causal effect of the probe. Retain the structural work gate
+and avoid promises about timing improvements for changed code.
+
+### M21 — production candidates and immutable Jitter bases
+
+Release Jitter builds of M20 (36646f390) and M21 with separate prepared
+sysroots and cache directories. Both use Gravel. Set PROVERB_SYSROOT for
+the candidate and use the following commands from the root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 12
+measure_pair same --unchanged --functions 10000 --samples 24
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 24
+measure_pair changed --edit-method --ranges --functions 10000 --samples 24
+measure_pair logic --edit-predicates --functions 201 --samples 12
+measure_pair large --edit-method --fresh --functions 1000 --samples 6
+measure_pair leaf --check-leaf --functions 10000 --samples 24
+```
+
+Client medians to first result in ms, paired delta M21 minus M20 and
+number of faster M21 requests. Sample zero warms each private store.
+Fresh and large restart the process between requests. Reads count
+logical keys, including those in batches. The last column counts
+inherited functions from a different revision. A dash means the
+request did not attempt a transfer.
+
+| Workload | Mode | M20 | M21 | Paired delta | Wins | Reads M20 → M21 | Inherited functions |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 256.82 | 264.84 | +2.20 | 6/12 | 410 → 212 | — |
+| fresh | jitter | 253.84 | 248.74 | -6.35 | 7/12 | 415 → 217 | 0 |
+| large | aot | 296.23 | 283.43 | -8.92 | 4/6 | 4010 → 2012 | — |
+| large | jitter | 295.76 | 281.33 | -10.04 | 3/6 | 4015 → 2017 | 0 |
+| warm100 | aot | 30.08 | 30.98 | +0.67 | 7/24 | 10 → 10 | — |
+| warm100 | jitter | 13.72 | 7.35 | -7.09 | 23/24 | 15 → 6 | 9 |
+| changed | aot | 40.19 | 48.51 | +0.61 | 10/24 | 10 → 10 | — |
+| changed | jitter | 14.56 | 7.86 | -6.64 | 22/24 | 15 → 6 | 9 |
+| leaf | aot | 39.53 | 38.93 | +0.04 | 12/24 | 8 → 8 | — |
+| leaf | jitter | 17.26 | 11.22 | -6.43 | 24/24 | 13 → 5 | 8 |
+| same | aot | 11.68 | 12.01 | +0.57 | 10/24 | 0 → 0 | — |
+| same | jitter | 3.35 | 3.63 | +0.30 | 11/24 | 0 → 0 | — |
+| logic | aot | 29.67 | 29.59 | -0.40 | 7/12 | 4 → 4 | — |
+| logic | jitter | 21.63 | 20.15 | -2.85 | 8/12 | 4 → 4 | — |
+
+Warm method edits inherited nine linked functions at both sizes. At
+10,000 functions median image preparation fell from 3.01 to 0.03 ms
+and child time from 6.20 to 2.90 ms. The first incompatible edit can
+still require a new image. Transfer visits installed bindings and selected
+data, so its cost can grow with the executed working set. The leaf run
+also spends about 5.7 ms loading the two targets without explicit ranges.
+
+Fresh Jitter at 1,000 functions used 64 read batches instead of 128.
+Median store read time fell from 12.70 to 7.96 ms. Only three of six
+restarts improved. Production and test loading and checking still total
+about 165 ms by phase medians. Both targets rebuild their environments
+and validate proofs independently. Persisting checked revisions would
+require stable term identities and validation of all proof dependencies.
+
+Unchanged Jitter reruns still read zero keys but were 0.30 ms slower
+by paired median. AOT method edits also trended slower at both sizes.
+The 10,000-function AOT difference between medians was 8.32 ms, with
+a paired median of +0.61 ms. No general startup or AOT speedup is established.
+
+The small Core control before and after measured 111.17 and 115.17 ms
+on one thread, 90.51 and 84.78 ms with automatic parallelism. An interim
+run under load measured 132.31 and 177.08 ms. These controls do not
+exercise image transfer or sibling reuse.
+
+### M22 — persistent typed revision snapshots
+
+Release builds of M21 (fbde916cc) and M22 with Jitter, prepared
+sysroots and separate Gravel stores. Each pair gets the same edit,
+alternating which version runs first. Sample zero populates each store
+and is excluded. Fresh, large and huge restart both processes between
+requests. Warm100 and changed use explicit edit ranges in live sessions.
+Set PROVERB_SYSROOT for the candidate and run from the repository root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 10
+measure_pair large --edit-method --fresh --functions 1000 --samples 8
+measure_pair huge --edit-method --fresh --functions 10000 --samples 4
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 16
+measure_pair changed --edit-method --ranges --functions 10000 --samples 16
+measure_pair repeat1000 --edit-method --fresh --functions 1000 --samples 16
+measure_pair repeat10000 --edit-method --fresh --functions 10000 --samples 6
+```
+
+Client medians to the first result in ms. Paired delta is the median
+of M22 minus M21 and wins count faster M22 requests. Store time sums
+read durations across workers and can overlap. Reads count logical keys,
+including those looked up together. A page carries multiple bodies so
+read count alone cannot measure bytes transferred or CPU work.
+
+| Workload | Mode | M21 | M22 | Paired delta | Wins | Reads M21 → M22 | Store ms M21 → M22 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 183.59 | 180.66 | -5.53 | 6/10 | 212 → 17 | 3.10 → 5.95 |
+| fresh | jitter | 203.67 | 213.11 | +2.37 | 5/10 | 217 → 22 | 4.71 → 7.99 |
+| large | aot | 290.96 | 293.38 | -11.16 | 5/8 | 2012 → 24 | 8.32 → 7.28 |
+| large | jitter | 271.52 | 292.21 | +27.04 | 3/8 | 2017 → 29 | 8.16 → 8.97 |
+| huge | aot | 1457.78 | 1536.69 | +72.58 | 2/4 | 20012 → 95 | 61.66 → 47.44 |
+| huge | jitter | 1517.68 | 1412.78 | -123.18 | 3/4 | 20017 → 100 | 63.10 → 27.33 |
+| warm100 | aot | 33.44 | 32.58 | +0.02 | 7/16 | 10 → 10 | 0.47 → 0.48 |
+| warm100 | jitter | 7.60 | 7.44 | -0.35 | 9/16 | 6 → 6 | 0.29 → 0.30 |
+| changed | aot | 38.48 | 38.11 | -0.72 | 9/16 | 10 → 10 | 0.46 → 0.50 |
+| changed | jitter | 7.84 | 8.92 | +0.55 | 6/16 | 6 → 6 | 0.32 → 0.30 |
+| repeat1000 | aot | 326.43 | 308.71 | -5.06 | 10/16 | 2012 → 24 | 9.83 → 10.52 |
+| repeat1000 | jitter | 321.96 | 322.51 | +1.83 | 8/16 | 2017 → 29 | 9.89 → 11.51 |
+| repeat10000 | aot | 1576.92 | 1712.47 | +187.32 | 1/6 | 20012 → 95 | 60.91 → 32.94 |
+| repeat10000 | jitter | 1572.35 | 1694.25 | +130.26 | 2/6 | 20017 → 100 | 63.63 → 35.65 |
+
+Pooling all measured restart pairs by size gives the following results.
+
+| Functions | Mode | Pairs | M21 ms | M22 ms | Paired delta | Wins | Reads M21 → M22 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 10 | 183.59 | 180.66 | -5.53 | 6 | 212 → 17 |
+| 100 | jitter | 10 | 203.67 | 213.11 | +2.37 | 5 | 217 → 22 |
+| 1000 | aot | 24 | 320.10 | 302.81 | -6.34 | 15 | 2012 → 24 |
+| 1000 | jitter | 24 | 296.96 | 314.11 | +7.00 | 11 | 2017 → 29 |
+| 10000 | aot | 10 | 1497.07 | 1665.69 | +181.66 | 3 | 20012 → 95 |
+| 10000 | jitter | 10 | 1561.09 | 1581.88 | +43.18 | 5 | 20017 → 100 |
+
+A first build queued 1, 8 and 79 production pages respectively. These
+duplicate 2,940, 26,340 and 260,340 bytes of portable body payload from
+the historical store, plus identities, dependency keys, digests and
+encoding overhead. These figures exclude storage-engine overhead.
+The measured one-method restarts matched all other candidates and
+queued zero replacement pages. At 10,000 functions this still visits
+10,002 production jobs. A changed declaration order may invalidate
+page grouping, and changes accumulating across many rows increase
+historical lookups until the base is refreshed.
+
+Jitter store time at 100 and 1,000 functions increased despite fewer
+keys. Repeated process startup remains sensitive to scheduling and
+initialization. Live Jitter at 10,000 functions moved from 7.84 to
+8.92 ms with a paired delta of +0.55 ms. At 100 it moved from 7.60 to
+7.44 ms. Neither live workload visited the snapshot directory.
+
+Both 10,000-function AOT runs regressed end to end. The paired median
+across all ten was +181.66 ms despite median combined type checking
+falling from 535 to 484 ms. There is no demonstrated end-to-end win.
+For Jitter the two runs moved in opposite directions. Combined phase
+medians across both production and test targets are below. Individual
+medians need not sum to the client median. Store reads occur within
+other stages.
+
+| Jitter at 10,000 functions | M21 ms | M22 ms |
+|---|---:|---:|
+| Session startup | 62.56 | 70.39 |
+| Resolve | 47.43 | 46.32 |
+| Type checking | 496.60 | 445.63 |
+| Chapter 13 frontend | 173.25 | 186.26 |
+| Core checking | 334.80 | 339.77 |
+| Erasure | 153.70 | 158.04 |
+| Jitter preparation | 28.61 | 35.22 |
+| Aggregate store reads | 63.63 | 28.89 |
+
+The dominant remaining work scales with declarations. A next experiment
+should separate validation of an unchanged dependency set from decoding
+and exporting all its members. Reusing numbered terms would require
+a stable identity mapping. A typed hit cannot stand in for a proof.
+
+The small Core control took 111.53 and 99.18 ms before and after on one
+thread, 87.33 and 70.31 ms with automatic parallelism. It does not exercise
+snapshot replay. No Core speedup is inferred.
+
+### M22 follow-up — indexed restart pages
+
+Repeated the 10,000-function AOT method restart comparison with two
+workers on this Linux host. Each row compares with the same M21 binary,
+uses separate prepared sysroots and stores, alternates execution order
+and excludes population. The 12 pairs per run use the AOT half of
+`perf/session.py --jobs 2 --edit-method --fresh --functions 10000 --samples 12`
+with `--baseline` and `--baseline-sysroot`. The CPU masks below apply to
+both processes via `taskset -c`. Times in ms. CPU covers the entire
+process tree through exit and is available only after instrumentation.
+
+| Candidate | CPUs | M21 wall | Candidate wall | Paired delta | Wins | M21 CPU | Candidate CPU | Production load M21 → candidate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| aded194c1 | 0-3 | 1672.92 | 1520.51 | -156.47 | 9 | — | — | 469.18 → 407.02 |
+| 19ee95a33 | 0-3 | 1366.05 | 1431.24 | +34.28 | 5 | 2230 | 2240 | 407.10 → 369.12 |
+| 19ee95a33 | 1,2 | 1571.46 | 1534.79 | -92.90 | 8 | 2255 | 2215 | 409.88 → 369.54 |
+
+The original result reversed on repetition. Linking medians stayed
+within 1 ms. The page initializer serialized content hashing, decoding
+and dependency validation across the entire group. A per-row offset
+table moves them to individual workers. With the new format, production
+load improved in 19 of 24 pairs. Test loading increased from 322.59 to
+345.72 ms across both masks. Wall time pooled across both masks was
+1483.07 → 1465.18 ms (13 wins) and CPU was 2230 → 2220 ms.
+This does not establish a general wall-time win or identify the serialized
+work as the sole cause of the original regression.
+
+The small Core control moved from 97.37 to 104.25 ms on one thread
+and 77.87 to 92.69 ms with automatic parallelism. The second run
+overlapped integration tests. The control does not exercise typed replay.

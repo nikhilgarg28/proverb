@@ -1,5 +1,9 @@
 //! Private local storage for versioned compiler records and native artifacts.
+#[cfg(feature = "gravel")]
+mod gravel;
 mod kv;
+#[cfg(feature = "gravel")]
+pub use gravel::{Gravel, GravelStats};
 #[cfg(feature = "lmdb")]
 mod lmdb;
 pub type Bytes = std::sync::Arc<[u8]>;

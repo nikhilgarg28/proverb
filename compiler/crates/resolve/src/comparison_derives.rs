@@ -224,8 +224,9 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 what,
             })
             .collect();
-        if output
-            .append_items(&mut file.parsed.tree, &mut file.text)
+        if file
+            .text
+            .edit_string(|text| output.append_items(&mut file.parsed.tree, text))
             .is_err()
         {
             file.parsed.diags.push(proverb_syntax::Diagnostic::new(

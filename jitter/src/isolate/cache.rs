@@ -31,7 +31,11 @@ pub struct ImageFactory {
 }
 
 impl ImageFactory {
-    async fn acquire(&self, pool: &Pool, limits: &Limits) -> Result<(Arc<Factory>, bool)> {
+    pub(super) async fn acquire(
+        &self,
+        pool: &Pool,
+        limits: &Limits,
+    ) -> Result<(Arc<Factory>, bool)> {
         limits.validate()?;
         tokio::time::timeout(limits.prepare, async {
             let mut slot = self.worker.lock().await;
