@@ -137,6 +137,10 @@ pub fn integer_for_target(
                         },
                     )
                     .replace("{M}", if signed { "Int" } else { "Nat" })
+                    .replace(
+                        "{Name}",
+                        &format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]),
+                    )
                     .replace("{T}", name)
                     .replace("{W1}", &(width - 1).to_string())
                     .replace("{W}", &width.to_string())

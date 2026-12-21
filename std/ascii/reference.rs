@@ -21,6 +21,9 @@ fn main() {
         feed(b.to_ascii_lowercase());
         feed(b.to_ascii_uppercase());
         feed((b as char).to_digit(36).unwrap_or(255) as u8);
+        for byte in std::ascii::escape_default(b) {
+            feed(byte);
+        }
         for other in 0..=255u8 {
             feed(u8::from(b.eq_ignore_ascii_case(&other)));
         }

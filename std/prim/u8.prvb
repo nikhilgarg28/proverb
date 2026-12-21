@@ -3,7 +3,9 @@
 // Methods of `u8` (8 bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::num::{IntErrorKind, digit};
+use std::ascii;
+use std::num;
+use std::num::IntErrorKind;
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -991,39 +993,27 @@ impl ProductItem for u8 {
     }
 }
 
-// Byte classification is locale independent. Rust ASCII whitespace excludes VT.
-// Each predicate describes both outcomes, including bytes above 127.
 impl u8 {
     pub fn is_ascii(self) -> (r: bool) gives(@(r <==> ((0 <= self && self <= 127)))) {
-        (self >= 0u8 && self <= 127u8)
+        ascii::is_ascii(self)
     }
 
     pub fn is_ascii_uppercase(self) -> (r: bool) gives(@(r <==> ((65 <= self && self <= 90)))) {
-        (self >= 65u8 && self <= 90u8)
+        ascii::is_ascii_uppercase(self)
     }
 
     pub fn is_ascii_lowercase(self) -> (r: bool) gives(@(r <==> ((97 <= self && self <= 122)))) {
-        (self >= 97u8 && self <= 122u8)
+        ascii::is_ascii_lowercase(self)
     }
 
     pub fn is_ascii_alphabetic(self) -> (r: bool)
         gives(@(r <==> ((65 <= self && self <= 90) || (97 <= self && self <= 122))))
     {
-        if self < 65u8 {
-            false
-        } else if self <= 90u8 {
-            true
-        } else if self < 97u8 {
-            false
-        } else if self <= 122u8 {
-            true
-        } else {
-            false
-        }
+        ascii::is_ascii_alphabetic(self)
     }
 
     pub fn is_ascii_digit(self) -> (r: bool) gives(@(r <==> ((48 <= self && self <= 57)))) {
-        (self >= 48u8 && self <= 57u8)
+        ascii::is_ascii_digit(self)
     }
 
     pub fn is_ascii_alphanumeric(self) -> (r: bool)
@@ -1037,21 +1027,7 @@ impl u8 {
             ),
         )
     {
-        if self < 48u8 {
-            false
-        } else if self <= 57u8 {
-            true
-        } else if self < 65u8 {
-            false
-        } else if self <= 90u8 {
-            true
-        } else if self < 97u8 {
-            false
-        } else if self <= 122u8 {
-            true
-        } else {
-            false
-        }
+        ascii::is_ascii_alphanumeric(self)
     }
 
     pub fn is_ascii_hexdigit(self) -> (r: bool)
@@ -1065,55 +1041,23 @@ impl u8 {
             ),
         )
     {
-        if self < 48u8 {
-            false
-        } else if self <= 57u8 {
-            true
-        } else if self < 65u8 {
-            false
-        } else if self <= 70u8 {
-            true
-        } else if self < 97u8 {
-            false
-        } else if self <= 102u8 {
-            true
-        } else {
-            false
-        }
+        ascii::is_ascii_hexdigit(self)
     }
 
     pub fn is_ascii_whitespace(self) -> (r: bool)
         gives(@(r <==> ((9 <= self && self <= 10) || (12 <= self && self <= 13) || self === 32)))
     {
-        if self < 9u8 {
-            false
-        } else if self <= 10u8 {
-            true
-        } else if self < 12u8 {
-            false
-        } else if self <= 13u8 {
-            true
-        } else if self < 32u8 {
-            false
-        } else if self <= 32u8 {
-            true
-        } else {
-            false
-        }
+        ascii::is_ascii_whitespace(self)
     }
 
     pub fn is_ascii_control(self) -> (r: bool)
         gives(@(r <==> ((0 <= self && self <= 31) || self === 127)))
     {
-        if self <= 31u8 {
-            true
-        } else {
-            self == 127u8
-        }
+        ascii::is_ascii_control(self)
     }
 
     pub fn is_ascii_graphic(self) -> (r: bool) gives(@(r <==> ((33 <= self && self <= 126)))) {
-        (self >= 33u8 && self <= 126u8)
+        ascii::is_ascii_graphic(self)
     }
 
     pub fn is_ascii_punctuation(self) -> (r: bool)
@@ -1128,25 +1072,7 @@ impl u8 {
             ),
         )
     {
-        if self < 33u8 {
-            false
-        } else if self <= 47u8 {
-            true
-        } else if self < 58u8 {
-            false
-        } else if self <= 64u8 {
-            true
-        } else if self < 91u8 {
-            false
-        } else if self <= 96u8 {
-            true
-        } else if self < 123u8 {
-            false
-        } else if self <= 126u8 {
-            true
-        } else {
-            false
-        }
+        ascii::is_ascii_punctuation(self)
     }
 
     pub fn to_ascii_lowercase(self) -> (r: u8)
@@ -1157,11 +1083,7 @@ impl u8 {
             ),
         )
     {
-        if self.is_ascii_uppercase() {
-            self + 32u8
-        } else {
-            self
-        }
+        ascii::to_ascii_lowercase(self)
     }
 
     pub fn to_ascii_uppercase(self) -> (r: u8)
@@ -1172,11 +1094,7 @@ impl u8 {
             ),
         )
     {
-        if self.is_ascii_lowercase() {
-            self - 32u8
-        } else {
-            self
-        }
+        ascii::to_ascii_uppercase(self)
     }
 
     pub fn eq_ignore_ascii_case(self, other: u8) -> (r: bool)
@@ -1190,15 +1108,7 @@ impl u8 {
             ),
         )
     {
-        if self == other {
-            true
-        } else if self.is_ascii_uppercase() {
-            self + 32u8 == other
-        } else if other.is_ascii_uppercase() {
-            other + 32u8 == self
-        } else {
-            false
-        }
+        ascii::eq_ignore_ascii_case(self, other)
     }
 
     pub fn make_ascii_uppercase(&mut self)
@@ -1255,41 +1165,6 @@ impl u8 {
             ),
         )
     {
-        if radix < 2u8 {
-            return Err(IntErrorKind::InvalidRadix);
-        }
-        if radix > 36u8 {
-            return Err(IntErrorKind::InvalidRadix);
-        }
-        if input.len() == 0usize {
-            return Err(IntErrorKind::Empty);
-        }
-        let first = input[0usize];
-        let negative = false;
-        let mut i = if first == 43u8 || negative {
-            1usize
-        } else {
-            0usize
-        };
-        if i == input.len() {
-            return Err(IntErrorKind::InvalidDigit);
-        }
-        let base = <u8 as Truncate<u8>>::truncate(radix);
-        let mut acc = 0u8;
-        while i < input.len() {
-            let d = digit(input[i]);
-            if d >= radix {
-                return Err(IntErrorKind::InvalidDigit);
-            }
-            let v = <u8 as Truncate<u8>>::truncate(d);
-            let (product, over) = acc.overflowing_mul(base);
-            let (value, carry) = product.overflowing_add(v);
-            if over || carry {
-                return Err(IntErrorKind::PosOverflow);
-            }
-            acc = value;
-            i = i + 1usize;
-        }
-        Ok(acc)
+        num::parse_u8(&input, radix)
     }
 }

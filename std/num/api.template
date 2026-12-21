@@ -1,0 +1,40 @@
+use std::ops::Truncate;
+
+// InvalidRadix is a recoverable error, including for empty input.
+#[derive(Copy)]
+pub enum IntErrorKind {
+    Empty,
+    InvalidDigit,
+    PosOverflow,
+    NegOverflow,
+    Zero,
+    InvalidRadix,
+}
+
+// Digits 0..35 in either case. Sentinel 255 is above every supported radix.
+pub fn digit(b: u8) -> (d: u8)
+    gives(
+        @((48 <= b && b <= 57) ==> d + 48 === b),
+        @((65 <= b && b <= 90) ==> d + 55 === b),
+        @((97 <= b && b <= 122) ==> d + 87 === b),
+        @(d < 36 || d === 255),
+        @(d < 36 ==> ((48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122))),
+    );
+
+//#each
+#[derive(Copy)]
+pub struct NonZero{Name} {
+    value: {T},
+    valid: @(!(value === 0)),
+}
+
+impl NonZero{Name} {
+    pub fn new(value: {T}) -> Option<Self>;
+    pub fn from_nonzero(value: {T}) -> (r: Self)
+        needs(@(!(value === 0)))
+        gives(@(r.value === value));
+    pub fn get(self) -> (r: {T}) gives(@(r === self.value), @(!(r === 0)));
+}
+
+pub fn parse_{T}(input: &[u8], radix: u8) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r { Ok(_) => 0 < input.len(), Err(_) => true }), @(match r { Ok(_) => 2 <= radix && radix <= 36, Err(_) => true }));

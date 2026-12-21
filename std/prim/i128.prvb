@@ -3,7 +3,9 @@
 // Methods of `i128` (128 bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::num::{IntErrorKind, digit};
+use std::ascii;
+use std::num;
+use std::num::IntErrorKind;
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -1256,49 +1258,6 @@ impl i128 {
             ),
         )
     {
-        if radix < 2u8 {
-            return Err(IntErrorKind::InvalidRadix);
-        }
-        if radix > 36u8 {
-            return Err(IntErrorKind::InvalidRadix);
-        }
-        if input.len() == 0usize {
-            return Err(IntErrorKind::Empty);
-        }
-        let first = input[0usize];
-        // Accumulate below zero for a minus sign so MIN never needs a positive magnitude.
-        let negative = first == 45u8;
-        let mut i = if first == 43u8 || negative {
-            1usize
-        } else {
-            0usize
-        };
-        if i == input.len() {
-            return Err(IntErrorKind::InvalidDigit);
-        }
-        let base = <i128 as Truncate<u8>>::truncate(radix);
-        let mut acc = 0i128;
-        while i < input.len() {
-            let d = digit(input[i]);
-            if d >= radix {
-                return Err(IntErrorKind::InvalidDigit);
-            }
-            let v = <i128 as Truncate<u8>>::truncate(d);
-            let (product, over) = acc.overflowing_mul(base);
-            let (value, carry) = if negative {
-                product.overflowing_sub(v)
-            } else {
-                product.overflowing_add(v)
-            };
-            if over || carry {
-                if negative {
-                    return Err(IntErrorKind::NegOverflow);
-                }
-                return Err(IntErrorKind::PosOverflow);
-            }
-            acc = value;
-            i = i + 1usize;
-        }
-        Ok(acc)
+        num::parse_i128(&input, radix)
     }
 }

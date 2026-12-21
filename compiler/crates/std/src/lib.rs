@@ -42,7 +42,14 @@ pub fn combined_primitives<'a>(files: impl Iterator<Item = (&'a str, &'a str)>) 
 pub fn explicit_layout_file(path: &str) -> bool {
     matches!(
         path,
-        "lib.prvb" | "prim.prvb" | "iter/api.prvb" | "iter/body.prvb"
+        "lib.prvb"
+            | "prim.prvb"
+            | "iter/api.prvb"
+            | "iter/body.prvb"
+            | "ascii/api.prvb"
+            | "ascii/body.prvb"
+            | "num/api.prvb"
+            | "num/body.prvb"
     )
 }
 

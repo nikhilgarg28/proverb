@@ -1,4 +1,4 @@
-use std::ascii::Char;
+use std::ascii::{Char, escape_default};
 use std::num::digit;
 use std::ops::Truncate;
 
@@ -40,6 +40,13 @@ fn main() -> u32 {
                 if byte != b { return 3u32; }
             },
             None => if b.is_ascii() { return 4u32; },
+        }
+        let mut escaped = escape_default(b);
+        loop {
+            match escaped.next() {
+                Some(byte) => h = feed(h, byte),
+                None => break,
+            }
         }
         let mut other = 0u8;
         loop {
