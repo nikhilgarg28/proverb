@@ -673,7 +673,7 @@ impl Gen {
             ),
             1 => format!("let {} # {{ p: q }} = {};", self.name(), self.expr()),
             2 => format!("using {} as {} {}", self.cond(), self.pat(), self.block()),
-            3 => format!("rewrite {} => {} using h;", self.expr(), self.expr()),
+            3 => format!("rewrite {} => {} by h;", self.expr(), self.expr()),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
             6 => format!(

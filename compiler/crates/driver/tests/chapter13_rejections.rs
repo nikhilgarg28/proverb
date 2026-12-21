@@ -429,3 +429,18 @@ fn main() {}
     assert_eq!(errors[0].code, "P0312");
     assert_eq!(errors[0].line, Some(7));
 }
+
+#[test]
+fn a_repeated_trait_cannot_borrow_another_applications_proof() {
+    let valid = include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb");
+    for source in [
+        valid.replace("result === <T as Read<u64>>", "result === <T as Read<u32>>"),
+        valid.replace("        29\n", "        28\n"),
+    ] {
+        assert_ne!(source, valid);
+        let report = litmus::report(&source);
+        let errors = report.all().collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0312");
+    }
+}

@@ -22,16 +22,16 @@ logic fn substituted(n: Nat) -> @(relation(n)) {
     subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n))
 }
 logic fn inline_rewrite(n: Nat) -> @(relation(n)) {
-    rewrite relation(n) => (n === n) using prove!(relation(n) === unfold!(relation(n)));
+    rewrite relation(n) => (n === n) by prove!(relation(n) === unfold!(relation(n)));
     _
 }
 logic fn named_rewrite(n: Nat) -> @(relation(n)) {
     let h = prove!(relation(n) === unfold!(relation(n)));
-    rewrite relation(n) => (n === n) using h;
+    rewrite relation(n) => (n === n) by h;
     _
 }
 logic fn reverse_rewrite(n: Nat) -> @(n + 1 === next(n)) {
-    rewrite n + 1 => next(n) using sym(prove!(next(n) === unfold!(next(n))));
+    rewrite n + 1 => next(n) by sym(prove!(next(n) === unfold!(next(n))));
     _
 }
 logic fn helper(n: Nat, h: @(relation(n) === (n === n))) -> @(relation(n)) {
@@ -39,7 +39,7 @@ logic fn helper(n: Nat, h: @(relation(n) === (n === n))) -> @(relation(n)) {
 }
 logic fn forwarded(n: Nat) -> @(relation(n)) { helper(n, prove!(relation(n) === unfold!(relation(n)))) }
 logic fn evaluated_arguments() -> @(next(1) === 2) {
-    rewrite next(0 + 1) => 2 using prove!(next(0 + 1) === unfold!(next(0 + 1)));
+    rewrite next(0 + 1) => 2 by prove!(next(0 + 1) === unfold!(next(0 + 1)));
     _
 }
 logic fn retained_prove_fact(n: Nat) -> @(relation(n)) {

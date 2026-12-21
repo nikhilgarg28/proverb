@@ -2426,7 +2426,7 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// `rewrite t => u using p;` (`logic.rewrite`): its parts are logical.
+    /// `rewrite t => u by p;` (`logic.rewrite`): its parts are logical.
     fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
         // the parts as type checking read them
         let parts = crate::check::exprs(s);

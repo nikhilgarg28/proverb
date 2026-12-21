@@ -1,0 +1,12 @@
+{
+  "question": "May a rewrite's proof after `by` name one procedure?",
+  "spec": [
+    "logic.rewrite.by"
+  ],
+  "rfc": "0086",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn swap(a: Nat, b: Nat, h: @(b + a < 10)) -> @(a + b < 10) {\n    rewrite a + b => b + a by linear;\n    _\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}

@@ -34,7 +34,7 @@ use std::perm::{Asset, Charter, Share as Permission};
     let left_valid = Permission::validate(&left);
     observe<R>(at, a, &left, left_valid);
     let (s, st, joined) = Permission::join(left, left); //~ error[P0310]: this value is no longer available on every path
-    rewrite s => R::join(a, b) using st;
+    rewrite s => R::join(a, b) by st;
     observe<R>(at, s, &joined, pair_valid);
     let revised = Permission::update(joined, c, frame);
     let proof = Permission::validate(&revised);

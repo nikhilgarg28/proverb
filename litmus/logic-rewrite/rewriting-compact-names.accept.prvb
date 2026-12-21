@@ -10,4 +10,4 @@ logic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }
 logic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }
 logic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }
 logic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }
-logic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { rewrite f8(n) => f7(n) + f7(n) using prove!(f8(n) === unfold!(f8(n))); _ }
+logic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { rewrite f8(n) => f7(n) + f7(n) by prove!(f8(n) === unfold!(f8(n))); _ }
