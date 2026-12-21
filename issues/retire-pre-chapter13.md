@@ -387,7 +387,7 @@ combined revision before retiring those implementations.
 - The old test `erased_steps_move_and_return_owned_alive_permissions`
   also expects P0320 for leaving an unused owned `Alive`. P0320 is
   retired. [Chapter 8](../spec/08-permissions.md) makes permissions
-  move-only unless declared `!Discard`. [The declaration](../std/lifetime.prvb)
+  move-only unless declared `!Discard`. [The declaration](../std/lifetime/lifetime.prvb)
   lacks that attribute, although the rationale of RFC 0052 describes
   it as linear. Follow the declaration and require ownership for moves
   and promised outputs. If every lifetime must be explicitly ended,
