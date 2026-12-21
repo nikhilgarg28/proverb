@@ -11,7 +11,6 @@ use foundation::mem::{FULL, Loc, layout_size};
 use std::alloc::Raw;
 use std::heap::{Bytes, Grants, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::abort;
-use std::mem::replace;
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
 // A zero-sized `T` has the largest capacity and a block of no bytes.
@@ -66,7 +65,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             0
         };
         let (a, p, bytes) = nothing(A::id(), align_of<T>());
-        let (cells, rest) = bytes.into_grants<T>(cap);
+        let capacity: Nat = cap;
+        let (cells, rest) = bytes.into_grants<T>(capacity);
         Vec {
             ptr: p.cast(),
             a,
@@ -76,9 +76,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             l: 0,
             counted: _,
             fits: _,
-            c: cap,
+            c: capacity,
             capped: _,
-            spare: cap,
+            spare: capacity,
             split: _,
             cells,
             full: _,
@@ -190,7 +190,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(&Heap, alloc: &mut A)
         gives(
             @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
-            @(ok ==> snap!(final!(self)).len < snap!(final!(self)).cap),
+            @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
         )
     {
         let cap = if self.cap == 0 {
@@ -205,13 +205,20 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             Some(s) => s,
             None => return false,
         };
-        let (a, n, block, h) = match alloc.alloc(size, align_of<T>()) {
-            Some(got) => got,
+        let align = align_of<T>();
+        let (a, n, block, h): (
+            a: Loc,
+            n: Nat,
+            block: Raw<a, n>,
+            h: @(n === size && block.bytes.origin() === A::id() && block.bytes.align() === align),
+        ) = match alloc.alloc(size, align) {
+            Some((a, n, block, h)) => (a, n, block, _),
             None => return false,
         };
         let Raw { ptr: raw, at: raw_at, bytes } = block;
         let ptr: Ptr<T> = raw.cast();
-        let (fresh, rest) = bytes.into_grants<T>(cap);
+        let capacity: Nat = cap;
+        let (fresh, rest) = bytes.into_grants<T>(capacity);
         // the first `len` cells of each, then the rest
         let len = self.len;
         let (ob, om, old, old_spare) = split_at(self.cells, len);
@@ -220,17 +227,15 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (_old_cells_count, old_cells) = join(old, old_spare);
         let (_cells_count, cells) = join(new, new_spare);
         // give the old block back
-        let old_raw = replace(&mut self.raw, raw);
-        let old_raw_at = replace(&mut self.raw_at, raw_at);
-        let old_rest = replace(&mut self.rest, rest);
-        Self::give_back(old_raw, old_raw_at, self.cap, old_cells, old_rest);
-        self.ptr = ptr;
-        self.a = a;
-        self.cap = cap;
-        self.c = cap;
-        self.spare = cap - len;
-        self.cells = cells;
-        self.n = n;
+        Self::give_back(self.raw, self.raw_at, self.cap, old_cells, self.rest);
+        let l: Nat = len;
+        self = Vec {
+            ptr, a, at: _, len, cap, fits: _,
+            l, counted: _, c: capacity, capped: _,
+            spare: logical::to_nat(capacity - l), split: _,
+            cells, full: _, empty: _, n, sized: _,
+            rest, carved: _, raw, raw_at, from: _,
+        };
         true
     }
 
