@@ -4617,14 +4617,14 @@ fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../std"),
         &library.0,
     );
-    let ops = fs::read_to_string(library.0.join("ops/ops.prvb")).unwrap();
+    let ops = fs::read_to_string(library.0.join("ops.prvb")).unwrap();
     src.write(
         "main.prvb",
         "use std::ops::revision; fn main() -> u32 { revision() }",
     );
     for expected in [17, 23] {
         library.write(
-            "ops/ops.prvb",
+            "ops.prvb",
             format!("{ops}\npub fn revision() -> u32 {{ {expected}u32 }}\n"),
         );
         let out = src.run(&[

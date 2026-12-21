@@ -4,35 +4,25 @@ pub mod logical;
 
 pub mod prim;
 
-#[path = "alloc/alloc.prvb"]
 pub mod alloc;
 
-#[path = "any/any.prvb"]
 pub mod any;
 
-#[path = "boxed/boxed.prvb"]
 pub mod boxed;
 
-#[path = "marker/drop.prvb"]
 pub mod marker;
 
-#[path = "clone/clone.prvb"]
 pub mod clone;
 
-#[path = "cmp/cmp.prvb"]
 pub mod cmp;
 
 // `()` and tuples of 1 to 12 components compare (`gen.std.tuple-impl`).
-#[path = "tuple/tuple.prvb"]
 mod tuple;
 
-#[path = "ffi/ffi.prvb"]
 pub mod ffi;
 
-#[path = "fmt/fmt.prvb"]
 pub mod fmt;
 
-#[path = "hash/hash.prvb"]
 pub mod hash;
 
 #[path = "iter/api.prvb"]
@@ -43,33 +33,22 @@ impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
-#[path = "lifetime/lifetime.prvb"]
 pub mod lifetime;
 
-#[path = "mem/mem.prvb"]
 pub mod mem;
 
-#[path = "ops/ops.prvb"]
 pub mod ops;
 
-// The range module shares the ops directory with the operator traits.
-#[path = "ops/range.prvb"]
 pub mod range;
 
-#[path = "option/option.prvb"]
 pub mod option;
 
-#[path = "perm/perm.prvb"]
 pub mod perm;
 
-#[path = "result/result.prvb"]
 pub mod result;
 
-#[path = "test/test.prvb"]
 pub mod test;
 
-#[path = "text/text.prvb"]
 pub mod text;
 
-#[path = "vec/vec.prvb"]
 pub mod vec;

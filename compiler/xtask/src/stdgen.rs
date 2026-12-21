@@ -1,7 +1,7 @@
 //! `cargo xtask std`: the files of the standard library made from a
 //! template with an instance for each integer type.
 //!
-//! `std/prim/int.template` is Proverb with placeholders. Each placeholder
+//! `std/prim.template` is Proverb with placeholders. Each placeholder
 //! is a name in braces:
 //!
 //! | | |
@@ -19,11 +19,11 @@
 //! the widths of both. A line that starts with `//#` is a note in the
 //! template and is not copied.
 //!
-//! `std/ops/range.template` makes the one file `std/ops/range.prvb`: its
+//! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
 //! integer type, with the same placeholders.
 //!
-//! `std/tuple/tuple.prvb` holds the comparison traits for `()` and for tuples
+//! `std/tuple.prvb` holds the comparison traits for `()` and for tuples
 //! of 1 to [`TUPLE_ARITY`] components (`gen.std.tuple-impl`, RFC 0064). Its
 //! text is written by [`tuples`] below, since each arity differs only in
 //! how many components it lists.
@@ -49,18 +49,14 @@ const INTS: &[(&str, u32, bool)] = &[
     ("isize", 64, true),
 ];
 
-fn dir(root: &Path) -> PathBuf {
-    root.join("std/prim")
-}
-
 /// Every generated file, by its path, with what it should hold.
 pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-    let path = dir(root).join("int.template");
+    let path = root.join("std/prim.template");
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
-    generated.push(each_integer(root, "std/ops/range")?);
-    generated.push((root.join("std/tuple/tuple.prvb"), tuples()));
+    generated.push(each_integer(root, "std/range")?);
+    generated.push((root.join("std/tuple.prvb"), tuples()));
     // Format only finished files, after all template substitutions. The
     // compiler's target-specific expansion stays independent of the printer.
     for (path, source) in &mut generated {
@@ -74,7 +70,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 /// type checker gives no comparisons past it either.
 const TUPLE_ARITY: usize = 12;
 
-/// `std/tuple/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
+/// `std/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
 /// and for each tuple of 1 to [`TUPLE_ARITY`] components. Equality compares
 /// the components in order; the orders are lexicographic, stopping at the
 /// first component that is not equal.
