@@ -12677,6 +12677,9 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
+                // the locals a pattern binds this call's logical results to:
+                // this call's, not those of a call among its arguments
+                let results = mem::take(&mut self.call_results);
                 let indices = self.call_indices(e.node, callee, args)?;
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
@@ -12744,7 +12747,6 @@ impl<'a> Body<'a> {
                 let counts = self.tys.gives_count(&target);
                 // the logical results come first: the locals a pattern
                 // binds them to, or fresh names (`types.tuple.dependent`)
-                let results = mem::take(&mut self.call_results);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");
                 }

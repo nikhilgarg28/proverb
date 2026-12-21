@@ -3889,6 +3889,10 @@ impl Types<'_> {
                 },
                 None => self.model(e, s),
             },
+            // A read of a run-time place is observed through its model,
+            // as a run-time local is (`types.logical.model`): logic moves
+            // nothing.
+            K::Use { place, .. } => self.model(place, s),
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -7460,9 +7464,20 @@ impl Types<'_> {
                 eq
             });
         }
+        // An integer's snapshot is ordered and computed with as its model,
+        // the value it holds (`types.logical.snapshot.int`); equality
+        // compares the snapshots themselves.
+        let by_model = matches!(
+            op,
+            O::Lt | O::Le | O::Gt | O::Ge | O::Add | O::Sub | O::Mul | O::Div | O::Rem
+        );
+        let int_snapshot = |a: &t::Expr| match self.d.ty(a.ty) {
+            t::Ty::Snap(u) if by_model && matches!(self.d.ty(*u), t::Ty::Int(_)) => Some(*u),
+            _ => None,
+        };
         let sorts = args
             .iter()
-            .map(|a| self.model_sort(a.node, a.ty))
+            .map(|a| self.model_sort(a.node, int_snapshot(a).unwrap_or(a.ty)))
             .collect::<R<Vec<_>>>()?;
         // The sort the operands meet at: `Int` when one of them is.
         let common = if sorts.contains(&Sort::Int) {
@@ -7472,6 +7487,10 @@ impl Types<'_> {
         };
         let at = |s: &mut Scope, i: usize, to: Sort| -> R<c::TmTree> {
             let t = self.term(&args[i], s)?;
+            let t = match int_snapshot(&args[i]) {
+                Some(u) => self.model_of(args[i].node, u, t)?,
+                None => t,
+            };
             match (sorts[i], to) {
                 (a, b) if a == b => Ok(t),
                 // two values of declared types, the same as the typer
