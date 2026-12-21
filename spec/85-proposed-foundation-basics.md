@@ -7,7 +7,7 @@ has not decided. None is implemented.** Until it is accepted and built,
 as revised keep their current text.
 
 r[mod.foundation.basics]
-Every package may name the crate `foundation`, as it may name `std`
+Every other package, including `std`, may name the crate `foundation`
 (`mod.std`), and no other package is named `foundation`. The basic
 declarations that `foundation` needs are declared in `foundation` and
 re-exported by `std` at the paths they have today, variants included:
@@ -21,14 +21,18 @@ re-exported by `std` at the paths they have today, variants included:
 - the equality traits `PartialEq` and `Eq` (`foundation::cmp`);
 - the permission types `Fungible`, `Charter`, `Asset` and `Share`
   (`foundation::perm`);
+- `unreachable` (`foundation::ops`), used by `List.get` and `Option`;
 - `Ptr`, `size_of` and `align_of` (`foundation::mem`).
 
 Every implementation of a moved trait for a moved type moves with them,
-including those for `()` and tuples, and so does each language item
-declared in a moved module. The implementations of `PartialEq` and `Eq`
+including those for `()` and tuples, and so do the implementations of
+`PartialEquiv` and `Equiv` for `bool`. The language items that move are
+`asset`, `charter`, `cmp.eq`, `cmp.partial_eq`, `drop`, `fungible`,
+`int.to_bits`, `int.to_nat`, `list`, `list.get`, `list.len`, `logic.equiv`,
+`logic.partial_equiv`, `logic.pow`, `model`, `option` and `unreachable`. The implementations of `PartialEq` and `Eq`
 for `bool`, `char` and the integer types move to `foundation`, which owns
 those traits (`mod.coherence.orphan`). The orders, the operator traits,
-the lifetime module, the primitive types and their inherent methods stay
+`Widen`, the root permissions, the lifetime module, the primitive types and their inherent methods stay
 in `std`, with `std`'s implementations of its own traits for moved types. A basic's `foundation` path and its `std` path name one
 declaration. For `mod.coherence`, `mod.method.own` and
 `gen.impl.coherence`, that declaration is in `foundation`, so two `impl`

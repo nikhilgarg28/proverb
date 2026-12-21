@@ -118,3 +118,12 @@ The owner directed the build to remove the proposed encoding and its
 classes. PR 324 archives the old model and tests typed claims. PR 329
 replaces the prelude changes with a typed write theorem. The discarded
 proposal and its conditional examples are preserved in commit 99940ecd5.
+
+Independent review found a missing dependency on `unreachable`, an
+ambiguous move of whole modules and an implicit package cycle. The draft
+now names the language items and the public edges and reserves the alias.
+One implementation discrepancy remains for Q1 review. Commit 6e68d804d
+in #336 moves logical arithmetic traits such as `Sum` and `Difference`
+and also `Widen`. The proposed boundary keeps them in `std` pending an
+explicit extension of Q1. The runtime operator traits stay in `std` in
+either case. Resolve this before accepting the RFC or landing the stack.

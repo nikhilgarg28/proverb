@@ -9,7 +9,7 @@
 RFC 0082 puts typed memory, Corps and places in a crate below `std`
 called `foundation`. Written in Proverb logic, that crate depends on basic declarations.
 
-`Option`, `Nat`, `Snap`, references, `Ptr` and the
+`Option`, `Nat`, `Snap`, `Ptr` and the
 marker classes are declared in `std`, or by the specification "in
 `std`", and `foundation` cannot import from the crate above it. This
 RFC declares them in `foundation`. `std` re-exports them at their current
@@ -43,14 +43,17 @@ permission types, and `Ptr` for RFC 0082's `via`.
 | `std::option` | `foundation::option` | `Option` |
 | `std::cmp` | `foundation::cmp` | `PartialEq`, `Eq` |
 | `std::perm` | `foundation::perm` | `Fungible`, `Charter`, `Asset`, `Share` |
+| `std::ops` | `foundation::ops` | `unreachable`, used by `List.get` and `Option` |
 | `std::mem` | `foundation::mem` | `Ptr`, `size_of`, `align_of` |
 
 The following move with the declarations they serve:
 
 - every implementation of a moved trait for a moved type, including the
   generated ones for `()` and tuples;
-- the language items declared in the moved modules, such as `logic.pow`
-  and the model's.
+- the implementations of `PartialEquiv` and `Equiv` for `bool`;
+- the language items `asset`, `charter`, `cmp.eq`, `cmp.partial_eq`, `drop`, `fungible`,
+  `int.to_bits`, `int.to_nat`, `list`, `list.get`, `list.len`, `logic.equiv`,
+  `logic.partial_equiv`, `logic.pow`, `model`, `option` and `unreachable`.
 
 `PartialEq` and `Eq` move because `Option`'s model equivalence is bounded
 by `T: PartialEq` (bounding `ModelOf<T>` instead names an associated type,
@@ -84,12 +87,15 @@ shown here.
 
 | Rule | Revision |
 |---|---|
-| `mod.std` | Every package may also name `foundation`. |
+| `mod.std` | Every package other than `foundation` may name `std`. Reserve `foundation` for the lower library. |
+| `pkg.crate.dependencies` | A normalized dependency alias cannot shadow `foundation`. |
+| `mod.dependency.visibility` | Ordinary packages have implicit public dependencies on both libraries. Only `foundation` is implicit for `std`. Neither is implicit for `foundation`. |
+| `mod.dependency.exposure` | Follow those public edges for both libraries, including `std` re-exports of `foundation` declarations. `foundation` cannot expose `std`. |
 | `mod.std.builtin` | The marker classes, the built-in logical types, `Ptr`, `size_of` and `align_of` are declared in `foundation` (in `foundation::marker`, `foundation::logical` and `foundation::mem`). `std` re-exports them at their current paths. The primitive types stay in `std::prim`. "That module" for `mod.coherence` is the `foundation` one. |
 | `mod.std.trusted` | "a function of `std`" reads "a function of `foundation` or `std`", and "outside `std`" reads "outside them". |
 | `mod.std.pending` | Applies to `foundation` as to `std`. |
 | `mod.prelude` | The "Declared in" column names `foundation` for moved names, and the prelude inside `foundation` is defined. |
-| `core.check.bound` | "a readable declaration in `std`" and "only `std` declares language items" both read "`foundation` or `std`". |
+| `core.check.bound` | "a readable declaration in `std`" and "only `std` declares language items" both allow either library. Only declarations in these two libraries may be bound. |
 | `types.logical.snapshot` | "`std::logical` declares" reads "`foundation::logical` declares". |
 | `logic.index.list` | "`std`'s `get`" reads "`foundation`'s `get`". |
 
