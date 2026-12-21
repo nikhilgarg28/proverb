@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Blocks:** shared and exclusive split accessors in std::slice
+- **Blocks:** exclusive split accessors in std::slice
 - **Rules:** `fn.accessor.one`, `fn.accessor.restore`, `types.slice`
 
 ## Task
@@ -34,3 +34,17 @@ Use the same element model as array indexing. No heap operations are needed.
 ### 2026-12-21
 Reproduced both diagnostics with the source checker while adding the first
 shared slice accessors.
+
+### 2026-12-21
+
+Shared half-open range models now check. The compiler tests exercise
+adjacent mutable results with exact entry contents, reject overlapping
+results and check writes through both parts of a nested view at runtime.
+The remaining blocker is proving restoration when those loans end.
+
+The source checker rejects `final!(a)` for an exclusive component of a
+named pair. Core's range write in `with_part` still has no representation.
+Support final snapshots of individual exclusive results, preserve both
+slice lengths, and model the splice in Lean and Core. Check that swapping
+the final halves or changing any element outside the loan fails. Keep
+`split_at_mut` out of the public module until these checks pass.

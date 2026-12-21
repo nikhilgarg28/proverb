@@ -41,3 +41,126 @@ pub fn get_copy<T: Copy>(s: &[T], i: usize) -> (r: Option<T>)
     }
     None
 }
+
+pub fn len<T: ?Discard>(s: &[T]) -> (n: usize) gives(@(n === s.len())) {
+    s.len()
+}
+
+pub fn is_singleton<T: ?Discard>(s: &[T]) -> (one: bool) gives(@(one <==> s.len() === 1)) {
+    if s.len() == 1 {
+        true
+    } else {
+        false
+    }
+}
+
+pub fn last_index<T: ?Discard>(s: &[T]) -> (i: usize)
+    needs(@(0 < s.len()))
+    gives(@(i < s.len()), @(i + 1 === s.len()))
+{
+    s.len() - 1
+}
+
+pub fn first_copy<T: Copy>(s: &[T]) -> (r: Option<T>)
+    gives(
+        @(
+            match r {
+                Some(x) => 0 < s.len() && x === s[0],
+                None => s.len() === 0,
+            }
+        ),
+    )
+{
+    if 0 < s.len() {
+        return Some(s[0]);
+    }
+    None
+}
+
+pub fn get_or<T: Copy>(s: &[T], i: usize, fallback: T) -> (v: T)
+    gives(
+        @(
+            if decide!(i < s.len()) {
+                v === s[i]
+            } else {
+                v === fallback
+            }
+        ),
+    )
+{
+    if i < s.len() {
+        return s[i];
+    }
+    fallback
+}
+
+pub fn get_two<T: ?Discard>(s: &[T], i: usize, j: usize) -> (a: &T, b: &T)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(a === s[i]), @(b === s[j]))
+{
+    (s[i], s[j])
+}
+
+pub fn get_two_copy<T: Copy>(s: &[T], i: usize, j: usize) -> (a: T, b: T)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(a === s[i]), @(b === s[j]))
+{
+    (s[i], s[j])
+}
+
+pub fn last_copy_with_index<T: Copy>(s: &[T]) -> (i: usize, x: T)
+    needs(@(0 < s.len()))
+    gives(@(i < s.len()), @(i + 1 === s.len()), @(x === s[i]))
+{
+    let i = s.len() - 1;
+    (i, s[i])
+}
+
+pub fn eq_at<T: PartialEq>(s: &[T], i: usize, x: &T) -> (same: bool)
+    needs(@(i < s.len()))
+    gives(@(same <==> s[i] == x))
+{
+    s[i] == x
+}
+
+pub fn split_first<T: ?Discard>(s: &[T]) -> (e: &T, rest: &[T])
+    needs(@(0 < s.len()))
+    gives(@(e === s[0]), @(rest === s[1..]))
+{
+    (s[0], s[1..])
+}
+
+pub fn split_at<T: ?Discard>(s: &[T], mid: usize) -> (left: &[T], right: &[T])
+    needs(@(mid <= s.len()))
+    gives(@(left === s[..mid]), @(right === s[mid..]))
+{
+    (s[..mid], s[mid..])
+}
+
+pub fn split_around<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (a: &[T], b: &[T], c: &[T])
+    needs(@(lo <= hi && hi <= s.len()))
+    gives(@(a === s[..lo]), @(b === s[lo..hi]), @(c === s[hi..]))
+{
+    (s[..lo], s[lo..hi], s[hi..])
+}
+
+pub fn split_element<T: ?Discard>(s: &[T], i: usize) -> (a: &[T], x: &T, b: &[T])
+    needs(@(i < s.len()))
+    gives(@(a === s[..i]), @(x === s[i]), @(b === s[i + 1..]))
+{
+    (s[..i], s[i], s[i + 1..])
+}
+
+pub fn last<T: ?Discard>(s: &[T], i: usize) -> (e: &T)
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(@(e === s[i]))
+{
+    s[i]
+}
+
+pub fn split_last<T: ?Discard>(s: &[T], i: usize) -> (e: &T, rest: &[T])
+    needs(@(i < s.len()), @(i + 1 === s.len()))
+    gives(@(e === s[i]), @(rest === s[..i]))
+{
+    (s[i], s[..i])
+}
