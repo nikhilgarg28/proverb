@@ -96,18 +96,26 @@ logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l)))
     }
 }
 
+// Keep arithmetic on the run independent of the allocator and receipt.
+logic fn prefix_len<T: ?Discard>(slots: List<Snap<Slot<T>>>, l: Nat, c: Nat, spare: Nat,
+    count: @(len(slots) === c), split: @(c === l + spare),
+    full: @(all_init(logical::take(slots, l))))
+    -> @(len(values(logical::take(slots, l))) === l)
+{
+    let prefix = len_take(slots, l, _);
+    let live = values_len(logical::take(slots, l), full);
+    rewrite len(values(logical::take(slots, l))) => len(logical::take(slots, l)) by live;
+    prefix
+}
+
 impl<T: ?Discard, A: Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         values(logical::take(self.cells.slots, self.l))
     }
 
     logic fn elems_len(v: Snap<Self>) -> @(len(Self::elems(v)) === v.l) {
-        let count: @(len(v.cells.slots) === v.c) = v.cells.count;
-        let split: @(v.c === v.l + v.spare) = v.split;
-        let prefix = len_take(v.cells.slots, v.l, _);
-        let live = values_len(logical::take(v.cells.slots, v.l), v.full);
         rewrite Self::elems(v) => unfold!(Self::elems(v));
-        _
+        prefix_len(v.cells.slots, v.l, v.c, v.spare, v.cells.count, v.split, v.full)
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
