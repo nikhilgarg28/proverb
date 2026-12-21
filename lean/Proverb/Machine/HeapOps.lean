@@ -279,6 +279,15 @@ noncomputable def grantPlaceMut (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc) :
   set_value _ _ := rfl
   set_frame _ _ := rfl
 
+/-- An initialized source slot keeps a small typed snapshot. Its semantic
+    grant carries the represented value. No inverse on arbitrary machine
+    values, or common small encoding of all the slot types, is required. -/
+noncomputable def typedGrant (P : HeapParams Vs R) (t : Vs.Ty) (a : Loc)
+    {A : Type} (repr : A → Vs.V) (ty : ∀ x, Vs.hasTy (repr x) t) :
+    TypedPlaceMut (heapSetting P) 0 t a A A :=
+  (grantPlaceMut P t a).restrict (fun x => some (repr x)) repr ty
+    (fun _ y => y) (fun _ _ => rfl)
+
 /-! ### `init` and `take` -/
 
 /-- `init`: storing `v` into an empty whole cell. -/
