@@ -5660,7 +5660,7 @@ impl Types<'_> {
     // Specialize the generic prefix only. A semantic record cannot be passed
     // to a small universe binder. Re-check the specialized lambda at its
     // specialized signature, retaining every value and proof application.
-    fn specialize_large(&self, term: &mut c::TmTree, fuel: usize) {
+    pub(super) fn specialize_large(&self, term: &mut c::TmTree, fuel: usize) {
         use super::opening::spine;
         use c::TmTree as T;
         if fuel == 0 {

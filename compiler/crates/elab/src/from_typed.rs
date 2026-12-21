@@ -147,6 +147,8 @@ pub struct Env {
     pub drop_fns: LayeredSet<String>,
     /// Proof-only aggregates containing a typed snapshot record, transitively.
     pub large_types: BTreeSet<String>,
+    #[serde(default)]
+    semantic_access: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
@@ -792,6 +794,7 @@ impl Env {
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
             large_types: BTreeSet::new(),
+            semantic_access: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
@@ -888,6 +891,9 @@ impl Env {
                         || !f.result_parts.is_empty()
                     {
                         inputs.contracts.insert(path, (d, f));
+                    }
+                    if matches!(f.attrs.lang.as_deref(), Some("mem.store" | "mem.take")) {
+                        env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
@@ -3397,6 +3403,10 @@ fn elaborate_program_over(
         }
     }
     p.traits.extend(semantic);
+    if let Some(d) = decls.first() {
+        let extra = semantic_memory(st, env, d.borrow(), base, &p);
+        p.fns.extend(extra);
+    }
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
@@ -3404,6 +3414,125 @@ fn elaborate_program_over(
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
     Ok((p, origins))
+}
+
+/// Close the carrier and issuer of a memory operation together. The
+/// caller still supplies every index, the linear claim and the proof
+/// of the transition. The concrete Corp instance supplies its laws.
+fn semantic_memory(
+    st: &mut Store,
+    env: &Env,
+    d: &t::TypedDecl,
+    base: &c::Program,
+    p: &c::Program,
+) -> Vec<(String, c::FnSig)> {
+    let Some(owner) = env.corp_trait.as_deref() else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let tys = Types::new(env, d);
+    for issuer in &p.impls {
+        if issuer.r#trait != format!("$semantic.{owner}")
+            || !issuer.type_params.is_empty()
+            || !issuer.indices.is_empty()
+        {
+            continue;
+        }
+        let c::Ty::Named {
+            name,
+            args,
+            indices,
+        } = &issuer.ty
+        else {
+            continue;
+        };
+        if !args.is_empty() || !indices.is_empty() {
+            continue;
+        }
+        let Some((_, stake)) = issuer.assoc_tys.iter().find(|(n, _)| n == "Stake") else {
+            continue;
+        };
+        let Some(charter) = p
+            .impls
+            .iter()
+            .chain(base.impls.iter())
+            .find(|i| i.r#trait == "$semantic.Charter" && &i.ty == stake)
+        else {
+            continue;
+        };
+        // Only structural substitution is needed, prior to checking the
+        // completed program with all its declarations.
+        let context = c::Program {
+            structs: p.structs.clone().after(&base.structs),
+            enums: p.enums.clone().after(&base.enums),
+            traits: p.traits.clone().after(&base.traits),
+            impls: p.impls.clone().after(&base.impls),
+            ..Default::default()
+        };
+        let k = c::kernel::Kernel::new(st, &context);
+        for (path, sig) in p.fns.iter().chain(base.fns.iter()) {
+            if !env.semantic_access.contains(path)
+                || !matches!(
+                    sig.intrinsic,
+                    Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Store | c::MemOp::Take
+                    })
+                )
+            {
+                continue;
+            }
+            let [_, s, corp] = sig.type_params.as_slice() else {
+                continue;
+            };
+            let types = [
+                (s.name.clone(), stake.clone()),
+                (corp.name.clone(), issuer.ty.clone()),
+            ];
+            let locals = [
+                (c::kernel::dict_name(&s.name, "Charter"), charter.witness),
+                (c::kernel::dict_name(&corp.name, owner), issuer.witness),
+            ];
+            // Corp's Typed supertrait is structural. Resolve the key from
+            // the issuer itself even when the ordinary Corp implementation
+            // has been moved to the higher universe.
+            let mut params = sig.type_params.clone();
+            params[2].bounds.push(c::Bound::new(c::typeid::TYPED));
+            let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
+            closed.type_params.truncate(1);
+            fn lift(env: &Env, ty: &mut c::Ty) {
+                match ty {
+                    c::Ty::Named { name, .. }
+                        if env
+                            .lifted_models
+                            .get(&format!("{name}.model"))
+                            .is_some_and(|n| n == "$semantic.Holding") =>
+                    {
+                        *name = format!("$semantic.{name}")
+                    }
+                    c::Ty::Tuple { elems, .. } => {
+                        for t in elems {
+                            lift(env, t)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for (_, (_, t)) in &mut closed.params {
+                lift(env, t);
+            }
+            if let c::FnResult::Owned { ty } = &mut closed.ret {
+                lift(env, ty);
+            }
+            for need in &mut closed.needs {
+                if let Some(mut term) = search::prop_of(st, &need.ty) {
+                    tys.specialize_large(&mut term, 16);
+                    need.ty = search::prop(st, &term);
+                }
+            }
+            out.push((format!("$semantic.{name}.{path}"), closed));
+        }
+    }
+    out
 }
 
 /// The constants a kernel term names.
@@ -11700,6 +11829,29 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
+        if self.tys.env.semantic_access.contains(&path)
+            && let [
+                element,
+                c::Ty::Logical { ty },
+                c::Ty::Named {
+                    name,
+                    args,
+                    indices: ks,
+                },
+            ] = types.as_slice()
+            && args.is_empty()
+            && ks.is_empty()
+            && let Some(stake) = search::prop_of(self.st, ty)
+            && self.tys.env.large(&stake)
+        {
+            return Ok(c::Target {
+                callee: c::Callee::Fn {
+                    g: format!("$semantic.{name}.{path}"),
+                },
+                types: vec![element.clone()],
+                indices,
+            });
+        }
         self.tys.call_target(node, callee, path, types, indices)
     }
 

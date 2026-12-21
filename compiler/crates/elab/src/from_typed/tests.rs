@@ -3945,3 +3945,112 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
     expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
     assert_eq!(derived, expected);
 }
+
+#[test]
+fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
+    let mut b = B::default();
+    let u = b.u32();
+    let x = b.local("x", u);
+    let tail = b.copy(x);
+    let body = b.block(u, vec![], Some(tail));
+    let mut d = b.func("lib::store_at", vec![(x, t::Mode::Val)], u, body);
+    let path = "lib::store_at";
+    assert!(!env(std::slice::from_ref(&d)).semantic_access.contains(path));
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.body = None;
+    f.attrs.lang = Some("mem.store".into());
+    let mut e = env(std::slice::from_ref(&d));
+    assert!(e.semantic_access.contains(path));
+    e.corp_trait = Some("lib::Corp".into());
+    e.lifted_models
+        .insert("lib::Holding.model".into(), "$semantic.Holding".into());
+    e.large_types.insert("Record".into());
+    let st = &mut c::new_store();
+    let stake = c::Ty::Logical {
+        ty: search::prop(st, &c::tree::c("Record", &[])),
+    };
+    let issuer = c::Ty::Named {
+        name: "lib::Ledger".into(),
+        args: vec![],
+        indices: vec![],
+    };
+    let mut imp = |ty, tr: &str, assoc_tys| c::Impl {
+        type_params: vec![],
+        indices: vec![],
+        ty,
+        r#trait: tr.into(),
+        witness: c::tree::id(st, &c::tree::var("witness")),
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys,
+        members: vec![],
+    };
+    let mut p = c::Program::default();
+    p.impls.push(imp(
+        issuer.clone(),
+        "$semantic.lib::Corp",
+        vec![("Stake".into(), stake.clone())],
+    ));
+    let charter = imp(stake.clone(), "$semantic.Charter", vec![]);
+    let mut sig = drop_sig();
+    sig.intrinsic = Some(c::Intrinsic::Mem {
+        op: c::MemOp::Store,
+    });
+    for name in ["S", "K"] {
+        let mut q = sig.type_params[0].clone();
+        q.name = name.into();
+        sig.type_params.push(q);
+    }
+    let index = c::tree::id(st, &c::tree::var("x"));
+    let holding = |name: &str, args| c::Ty::Named {
+        name: name.into(),
+        args,
+        indices: vec![index],
+    };
+    sig.ret = c::FnResult::Owned {
+        ty: holding(
+            "lib::Holding",
+            vec![
+                c::Ty::Param { name: "S".into() },
+                c::Ty::Param { name: "K".into() },
+            ],
+        ),
+    };
+    sig.needs.push(c::NeedsParam {
+        name: "proof".into(),
+        ty: search::prop(st, &c::tree::var("S")),
+    });
+    let key = c::tree::var("K::Typed");
+    sig.needs.push(c::NeedsParam {
+        name: "identity".into(),
+        ty: search::prop(st, &key),
+    });
+    let mut base = c::prelude().clone();
+    base.fns.push((path.into(), sig));
+    assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
+    p.impls.push(charter);
+    let instances = semantic_memory(st, &e, &d, &base, &p);
+    let [(name, sig)] = instances.as_slice() else {
+        panic!("one instance")
+    };
+    assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
+    assert_eq!(sig.type_params.len(), 1);
+    assert_eq!(sig.needs.len(), 2);
+    let identity = search::prop_of(st, &sig.needs[1].ty).unwrap();
+    assert!(matches!(
+        opening::spine(&identity),
+        Some(("Typed.interface.mk", _, _))
+    ));
+    assert_eq!(
+        search::prop_of(st, &sig.needs[0].ty),
+        Some(c::tree::c("Record", &[]))
+    );
+    assert_eq!(
+        sig.ret,
+        c::FnResult::Owned {
+            ty: holding("$semantic.lib::Holding", vec![stake, issuer])
+        }
+    );
+}
