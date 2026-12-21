@@ -171,6 +171,30 @@ fn slice_length_and_its_proof_use_the_checked_target() {
 }
 
 #[test]
+fn library_definitions_are_rebound_after_client_inductives() {
+    use proverb_core::proof_kernel::{Inductive, Term};
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut st = Store::over_sealed(std::sync::Arc::new(st));
+    let mut client = c::Program::default();
+    client.inductives.push(Inductive {
+        name: "ClientOnly".into(),
+        params: 0,
+        r#type: Term::Sort { level: 1 },
+        ctors: vec![],
+    });
+    let p = client.clone().after(c::prelude());
+    c::check::check_program_over(&mut st, &p, None, &library).unwrap();
+    client.inductives.make_mut()[0].name = c::prelude().definitions[0].name.clone();
+    let p = client.after(c::prelude());
+    let error = c::check::check_program_over(&mut st, &p, None, &library).unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate logical definition"),
+        "{error}"
+    );
+}
+
+#[test]
 fn cached_library_requires_its_declarations_and_store() {
     let mut st = c::new_store();
     let mut fixture: Value = serde_json::from_str(include_str!(
@@ -863,4 +887,94 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));
+}
+
+#[test]
+fn checked_pages_are_tied_to_the_last_successful_revision() {
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut session = c::check::FillingSession::new(Intro, Some(&library));
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    p.fns.share_clients();
+    p.bodies.share_clients();
+    let i = c::prelude().bodies.len();
+    let original = p.clone();
+    session.check_and_fill(&mut st, &mut p, 1).unwrap();
+    assert!(!session.sparse());
+    let mut value = two_bool_functions();
+    value["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
+    p.bodies[i + 1].1 = read(&mut st, value).bodies[1].1.clone();
+    assert_eq!(session.check_and_fill(&mut st, &mut p, 2).unwrap(), 1);
+    assert!(session.sparse());
+    for edit in 0..3 {
+        let mut bad = p.clone();
+        match edit {
+            0 => {
+                bad.bodies[i].1 = c::Stmt::Ret {
+                    o: c::Operand::Const { c: c::Const::Unit },
+                    gives: vec![],
+                }
+            }
+            1 => bad.bodies[i].0 = bad.bodies[i + 1].0.clone(),
+            _ => bad.fns[c::prelude().fns.len()].0 = "different".into(),
+        }
+        let expected = c::check::check_program(&mut st, &bad).unwrap_err();
+        assert_eq!(
+            session.check_and_fill(&mut st, &mut bad, 1).unwrap_err(),
+            expected
+        );
+        assert_eq!(session.check_and_fill(&mut st, &mut p, 1).unwrap(), 2);
+        assert!(session.sparse());
+    }
+    let mut reverted = original;
+    assert_eq!(
+        session.check_and_fill(&mut st, &mut reverted, 2).unwrap(),
+        1
+    );
+    assert!(session.sparse());
+}
+
+#[test]
+fn sparse_edits_replay_proofs_only_for_unchanged_bodies() {
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut live = c::check::FillingSession::new(Intro, Some(&library));
+    let mut value = two_bool_functions();
+    for i in 0..2 {
+        value["fns"][i][1]["gives"] =
+            json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+        value["bodies"][i][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    }
+    let mut base = read(&mut st, value).after(c::prelude());
+    base.fns.share_clients();
+    base.bodies.share_clients();
+    let i = c::prelude().bodies.len();
+    let mut filled = base.clone();
+    assert_eq!(live.check_and_fill(&mut st, &mut filled, 1).unwrap(), 0);
+    c::check::check_program(&mut st, &filled).unwrap();
+    // Replace one hole by its explicit proof. The second function still
+    // needs its own fill, despite using the same local hole number.
+    let mut explicit = base.clone();
+    explicit.bodies[i].1 = filled.bodies[i].1.clone();
+    let mut bad = base.clone();
+    bad.bodies[i].1 = c::Stmt::Ret {
+        o: c::Operand::Const { c: c::Const::Unit },
+        gives: vec![],
+    };
+    for (mut input, hits) in [
+        (explicit.clone(), Some(1)),
+        (bad, None),
+        (explicit, Some(2)),
+        (base, Some(1)),
+    ] {
+        let mut fresh = input.clone();
+        let control = c::check::check_and_fill(&mut st, &mut fresh, &Intro, Some(&library), 1);
+        let actual = live.check_and_fill(&mut st, &mut input, 2);
+        assert_eq!(actual.as_ref().ok().copied(), hits);
+        assert_eq!(actual.map(|_| ()), control);
+        assert_eq!(input, fresh);
+        if hits.is_some() {
+            assert!(live.sparse());
+        }
+    }
 }

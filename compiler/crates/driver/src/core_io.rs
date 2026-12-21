@@ -104,8 +104,13 @@ pub fn elaborate(
     print: bool,
 ) -> Result<()> {
     let mut timings = crate::timings::Timings::new();
-    let Loaded { core, metadata } =
-        crate::pipeline::load(options, &mut timings, &mut vec![], package)?;
+    let Loaded { core, metadata } = crate::pipeline::load(
+        options,
+        &mut timings,
+        &mut vec![],
+        package,
+        crate::pipeline::Consumer::Complete,
+    )?;
     let Chapter13 {
         mut store,
         mut program,

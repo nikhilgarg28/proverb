@@ -463,6 +463,13 @@ impl UnitCatalog {
         })
     }
 
+    /// Exact identity, including data, linkage overrides and selected roots.
+    /// The catalog pins both allocations so addresses cannot be recycled.
+    pub fn matches_image(&self, input: &Prepared<'_>) -> bool {
+        std::ptr::eq(self.verified.program.as_ref(), input.program())
+            && Arc::ptr_eq(&self.directory.selection, &input.selection)
+    }
+
     pub fn externals(&self) -> impl Iterator<Item = (&Linkage, String)> {
         let p = &self.verified.program;
         self.directory
@@ -474,6 +481,13 @@ impl UnitCatalog {
 
     pub fn contains(&self, name: &str) -> bool {
         self.directory.symbols.functions.contains_key(name)
+    }
+
+    /// Only a verified patch can transfer this recipe, and it removes
+    /// every replaced function. Never qualify or localize a cold symbol.
+    pub fn retained_digest(&self, name: &str) -> Option<[u8; 32]> {
+        let root = self.directory.symbols.functions.get(name)?;
+        self.verified.plans.prior.get(root)?.digest.get().copied()
     }
 
     pub fn request(&self, name: &str) -> Option<UnitRequest> {

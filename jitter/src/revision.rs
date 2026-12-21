@@ -10,7 +10,7 @@ use std::{
 /// Storage defined once in an isolated image, before any guest object
 /// can link. Each test inherits its own copy on write. The name excludes
 /// the `jitter_data_` prefix. Include layout in every reader's ABI key.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Zeroed {
     pub name: String,
     pub bytes: usize,
@@ -107,6 +107,12 @@ pub trait Revision: Send + Sync + 'static {
     fn id(&self) -> Key;
     async fn resolve(&self, name: &str) -> Result<Option<Function>>;
 
+    /// Optional cheap positive evidence for a previously linked body.
+    /// Some must agree with resolve. None forces a fresh lazy gate.
+    fn retained(&self, _name: &str) -> Option<Function> {
+        None
+    }
+
     /// Writable globals required by this image, including runtime state.
     fn zeroed(&self) -> &[Zeroed] {
         &[]
@@ -134,8 +140,11 @@ impl Revision for Program {
     fn id(&self) -> Key {
         self.digest
     }
+    fn retained(&self, name: &str) -> Option<Function> {
+        self.functions.get(name).cloned()
+    }
     async fn resolve(&self, name: &str) -> Result<Option<Function>> {
-        Ok(self.functions.get(name).cloned())
+        Ok(self.retained(name))
     }
     async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
         Ok(names.iter().map(|n| self.contains(n)).collect())
@@ -150,6 +159,9 @@ impl<R: Revision> From<R> for Snapshot {
     }
 }
 impl Snapshot {
+    pub(crate) fn retained(&self, name: &str) -> Option<Function> {
+        self.0.retained(name).filter(|f| f.name() == name)
+    }
     pub(crate) fn zeroed(&self) -> &[Zeroed] {
         self.0.zeroed()
     }
@@ -179,7 +191,7 @@ impl Snapshot {
 
     /// Resolve the declaration batch before delivering bytes to ORC, even
     /// on cache hits. A caller may still be cached after a callee is removed.
-    pub(crate) async fn check_imports(&self, bytes: &[u8]) -> Result<()> {
+    pub(crate) async fn check_imports(&self, bytes: &[u8], record: bool) -> Result<Vec<String>> {
         use object::{Object, ObjectSymbol};
         let mut names = vec![];
         for s in object::File::parse(bytes)?
@@ -204,7 +216,12 @@ impl Snapshot {
                 .context("invalid object import")?;
             names.push(name);
         }
-        self.check_functions(&names).await
+        self.check_functions(&names).await?;
+        Ok(if record {
+            names.into_iter().map(str::to_owned).collect()
+        } else {
+            vec![]
+        })
     }
 
     /// Image relocations are imports even when no guest executes the
@@ -241,7 +258,7 @@ impl Snapshot {
         Ok(prebound.into_iter().collect())
     }
 
-    async fn check_functions(&self, names: &[&str]) -> Result<()> {
+    pub(crate) async fn check_functions(&self, names: &[&str]) -> Result<()> {
         if !names.is_empty() {
             let found = self.0.declared(names).await?;
             ensure!(found.len() == names.len(), "invalid declaration response");

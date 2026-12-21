@@ -259,7 +259,7 @@ pub(crate) fn chapter13_rejection(
             "Supply complete checked Core, including all proof terms.",
         );
     }
-    let result = proverb_elab::diagnostics::rejection(e, &source.origins, |index| {
+    let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
         loaded.files.get(index as usize).map(|file| file.source())
     });
     match result {
@@ -810,6 +810,7 @@ pub(crate) fn cranelift_objects(
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
+        .declarations
         .locations
         .iter()
         .map(|location| (location.name.as_str(), location.file))
@@ -1039,7 +1040,12 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
-    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package);
+    let consumer = if mode == Mode::Check && !options.executable_check {
+        pipeline::Consumer::Check
+    } else {
+        pipeline::Consumer::Complete
+    };
+    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package, consumer);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
@@ -1088,6 +1094,11 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         Err(_) => return ExitCode::FAILURE,
     };
     if mode == Mode::Check {
+        if let Ok(loaded) = &loaded
+            && let Some(cache) = &loaded.metadata.cache
+        {
+            cache.publish_components();
+        }
         eprintln!(
             "Checked {}",
             options

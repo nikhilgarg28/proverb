@@ -18,7 +18,7 @@ use std::{
 pub struct TestArtifacts<'a> {
     cc: OsString,
     cache: Option<&'a TargetCache>,
-    context: Option<blake3::Hash>,
+    context: std::sync::OnceLock<Option<blake3::Hash>>,
     optimize: bool,
 }
 
@@ -38,11 +38,10 @@ struct Runner {
 impl TestArtifacts<'_> {
     pub fn new(cache: Option<&TargetCache>, optimize: bool) -> TestArtifacts<'_> {
         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
-        let context = cache.and_then(|_| compiler_context(&cc));
         TestArtifacts {
             cc,
             cache,
-            context,
+            context: Default::default(),
             optimize,
         }
     }
@@ -123,6 +122,10 @@ impl TestArtifacts<'_> {
         Ok(executable)
     }
 
+    pub fn probed_toolchain(&self) -> bool {
+        self.context.get().is_some()
+    }
+
     pub fn reuse_runner(
         &self,
         source: Option<[u8; 32]>,
@@ -133,11 +136,11 @@ impl TestArtifacts<'_> {
         let Some(cache) = self.cache else {
             return Ok(None);
         };
-        let Some(revision) = self.runner_revision(source) else {
-            return Ok(None);
-        };
+        // Do not hash the host tools on a Jitter-only path. The receipt
+        // is a candidate only. Validate every input before restoring it.
         let runner: Option<Runner> = cache.read("test-runner.json");
         if let Some(runner) = runner
+            && let Some(revision) = self.runner_revision(source)
             && runner.revision == revision
             && tests
                 .iter()
@@ -172,7 +175,9 @@ impl TestArtifacts<'_> {
         input: impl FnOnce(&mut blake3::Hasher) -> Option<()>,
     ) -> Option<blake3::Hash> {
         let mut hash = blake3::Hasher::new();
-        hash.update(self.context?.as_bytes());
+        self.cache?;
+        let context = self.context.get_or_init(|| compiler_context(&self.cc));
+        hash.update(context.as_ref()?.as_bytes());
         encode(&mut hash, &(stage, self.optimize));
         input(&mut hash)?;
         Some(hash.finalize())

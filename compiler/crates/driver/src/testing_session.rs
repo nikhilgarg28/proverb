@@ -14,7 +14,29 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
-    let library = match crate::sysroot::load(options.target) {
+    let startup = std::time::Instant::now();
+    // Read and hash the running executable once, in parallel with loading
+    // the standard library. Never trust path, size or timestamp as identity.
+    let library = match std::thread::scope(|scope| {
+        if options.standard.is_none() {
+            let _ = std::thread::Builder::new()
+                .name("compiler-identity".into())
+                .spawn_scoped(scope, crate::cache::compiler);
+            // Frozen::open validates the stored terms independently. Decode
+            // the exported prelude while that runs, before the exact prefix
+            // check in sysroot. OnceLock also covers serial fallback.
+            let _ = std::thread::Builder::new()
+                .name("core-prelude".into())
+                .spawn_scoped(scope, proverb_core::chapter13::prelude_store);
+            // The embedded frontend prefix and the checked library have
+            // independent caches. A session will need both on first use.
+            let target = options.target;
+            let _ = std::thread::Builder::new()
+                .name("std-prefix".into())
+                .spawn_scoped(scope, move || proverb_sysroot::prefix(target));
+        }
+        crate::sysroot::load(options.target)
+    }) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);
@@ -32,24 +54,50 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             ))
         }),
         targets: BTreeMap::new(),
+        modules: Default::default(),
     };
+    let startup = startup.elapsed();
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
+        let mut timings = Timings::new();
+        if options.timings {
+            timings.wall = Some(Vec::new());
+            if i == 0 {
+                // Before the first request, outside the coordinator clock.
+                timings.add("session-startup", startup.as_secs_f64() * 1000.);
+            }
+        }
         match line.as_deref() {
             Ok("run") => {}
-            Ok(_) => {
-                eprintln!("error: send one `run` line per test request or close standard input");
-                return ExitCode::from(2);
+            Ok(line) => {
+                let edit = line
+                    .strip_prefix("run ")
+                    .and_then(|json| serde_json::from_str::<pipeline::SourceEdit>(json).ok());
+                if edit
+                    .filter(|edit| edit.base == i)
+                    .and_then(|edit| live.modules.replace(edit))
+                    .is_none()
+                {
+                    eprintln!(
+                        "error: send `run` or replace a UTF-8 byte range of a module from revision {i}"
+                    );
+                    return ExitCode::from(2);
+                }
             }
             Err(e) => {
                 eprintln!("error: cannot read the next test request: {e}");
                 return ExitCode::FAILURE;
             }
         }
-        let mut timings = Timings::new();
+        timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        timings.mark("cleanup");
         // Never carry a suspect session forward after a failed comparison.
-        if result.as_ref().is_err_and(|failure| failure.code == 906) {
+        let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
+        let snapshot = live.modules.snapshot().filter(|_| result.is_ok());
+        live.modules.measure(&mut timings);
+        live.modules.finish(discard);
+        if discard {
             live.targets.clear();
         }
         let success = matches!(result, Ok(true));
@@ -57,8 +105,17 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         let mut event = serde_json::json!({
             "event": "revision-complete", "revision": i + 1, "success": success,
         });
+        if let Some(snapshot) = snapshot {
+            event["snapshot"] = snapshot.into();
+        }
         if options.timings {
-            event["stages"] = timings.stages.into();
+            #[cfg(feature = "kv")]
+            {
+                event["cache"] = crate::kv::stats();
+            }
+            event["stages"] = std::mem::take(&mut timings.stages).into();
+            timings.mark("summary");
+            event["wall_ns"] = serde_json::json!(timings.wall);
         }
         println!("{event}");
         if io::stdout().flush().is_err() {
@@ -93,6 +150,7 @@ pub(super) struct Session<'lib> {
     pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
+    pub(super) modules: crate::pipeline::ModuleParses,
     targets: BTreeMap<Key, Target<'lib>>,
 }
 
@@ -109,8 +167,28 @@ impl<'lib> Session<'lib> {
             instances: self.instances.clone(),
             live: None,
             published: Published::default(),
+            bridges: None,
+            #[cfg(feature = "jitter")]
+            resources: &self.flags.resources,
         };
-        let state = self.targets.entry(options.into()).or_insert_with(make);
+        let key = Key::from(options);
+        // A fresh test target may have different feature selections and
+        // numbering. Share candidates only, before its first load.
+        #[cfg(feature = "kv")]
+        let seed = if key.test_build && !self.targets.contains_key(&key) {
+            let mut production = Key::from(options);
+            production.test_build = false;
+            self.targets
+                .get(&production)
+                .map(|sibling| sibling.frontend.bodies.portable_candidates())
+        } else {
+            None
+        };
+        let state = self.targets.entry(key).or_insert_with(make);
+        #[cfg(feature = "kv")]
+        if let Some(seed) = seed {
+            state.frontend.bodies = seed;
+        }
         // Worker forks seal a store layer. Bound lookup depth and avoid
         // retaining obsolete terms indefinitely in a long-running process.
         if state
@@ -125,6 +203,7 @@ impl<'lib> Session<'lib> {
             fresh.frontend.bodies = std::mem::take(&mut state.frontend.bodies);
             *state = fresh;
         }
+        state.frontend.modules = self.modules.clone();
         state
     }
 }
@@ -135,6 +214,9 @@ pub(super) struct Target<'lib> {
     instances: Option<Arc<LibraryInstances>>,
     live: Option<Admission<'lib>>,
     published: Published,
+    bridges: Option<BridgeIndex>,
+    #[cfg(feature = "jitter")]
+    resources: &'lib crate::jit::Resources,
 }
 
 struct Admission<'lib> {
@@ -155,7 +237,46 @@ struct Reports {
     verified: VerifiedProgram,
 }
 
+struct BridgeIndex {
+    signatures: proverb_core::layered::LayeredVec<(String, proverb_core::chapter13::FnSig)>,
+    paths: Vec<String>,
+    slots: Vec<usize>,
+}
+
 impl Target<'_> {
+    pub(super) fn bridge_slots(
+        &mut self,
+        input: &mut Chapter13,
+        tests: &[Test],
+        timings: &mut Timings,
+    ) -> Result<Vec<usize>> {
+        // A new signature can introduce a duplicate bridge anywhere.
+        // Require the same complete signature table and test order.
+        if let Some(old) = &self.bridges
+            && old.paths.iter().eq(tests.iter().map(|t| &t.path))
+            && old
+                .signatures
+                .client_changes(&input.program.fns)
+                .is_some_and(|changes| changes.is_empty())
+        {
+            timings.reuse("source-bridge-index", 1, 0);
+            return Ok(old.slots.clone());
+        }
+        super::host_test_entries(input, tests)?;
+        let fns = &input.program.fns;
+        let slots = super::bridge_indices(tests, fns.iter().map(|(name, _)| name.as_str()))?;
+        // Entries needing root grants must be transformed again on every
+        // load. A caller may have changed the available start function.
+        self.bridges = (fns.shared_clients() && slots.iter().all(|i| fns[*i].1.params.is_empty()))
+            .then(|| BridgeIndex {
+                signatures: fns.clone(),
+                paths: tests.iter().map(|t| t.path.clone()).collect(),
+                slots: slots.clone(),
+            });
+        timings.reuse("source-bridge-index", 0, 1);
+        Ok(slots)
+    }
+
     pub(super) fn check(
         &mut self,
         input: &mut Chapter13,
@@ -175,10 +296,15 @@ impl Target<'_> {
             threads: options.threads,
             requests: source.requests.as_ref(),
         };
-        // Core and erasure may both replay the entire revision. Build the
-        // shared routing index only when a pending job needs its identity.
-        // The borrowed names and adapter mappings belong to this revision.
-        let identities = OnceLock::<proverb_core::intern::FxMap<_, _>>::new();
+        // Host entry synthesis may rename origins after loading. That
+        // operation detaches the shared suffix and requires a local index.
+        let local = OnceLock::new();
+        let identities = if source.origins.shared_clients() {
+            &loaded.declarations.scheduling
+        } else {
+            &local
+        };
+        let ready = identities.get().is_some();
         let plan = proverb_core::chapter13::check::BodySchedule {
             schedule,
             identity: &|name| {
@@ -189,6 +315,7 @@ impl Target<'_> {
                             .origins
                             .iter()
                             .flat_map(|o| o.scheduling_keys())
+                            .map(|(name, key)| (name.to_owned(), key))
                             .collect()
                     })
                     .get(name)
@@ -218,6 +345,10 @@ impl Target<'_> {
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
+        timings.stages.push(serde_json::json!({
+            "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
+            "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
+        }));
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;
@@ -254,7 +385,7 @@ impl Target<'_> {
             let jobs = requests.dispatched();
             timings.stages.push(serde_json::json!({
                 "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
-                "identity_index_built": identities.get().is_some()
+                "identity_index_built": !ready && identities.get().is_some(), "identity_index_retained":ready
             }));
         }
         if let Some(expected) = &reference
@@ -276,6 +407,8 @@ impl Target<'_> {
         let (publication, reuse) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
+                #[cfg(feature = "jitter")]
+                self.resources,
                 &revision,
                 &loaded.tests,
                 options.threads,
@@ -349,6 +482,7 @@ enum Reuse {
 
 fn publish(
     published: &mut Published,
+    #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
@@ -404,6 +538,14 @@ fn publish(
     };
     // Always recheck the report shape, even for stable names.
     let exports = super::report_exports_at(ir, tests, &indices)?;
+    // A retained runner pins its published program. Release it before
+    // the publisher tries to patch that allocation in place.
+    #[cfg(feature = "jitter")]
+    if previous.is_some() {
+        resources
+            .retire()
+            .map_err(|e| backend_error(format!("retiring Jitter image: {e:#}")))?;
+    }
     let publication = VerifiedProgram::publish_revision(
         revision,
         exports,

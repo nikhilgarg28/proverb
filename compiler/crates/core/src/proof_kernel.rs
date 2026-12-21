@@ -2067,8 +2067,13 @@ impl CheckedLogicEnv {
     /// Admit a definition of a library checked when it was built, without
     /// checking it again: trusted, as the library's build checked it.
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.admit_checked_shared(Arc::new(definition))
+    }
+    pub(crate) fn definitions_shared(&self) -> &[Arc<Definition>] {
+        &self.definitions
+    }
+    pub(crate) fn admit_checked_shared(&mut self, definition: Arc<Definition>) -> Result<()> {
         self.own();
-        let definition = Arc::new(definition);
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
