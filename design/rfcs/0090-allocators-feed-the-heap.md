@@ -461,6 +461,7 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     from: Grants<T, a, n, 1>, to: Grants<T, b, n, 1>)
     -> (emptied: Grants<T, a, n, 1>, filled: Grants<T, b, n, 1>)
     needs(@(src.loc === a && dst.loc === b && count === n),
+          @(forall i: Nat. i < n ==> matches!(from.slots[i], Slot::Init(_))),
           @(forall i: Nat. i < n ==> to.slots[i] === Slot::Uninit))
     gives(@(forall i: Nat. i < n ==> emptied.slots[i] === Slot::Uninit),
           @(filled.slots === from.slots));
@@ -511,7 +512,7 @@ carries the Corp too.
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
-| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-one.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb` |
+| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-one.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
