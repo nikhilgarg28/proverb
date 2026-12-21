@@ -5679,7 +5679,11 @@ impl Types<'_> {
                 let mut receiver = args[n + 2].clone();
                 self.specialize_large(&mut receiver, fuel - 1);
                 if let Some((ctor, _, fields)) = spine(&receiver)
-                    && ctor.strip_suffix(".mk") == Some(iface.name.as_str())
+                    && ctor
+                        .strip_prefix("$semantic.")
+                        .unwrap_or(ctor)
+                        .strip_suffix(".mk")
+                        == Some(iface.name.as_str())
                     && fields.len() == n + iface.members.len()
                 {
                     let mut arm = args[n + 1];

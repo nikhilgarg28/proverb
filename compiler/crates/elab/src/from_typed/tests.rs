@@ -4054,3 +4054,53 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
         }
     );
 }
+
+#[test]
+fn specialized_projection_selects_only_the_matching_issuer_interface() {
+    use c::tree::{apps, bound, c, lam, var};
+    let d = logical_adt(false);
+    let mut env = Env::empty(64);
+    let ty = var("field_type");
+    env.interfaces.insert(
+        "Corp".into(),
+        Interface {
+            name: "Corp.interface".into(),
+            params: vec!["Stake".into()],
+            members: vec![("books".into(), ty.clone()), ("born".into(), ty.clone())],
+            wheres: vec![],
+            supers: vec![],
+            assocs: vec![],
+            defaults: BTreeMap::new(),
+            laws: BTreeSet::new(),
+            contract_calls: BTreeMap::new(),
+        },
+    );
+    let tys = Types::new(&env, &d);
+    for (ctor, matches) in [
+        ("Corp.interface.mk", true),
+        ("$semantic.Corp.interface.mk", true),
+        ("$semantic.Other.interface.mk", false),
+    ] {
+        let receiver = apps(c(ctor, &[]), [var("Stake"), var("books"), var("born")]);
+        let mut term = apps(
+            c("Corp.interface.rec", &[2]),
+            [
+                var("Stake"),
+                var("motive"),
+                lam(ty.clone(), lam(ty.clone(), bound(1))),
+                receiver,
+                var("view"),
+            ],
+        );
+        let before = term.clone();
+        tys.specialize_large(&mut term, 16);
+        assert_eq!(
+            term,
+            if matches {
+                apps(var("books"), [var("view")])
+            } else {
+                before
+            }
+        );
+    }
+}
