@@ -2677,7 +2677,15 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
   let available ← bounds
   match Queries.protocolMember cx.w (← scope) available key member receiver with
   | .ok value => return .ok value
-  | .error _ => return .ok (cx.project available key member receiver)
+  | .error reason =>
+    -- Do not turn an unknown head or an unrepresented caller into
+    -- a negative answer. Source evidence can only recover impl lookup.
+    let sc ← scope
+    if sc.generics.any (·.kind != .type) ||
+        (cx.w.files[cx.fi]!.src.child cx.sig.node "WhereClause").isSome then
+      return .error reason
+    let .ok _ := (Queries.encode false receiver).run {} | return .error reason
+    return .ok (cx.project available key member receiver)
 
 /-- Give each number in `t` that nothing has fixed its default: `i32`, or
 `f64` (`types.primitive`). -/
