@@ -393,6 +393,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
     fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
         needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
+            @(rest.size() === layout_size<T>() && rest.count() === count),
             @(every_is(g.slots, snap!(Slot::Uninit))),
             @(rest.origin() === self.origin() && rest.align() === self.align()),
         )
@@ -400,7 +401,10 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     // PENDING (RFC 0090): the inverse exchange.
     fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
-        needs(@(every_is(g.slots, snap!(Slot::Uninit))))
+        needs(
+            @(rest.size() === layout_size<T>() && rest.count() === count),
+            @(every_is(g.slots, snap!(Slot::Uninit))),
+        )
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
     { .. }
 }
@@ -651,7 +655,14 @@ fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>
 
 fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>) needs(@(n === 0)) { .. }
 
-// PENDING (RFC 0082 layer 1): typed `move` of `count` elements.
+// Every cell holds a value.
+logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(s, more) => matches!(s, Slot::Init(_)) && all_init(more),
+    }
+}
+
 fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
@@ -661,10 +672,35 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 ) -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
     needs(
         @(src.loc() === a && dst.loc() === b && count === n),
+        @(all_init(from.slots)),
         @(every_is(to.slots, snap!(Slot::Uninit))),
     )
     gives(@(every_is(emptied.slots, snap!(Slot::Uninit)) && filled.slots === from.slots))
-{ .. }
+{
+    // Only the index and the two pointers survive erasure. Each iteration
+    // transfers one value, including its permissions, through take and init.
+    let mut source = from;
+    let mut target = to;
+    let mut i: usize = 0;
+    while i < count {
+        let (sa, sn, left, suffix) = split_at(source, i);
+        let (sb, sm, one, right) = split_at(suffix, 1);
+        let (da, dn, done, spare) = split_at(target, i);
+        let (db, dm, hole, tail) = split_at(spare, 1);
+        let mut input = single(one);
+        let mut output = single(hole);
+        let value = take(src.add(i), &mut input);
+        init(dst.add(i), &mut output, value);
+        let (_, src_back) = join(range(input), right);
+        let (_, dst_back) = join(range(output), tail);
+        let (_, src_run) = join(left, src_back);
+        let (_, dst_run) = join(done, dst_back);
+        source = src_run;
+        target = dst_run;
+        i = i + 1;
+    }
+    (source, target)
+}
 
 impl<T: ?Discard> Ptr<T> {
     // PENDING (RFC 0090): built in, like `via`.

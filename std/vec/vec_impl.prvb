@@ -9,7 +9,7 @@ use foundation::logical;
 use foundation::logical::{every_is, skip};
 use foundation::mem::{FULL, Loc, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Slot, Spent, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::heap::{Bytes, Grants, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::abort;
 use std::mem::replace;
 
@@ -37,17 +37,10 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     n: Nat,
     sized: @(n === c * layout_size<T>()),
     rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === c),
     raw: Ptr<u8>,
     raw_at: @(raw.loc() === a),
     from: @(rest.origin() === A::id()),
-}
-
-// Every cell holds a value.
-logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
-    match l {
-        List::Nil => true,
-        List::Cons(s, more) => matches!(s, Slot::Init(_)) && all_init(more),
-    }
 }
 
 // The values the cells hold, in order.
@@ -93,6 +86,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             n: 0,
             sized: _,
             rest,
+            carved: _,
             raw: p,
             raw_at: _,
             from: _,
@@ -127,7 +121,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         // cell `i`, alone: split, fill it, join back
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
-        let cell = init(self.ptr.add(i), single(one), x);
+        let mut cell = single(one);
+        init(self.ptr.add(i), &mut cell, x);
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
@@ -155,7 +150,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let i = self.len - 1;
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
-        let (x, cell) = take(self.ptr.add(i), single(one));
+        let mut cell = single(one);
+        let x = take(self.ptr.add(i), &mut cell);
         let (_, back) = join(range(cell), tail);
         let (_, cells) = join(front, back);
         self.cells = cells;
@@ -244,6 +240,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(
             alloc: &mut A,
             @(c === cap && n === c * layout_size<T>() && rest.origin() === A::id()),
+            @(rest.size() === layout_size<T>() && rest.count() === c),
             @(every_is(cells.slots, snap!(Slot::Uninit))),
         )
     {
