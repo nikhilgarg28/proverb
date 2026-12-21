@@ -184,8 +184,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         // cell `i`, alone: split, fill it, join back
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
-        let mut cell = single(one);
-        init(self.ptr.add(i), &mut cell, x);
+        let cell = single(one);
+        let cell = init(self.ptr.add(i), cell, x);
         let (_back_count, back) = join(range(cell), tail);
         let (_cells_count, cells) = join(front, back);
         self.cells = cells;
@@ -213,8 +213,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let i = self.len - 1;
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
-        let mut cell = single(one);
-        let x = take(self.ptr.add(i), &mut cell);
+        let cell = single(one);
+        let (x, cell) = take(self.ptr.add(i), cell);
         let (_back_count, back) = join(range(cell), tail);
         let (_cells_count, cells) = join(front, back);
         self.cells = cells;

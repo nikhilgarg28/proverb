@@ -8383,6 +8383,36 @@ fn dependent_components_inside_option_patterns() {
 }
 
 #[test]
+fn heap_operations_consume_and_return_the_grant() {
+    let w = Workspace::new();
+    let source = r#"use foundation::mem::{Loc, FULL};
+use std::heap::{Grant, Slot, init, take};
+
+fn roundtrip<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T)
+    -> (out: T, empty: Grant<T, a, FULL>)
+    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
+    gives(@(snap!(out) === snap!(x)), @(empty.slot === Slot::Uninit))
+{
+    let g = init(p, g, x);
+    take(p, g)
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    for op in ["init", "take"] {
+        w.write(
+            "main.prvb",
+            source.replace(&format!("{op}(p, g"), &format!("{op}(p, &mut g")),
+        );
+        let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains("P0202"), "{}", text(&bad));
+    }
+}
+
+#[test]
 fn nested_mutable_place_keeps_the_issuing_corp() {
     let w = Workspace::new();
     let source = r#"use foundation::logical::len;

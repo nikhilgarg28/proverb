@@ -120,7 +120,7 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
 
 // A store into the empty cell: the Heap lets it fill the cell
 // (`Heap::cell_stores`).
-fn fill<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
+fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
     gives(@(h.slot === Slot::Init(snap!(x))))
 {
@@ -147,7 +147,7 @@ fn fill<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
 
 // A take from the full cell: the Heap lets it empty the cell, giving the
 // value it holds (`Heap::cell_takes`).
-fn empty_out<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
+fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit))
 {
@@ -178,25 +178,6 @@ fn empty_out<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: 
     };
     let left: @(emptied<T>() === Slot::Uninit) = prove!(emptied<T>() === unfold!(emptied<T>()));
     (x, Grant { slot: emptied<T>(), claim })
-}
-
-// `init` and `take` in place, through `fill` and `empty_out`.
-fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>, x: T)
-    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
-    gives(@(final!(g).slot === Slot::Init(snap!(x))))
-{
-    let before = g;
-    g = fill(p, before, x);
-}
-
-fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (x: T)
-    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
-    gives(@(g.slot === Slot::Init(snap!(x))), @(final!(g).slot === Slot::Uninit))
-{
-    let before = g;
-    let (x, after) = empty_out(p, before);
-    g = after;
-    x
 }
 
 // The value a full cell holds.
@@ -749,10 +730,10 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         let (sb, sm, one, right) = split_at(suffix, 1);
         let (da, dn, done, spare) = split_at(target, i);
         let (db, dm, hole, tail) = split_at(spare, 1);
-        let mut input = single(one);
-        let mut output = single(hole);
-        let value = take(src.add(i), &mut input);
-        init(dst.add(i), &mut output, value);
+        let input = single(one);
+        let output = single(hole);
+        let (value, input) = take(src.add(i), input);
+        let output = init(dst.add(i), output, value);
         let (_src_back_count, src_back) = join(range(input), right);
         let (_dst_back_count, dst_back) = join(range(output), tail);
         let (_src_run_count, src_run) = join(left, src_back);

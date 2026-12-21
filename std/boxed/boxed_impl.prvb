@@ -150,11 +150,10 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let bytes: Bytes<a, n> = bytes;
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
-        let mut grant = grant;
         // the cast keeps the location
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let v: Snap<T> = snap!(x);
-        init(ptr, &mut grant, x);
+        let grant = init(ptr, grant, x);
         let b = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: _, rest, carved: _, ticket, from: _ };
         let holds = Self::value_is(snap!(b), v, _);
         Ok(b)
@@ -167,8 +166,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let me: Snap<Self> = snap!(self);
         let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
         let Initialized { grant, full } = cell;
-        let mut grant = grant;
-        let x = take(ptr, &mut grant);
+        let (x, grant) = take(ptr, grant);
         let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
         let bytes = Bytes::from_grant(grant, rest);
         if size_of<T>() == 0 {

@@ -209,14 +209,14 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
 }
 
 // Puts `x` in an empty cell.
-pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>, x: T)
+pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
-    gives(@(final!(g).slot === Slot::Init(snap!(x))));
+    gives(@(h.slot === Slot::Init(snap!(x))));
 
 // Takes the value out of a full cell.
-pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (x: T)
+pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
-    gives(@(g.slot === Slot::Init(snap!(x))), @(final!(g).slot === Slot::Uninit));
+    gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit));
 
 // ---------------------------------------------------------------------
 // Bytes (`heap.bytes`)
