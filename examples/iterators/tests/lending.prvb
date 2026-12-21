@@ -1,4 +1,5 @@
 use std::iter::{once};
+use std::lifetime::{Alive, Lifetime, Ref};
 use std::logical::{Model, Snap};
 
 fn bump(x: &mut u32) -> u32 {
@@ -225,5 +226,52 @@ fn source_and_mapper_share_one_permission() needs(Abort) {
     let n = 21u32;
     using n.lend() as r {
         assert(once(r).copied().map([r] |x| x.wrapping_add(r.get())).sum() == 42u32);
+    }
+}
+
+#[test]
+fn chained_maps_keep_each_live_permission() needs(Abort) {
+    let xs = 1u32..3u32;
+    let a = 10u32;
+    let b = 9u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            let total = xs.iter()
+                .map([r] |x| x.wrapping_add(r.get()))
+                .map([s] |x| x.wrapping_add(s.get()))
+                .map(|x| x)
+                .sum();
+            assert(total == 41u32);
+        }
+    }
+}
+
+#[test]
+fn one_mapper_reads_two_references() needs(Abort) {
+    let a = 19u32;
+    let b = 20u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            let mut mapped = once(3u32).map([r, s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()));
+            assert(mapped.next() == Some(42u32));
+            assert(mapped.next() == None);
+        }
+    }
+}
+
+fn read_pair<k: Lifetime, j: Lifetime>(a: Ref<k, u32>, b: Ref<j, u32>) -> u32
+    needs(group: &((Alive<j>, ()), (Alive<k>, Alive<j>)))
+{
+    a.get().wrapping_add(b.get())
+}
+
+#[test]
+fn shared_permission_groups_reorder_and_repeat_leaves() needs(Abort) {
+    let a = 19u32;
+    let b = 23u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            assert(read_pair(r, s) == 42u32);
+        }
     }
 }

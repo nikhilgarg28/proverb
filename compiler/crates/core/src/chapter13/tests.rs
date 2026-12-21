@@ -1801,3 +1801,30 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
     }
 }
+
+#[test]
+fn shared_tuple_shapes_use_each_leaf_once_in_order() {
+    let group = |shape: &[usize], leaves: &[&str]| {
+        super::group_places(shape, leaves.iter().map(|s| s.to_string()), |xs| {
+            format!("({})", xs.join(","))
+        })
+    };
+    let leaves = ["a", "b", "a"];
+    assert_eq!(
+        group(&[0, 0, 2, 0, 2], &leaves).as_deref(),
+        Some("((a,b),a)")
+    );
+    assert_eq!(
+        group(&[0, 0, 0, 2, 2], &leaves).as_deref(),
+        Some("(a,(b,a))")
+    );
+    for shape in [
+        &[0, 0, 2][..],
+        &[0, 0, 0, 4],
+        &[0, 0, 0, 0, 4],
+        &[0, 0, 0, 2],
+    ] {
+        assert_eq!(group(shape, &leaves), None);
+    }
+    assert_eq!(group(&[0], &["x"]), None);
+}

@@ -59,6 +59,10 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
       PartsOk excl S qs rps Ts ts →
       PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
+def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
+  let T := CTy.tuple (xs.map Prod.fst)
+  (T, K.tuple T (xs.map Prod.snd))
+
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
@@ -95,6 +99,13 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+        (rps.map (·, .shr) ++ held)
+  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+      PartsOk K D false S qs rps Ts ts →
+      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
+      K.convTy S.logic [] T (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content. -/
@@ -567,7 +578,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true

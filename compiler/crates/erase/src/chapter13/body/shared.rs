@@ -2029,6 +2029,13 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 fx.byte_address(ptr)
             }
             Some(Bind::Erased(_)) => fx.no_bytes(),
+            Some(Bind::Group(bs, t)) => {
+                let Some(Operand::Read(p)) = fx.read_group(&bs.clone(), &t.clone())? else {
+                    return Err(unsupported("a shared tuple without storage"));
+                };
+                let ptr = fx.address_of(p, fx.rty(ct)?);
+                fx.byte_address(ptr)
+            }
             // A lent tuple arrives one place per component; the shared body
             // takes the address of one tuple (`shared`).
             Some(Bind::Split(parts, _)) => {
@@ -2139,6 +2146,7 @@ impl Fx<'_, '_> {
         };
         match self.names.get(x) {
             Some(Bind::Place(p, _)) => out.push(lend(p.clone())),
+            Some(b @ Bind::Group(..)) => self.shared_places(b.as_place(), out)?,
             Some(Bind::Split(parts, _)) => out.extend(parts.iter().flatten().cloned().map(lend)),
             Some(Bind::Erased(_)) => {}
             _ => return Err(unsupported("a parameter not bound")),
@@ -2235,6 +2243,9 @@ pub(crate) fn lower_thunk(
         };
         let p = Place::local(fx.typed_pointer(l, rt.clone())).deref();
         match (mode, &rt) {
+            (CMode::Shr, _) if matches!(ct,Ty::Tuple{elems,..} if !elems.is_empty()) => {
+                fx.shared_places(PlaceL::Whole(p, ct.clone()), &mut args)?
+            }
             // a lent tuple is lent one component at a time (`Fx::param`)
             (CMode::Shr | CMode::Mut, RTy::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
                 for (i, r) in rts.iter().enumerate() {
