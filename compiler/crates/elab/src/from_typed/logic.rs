@@ -2780,7 +2780,7 @@ impl Types<'_> {
     /// `<a as tr<..>>::N` for a type parameter `a`: the image of `U` when a
     /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
     /// the variable Core gives the bound `a: tr` for it.
-    fn assoc_term(
+    pub(super) fn assoc_term(
         &self,
         node: t::NodeId,
         a: &str,

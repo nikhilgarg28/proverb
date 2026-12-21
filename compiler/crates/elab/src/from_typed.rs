@@ -5445,19 +5445,26 @@ impl Types<'_> {
         recv: &str,
     ) -> R<c::Bound> {
         let mut out = self.bound(st, node, b)?;
-        let takes = self
-            .env
-            .interfaces
-            .get(&out.r#trait)
-            .is_some_and(|i| i.assocs.iter().any(|n| n == RECEIVER_SNAPSHOT));
-        if takes && !out.bindings.iter().any(|(n, _)| n == RECEIVER_SNAPSHOT) {
-            let me = c::tree::id(st, &c::TmTree::Var { x: recv.into() });
-            out.bindings.push((
-                RECEIVER_SNAPSHOT.into(),
-                c::Ty::Logical {
-                    ty: c::LogicalTy::Ty { r#type: me },
-                },
-            ));
+        // The dictionary in Core's scope must use the same snapshots as
+        // generic_binders, including Item = A and unconstrained outputs.
+        let path = self.d.path_of(b.r#trait);
+        if let Some(iface) = self.env.interfaces.get(path) {
+            for n in &iface.assocs {
+                if out.bindings.iter().any(|(m, _)| m == n) {
+                    continue;
+                }
+                let snapshot = if n == RECEIVER_SNAPSHOT {
+                    c::TmTree::Var { x: recv.into() }
+                } else if argument_snapshot(n).is_some() || assoc_snapshot(n).is_some() {
+                    self.assoc_term(node, recv, path, &b.args, n)?
+                } else {
+                    continue;
+                };
+                let ty = c::LogicalTy::Ty {
+                    r#type: c::tree::id(st, &snapshot),
+                };
+                out.bindings.push((n.clone(), c::Ty::Logical { ty }));
+            }
         }
         Ok(out)
     }

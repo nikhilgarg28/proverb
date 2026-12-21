@@ -947,6 +947,26 @@ mod tests {
     mod proof_join_review;
 
     #[test]
+    fn bound_dictionary_uses_the_associated_items_snapshot() {
+        // The witness for Wrap must take the same Item snapshot as the
+        // bound on its source. A fresh hidden parameter fails Core admission.
+        check_example(
+            r#"
+trait Source {
+    type Item;
+    logic fn seen(x: Snap<Self::Item>) -> Prop;
+}
+struct Wrap<A,I: Source<Item = A>> { value: A, source: I }
+impl<A,I: Source<Item = A>> Source for Wrap<A,I> {
+    type Item = A;
+    logic fn seen(x: Snap<A>) -> Prop { I::seen(x) }
+}
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn structural_models_keep_both_generic_argument_positions() {
         let source = r#"
 struct Pair<A,B> { first: A, evidence: @(0 === 0), second: B }
