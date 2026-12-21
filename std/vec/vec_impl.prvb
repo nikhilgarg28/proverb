@@ -187,11 +187,17 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let cell = single(one);
         let cell = init(self.ptr.add(i), cell, x);
         let (_back_count, back) = join(range(cell), tail);
-        let (_cells_count, cells) = join(front, back);
-        self.cells = cells;
-        self.len = i + 1;
-        self.l = i + 1;
-        self.spare = self.cap - (i + 1);
+        let (c, cells) = join(front, back);
+        // The new slots and length invalidate the previous prefix and
+        // suffix proofs. Rebuild them together at the joined run's count.
+        let len = i + 1;
+        let l: Nat = as_count(len);
+        self = Vec {
+            ptr: self.ptr, a: self.a, at: self.at, len, cap: self.cap, fits: _,
+            l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
+            cells, full: _, empty: _, n: self.n, sized: _,
+            rest: self.rest, carved: _, ticket: self.ticket, from: self.from,
+        };
         Ok(())
     }
 
@@ -216,11 +222,17 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let cell = single(one);
         let (x, cell) = take(self.ptr.add(i), cell);
         let (_back_count, back) = join(range(cell), tail);
-        let (_cells_count, cells) = join(front, back);
-        self.cells = cells;
-        self.len = i;
-        self.l = i;
-        self.spare = self.cap - i;
+        let (c, cells) = join(front, back);
+        // The new slots and length invalidate the previous prefix and
+        // suffix proofs. Rebuild them together at the joined run's count.
+        let len = i;
+        let l: Nat = as_count(len);
+        self = Vec {
+            ptr: self.ptr, a: self.a, at: self.at, len, cap: self.cap, fits: _,
+            l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
+            cells, full: _, empty: _, n: self.n, sized: _,
+            rest: self.rest, carved: _, ticket: self.ticket, from: self.from,
+        };
         Some(x)
     }
 
@@ -294,14 +306,14 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (nb, nm, new, new_spare) = split_at(fresh, len);
         let (old, new) = move_cells(self.ptr, ptr, len, old, new);
         let (_old_cells_count, old_cells) = join(old, old_spare);
-        let (_cells_count, cells) = join(new, new_spare);
+        let (c, cells) = join(new, new_spare);
         // give the old block back
         Self::give_back(self.ptr, self.at, self.cap, old_cells, self.rest, self.ticket);
         let l: Nat = as_count(len);
         self = Vec {
             ptr, a, at: _, len, cap, fits: _,
-            l, counted: _, c: capacity, capped: _,
-            spare: logical::to_nat(capacity - l), split: _,
+            l, counted: _, c, capped: _,
+            spare: logical::to_nat(c - l), split: _,
             cells, full: _, empty: _, n, sized: _,
             rest, carved: _, ticket, from: _,
         };
