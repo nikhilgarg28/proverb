@@ -157,7 +157,7 @@ pub struct Resources {
 impl Resources {
     fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
         if let Some(db) = crate::kv::database() {
-            return Ok((db.runtime.clone(), db.store.clone()));
+            return Ok((db.runtime.clone(), db.store()));
         }
         let runtime = self
             .runtime
@@ -190,8 +190,8 @@ impl Runner {
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
         options: &NativeOptions,
-        jobs: usize,
-        timeout: Duration,
+        (jobs, timeout): (usize, Duration),
+        timings: &mut Timings,
     ) -> Result<Option<Self>> {
         let mut entries = BTreeMap::new();
         let p = input.program();
@@ -280,6 +280,7 @@ impl Runner {
             environment: crate::cache::compiler().context("reading compiler identity")?,
         });
         let program = View(compiler.clone());
+        timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
         let (service, image, factory_hit) = runtime.block_on(async {
             let service = Service::start(
@@ -293,6 +294,7 @@ impl Runner {
                 test: timeout,
                 ..Default::default()
             };
+            timings.mark("jitter-service");
             let prepared = match &resources.factory {
                 Some(factory) => factory
                     .prepare(&pool, program, &[], &limits)
@@ -311,6 +313,7 @@ impl Runner {
                 }
             }
         })?;
+        timings.mark("jitter-image");
         *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
             factory_hit,

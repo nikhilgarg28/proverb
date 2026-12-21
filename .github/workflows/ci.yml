@@ -31,6 +31,41 @@ jobs:
           BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
         run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
 
+  incremental:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PROVERB_SYSROOT: ${{ github.workspace }}/compiler/target/incremental-sysroot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          shared-key: incremental-jitter
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install LLVM for Jitter
+        run: |
+          sudo apt-get update && sudo apt-get install -y libllvm19
+          library=$(dpkg -L libllvm19 | grep -m1 -E '/libLLVM(-19\.so|\.so\.19(\.1)?)$')
+          test -f "$library"
+          mkdir -p "$RUNNER_TEMP/llvm"
+          ln -s "$library" "$RUNNER_TEMP/llvm/libLLVM-19.so"
+          echo "LIBRARY_PATH=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
+      - name: Test live revisions, persistent caches and Jitter execution
+        working-directory: compiler
+        run: |
+          ulimit -c 0
+          cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- \
+            chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2
+      - name: Test Gravel recovery and independent publication
+        working-directory: jitter
+        run: cargo test --release --locked -p jitter-store --features gravel
+      - name: Check incremental work budgets and fresh equivalence
+        run: python3 perf/incremental.py compiler/target/release/proverb
+
   repository:
     runs-on: ubuntu-24.04
     steps:

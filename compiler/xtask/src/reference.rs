@@ -1018,7 +1018,7 @@ mod tests {
                 tree["elems"].as_array().unwrap().len(),
                 file.parsed.tree.len() * 4
             );
-            assert_eq!(tree["text"], file.text);
+            assert_eq!(tree["text"], file.text.as_str());
         }
     }
 

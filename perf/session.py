@@ -12,8 +12,10 @@ import tempfile
 import time
 
 
-def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
+def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
+    if backend:
+        env["PROVERB_KV_BACKEND"] = backend
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
     log = stack.enter_context((root / "stderr").open("w"))
@@ -29,8 +31,8 @@ def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
     return process
 
 
-def request(process, revision, start, expected, jitter):
-    print("run", file=process.stdin, flush=True)
+def request(process, revision, start, expected, jitter, command="run"):
+    print(command, file=process.stdin, flush=True)
     report = None
     for line in process.stdout:
         now = time.perf_counter_ns()
@@ -45,8 +47,24 @@ def request(process, revision, start, expected, jitter):
             stages = event["stages"]
             if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
                 raise RuntimeError("unexpected execution path")
-            return dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
-                        stages=stages)
+            row = dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
+                       stages=stages)
+            # Older baselines do not emit coordinator boundaries. Never
+            # sum nested stage timers or worker times to estimate elapsed time.
+            if "wall_ns" in event:
+                phases = {}
+                previous = 0
+                for phase, end in event["wall_ns"]:
+                    if end < previous or phase in phases:
+                        raise RuntimeError(f"invalid single-report timeline {event['wall_ns']}")
+                    phases[phase] = (end-previous)/1e6
+                    if phase == "report":
+                        row["driver_result_ms"] = end/1e6
+                    previous = end
+                row["phases_ms"] = phases
+                row["outside_ms"] = row["complete_ms"] - previous/1e6
+                row["cache"] = event.get("cache")
+            return row
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
 
@@ -85,7 +103,91 @@ def check_mixed_replay(row):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
+def check_moving_replay(row):
+    """A byte displacement must meet the same work budget as a fixed-width edit."""
+    check_leaf_replay(row)
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
+              for s in row["stages"] if s["stage"] == "resident-bodies"]
+    if bodies != [(1, n - 2, True), (1, n, True)]:
+        raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
+
+
+def check_leaf_replay(row):
+    """Check both the library and test target, independently of wall time."""
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    # Two methods share one top-level impl. Its header, the struct and
+    # the enum contribute elaboration jobs but no executable bodies.
+    headers = 3 if row.get("edit_method") else 0
+    roots = n + 1 if headers else n
+    for stage, expected in [
+        ("module-revisions", [(0, 1), (1, 0)]),
+        ("selected-source-groups", [(roots // 128, 1)]),
+        ("root-projections", [(1, 0), (1, 0)]),
+        ("interface-revisions", [(1, 0), (1, 0)]),
+        ("source-bridge-index", [(1, 0), (1, 0)]),
+        ("priority-dispatch", [(False, True)]),
+        ("resolved-environment", [(1, 0), (1, 0)]),
+        ("typed-export", [(n - 2, 1), (n, 1)]),
+        ("elaborated-decl", [(n - 2 + headers, 1), (n + headers, 1)]),
+        ("checked-body", [(n - 2, 1), (n, 1)]),
+        ("erased-instance", [1, 1]),
+        ("resident-bodies", [(True, True, 1)] * 2),
+        ("elaboration-ready", [(True, 1)] * 2),
+        ("admission-work", [(True, 1)] * 2),
+    ]:
+        rows = [s for s in row["stages"] if s["stage"] == stage]
+        if stage == "priority-dispatch":
+            actual = [(s["identity_index_built"], s["identity_index_retained"]) for s in rows]
+        elif stage == "resident-bodies":
+            actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
+        elif stage in ("elaboration-ready", "admission-work"):
+            count = "visited" if stage == "elaboration-ready" else "body_jobs"
+            actual = [(s["sparse"], s[count]) for s in rows]
+        elif stage == "erased-instance":
+            actual = [s["recomputed"] for s in rows]
+        else:
+            actual = [(s["reused"], s["recomputed"]) for s in rows]
+        if actual != expected:
+            raise RuntimeError(f"sample {row['sample']} {stage} expected {expected}, got {actual}")
+
+
 def edits(args):
+    if args.edit_body or args.edit_method:
+        caller = "let n = Number { value: 3u32 }; n.other()" if args.edit_method else "leaf()"
+        rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                       for i in range(args.functions - 5 - int(args.edit_method)))
+        rest += ("fn left(x: u32, _y: u32) -> u32 { x }\n"
+                 "fn right(_x: u32, y: u32) -> u32 { y }\n"
+                 f"fn caller() -> u32 {{ {caller} }}\n"
+                 "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            body = (f"let x = {value}u32; if true {{ right(0u32, x) }} else {{ 0u32 }}"
+                    if i % 2 else f"left({value}u32, 0u32)")
+            if args.edit_method:
+                prefix = ("struct Number { value: u32 }\nimpl Number {\n"
+                          f"fn read(&self) -> u32 {{ {body} }}\n"
+                          "fn other(&self) -> u32 { self.read() } }\n"
+                          "enum Shade { Light, Dark }\n")
+                yield prefix + rest, value, None
+            else:
+                yield f"fn leaf() -> u32 {{ {body} }}\n" + rest, value, None
+        return
+    if args.edit_width:
+        # Put the edit first so every subsequent absolute position moves.
+        rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                       for i in range(args.functions - 3))
+        rest += ("fn caller() -> u32 { leaf() }\n"
+                 "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i in range(args.samples + 1):
+            value = (10000 if i % 2 else 1000000) + i
+            yield f"fn leaf() -> u32 {{ {value}u32 }}\n" + rest, value, None
+        return
     if args.edit_mixed:
         yield from mixed_edits(args)
         return
@@ -185,19 +287,29 @@ def edits(args):
         yield source, value, None
 
 
-def measure(args, root, jitter, compiler, sysroot=None):
+def measure(args, root, jitter, compiler, sysroot, backend):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
-            if not args.unchanged or i == 0:
+            command = "run"
+            if args.ranges:
+                header = "fn read(&self) -> u32 { " if args.edit_method else "fn leaf() -> u32 { "
+                offset = source.index(header) + len(header)
+                replacement = str(value) if args.edit_width else source[offset:source.index("\n", offset)-2]
+            if args.ranges and i:
+                command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
+                                                 end=offset + len(previous), text=replacement))
+            elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
+            if args.ranges:
+                previous = replacement
             start = time.perf_counter_ns()
             if process is None:
-                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
-            row = request(process, 1 if args.fresh else i+1, start, value, jitter)
+                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
+            row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             if args.callbacks:
@@ -212,6 +324,15 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["unchanged"] = True
             if args.edit_mixed:
                 row["edit_mixed"] = True
+            if args.edit_method:
+                row["edit_method"] = True
+                row["ranges"] = args.ranges
+            if args.edit_body:
+                row["edit_body"] = True
+                row["ranges"] = args.ranges
+            if args.edit_width:
+                row["edit_width"] = True
+                row["ranges"] = args.ranges
             if args.edit_many:
                 row["edit_many"] = True
             if args.call_chain:
@@ -235,10 +356,12 @@ def measure(args, root, jitter, compiler, sysroot=None):
                     if line.startswith("VmHWM:"):
                         row["driver_peak_kib"] = int(line.split()[1])
             if args.fresh or i == args.samples:
+                exiting = time.perf_counter_ns()
                 process.stdin.close()
                 # The guest deliberately returns the edited value via Err.
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
+                row["process_exit_ms"] = (time.perf_counter_ns()-exiting)/1e6
                 stack.close()
                 process = None
             yield row
@@ -253,7 +376,8 @@ def compare(args, root, jitter):
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, root / name, jitter, compiler, sysroot)
+            run = measure(args, root / name, jitter, compiler, sysroot,
+                          args.baseline_backend if name == "baseline" else None)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
             # Alternate the first driver. Never time concurrent requests.
@@ -265,6 +389,11 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
+                if (name == "candidate" and (args.edit_width or args.edit_body or args.edit_method)
+                        and not args.verify_incremental and not args.fresh):
+                    check_moving_replay(row)
+                if name == "candidate" and args.check_leaf:
+                    check_leaf_replay(row)
                 if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
                     check_mixed_replay(row)
                 if args.baseline:
@@ -287,11 +416,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
+    parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
+                        help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--ranges", action="store_true",
+                        help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-method", action="store_true",
+                          help="grow and shrink a receiver method before another method and mixed declarations")
+    workload.add_argument("--edit-body", action="store_true",
+                          help="alternate calls, local bindings and branches before a long suffix")
+    workload.add_argument("--edit-width", action="store_true",
+                          help="grow and shrink a leaf before all other functions")
+    workload.add_argument("--check-leaf", action="store_true",
+                          help="require warm declaration reuse and one changed body per target")
     workload.add_argument("--unchanged", action="store_true",
                           help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
@@ -325,12 +466,22 @@ def main():
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)
+    if args.baseline_backend and not args.baseline:
+        parser.error("--baseline-backend needs --baseline")
     if args.baseline_sysroot:
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
+    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body or args.edit_method)):
+        parser.error("--ranges needs --edit-width, --edit-body or --edit-method with live compilers")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
+        parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
+    if args.edit_method and args.functions < 6:
+        parser.error("--edit-method needs at least 6 functions")
+    if args.edit_body and args.functions < 5:
+        parser.error("--edit-body needs at least 5 functions")
     if args.edit_mixed and args.functions < 4:
         parser.error("--edit-mixed needs at least four functions")
     if args.edit_generic_edge and args.functions < 4:

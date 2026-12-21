@@ -75,12 +75,12 @@ The optional `demo` feature provides the example compiler.
    `--image-worker` immediately after exec. The worker runs single-threaded
    with a trusted host socket on stdin. Prepare an image, run individual
    entries, then drop images before shutting the service down.
-4. Use [jitter-store](store/src/lib.rs) for storage. Open one LMDB handle
+4. Use [jitter-store](store/src/lib.rs) for storage. Open one store handle
    per private local cache directory and share it across compiler queries
    and native requests. Give each stage a separate versioned namespace.
    Keep transactions short and revalidate inputs before using cached results.
-   See the [storage contract](store/README.md). The engine omits LMDB by
-   default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
+   See the [storage contract](store/README.md). The engine omits persistent
+   backends by default. Proverb enables Gravel and LMDB through the store crate.
 
 An embedder that replaces the compiler service on each revision can keep
 one `isolate::ImageFactory` on the same runtime. Its `prepare` method
