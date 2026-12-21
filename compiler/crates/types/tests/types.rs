@@ -2112,3 +2112,20 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         "{errors}"
     );
 }
+
+#[test]
+fn layout_queries_in_proofs_use_the_logical_language_items() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::mem::{size_of as bytes, align_of};
+         logic fn size() -> Nat { bytes<u32>() }
+         logic fn alignment() -> Nat { align_of<u32>() }
+         fn runtime() -> usize { bytes<u32>() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "fn size_of<T>() -> usize { 0 } logic fn forged() -> Nat { size_of<u32>() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0230"));
+}

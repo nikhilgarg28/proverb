@@ -7404,6 +7404,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (ItemKind::Fn, Some(&fid)) => {
                         if is_layout_fn(&self.cx.reader.unrecorded().world, id) {
                             self.layout_known(callee);
+                            // In a proof, use the logical layout query named
+                            // by the runtime query's postcondition. Resolve
+                            // both by language item, including through aliases.
+                            if self.logic {
+                                let std = self.cx.reader.std();
+                                for (runtime, logical) in [
+                                    ("mem.size_of", "layout.size"),
+                                    ("mem.align_of", "layout.align"),
+                                ] {
+                                    if std.lang_item(runtime) == Some(id)
+                                        && let Some(query) = std.lang_item(logical)
+                                        && let Some(&logic) = self.cx.sigs.fn_of_item.get(&query)
+                                    {
+                                        return self.call_fn(n, logic, last, &args, None);
+                                    }
+                                }
+                            }
                         }
                         self.call_fn(n, fid, last, &args, None)
                     }
