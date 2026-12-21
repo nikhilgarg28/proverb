@@ -317,6 +317,24 @@ impl<'a> Current<'a> {
 
     /// The revision of a list of keys: none if any key's declaration is
     /// gone.
+    /// Reuse a *validated* answer only when the exact tables that
+    /// answered it are still live. A nested declaration can read its
+    /// enclosing body. Keep those reads and mixed sets on normal replay.
+    pub(crate) fn unchanged(&self, old: &crate::replay::Declarations, keys: &[Key]) -> bool {
+        std::ptr::eq(self.revisions, old.revisions.as_ref())
+            && std::ptr::eq(self.sigs, old.sigs.as_ref())
+            && keys.iter().all(|key| match key {
+                Key::Whole | Key::File(_) | Key::Std | Key::Imports(_) => true,
+                Key::Fn(id) | Key::Item(id) | Key::Impl(id) => matches!(
+                    self.identities()
+                        .locate(id)
+                        .and_then(|(file, node)| self.revisions.place(file, node)),
+                    Some(Place::Unit(_) | Place::Std)
+                ),
+                Key::Body(_) | Key::ImplsOf(_) | Key::ImplsOfTrait(_) | Key::Derived(_) => false,
+            })
+    }
+
     pub fn list(&self, keys: &[Key]) -> Option<Revision> {
         list_revision(keys, |key| self.revision(key))
     }

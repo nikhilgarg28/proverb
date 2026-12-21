@@ -1886,3 +1886,51 @@ programs. The branch reported 869 errors on c0 before and after this
 optimization, compared with 856 on main. The full runs reported 17,460
 on the branch and 17,200 on main. These timings do not measure leaf edits.
 The small Core check is recorded separately in perf/log.jsonl.
+
+### M7 — live declaration reuse
+
+Compared 5cf62d1d5 and df575460f on Linux x86-64, release, LLVM 19.
+Run `perf/session.py CANDIDATE --baseline BASE --baseline-sysroot BASE_ROOT
+--functions N --samples 10 --jobs 2 --check-leaf` with PROVERB_SYSROOT
+set to the candidate's matching prebuilt standard library. Alternate
+request order, separate artifact stores. Cold means a new process and
+empty target cache. Each cell shows base → M7. Report times in ms,
+nearest-rank p95 (the maximum of ten edits), peak driver RSS in KiB.
+
+| Functions | Mode | Cold | Warm median | Warm p95 | Peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 426.20 → 345.98 | 45.62 → 38.75 | 53.39 → 62.97 | 131284 → 136988 |
+| 100 | Jitter | 432.39 → 231.63 | 30.71 → 24.15 | 48.91 → 49.16 | 131780 → 137952 |
+| 1,000 | AOT | 334.81 → 347.26 | 69.00 → 52.56 | 79.77 → 92.39 | 151688 → 158856 |
+| 1,000 | Jitter | 308.13 → 306.49 | 50.06 → 35.92 | 127.55 → 84.98 | 153284 → 159848 |
+| 10,000 | AOT | 2258.34 → 2255.10 | 296.65 → 205.58 | 430.04 → 357.27 | 358140 → 389908 |
+| 10,000 | Jitter | 1782.21 → 1466.38 | 252.18 → 177.55 | 291.18 → 316.22 | 363232 → 383212 |
+
+All 60 warm edits passed the M7 gate in both the paired run and the
+standalone scale run. Each target reused resolution and declarations and
+rebuilt one typed export, elaboration, checked body and erased instance.
+All 70 mixed edits per mode with 18 functions and `--verify-incremental`
+matched fresh checking. An earlier run with a shared sysroot repeatedly
+rebuilt the library on compiler swaps. Its cold times and memory figures
+are excluded.
+
+At 10,000 functions the median combined resolution time fell from 25.52
+to 0.78 ms for AOT and 23.83 to 0.73 ms for Jitter. Type checking fell
+from 121.65 to 58.25 ms and 112.54 to 57.30 ms. Whole-file input and
+selection still run. Replay still visits every body. The Chapter 13
+frontend took 50.10 and 51.91 ms, including work on unchanged declarations.
+Stage times can overlap. The small pre-generated Core control measured
+115.19 → 101.28 ms serial and 86.72 → 87.77 ms automatic, with serial
+instructions up 0.09%. It does not exercise this frontend change.
+
+A repeat with 30 edits at 10,000 functions checked the noisy tails
+and the higher memory footprint. AOT median was 280.62 → 196.74 ms
+(p95 370.35 → 225.46), Jitter 264.92 → 176.17 ms (p95 295.89 → 219.09).
+M7 won 30/30 and 29/30 pairs respectively. Short-run tails vary.
+
+Peak RSS rose again, AOT 361920 → 385572 KiB, Jitter 364072 → 386140 KiB.
+This cost is visible on the cold request (+32052 and +34460 KiB), when
+the two targets first retain their resolution, identity, signature and
+revision tables. From edit 10 to 30 the M7 peaks grew by 1056 and
+1832 KiB. This is consistent with one retained snapshot per target.
+Sharing the common parts of those tables across targets is still open.
