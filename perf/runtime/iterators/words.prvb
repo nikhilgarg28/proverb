@@ -1,0 +1,15 @@
+// Count starts of non-whitespace runs in the low byte of each record.
+fn distance(x: &[u32; 8192]) -> u32 {
+    let mut previous = 0u32;
+    let mut count = 0u32;
+    for i in 0usize..8192usize {
+        let b = x[i] & 255;
+        if b > 32 {
+            if previous <= 32 {
+                count = count.wrapping_add(1);
+            }
+        }
+        previous = b;
+    }
+    count
+}

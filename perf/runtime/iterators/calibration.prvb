@@ -1,0 +1,11 @@
+// Single-use arithmetic map with a data-dependent consumer.
+fn distance(x: &[u32; 3001]) -> u32 {
+    let mut sum = 0u32;
+    for i in 0usize..3001usize {
+        let v = 1000000 - (x[i] >> 16) * 13;
+        if v < 550000 {
+            sum = sum.wrapping_add(v);
+        }
+    }
+    sum
+}

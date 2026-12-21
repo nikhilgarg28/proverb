@@ -1,0 +1,13 @@
+// Adjacent differences of a normalized series, folded in order.
+fn distance(x: &[u32; 2039]) -> u32 {
+    let mut data = [0u32; 2039];
+    for i in 0usize..2039usize {
+        data[i] = 65535 - (x[i] >> 16);
+    }
+    let mut sum = 1u32;
+    for i in 0usize..2038usize {
+        let d = data[i + 1].wrapping_sub(data[i]);
+        sum = sum.wrapping_mul(33) ^ d;
+    }
+    sum
+}
