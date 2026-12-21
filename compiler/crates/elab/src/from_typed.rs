@@ -12672,6 +12672,9 @@ impl<'a> Body<'a> {
                     }
                     largs.push(c::LArg::Term { t: self.id(&value) });
                 }
+                // The pattern belongs to this call. Claim its result
+                // names before a nested argument call can consume them.
+                let results = mem::take(&mut self.call_results);
                 // Evaluate arguments before choosing implicit permissions.
                 // A nested call may consume or produce one.
                 let args = self.args_with(&args, &mut |fx, i| {
@@ -12686,9 +12689,6 @@ impl<'a> Body<'a> {
                 args.extend(self.value_args(e.node, needs)?);
                 largs.extend(self.entries(e.node, needs)?);
                 let counts = self.tys.gives_count(&target);
-                // the logical results come first: the locals a pattern
-                // binds them to, or fresh names (`types.tuple.dependent`)
-                let results = mem::take(&mut self.call_results);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");
                 }

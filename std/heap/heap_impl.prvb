@@ -663,6 +663,19 @@ logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
     }
 }
 
+// A join returns its own length index. Transport it back to the
+// caller's index by proof, retaining the exact same linear claim.
+fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat)
+    -> (out: Grants<T, a, n, f>)
+    needs(@(k === n))
+    gives(@(out.slots === g.slots))
+{
+    let Grants { slots, count, claim } = g;
+    let before: @(len(slots) === k) = count;
+    let after: @(len(slots) === n) = _;
+    Grants { slots, count: after, claim }
+}
+
 fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>,
     dst: Ptr<T>,
@@ -691,12 +704,12 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         let mut output = single(hole);
         let value = take(src.add(i), &mut input);
         init(dst.add(i), &mut output, value);
-        let (_, src_back) = join(range(input), right);
-        let (_, dst_back) = join(range(output), tail);
-        let (_, src_run) = join(left, src_back);
-        let (_, dst_run) = join(done, dst_back);
-        source = src_run;
-        target = dst_run;
+        let (_src_back_count, src_back) = join(range(input), right);
+        let (_dst_back_count, dst_back) = join(range(output), tail);
+        let (_src_run_count, src_run) = join(left, src_back);
+        let (_dst_run_count, dst_run) = join(done, dst_back);
+        source = recount(src_run, n);
+        target = recount(dst_run, n);
         i = i + 1;
     }
     (source, target)
