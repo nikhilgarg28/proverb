@@ -1,0 +1,13 @@
+fn project(v: u32) -> u32 {
+    (v >> 20) * 37
+}
+
+// Both samples come from the calibrated range. Reverse read order.
+fn distance(x: &[u32; 4093]) -> u32 {
+    let mut sum = 9u32;
+    for i in 0usize..4092usize {
+        let d = project(x[i + 1]) ^ project(x[i]);
+        sum = sum.wrapping_add(d);
+    }
+    sum
+}

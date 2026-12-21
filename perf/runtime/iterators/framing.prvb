@@ -1,0 +1,9 @@
+// First reserved tag in a packet stream, or the length.
+fn distance(x: &[u32; 4097]) -> u32 {
+    for i in 0usize..4097usize {
+        if (x[i] >> 16) == 65535 {
+            return i as u32;
+        }
+    }
+    4097
+}

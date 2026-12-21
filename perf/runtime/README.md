@@ -1,5 +1,7 @@
 # Runtime comparison
 
+[Iterator workloads with LLVM hints alone and the full pipeline](iterators/README.md)
+
 [Compiler cleanup and checker costs](streams/apps/COST.md)
 
 [Historical byte scans and LLVM mask reductions](streams/SCANS.md)
