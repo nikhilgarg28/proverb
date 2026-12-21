@@ -53,7 +53,7 @@ r[heap.grants]
 which hold values. Cell `i` is at `a.elem<T>(i)`. `Bytes::into_grants`
 turns `n` bytes into `count` empty cells when `count * size_of<T>()` is `n`
 and `T`'s alignment fits the block's, leaving a `Spent`; `from_grants`
-needs every cell empty. `split_at(g, k)` needs `k <= n` and gives the first
+needs every cell empty and a matching carve count and element size. `split_at(g, k)` needs `k <= n` and gives the first
 `k` cells and the rest at `a.elem<T>(k)`, with the sequence split at `k`;
 `join` needs the second range to start where the first ends, and
 concatenates. `single` and `range` turn a range of one into a `Grant` and
@@ -62,9 +62,10 @@ back. `Bytes::split_at(k)` needs `k <= n`; the right part starts at
 block's alignment and `k`.
 
 For two disjoint whole runs of equal length, `move_cells` requires
-`count` equal to that length and an empty destination. It transfers each
+`count` equal to that length, an initialized source and an empty destination. It transfers each
 source slot and its holdings once, leaving the source slots uninitialized.
-An empty source slot stays empty at its destination. For unequal capacities
+Initialization is erased, so a loop of typed takes cannot skip holes by
+inspecting the logical slots at run time. For unequal capacities
 split both ranges at the live length before the move and rejoin each
 suffix afterward. Zero elements leave both runs unchanged. For a
 zero-sized element, locations still distinguish cells at equal addresses.
