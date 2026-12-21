@@ -209,8 +209,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
     for profile in ["dev", "release"] {
         success(w.run(&[
             "build",
-            ".",
-            "--loose",
+            "main.prvb",
             "--profile",
             profile,
             "--backend",
@@ -247,7 +246,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             Some(42)
         );
     }
-    let collision = w.run(&["check", ".", "--loose", "--trust-report", "main.prvb"]);
+    let collision = w.run(&["check", "main.prvb", "--trust-report", "main.prvb"]);
     assert_eq!(collision.status.code(), Some(1));
     assert!(text(&collision).contains("would overwrite an input"));
     assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
@@ -543,32 +542,23 @@ fn outputs_cannot_replace_inputs_or_each_other_even_on_failure() {
         "old executable"
     );
     fs::create_dir(w.0.join("package")).unwrap();
-    w.write("package/main.prvb", "fn broken(");
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
-    w.write("package/bad.prvb", [0xff]);
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
+    fs::create_dir(w.0.join("package/src")).unwrap();
+    w.write("package/Proverb.toml", "[package]\nname = \"app\"\n");
+    for source in ["fn broken(", "mod bad; fn main() {}"] {
+        w.write("package/src/main.prvb", source);
+        w.write("package/src/bad.prvb", [0xff]);
+        let out = w.run(&[
+            "check",
+            "package",
+            "--timings-json",
+            "package/src/main.prvb",
+        ]);
+        assert!(!out.status.success());
+        assert_eq!(
+            fs::read_to_string(w.0.join("package/src/main.prvb")).unwrap(),
+            source
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -4636,12 +4626,11 @@ fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
         );
         let out = src.run(&[
             "run",
-            "--loose",
             "--backend",
             "c",
             "--std",
             library.0.to_str().unwrap(),
-            ".",
+            "main.prvb",
         ]);
         assert_eq!(
             out.status.code(),
@@ -4657,9 +4646,9 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     let w = Workspace::new();
     let main = "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }";
     w.write("main.prvb", main);
-    let run = w.run(&["run", "--loose", "--backend", "c", "."]);
+    let run = w.run(&["run", "--backend", "c", "main.prvb"]);
     assert_eq!(run.status.code(), Some(42), "{}", text(&run));
-    let check = ["check", "--executable", "--loose", "."];
+    let check = ["check", "--executable", "main.prvb"];
     success(w.run(&check));
     w.write("main.prvb", main.replace("needs(Abort)", "needs(&Abort)"));
     let out = w.run(&check);
@@ -4681,7 +4670,7 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "main.prvb",
         "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }",
     );
-    let args = ["check", "--loose", "--trust-report", "proofs.json", "."];
+    let args = ["check", "--trust-report", "proofs.json", "main.prvb"];
     success(w.run(&args));
     let read = || -> Value {
         serde_json::from_slice(&fs::read(w.0.join("proofs.json")).unwrap()).unwrap()
@@ -4721,7 +4710,7 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "{report}"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
-    let out = w.run(&["check", "--loose", "--trust-report", "main.prvb", "."]);
+    let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out).contains("would overwrite an input"));
 }
@@ -4753,7 +4742,7 @@ fn chapter13_checks_generic_addresses_passed_to_accessors() {
             ),
         );
         for profile in ["dev", "release"] {
-            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
             if grows {
                 assert_eq!(out.status.code(), Some(1), "{}", text(&out));
                 assert!(text(&out).contains("P0237"), "{}", text(&out));
@@ -4775,7 +4764,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
         }
         w.write("main.prvb", fs::read(&path).unwrap());
         for profile in ["dev", "release"] {
-            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
             if path.to_string_lossy().ends_with(".reject.prvb") {
                 assert_eq!(
                     out.status.code(),
@@ -4798,7 +4787,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
 #[test]
 fn chapter13_accounts_for_declarations_before_export() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("fn unused() -> u32;", "P0115"),
         ("fn claim() -> u32 gives(@(false));", "P0115"),
@@ -4894,7 +4883,7 @@ fn test_build_json_includes_diagnostics_and_never_runs_a_guest() {
 #[test]
 fn chapter13_checks_unused_initializers() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
@@ -4933,7 +4922,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
                  fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
             ),
         );
-        w.command(&["check", "--loose", "."])
+        w.command(&["check", "main.prvb"])
             .env("PROVERB_KV_DIR", w.0.join(cache))
             .output()
             .unwrap()
@@ -4964,7 +4953,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}, h: @(a < 10)) -> {ty} {{ a {op} b by h }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -4977,7 +4966,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}) -> {ty} {{ a {op} b }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -5003,7 +4992,7 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
                 fn next(i: {ty}, h: @(i + 1 < pow2({bits}))) -> {ty} {{ i + 1 by h }}"
                 ),
             );
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(check("usize", "usize::BITS"));
         success(check("usize", "isize::BITS"));
@@ -5011,13 +5000,13 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
         w.write("main.prvb", "use std::logical::pow2;
             logic fn same(i: Nat, h: @(i + 1 < pow2(usize::BITS))) -> @(i + 1 < pow2(usize::BITS)) { h }
             fn next(i: usize, h: @(i + 1 < pow2(usize::BITS))) -> usize { i + 1 by same(i, h) }");
-        success(w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"]));
+        success(w.run(&["check", "--pointer-width", width, "main.prvb"]));
         let signed = |exp: &str| {
             w.write("main.prvb", format!("use std::logical::pow2;
               fn sum(a: isize, b: isize, h: @(-pow2({exp}) <= a + b && a + b < pow2({exp}))) -> isize {{
                 a + b by h
               }}"));
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(signed("usize::BITS - 1"));
         for exponent in [(bits - 1).to_string(), format!("{width} - 1")] {
@@ -5065,7 +5054,7 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("x"));
     let wrong = check("match m { Some(y) => y, None => x }");
@@ -5092,7 +5081,7 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(255));
     let wrong = check(254);
@@ -5127,13 +5116,13 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
     };
     let first = success(check("b < c", "plans", "a < c", " by linear"));
     assert_reuse(&first, "linear-plan", 0, 1);
-    let loose = success(
-        w.command(&["check", "--loose", "--timings", "src/lib.prvb"])
+    let script = success(
+        w.command(&["check", "--timings", "src/lib.prvb"])
             .env("PROVERB_KV_DIR", w.0.join("plans"))
             .output()
             .unwrap(),
     );
-    assert!(!text(&loose).contains("linear-plan"));
+    assert!(!text(&script).contains("linear-plan"));
     let second = success(check("b < c", "plans", "a < c", " by linear"));
     assert_reuse(&second, "linear-plan", 1, 0);
     // Natural-number order already handles transitivity. A stored plan
@@ -5212,7 +5201,7 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("a <= 4294967295u32 - b"));
     let wrong = check("a <= 4294967295u32");
@@ -5242,7 +5231,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(32));
     let wrong = check(3);
@@ -5256,7 +5245,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 #[test]
 fn chapter13_generic_length_proofs_distinguish_const_binders() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], _ys: [u32; M], i: usize, h: @(i < N)) -> u32 {
             xs[i] by h
         }";
@@ -5292,7 +5281,7 @@ fn index_and_range_need_bounds_proofs() {
         ),
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let rendered = text(&out);
         assert!(
             !out.status.success() && rendered.contains("P0312"),
@@ -5318,7 +5307,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
     // i < len entails 0 < len. The only missing proof is now the addition.
     let w = Workspace::new();
     w.write("main.prvb", "fn f(a: &[u32], i: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[0]; x + y }");
-    let out = w.run(&["check", "--loose", "main.prvb"]);
+    let out = w.run(&["check", "main.prvb"]);
     let rendered = text(&out);
     assert!(
         !out.status.success() && rendered.contains("P0312"),
@@ -5334,7 +5323,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
 #[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {
             &(xs[a..b] by h)
         }
@@ -5366,7 +5355,7 @@ fn chapter13_slice_ranges_check_the_written_bounds() {
 #[test]
 fn chapter13_proof_tuple_projection_uses_the_selected_component() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn sum(a: u32, b: u32, hs: (@(a + b < pow2(32)), @(a < 10))) -> u32 {
             a + b by hs.0
@@ -5394,7 +5383,7 @@ fn chapter13_proof_tuple_projection_uses_the_selected_component() {
 #[test]
 fn chapter13_compound_assignment_uses_the_proved_element_snapshot() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {
             (xs[i] by hi) += 1 by ha;
@@ -5429,7 +5418,7 @@ fn chapter13_compound_assignment_evaluates_the_place_once() {
          }",
     );
     for backend in backends() {
-        let run = w.run(&["run", "--loose", "--backend", backend, "main.prvb"]);
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
         assert_eq!(run.status.code(), Some(42), "{}", text(&run));
     }
 }
@@ -5444,23 +5433,23 @@ fn chapter13_preserves_the_proved_operand_across_comparison_links() {
              lo <= (i + 1 by h) < n
          }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
 fn chapter13_derived_records_use_only_the_selected_component_contracts() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     w.write(
         "main.prvb",
         "use std::cmp::PartialEq as Equal;
         use std::logical::PartialEquiv;
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Bits { enabled: bool, count: u32 }
         impl Bits { fn eq(&self, _other: &Self) -> bool { false } }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Outer { first: Bits, second: Bits }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         enum Maybe { Empty, Value(u32) }
         fn same(a: Maybe, b: Maybe) -> bool { a == b }",
     );
@@ -5502,7 +5491,7 @@ fn chapter13_generic_comparisons_receive_inherited_evidence() {
          logic fn direct<T: Logical + Copy + Equiv + PartialEquiv>(a:T,b:T) -> Prop { generic(a,b) }
          logic fn concrete(a:Nat,b:Nat) -> Prop { through(a,b) }",
     );
-    success(w.run(&["check", "--loose", "main.prvb"]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5517,7 +5506,7 @@ fn chapter13_checks_the_implementation_of_a_derived_relation() {
         struct Tagged { tag: u32 }
         logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}";
     w.write("main.prvb", source);
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     success(w.run(&args));
     w.write(
         "main.prvb",
@@ -5555,7 +5544,7 @@ fn chapter13_model_comparisons_keep_selected_evidence() {
          logic fn mixed<T: Logical + Copy + PartialEquiv>(a:T, b:T, c:T) -> Prop { a === b == c }
          fn array(a: &[u32; 2], b: &[u32; 2]) needs(h: @(a == b)) { prove!(a == b); }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5563,7 +5552,7 @@ fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
     let w = Workspace::new();
     let pair = "struct Pair { x: u32, y: u32 }";
     let slot = "enum Slot { Empty, Full(u32) }";
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (decl, src, accepted) in [
         (
             pair,
@@ -5621,7 +5610,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
         ("let x; loop { x = 1u32; if flag { break; } } x", false),
     ] {
         w.write("main.prvb", format!("fn f(flag: bool) -> u32 {{ {body} }}"));
-        let out = w.run(&["check", "--loose", "."]);
+        let out = w.run(&["check", "main.prvb"]);
         if allowed {
             success(out);
         } else {
@@ -5637,7 +5626,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
 #[test]
 fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
@@ -8131,7 +8120,7 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
     let w = Workspace::new();
     let check = |source: &str| {
         w.write("main.prvb", source);
-        w.run(&["check", "--loose", ".", "--json"])
+        w.run(&["check", "main.prvb", "--json"])
     };
     success(check(
         "fn abort() -> u32 { 7 } fn ordinary() -> u32 { abort() }",
@@ -8170,7 +8159,7 @@ fn chapter13_locates_false_computations_in_logical_definitions() {
 }
 fn main() {}",
     );
-    let out = w.run(&["check", "--loose", ".", "--json"]);
+    let out = w.run(&["check", "main.prvb", "--json"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let d: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(d["code"], "P0312", "{d}");
@@ -8183,7 +8172,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     let w = Workspace::new();
     let check = |src: &str| {
         w.write("example.prvb", src);
-        w.run(&["check", "--loose", "--json", "example.prvb"])
+        w.run(&["check", "--json", "example.prvb"])
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
@@ -8207,7 +8196,15 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
             );
         }
     };
-    let underived = opt.replace("#[model(derive(PartialEquiv))]\n", "");
+    let migrated = opt.replace(
+        "#[model(derive(PartialEquiv))]",
+        "#[derive(Model(derive(PartialEquiv)))]",
+    );
+    let migrated = format!("use std::logical::PartialEquiv;\n{migrated}");
+    let opt = migrated.as_str();
+    let underived = opt
+        .trim_start_matches("use std::logical::PartialEquiv;\n")
+        .replace("#[derive(Model(derive(PartialEquiv)))]\n", "");
     let unbounded = opt.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>");
     assert_ne!(underived, opt);
     assert_ne!(unbounded, opt);
@@ -8238,7 +8235,7 @@ fn chapter13_anonymous_call_facts_end_at_the_block() {
             "main.prvb",
             format!("fn keep(n:u32)->(r:u32) gives(@(r === n)) {{ n }}\nfn main() {{\n{body}\n}}"),
         );
-        w.run(&["check", "--loose", "--json", "main.prvb"])
+        w.run(&["check", "--json", "main.prvb"])
     };
     success(check(
         "let x = keep(7); { prove!(x === 7); }; prove!(x === 7);",
@@ -8307,7 +8304,7 @@ fn logical_reads_observe_exclusive_reborrows() {
     let w = Workspace::new();
     let check = |body: &str| {
         w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut outer; inner = 42u32; {body} }}"));
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(old === old); prove!(inner === 42);"));
     for held in ["outer", "n"] {
@@ -8325,7 +8322,7 @@ fn nested_explicit_proofs_must_establish_the_outer_proposition() {
             "main.prvb",
             format!("fn f(n: u32) {{ prove!(n === n) by {proof}; }}"),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(n === n)"));
     let wrong = check("prove!(0 === 0)");
@@ -8356,7 +8353,7 @@ fn partial_move_diagnostics_identify_the_failed_obligation() {
         for (kind, reject) in [(format!("reject {code}"), true), ("check".into(), false)] {
             let (_, block) = page.split_once(&format!("```proverb {kind}\n")).unwrap();
             w.write("case.prvb", block.split_once("```").unwrap().0);
-            let out = w.run(&["check", "--loose", "case.prvb"]);
+            let out = w.run(&["check", "case.prvb"]);
             if reject {
                 assert_eq!(out.status.code(), Some(1), "{code}: {}", text(&out));
                 assert!(
