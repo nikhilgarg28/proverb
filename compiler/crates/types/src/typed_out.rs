@@ -160,7 +160,10 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         && f.trait_owner.is_none()
         && let Some(item) = sigs.identities.item_at(f.file, f.node)
         && sigs.fn_of_item.get(&item) == Some(&id)
-        && matches!(resolved.world.item(item).kind, ItemKind::Fn | ItemKind::Const)
+        && matches!(
+            resolved.world.item(item).kind,
+            ItemKind::Fn | ItemKind::Const
+        )
     {
         return item_path(resolved, sigs, item);
     }
@@ -823,7 +826,10 @@ impl<'a> Emit<'a> {
             // a logical constant: a call of it (`const.logical`)
             Kind::Constant(id) => {
                 let Some(&fid) = self.sigs.fn_of_item.get(&id) else {
-                    return unsupported(at, "a constant that is not a logical constant as an index");
+                    return unsupported(
+                        at,
+                        "a constant that is not a logical constant as an index",
+                    );
                 };
                 let ret = self.sigs.fns[fid.0 as usize].ret;
                 let ty = self.ty(at, ret)?;
@@ -929,205 +935,204 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
-        let out = match self.view.kind(ty) {
-            Kind::Int(i) => t::Ty::Int(int_ty(i)),
-            Kind::Float(w) => t::Ty::Float { width: w as u32 },
-            Kind::Bool => t::Ty::Bool,
-            Kind::Char => t::Ty::Char,
-            Kind::Str => t::Ty::Str,
-            Kind::Never => t::Ty::Never,
-            Kind::Nat => t::Ty::Nat,
-            Kind::LogicInt => t::Ty::IntLogic,
-            Kind::Prop => t::Ty::Prop,
-            Kind::Numeral(_)
-            | Kind::Constant(_)
-            | Kind::ValueParam(_)
-            | Kind::FieldParam(_)
-            | Kind::LocalTerm(_) => {
-                return unsupported(at, "a logical value where a type is expected");
-            }
-            Kind::Component(..) | Kind::ArgTerm(_) | Kind::FieldOf(..) => {
-                return unsupported(at, "a logical value where a type is expected");
-            }
-            Kind::Proof => match self.proofs_at {
-                Some(n) => return Ok(self.proof_from_callee(n)),
-                None => {
-                    return unsupported(
-                        at,
-                        "a proof type whose proposition the compiler cannot type",
-                    );
+        let out =
+            match self.view.kind(ty) {
+                Kind::Int(i) => t::Ty::Int(int_ty(i)),
+                Kind::Float(w) => t::Ty::Float { width: w as u32 },
+                Kind::Bool => t::Ty::Bool,
+                Kind::Char => t::Ty::Char,
+                Kind::Str => t::Ty::Str,
+                Kind::Never => t::Ty::Never,
+                Kind::Nat => t::Ty::Nat,
+                Kind::LogicInt => t::Ty::IntLogic,
+                Kind::Prop => t::Ty::Prop,
+                Kind::Numeral(_)
+                | Kind::Constant(_)
+                | Kind::ValueParam(_)
+                | Kind::FieldParam(_)
+                | Kind::LocalTerm(_) => {
+                    return unsupported(at, "a logical value where a type is expected");
                 }
-            },
-            Kind::Arrow(a, b) => t::Ty::Arrow {
-                param: self.ty_in(at, a, args)?,
-                ret: self.ty_in(at, b, args)?,
-            },
-            Kind::Lent(..) => {
-                return unsupported(at, "a lent parameter outside a function pointer");
-            }
-            Kind::FnPtr(_, _, true) => {
-                return unsupported(at, "an `extern fn` pointer type");
-            }
-            Kind::FnPtr(l, r, false) => {
-                let parts = self.view.list(l).to_vec();
-                let mut modes = Vec::with_capacity(parts.len());
-                let mut params = Vec::with_capacity(parts.len());
-                for p in parts {
-                    let (m, p) = match self.view.kind(p) {
-                        Kind::Lent(p, true) => (t::Mode::Mut, p),
-                        Kind::Lent(p, false) => (t::Mode::Shr, p),
-                        _ => (t::Mode::Val, p),
+                Kind::Component(..) | Kind::ArgTerm(_) | Kind::FieldOf(..) => {
+                    return unsupported(at, "a logical value where a type is expected");
+                }
+                Kind::Proof => match self.proofs_at {
+                    Some(n) => return Ok(self.proof_from_callee(n)),
+                    None => {
+                        return unsupported(
+                            at,
+                            "a proof type whose proposition the compiler cannot type",
+                        );
+                    }
+                },
+                Kind::Arrow(a, b) => t::Ty::Arrow {
+                    param: self.ty_in(at, a, args)?,
+                    ret: self.ty_in(at, b, args)?,
+                },
+                Kind::Lent(..) => {
+                    return unsupported(at, "a lent parameter outside a function pointer");
+                }
+                Kind::FnPtr(_, _, true) => {
+                    return unsupported(at, "an `extern fn` pointer type");
+                }
+                Kind::FnPtr(l, r, false) => {
+                    let parts = self.view.list(l).to_vec();
+                    let mut modes = Vec::with_capacity(parts.len());
+                    let mut params = Vec::with_capacity(parts.len());
+                    for p in parts {
+                        let (m, p) = match self.view.kind(p) {
+                            Kind::Lent(p, true) => (t::Mode::Mut, p),
+                            Kind::Lent(p, false) => (t::Mode::Shr, p),
+                            _ => (t::Mode::Val, p),
+                        };
+                        modes.push(m);
+                        params.push(self.ty_in(at, p, args)?);
+                    }
+                    t::Ty::FnPtr {
+                        modes,
+                        params,
+                        ret: self.ty_in(at, r, args)?,
+                    }
+                }
+                Kind::Tuple(l) => {
+                    // its parts' `Component(0, _)` name its own components,
+                    // which have no declarations here
+                    let parts = self.view.list(l).to_vec();
+                    self.components.push(vec![u32::MAX; parts.len()]);
+                    let parts = self.ty_list_in(at, &parts, args);
+                    self.components.pop();
+                    t::Ty::Tuple(parts?)
+                }
+                Kind::Array(elem, Some(n)) => t::Ty::Array {
+                    elem: self.ty_in(at, elem, args)?,
+                    len: t::LenKey::Lit(n),
+                },
+                Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
+                Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
+                Kind::Adt(item, l) => {
+                    let parts = self.view.list(l).to_vec();
+                    // a logical parameter's argument is an index term,
+                    // outside type identity (`types.logical.opaque`,
+                    // `types.param.index`)
+                    let opaque: Vec<bool> = match self.sigs.adts.get(&item) {
+                        Some(adt) if adt.generics.len() == parts.len() => adt
+                            .generics
+                            .iter()
+                            .map(|g| g.kind == GenericKind::Logical)
+                            .collect(),
+                        _ => vec![false; parts.len()],
                     };
-                    modes.push(m);
-                    params.push(self.ty_in(at, p, args)?);
-                }
-                t::Ty::FnPtr {
-                    modes,
-                    params,
-                    ret: self.ty_in(at, r, args)?,
-                }
-            }
-            Kind::Tuple(l) => {
-                // its parts' `Component(0, _)` name its own components,
-                // which have no declarations here
-                let parts = self.view.list(l).to_vec();
-                self.components.push(vec![u32::MAX; parts.len()]);
-                let parts = self.ty_list_in(at, &parts, args);
-                self.components.pop();
-                t::Ty::Tuple(parts?)
-            }
-            Kind::Array(elem, Some(n)) => t::Ty::Array {
-                elem: self.ty_in(at, elem, args)?,
-                len: t::LenKey::Lit(n),
-            },
-            Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
-            Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
-            Kind::Adt(item, l) => {
-                let parts = self.view.list(l).to_vec();
-                // a logical parameter's argument is an index term,
-                // outside type identity (`types.logical.opaque`,
-                // `types.param.index`)
-                let opaque: Vec<bool> = match self.sigs.adts.get(&item) {
-                    Some(adt) if adt.generics.len() == parts.len() => adt
-                        .generics
-                        .iter()
-                        .map(|g| g.kind == GenericKind::Logical)
-                        .collect(),
-                    _ => vec![false; parts.len()],
-                };
-                let (mut types, mut indices) = (Vec::new(), Vec::new());
-                let mut full = Vec::with_capacity(parts.len());
-                for (&part, &opaque) in parts.iter().zip(&opaque) {
-                    if opaque {
-                        full.push(self.intern(t::Ty::Tuple(Vec::new())));
-                    } else {
-                        let ty = self.ty_in(at, part, args)?;
-                        types.push(ty);
-                        full.push(ty);
+                    let (mut types, mut indices) = (Vec::new(), Vec::new());
+                    let mut full = Vec::with_capacity(parts.len());
+                    for (&part, &opaque) in parts.iter().zip(&opaque) {
+                        if opaque {
+                            full.push(self.intern(t::Ty::Tuple(Vec::new())));
+                        } else {
+                            let ty = self.ty_in(at, part, args)?;
+                            types.push(ty);
+                            full.push(ty);
+                        }
+                    }
+                    for (i, (part, opaque)) in parts.into_iter().zip(opaque).enumerate() {
+                        if !opaque {
+                            continue;
+                        }
+                        if args.is_some() {
+                            return unsupported(at, "an index argument of a signature's type");
+                        }
+                        // another part of the same call's result
+                        // (`types.tuple.dependent`): not a term here
+                        if let Kind::Component(d, r) = self.view.kind(part)
+                            && self.component(d, r).is_none()
+                        {
+                            let hole = self.result_part_hole(at, item, i, &full)?;
+                            self.terms[hole.0 as usize].kind =
+                                t::ExprKind::Component { depth: d, index: r };
+                            indices.push(hole);
+                            continue;
+                        }
+                        // an index the typer keeps no term for, written as one
+                        // where the type was declared (`Grant<T, a, {full()}>`)
+                        // or met only such a one: a hole of its type, which
+                        // elaboration fills from the declaration the value's
+                        // type comes from
+                        if matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
+                            indices.push(self.result_part_hole(at, item, i, &full)?);
+                            continue;
+                        }
+                        indices.push(self.index_arg(at, part)?);
+                    }
+                    t::Ty::Adt {
+                        path: self.path(item_path(self.resolved, self.sigs, item)),
+                        args: types,
+                        indices,
                     }
                 }
-                for (i, (part, opaque)) in parts.into_iter().zip(opaque).enumerate() {
-                    if !opaque {
-                        continue;
+                Kind::Std(Std::Ptr, l) => {
+                    let target = self.view.list(l)[0];
+                    t::Ty::Ptr(self.ty_in(at, target, args)?)
+                }
+                Kind::Std(Std::Snap, l) => {
+                    let of = self.view.list(l)[0];
+                    t::Ty::Snap(self.ty_in(at, of, args)?)
+                }
+                Kind::Param(i) if args.is_some() => {
+                    return args.unwrap().get(i as usize).copied().ok_or_else(|| {
+                        Unsupported::new(at.index(), "a type parameter out of place")
+                    });
+                }
+                Kind::Param(i) => {
+                    let Some(g) = self.generics.get(i as usize) else {
+                        return unsupported(at, "a type parameter out of place");
+                    };
+                    if g.kind != GenericKind::Type {
+                        return unsupported(at, "a type that depends on a logical parameter");
                     }
-                    if args.is_some() {
-                        return unsupported(at, "an index argument of a signature's type");
-                    }
-                    // another part of the same call's result
-                    // (`types.tuple.dependent`): not a term here
-                    if let Kind::Component(d, r) = self.view.kind(part)
-                        && self.component(d, r).is_none()
+                    t::Ty::Param(g.name.clone())
+                }
+                // `<T as Trait<..>>::Name`: the receiver first, then the trait's
+                // arguments
+                Kind::Associated(item, member, l) => {
+                    let parts = self.view.list(l).to_vec();
+                    // Parameters in a substituted signature belong to the
+                    // callee, not to this implementation.
+                    let own = if args.is_none() { self.owner } else { None };
+                    if let Some(value) =
+                        crate::projection::concrete(self.sigs, own, item, member, &parts)
                     {
-                        let hole = self.result_part_hole(at, item, i, &full)?;
-                        self.terms[hole.0 as usize].kind =
-                            t::ExprKind::Component { depth: d, index: r };
-                        indices.push(hole);
-                        continue;
+                        if self.projecting.contains(&ty) {
+                            return unsupported(at, "a recursive associated type projection");
+                        }
+                        self.projecting.push(ty);
+                        let result = self.ty_in(at, value, args);
+                        self.projecting.pop();
+                        return result;
                     }
-                    // an index the typer keeps no term for, written as one
-                    // where the type was declared (`Grant<T, a, {full()}>`)
-                    // or met only such a one: a hole of its type, which
-                    // elaboration fills from the declaration the value's
-                    // type comes from
-                    if matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
-                        indices.push(self.result_part_hole(at, item, i, &full)?);
-                        continue;
+                    let trait_file = self.resolved.world.item(item).file;
+                    let file = self.resolved.world.file(trait_file);
+                    let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                    t::Ty::Assoc {
+                        r#trait: self.path(item_path(self.resolved, self.sigs, item)),
+                        name,
+                        args: self.ty_list_in(at, &parts, args)?,
+                        indices: Vec::new(),
                     }
-                    indices.push(self.index_arg(at, part)?);
                 }
-                t::Ty::Adt {
-                    path: self.path(item_path(self.resolved, self.sigs, item)),
-                    args: types,
-                    indices,
+                Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+                    return unsupported(at, "a type indexed by a logical value");
                 }
-            }
-            Kind::Std(Std::Ptr, l) => {
-                let target = self.view.list(l)[0];
-                t::Ty::Ptr(self.ty_in(at, target, args)?)
-            }
-            Kind::Std(Std::Snap, l) => {
-                let of = self.view.list(l)[0];
-                t::Ty::Snap(self.ty_in(at, of, args)?)
-            }
-            Kind::Param(i) if args.is_some() => {
-                return args
-                    .unwrap()
-                    .get(i as usize)
-                    .copied()
-                    .ok_or_else(|| Unsupported::new(at.index(), "a type parameter out of place"));
-            }
-            Kind::Param(i) => {
-                let Some(g) = self.generics.get(i as usize) else {
-                    return unsupported(at, "a type parameter out of place");
-                };
-                if g.kind != GenericKind::Type {
-                    return unsupported(at, "a type that depends on a logical parameter");
-                }
-                t::Ty::Param(g.name.clone())
-            }
-            // `<T as Trait<..>>::Name`: the receiver first, then the trait's
-            // arguments
-            Kind::Associated(item, member, l) => {
-                let parts = self.view.list(l).to_vec();
-                // Parameters in a substituted signature belong to the
-                // callee, not to this implementation.
-                let own = if args.is_none() { self.owner } else { None };
-                if let Some(value) =
-                    crate::projection::concrete(self.sigs, own, item, member, &parts)
-                {
-                    if self.projecting.contains(&ty) {
-                        return unsupported(at, "a recursive associated type projection");
-                    }
-                    self.projecting.push(ty);
-                    let result = self.ty_in(at, value, args);
-                    self.projecting.pop();
-                    return result;
-                }
-                let trait_file = self.resolved.world.item(item).file;
-                let file = self.resolved.world.file(trait_file);
-                let name = file.parsed.tree.node(member).text(&file.text).to_string();
-                t::Ty::Assoc {
-                    r#trait: self.path(item_path(self.resolved, self.sigs, item)),
-                    name,
-                    args: self.ty_list_in(at, &parts, args)?,
-                    indices: Vec::new(),
-                }
-            }
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
-                return unsupported(at, "a type indexed by a logical value");
-            }
-            Kind::Any(..)
-            | Kind::Hidden(..)
-            | Kind::HiddenValue(_)
-            | Kind::Trait(..)
-            | Kind::Equal(..)
-            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
-            // a type the type checker leaves to elaboration, which fixes it
-            // from the propositions of the proofs given
-            Kind::Var(_) => t::Ty::Infer,
-            Kind::Unknown => return unsupported(at, "this type"),
-            Kind::Error => return unsupported(at, "a type with an error"),
-        };
+                Kind::Any(..)
+                | Kind::Hidden(..)
+                | Kind::HiddenValue(_)
+                | Kind::Trait(..)
+                | Kind::Equal(..)
+                | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
+                // a type the type checker leaves to elaboration, which fixes it
+                // from the propositions of the proofs given
+                Kind::Var(_) => t::Ty::Infer,
+                Kind::Unknown => return unsupported(at, "this type"),
+                Kind::Error => return unsupported(at, "a type with an error"),
+            };
         Ok(self.intern(out))
     }
 

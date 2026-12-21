@@ -890,11 +890,7 @@ impl Types<'_> {
             t::Ty::Adt { path, args, .. } => {
                 // a std type bound to Core's own by language item
                 // (`Asset C`) is Core's at its arguments' models
-                if let Some(core) = self
-                    .env
-                    .bound
-                    .get(self.d.path_of(*path))
-                {
+                if let Some(core) = self.env.bound.get(self.d.path_of(*path)) {
                     let args = args
                         .iter()
                         .map(|a| self.model_type(node, *a))
@@ -2624,7 +2620,6 @@ impl Types<'_> {
             },
         ))
     }
-
 
     // Compare source types before taking logical images (both u32 and u64
     // model as Nat). Number applications in declaration order as Core does.
@@ -7971,7 +7966,6 @@ impl Types<'_> {
         };
         Ok([snapshot, model, f])
     }
-
 
     /// A logical struct or enum as an inductive type of the kernel
     /// (`core.decl.inductive`): one parameter in `Type` per type parameter,

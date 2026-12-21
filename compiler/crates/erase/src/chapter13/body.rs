@@ -1112,8 +1112,12 @@ impl Fx<'_, '_> {
             // A load or take through a Corp's Share gives the Share back
             // beside the value (`corp.trait`): a tuple whose other parts
             // erase.
-            if let (c::MemOp::Load | c::MemOp::Take, FnResult::Owned { ty: Ty::Tuple { elems, .. } }) =
-                (op, ret)
+            if let (
+                c::MemOp::Load | c::MemOp::Take,
+                FnResult::Owned {
+                    ty: Ty::Tuple { elems, .. },
+                },
+            ) = (op, ret)
             {
                 let rt = result_rty(self.cx, ret)?;
                 let Some(first) = elems.first() else {
