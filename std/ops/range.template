@@ -94,8 +94,8 @@ impl Iterator for Range<{T}> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<{T}> for Range<{T}> {
-    fn next_back(&mut self) -> Option<{T}> {
+impl Back for Range<{T}> {
+    fn next_back(&mut self) -> Option<{T}> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1{T};
             Some(self.end)
