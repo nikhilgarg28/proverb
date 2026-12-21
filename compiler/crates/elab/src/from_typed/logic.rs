@@ -756,7 +756,6 @@ impl Types<'_> {
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
                     || self.env.bound.contains_key(self.d.path_of(*path))
-                    || self.env.opaque.contains_key(self.d.path_of(*path))
                     || self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 Sort::Other(ty)
@@ -895,7 +894,6 @@ impl Types<'_> {
                     .env
                     .bound
                     .get(self.d.path_of(*path))
-                    .or_else(|| self.env.opaque.get(self.d.path_of(*path)))
                 {
                     let args = args
                         .iter()
@@ -2627,34 +2625,6 @@ impl Types<'_> {
         ))
     }
 
-    /// The proof that meets a bound of `Plain` or `Store` (RFC 0085), the
-    /// kernel's predicates: the caller's own hypothesis for a type
-    /// parameter it bounds the same way.
-    fn class_proof(&self, node: t::NodeId, tr: &str, r: &t::ImplRef) -> R<c::TmTree> {
-        let class = &self.env.opaque[tr];
-        match r {
-            t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr => {
-                // a run-time parameter's snapshot type is the parameter
-                // itself (`types.logical.snapshot`), so the class of
-                // `Snap<T>` is the class of `T`
-                let ty = match self.d.ty(*ty) {
-                    t::Ty::Snap(u) if matches!(self.d.ty(*u), t::Ty::Param(_)) => u,
-                    _ => ty,
-                };
-                let Some(a) = self.bound_param(*ty) else {
-                    return unsupported(
-                        node,
-                        "a class bound on something other than a type parameter",
-                    );
-                };
-                let index = self.bound_index(node, a, tr, &by.args)?;
-                Ok(c::TmTree::Var {
-                    x: k::dict_name(a, &k::slot_trait(class, index)),
-                })
-            }
-            _ => unsupported(node, "storability of a type that is not a parameter"),
-        }
-    }
 
     // Compare source types before taking logical images (both u32 and u64
     // model as Nat). Number applications in declaration order as Core does.
@@ -2983,10 +2953,6 @@ impl Types<'_> {
             for j in self.dict_order(&trs) {
                 let (tr, fixed) = &bounds[j];
                 let index = bounds[..j].iter().filter(|(i, _)| i == tr).count();
-                if let Some(class) = self.env.opaque.get(tr) {
-                    out.push(k::dict_name(a, &k::slot_trait(class, index)));
-                    continue;
-                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -5980,11 +5946,6 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
-                if self.env.opaque.contains_key(tr.as_str()) {
-                    out.push(self.class_proof(node, tr, r)?);
-                    chunks.push(out);
-                    continue;
-                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     chunks.push(out);
                     continue;
@@ -6107,14 +6068,6 @@ impl Types<'_> {
                 let b = &q.bounds[j];
                 let tr = trs[j];
                 let index = trs[..j].iter().filter(|other| **other == tr).count();
-                // `q: Store`: a hypothesis `Store(q)` (RFC 0085)
-                if let Some(class) = self.env.opaque.get(tr) {
-                    out.push((
-                        k::dict_name(&q.name, &k::slot_trait(class, index)),
-                        t_::apps(t_::c(class, &[]), [c::TmTree::Var { x: q.name.clone() }]),
-                    ));
-                    continue;
-                }
                 let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
                 };
@@ -7711,10 +7664,6 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",
         "layout.count" => "Layout.count",
-        // the memory prelude (RFC 0085 `logic.val`)
-        "val.of" => "Val.of",
-        "val.decode" => "Val.decode",
-        "val.decode_of" => "Val.decode_of",
         // function extensionality (`logic.funext`)
         "funext" => "funext",
         _ => return None,
@@ -8023,18 +7972,6 @@ impl Types<'_> {
         Ok([snapshot, model, f])
     }
 
-    /// A logical struct or enum's inductive: the one the environment
-    /// declared, else built here, for the error.
-    pub(super) fn declared_inductive(
-        &self,
-        name: &str,
-    ) -> R<proverb_core::proof_kernel::Inductive> {
-        let core = &self.env.logical_adts[name].name;
-        match self.env.logical_inductives.iter().find(|i| &i.name == core) {
-            Some(i) => Ok(i.clone()),
-            None => self.inductive(name),
-        }
-    }
 
     /// A logical struct or enum as an inductive type of the kernel
     /// (`core.decl.inductive`): one parameter in `Type` per type parameter,

@@ -264,13 +264,6 @@ pub struct Env {
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
-    /// The `foundation` declarations bound by language item to one of the
-    /// kernel's opaque memory constants (RFC 0085 `logic.val`,
-    /// `logic.store`): the type `Val` and the classes `Plain` and `Store`,
-    /// by path, with the constant. A bound of such a class is a
-    /// hypothesis of the predicate; the declarations emit nothing.
-    #[serde(default)]
-    pub opaque: LayeredMap<String, String>,
     /// Each run-time struct's logical fields' types as trees, by its path:
     /// what its snapshot's shape reads them at, a type parameter `a`'s
     /// model type the variable `a::model` (`types.logical.model`).
@@ -307,7 +300,6 @@ impl Env {
     pub fn core_trait(&self, path: &str) -> String {
         self.bound
             .get(path)
-            .or_else(|| self.opaque.get(path))
             .cloned()
             .unwrap_or_else(|| path.to_string())
     }
@@ -409,18 +401,6 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         _ => return None,
     };
     Some(name.to_string())
-}
-
-/// The kernel's opaque memory constant a `foundation` language item names,
-/// if it names one (RFC 0085): the type `Val` and the classes `Plain` and
-/// `Store`, which the kernel's prelude declares as axioms.
-pub(crate) fn opaque_name(lang: &str) -> Option<&'static str> {
-    Some(match lang {
-        "val" => "Val",
-        "plain" => "Plain",
-        "store" => "Store",
-        _ => return None,
-    })
 }
 
 /// A logic fn's type parameter: its name and each bound's trait with the
@@ -797,7 +777,6 @@ impl Env {
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
-            opaque: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
@@ -857,9 +836,6 @@ impl Env {
             let path = d.path_of(d.path);
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
-            }
-            if let Some(core) = d.lang.as_deref().and_then(opaque_name) {
-                env.opaque.insert(path.to_string(), core.to_string());
             }
             // a language item the tree names with no tree of its own
             // (`Share`)
@@ -1960,18 +1936,6 @@ fn elaborate_with_reads(
     };
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
-    }
-    // `Val`, `Plain` and `Store` are the kernel's own (RFC 0085)
-    if env.opaque.contains_key(&name) {
-        match &d.kind {
-            t::DeclKind::Struct(t::StructDecl { logical: true, .. }) | t::DeclKind::Trait(_) => {
-                return Ok(Elaborated::Nothing);
-            }
-            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => {
-                return unsupported(d.node, "this declaration bound to a kernel constant");
-            }
-            _ => {}
-        }
     }
     match &d.kind {
         // the prelude binds types and traits only; its rules over them are

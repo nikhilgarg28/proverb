@@ -513,10 +513,9 @@ def isOpsTrait (w : World) (key : String) (name : String) : Bool := Id.run do
   return tf.src.text token == name
 
 /-- Whether every type meets the trait `key`, asking nothing of an
-implementation: `Model` (`types.logical.model`), and `foundation`'s `Plain`
-and `Store` (RFC 0085 `logic.store`), which elaboration proves. -/
+implementation: Model (types.logical.model). -/
 def metByEvery (w : World) (key : String) : Bool :=
-  ["model", "plain", "store"].any fun l => w.lang.get? l == some key
+  w.lang.get? "model" == some key
 
 /-- Whether `key` is `foundation`'s `Typed` (`logic.typeid`), which a
 type meets by its structure. -/
