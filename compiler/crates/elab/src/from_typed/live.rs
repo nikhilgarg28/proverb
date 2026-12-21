@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Default)]
 pub struct ElaborationCache {
     previous: Option<Snapshot>,
+    sparse: bool,
     counts: (usize, usize),
     streamed: usize,
     early: usize,
@@ -341,6 +342,7 @@ impl Staged {
 }
 
 struct Snapshot {
+    assembly: Option<Assembly>,
     signatures: Vec<Header>,
     tag: Arc<()>,
     lineage: Vec<Layer>,
@@ -394,6 +396,153 @@ impl Tree for Arc<t::TypedDecl> {
 impl Entry {
     fn matches(&self, tree: &t::TypedDecl) -> bool {
         std::ptr::eq(self.input.as_ref(), tree) || *self.input == *tree
+    }
+}
+
+/// Unfilled assembly only. Admission is allowed to modify its own copy.
+/// The typed parent and the store lineage are independent requirements.
+struct Assembly {
+    body_by_export: Arc<Vec<Option<usize>>>,
+    version: proverb_types::ExportVersion,
+    library: c::Program,
+    program: c::Program,
+    origins: proverb_core::layered::LayeredVec<super::FnOrigins>,
+}
+
+impl ElaborationCache {
+    pub fn sparse(&self) -> bool {
+        self.sparse
+    }
+
+    pub(crate) fn retain_assembly(
+        &mut self,
+        version: proverb_types::ExportVersion,
+        library: &c::Program,
+        program: &mut c::Program,
+        origins: &mut proverb_core::layered::LayeredVec<super::FnOrigins>,
+    ) {
+        let Some(old) = &mut self.previous else {
+            return;
+        };
+        // Header exports have no runtime slot. Require a one-to-one mapping
+        // for emitted bodies, independent of the ordering of header jobs.
+        if old.items.len() != old.signatures.len()
+            || program.bodies.len() != library.bodies.len() + origins.len()
+        {
+            return;
+        }
+        let mut body_by_export = vec![None; old.signatures.len()];
+        for (i, o) in origins.iter().enumerate() {
+            let Some(entry) = o.identity.and_then(|id| old.items.get(&id)) else {
+                return;
+            };
+            if o.contract.is_some()
+                || o.name != program.bodies[library.bodies.len() + i].0
+                || body_by_export[entry.position].replace(i).is_some()
+            {
+                return;
+            }
+        }
+        program.fns.share_clients();
+        program.bodies.share_clients();
+        program.statics.share_clients();
+        origins.share_clients();
+        old.assembly = Some(Assembly {
+            body_by_export: Arc::new(body_by_export),
+            version,
+            library: library.clone(),
+            program: program.clone(),
+            origins: origins.clone(),
+        });
+    }
+
+    /// Replace only runtime results whose entire contribution outside the
+    /// body and its source map is unchanged. Failure falls through to the
+    /// ordinary reducer, including its deterministic first diagnostic.
+    pub(crate) fn replace(
+        &mut self,
+        st: &mut Store,
+        base: &Env,
+        library: &c::Program,
+        checked: &proverb_types::Checked,
+    ) -> Option<(
+        c::Program,
+        proverb_core::layered::LayeredVec<super::FnOrigins>,
+    )> {
+        let old = self.previous.as_mut()?;
+        let assembled = old.assembly.as_ref()?;
+        let changes = checked.replacements(&assembled.version)?;
+        if !old.same_store(st) || old.base.as_deref() != Some(base) || &assembled.library != library
+        {
+            return None;
+        }
+        let mut prepared = Vec::with_capacity(changes.len());
+        for change in changes {
+            let i = change.index;
+            let body = assembled.body_by_export[i]?;
+            let key = assembled.origins.get(body)?.identity?;
+            let entry = old.items.get(&key)?;
+            let end = Some(change.end);
+            if old.signatures[i].end != end || !same_runtime_header(&entry.input, &change.tree, end)
+            {
+                return None;
+            }
+            let (own, mut item, deps) =
+                lower(old.terms.as_ref()?, &old.env, &change.tree, None, true).ok()?;
+            item.ids(&mut c::ids::Moved::new(&own, st));
+            let (Elaborated::Fn(a), Elaborated::Fn(b)) = (&entry.output, &item) else {
+                return None;
+            };
+            if a.name != b.name
+                || a.sig != b.sig
+                || a.prims != b.prims
+                || a.strings != b.strings
+                || a.adapter.is_some()
+                || b.adapter.is_some()
+                || a.body.is_none()
+                || b.body.is_none()
+                || !a.sig_holes.is_empty()
+                || !b.sig_holes.is_empty()
+            {
+                return None;
+            }
+            prepared.push((body, key, change, item, deps));
+        }
+        // All replacements have passed the guards. No partial update can
+        // become a parent of the next request.
+        let assembly = old.assembly.as_mut()?;
+        for (body, key, change, item, dependencies) in prepared {
+            let i = change.index;
+            let Elaborated::Fn(f) = &item else {
+                unreachable!()
+            };
+            assembly.program.bodies[library.bodies.len() + body].1 = f.body.clone().unwrap();
+            assembly.origins[body].origins = f.origins.clone();
+            assembly.origins[body].unwritten = f.unwritten.clone();
+            old.signatures[i] = Header {
+                end: Some(change.end),
+                inputs: Some(change.inputs.clone()),
+            };
+            old.items.insert(
+                key,
+                Box::new(Entry {
+                    position: i,
+                    input: change.tree.clone(),
+                    output: item,
+                    dependencies,
+                }),
+            );
+        }
+        old.tag = Arc::new(());
+        old.lineage = st.lineage();
+        assembly.version = checked.export_version();
+        self.streamed = 0;
+        self.early = 0;
+        self.environment_reused = true;
+        self.sparse = true;
+        self.counts = (old.items.len() - changes.len(), changes.len());
+        // Core fills its own copy. Point updates detach only the relevant pages.
+        Some((assembly.program.clone(), assembly.origins.clone()))
     }
 }
 
@@ -648,7 +797,9 @@ pub(super) fn deliver(
                 previous.map_or_else(|| Arc::new(env.clone()), |old| old.env),
             ),
         };
+        cache.sparse = false;
         cache.previous = Some(Snapshot {
+            assembly: None,
             signatures: slots.map(|s| s.signatures).unwrap_or_default(),
             tag: Arc::new(()),
             lineage: st.lineage(),

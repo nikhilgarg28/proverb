@@ -21,6 +21,16 @@ pub(crate) struct SessionBodies {
     bodies: proverb_types::replay::ResidentBodies,
 }
 
+#[cfg(feature = "kv")]
+impl SessionBodies {
+    pub(super) fn portable_candidates(&self) -> Self {
+        Self {
+            context: self.context,
+            bodies: self.bodies.portable_candidates(),
+        }
+    }
+}
+
 pub struct TargetCache {
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
@@ -101,11 +111,16 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 impl TargetCache {
     // Archive-backed builds track every read for eviction. Only bypass
     // storage in the KV namespace, and never across a target change.
-    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+    pub(crate) fn begin_session(
+        &mut self,
+        _state: &mut SessionBodies,
+        _resolved: &proverb_resolve::Resolved,
+    ) {
         #[cfg(feature = "kv")]
         if self.db.is_some() {
             let state = _state;
             self.prior = Some(if state.context == self.item_context {
+                state.bodies.project_positions(_resolved);
                 std::mem::take(&mut state.bodies)
             } else {
                 *state = SessionBodies {
@@ -583,7 +598,40 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
+#[cfg(feature = "kv")]
+impl proverb_types::replay::BodyReader for TargetCache {
+    fn read_bodies(&self, rows: &[(Identity, Identity, Digest)]) -> Option<Vec<Option<Vec<u8>>>> {
+        let db = self.db?;
+        let stage = "typed-body";
+        debug_assert!(Self::SEVERAL_STAGES.contains(&stage));
+        // Pending local writes take precedence, just as for single reads.
+        {
+            let groups = self.source.lock().unwrap();
+            if rows.iter().any(|&(archive, slot, revision)| {
+                groups
+                    .get(&(stage, archive))
+                    .is_some_and(|a| a.pending.contains_key(&(slot, revision)))
+            }) {
+                return None;
+            }
+        }
+        let keys = rows
+            .iter()
+            .map(|(archive, slot, revision)| {
+                crate::kv::key(&self.item_context, stage, archive, slot, revision)
+            })
+            .collect::<Vec<_>>();
+        db.runtime.block_on(db.gravel()?.read_many(&keys)).ok()
+    }
+}
+
 impl proverb_types::replay::SourceCache for TargetCache {
+    #[cfg(feature = "kv")]
+    fn body_reader(&self) -> Option<&dyn proverb_types::replay::BodyReader> {
+        self.db?.gravel()?;
+        Some(self)
+    }
+
     fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
         self.prior.as_ref()
     }

@@ -3,13 +3,22 @@ use std::time::Instant;
 
 pub struct Timings {
     started: Instant,
+    pub wall: Option<Vec<(&'static str, u64)>>,
     pub stages: Vec<Value>,
 }
 impl Timings {
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
+            wall: None,
             stages: vec![],
+        }
+    }
+    /// Cumulative offsets on the session coordinator clock. Unlike stage
+    /// timers and worker totals these boundaries partition wall time.
+    pub fn mark(&mut self, phase: &'static str) {
+        if let Some(wall) = &mut self.wall {
+            wall.push((phase, self.started.elapsed().as_nanos() as u64));
         }
     }
     pub fn measure<T>(&mut self, stage: &str, f: impl FnOnce() -> T) -> T {
