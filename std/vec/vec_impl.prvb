@@ -182,6 +182,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         }
         let i = self.len;
         // cell `i`, alone: split, fill it, join back
+        let me = snap!(self);
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
         let cell = single(one);
@@ -193,10 +194,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let len = i + 1;
         let l: Nat = as_count(len);
         self = Vec {
-            ptr: self.ptr, a: self.a, at: self.at, len, cap: self.cap, fits: _,
+            ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
             l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
-            cells, full: _, empty: _, n: self.n, sized: _,
-            rest: self.rest, carved: _, ticket: self.ticket, from: self.from,
+            cells, full: _, empty: _, n: me.n, sized: _,
+            rest: self.rest, carved: _, ticket: self.ticket, from: me.from,
         };
         Ok(())
     }
@@ -217,6 +218,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             return None;
         }
         let i = self.len - 1;
+        let me = snap!(self);
         let (b, m, front, back) = split_at(self.cells, i);
         let (d, k, one, tail) = split_at(back, 1);
         let cell = single(one);
@@ -228,10 +230,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let len = i;
         let l: Nat = as_count(len);
         self = Vec {
-            ptr: self.ptr, a: self.a, at: self.at, len, cap: self.cap, fits: _,
+            ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
             l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
-            cells, full: _, empty: _, n: self.n, sized: _,
-            rest: self.rest, carved: _, ticket: self.ticket, from: self.from,
+            cells, full: _, empty: _, n: me.n, sized: _,
+            rest: self.rest, carved: _, ticket: self.ticket, from: me.from,
         };
         Some(x)
     }
