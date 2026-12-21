@@ -853,3 +853,31 @@ impl Store for Types<'_> {
         }
     }
 }
+
+impl Interner {
+    // Portable shards are imported into another interner. The library
+    // instead keeps its own numbering and must resume interning in place.
+    pub(crate) fn frozen_lists(&self) -> Vec<List> {
+        let mut lists: Vec<_> = self.list_map.values().copied().collect();
+        lists.sort_unstable_by_key(|l| (l.start, l.len));
+        lists
+    }
+
+    pub(crate) fn resume(&mut self, lists: Vec<List>) -> Option<()> {
+        self.map = self
+            .kinds
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, k)| (k, i as u32))
+            .collect();
+        for list in lists {
+            let start = list.start as usize;
+            let key = self
+                .lists
+                .get(start..start.checked_add(list.len as usize)?)?;
+            self.list_map.insert(key.to_vec(), list);
+        }
+        Some(())
+    }
+}

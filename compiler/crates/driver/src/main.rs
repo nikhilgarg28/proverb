@@ -12,6 +12,7 @@ mod kv;
 mod manifest;
 mod package_graph;
 mod pipeline;
+mod restart;
 mod sysroot;
 mod testing;
 mod timings;
@@ -60,6 +61,13 @@ usage: proverb <command>
 const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
 fn main() -> ExitCode {
+    let status = dispatch(timings::monotonic_ns());
+    #[cfg(feature = "kv")]
+    kv::shutdown();
+    status
+}
+
+fn dispatch(main_ns: Option<u64>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "jitter")]
     if args == ["--image-worker"] {
@@ -78,7 +86,7 @@ fn main() -> ExitCode {
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
-        Some("test") => testing::command(&args[1..]),
+        Some("test") => testing::command(&args[1..], main_ns),
         Some("std") => sysroot::command(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),

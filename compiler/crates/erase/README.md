@@ -155,7 +155,13 @@ indexed types, open parameters and existential packages local. Their
 term IDs or binders can depend on the client. A sibling
 can reuse a body only in the same store lineage, with an unchanged library
 prefix, target, specialization policy, runtime type and implementation
-tables and library static storage. A target may append its own statics.
+tables and library static storage. Siblings may append identical ordered
+structs and enums with concrete fields and payloads. Compare their full
+declarations, excluding type parameters, store-dependent types, custom
+models and drop methods from this reuse path. New traits or implementations
+still prevent sharing. Compare against the same publication used for
+lookup even if another target finishes linking concurrently.
+A target may append its own statics.
 Every named data import of a shared root must resolve within the frozen
 prefix, including strings whose lengths are embedded in the local IR.
 Extending the library with function declarations
@@ -314,3 +320,18 @@ A failed check preserves the previous revision. Dropping a successful
 admission before erasing it discards the previous IR because the next body
 delta will be relative to the newly admitted program. The ordinary
 `update_and_fill` entry performs both operations together.
+
+### Client roots on a restored body edit
+
+A full link can establish that every concrete library root and its
+transitive imports belong to the frozen library. Starting at those
+roots, walk the filtered instance map, requiring identical inputs at
+every edge. A missing entry, a client read or a witness recipe prevents
+this proof. A shared instance can still be useful without proving the
+whole graph closed.
+
+After the driver validates a saved body projection and the current
+library extension, start discovery at **all** surviving client roots.
+Keep the complete source static order. The normal queue still discovers
+new library imports, generic instances and tables. No projected graph
+seeds a full snapshot or consumes a previous full graph as a patch.

@@ -12,6 +12,7 @@ use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, World};
 use proverb_syntax::Node;
 use proverb_syntax::identity::{head, ordinal, ordinals};
+use std::sync::Arc;
 
 pub type Identity = [u8; 32];
 
@@ -28,6 +29,14 @@ fn encode_mark(s: Identity) -> String {
 /// The identity of every declaration of every file, by file and node.
 #[derive(Default, Clone)]
 pub struct Identities {
+    // Exactly one complete library and a disjoint suffix of client files.
+    // Reverse lookups search the suffix first to preserve insertion order.
+    base: Arc<Index>,
+    own: Index,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+pub(crate) struct Index {
     files: Vec<FastMap<u32, Identity>>,
     /// each file's own identity: its package, module path and path
     roots: Vec<Identity>,
@@ -46,6 +55,37 @@ pub struct Identities {
 }
 
 impl Identities {
+    /// Seal the complete standard library before building any client.
+    pub(crate) fn freeze(&mut self) {
+        assert!(self.base.files.is_empty());
+        self.base = Arc::new(std::mem::take(&mut self.own));
+    }
+
+    pub(crate) fn library(&self) -> &Index {
+        assert!(self.own.files.is_empty());
+        &self.base
+    }
+
+    pub(crate) fn from_library(index: Index) -> Self {
+        Self {
+            base: Arc::new(index),
+            own: Index::default(),
+        }
+    }
+
+    /// Number of shared library items and client items in this index.
+    pub fn item_counts(&self) -> (usize, usize) {
+        (self.base.by_item.len(), self.own.by_item.len())
+    }
+
+    fn file_index(&self, file: FileId) -> (&Index, usize) {
+        let n = file.0 as usize;
+        match n.checked_sub(self.base.files.len()) {
+            None => (&self.base, n),
+            Some(local) => (&self.own, local),
+        }
+    }
+
     pub fn new(world: &World) -> Self {
         let mut out = Self::default();
         out.extend(world);
@@ -56,7 +96,8 @@ impl Identities {
     /// theirs: a prefix of the world, as the standard library is, is not
     /// walked again.
     pub fn extend(&mut self, world: &World) {
-        let from = self.files.len();
+        let offset = self.base.files.len();
+        let from = offset + self.own.files.len();
         let mut unique = FastMap::default();
         let mut scratch = Vec::new();
         for file in &world.files[from..] {
@@ -82,7 +123,7 @@ impl Identities {
             // one file (`mod.spec`): each is a file of its own, by its
             // kind. A block that is not loaded has no declarations, and is
             // told apart by where it is declared.
-            let id = FileId(self.files.len() as u32);
+            let id = FileId((offset + self.own.files.len()) as u32);
             if let Some(block) = world.spec_blocks.get(&id) {
                 let kind: u8 = match block.kind {
                     proverb_resolve::organization::BlockKind::Spec => 1,
@@ -102,7 +143,7 @@ impl Identities {
             let root = *hash.finalize().as_bytes();
             let counted;
             let table = match &file.parsed.ordinals {
-                Some(table) => table.as_slice(),
+                Some(table) => table.as_ref(),
                 None => {
                     counted = ordinals(&file.parsed.tree, &file.text);
                     counted.as_slice()
@@ -118,29 +159,32 @@ impl Identities {
                 map: FastMap::default(),
             };
             builder.walk(file.parsed.tree.root(), &root, true);
-            self.located.extend(
+            self.own.located.extend(
                 builder
                     .map
                     .iter()
                     .map(|(&node, &identity)| (identity, (id, node))),
             );
-            self.files.push(builder.map);
-            self.file_at.insert(root, id);
-            self.roots.push(root);
+            self.own.files.push(builder.map);
+            self.own.file_at.insert(root, id);
+            self.own.roots.push(root);
         }
         // The prefix contains only complete modules. If two siblings
         // have the same module identity, both keep their file identities.
-        self.by_module.extend(
+        self.own.by_module.extend(
             unique
                 .into_iter()
                 .filter_map(|(identity, at)| Some((at?, identity))),
         );
-        let known = self.by_item.len();
-        self.items.reserve(world.items.len() - known);
-        self.by_item.reserve(world.items.len() - known);
+        let (shared, local) = self.item_counts();
+        let known = shared + local;
+        self.own.items.reserve(world.items.len() - known);
+        self.own.by_item.reserve(world.items.len() - known);
         for (i, item) in world.items.iter().enumerate().skip(known) {
-            self.items.insert((item.file, item.node), ItemId(i as u32));
-            self.by_item.push(self.of(item.file, item.node));
+            self.own
+                .items
+                .insert((item.file, item.node), ItemId(i as u32));
+            self.own.by_item.push(self.of(item.file, item.node));
         }
     }
 
@@ -161,7 +205,7 @@ impl Identities {
     /// integer implementations are one generated file or one file per
     /// type). Declarations nested deeper take [`Identities::mark`].
     pub fn module_mark(&self, file: FileId, node: u32) -> String {
-        let identity = match self.by_module.get(&(file, node)) {
+        let identity = match self.file_index(file).0.by_module.get(&(file, node)) {
             Some(identity) => *identity,
             None => self
                 .of(file, node)
@@ -172,43 +216,59 @@ impl Identities {
 
     /// Where the declaration with this identity is now, if it exists.
     pub fn locate(&self, identity: &Identity) -> Option<(FileId, u32)> {
-        self.located.get(identity).copied()
+        self.own
+            .located
+            .get(identity)
+            .or_else(|| self.base.located.get(identity))
+            .copied()
     }
 
     /// The identity of an item.
     pub fn item(&self, _world: &World, id: ItemId) -> Option<Identity> {
-        *self.by_item.get(id.0 as usize)?
+        self.item_identity(id)
     }
 
     /// The identity of an item.
     pub fn item_identity(&self, id: ItemId) -> Option<Identity> {
-        *self.by_item.get(id.0 as usize)?
+        let n = id.0 as usize;
+        let offset = self.item_counts().0;
+        if n < offset {
+            return self.base.by_item[n];
+        }
+        *self.own.by_item.get(n - offset)?
     }
 
     /// The item with this identity now.
     pub fn item_of(&self, identity: &Identity) -> Option<ItemId> {
-        self.items.get(&self.locate(identity)?).copied()
+        let (file, node) = self.locate(identity)?;
+        self.item_at(file, node)
     }
 
     /// The item declared at this syntax node in the current revision.
     pub(crate) fn item_at(&self, file: FileId, node: u32) -> Option<ItemId> {
-        self.items.get(&(file, node)).copied()
+        self.file_index(file).0.items.get(&(file, node)).copied()
     }
 
     /// The identity of the declaration at `node` of `file`.
     pub fn of(&self, file: FileId, node: u32) -> Option<Identity> {
-        self.files.get(file.0 as usize)?.get(&node).copied()
+        let (index, n) = self.file_index(file);
+        index.files.get(n)?.get(&node).copied()
     }
 
     /// The file with this identity now.
     pub fn file_of(&self, identity: &Identity) -> Option<FileId> {
-        self.file_at.get(identity).copied()
+        self.own
+            .file_at
+            .get(identity)
+            .or_else(|| self.base.file_at.get(identity))
+            .copied()
     }
 
     /// The identity of a file: what its module's stored archives are
     /// addressed by.
     pub fn file(&self, file: FileId) -> Identity {
-        self.roots[file.0 as usize]
+        let (index, n) = self.file_index(file);
+        index.roots[n]
     }
 }
 
@@ -304,13 +364,13 @@ mod tests {
         let mut b = a;
         b[31] = 8;
         let mut ids = Identities::default();
-        ids.files.push([(1, a), (2, b)].into_iter().collect());
-        ids.by_module.insert((file, 1), b);
-        ids.by_module.insert((file, 2), a);
+        ids.own.files.push([(1, a), (2, b)].into_iter().collect());
+        ids.own.by_module.insert((file, 1), b);
+        ids.own.by_module.insert((file, 2), a);
         assert_ne!(ids.mark(file, 1), ids.mark(file, 2));
         assert_ne!(ids.module_mark(file, 1), ids.module_mark(file, 2));
         assert_eq!(ids.module_mark(file, 1), ids.mark(file, 2));
-        ids.by_module.clear();
+        ids.own.by_module.clear();
         assert_eq!(ids.module_mark(file, 1), ids.mark(file, 1));
     }
 }

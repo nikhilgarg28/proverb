@@ -35,71 +35,76 @@ callback never writes a second copy. An eager build can call
 directly without a JIT service. Use the same compiler identity and inputs
 as the lazy path. A native backend change leaves this slot reusable.
 
-## Gravel artifact probe
+## Gravel artifacts
 
-[Gravel main ad085f4](https://github.com/nikhilgarg28/gravel/tree/ad085f4e71347a69d48d43f34c0a4c4f14d03e054b5275cde538e70b52719688)
-has the same source tree as PR 2 at 4fab684. The standalone
-[adapter probe](probes/gravel.rs) exercises `Store` and `IrSlot` with four
-callers, eight shards and 256 synthetic 4 KiB payloads. It checks cold
-misses, writes and reads at ordinal zero with two owners, then closes
-and reads every slot after reopening with one owner.
+Enable the `gravel` feature to use [Gravel](src/gravel.rs). See the
+[pinned source](../../third_party/README.md). Give `Gravel::open` a
+private local cache root and the number of owner threads. It keeps 16
+logical shards under `gravel-v1`. The driver uses `Gravel::open_compact`
+with two owners and four logical shards under `gravel-4-v1`. The compact
+layout accepts one to four owners. Both layouts divide a 64 MiB active
+WAL rotation budget across their shards. A second process cannot open
+the same directory while the first owns it. Per-shard recovery is lazy.
 
-Cargo 1.100.1 cannot fetch this SHA-256 Git repository using either
-libgit2 or the Git CLI. Even an optional dependency affects resolution.
-The crates.io package named gravel is unrelated. Keep the probe outside
-the workspace dependency graph until a Cargo-compatible distribution
-is available. LMDB remains the persistent backend.
+The compact client targets a local development cache with resident data.
+It uses Gravel's `Inline` backend for point and batch reads and for
+recovery reads on first access. The dedicated shard owner reads markers,
+manifest, indices and WAL data directly, saving a queue and wakeup on
+each dependent read. Cold files or long WALs can stall other work on
+that owner.
+The wide client keeps Gravel's automatic backend selection. This choice
+preserves record formats, verification, WAL repair and checkpoints.
 
-Run from the repository root with a local checkout of that revision
-at `../gravel`. The probe builds in a separate temporary package.
+The compiler fills its new cache on first use. Existing `gravel-v1`
+directories remain available to earlier binaries. The two layouts share
+neither locks nor records. No files are migrated or deleted.
 
-```sh
-probe=$(mktemp -d)
-cp jitter/store/probes/gravel.rs "$probe/main.rs"
-cat > "$probe/Cargo.toml" <<EOF
-[package]
-name = "gravel-probe"
-version = "0.0.0"
-edition = "2024"
-[[bin]]
-name = "probe"
-path = "main.rs"
-[dependencies]
-gravel = { path = "$PWD/../gravel" }
-jitter-store = { path = "$PWD/jitter/store", default-features = false }
-anyhow = "1"
-async-trait = "0.1"
-bytes = "1.10"
-tempfile = "3"
-tokio = { version = "1", features = ["rt", "macros"] }
-EOF
-cargo run --manifest-path "$probe/Cargo.toml"
-```
+A caller expecting a wide restore can run `Gravel::prepare` concurrently
+with its first reads. Each owner resolves its existing shards via metadata
+queries. An absent shard stays absent until publication. A failed probe
+leaves retry and errors to the actual read. Join before sampling counters
+or shutting down. The driver opts in on a session's initial explicit
+snapshot edit. This can recover some shards the edit never reads.
 
-This establishes clean reopen only. Before using real artifacts, apply
-the record checksum and size checks, exercise interrupted writes and
-compaction, and compare against a cold compile. Forked tests must keep
-requesting artifacts from the host. Concurrent compiler processes need
-an owner or an explicit fallback when the directory is busy.
+Share the handle across workers. Until all shards have seen a read, the
+adapter also hashes keys for first-read accounting. Use `Gravel::read_pinned` to
+retain the validated payload as a slice of the response buffer. This
+view owns a reference to the allocation and can outlive a replacement
+or shutdown. It can keep more memory live than the payload itself.
+The compiler uses it for source archive heads, directories and pages.
+Other compiler reads can request a vector and Jitter receives shared
+bytes. All paths verify the checksum over the key and payload and
+enforce the same size limit.
 
-### Shard routing
+`Gravel::read_many` routes ordered point reads through Gravel's
+`get_many`. Duplicates keep their input positions. A damaged record
+invalidates its own slot. Transport failure lets the compiler fall back
+to point reads. A batch provides no shared snapshot.
 
-Share one host-owned `ShardedDB` across scoped workers. Its point lookup
-hashes the full key once and sends directly to the owner. For a pipeline
-of outstanding requests, borrow shard endpoints and submit `send_get`
-with one reply per key. Routing with `shard_for` and then `send_get`
-currently hashes each key twice. Benchmark this against `get_many` for
-independent reads. Never derive a shard ID from the compiler worker ID.
-A single worker can request records from many shards.
+`Gravel::publish` uses `put_many` with independent acknowledgements by
+shard. Each typed entry has its own key and dependency validation. Proof
+plans are hints replayed against current inputs. Packed IR and native
+objects each have a complete artifact key. An absent row costs reuse.
+A failed batch may leave successful rows in the cache. This is a
+`Store` implementation. Guarded writes and atomic multi-key snapshots
+still require a compatible `Kv` implementation.
 
-The sharded API permits one shard per write batch. Partition independent
-artifact writes by shard and treat missing records as misses. Its
-`get_many` can mix versions, so it cannot provide the snapshot promised
-by `Kv`. Drain requests and close the database before releasing the host.
+After draining services call `shutdown` to join owners. Small sessions sync
+the active write-ahead logs. At an average of 2,048 successful row
+publications per logical shard in one owner lifetime (8,192 total for
+the driver, 32,768 for the wider layout), shutdown also flushes open
+shards to immutable runs
+so the next process can skip replaying a bulk build. Request statistics
+resets leave this counter intact. This is a throughput heuristic. It
+does not affect visibility, key validity or the durability contract.
+A crash can lose recent entries. Keep the database out of guest processes.
+Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`
+for lock contention, partial batches, record validation, process exit
+and WAL recovery with a different number of owners.
 
-
-The current driver uses single reads and unguarded batches. Audit each
-publication for independent recovery before splitting those batches.
-Reserve `Kv` for engines that can compare a guard and publish all writes
-atomically, including across processes. A get followed by an update
-cannot implement that contract.
+`Store::preload` is optional. Return matching positions, including misses
+and duplicates, for independent native keys. Gravel filters large objects
+before copying them into retained buffers. It may still read their full
+records. The separate `jitter/start/v1` key is a replaceable list of read
+hints with no authority over artifact selection. Writes may race or be
+lost. No snapshot or transaction ties a hint to the immutable objects.

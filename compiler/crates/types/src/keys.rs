@@ -15,7 +15,7 @@ use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::Node;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A dependency by identity: what a stored result keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -63,19 +63,26 @@ fn ambiguous_locations_do_not_name_a_declaration() {
     assert_eq!(index[&c], None);
 }
 
+/// Reverse lookup depends only on the sealed signature numbering.
+/// In particular, decoding the first call in a replacement body must
+/// not rebuild a table of every function in each target on every edit.
+#[derive(Default)]
+pub(crate) struct LocationIndex {
+    functions: OnceLock<Locations<FnId>>,
+    implementations_at: OnceLock<Locations<ImplId>>,
+}
+
 /// The revisions of this build, worked out once for each key asked for.
 pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
     impl_equalities: bool,
-    // Shared by dependency queries, portable body replay and priority routing.
-    functions: OnceLock<Locations<FnId>>,
-    implementations_at: OnceLock<Locations<ImplId>>,
+    locations: Arc<LocationIndex>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
-    impls_of: Vec<OnceLock<Revision>>,
-    impls_of_trait: Vec<OnceLock<Revision>>,
+    impls_of: OnceLock<Vec<OnceLock<Revision>>>,
+    impls_of_trait: OnceLock<Vec<OnceLock<Revision>>>,
     derived: [OnceLock<Revision>; 5],
     whole: OnceLock<Revision>,
 }
@@ -129,25 +136,24 @@ impl<'a> Current<'a> {
         sigs: &'a Sigs,
         layouts: Revision,
         impl_equalities: bool,
+        locations: Arc<LocationIndex>,
     ) -> Self {
         let derived: [OnceLock<Revision>; 5] = Default::default();
         let _ = derived[2].set(layouts);
-        let items = resolved.world.items.len();
         Self {
             resolved,
             revisions,
             sigs,
             impl_equalities,
-            functions: OnceLock::new(),
-            implementations_at: OnceLock::new(),
+            locations,
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
             imports: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
-            impls_of: (0..items).map(|_| OnceLock::new()).collect(),
-            impls_of_trait: (0..items).map(|_| OnceLock::new()).collect(),
+            impls_of: OnceLock::new(),
+            impls_of_trait: OnceLock::new(),
             derived,
             whole: OnceLock::new(),
         }
@@ -169,20 +175,17 @@ impl<'a> Current<'a> {
     }
 
     pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
-        self.functions
-            .get_or_init(|| {
-                locations(
-                    self.sigs.fns.unrecorded().iter().map(|f| (f.file, f.node)),
-                    FnId,
-                )
-            })
+        self.locations
+            .functions
+            .get_or_init(|| locations(self.sigs.fns.locations(), FnId))
             .get(&at)
             .copied()
             .flatten()
     }
 
     pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
-        self.implementations_at
+        self.locations
+            .implementations_at
             .get_or_init(|| {
                 locations(
                     self.sigs
@@ -224,7 +227,7 @@ impl<'a> Current<'a> {
         Some(match dep {
             Dep::Whole => Key::Whole,
             Dep::Fn(id) => {
-                let f = self.sigs.fns.unrecorded().get(id.0 as usize)?;
+                let f = self.sigs.fns.original(id.0 as usize)?;
                 Key::Fn(identities.of(f.file, f.node)?)
             }
             Dep::Item(id) => Key::Item(item(id)?),
@@ -317,8 +320,56 @@ impl<'a> Current<'a> {
 
     /// The revision of a list of keys: none if any key's declaration is
     /// gone.
+    /// Reuse a *validated* answer only when the exact tables that
+    /// answered it are still live. A nested declaration can read its
+    /// enclosing body. Keep those reads and mixed sets on normal replay.
+    pub(crate) fn unchanged(&self, old: &crate::replay::Declarations, keys: &[Key]) -> bool {
+        std::ptr::eq(self.revisions, old.revisions.as_ref())
+            && std::ptr::eq(self.sigs, old.sigs.as_ref())
+            && self.header_reads(keys)
+    }
+
+    pub(crate) fn header_reads(&self, keys: &[Key]) -> bool {
+        keys.iter().all(|key| match key {
+            Key::Whole | Key::File(_) | Key::Std | Key::Imports(_) => true,
+            Key::Fn(id) | Key::Item(id) | Key::Impl(id) => matches!(
+                self.identities()
+                    .locate(id)
+                    .and_then(|(file, node)| self.revisions.place(file, node)),
+                Some(Place::Unit(_) | Place::Std)
+            ),
+            Key::Body(_) => false,
+            // The derived sets come from the sealed signature tables.
+            Key::Derived(0..=4) => true,
+            Key::Derived(_) => false,
+            Key::ImplsOf(id) | Key::ImplsOfTrait(id) => {
+                let Some(item) = self.identities().item_of(id) else {
+                    return false;
+                };
+                let set = if matches!(key, Key::ImplsOf(_)) {
+                    self.sigs.impls_of.unrecorded().get(&item)
+                } else {
+                    self.sigs.impls_of_trait.unrecorded().get(&item)
+                };
+                set.into_iter().flatten().all(|id| {
+                    let d = &self.sigs.impls.unrecorded()[id.0 as usize];
+                    matches!(
+                        self.revisions.place(d.file, d.node),
+                        Some(Place::Unit(_) | Place::Std)
+                    )
+                })
+            }
+        })
+    }
+
     pub fn list(&self, keys: &[Key]) -> Option<Revision> {
         list_revision(keys, |key| self.revision(key))
+    }
+
+    fn impl_slots(&self) -> Vec<OnceLock<Revision>> {
+        (0..self.resolved.world.items.len())
+            .map(|_| OnceLock::new())
+            .collect()
     }
 
     pub fn revision(&self, key: &Key) -> Option<Revision> {
@@ -332,16 +383,19 @@ impl<'a> Current<'a> {
             Key::ImplsOf(identity) => {
                 let id = identities.item_of(identity)?;
                 Some(
-                    *self.impls_of[id.0 as usize].get_or_init(|| {
-                        self.implementations(self.sigs.impls_of.unrecorded().get(&id))
-                    }),
+                    *self.impls_of.get_or_init(|| self.impl_slots())[id.0 as usize].get_or_init(
+                        || self.implementations(self.sigs.impls_of.unrecorded().get(&id)),
+                    ),
                 )
             }
             Key::ImplsOfTrait(identity) => {
                 let id = identities.item_of(identity)?;
-                Some(*self.impls_of_trait[id.0 as usize].get_or_init(|| {
-                    self.implementations(self.sigs.impls_of_trait.unrecorded().get(&id))
-                }))
+                Some(
+                    *self.impls_of_trait.get_or_init(|| self.impl_slots())[id.0 as usize]
+                        .get_or_init(|| {
+                            self.implementations(self.sigs.impls_of_trait.unrecorded().get(&id))
+                        }),
+                )
             }
             Key::File(identity) => {
                 let file = identities.file_of(identity)?;

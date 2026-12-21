@@ -18,8 +18,35 @@ fn one() -> Function {
 
 #[tokio::test]
 async fn coalesce_and_cancel_one_waiter_without_cancelling_shared_work() {
+    shared_demand(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hosted_shards_coalesce_drain_and_close() {
+    shared_demand(true).await;
+}
+
+#[tokio::test]
+async fn hosted_shards_require_independent_runtime_progress() {
+    assert!(
+        Service::start_on_host(
+            Config::default(),
+            Arc::new(Memory::default()),
+            Arc::new(demo::compiler()),
+            Arc::new(demo::Llvm),
+        )
+        .is_err()
+    );
+}
+
+async fn shared_demand(hosted: bool) {
     let (compiler, mut queue) = ChannelCompiler::channel("controlled".into(), 4);
-    let s = Service::start(
+    let start = if hosted {
+        Service::start_on_host
+    } else {
+        Service::start
+    };
+    let s = start(
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(compiler),

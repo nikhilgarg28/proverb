@@ -21,6 +21,7 @@
 
 use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A constructor: its name `T.c` and its closed type, a Pi type over the
 /// type's parameters then its fields, ending in the type at its parameters.
@@ -307,6 +308,15 @@ fn at_params(name: &str, params: u32, depth: u32) -> Term {
 }
 
 impl Kernel {
+    /// Test the names introduced by a successfully admitted block,
+    /// including recursors generated for nested occurrences.
+    pub(super) fn block_names_overlap(&self, i: &Inductive, taken: impl Fn(&str) -> bool) -> bool {
+        taken(&i.name)
+            || i.ctors.iter().any(|c| taken(&c.name))
+            || taken(&format!("{}.rec", i.name))
+            || (1..self.inductives[&i.name].blocks()).any(|k| taken(&format!("{}.rec_{k}", i.name)))
+    }
+
     fn name_taken(&self, n: &str) -> bool {
         self.definitions.contains_key(n)
             || self.checked_defs.contains_key(n)
@@ -376,7 +386,7 @@ impl Kernel {
         }
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
-        self.inductive_types.insert(i.name.clone(), ty);
+        Arc::make_mut(&mut self.inductive_types).insert(i.name.clone(), ty);
         let checked = self.admit_block(i, &param_types).and_then(|(ctors, aux)| {
             for k in 1..=aux.len() {
                 let n = format!("{}.rec_{k}", i.name);
@@ -387,14 +397,14 @@ impl Kernel {
             Ok((ctors, aux))
         });
         let (ctors, aux) = checked.inspect_err(|_| {
-            self.inductive_types.remove(&i.name);
+            Arc::make_mut(&mut self.inductive_types).remove(&i.name);
             // A retry may give the same type name a different telescope.
             self.inferred.clear();
         })?;
         for (k, c) in ctors.iter().enumerate() {
-            self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
+            Arc::make_mut(&mut self.ctor_of).insert(c.name.clone(), (i.name.clone(), k));
         }
-        self.inductives.insert(
+        Arc::make_mut(&mut self.inductives).insert(
             i.name.clone(),
             Admitted {
                 params: i.params,

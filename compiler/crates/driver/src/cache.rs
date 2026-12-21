@@ -21,7 +21,20 @@ pub(crate) struct SessionBodies {
     bodies: proverb_types::replay::ResidentBodies,
 }
 
+#[cfg(feature = "kv")]
+impl SessionBodies {
+    pub(super) fn portable_candidates(&self) -> Self {
+        Self {
+            context: self.context,
+            bodies: self.bodies.portable_candidates(),
+        }
+    }
+}
+
 pub struct TargetCache {
+    pub(crate) project_library: bool,
+    pub(crate) component_builder: Option<crate::restart::Plan>,
+    pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
@@ -52,18 +65,80 @@ pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_t
     proverb_elab::from_typed::FactSearch
 }
 
+// A rebuild can replace the path while this revision is running.
+// /proc/self/exe pins the running executable on Linux. A private scoped
+// pool lets BLAKE3 split the exact same stream across available CPUs.
+// Its workers have exited before Jitter can fork a test process.
+#[cfg(target_os = "linux")]
+fn parallel_image(path: &Path, workers: usize) -> Option<Digest> {
+    if workers < 2 {
+        return None;
+    }
+    rayon_core::ThreadPoolBuilder::new()
+        .num_threads(workers.min(4))
+        .build_scoped(
+            |worker| worker.run(),
+            |pool| pool.install(|| mapped_identity(path)),
+        )
+        .ok()?
+}
+
+#[cfg(target_os = "linux")]
+fn mapped_identity(path: &Path) -> Option<Digest> {
+    let mut hash = blake3::Hasher::new();
+    hash.update_mmap_rayon(path).ok()?;
+    Some(*hash.finalize().as_bytes())
+}
+
 pub(crate) fn compiler() -> Option<Digest> {
+    compiler_identity(false)
+}
+
+/// Called only on a scoped startup worker, before Jitter may fork.
+pub(crate) fn session_identity() -> Option<Digest> {
+    compiler_identity(true)
+}
+
+fn compiler_identity(_pooled: bool) -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
-        let mut hash = blake3::Hasher::new();
-        // A rebuild can replace the path while this revision is running.
         #[cfg(target_os = "linux")]
-        let image = File::open("/proc/self/exe").ok()?;
+        let path = Path::new("/proc/self/exe");
+        #[cfg(target_os = "linux")]
+        if let Some(digest) = if _pooled {
+            mapped_identity(path)
+        } else {
+            parallel_image(
+                path,
+                std::thread::available_parallelism().map_or(1, usize::from),
+            )
+        } {
+            return Some(digest);
+        }
         #[cfg(not(target_os = "linux"))]
-        let image = File::open(std::env::current_exe().ok()?).ok()?;
-        hash.update_reader(image).ok()?;
+        let path = std::env::current_exe().ok()?;
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(File::open(path).ok()?).ok()?;
         Some(*hash.finalize().as_bytes())
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn parallel_identity_matches_reader_and_detects_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("image");
+    let mut data = vec![42u8; 3 * 1024 * 1024 + 123];
+    fs::write(&path, &data).unwrap();
+    let first = parallel_image(&path, 4).unwrap();
+    assert_eq!(parallel_image(&path, 2), Some(first));
+    assert_eq!(first, *blake3::hash(&data).as_bytes());
+    assert_eq!(parallel_image(&path, 1), None);
+    data[12345] ^= 1;
+    fs::write(&path, &data).unwrap();
+    let second = parallel_image(&path, 2).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(second, *blake3::hash(&data).as_bytes());
 }
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
@@ -99,13 +174,76 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
+    pub(crate) fn component_key(&self, options: &Options, consumer: &str) -> Option<Digest> {
+        #[cfg(feature = "kv")]
+        {
+            self.db?.gravel()?;
+            let mut hash = blake3::Hasher::new();
+            hash.update(b"checked-components-v10");
+            hash.update(&self.configuration_context);
+            encode(
+                &mut hash,
+                &(consumer, options.release, options.backend.name()),
+            );
+            Some(*hash.finalize().as_bytes())
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = (options, consumer);
+            None
+        }
+    }
+
+    pub(crate) fn components(
+        &self,
+        key: Digest,
+        expected: Option<&str>,
+        sibling: Option<&std::sync::Arc<crate::restart::archive::Archive>>,
+    ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
+        #[cfg(feature = "kv")]
+        {
+            let db = self.db?;
+            crate::restart::archive::Archive::open(
+                key,
+                &db.read_pinned(key)?,
+                expected,
+                sibling,
+                move |id| db.read_pinned(id),
+            )
+        }
+        #[cfg(not(feature = "kv"))]
+        {
+            let _ = (key, expected, sibling);
+            None
+        }
+    }
+
+    pub(crate) fn publish_components(&self, _closed_library: bool) -> Option<String> {
+        #[cfg(feature = "kv")]
+        if let (Some((key, id, payload)), Some(db)) = (&self.pending_components, self.db) {
+            let puts = crate::restart::archive::pack(*key, payload, *id, _closed_library)
+                .into_iter()
+                .map(|(id, bytes)| (id, bytes.into()))
+                .collect();
+            return db
+                .try_publish(puts)
+                .then(|| blake3::Hash::from_bytes(*id).to_hex().to_string());
+        }
+        None
+    }
+
     // Archive-backed builds track every read for eviction. Only bypass
     // storage in the KV namespace, and never across a target change.
-    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+    pub(crate) fn begin_session(
+        &mut self,
+        _state: &mut SessionBodies,
+        _resolved: &proverb_resolve::Resolved,
+    ) {
         #[cfg(feature = "kv")]
         if self.db.is_some() {
             let state = _state;
             self.prior = Some(if state.context == self.item_context {
+                state.bodies.project_positions(_resolved);
                 std::mem::take(&mut state.bodies)
             } else {
                 *state = SessionBodies {
@@ -190,6 +328,9 @@ impl TargetCache {
         };
         Some(Self {
             prior: None,
+            pending_components: None,
+            project_library: false,
+            component_builder: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
             #[cfg(feature = "kv")]
@@ -583,7 +724,40 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
+#[cfg(feature = "kv")]
+impl proverb_types::replay::BodyReader for TargetCache {
+    fn read_bodies(&self, rows: &[(Identity, Identity, Digest)]) -> Option<Vec<Option<Vec<u8>>>> {
+        let db = self.db?;
+        let stage = "typed-body";
+        debug_assert!(Self::SEVERAL_STAGES.contains(&stage));
+        // Pending local writes take precedence, just as for single reads.
+        {
+            let groups = self.source.lock().unwrap();
+            if rows.iter().any(|&(archive, slot, revision)| {
+                groups
+                    .get(&(stage, archive))
+                    .is_some_and(|a| a.pending.contains_key(&(slot, revision)))
+            }) {
+                return None;
+            }
+        }
+        let keys = rows
+            .iter()
+            .map(|(archive, slot, revision)| {
+                crate::kv::key(&self.item_context, stage, archive, slot, revision)
+            })
+            .collect::<Vec<_>>();
+        db.runtime.block_on(db.gravel()?.read_many(&keys)).ok()
+    }
+}
+
 impl proverb_types::replay::SourceCache for TargetCache {
+    #[cfg(feature = "kv")]
+    fn body_reader(&self) -> Option<&dyn proverb_types::replay::BodyReader> {
+        self.db?.gravel()?;
+        Some(self)
+    }
+
     fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
         self.prior.as_ref()
     }

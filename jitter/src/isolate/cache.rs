@@ -1,4 +1,5 @@
 //! Keep a bounded hot set of templates. Eviction never retargets live tests.
+use super::factory::{Launch, Starting};
 use super::{Factory, Image, Limits, Pool};
 use crate::{Key, Revision, Snapshot, hash};
 use anyhow::{Context, Result, ensure};
@@ -27,22 +28,68 @@ pub struct ImageCache {
 /// Each call forks a fresh template before installing revision data.
 #[derive(Default)]
 pub struct ImageFactory {
-    worker: tokio::sync::Mutex<Option<Arc<Factory>>>,
+    worker: tokio::sync::Mutex<Worker>,
+}
+
+#[derive(Default)]
+enum Worker {
+    #[default]
+    Empty,
+    Starting(Starting),
+    Ready(Arc<Factory>),
 }
 
 impl ImageFactory {
-    async fn acquire(&self, pool: &Pool, limits: &Limits) -> Result<(Arc<Factory>, bool)> {
+    /// Optionally overlap blank worker initialization with compilation.
+    /// Dispatch no guest work. A mismatched or dead worker is discarded at
+    /// acquisition. Dropping the factory reaps an unused speculative worker.
+    pub fn prestart(
+        &self,
+        executable: impl Into<std::path::PathBuf>,
+        limits: &Limits,
+        timed: bool,
+    ) -> Result<bool> {
+        limits.validate()?;
+        let Ok(mut slot) = self.worker.try_lock() else {
+            return Ok(false);
+        };
+        if !matches!(*slot, Worker::Empty) {
+            return Ok(false);
+        }
+        let launch = Launch {
+            executable: executable.into(),
+            memory_bytes: limits.memory_bytes,
+            timed,
+        };
+        *slot = Worker::Starting(Starting::spawn(launch)?);
+        Ok(true)
+    }
+
+    pub(super) async fn acquire(
+        &self,
+        pool: &Pool,
+        limits: &Limits,
+    ) -> Result<(Arc<Factory>, bool)> {
         limits.validate()?;
         tokio::time::timeout(limits.prepare, async {
             let mut slot = self.worker.lock().await;
-            if let Some(factory) = slot
-                .as_ref()
-                .filter(|f| f.matches(pool, limits) && f.live())
+            let launch = Launch {
+                executable: pool.executable.clone(),
+                memory_bytes: limits.memory_bytes,
+                timed: pool.client.timings.is_some(),
+            };
+            if let Worker::Ready(factory) = &*slot
+                && factory.launch == launch
+                && factory.live()
             {
                 return Ok((factory.clone(), true));
             }
-            let factory = Arc::new(Factory::start(pool, limits).await?);
-            *slot = Some(factory.clone());
+            let (starting, prestarted) = match std::mem::take(&mut *slot) {
+                Worker::Starting(worker) if worker.matches(&launch) => (worker, true),
+                _ => (Starting::spawn(launch)?, false),
+            };
+            let factory = Arc::new(starting.finish(prestarted).await?);
+            *slot = Worker::Ready(factory.clone());
             Ok((factory, false))
         })
         .await

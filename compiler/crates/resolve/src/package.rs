@@ -252,7 +252,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -271,7 +271,7 @@ pub struct Item {
     pub constructor: bool,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -293,7 +293,7 @@ pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
     pub path: String,
-    pub text: String,
+    pub text: proverb_syntax::SourceText,
     pub parsed: Parsed,
     /// What derives generated after the written text, and where each
     /// generated item comes from.
@@ -307,11 +307,12 @@ impl File {
     /// The file as diagnostics show it: the written text only, with
     /// generated places shown where they come from.
     pub fn source(&self) -> proverb_syntax::Source<'_> {
-        proverb_syntax::Source::expanded(&self.path, &self.text, self.expansion.as_ref())
+        self.text
+            .diagnostic_source(&self.path, self.expansion.as_ref())
     }
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -328,7 +329,7 @@ pub struct PackageSource {
     /// what to put before a file's path in a message, so that it is a
     /// path the reader can open; empty for none
     pub shown_under: String,
-    pub files: Vec<(String, String)>,
+    pub files: Vec<(String, proverb_syntax::SourceText)>,
 }
 
 impl PackageSource {
@@ -386,7 +387,7 @@ impl PackageSource {
                     packages.len() - 1
                 }
             };
-            packages[at].files.push((rest.to_string(), body));
+            packages[at].files.push((rest.to_string(), body.into()));
         }
         packages
     }
@@ -443,14 +444,14 @@ impl PackageSource {
                 name: stem(path),
                 standard: false,
                 shown_under: dir,
-                files: vec![(name, std::fs::read_to_string(path)?)],
+                files: vec![(name, std::fs::read_to_string(path)?.into())],
             });
         }
         let mut files = Vec::new();
         fn visit(
             dir: &std::path::Path,
             prefix: &str,
-            files: &mut Vec<(String, String)>,
+            files: &mut Vec<(String, proverb_syntax::SourceText)>,
         ) -> std::io::Result<()> {
             let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
             entries.sort_by_key(|e| e.file_name());
@@ -460,7 +461,10 @@ impl PackageSource {
                 if path.is_dir() {
                     visit(&path, &format!("{prefix}{name}/"), files)?;
                 } else if path.extension().is_some_and(|e| e == "prvb") {
-                    files.push((format!("{prefix}{name}"), std::fs::read_to_string(&path)?));
+                    files.push((
+                        format!("{prefix}{name}"),
+                        std::fs::read_to_string(&path)?.into(),
+                    ));
                 }
             }
             Ok(())
@@ -476,7 +480,7 @@ impl PackageSource {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct World {
     /// Each package's manifest edges, by package: none for the standard
     /// library, and none at all for packages loaded without a manifest.
@@ -487,7 +491,7 @@ pub struct World {
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
-    pub items: Vec<Item>,
+    pub items: crate::positions::Items,
     /// every item of every module, by name: for the help that says which
     /// module declares a name that was not found
     pub by_name: HashMap<String, Vec<ItemId>>,
@@ -496,6 +500,7 @@ pub struct World {
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
+    #[serde(skip)]
     pub prelude: HashMap<&'static str, Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
@@ -526,7 +531,7 @@ pub struct World {
 }
 
 /// One block of a module with a spec, placed in the world.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct SpecBlockAt {
     pub kind: crate::organization::BlockKind,
     /// the file that holds the `spec mod` or `impl mod` declaration, and
@@ -941,7 +946,7 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+    pub(crate) fn find_prelude(&self) -> HashMap<&'static str, Def> {
         let mut found = HashMap::new();
         for &(name, module) in names::PRELUDE {
             let Some(m) = self.std_module(module) else {
@@ -1408,7 +1413,10 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
     })
 }
 
-pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+pub fn lang_attr(
+    decl: proverb_syntax::Node<'_>,
+    text: &(impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+) -> Option<String> {
     use proverb_syntax::Kind as K;
     decl.children()
         .filter(|c| c.kind() == K::Attr)

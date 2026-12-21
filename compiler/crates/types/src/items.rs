@@ -447,6 +447,10 @@ impl ImplSig {
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
+/// Clients inherit the library's overloads. A local trait implementation
+/// extends only the affected receiver, preserving candidate order.
+type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
+
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
@@ -461,6 +465,10 @@ pub struct Sigs {
     /// passes find of a declaration there reads only declarations there.
     #[serde(skip)]
     pub(crate) done_files: u32,
+    /// Function boundary paired with done_files. Keep this independent
+    /// of physical sharing, which can change after a mutable access.
+    #[serde(skip)]
+    pub(crate) done_fns: usize,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -496,7 +504,7 @@ pub struct Sigs {
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
     pub adts: crate::record::ItemTable<AdtSig>,
-    pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
+    pub fns: crate::function_table::Functions,
     pub traits: crate::record::ItemTable<TraitSig>,
     pub fn_of_item: crate::record::ItemTable<FnId>,
     #[serde(with = "local_functions")]
@@ -524,8 +532,7 @@ pub struct Sigs {
     #[serde(skip)]
     pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, Vec<ImplId>>,
     #[serde(skip)]
-    pub primitive_methods:
-        crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
+    pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -540,7 +547,74 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+/// Absolute diagnostics still live on signatures. Index their owners once
+/// per declaration environment, including defaults filled in another file.
+#[derive(Default)]
+pub(crate) struct PositionIndex {
+    data: FastMap<FileId, Vec<ItemId>>,
+    anchors: std::sync::Arc<Vec<u32>>,
+    filled: FastMap<FileId, Vec<(usize, usize)>>,
+}
+
+impl PositionIndex {
+    pub(crate) fn new(sigs: &Sigs, first: usize, resolved: &Resolved) -> Self {
+        let mut index = Self::default();
+        for (&id, a) in &sigs.adts {
+            index.data.entry(a.file).or_default().push(id);
+        }
+        let fns = &sigs.fns;
+        let mut anchors = vec![0; first];
+        for (i, f) in fns.indexed_from(first) {
+            anchors.push(
+                resolved
+                    .world
+                    .file(f.file)
+                    .parsed
+                    .tree
+                    .node(f.node)
+                    .span()
+                    .start,
+            );
+            for (j, d) in f.filled.iter().enumerate() {
+                index.filled.entry(d.file).or_default().push((i, j));
+            }
+        }
+        index.anchors = std::sync::Arc::new(anchors);
+        index
+    }
+}
+
 impl Sigs {
+    /// Resolution certifies that only function and data headers can move.
+    /// All other signature columns are indexed by nodes or declarations.
+    pub(crate) fn project_positions(
+        &mut self,
+        change: proverb_resolve::Displacement,
+        index: &PositionIndex,
+        resolved: &Resolved,
+    ) -> Option<()> {
+        if !change.moves_bytes() {
+            return Some(());
+        }
+        for id in index.data.get(&change.file()).into_iter().flatten() {
+            let a = self.adts.get_mut(id)?;
+            a.class_span = change.project(a.class_span)?;
+            for f in &mut a.fields {
+                f.span = change.project(f.span)?;
+            }
+            for v in &mut a.variants {
+                v.span = change.project(v.span)?;
+            }
+        }
+        self.fns.project(
+            index.anchors.clone(),
+            change.file(),
+            resolved.world.file(change.file()).parsed.tree.clone(),
+            index.filled.get(&change.file()).map_or(&[], Vec::as_slice),
+            change,
+        )
+    }
+
     /// Save only the columns of a portable file shard. In particular,
     /// never pin the revision's short-head index or derived lookup tables.
     pub(crate) fn for_replay(&self) -> Self {
@@ -589,6 +663,11 @@ impl Sigs {
             Kind::Adt(id, _) => self.adts.get(&id).is_some_and(|d| d.logical),
             _ => false,
         }
+    }
+
+    /// Only the suffix still needs declaration diagnostics.
+    pub(crate) fn pending_functions(&self) -> impl Iterator<Item = &FnSig> {
+        self.fns.indexed_from(self.done_fns).map(|(_, f)| f)
     }
 
     /// Whether the passes over every declaration have been through `file`.
@@ -759,7 +838,7 @@ impl<'r> Reader<'r> {
 
     /// A file's text, for the text of its nodes: reading a node records
     /// the declaration that holds it ([`Reader::node`]).
-    pub fn text(&self, file: FileId) -> &'r str {
+    pub fn text(&self, file: FileId) -> &'r proverb_syntax::SourceText {
         &self.resolved.world.file(file).text
     }
 
@@ -2966,7 +3045,7 @@ pub(crate) fn collect_with_cache(
     // associates top-level and foreign declarations with items. Methods
     // and block locals have no item at their declaration node.
     let first = prefix.map_or(0, |p| p.sigs.fns.len());
-    for (i, f) in sigs.fns.unrecorded().iter().enumerate().skip(first) {
+    for (i, f) in sigs.fns.indexed_from(first) {
         if let Some(item) = sigs.identities.item_at(f.file, f.node) {
             sigs.fn_of_item.insert(item, FnId(i as u32));
         }
@@ -2988,6 +3067,7 @@ impl Merged {
     pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
         let files = resolved.world.files.len();
         sigs.done_files = files as u32;
+        sigs.done_fns = sigs.fns.len();
         sigs.fns.freeze();
         sigs.impls.freeze();
         // what the passes' queries met: a program's are its own
@@ -3044,7 +3124,14 @@ fn collect_merged(
     // what collecting a file may record reads no signatures
     let empty = Sigs::default();
     let current = cache.map(|(_, revisions)| {
-        crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
+        crate::keys::Current::new(
+            resolved,
+            revisions,
+            &empty,
+            [0; 32],
+            false,
+            Default::default(),
+        )
     });
     let cache = cache.map(|(cache, _)| cache);
     let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {
@@ -3244,7 +3331,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
-    runtime_parameters_in_logic(&mut sigs, done);
+    runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
@@ -3256,9 +3343,9 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
+fn runtime_parameters_in_logic(sigs: &mut Sigs) {
     let mut found = Vec::new();
-    for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
+    for f in sigs.pending_functions().filter(|f| f.logic) {
         let logical = |i: u32| -> bool {
             let Some(g) = f.generics.get(i as usize) else {
                 return true;
@@ -4241,7 +4328,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                 (&tr.methods, Some(implementation))
             });
             for &f in methods {
-                let name = out.fns[f.0 as usize].name.clone();
+                let name = out.fns.name(f.0 as usize).to_owned();
                 if let Kind::Adt(adt, _) = head {
                     out.adt_methods
                         .entry(adt)
@@ -4250,9 +4337,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                         .or_default()
                         .push((implementation, (f, owner)));
                 } else {
-                    out.primitive_methods
-                        .entry(head)
-                        .or_default()
+                    std::sync::Arc::make_mut(out.primitive_methods.entry(head).or_default())
                         .entry(name)
                         .or_default()
                         .push((f, owner));
@@ -4746,7 +4831,6 @@ fn function(
         })
         .collect();
     let logical_tys = logical_tys(&mut lower, file, &generics);
-    let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         inherited_generics: outer.len(),
         needs,
@@ -4779,8 +4863,7 @@ fn function(
         filled,
         restated_by: None,
         restates: None,
-    });
-    id
+    })
 }
 
 /// Whether the binder at `(depth, i)` occurs in `ty` outside a projection,
@@ -4932,4 +5015,10 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         _ => return ty,
     };
     store.mk(kind)
+}
+
+impl Merged {
+    pub(crate) fn signatures(&self) -> &Sigs {
+        &self.sigs
+    }
 }

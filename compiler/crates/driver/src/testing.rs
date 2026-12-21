@@ -38,12 +38,31 @@ pub struct Test {
     ignored: bool,
 }
 
+#[derive(Clone)]
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,
     report_start: u32,
     name: String,
     span: Span,
+}
+
+impl ReportWrapper {
+    pub(super) fn address(&mut self, tree: &proverb_syntax::Tree) {
+        self.declaration = tree.address(self.declaration);
+    }
+    pub(super) fn project(
+        &mut self,
+        edit: proverb_syntax::tree::TokenEdit,
+        body: Option<proverb_syntax::tree::BodyEdit>,
+    ) {
+        if let Some(body) = body {
+            self.declaration = body.index(self.declaration);
+        }
+        let relative = self.report_start - self.span.start;
+        self.span = edit.span(self.span);
+        self.report_start = self.span.start + relative;
+    }
 }
 
 /// The wrappers of each file of the package being compiled, in order.
@@ -67,12 +86,14 @@ fn wrappers_of<'a>(
     }
 }
 
+pub(super) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
+
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
 ) -> Result<ReportWrappers> {
-    let prefix = "proverb_test_bridge_";
+    let prefix = BRIDGE_PREFIX;
     let mut used = std::collections::HashSet::new();
     for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
         for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
@@ -151,7 +172,7 @@ pub fn add_report_wrappers(
                 )));
             }
             parsed.tree.append_items(&generated.tree, text.len() as u32);
-            text.push_str(&suffix);
+            text.append_generated(&suffix);
         }
         wrappers.push(module_wrappers);
     }
@@ -196,7 +217,7 @@ pub fn wrapper_failure(
 }
 
 /// `#[test(ignore)]` or `#[test(ignore = "reason")]` (`test.selection`).
-fn ignored_test(item: Node<'_>, text: &str) -> bool {
+fn ignored_test(item: Node<'_>, text: &proverb_syntax::SourceText) -> bool {
     item.children()
         .filter(|child| child.kind() == Kind::Attr)
         .filter(|attr| {
@@ -210,7 +231,7 @@ fn ignored_test(item: Node<'_>, text: &str) -> bool {
         })
 }
 
-fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
+fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
             && child
@@ -598,7 +619,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     Ok((options, flags))
 }
 
-pub fn command(args: &[String]) -> ExitCode {
+pub fn command(args: &[String], main_ns: Option<u64>) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         #[cfg(feature = "jitter")]
@@ -615,7 +636,7 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     };
     if flags.session {
-        return session::serve(&options, &flags);
+        return session::serve(&options, &flags, main_ns);
     }
     let mut timings = Timings::new();
     let result = run(&options, &flags, &mut timings, None);
@@ -636,6 +657,44 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
             ExitCode::FAILURE
         }
     }
+}
+
+/// The test frontend needs production's portable type candidates and
+/// archive pages, but no result from verification. Split the job budget
+/// until both lanes finish. Only production can publish during this window.
+fn overlap(
+    production: &Options,
+    target: &Options,
+    timings: &mut Timings,
+    verify: impl FnOnce(&Options, &mut Timings) -> Result<()>,
+    load: impl FnOnce(&Options, &mut Timings) -> Result<pipeline::Loaded> + Send,
+) -> Result<Option<pipeline::Loaded>> {
+    let workers = proverb_work::workers(production.threads);
+    let mut test = target.clone();
+    test.threads = workers / 2;
+    let mut prod = production.clone();
+    prod.threads = workers - test.threads;
+    let mut work = timings.sibling();
+    thread::scope(|scope| {
+        let worker = thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn_scoped(scope, move || {
+                work.mark("start");
+                let outcome = pipeline::Diagnostics::collect(|| load(&test, &mut work));
+                work.mark("test-load");
+                (outcome, work)
+            });
+        let Ok(worker) = worker else {
+            verify(production, timings)?;
+            return Ok(None);
+        };
+        let production = verify(&prod, timings);
+        let ((outcome, diagnostics), work) = worker.join().expect("test frontend panicked");
+        production?;
+        timings.join_sibling(work);
+        diagnostics.publish();
+        outcome.map(Some)
+    })
 }
 
 fn run(
@@ -672,6 +731,13 @@ fn run(
     // Production and test targets have separate feature unions. Validate both
     // before filtering or launching any target.
     if let Some(session) = live.as_deref_mut() {
+        if session.modules.pinned() && (production.len() != 1 || targets.len() != 1) {
+            return Err(Failure::new(
+                903,
+                "saved edits require one production and test target",
+                "Select one library.",
+            ));
+        }
         session.retain(production.iter().chain(&targets));
     }
     // Share only across adjacent loads. A live target keeps its own
@@ -679,8 +745,11 @@ fn run(
     let multiple = production.len() + targets.len() > 1;
     let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
     let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
+    timings.mark("manifest");
+    let mut sibling = None;
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
+        timings.mark("production-graph");
         for (root, config) in production.iter().enumerate() {
             let package = PackageInput {
                 resolution: &resolution,
@@ -695,20 +764,72 @@ fn run(
                 live.as_deref_mut(),
                 growth.as_mut(),
             )?;
-            check(
-                &mut loaded.core,
-                &loaded.metadata,
-                config,
-                timings,
-                live.as_deref_mut(),
-                library.as_ref(),
-                flags,
-            )?;
+            timings.mark("production-load");
+            // Only a first, pinned revision has one immutable source and
+            // exactly one sibling. Keep ordinary, serial and audit paths intact.
+            let fork = live
+                .as_deref_mut()
+                .filter(|s| {
+                    s.modules.pinned()
+                        && proverb_work::workers(config.threads) > 1
+                        && !config.verify_incremental
+                        && !config.types
+                        && !config.core
+                        && config.trust_report.is_none()
+                        && std::env::var_os("PROVERB_WIDE_READS").is_none()
+                })
+                .map(|s| s.take_frontend(&targets[0]));
+            let mut verify = |options: &Options, timings: &mut Timings| {
+                check(
+                    &mut loaded.core,
+                    &loaded.metadata,
+                    options,
+                    timings,
+                    live.as_deref_mut(),
+                    library.as_ref(),
+                    flags,
+                )?;
+                timings.mark("production-check");
+                Ok::<_, Failure>(())
+            };
+            if let Some(mut frontend) = fork {
+                let target = &targets[0];
+                let result = overlap(config, target, timings, verify, |test, work| {
+                    let graph = PackageGraph::load(std::slice::from_ref(test), &resolution)?;
+                    work.mark("test-graph");
+                    pipeline::load_in(
+                        test,
+                        work,
+                        &mut inputs,
+                        Some(PackageInput {
+                            resolution: &resolution,
+                            graph: &graph,
+                            root: 0,
+                        }),
+                        Some((flags, &mut frontend)),
+                        growth.as_mut(),
+                        pipeline::Consumer::TestRunner,
+                    )
+                });
+                let session = live.as_deref_mut().unwrap();
+                if result.is_err() {
+                    // A rejected speculative request cannot seed a later edit.
+                    session.modules.finish(true);
+                } else {
+                    session.target(target).frontend = frontend;
+                }
+                sibling = result?;
+            } else {
+                verify(config, timings)?;
+            }
         }
     }
     let mut pending = Vec::new();
-    if !targets.is_empty() {
+    if let Some(loaded) = sibling {
+        pending.push((loaded, targets.pop().unwrap(), directories.pop().unwrap()));
+    } else if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
+        timings.mark("test-graph");
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
             let package = PackageInput {
                 resolution: &resolution,
@@ -723,6 +844,7 @@ fn run(
                 live.as_deref_mut(),
                 growth.as_mut(),
             )?;
+            timings.mark("test-load");
             pending.push((loaded, config, directory));
         }
     }
@@ -737,6 +859,7 @@ fn run(
             library.as_ref(),
             flags,
         )?;
+        timings.mark("test-check");
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
     drop(growth);
@@ -922,6 +1045,7 @@ fn load(
         Some(package),
         live.map(|session| (session.flags, &mut session.target(options).frontend)),
         growth,
+        pipeline::Consumer::TestRunner,
     )
 }
 
@@ -936,7 +1060,7 @@ fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
     };
     let program = &mut input.program;
     for test in tests {
-        let Some(i) = program.fns.iter().position(|(n, _)| *n == test.path) else {
+        let Some(i) = program.fns.names().position(|n| *n == test.path) else {
             continue;
         };
         if program.fns[i].1.params.is_empty() {
@@ -982,9 +1106,14 @@ fn check(
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
-    host_test_entries(input, &loaded.tests)?;
+    let mut target = live.map(|session| session.target(options));
+    let indices = if let Some(state) = &mut target {
+        state.bridge_slots(input, &loaded.tests, timings)?
+    } else {
+        host_test_entries(input, &loaded.tests)?;
+        bridge_indices(&loaded.tests, input.program.fns.names().map(String::as_str))?
+    };
     let fns = &input.program.fns;
-    let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
     for (test, i) in loaded.tests.iter().zip(&indices) {
         proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
             .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
@@ -1000,10 +1129,16 @@ fn check(
         }
         Ok(())
     };
-    if let Some(session) = live {
-        return session
-            .target(options)
-            .check(input, loaded, options, timings, flags, validate);
+    // Both consumers must finish checking, erasure and interface
+    // validation before future requests can reuse disconnected components.
+    if let Some(state) = target {
+        let (verified, closed) = state.check(input, loaded, options, timings, flags, validate)?;
+        let id = loaded
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.publish_components(closed));
+        state.frontend.modules.published(id, options.test_build);
+        return Ok(verified);
     }
     let checked = crate::build::check_chapter13(
         &input.source,
@@ -1042,6 +1177,11 @@ fn check(
             proverb_codegen::VerifiedProgram::new(ir, options.threads)
         })
         .map_err(backend_error)
+        .inspect(|_| {
+            if let Some(cache) = &loaded.cache {
+                cache.publish_components(false);
+            }
+        })
 }
 
 fn run_target(
@@ -1065,6 +1205,7 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
+    timings.mark("selection");
     let runner = build(loaded, checked, tests, options, flags, &scratch, timings)?;
     if flags.no_run {
         if flags.json {
@@ -1086,6 +1227,7 @@ fn run_target(
     #[cfg(feature = "jitter")]
     let test_names = &loaded.tests;
     let next = AtomicUsize::new(0);
+    timings.mark("runner-ready");
     let (mut results, children) = timings.measure("test-children", || {
         thread::scope(|scope| {
             let mut workers = vec![];
@@ -1147,6 +1289,7 @@ fn run_target(
             (results, timings)
         })
     });
+    timings.mark("children");
     timings.work("test-startup-work", children.startup.as_secs_f64() * 1000.0);
     timings.work(
         "test-execution-work",
@@ -1157,11 +1300,12 @@ fn run_target(
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
             image
-                .finish(timings)
+                .finish(&flags.resources, timings)
                 .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
             false // isolated diagnostics arrive with the outcome
         }
     };
+    timings.mark("runner-finish");
     results.sort_by_key(|(i, _, _)| *i);
     let mut failures = 0;
     for (i, outcome, duration) in results {
@@ -1212,6 +1356,7 @@ fn run_target(
                     "stderr": captures.as_ref().map(|(_, err)| err),
                 }),
             );
+            timings.mark("report");
         } else {
             match outcome {
                 Ok(None) => println!("test {name} ... ok"),
@@ -1276,8 +1421,13 @@ fn build(
     if !(use_jitter && options.verify_incremental)
         && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
     {
+        timings.mark("aot-reuse");
         return Ok(Runner::Aot(cached));
     }
+    timings.stages.push(serde_json::json!({
+        "stage":"runner-lookup", "ms":0.0, "toolchain_probed":artifacts.probed_toolchain(),
+    }));
+    timings.mark("runner-lookup");
     let interface = checked.interface();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
@@ -1301,6 +1451,7 @@ fn build(
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
         .map_err(|error| crate::build::preparation_error(error, loaded, options))?;
+    timings.mark("runtime-closure");
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
@@ -1309,19 +1460,19 @@ fn build(
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
         let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
-        if let Some(image) = timings
-            .measure("jitter-prepare", || {
-                crate::jit::Runner::prepare(
-                    &_flags.resources,
-                    checked,
-                    &prepared,
-                    &wanted,
-                    &native,
-                    jobs,
-                    timeout,
-                )
-            })
-            .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
+        let started = std::time::Instant::now();
+        let result = crate::jit::Runner::prepare(
+            &_flags.resources,
+            checked,
+            &prepared,
+            &wanted,
+            &native,
+            (jobs, timeout),
+            timings,
+        );
+        timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);
+        if let Some(image) =
+            result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {
             return Ok(Runner::Jitter(image));
         }
@@ -1378,7 +1529,9 @@ fn build(
         source.push_str("};\n");
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
+    timings.mark("aot-objects");
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
+    timings.mark("aot-link");
     Ok(Runner::Aot((executable, tests.to_vec())))
 }
 
@@ -1501,6 +1654,43 @@ struct ChildTimings {
     execution: Duration,
 }
 
+// A pidfd becomes readable on exit without taking ownership of the
+// status. Always go back through Child::try_wait, including after a
+// signal or timeout, so one path decides the result and reaps the child.
+#[cfg(target_os = "linux")]
+fn exit_notification(child: &std::process::Child, remaining: Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    let Ok(timeout) = remaining.try_into() else {
+        return false;
+    };
+    let Ok(fd) = pidfd_open(Pid::from_child(child), PidfdFlags::empty()) else {
+        return false;
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    match poll(&mut fds, Some(&timeout)) {
+        Ok(0) | Err(rustix::io::Errno::INTR) => true,
+        Ok(_) => fds[0].revents().contains(PollFlags::IN),
+        Err(_) => false,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn child_notification_leaves_status_for_the_runner() {
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let supported = exit_notification(&child, Duration::ZERO);
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    if supported {
+        assert!(exit_notification(&child, Duration::from_secs(5)));
+        assert!(child.try_wait().unwrap().unwrap().success());
+    } else {
+        assert!(child.wait().unwrap().success());
+    }
+}
+
 fn child(
     executable: &Path,
     selection: usize,
@@ -1559,13 +1749,19 @@ fn child(
                 ));
             }
         }
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
             timings.execution += since_spawn;
             return Ok(Some(TestFailure::Process("timeout".into())));
         }
-        thread::sleep(Duration::from_millis(5));
+        #[cfg(target_os = "linux")]
+        if exit_notification(&child, remaining) {
+            continue;
+        }
+        // Older kernels and hosts where pidfds are unavailable.
+        thread::sleep(remaining.min(Duration::from_millis(5)));
     };
     timings.execution += execution.elapsed();
     if !status.success() {

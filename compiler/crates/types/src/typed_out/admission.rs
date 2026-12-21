@@ -34,7 +34,12 @@ pub fn declaration_errors(
         }
     }
     let mut untrusted = HashSet::new();
-    for (i, f) in checked.sigs.fns.iter().enumerate() {
+    let first = if world.client_package().is_some() {
+        checked.sigs.done_fns
+    } else {
+        0
+    };
+    for (i, f) in checked.sigs.fns.indexed_from(first) {
         if world.beside_std(f.file) || f.restated_by.is_some() || f.trait_owner.is_some() {
             continue;
         }
@@ -70,7 +75,7 @@ pub fn declaration_errors(
         // evidence from every call, including on typed replay. Body maps
         // need not enumerate call sites in source order.
         let mut uses = std::collections::BTreeMap::<u32, Vec<_>>::new();
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
+        for (i, f) in checked.sigs.fns.indexed_from(first) {
             if world.beside_std(f.file) {
                 continue;
             }
@@ -150,4 +155,53 @@ pub fn declaration_errors(
     }
     errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
     errors
+}
+
+/// A clean declaration check can advance across direct body replacements.
+/// Imports inspect all call sites and initializers contribute their own
+/// obligations, so either requires ordinary validation.
+#[derive(Default)]
+pub struct DeclarationSession(Option<crate::ExportVersion>);
+
+impl DeclarationSession {
+    pub fn check(
+        &mut self,
+        resolved: &Resolved,
+        checked: &crate::Checked,
+    ) -> (Vec<(FileId, Diagnostic)>, bool) {
+        if let Some(previous) = self.0.take()
+            && checked.export_revision.same_headers
+            && let Some(changes) = checked.replacements(&previous)
+            && changes.iter().all(|change| {
+                let (file, node) = change.site;
+                resolved
+                    .world
+                    .file(file)
+                    .parsed
+                    .tree
+                    .node(node)
+                    .child(K::Block)
+                    .is_some_and(|block| !crate::check::elided(block))
+            })
+        {
+            self.0 = Some(checked.export_version());
+            return (Vec::new(), true);
+        }
+        let errors = declaration_errors(resolved, checked);
+        let world = &resolved.world;
+        if errors.is_empty()
+            && checked
+                .sigs
+                .values
+                .keys()
+                .all(|id| world.beside_std(world.item(*id).file))
+            && world.files.iter().enumerate().all(|(i, f)| {
+                world.beside_std(FileId(i as u32))
+                    || f.parsed.tree.root().child(K::ForeignBlock).is_none()
+            })
+        {
+            self.0 = Some(checked.export_version());
+        }
+        (errors, false)
+    }
 }

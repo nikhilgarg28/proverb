@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ModuleInput {
     pub logical_path: Vec<String>,
     pub physical_path: PathBuf,
@@ -22,14 +22,14 @@ pub struct ModuleInput {
 }
 
 /// The two blocks of a module with a spec (`mod.spec`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Spec,
     Implementation,
 }
 
 /// A `spec mod` or `impl mod` declaration, as the loader found it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecBlock {
     pub kind: BlockKind,
     /// the entry (of `OrganizedCrate::modules`) whose item list declares it
@@ -42,7 +42,7 @@ pub struct SpecBlock {
     pub unloaded: Option<Unloaded>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unloaded {
     NoSpec,
     SecondImplementation,
@@ -56,7 +56,138 @@ pub struct OrganizedCrate {
     pub modules: Vec<ModuleInput>,
 }
 
+/// A physical root can reuse its selected syntax. External modules are
+/// always rediscovered before reusing the root in a multi-file package. Paths
+/// and package boundaries are still checked by Loader::file on every read.
+/// A tree from a different configuration is never substituted.
+#[derive(Default)]
+pub struct RootProjection {
+    prior: Option<Projection>,
+    leaves: BTreeMap<PathBuf, Leaf>,
+    external_hits: usize,
+    external_misses: usize,
+    reused: bool,
+}
+
+// Only clean external files with no selected module declarations.
+// Keep exactly one generation. Visibility inside a leaf depends on its
+// logical path, while its parent supplies the current declaration span.
+struct Leaf {
+    logical: Vec<String>,
+    text: proverb_syntax::SourceText,
+    raw: proverb_syntax::Tree,
+    configuration: Configuration,
+    parsed: Parsed,
+}
+
+struct Projection {
+    // Keep declarations for rediscovery even though module_items strips them.
+    external: Option<Parsed>,
+    raw: proverb_syntax::Tree,
+    configuration: Configuration,
+    module: ModuleInput,
+    parsed: Parsed,
+}
+
+impl Projection {
+    fn advance(&mut self, raw: &proverb_syntax::Tree) -> bool {
+        if self.raw.shares_layout(raw) {
+            return true;
+        }
+        let project = |mut parsed: Parsed| {
+            let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
+                (edit, parsed.tree.project_edit(edit))
+            } else {
+                let body = raw.body_since(&self.raw)?;
+                (body.bytes(), raw.project_body(&self.raw, &parsed.tree))
+            };
+            parsed.tree = tree?;
+            if let Some(ordinals) = &mut parsed.ordinals {
+                for (start, _) in std::sync::Arc::make_mut(ordinals) {
+                    *start = edit.span(Span::new(*start, *start)).start;
+                }
+            }
+            Some(parsed)
+        };
+        let Some(parsed) = project(self.parsed.clone()) else {
+            return false;
+        };
+        if let Some(items) = &self.external {
+            let Some(items) = project(items.clone()) else {
+                return false;
+            };
+            self.external = Some(items);
+        }
+        self.parsed = parsed;
+        self.raw = raw.clone();
+        true
+    }
+}
+
+impl RootProjection {
+    /// Reused and recomputed external file projections on the last read.
+    pub fn external_work(&self) -> (usize, usize) {
+        (self.external_hits, self.external_misses)
+    }
+
+    pub fn reused(&self) -> bool {
+        self.reused
+    }
+
+    /// The parser must pair each raw tree with its exact source. Share
+    /// arrays between distinct texts only through syntax::reparse_module,
+    /// which preserves them solely for integer expression edits.
+    pub fn read(
+        &mut self,
+        package: &Path,
+        root: &Path,
+        name: &str,
+        cfg: &Configuration,
+        mut parse: impl FnMut(&Path, &str) -> Parsed,
+    ) -> io::Result<OrganizedCrate> {
+        self.read_with(
+            package,
+            root,
+            name,
+            cfg,
+            |path| fs::read_to_string(path).map(Into::into),
+            |path, text| parse(path, text),
+        )
+    }
+
+    /// Read a request's source snapshot after the ordinary path checks.
+    pub fn read_with(
+        &mut self,
+        package: &Path,
+        root: &Path,
+        name: &str,
+        cfg: &Configuration,
+        mut read: impl FnMut(&Path) -> io::Result<proverb_syntax::SourceText>,
+        mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
+    ) -> io::Result<OrganizedCrate> {
+        self.reused = false;
+        self.external_hits = 0;
+        self.external_misses = 0;
+        load(
+            package.canonicalize()?,
+            root,
+            name,
+            None,
+            cfg,
+            &mut parse,
+            false,
+            Some(self),
+            Some(&mut read),
+        )
+    }
+}
+
+type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<proverb_syntax::SourceText>;
+
 struct Loader<'a> {
+    read: Option<SourceReader<'a>>,
+    projection: Option<&'a mut RootProjection>,
+    prior_leaves: BTreeMap<PathBuf, Leaf>,
     package: PathBuf,
     embedded: Option<BTreeMap<PathBuf, String>>,
     configuration: &'a Configuration,
@@ -66,8 +197,8 @@ struct Loader<'a> {
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
-    texts: BTreeMap<PathBuf, String>,
-    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
+    texts: BTreeMap<PathBuf, proverb_syntax::SourceText>,
+    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
     /// the entry declaring the module whose items are loaded next, and the
     /// module's name there
     declaring: Option<(usize, Span)>,
@@ -147,14 +278,63 @@ impl Loader<'_> {
             Some(text) => text.clone(),
             None => {
                 let text = match &self.embedded {
-                    Some(files) => files[&canonical].clone(),
-                    None => fs::read_to_string(&canonical)?,
+                    Some(files) => files[&canonical].clone().into(),
+                    None => match &mut self.read {
+                        Some(read) => read(&canonical)?,
+                        None => fs::read_to_string(&canonical)?.into(),
+                    },
                 };
                 self.texts.insert(canonical.clone(), text.clone());
                 text
             }
         };
-        let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
+        let raw = (self.parse)(&canonical, &text);
+        let root = logical.is_empty() && self.ancestors.is_empty() && raw.diags.is_empty();
+        // Rediscover paths and read the current source before consulting
+        // previous selection. A shared layout alone permits token edits.
+        let external = !self.ancestors.is_empty() && block.is_none() && self.projection.is_some();
+        let cacheable = external && raw.diags.is_empty() && raw.ordinals.is_none();
+        if external && let Some(session) = &mut self.projection {
+            if cacheable
+                && let Some((path, old)) = self.prior_leaves.remove_entry(file)
+                && old.logical == logical
+                && old.configuration == *self.configuration
+                && old.raw.shares_layout(&raw.tree)
+                && old.text == text
+            {
+                session.external_hits += 1;
+                let parsed = old.parsed.clone();
+                session.leaves.insert(path, old);
+                self.register(&logical, file, &text, visibility, None)?;
+                self.out.parsed.push(parsed);
+                return Ok(());
+            }
+            session.external_misses += 1;
+        }
+        let mut selected = None;
+        if root
+            && let Some(session) = &mut self.projection
+            && let Some(old) = &mut session.prior
+            && old.module.physical_path == file
+            && old.configuration == *self.configuration
+            && old.advance(&raw.tree)
+        {
+            if let Some(items) = &old.external {
+                selected = Some(items.clone());
+            } else {
+                self.out
+                    .source
+                    .files
+                    .push((file.display().to_string(), text));
+                self.out.modules.push(old.module.clone());
+                self.out.parsed.push(old.parsed.clone());
+                session.reused = true;
+                return Ok(());
+            }
+        }
+        let layout = raw.tree.clone();
+        let reused = selected.is_some();
+        let parsed = selected.unwrap_or_else(|| select(raw, &text, self.configuration));
         let embedded_manifest = parsed
             .tree
             .root()
@@ -167,6 +347,7 @@ impl Loader<'_> {
                 file.display()
             )));
         }
+        let entry = self.out.modules.len();
         self.ancestors.push(canonical);
         let result = self.items(
             &text,
@@ -180,13 +361,107 @@ impl Loader<'_> {
             block,
         );
         self.ancestors.pop();
+        if cacheable
+            && result.is_ok()
+            && parsed.diags.is_empty()
+            && self.out.modules.len() == entry + 1
+            && parsed
+                .tree
+                .root()
+                .children()
+                .all(|n| !n.kind().is_module_declaration())
+            && let Some(session) = &mut self.projection
+        {
+            session.leaves.insert(
+                file.to_owned(),
+                Leaf {
+                    logical: self.out.modules[entry].logical_path.clone(),
+                    text,
+                    raw: layout.clone(),
+                    configuration: self.configuration.clone(),
+                    parsed: self.out.parsed[entry].clone(),
+                },
+            );
+        }
+        if root && let Some(session) = &mut self.projection {
+            // Selection strips module declarations. Preserve the body edit
+            // on that selected root only after ordinary file discovery.
+            // Never project across an inline module or a spec block.
+            let modules = || {
+                parsed
+                    .tree
+                    .root()
+                    .children()
+                    .filter(|n| n.kind().is_module_declaration())
+            };
+            let external = self.out.modules.len() > 1;
+            let eligible = result.is_ok()
+                && parsed.diags.is_empty()
+                && modules()
+                    .all(|m| m.kind() == Kind::ModItem && m.child(Kind::ItemList).is_none())
+                && (external || modules().count() == 0);
+            if eligible
+                && external
+                && let Some(old) = &mut session.prior
+                && reused
+                && old.module == self.out.modules[0]
+            {
+                self.out.parsed[0] = old.parsed.clone();
+                session.reused = true;
+                return result;
+            }
+            session.prior = eligible.then(|| Projection {
+                external: external.then_some(parsed),
+                raw: layout,
+                configuration: self.configuration.clone(),
+                parsed: self.out.parsed[0].clone(),
+                module: self.out.modules[0].clone(),
+            });
+        }
         result
+    }
+
+    // Apply discovery constraints and attach current parent metadata
+    // even when the selected leaf has already been validated.
+    fn register(
+        &mut self,
+        logical: &[String],
+        file: &Path,
+        text: &proverb_syntax::SourceText,
+        visibility: Vis,
+        block: Option<SpecBlock>,
+    ) -> io::Result<usize> {
+        if logical.len() >= 256 {
+            return Err(invalid("module nesting exceeds 255 levels"));
+        }
+        // the blocks of a module with a spec are paired, and reported, by
+        // `mod.spec`; a plain module is declared once
+        if block.is_none() && !self.definitions.insert(logical.to_vec()) {
+            return Err(invalid(format!(
+                "module {} is declared twice",
+                logical.join("::")
+            )));
+        }
+        self.out
+            .source
+            .files
+            .push((file.display().to_string(), text.clone()));
+        let entry = self.out.modules.len();
+        let declared_in = self.declaring.take();
+        self.out.modules.push(ModuleInput {
+            logical_path: logical.to_vec(),
+            physical_path: file.to_path_buf(),
+            visibility,
+            declared_in,
+            block,
+        });
+        Ok(entry)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn items(
         &mut self,
-        text: &str,
+        text: &proverb_syntax::SourceText,
         parsed: &Parsed,
         items: Node<'_>,
         file: &Path,
@@ -196,21 +471,7 @@ impl Loader<'_> {
         include_diagnostics: bool,
         block: Option<SpecBlock>,
     ) -> io::Result<()> {
-        if logical.len() >= 256 {
-            return Err(invalid("module nesting exceeds 255 levels"));
-        }
-        // the blocks of a module with a spec are paired, and reported, by
-        // `mod.spec`; a plain module is declared once
-        if block.is_none() && !self.definitions.insert(logical.clone()) {
-            return Err(invalid(format!(
-                "module {} is declared twice",
-                logical.join("::")
-            )));
-        }
-        self.out
-            .source
-            .files
-            .push((file.display().to_string(), text.into()));
+        let entry = self.register(&logical, file, text, visibility, block)?;
         let tree = parsed.tree.module_items(items);
         if parsed.diags.is_empty() {
             for modifier in tree.all().filter(|n| n.kind() == Kind::Vis) {
@@ -226,15 +487,6 @@ impl Loader<'_> {
             },
             comments: vec![],
             ordinals: parsed.ordinals.clone(),
-        });
-        let entry = self.out.modules.len();
-        let declared_in = self.declaring.take();
-        self.out.modules.push(ModuleInput {
-            logical_path: logical.clone(),
-            physical_path: file.to_path_buf(),
-            visibility,
-            declared_in,
-            block,
         });
         if !parsed.diags.is_empty() {
             return Ok(());
@@ -463,7 +715,10 @@ fn module_visibility(
     })
 }
 
-fn path_attribute(item: Node<'_>, text: &str) -> io::Result<Option<PathBuf>> {
+fn path_attribute(
+    item: Node<'_>,
+    text: &proverb_syntax::SourceText,
+) -> io::Result<Option<PathBuf>> {
     let mut path = None;
     for attr in item.children().filter(|n| n.kind() == Kind::Attr) {
         let parts = attr.children().collect::<Vec<_>>();
@@ -499,7 +754,7 @@ pub fn read_crate_with_parser(
     root: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &str) -> Parsed,
+    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     load(
         package.canonicalize()?,
@@ -509,6 +764,8 @@ pub fn read_crate_with_parser(
         cfg,
         &mut parse,
         false,
+        None,
+        None,
     )
 }
 
@@ -518,7 +775,7 @@ pub fn read_script_with_parser(
     file: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &str) -> Parsed,
+    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     let file = file.canonicalize()?;
     let (Some(package), Some(root)) = (file.parent(), file.file_name()) else {
@@ -532,6 +789,8 @@ pub fn read_script_with_parser(
         cfg,
         &mut parse,
         true,
+        None,
+        None,
     )
 }
 
@@ -555,6 +814,8 @@ pub fn read_embedded_script(
         cfg,
         &mut |_, text| parse_module(text),
         true,
+        None,
+        None,
     )?;
     // read from memory, but not the library
     out.source.standard = false;
@@ -568,7 +829,24 @@ pub(crate) fn read_embedded_standard(
     package: PathBuf,
     sources: Vec<(String, String)>,
     cfg: &Configuration,
+    shipped: bool,
 ) -> io::Result<OrganizedCrate> {
+    // The bundled file set is fixed and complete. Parse independent files
+    // concurrently, then use the ordinary deterministic module traversal
+    // for configuration, visibility and diagnostics. A user-supplied std
+    // directory may contain files outside its module tree.
+    let mut ready = BTreeMap::new();
+    if shipped && sources.len() > 1 {
+        let mut order: Vec<_> = (0..sources.len()).collect();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(sources[i].1.len()));
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        for (path, parsed) in crate::in_parallel(order.len(), workers, |i| {
+            let (path, text) = &sources[order[i]];
+            (package.join(path), parse_module(text))
+        }) {
+            ready.insert(path, parsed);
+        }
+    }
     let embedded = sources
         .into_iter()
         .map(|(path, text)| (package.join(path), text))
@@ -579,22 +857,33 @@ pub(crate) fn read_embedded_standard(
         name,
         Some(embedded),
         cfg,
-        &mut |_, text| parse_module(text),
+        &mut |path, text| ready.remove(path).unwrap_or_else(|| parse_module(text)),
         false,
+        None,
+        None,
     )
 }
 
-fn load(
+#[allow(clippy::too_many_arguments)]
+fn load<'a>(
     package: PathBuf,
     root: &Path,
     name: &str,
     embedded: Option<BTreeMap<PathBuf, String>>,
-    cfg: &Configuration,
-    parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    cfg: &'a Configuration,
+    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
     single_file: bool,
+    mut projection: Option<&'a mut RootProjection>,
+    read: Option<SourceReader<'a>>,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
+        read,
+        prior_leaves: projection
+            .as_mut()
+            .map(|p| std::mem::take(&mut p.leaves))
+            .unwrap_or_default(),
+        projection,
         package,
         configuration: cfg,
         out: OrganizedCrate {

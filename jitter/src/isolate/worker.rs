@@ -26,6 +26,7 @@ struct Remote {
     gates: std::sync::OnceLock<crate::orc::Gates>,
     log: Option<Timings>,
     notify: AtomicBool,
+    promotion: Mutex<Option<(String, Bytes)>>,
 }
 impl Resolver for Remote {
     fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
@@ -63,6 +64,10 @@ impl Resolver for Remote {
         Ok(vec![true; names.len()])
     }
     fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
+        if let Some((expected, bytes)) = self.promotion.lock().unwrap().take() {
+            ensure!(name == expected, "unexpected promotion dependency");
+            return Ok(bytes);
+        }
         let mut socket = self.socket.lock().unwrap();
         wire::send(&mut *socket, &Event::Need(name.into()))?;
         let header: Header = wire::recv(&mut *socket)?;
@@ -191,8 +196,13 @@ pub unsafe fn worker_main() -> Result<()> {
         gates: Default::default(),
         log: init.timed.then(Timings::default),
         notify: AtomicBool::new(false),
+        promotion: Mutex::new(None),
     });
+    let start = std::time::Instant::now();
     let session = Session::with_runtime(remote.clone(), fatal, Some(abort_guest))?;
+    let ready = wire::Ready {
+        orc: start.elapsed(),
+    };
     // No zombies. The host monitors each child directly through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
@@ -208,7 +218,7 @@ pub unsafe fn worker_main() -> Result<()> {
     // A blank factory never loads guest objects. Descendants mutate only
     // their own copy of ORC state. Exec, LLVM setup and limits are shared.
     ensure!(init.roots.is_empty(), "factory cannot prelink");
-    wire::send(&mut *remote.socket.lock().unwrap(), &true)?;
+    wire::send(&mut *remote.socket.lock().unwrap(), &ready)?;
     let parent = process::getpid();
     loop {
         let Some((tag, fd)) = receive(&remote)? else {
@@ -267,9 +277,16 @@ fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Resul
             // Service a private promotion stream to completion before another
             // fork. Never read object payloads from the descriptor channel.
             let mut stream = UnixStream::from(fd);
-            let name: String = wire::recv(&mut stream)?;
+            let (name, size): (String, usize) = wire::recv(&mut stream)?;
+            ensure!(size <= wire::MAX, "oversized promotion");
+            let mut bytes = vec![0; size];
+            stream.read_exact(&mut bytes)?;
+            // The host admits this exact object before the private link.
+            // Consume it once, only during this synchronous prelink.
+            *remote.promotion.lock().unwrap() = Some((name.clone(), bytes.into()));
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
             let result = session.prelink(&name);
+            remote.promotion.lock().unwrap().take();
             let reply = remote.done(result.map(|_| Outcome::Return(0)), session.take_names());
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
             reply?;
@@ -285,6 +302,39 @@ fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Resul
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => drop(fd),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotion_is_single_use_and_bound_to_its_symbol() {
+        let (socket, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        let remote = Remote {
+            socket: Mutex::new(socket),
+            gates: Default::default(),
+            log: None,
+            notify: AtomicBool::new(false),
+            promotion: Mutex::new(None),
+        };
+        for requested in ["different", "entry"] {
+            *remote.promotion.lock().unwrap() = Some(("entry".into(), Bytes::from(&b"object"[..])));
+            let result = remote.fetch(requested, None);
+            if requested == "entry" {
+                assert_eq!(result.unwrap().as_ref(), b"object");
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unexpected promotion")
+                );
+            }
+            assert!(remote.promotion.lock().unwrap().is_none());
         }
     }
 }

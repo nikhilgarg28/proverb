@@ -1,5 +1,7 @@
 //! Shared ORC images pinned to immutable snapshots with one disposable Linux process per test.
 //! This confines crashes and mutable state. All inputs must still be trusted.
+mod base;
+pub use base::{Base, BaseWork};
 mod cache;
 mod factory;
 pub use cache::{ImageCache, ImageFactory};
@@ -9,7 +11,7 @@ use promotion::Promoter;
 pub use promotion::Promotions;
 mod wire;
 mod worker;
-use crate::{Bytes, Client, Origin, Priority, Snapshot, Timing, Timings};
+use crate::{Client, Origin, Priority, Snapshot, Timing, Timings};
 use anyhow::{Context, Result, bail, ensure};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncWriteExt, Interest, unix::AsyncFd},
+    io::{Interest, unix::AsyncFd},
     net::UnixStream,
     sync::Semaphore,
     time::timeout,
@@ -81,6 +83,8 @@ pub struct Image {
     /// Initial prelinks only. See flush_promotions for subsequent additions.
     pub linked: Vec<String>,
     pub timings: Vec<Timing>,
+    inherited: Option<base::Bindings>,
+    private: std::sync::Mutex<base::Private>,
 }
 /// The admitted test exhausted its budget. Distinct from image startup,
 /// linking and compiler failures so an embedding harness can report the
@@ -122,8 +126,8 @@ pub struct TestRun {
 }
 enum Operation<'a> {
     Prelink,
-    Test(Option<&'a Promoter>),
-    Promote(&'a str, &'a Bytes),
+    Test(&'a Image),
+    Promote,
 }
 impl Pool {
     /// Use the matching jitter executable, which implements --image-worker.
@@ -215,6 +219,8 @@ impl Pool {
             timeout: limits.test,
             linked,
             timings,
+            inherited: None,
+            private: Default::default(),
         }))
     }
 
@@ -241,55 +247,75 @@ impl Pool {
                         .get(&name)
                         .context("unknown image data")?;
                     let bytes = data.bytes()?;
-                    wire::write(socket, &(bytes.len(), data.align, &data.functions)).await?;
-                    socket.write_all(bytes).await?;
+                    wire::write_payload(socket, &(bytes.len(), data.align, &data.functions), bytes)
+                        .await?;
                 }
                 Event::Need(name) => {
+                    let private = match op {
+                        Operation::Test(image)
+                            if image.inherited.is_some()
+                                && image.promoter.as_ref().is_none_or(|p| !p.accepts(&name)) =>
+                        {
+                            Some(&image.private)
+                        }
+                        _ => None,
+                    };
                     let result = async {
-                        let bytes = match op {
-                            Operation::Promote(expected, bytes) => {
-                                // This exact object was admitted before its private link.
-                                ensure!(expected == name, "unexpected promotion dependency");
-                                return Ok(bytes.clone());
-                            }
-                            _ => {
-                                client
-                                    .request(program.get(&name).await?, Priority::Demand)
-                                    .await?
-                            }
-                        };
+                        if let Some(cache) = private
+                            && let Some(bytes) = cache.lock().unwrap().get(&name)
+                        {
+                            return Ok((bytes, vec![]));
+                        }
+                        ensure!(!matches!(op, Operation::Promote), "unexpected promotion dependency");
+                        let bytes = client.request(program.get(&name).await?, Priority::Demand).await?;
                         ensure!(bytes.len() <= wire::MAX, "object exceeds transport limit");
-                        program.check_imports(&bytes).await?;
-                        Ok::<_, anyhow::Error>(bytes)
+                        let imports = program
+                            .check_imports(
+                                &bytes,
+                                matches!(op, Operation::Test(image) if private.is_none() && image.inherited.is_some()),
+                            )
+                            .await?;
+                        if let Some(cache) = private {
+                            cache.lock().unwrap().remember(&name, &bytes);
+                        }
+                        Ok::<_, anyhow::Error>((bytes, imports))
                     }
                     .await;
                     let stage = log.as_ref().and_then(|t| t.take().pop());
-                    let (bytes, error) = match result {
+                    let ((bytes, imports), error) = match result {
                         Ok(b) => (b, None),
                         Err(e) => (Default::default(), Some(e.to_string())),
                     };
-                    wire::write(
+                    wire::write_payload(
                         socket,
                         &Header {
                             size: bytes.len(),
                             stage,
                             error,
                         },
+                        &bytes,
                     )
                     .await?;
-                    socket.write_all(&bytes).await?;
-                    if matches!(op, Operation::Test(Some(_))) && !bytes.is_empty() {
+                    if matches!(op, Operation::Test(image) if image.promoter.is_some())
+                        && !bytes.is_empty()
+                    {
                         ensure!(pending.is_none(), "overlapping lazy materializations");
-                        pending = Some((name, bytes));
+                        pending = Some((name, bytes, imports));
                     }
                 }
                 Event::Ready => {
-                    let Operation::Test(Some(promoter)) = op else {
+                    let Operation::Test(image) = op else {
                         bail!("unexpected ready notification")
                     };
-                    let (name, bytes) =
+                    let (name, bytes, imports) =
                         pending.take().context("ready without a matching object")?;
-                    promoter.ready(name, bytes).await?;
+                    let promoter = image
+                        .promoter
+                        .as_ref()
+                        .context("unexpected ready notification")?;
+                    if promoter.accepts(&name) {
+                        promoter.ready(name, bytes, imports).await?;
+                    }
                 }
                 Event::Done {
                     value,
@@ -299,7 +325,7 @@ impl Pool {
                     for row in &mut events {
                         row.origin = match op {
                             Operation::Prelink => Origin::Prelink,
-                            Operation::Promote(..) => Origin::Promotion,
+                            Operation::Promote => Origin::Promotion,
                             Operation::Test(_) => Origin::Lazy,
                         };
                     }
@@ -327,7 +353,25 @@ impl Image {
             None => Ok(Promotions::default()),
         }
     }
-    fn is_live(&self) -> bool {
+    /// Wait for earlier links without cloning the entire link history.
+    pub async fn promotion_barrier(&self) -> Result<()> {
+        if let Some(p) = &self.promoter {
+            p.barrier().await?;
+        }
+        Ok(())
+    }
+
+    /// Cancel and join the promoter before returning the snapshot to
+    /// an incremental publisher. Drop alone only requests cancellation.
+    pub async fn retire(mut self) -> Result<()> {
+        if let Some(p) = &mut self.promoter {
+            p.stop().await?;
+        }
+        Ok(())
+    }
+
+    /// A failed template or stopped promoter must be retired before reuse.
+    pub fn is_live(&self) -> bool {
         self.template.live() && self.promoter.as_ref().is_none_or(|p| !p.stopped())
     }
     pub fn pid(&self) -> u32 {
@@ -380,11 +424,7 @@ impl Image {
             .await?;
             let (value, materialized, timings) = self
                 .pool
-                .serve(
-                    &self.program,
-                    &mut io,
-                    Operation::Test(self.promoter.as_ref()),
-                )
+                .serve(&self.program, &mut io, Operation::Test(self))
                 .await?;
             let _exit = child.0.readable().await?;
             let value = match value {

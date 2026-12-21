@@ -29,7 +29,84 @@ pub struct LibraryInstances {
     library: Arc<c::kernel::LibraryKernel>,
     target: Target,
     policy: Specialization,
-    instances: std::sync::OnceLock<FxMap<InstanceKey, Arc<Entry>>>,
+    instances: std::sync::OnceLock<Published>,
+}
+
+// Compare the complete extension, including declaration order. A shared
+// store prefix does not give sibling terms after the prefix a common ID.
+struct Published {
+    structs: Vec<c::StructDecl>,
+    enums: Vec<c::EnumDecl>,
+    entries: FxMap<InstanceKey, Arc<Entry>>,
+    closed: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Extension<'a> {
+    base: &'a c::Program,
+    program: &'a c::Program,
+    cache: &'a LibraryInstances,
+    prior: Option<&'a Published>,
+}
+
+impl Published {
+    // A closed library needs no client to lower any of its concrete
+    // roots. Check the complete import graph in the filtered publication,
+    // including exact logical inputs. Decline witness recipes for now.
+    fn covers(base: &c::Program, entries: &FxMap<InstanceKey, Arc<Entry>>) -> bool {
+        let mut pending: Vec<_> = base
+            .fns
+            .iter()
+            .filter_map(|(name, sig)| Instance::root(name, sig))
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some(input) = pending.pop() {
+            let Some(entry) = entries.get(&input.key) else {
+                return false;
+            };
+            if entry.input != input || !entry.body.slots.tables.is_empty() {
+                return false;
+            }
+            if seen.insert(input.key) {
+                pending.extend(entry.body.slots.callees.iter().cloned());
+            }
+        }
+        true
+    }
+}
+
+impl Extension<'_> {
+    fn structs(&self) -> impl Iterator<Item = &c::StructDecl> {
+        self.program.structs.iter().skip(self.base.structs.len())
+    }
+    fn enums(&self) -> impl Iterator<Item = &c::EnumDecl> {
+        self.program.enums.iter().skip(self.base.enums.len())
+    }
+    fn independent(&self) -> bool {
+        self.structs().all(|d| {
+            d.type_params.is_empty()
+                && d.own.is_none()
+                && d.drop.is_none()
+                && d.fields.iter().all(|(_, t)| store_independent(t))
+        }) && self.enums().all(|d| {
+            d.type_params.is_empty()
+                && d.drop.is_none()
+                && d.variants
+                    .iter()
+                    .all(|(_, ts)| ts.iter().all(store_independent))
+        })
+    }
+    fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Entry>>) {
+        self.cache.instances.get_or_init(|| {
+            let entries = entries();
+            Published {
+                structs: self.structs().cloned().collect(),
+                enums: self.enums().cloned().collect(),
+                closed: Published::covers(self.base, &entries),
+                entries,
+            }
+        });
+    }
 }
 
 // A sibling can assign the same term ID to a different logical index.
@@ -69,24 +146,38 @@ impl LibraryInstances {
         }
     }
 
-    /// Lookup, normalization, classes and dispatch may depend on the
-    /// complete set of runtime types and implementations. For now allow
-    /// only extensions that preserve these tables. Static names are local
-    /// imports and can be checked individually at publication.
-    fn prefix(&self, cx: &Cx<'_>, policy: Specialization) -> Option<&c::Program> {
+    /// Validate exactly the publication we read. A concurrent first
+    /// publisher may win the race while we are lowering our own entries.
+    fn lookup<'a>(&'a self, cx: &Cx<'a>, policy: Specialization) -> Option<Extension<'a>> {
         if cx.target != self.target || policy != self.policy {
             return None;
         }
         let p = cx.p;
         let base = self.library.prefix(cx.st, p)?;
-        let count = base.fns.len();
-        (p.structs.len() == base.structs.len()
-            && p.enums.len() == base.enums.len()
-            && p.traits.len() == base.traits.len()
-            && p.impls.len() == base.impls.len()
-            // No new definition of a previously bodyless library function.
-            && p.bodies.iter().skip(base.bodies.len()).all(|(n,_)| cx.fn_id(n).is_some_and(|id| id >= count)))
-        .then_some(base)
+        let extension = Extension {
+            base,
+            program: p,
+            cache: self,
+            prior: self.instances.get(),
+        };
+        if p.traits.len() != base.traits.len()
+            || p.impls.len() != base.impls.len()
+            || !extension.independent()
+        {
+            return None;
+        }
+        // No new definition of a previously bodyless library function.
+        for name in p.bodies.names().skip(base.bodies.len()) {
+            if cx.fn_id(name)? < base.fns.len() {
+                return None;
+            }
+        }
+        if let Some(old) = extension.prior
+            && (!extension.structs().eq(&old.structs) || !extension.enums().eq(&old.enums))
+        {
+            return None;
+        }
+        Some(extension)
     }
 
     // The same eligibility test guards both batch and live publication.
@@ -128,10 +219,11 @@ impl LibraryInstances {
             Hit(&'a LocalSlots),
         }
         let mut plan = Erasure::new(checked, target, policy)?;
-        let Some(base) = self.prefix(&plan.cx, policy) else {
+        let Some(extension) = self.lookup(&plan.cx, policy) else {
             return Ok((plan.collect(threads)?, 0));
         };
-        let instances = self.instances.get();
+        let base = extension.base;
+        let instances = extension.prior.map(|old| &old.entries);
         plan.cx.track_reads = instances.is_none();
         let cx = &plan.cx;
         let mut pending = FxMap::default();
@@ -141,11 +233,11 @@ impl LibraryInstances {
             link::Roots::All(None),
             threads.into(),
             |input| {
-                if let Some(old) = instances.and_then(|r| r.get(&input.key))
-                    && old.input == input
-                {
-                    return Ok((old.body.function.clone(), Source::Hit(&old.body.slots)));
-                }
+                let old = instances?.get(&input.key)?;
+                (old.input == *input)
+                    .then(|| Ok((old.body.function.clone(), Source::Hit(&old.body.slots))))
+            },
+            |input| {
                 let body = link::lower_one(cx, policy, &input)?;
                 if instances.is_none() && Self::exportable(cx, base, &input, &body) {
                     Ok((
@@ -169,7 +261,7 @@ impl LibraryInstances {
                 Source::Local(_) => {}
             },
         )?;
-        self.instances.get_or_init(|| pending);
+        extension.publish(|| pending);
         Ok((ir, hits))
     }
 }
@@ -209,7 +301,6 @@ impl Entry {
 
 struct Snapshot {
     index: link::Discovery,
-    functions: super::functions::Rows,
     target: Target,
     policy: Specialization,
     constraints: super::body::Constraints,
@@ -369,6 +460,8 @@ pub struct Revision<'p> {
     pub lowered_instances: usize,
     /// Functions relocated on this revision, including full rediscovery.
     pub linked_instances: usize,
+    /// Positive evidence from a complete link, before interface verification.
+    pub closed_library: bool,
 }
 
 impl<'p> Revision<'p> {
@@ -412,8 +505,7 @@ impl LiveSession {
             .prepare(
                 checked,
                 retained,
-                self.checker.admission_reused(),
-                self.checker.definition_reuse(),
+                self.checker.admission_work(),
                 self.checker.changes(),
             )
             .erase(target, policy, threads)
@@ -455,12 +547,15 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         program: &'p mut c::Program,
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let retained = self.checker.check_and_fill(st, program, schedule)?;
+        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, schedule)?;
         Ok(self.link.prepare(
-            Checked13 { st, program },
+            Checked13 {
+                st,
+                program,
+                functions,
+            },
             retained,
-            self.checker.admission_reused(),
-            self.checker.definition_reuse(),
+            self.checker.admission_work(),
             self.checker.changes(),
         ))
     }
@@ -469,13 +564,16 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 /// An admitted revision waiting for the caller's remaining validation.
 /// The borrow ties the body delta to exactly one previous IR snapshot.
 pub struct PendingRevision<'s, 'p> {
+    pub sparse: bool,
     checked: Checked13<'p>,
     pub retained_checks: usize,
     pub admission_reused: bool,
     pub definition_reuse: (usize, usize),
+    pub primitive_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
+    projected: bool,
 }
 
 /// Compare parameters separately. Elsewhere only logical term payloads
@@ -527,20 +625,22 @@ impl LinkSession {
         &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
-        admission_reused: bool,
-        definition_reuse: (usize, usize),
+        work: c::check::AdmissionWork,
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
         PendingRevision {
+            sparse: work.sparse,
             checked,
             retained_checks,
-            admission_reused,
-            definition_reuse,
+            admission_reused: work.admission_reused,
+            definition_reuse: work.definition_reuse,
+            primitive_reuse: work.primitive_reuse,
             edits,
             last: self.last.take(),
             publish: &mut self.last,
+            projected: false,
         }
     }
 }
@@ -559,6 +659,15 @@ impl<'p> PendingRevision<'_, 'p> {
         self.erase_with_library(target, policy, schedule, None)
     }
 
+    /// Collect every client root and its imports. Only for a body
+    /// projection of a previously verified target with a closed library.
+    /// Never apply or publish a whole-program patch across that boundary.
+    pub fn project_client(mut self) -> Self {
+        self.last = None;
+        self.projected = true;
+        self
+    }
+
     /// Offer the same immutable library instances to independent client targets.
     /// The normal collector still visits and relocates every reachable import.
     pub fn erase_with_library<'a>(
@@ -575,6 +684,7 @@ impl<'p> PendingRevision<'_, 'p> {
             edits,
             last,
             publish,
+            projected,
             ..
         } = self;
         let mut last =
@@ -610,6 +720,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 lowered_instances: 0,
                 linked_instances: 0,
                 relinked_from: None,
+                closed_library: false,
                 patch: Some((
                     base,
                     LinkedPatch {
@@ -622,14 +733,11 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let prior = last.as_mut().zip(local).map(|(old, delta)| {
-            (
-                std::mem::take(&mut old.constraints),
-                std::mem::take(&mut old.functions),
-                delta,
-            )
-        });
-        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        let prior = last
+            .as_mut()
+            .zip(local)
+            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
+        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
         // An adapter may become a direct implementation or vice versa.
@@ -643,7 +751,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 || old
                     .by_name
                     .keys()
-                    .all(|name| old.constraints.contains(name) == cx.constraints.contains(name)))
+                    .all(|name| old.constraints.contains(name) == cx.forced(name)))
         {
             let base = Arc::downgrade(&old.ir);
             match old.patch(cx, delta, &signatures, schedule) {
@@ -656,10 +764,10 @@ impl<'p> PendingRevision<'_, 'p> {
                         lowered_instances: lowered,
                         linked_instances: linked.functions.len(),
                         relinked_from: None,
+                        closed_library: false,
                         patch: Some((base, linked)),
                     };
-                    old.constraints = plan.cx.constraints;
-                    old.functions = plan.cx.functions.finish();
+                    old.constraints = plan.cx.constraints.into_complete();
                     *publish = last;
                     return Ok(revision);
                 }
@@ -672,8 +780,8 @@ impl<'p> PendingRevision<'_, 'p> {
         // Only a completed patch refreshed the edited entries. In every
         // case check the full input too: the same runtime key may now
         // carry different logical arguments.
-        let shared = library.and_then(|cache| Some((cache, cache.prefix(cx, policy)?)));
-        let instances = shared.and_then(|(cache, _)| cache.instances.get());
+        let shared = library.and_then(|cache| cache.lookup(cx, policy));
+        let instances = shared.and_then(|ext| ext.prior).map(|old| &old.entries);
         let prior = |input: &Instance| {
             let snapshot = last.as_ref()?;
             let slot = *snapshot.index.functions.get(&input.key)?;
@@ -684,7 +792,7 @@ impl<'p> PendingRevision<'_, 'p> {
             let name = input.name.as_str();
             if !signatures.is_empty()
                 && (entry.reads_changed(cx, &signatures)
-                    || snapshot.constraints.contains(name) != cx.constraints.contains(name))
+                    || snapshot.constraints.contains(name) != cx.forced(name))
             {
                 return None;
             }
@@ -694,12 +802,16 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut retained_instances = 0;
         let mut relocated = 0;
+        let roots = match shared {
+            Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
+            _ => link::Roots::All(None),
+        };
         let (ir, index) = link::link_with(
             cx,
-            link::Roots::All(None),
+            roots,
             schedule,
             |input| {
-                if let Some((snapshot, slot, old)) = prior(&input) {
+                if let Some((snapshot, slot, old)) = prior(input) {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
                     if hit || patched {
                         // Signature misses keep the snapshot intact. Body-only
@@ -714,14 +826,20 @@ impl<'p> PendingRevision<'_, 'p> {
                                 globals: &snapshot.ir.types,
                             }
                         };
-                        return Ok((candidate, (old.clone(), hit)));
+                        return Some(Ok((candidate, (old.clone(), hit))));
                     }
                 }
                 if let Some(entry) = instances.and_then(|r| r.get(&input.key))
-                    && entry.input == input
+                    && entry.input == *input
                 {
-                    return Ok((entry.body.function.clone().into(), (entry.clone(), true)));
+                    return Some(Ok((
+                        entry.body.function.clone().into(),
+                        (entry.clone(), true),
+                    )));
                 }
+                None
+            },
+            |input| {
                 let body = link::lower_one(cx, policy, &input)?;
                 let function = body.function.clone();
                 let entry = Arc::new(Entry { input, body });
@@ -738,12 +856,12 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Slot { entry, relocations });
             },
         )?;
-        if let Some((cache, base)) = shared {
-            cache.instances.get_or_init(|| {
+        if let Some(extension) = shared.filter(|_| !projected) {
+            extension.publish(|| {
                 slots
                     .iter()
                     .map(|s| &s.entry)
-                    .filter(|e| LibraryInstances::exportable(cx, base, &e.input, &e.body))
+                    .filter(|e| LibraryInstances::exportable(cx, extension.base, &e.input, &e.body))
                     .map(|e| (e.input.key.clone(), e.clone()))
                     .collect()
             });
@@ -758,13 +876,12 @@ impl<'p> PendingRevision<'_, 'p> {
             .filter(|(_, decl)| !matches!(decl.init, c::Const::Str { .. }))
             .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
             .collect();
-        *publish = Some(Snapshot {
+        *publish = (!projected).then(|| Snapshot {
             index,
             scalars,
             target,
             policy,
-            constraints: plan.cx.constraints,
-            functions: plan.cx.functions.finish(),
+            constraints: plan.cx.constraints.into_complete(),
             slots,
             by_name,
             ir: ir.clone(),
@@ -776,6 +893,8 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_instances,
             lowered_instances,
             linked_instances: relocated,
+            closed_library: !projected
+                && shared.is_some_and(|ext| ext.cache.instances.get().is_some_and(|p| p.closed)),
             patch: None,
             relinked_from: last
                 .filter(|old| !signatures.is_empty() && Arc::weak_count(&old.ir) != 0)

@@ -10,6 +10,12 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// Sent only by a successfully initialized blank factory.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Ready {
+    pub orc: std::time::Duration,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Init {
     pub factory: bool,
@@ -57,11 +63,18 @@ fn check(n: usize) -> io::Result<()> {
     Ok(())
 }
 
+fn frame(v: &impl Serialize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(128);
+    bytes.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut bytes, v)?;
+    let size = bytes.len() - 4;
+    check(size)?;
+    bytes[..4].copy_from_slice(&(size as u32).to_le_bytes());
+    Ok(bytes)
+}
+
 pub(super) fn send(stream: &mut impl Write, v: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(v)?;
-    check(bytes.len())?;
-    stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    stream.write_all(&bytes)
+    stream.write_all(&frame(v)?)
 }
 pub(super) fn recv<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T> {
     let mut len = [0; 4];
@@ -76,11 +89,28 @@ pub(super) async fn write(
     stream: &mut tokio::net::UnixStream,
     v: &impl Serialize,
 ) -> io::Result<()> {
-    let bytes = serde_json::to_vec(v)?;
-    check(bytes.len())?;
-    stream.write_u32_le(bytes.len() as u32).await?;
-    stream.write_all(&bytes).await
+    stream.write_all(&frame(v)?).await
 }
+
+/// Ship metadata and its raw payload in one write when they fit. A stream
+/// can accept a prefix of either slice, including just part of the length.
+pub(super) async fn write_payload(
+    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
+    v: &impl Serialize,
+    payload: &[u8],
+) -> io::Result<()> {
+    let header = frame(v)?;
+    let mut parts = &mut [IoSlice::new(&header), IoSlice::new(payload)][..];
+    while !parts.is_empty() {
+        let n = stream.write_vectored(parts).await?;
+        if n == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        IoSlice::advance_slices(&mut parts, n);
+    }
+    Ok(())
+}
+
 pub(super) async fn read<T: DeserializeOwned>(
     stream: &mut tokio::net::UnixStream,
 ) -> io::Result<T> {
@@ -129,4 +159,41 @@ pub(super) fn receive(sock: &impl AsFd) -> io::Result<(u8, OwnedFd)> {
         return Ok((tag[0], fd));
     }
     Err(io::Error::other("missing descriptor"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn partial_payload_writes_preserve_framing() {
+        // Cut through the length, JSON and payload. Verify against the
+        // blocking reader used by the template, including an empty error.
+        for capacity in [1, 7, 64] {
+            let (mut tx, mut rx) = tokio::io::duplex(capacity);
+            let body = [0x9a; 257];
+            let mut received = Vec::new();
+            let send = async {
+                write_payload(&mut tx, &("a", body.len()), &body)
+                    .await
+                    .unwrap();
+                write_payload(&mut tx, &("b", 0), &[]).await.unwrap();
+                drop(tx);
+            };
+            let (_, result) = tokio::join!(send, rx.read_to_end(&mut received));
+            result.unwrap();
+            let mut input = &received[..];
+            assert_eq!(
+                recv::<(String, usize)>(&mut input).unwrap(),
+                ("a".into(), body.len())
+            );
+            assert_eq!(&input[..body.len()], &body);
+            input = &input[body.len()..];
+            assert_eq!(
+                recv::<(String, usize)>(&mut input).unwrap(),
+                ("b".into(), 0)
+            );
+            assert!(input.is_empty());
+        }
+    }
 }

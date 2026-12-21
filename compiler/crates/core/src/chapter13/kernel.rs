@@ -1002,14 +1002,9 @@ pub struct Unadmitted {
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
-    checked: bool,
 ) -> Result<(), Unadmitted> {
     let mut binding = None;
-    let result = if checked {
-        env.admit_checked(d.clone())
-    } else {
-        env.admit_located(d.clone(), &mut binding)
-    };
+    let result = env.admit_located(d.clone(), &mut binding);
     result.map_err(|e| Unadmitted {
         decl: d.name.clone(),
         why: format!("`{}` is not admitted: {e}", d.name),
@@ -1029,12 +1024,7 @@ pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogic
     admit(st, program)
 }
 
-/// Admit all definitions after the checked prefix.
-fn admit_after(
-    st: &mut Store,
-    program: &Program,
-    prefix_len: usize,
-) -> Result<CheckedLogicEnv, Unadmitted> {
+fn admit_types(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
             Unadmitted {
@@ -1044,9 +1034,28 @@ fn admit_after(
             }
         })?;
     env.reserve(program.reserved.iter());
+    Ok(env)
+}
+
+/// Admit all definitions after the checked prefix.
+fn admit_after(
+    st: &mut Store,
+    program: &Program,
+    prefix_len: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = admit_types(st, program)?;
     env.with_store(st, |env| {
-        for (index, d) in program.definitions.iter().enumerate() {
-            admit_definition(env, d, index < prefix_len)?;
+        for (index, d) in program.definitions.0.iter().enumerate() {
+            if index < prefix_len {
+                env.admit_checked_shared(d.clone())
+                    .map_err(|e| Unadmitted {
+                        decl: d.name().to_owned(),
+                        why: format!("`{}` is not admitted: {e}", d.name()),
+                        binding: None,
+                    })?;
+            } else {
+                admit_definition(env, d)?;
+            }
         }
         Ok::<(), Unadmitted>(())
     })?;
@@ -1057,6 +1066,9 @@ fn admit_after(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
+    primitives: super::check::PrimitiveChecks,
+    founded: std::sync::OnceLock<super::check::Chk<()>>,
+    body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
     lineage: Vec<proverb_store::terms::Layer>,
@@ -1067,6 +1079,9 @@ impl LibraryKernel {
     /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
+            primitives: Default::default(),
+            founded: Default::default(),
+            body_types: Default::default(),
             env: admit_after(st, library, library.definitions.len())?,
             prefix: library.clone(),
             lineage: st.lineage(),
@@ -1085,6 +1100,43 @@ impl LibraryKernel {
         (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
     }
 
+    /// The caller has already established the exact prefix and store
+    /// lineage. Preparing trait objects can add definitions. Only reuse
+    /// conversions when the complete logical environment matches, with
+    /// the inductive declarations compared separately by value.
+    pub(super) fn primitive_checks(
+        &self,
+        p: &Program,
+    ) -> Option<(&super::check::PrimitiveChecks, usize)> {
+        // Never copy an owned client declaration graph into the library.
+        (p.pointer_width == self.prefix.pointer_width
+            && (p.inductives.shared_clients()
+                || p.inductives.len() == self.prefix.inductives.len())
+            && p.definitions.len() == self.prefix.definitions.len()
+            && p.reserved.len() == self.prefix.reserved.len())
+        .then_some((&self.primitives, self.prefix.fns.len()))
+    }
+
+    pub(super) fn founded_ok(&self, client: &Program) -> super::check::Chk<()> {
+        // Each termination judgment reads one implementation. Reuse
+        // only the decisions derived from this exact immutable prefix.
+        // The finite-type graph still needs the whole client program.
+        if !client.impls.starts_with(&self.prefix.impls) {
+            return super::founded::founded_ok(client);
+        }
+        self.founded
+            .get_or_init(|| super::founded::founded_ok(&self.prefix))
+            .clone()?;
+        super::founded::check_impls(client.impls.iter().skip(self.prefix.impls.len()))
+    }
+
+    /// Only for an extension accepted by `prefix`. The index is derived
+    /// from the immutable library in memory, never from a client verdict.
+    pub(super) fn body_types(&self) -> &super::any::BodyTypes {
+        self.body_types
+            .get_or_init(|| super::any::BodyTypes::index(&self.prefix))
+    }
+
     /// Called only after validating the prefix. Fresh admission puts all
     /// inductives before all definitions. Preserve that order when the
     /// client adds an inductive, and reserve the complete set of names.
@@ -1093,7 +1145,22 @@ impl LibraryKernel {
         if program.inductives.len() != self.prefix.inductives.len()
             || program.reserved.len() != self.prefix.reserved.len()
         {
-            return admit_after(st, program, nd);
+            let env = self
+                .env
+                .extend_library_types(
+                    st,
+                    program.inductives.iter().skip(self.prefix.inductives.len()),
+                    program.reserved.iter(),
+                )
+                .map_err(|(decl, why)| Unadmitted {
+                    why: match &decl {
+                        Some(name) => format!("`{name}` is not admitted: {why}"),
+                        None => format!("the logical types are not admitted: {why}"),
+                    },
+                    decl: decl.unwrap_or_default(),
+                    binding: None,
+                })?;
+            return extend_definitions(st, program, env, nd);
         }
         extend_definitions(st, program, self.env.fork(), nd)
     }
@@ -1109,8 +1176,8 @@ fn extend_definitions(
         return Ok(env);
     }
     let admitted = env.with_store(st, |env| {
-        for d in program.definitions.iter().skip(nd) {
-            admit_definition(env, d, false)?;
+        for d in program.definitions.iter_after(nd) {
+            admit_definition(env, d)?;
         }
         Ok::<(), Unadmitted>(())
     });
@@ -2283,7 +2350,7 @@ impl<'p> Kernel<'p> {
         };
         let env = match (retained, library) {
             (Some((logic, count)), _) => logic
-                .revise(st, count, program.definitions.iter().skip(count))
+                .revise(st, count, program.definitions.iter_after(count))
                 .map(|(env, result)| {
                     reused = result;
                     env

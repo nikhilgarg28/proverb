@@ -214,7 +214,7 @@ impl Diagnostic {
 /// such as the implementation a derive asks for, with the source each
 /// generated item comes from. Generated text is never shown: a
 /// diagnostic about it is shown at its origin.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expansion {
     /// The length of the text as written. Every position past it is
     /// generated.
@@ -223,7 +223,7 @@ pub struct Expansion {
 }
 
 /// One generated item: where it is, and the written source it comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub generated: Span,
     /// the request in the written text, such as a derive's bound
@@ -285,6 +285,7 @@ impl Expansion {
 pub struct Source<'a> {
     pub name: &'a str,
     pub text: &'a str,
+    offsets: &'a [(u32, u32)],
     line_starts: Vec<u32>,
     expansion: Option<&'a Expansion>,
 }
@@ -300,22 +301,59 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// The offsets pair the start of each selected declaration in
+    /// the compact view and the original file. Anchor generated spans
+    /// first, then move both endpoints into the physical file.
+    pub fn projected(
+        name: &'a str,
+        text: &'a str,
+        expansion: Option<&'a Expansion>,
+        offsets: &'a [(u32, u32)],
+    ) -> Self {
+        Self {
+            offsets,
+            expansion,
+            ..Self::new(name, text)
+        }
+    }
+
+    fn physical(&self, span: Span) -> Span {
+        let position = |at| {
+            let end = self.offsets.partition_point(|&(compact, _)| compact <= at);
+            self.offsets[..end]
+                .last()
+                .map_or(at, |&(compact, original)| original + (at - compact))
+        };
+        Span::new(position(span.start), position(span.end))
+    }
+
     /// Where a place is shown: a generated one at its origin.
     pub fn shown(&self, span: Span) -> Span {
-        match self.expansion {
+        self.physical(match self.expansion {
             Some(e) if span.start >= e.written => {
                 e.origin(span.start).map_or(Span::at(e.written), |o| o.at)
             }
             _ => span,
-        }
+        })
     }
 
     /// The diagnostic as it is shown: generated places at their origin.
     pub fn anchor<'d>(&self, d: &'d Diagnostic) -> std::borrow::Cow<'d, Diagnostic> {
-        match self.expansion {
+        let mut d = match self.expansion {
             Some(e) => std::borrow::Cow::Owned(e.anchor(d)),
             None => std::borrow::Cow::Borrowed(d),
+        };
+        if !self.offsets.is_empty() {
+            let d = d.to_mut();
+            d.primary.span = self.physical(d.primary.span);
+            for label in &mut d.secondary {
+                label.span = self.physical(label.span)
+            }
+            for edit in d.help.iter_mut().flat_map(|help| &mut help.edits) {
+                edit.span = self.physical(edit.span)
+            }
         }
+        d
     }
 
     pub fn new(name: &'a str, text: &'a str) -> Source<'a> {
@@ -331,6 +369,7 @@ impl<'a> Source<'a> {
             text,
             line_starts,
             expansion: None,
+            offsets: &[],
         }
     }
 

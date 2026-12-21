@@ -90,7 +90,7 @@ pub enum Def {
     Unresolved,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Use {
     /// the token of the name, in the file's tree
     pub at: u32,
@@ -324,6 +324,8 @@ struct R<'w> {
     public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
     record_signatures: bool,
+    /// Re-enter an unchanged impl scope for this method only.
+    selected_member: Option<u32>,
     /// whether `Self` means something here
     in_container: bool,
     /// the trait or `impl` block being resolved, whose members `Self::Name`
@@ -563,6 +565,38 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
+/// Reuse the ordinary resolver for one declaration. Only its ordered
+/// name uses can be replaced independently of file-level diagnostics.
+pub(crate) fn function_uses(w: &World, id: FileId, owner: u32, node: u32) -> Option<Vec<Use>> {
+    let mut r = R::new(w, id);
+    // Exposure was checked on the identical headers. Recreate the
+    // receiver, generic and associated namespaces before entering a method.
+    r.record_signatures = false;
+    r.selected_member = (owner != node).then_some(node);
+    let tree = &w.file(id).parsed.tree;
+    r.top(tree.node(owner), DeclarationSite::ModuleOrMember);
+    let end = tree.node(node).end_index();
+    r.uses.retain(|u| (node..end).contains(&u.at));
+    r.report_missing();
+    if !r.diags.is_empty()
+        || !r.local_functions.is_empty()
+        || !r.owned_assumptions.is_empty()
+        || !r.trusted_c_imports.is_empty()
+        || !r.block_traits.is_empty()
+        || !r.signature_uses.is_empty()
+        || !r.public_impls.is_empty()
+        || !r.foreign_methods.is_empty()
+        || !r.glob_names.is_empty()
+        || !r.used_imports.is_empty()
+        || !r.import_uses.is_empty()
+        || !r.trait_imports.is_empty()
+    {
+        return None;
+    }
+    r.uses.sort_by_key(|u| u.at);
+    Some(r.uses)
+}
+
 pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
@@ -584,7 +618,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         signature_uses: r.signature_uses,
         public_impls: r.public_impls,
         foreign_methods: r.foreign_methods,
-        uses: r.uses,
+        uses: r.uses.into(),
         diags: r.diags,
         glob_names: r.glob_names,
         used_imports: r.used_imports,
@@ -633,6 +667,7 @@ impl<'w> R<'w> {
             public_impls: Vec::new(),
             signature_uses: Vec::new(),
             record_signatures,
+            selected_member: None,
             in_container: false,
             container: None,
             trusted_body: None,
@@ -3590,7 +3625,11 @@ impl<'w> R<'w> {
                             self.type_namespace = false;
                         }
                     }
-                    for member in c.children().filter(|m| ItemKind::of(m.kind()).is_some()) {
+                    let selected = self.selected_member.take();
+                    for member in c.children().filter(|m| {
+                        ItemKind::of(m.kind()).is_some()
+                            && selected.is_none_or(|at| at == m.index())
+                    }) {
                         if let Some(g) = member.child(Kind::Generics) {
                             if member.kind() == Kind::TypeItem {
                                 self.no_defaults(
@@ -3723,7 +3762,7 @@ impl<'w> R<'w> {
                 self.block_traits.push((n.span(), traits));
             }
             self.diags.extend(names.diags);
-            self.uses.extend(names.uses);
+            self.uses.extend(&names.uses);
             self.used_imports.extend(names.used_imports);
             self.blocks.push(imports);
         }

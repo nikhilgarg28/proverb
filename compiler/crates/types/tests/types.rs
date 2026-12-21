@@ -68,7 +68,7 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));
@@ -195,7 +195,7 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         out += &format!("typed {file}: {tree:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     for body in checked.bodies.iter().flatten() {
         bytes.extend(postcard::to_allocvec(&body.local).unwrap());
     }
@@ -321,7 +321,7 @@ fn damaged_programs_are_checked() {
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
             let source = PackageSource::read(&dir).unwrap();
-            texts.extend(source.files.into_iter().map(|(_, t)| t));
+            texts.extend(source.files.into_iter().map(|(_, t)| t.to_string()));
         }
     }
     let mut damaged = Vec::new();
@@ -353,7 +353,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
-            files: vec![("f.prvb".to_string(), text.clone())],
+            files: vec![("f.prvb".to_string(), text.clone().into())],
         })
         .collect()
 }
@@ -642,7 +642,7 @@ fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked)
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
     bytes
 }
 
@@ -1268,7 +1268,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             standard: false,
             shown_under: String::new(),
             files: vec![
-                ("a.prvb".into(), first),
+                ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
                     "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
@@ -1929,7 +1929,7 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         .find(|p| p.standard && p.name == "std")
         .unwrap();
     for (_, text) in &mut std.files {
-        *text = text.replace("Fungible", "Shareable");
+        *text = text.replace("Fungible", "Shareable").into();
     }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -2112,4 +2112,77 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
         "{errors}"
     );
+}
+
+#[test]
+fn extending_one_primitive_shares_other_receivers_and_isolates_siblings() {
+    use proverb_types::{IntTy, Kind};
+    use std::sync::Arc;
+
+    let (_, first) = after_prefix(PackageSource::from_example("fn main() -> u32 { 0 }"));
+    let (resolved, extended) = after_prefix(PackageSource::from_example(
+        "trait Read { fn read_local(self) -> u32; }
+         impl Read for u32 { fn read_local(self) -> u32 { self } }
+         fn main() -> u32 { 42u32.read_local() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(extended.errors(), 0, "{}", extended.render(&resolved));
+    let (_, sibling) = after_prefix(PackageSource::from_example("fn main() -> u32 { 1 }"));
+    let u32_key = Kind::Int(IntTy::U32);
+    let u64_key = Kind::Int(IntTy::U64);
+    let before = &first.sigs.primitive_methods;
+    let after = &extended.sigs.primitive_methods;
+    assert!(Arc::ptr_eq(&before[&u64_key], &after[&u64_key]));
+    assert!(Arc::ptr_eq(
+        &before[&u32_key],
+        &sibling.sigs.primitive_methods[&u32_key]
+    ));
+    assert!(!before[&u32_key].contains_key("read_local"));
+    assert_eq!(after[&u32_key]["read_local"].len(), 1);
+    for (name, candidates) in before[&u32_key].iter() {
+        assert_eq!(&after[&u32_key][name], candidates);
+    }
+}
+
+#[test]
+fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
+    use proverb_resolve::{FileId, ItemId};
+    use proverb_types::identity::Identities;
+    let (std, _) = prefix();
+    let count = std.resolved().world.items.len();
+    assert!(count > 0);
+    let mut previous = None;
+    for name in ["left", "right"] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&format!(
+            "fn {name}() -> u32 {{ 1u32 }}"
+        )));
+        let world = &resolved.world;
+        let ids = &checked.sigs.identities;
+        let clean = Identities::new(world);
+        assert_eq!(ids.item_counts(), (count, world.items.len() - count));
+        for i in 0..world.files.len() {
+            let file = FileId(i as u32);
+            let root = clean.file(file);
+            assert_eq!(ids.file(file), root);
+            assert_eq!(ids.file_of(&root), clean.file_of(&root));
+        }
+        for (i, item) in world.items.iter().enumerate() {
+            let id = ItemId(i as u32);
+            assert_eq!(ids.item_identity(id), clean.item_identity(id));
+            let Some(key) = clean.item_identity(id) else {
+                continue;
+            };
+            assert_eq!(ids.of(item.file, item.node), Some(key));
+            assert_eq!(ids.locate(&key), clean.locate(&key));
+            assert_eq!(ids.item_of(&key), clean.item_of(&key));
+            assert_eq!(
+                ids.module_mark(item.file, item.node),
+                clean.module_mark(item.file, item.node)
+            );
+        }
+        if let Some(old) = previous {
+            assert_eq!(ids.locate(&old), None);
+        }
+        previous = Some(ids.item_identity(ItemId(count as u32)).unwrap());
+    }
 }

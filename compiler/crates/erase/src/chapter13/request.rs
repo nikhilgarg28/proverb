@@ -78,7 +78,7 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Specialization,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy, None, false).map(|(plan, _)| plan)
     }
 
     /// Live checking supplies changes only under an unchanged declaration
@@ -88,11 +88,8 @@ impl<'p> Erasure<'p> {
         checked: &Checked13<'p>,
         target: proverb_target::Target,
         policy: Specialization,
-        prior: Option<(
-            body::Constraints,
-            super::functions::Rows,
-            &c::check::Changes,
-        )>,
+        prior: Option<(body::Constraints, &c::check::Changes)>,
+        projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
@@ -103,21 +100,21 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different pointer width",
             ));
         }
-        let (prior, rows) = match prior {
-            Some((graph, rows, edits)) => (
-                Some((graph, edits)),
-                edits.declarations_reused.then_some(rows),
-            ),
-            None => (None, None),
-        };
-        let mut cx = Cx::new(checked.st, checked.program, target, rows)?;
+        let mut cx = Cx::new(
+            checked.st,
+            checked.program,
+            target,
+            checked.functions.clone(),
+        )?;
         let mut changed = HashSet::new();
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
                 changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
-                graph
+                super::Sharing::Complete(graph)
+            } else if projected {
+                super::Sharing::Projected(Default::default())
             } else {
-                body::Constraints::new(&cx)
+                super::Sharing::Complete(body::Constraints::new(&cx))
             };
         }
         Ok((Self { cx, policy }, changed))
@@ -160,6 +157,7 @@ impl<'p> Erasure<'p> {
             &self.cx,
             link::Roots::Selected(roots),
             schedule,
+            |_| None,
             |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
             |slots| slots,
             |_, _, _| {},

@@ -231,14 +231,14 @@ impl Program {
         self.enums.iter_mut().for_each(|d| d.ids(m));
         self.traits.iter_mut().for_each(|d| d.ids(m));
         self.impls.iter_mut().for_each(|d| d.ids(m));
-        named(&mut self.fns, m, FnSig::ids);
+        named(self.fns.make_mut(), m, FnSig::ids);
         named(&mut self.erased_fns, m, |(sig, body), m| {
             sig.ids(m);
             if let Some(b) = body {
                 b.ids(m);
             }
         });
-        named(&mut self.bodies, m, Stmt::ids);
+        named(self.bodies.iter_mut(), m, Stmt::ids);
         self.statics.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.bound, m, BoundDecl::ids);
     }

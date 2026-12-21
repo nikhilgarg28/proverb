@@ -52,7 +52,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             self_ty: Some(self_param),
         });
     }
-    for f in sigs.fns.iter().filter(|f| !sigs.done(f.file)) {
+    for f in sigs.pending_functions() {
         let declared = reader
             .node(f.file, f.node)
             .child(K::Generics)

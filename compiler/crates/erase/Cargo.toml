@@ -6,7 +6,6 @@ publish.workspace = true
 
 [dependencies]
 blake3 = "1"
-hashbrown = { version = "0.17", default-features = false }
 proverb-work = { path = "../work" }
 proverb-target = { path = "../target_config" }
 proverb-core = { path = "../core" }

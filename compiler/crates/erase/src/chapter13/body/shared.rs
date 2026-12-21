@@ -2718,14 +2718,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::Concrete);
     }
-    let Some(body) = cx.body(name) else {
+    let Some(body) = cx.body_slot(name) else {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
-    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
+    use proverb_core::generics::chapter13::InstanceUse;
     let mut targets = vec![];
     let mut concrete = false;
-    instance_uses(body, |request, _| match request {
+    cx.p.bodies.imports(body, |request| match request {
         InstanceUse::Call(target) => targets.push(target),
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.

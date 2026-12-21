@@ -1,0 +1,352 @@
+//! A checked library can expose the names and generic calls of its
+//! ordinary functions without reconstructing statement trees. Only the
+//! stamped sysroot uses this format. Source, Core interchange, and client
+//! edits always carry the actual statements.
+use super::{Shape, Stmt, Tm, ids::Ids, terms};
+use crate::generics::chapter13::{InstanceUse, SavedUse, instance_uses};
+use crate::layered::LayeredVec;
+use proverb_store::{
+    Bytes,
+    terms::{Frozen, Store},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
+
+type Named = (String, Stmt);
+
+pub(crate) struct Mapped {
+    name: String,
+    bytes: Bytes,
+    range: Range<usize>,
+    store: Arc<Frozen>,
+    imports: Vec<SavedUse>,
+    value: OnceLock<Box<Named>>,
+}
+
+#[derive(Clone)]
+pub(crate) enum Row {
+    Local(Arc<Named>),
+    Image(Arc<Mapped>),
+}
+
+impl Row {
+    fn name(&self) -> &str {
+        match self {
+            Self::Local(v) => &v.0,
+            Self::Image(v) => &v.name,
+        }
+    }
+    fn get(&self) -> &Named {
+        match self {
+            Self::Local(v) => v,
+            Self::Image(v) => v.value.get_or_init(|| {
+                let mut store = Store::over(v.store.clone());
+                let body = terms::with_ids(&mut store, || {
+                    postcard::from_bytes(&v.bytes[v.range.clone()])
+                })
+                .expect("checked toolchain body round-trips");
+                Box::new((v.name.clone(), body))
+            }),
+        }
+    }
+    fn local(&mut self) -> &mut Named {
+        if let Self::Image(_) = self {
+            *self = Self::Local(Arc::new(self.get().clone()));
+        }
+        let Self::Local(v) = self else { unreachable!() };
+        Arc::make_mut(v)
+    }
+}
+impl PartialEq for Row {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Image(a), Self::Image(b)) if Arc::ptr_eq(a, b) => true,
+            (Self::Local(a), Self::Local(b)) if Arc::ptr_eq(a, b) => true,
+            _ => self.get() == other.get(),
+        }
+    }
+}
+impl Eq for Row {}
+impl std::fmt::Debug for Row {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+impl Serialize for Row {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.get().serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Arc::deserialize(d).map(Self::Local)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Bodies(LayeredVec<Row>);
+
+impl Bodies {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(Row::name)
+    }
+    pub fn name(&self, i: usize) -> &str {
+        self.0[i].name()
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn make_mut(&mut self) -> &mut Self {
+        self.0.make_mut();
+        self
+    }
+    pub fn swap(&mut self, a: usize, b: usize) {
+        self.0.make_mut().swap(a, b)
+    }
+    pub fn clear(&mut self) {
+        self.0.clear()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Named> {
+        self.iter_after(0)
+    }
+    pub(crate) fn iter_after(&self, skip: usize) -> impl DoubleEndedIterator<Item = &Named> {
+        let (base, clients) = self.0.layers();
+        base[skip.min(base.len())..]
+            .iter()
+            .chain(clients.skip(skip.saturating_sub(base.len())))
+            .map(Row::get)
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Named> {
+        self.0.iter_mut().map(Row::local)
+    }
+    pub fn find_mut(&mut self, mut f: impl FnMut(&Named) -> bool) -> Option<&mut Named> {
+        self.0.find_mut(|r| f(r.get())).map(Row::local)
+    }
+    pub fn push(&mut self, v: Named) {
+        self.0.push(Row::Local(Arc::new(v)))
+    }
+    pub fn retain(&mut self, mut f: impl FnMut(&Named) -> bool) {
+        self.0.retain(|r| f(r.get()))
+    }
+    pub fn freeze(&mut self) {
+        self.0.freeze()
+    }
+    pub fn share_clients(&mut self) {
+        self.0.share_clients()
+    }
+    pub fn shared_clients(&self) -> bool {
+        self.0.shared_clients()
+    }
+    pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
+        self.0.client_changes(&other.0)
+    }
+    pub(crate) fn layers(&self) -> (&Arc<Vec<Row>>, impl Iterator<Item = &Named>) {
+        let (base, clients) = self.0.layers();
+        (base, clients.map(Row::get))
+    }
+    pub(crate) fn after(self, base: &Self) -> Self {
+        Self(self.0.after(&base.0))
+    }
+    pub(crate) fn starts_with(&self, base: &Self) -> bool {
+        self.0.starts_with(&base.0)
+    }
+    pub(crate) fn suffix(self, n: usize) -> Self {
+        Self(self.0.into_suffix(n).collect())
+    }
+    pub(crate) fn admission(&self) -> impl Iterator<Item = (usize, &Stmt)> {
+        self.0.iter().enumerate().filter_map(|(i, r)| match r {
+            Row::Local(v) => Some((i, &v.1)),
+            Row::Image(_) => None,
+        })
+    }
+    /// The same calls and addresses as a walk of the stored body.
+    pub fn imports<'a>(&'a self, i: usize, mut visit: impl FnMut(InstanceUse<'a>)) {
+        match &self.0[i] {
+            Row::Local(v) => instance_uses(&v.1, |u, _| visit(u)),
+            Row::Image(v) => {
+                for entry in &v.imports {
+                    visit(match entry {
+                        SavedUse::Call(t) => InstanceUse::Call(t),
+                        SavedUse::Address(n, ts) => InstanceUse::Address(n, ts),
+                    })
+                }
+            }
+        }
+    }
+    pub fn image_work(&self) -> (usize, usize) {
+        self.0
+            .iter()
+            .fold((0, 0), |(count, decoded), row| match row {
+                Row::Local(_) => (count, decoded),
+                Row::Image(v) => (count + 1, decoded + usize::from(v.value.get().is_some())),
+            })
+    }
+}
+impl std::ops::Index<usize> for Bodies {
+    type Output = Named;
+    fn index(&self, i: usize) -> &Named {
+        self.0[i].get()
+    }
+}
+impl std::ops::IndexMut<usize> for Bodies {
+    fn index_mut(&mut self, i: usize) -> &mut Named {
+        self.0[i].local()
+    }
+}
+impl Extend<Named> for Bodies {
+    fn extend<I: IntoIterator<Item = Named>>(&mut self, iter: I) {
+        self.0
+            .extend(iter.into_iter().map(|row| Row::Local(Arc::new(row))));
+    }
+}
+impl FromIterator<Named> for Bodies {
+    fn from_iter<I: IntoIterator<Item = Named>>(it: I) -> Self {
+        Self(it.into_iter().map(|v| Row::Local(Arc::new(v))).collect())
+    }
+}
+impl From<Vec<Named>> for Bodies {
+    fn from(v: Vec<Named>) -> Self {
+        v.into_iter().collect()
+    }
+}
+
+// The eager directory covers all store-relative references, including
+// those inside types. Readers also validate each id on materialization.
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct References {
+    terms: Vec<Tm>,
+    shapes: Vec<Shape>,
+}
+impl Ids for References {
+    fn tm(&mut self, t: Tm) -> Tm {
+        self.terms.push(t);
+        t
+    }
+    fn shape(&mut self, t: Shape) -> Shape {
+        self.shapes.push(t);
+        t
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct Record<'a> {
+    name: String,
+    projection: Option<(References, Vec<SavedUse>)>,
+    // Always last. Its end is the start of the next record.
+    #[serde(borrow)]
+    bytes: &'a [u8],
+}
+
+impl Bodies {
+    /// Part of the compiler-stamped sysroot. Call inside terms::with_ids.
+    pub fn write_image(&self) -> Result<Vec<u8>, postcard::Error> {
+        let mut out = postcard::to_allocvec(&self.len())?;
+        for (name, stmt) in self.iter() {
+            let mut nodes = Vec::new();
+            super::any::stmt_tys(stmt, &mut nodes);
+            // Types contributing to admission are always read in full.
+            let projection = nodes.is_empty().then(|| {
+                let mut ids = References::default();
+                stmt.clone().ids(&mut ids);
+                let mut imports = vec![];
+                instance_uses(stmt, |u, _| imports.push(u.into()));
+                (ids, imports)
+            });
+            let bytes = postcard::to_allocvec(stmt)?;
+            out = postcard::to_extend(
+                &Record {
+                    name: name.clone(),
+                    bytes: &bytes,
+                    projection,
+                },
+                out,
+            )?;
+        }
+        Ok(out)
+    }
+    /// Read only under the checked sysroot digest covering declarations,
+    /// statement bytes and the projections made by this compiler.
+    pub fn read_image(bytes: &Bytes, range: Range<usize>, store: &Arc<Frozen>) -> Option<Self> {
+        let mut ids = Store::over(store.clone());
+        terms::with_ids(&mut ids, || Self::read_records(bytes, range, store))
+    }
+    fn read_records(bytes: &Bytes, range: Range<usize>, store: &Arc<Frozen>) -> Option<Self> {
+        let end = range.end;
+        let (count, mut input) = postcard::take_from_bytes::<usize>(bytes.get(range)?).ok()?;
+        let mut rows = vec![];
+        while !input.is_empty() {
+            let (record, tail) = postcard::take_from_bytes::<Record>(input).ok()?;
+            input = tail;
+            let row = match record.projection {
+                None => Row::Local(Arc::new((
+                    record.name,
+                    postcard::from_bytes(record.bytes).ok()?,
+                ))),
+                Some((_, imports)) => {
+                    let stop = end - tail.len();
+                    let start = stop.checked_sub(record.bytes.len())?;
+                    Row::Image(Arc::new(Mapped {
+                        name: record.name,
+                        bytes: bytes.clone(),
+                        range: start..stop,
+                        store: store.clone(),
+                        imports,
+                        value: OnceLock::new(),
+                    }))
+                }
+            };
+            rows.push(row);
+        }
+        (rows.len() == count).then(|| Self(rows.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chapter13::{Ty, terms::mk};
+
+    #[test]
+    fn image_checks_ids_and_keeps_admission_rows_eager() {
+        let mut st = Store::new();
+        let mut bodies = Bodies::default();
+        let t = mk::c(&mut st, "payload", &[]);
+        bodies.push(("lazy".into(), Stmt::Absurd { t }));
+        bodies.push((
+            "eager".into(),
+            Stmt::Var {
+                x: "v".into(),
+                ty: Ty::Tuple {
+                    elems: vec![],
+                    proofs: vec![1],
+                },
+                rest: Box::new(Stmt::Absurd { t }),
+            },
+        ));
+        let frozen = |st: &Store| {
+            let bytes = Bytes::from(st.write());
+            let len = bytes.len();
+            Arc::new(Frozen::open(bytes, 0..len).unwrap())
+        };
+        let emit = |st: &mut Store, rows: &Bodies| {
+            Bytes::from(terms::with_ids(st, || rows.write_image().unwrap()))
+        };
+        let bytes = emit(&mut st, &bodies);
+        let rows = Bodies::read_image(&bytes, 0..bytes.len(), &frozen(&st)).unwrap();
+        assert_eq!(rows.admission().map(|(i, _)| i).collect::<Vec<_>>(), [1]);
+        assert_eq!(rows.image_work(), (1, 0));
+        assert_eq!(rows, bodies);
+        assert_eq!(rows.image_work(), (1, 1));
+        // Only a deferred statement refers to this id. A missing term
+        // must reject the image before any statement is demanded.
+        let only_lazy: Bodies = vec![bodies[0].clone()].into();
+        let bytes = emit(&mut st, &only_lazy);
+        assert!(Bodies::read_image(&bytes, 0..bytes.len(), &frozen(&Store::new())).is_none());
+    }
+}

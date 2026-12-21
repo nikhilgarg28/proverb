@@ -747,6 +747,52 @@ baseline. The paired difference is the median of candidate minus
 baseline for each warm pair. Negative values mean a faster candidate.
 Both processes occupy memory during a resident comparison.
 
+### Session latency and storage
+
+To isolate the persistence choice, use the same M19 or later binary for
+both sessions. The harness gives each process its own private cache.
+For a process restart comparison replace `--ranges` with `--fresh`.
+
+```sh
+bin=compiler/target/release/proverb
+PROVERB_KV_BACKEND=gravel python3 perf/session.py "$bin" --baseline "$bin" \
+  --baseline-backend lmdb --edit-method --ranges --functions 10000 \
+  --jobs 2 --samples 12 > stores.jsonl
+python3 perf/latency.py < stores.jsonl
+```
+
+Use one workload per summary. Sample zero warms each store. The summary
+groups later rows by size, mode, process lifetime, version and backend.
+For older compilers use the original `session.py` client timings alone.
+
+* `result_ms` reaches the first finished event at the client. The driver
+  clock starts after reading a request line. `driver_result_ms` ends just
+  after emitting the report. It excludes process and library startup.
+* The session event's `wall_ns` contains ordered cumulative offsets.
+  `phases_ms` partitions that clock into disjoint intervals through
+  `summary`, including cleanup and reporting. The sum plus `outside_ms`
+  equals client `complete_ms` on each sample. The residual includes
+  startup on the first request of a process, transport, event serialization
+  and scheduling. `process_exit_ms` measures EOF to process exit separately
+  on each last request, including the WAL drain. Individual phase medians
+  need not add up to the median total.
+* `aot-link` includes lookup, linking and publication. The existing
+  `test-link` stage narrows this down. `jitter-catalog`, `jitter-service`
+  and `jitter-image` split preparation. `children` includes guest work and
+  on-demand compilation. `jitter-image-reuse` replaces all three
+  preparation phases on a template hit. The `runner-lookup` stage
+  reports whether a host toolchain probe was needed. Jitter sessions
+  without a linked runner receipt must skip that probe. `runner-finish` includes the
+  promotion barrier. An idle runner retires during publication of a
+  changed program or at session exit.
+* `session-startup` in the first stage report times the combined library
+  load, prefix preparation, compiler identity and session setup before
+  reading input. This overlaps the client's `outside_ms` on fresh starts.
+* `cache` identifies the active backend. Gravel records attempted reads,
+  hits, puts, read batches, publication batches, failures and aggregate call times. These
+  times include queueing, can overlap across threads and are already
+  inside the phase measurements. Keep them separate from elapsed totals.
+
 The generated package has 10,000 functions including a leaf, caller and
 one test. Each save changes a fixed-width literal in the leaf. The test
 returns that exact value through its error report. The harness checks it
@@ -895,3 +941,558 @@ median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
 The script fails if any edit checks or lowers other than one client body
 in each of the production and test targets. The two counts measure work,
 while report time also includes the remaining full-program passes.
+
+
+The fixed-width gate also checks that each warm edit reuses both root
+projections, package interfaces and source bridge indices. The filtered
+test must keep its scheduling index. One file is reparsed at declaration
+granularity and the second target reads that same raw revision.
+With `--modules`, `external-projections` must show one reused external
+file and zero recomputed files per target on each live edit. Each load
+still checks filesystem paths and contents. A clean external file can
+reuse its selected syntax and visibility checks when its logical path,
+physical path, configuration, exact text and raw tree layout match.
+The loader always registers the current parent declaration and checks
+for duplicates. External files with active submodules or spec blocks
+continue through ordinary discovery.
+
+To exercise byte position changes run
+`python3 perf/session.py /path/to/proverb --edit-width --functions 10000 --samples 10 --jobs 2`.
+This alternately grows and shrinks an integer in the first function.
+Every following source position moves. This workload applies the fixed-width
+work gates and checks the number of relocated exports. Add `--ranges` to
+send the replacement from the previous revision in memory. The default
+reads the new file from disk. Both runs include the runtime result check.
+The gates count body work and reuse. They do not bound file copies, span
+updates, source hashing or linking time.
+
+The linked runner key uses groups of 128 selected declarations per file.
+`selected-source-groups` reports retained and rehashed groups for the
+test target. A stable layout permits comparing each covered range with
+the previous source. A direct range edit certifies the unchanged bytes outside
+the replacement. Groups containing a displaced token are always
+rehashed. The digest includes every group in order for both one-shot
+and live builds. The leaf gates require one rehashed group.
+
+To change the syntax and bindings of a function before a long suffix run
+`python3 perf/session.py /path/to/proverb --edit-body --functions 10000 --samples 10 --jobs 2`.
+The first function alternates between a direct call and a local binding
+followed by a branch calling a different function. This changes both
+the number of nodes and the proof obligations. The same relocation
+and work gates as `--edit-width` apply in both directions. Each request
+must produce the expected runtime value. Use `--ranges` to replace the
+body in memory. Use `--verify-incremental` for a separate comparison
+against fresh results, which bypasses some reuse and disables the gate.
+
+To exercise a receiver method in a mixed file use
+`python3 perf/session.py /path/to/proverb --edit-method --functions 10000 --samples 10 --jobs 2`.
+The changed method precedes another method in its impl, an enum and free
+functions. The test calls through the second method. The gate accounts
+separately for header exports, bodies and top-level selection groups.
+Every warm edit must revisit one body per target in typing, elaboration and
+Core. Use at least six functions. By default the compiler reads the file from disk. Use `--ranges` to send the changed method body in memory.
+
+## Incremental regression suite
+
+Run from the repository root on Linux x86-64 with LLVM 19 on the linker
+and loader paths. The Rust integration tests also build the command used
+by the Python checks.
+
+```sh
+(cd compiler && cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
+python3 perf/incremental.py compiler/target/release/proverb
+```
+
+The `incremental` CI job enables the optional KV and Jitter paths.
+The Rust tests cover cross-process replay, proof dependencies, unselected
+bodies, rejected inputs, recovery, source ranges, method lookup, native
+reuse and execution. The Python suite exercises the same release binary
+through AOT and Jitter. Every request checks its guest result. A separate
+verification pass compares with fresh compilation across edits that move
+positions, change calls, reverse declarations and edit methods.
+
+Check library method sharing directly from `compiler/` with
+`cargo test --release --locked -p proverb-types --test types -- extending_one_primitive`.
+A new implementation on one primitive must leave an unrelated receiver's
+table shared. A sibling client still sees the original overloads.
+
+Work budgets run on warm requests. They check the production and test
+targets separately. A repeated unchanged request must reuse its work.
+Changing a leaf, caller, generic edge, predicate, signature, static or many
+bodies has a distinct budget. The native budget permits the first use of
+a newly reached callee. Returning to the previous callee must reuse it.
+Callbacks in untaken branches must stay lazy. The position checks bound
+translated rows, reject a bulk copy and require one replacement region
+for repeated edits to one function. Sizes 127 and 2,048 exercise selection
+boundaries and multiple pages. File-backed and revision-relative updates
+are both covered. For direct range edits the suite also requires
+the replacement to fit in 512 bytes and at most three pieces for these
+fixtures. A whole-string materialization fails the check. The separate
+fresh comparison intentionally materializes source. Use `--ranges` with
+`--baseline` to compare two live drivers on identical in-memory edits.
+
+Use `session.py` directly with the failing workload and inspect its JSON
+records. Compare measurements on an idle machine with alternating baseline
+and candidate requests. CI gates deterministic work counts. The log tracks
+wall time separately, including costs outside instrumented stages.
+
+Paired runs use separate project directories with equal byte lengths.
+The archive stores absolute paths, so even a one-byte difference can move
+a lookup across a page boundary and change the number of reads.
+
+For fresh-process free function and method edits at 100 and 1,024
+functions, Gravel must skip disconnected private functions before
+resolution. Both the production and test target report `checked-components`
+with top-level item counts and total bytes read for the index. At most
+seven source items may be restored per target. Check that both projections
+report one frontend worker in `pass_threads`. The driver uses the current
+lane for passes on up to eight restored items. It applies that decision
+to each phase's own worker budget, since the test frontend shares its
+budget with production checking. Larger closures and unprojected builds
+keep their normal budgets. The suite also limits the
+number of typed declarations visited, elaborations, Core jobs, erased
+instances and store requests. Each omitted function in these fixtures
+corresponds to one erased instance. The count of reused plus recomputed
+instances must decrease by at least the omitted count relative to sample
+zero for the same mode and target. This keeps changes in the shipped
+library from masking a regression or breaking the budget.
+The projected test target may lower at most 16 instances, including test
+roots and their imports. Production and tests have identical runtime type
+tables even in the method case. The erasure suite changes a field or
+variant payload at fixed declaration counts and checks that sibling reuse
+stops and the linked program matches independent erasure.
+Changing the call in the edited body must reach the newly selected helper.
+
+The Core tests guard library admission independently of timings.
+`forks_share_inductive_tables_until_admission` requires sharing the
+admitted blocks, types and constructor index. Extending a child must
+keep the parent's view free of the new type, constructor and recursor.
+`library_extensions_share_the_checked_directory_but_not_the_namespace`
+requires pointer sharing of the checked name directory and definition
+list, and distinct certificate identities after a type or reservation
+change. `client_types_precede_checked_definitions_and_recheck_generated_names`
+compares against a clean check for a forward reference, a collision with
+both a constructor and recursor, and successful recovery in a sibling
+store.
+
+The fresh range cases move public helpers and unrelated functions to a
+second file. They pass the original checked revision ID to a new process
+on each edit. Both targets must avoid materializing complete physical
+sources. The `snapshot-source` totals include the page directory and all
+pages loaded through reporting. The 4,096-function cases and the
+10,000-function method edit require less than three quarters of the
+archive and at most 96 KiB per target.
+At most eight distinct name lookups are allowed per target. Unchanged
+declarations follow saved edges without querying the name table.
+The `--siblings 128` variant adds 128 unrelated modules that each define
+another function named `caller`. Only two modules may be loaded and at
+most four path records decoded across the 130 files per target. Each
+skipped module accounts for one non-executable declaration in the
+omitted count. Its function must still save a full erasure.
+
+```sh
+python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5
+```
+
+Omit `--fresh` to measure a live session with a separate helper file.
+The 1,024-function live guard checks one replacement region and one
+body checked and erased per target, no flattened root and no restart.
+A smaller two-file workload also compares results with a clean compile.
+This exercises live reuse while still checking the helper file on disk.
+
+The same method workload runs through `--verify-incremental` at both
+sizes. This forces a complete source tree and retains the separate budget
+for the typed page path. The suite requires Gravel to restore the production
+target's unchanged typed bodies
+from revision pages and leave the base untouched. Allow one read per
+128-job page and 24 other reads including the changed declaration's
+historical lookup, signatures and native artifacts. The unchanged literal
+functions must share a payload per page. The old method's private payload
+must remain unopened. Fresh differential runs cover shared payloads and
+a chain of distinct function references.
+Missing pages batch historical reads. A stale row on a present page
+uses a point lookup without prefetching its neighbors. The sibling test target and
+warm body edits must perform no page traversal.
+A warm unchanged request must avoid these batches. Jitter must reuse its
+template without object or plan lookups on unchanged requests and must
+replace the revision-specific runner when the method or leaf changes.
+The first runtime edit must discard the changed binding. Later edits to
+the same leaf or method must inherit stable callers, requesting at most
+the edited object and a newly selected helper. A changed static must
+invalidate the base. The restart budget counts production reads and
+the test target's validated sibling hits separately. Run the standalone tests for
+promotion and store lifetimes with the same LLVM library path as above.
+
+```sh
+(cd jitter && cargo test --release --locked --lib -p jitter)
+(cd jitter && cargo test --release --locked -p jitter-store --features gravel)
+```
+
+
+### Release executable identity
+
+The driver hashes the complete executable, including non-loadable sections.
+Cargo strips the release driver to reduce those bytes. The Linux incremental
+job checks for an ELF static symbol table. Dynamic symbols needed by the
+loader stay in the binary. This setting also applies to the driver's release
+tests. It can make release panic backtraces harder to read. Dev and debugging
+profiles keep their existing symbols. To keep symbols for a release investigation
+from `compiler/`, run
+
+```sh
+cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver --features jitter
+```
+
+That produces a different cache identity. Use separate populated caches
+when comparing these executables.
+
+The release driver also uses one code generation unit. This reduces the
+bytes hashed on every fresh launch at the cost of parallelism when building
+the compiler itself. It does not change code generation for Proverb programs.
+To compare with rustc's usual non-incremental release setting, run
+
+```sh
+cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver --features jitter
+```
+
+On Linux a prepared session hashes the running executable on the same
+scoped pool as the frontend and Core readers, with at most four workers.
+Other commands use up to four workers and fall back to a serial reader
+on a single CPU. The driver unit test compares
+both pool sizes with the serial digest and changes bytes at fixed size.
+
+### Fresh process CPU control
+
+On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
+child CPU time from process launch through exit. It includes waited
+descendants and shutdown. Use `getrusage(RUSAGE_CHILDREN)` to preserve
+sub-tick precision where available. `process_system_ms` is the portion
+spent in the kernel. The tail report includes page faults and voluntary
+and involuntary context switches for the same process tree. A high
+switch count alone cannot explain a stall. Compare paired CPU and
+wall times. Client latency still ends at the first result. These fields
+are absent from live requests because two sessions can overlap.
+
+The blank Jitter factory auto-reaps its template. Child accounting
+can miss that template's faults. For a Linux memory comparison, keep
+the same test session open after the revision completes. Follow the
+coordinator's child and its child with `ps --ppid`. Read field 10 of
+`/proc/<template-pid>/stat` for minor faults and `Private_Dirty` in
+`smaps_rollup` for private dirty pages. Compare the same workload,
+page size and allocator. The large slot stack should use demand-zero
+pages where the allocator supports them.
+
+### Startup attribution
+
+See [M24–M31](../issues/fresh-startup.md) for budgets. With a prepared
+sysroot, compare sample zero (empty project store) with subsequent rows
+in each of these runs. Use separate project directories as session.py
+does automatically. Repeat at 100 functions.
+
+```sh
+python3 perf/session.py "$compiler" --jobs 2 --edit-method --modules --ranges --fresh --functions 10000 --samples 10 >fresh.jsonl
+python3 perf/session.py "$compiler" --jobs 2 --edit-method --modules --ranges --functions 10000 --samples 10 >live.jsonl
+```
+
+Only a process's first row has a session-startup stage. Its intervals
+use nanoseconds since the start of session initialization. Input sizes
+are section lengths, zero where unspecified. Container and section
+lengths overlap. A build-library interval indicates sysroot regeneration.
+The startup summary merges the intervals before counting covered time.
+A blocked worker may overlap useful work. Coverage does not establish
+CPU usage or identify the critical path on its own.
+
+The client completion time consists of startup, coordinator phases and
+outside_session_ms (including launch and transport). In live requests
+after startup, outside_ms is the residual. Cache runtime_ns and open_ns
+are one-time costs inside the request. A lazy database can open shards
+during later reads. Never add those timers to the coordinator phases.
+
+On a pinned first edit with at least two jobs, the test frontend can
+start after production loading. Its `sibling-load` record gives
+`start_ns` and `end_ns` on the request clock. `overlap_ns` counts
+the portion hidden by production checking. The coordinator charges
+that portion to `production-check` alone. `test-graph` and `test-load`
+show only the remaining tail, possibly zero. Individual frontend
+stage timers and cache requests still cover the full work. A single
+job or an ordinary disk request uses serial target ordering.
+
+For Gravel, response_ns includes queueing and any lazy shard work
+inside get_key or get_many. decode_ns covers envelope checks and
+conversion to owned bytes. Both are included in read_ns. payload_bytes
+counts verified value bytes delivered to the consumer, including
+duplicates. `pinned_bytes` counts the subset returned as retained slices
+of Gravel response buffers. Each `checked-components.record_bytes` counts
+logical bytes visited in that target's archive. On projected fresh edits,
+`pinned_bytes` must cover their sum less `shared_bytes`, the validated
+pages already resident in production and used again by the test target.
+Only explicit revisions can share leaves. The two-module range suites
+require reuse of at least two pages. Avoiding a lookup can remove the
+page from both targets. Gate physical reads as well as shared pages.
+
+The checked directory retains up to 64 prior name queries from ordinary
+functions and impls within that generation. It stores only absent and
+single-slot answers. New names and hashes with multiple matches use
+the full candidate index. `interface_lookups` counts every distinct
+name hash in the changed declaration. `name_probes` counts the subset
+requiring the full index. In the two-module range fixtures the original
+body should require no full probes and the alternate body at most two.
+The two targets together have an 80 KiB pinned input budget.
+The offset index stores one start per 256 slots across the archive.
+A lookup searches samples inside the edited module and then at most
+4 KiB of item rows. The driver test `offset_search_reads_only_the_selected_block`
+allows at most three additional pages (including the samples) on its 8,193-declaration fixture.
+The two-module boundary test compares each start and preceding byte
+with the expected slot. A layout change invalidates the component key.
+
+The archive borrows ranges within one page. It still copies ranges
+spanning pages and text that needs an owned string. These counters
+exclude copies inside the storage engine and compiler deserialization
+after delivery.
+
+On a fresh explicit revision the driver queues one metadata probe for
+each of four Gravel shards while the coordinator loads the package.
+The [store layout](../jitter/store/README.md) uses a separate directory.
+Populate the correct layout with sample zero before measuring edits. `prepared` counts
+successful probes including absent shards. `prepare_ns` measures the
+overlapping probe group. The `cache-join` stage measures any residual wait
+before the summary. `read_shards` counts distinct shards with demand reads
+over the process lifetime. `first_response_ns` is the subset of
+`response_ns` for requests that first read at least one shard. A batch
+counts once, including time for any other keys. This includes queueing
+and can overlap recovery. It cannot isolate disk service time.
+
+Run `python3 perf/startup.py <fresh.jsonl` or pipe in the live file.
+Keep the workload and machine fixed per input. The report separates
+sample zero, subsequent edits, runners and paired compiler versions.
+Each row reports independent elapsed milliseconds, with nearest-rank p95.
+
+#### Diagnosing tail latency
+
+Pass `--runner aot` to session.py to isolate the AOT workload. Use
+`python3 perf/startup.py --tails <fresh.jsonl` to see the contributing
+phases of individual edits at or above each group's nearest-rank p95.
+The report numbers package loads in trace order. For the two-module method
+fixture, `load1` is production and `load2` is the test target. Tail output
+lists individual loading stages taking at least 2 ms. The reported cache
+times are nested in the phases. Never add them to
+request time. Keep sample zero out of the comparison. As a control,
+run the same binary on both sides with independent project stores,
+then repeat with the candidate, holding CPU affinity and jobs fixed.
+Use at least 40 pairs so a single outlier cannot set p95.
+
+#### Shipped frontend work budget
+
+On a prepared toolchain, the first request in either runner must show
+`restore-resolved` and `restore-types` within `frontend-prefix`. Both
+measure owned decoding. They may overlap. Neither `resolve-prefix` nor
+`types-prefix` may appear. A cold build of the library can run both
+constructors. Use a distinct PROVERB_SYSROOT directory per compiler
+stamp when alternating binaries, since each can replace a stale image.
+
+The prepared session maps the image once. Its `prepared-image` interval
+includes executable identity, the frontend, prelude and Core readers on
+one scoped pool of at most four workers. The suite checks their containment
+and input sizes. Measure full initialization to include worker creation,
+shutdown, publication and instance setup. Never sum nested intervals.
+
+The sysroot tests compare the emitted typed standard library after clean
+construction and restoration across targets. They also invalidate the
+target, stamp and payload independently. Run them from compiler/ with
+`cargo test --locked -p proverb-sysroot --lib`.
+
+#### Mapped library rows
+
+The `library-prelude`, `library-definitions` and `library-elaboration` records
+count indexed rows and distinct rows decoded by the end of a request.
+Counts accumulate within one process and include the first request.
+The first request also reports `library-uses` for the standard library's
+resolved token references. Each file shares its decoded rows between
+clients. The prepared two-module method edit may materialize at most
+512 rows. All encoded rows still undergo format validation during
+`restore-resolved`. Fixed-width encoding costs about 204 KiB extra on
+the 64-bit little-endian target.
+The `identity-items` record counts item slots in each target's shared
+standard index and its local additions. These are sizes, including
+retained items on live edits. On the fresh two-module method edit
+the two targets must share the library and may have at most four
+production and seven test items in the local layer.
+
+The prelude counts the compiler’s embedded Lean definitions separately from
+the mapped target library. The two-module fresh method edit must read zero
+embedded definitions. The `growth-prefix` interval records the dependencies
+of the finite-instantiation check made when shipping the library. Neither
+target may rebuild the generic graph on that edit. A target library built in this process has no mapped
+rows. The `index-definitions` interval covers verifying and indexing the
+closed definitions. `validate-program` verifies a shared digest and splits
+the declarations and ordinary bodies. `decode-program` now measures only
+declarations (including erased functions). Its input includes a borrowed
+signature directory. `index-signatures` times reading that directory and
+the signatures required by admission. Count the directory bytes once.
+`decode-bodies` reads the
+directory of ordinary bodies and any statements required for type
+admission. Both workers use independent checked term ID decoders. The incremental suite requires each part to be consumed once,
+accounting for the complete section including the 40-byte envelope.
+`freeze` and `admit` are nested in `freeze-admit`.
+
+The first request reports `library-typed-functions` for the type checker's
+standard function headers. The prepared image stores names and source
+locations in the directory so method lookup and revision keys can use
+them without opening a header. Production and tests share the decoded
+rows. The fresh two-module method edit can open at most eight headers.
+The sysroot round-trip test checks that restoring the index opens zero
+headers and that checking the whole library agrees with a clean build
+on every target. This counter is separate from Core admission.
+
+The `library-signatures` record counts stored ordinary signatures, rows
+opened eagerly for admission, and all rows decoded through the request
+(including eager rows). On an explicit projected method edit the total
+budget is 384, with at most 32 beyond admission. Directory reads for
+names and generic membership do not decode a signature. A projected
+build follows the relevant generic calls on first demand for an ABI.
+It solves the same sharing constraints over the reachable graph. Retained
+revisions keep the full graph for subsequent invalidation.
+
+Core hands erasure the ordinary signature and body positions from
+the successful check. The release unit test
+`erasure_shares_current_checked_positions_across_rejection_and_reordering`
+requires the plan and checked revision to share one allocation. It
+rejects a duplicate, moves bodies without moving signatures and checks
+both the new positions and the still-pinned original directory.
+
+The `library-bodies` record counts mapped rows, distinct rows decoded
+through the end of the request, and rows loaded eagerly. Fresh Gravel
+body projections may touch at most twelve ordinary library bodies in
+total. This includes any eager admission work. Full outputs and clean
+comparisons can demand the entire image.
+
+Run the library tests with
+`cargo test --release --locked -p proverb-core -p proverb-elab -p proverb-sysroot --lib`.
+These exercise first use and repeated lookups, client shadowing and
+mutation, prefix forks, the typed library and the stored image round trip.
+The separate `cargo test --release --locked -p proverb-core --test program_admission`
+covers changed definitions and rejection when a prefix cannot be reused.
+
+The explicit two-module method edit is limited to 24 decoded Core
+definitions and zero decoded elaborator rows. The observed 18 definitions
+leave room for a few additional primitive operations. All prepared
+starts in the suite, including logic predicates, must leave at least one
+row in each section unread. To test the guard on the earlier implementation,
+compare the predicate case before and after 31684c6b9. Mapping a row to
+its decoded definition before skipping the prefix forced every definition.
+
+#### Linux launch attribution
+
+On Linux the client and the compiler use the same monotonic clock. The
+first request partitions `outside_session_ms` into four disjoint times.
+`launch_ms` starts before preparing the process and ends on entry to
+Rust main, including dynamic linking. `dispatch_ms` covers argument and
+option processing up to session entry. `first_input_ms` covers the gap
+after initialization up to the first request timer, including waiting for
+input. `completion_gap_ms` ends when the client sees the completion event,
+including serialization, delivery and the small clock sampling gaps. Older
+binaries and other platforms keep the aggregate measurement.
+
+The incremental suite passes `--check-lazy-llvm` on the Linux unchanged
+fixture. After each runner's first result the harness inspects the living
+coordinator's mappings. Neither Cranelift AOT nor isolated Jitter needs
+LLVM in the coordinator. The separate ORC worker loads it at initialization.
+The check covers both system LLVM and the [optional ORC runtime](../jitter/README.md#optional-smaller-orc-runtime).
+Record which runtime is installed for fresh comparisons. To measure the
+packaged runtime, build it as documented and set the loader path before
+running the suite. Confirm the change in `jitter.worker_orc`. Both sides
+of a paired benchmark inherit the same loader path, so a baseline built
+before support for this runtime still uses system LLVM.
+The check runs outside the timed request. Benchmarks omit this flag.
+
+On the first valid request of a Jitter session, `jitter.prestart` measures
+dispatch of the blank worker inside the request phase. Worker setup
+overlaps compilation. `request.jitter-image` includes the remaining wait
+for readiness plus image preparation. `jitter.prepare_total` adds early
+dispatch and the entire later `jitter.prepare` call per sample, including
+service startup, catalog setup and the image phase. It excludes background
+work overlapping compilation. The incremental suite checks that
+the first acquisition consumed the early worker, subsequent revisions
+never launch speculatively again, and AOT never launches it. Compare
+process-tree CPU alongside elapsed time to account for overlap.
+
+The initial factory handshake reports `jitter.worker_orc` measured
+inside the worker. It includes dynamic library loading and ORC session
+setup, and excludes process launch and the following fork. A reused
+factory has no new ORC startup. Split `request.jitter-image` into
+`jitter.acquire` (acquiring the factory, including residual wait for
+readiness) and `jitter.after_acquire` (everything else in that phase,
+including any inherited binding checks or new template setup). Neither
+part should be added to the worker's concurrent timer. Reusing an
+entire image bypasses acquisition and has no such breakdown.
+
+For a separate diagnostic run set `PROVERB_JITTER_TIMINGS=1` in the
+environment of `perf/session.py`. Use `perf/startup.py` on its JSONL
+output to see sums per revision for lazy loads, template promotion
+and prelinking. The `jitter-materializations` record contains individual
+events with function identities and timing fields in nanoseconds.
+On successful lazy calls, object delivery plus ORC linking equals total
+time. Queue, lookup, compiler, codegen and write times are components
+of delivery. The remainder includes request transport, scheduling,
+resolution and import validation. During promotion the template receives
+the object before the ORC callback. Its object timer measures taking the
+staged bytes only. Use the host's `Promotions.elapsed_ns` for the full
+promotion interval. Promotion can overlap guest execution,
+and different tests can run concurrently. Never add event totals to
+the coordinator clock. Omit this variable from latency comparisons
+because tracing increases traffic on each materialization.
+
+### Diagnosing periodic host slowdowns
+
+Use a separate Linux run when long requests recur at similar time
+intervals across binaries or workloads. Keep a CPU outside the measured
+set. The outer taskset pins the probe and the inner one pins the client
+and compiler. Use a new path for each recording.
+
+```sh
+taskset -c 4 python3 perf/host_probe.py probe.txt taskset -c 0-3 python3 perf/session.py "$compiler" --baseline "$base" --baseline-sysroot "$base_root" --jobs 2 --edit-method --modules --ranges --fresh --runner aot --functions 10000 --samples 100 >probe.jsonl
+python3 perf/host_probe.py probe.txt <probe.jsonl
+```
+
+The probe repeatedly computes a checksum of the same 512 KiB in memory,
+sleeping 10 ms between calls. It stores monotonic start, duration and
+thread CPU nanoseconds locally and writes them after the client exits.
+The report pairs each fresh edit with overlapping calls from launch to
+first result, using the original chronological rows. `peak_cpu_x` is
+the maximum thread CPU time divided by the median of the entire probe
+recording. A dash means no overlap. A high ratio can flag a slowdown
+affecting independent work. Long requests have more chances to overlap
+one. The probe also consumes CPU and memory bandwidth. Never filter,
+adjust or replace ordinary p95 measurements using these results.
+
+For a fresh Gravel body projection, count the **total** of reused and
+recomputed instances at erasure, linking and interface verification.
+The fixture allows up to eight production and sixteen test instances.
+A large graph made entirely of hits still fails this check. The erasure
+suite also compares a new generic import with independent rooted
+collection and then requests the complete program in the same session.
+
+For fresh projected Gravel edits the compiler has two read batches.
+Jitter may additionally request one native batch of up to 16 keys for
+a new image. The total read limit still includes the hint and every
+speculative key. The 10K method fixture checks that the batch starts.
+Inspect `jitter-preload` requested and hits alongside `jitter-object`
+reused. Hit counts depend on how early the batch completes.
+For full replay under `--verify-incremental`, no compiler batch is
+allowed. Beyond the existing replay budget, allow the hint lookup and
+only the requested keys that did not replace a demand read.
+
+On the fresh two-module method edit the two targets have identical
+logical declarations. `primitive-bound` counts library and client
+conversions for proved operations. Require the production target to
+check a nonempty set and the test target to reuse exactly that set.
+Core's program admission tests also change an inductive declaration,
+add a primitive with a wrong obligation and attach a body to a library
+primitive. An unchanged live environment can bypass this pass entirely.
+
+On the first request with a prepared frontend, `library-syntax` reports
+the total number of mapped syntax rows. Its `decoded` field counts rows
+expanded into full file arrays by bulk access. It excludes validation
+and individual node reads. A fresh projected edit must leave that count
+at zero. The syntax image test deliberately requests a bulk view after
+an edit and checks invalid rows even outside the accessed subtree.

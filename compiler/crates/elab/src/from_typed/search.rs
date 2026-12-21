@@ -1123,13 +1123,7 @@ fn unfold_predicate(
     // For instance, expanding Int.le into its recursor loses arithmetic
     // facts when proving range invariants.
     static PRELUDE: std::sync::LazyLock<std::collections::HashSet<&str>> =
-        std::sync::LazyLock::new(|| {
-            c::prelude()
-                .definitions
-                .iter()
-                .map(|d| d.name.as_str())
-                .collect()
-        });
+        std::sync::LazyLock::new(|| c::prelude().definitions.names().collect());
     let mut head = term;
     let mut arity = 0;
     while let c::TmTree::App { f, .. } = head {

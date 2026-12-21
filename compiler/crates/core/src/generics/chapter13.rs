@@ -75,24 +75,83 @@ struct Member<'a> {
 /// A successful graph needs the requests made by each generic function.
 /// Diagnostic paths matter only on failure, which is never retained.
 /// No store is consulted by this check.
-#[derive(Default)]
-pub struct GrowthSession(Option<Arc<Finite>>);
+#[derive(Default, Clone)]
+pub struct GrowthSession {
+    finite: Option<Arc<Finite>>,
+    // Always paired with the last successful comparison, including when
+    // another target supplies the original finite graph.
+    pages: Option<Pages>,
+}
+
+#[derive(Clone)]
+struct Pages {
+    functions: crate::chapter13::Signatures,
+    bodies: crate::chapter13::Bodies,
+}
+impl Pages {
+    fn preserves(&self, p: &Program, old: &Finite) -> bool {
+        self.functions
+            .client_changes(&p.fns)
+            .is_some_and(|diff| diff.is_empty())
+            && self.bodies.client_changes(&p.bodies).is_some_and(|diff| {
+                diff.into_iter().all(|i| {
+                    let name = &self.bodies[i].0;
+                    name == &p.bodies[i].0 && !old.names.contains(name)
+                })
+            })
+    }
+}
 
 struct Finite {
     names: FxSet<String>,
-    functions: LayeredVec<(String, FnSig)>,
-    library: Arc<Vec<(String, Stmt)>>,
+    functions: crate::chapter13::Signatures,
+    library: Arc<Vec<crate::chapter13::bodies::Row>>,
     bodies: Vec<(String, Vec<SavedUse>)>,
     traits: LayeredVec<TraitDecl>,
     impls: LayeredVec<Impl>,
 }
 
-enum SavedUse {
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) enum SavedUse {
     Call(Target),
     Address(String, Vec<Ty>),
 }
 
+impl From<InstanceUse<'_>> for SavedUse {
+    fn from(request: InstanceUse<'_>) -> Self {
+        match request {
+            InstanceUse::Call(t) => Self::Call(t.clone()),
+            InstanceUse::Address(g, types) => Self::Address(g.to_owned(), types.to_vec()),
+        }
+    }
+}
+
+fn generic(row: &(String, FnSig)) -> bool {
+    !row.1.type_params.is_empty()
+}
+
 impl Finite {
+    fn capture(p: &Program) -> Arc<Self> {
+        let names: FxSet<_> = p.fns.generic_names().cloned().collect();
+        let (library, clients) = p.bodies.layers();
+        let mut bodies = Vec::new();
+        for (name, body) in clients {
+            if names.contains(name) {
+                let mut calls = vec![];
+                instance_uses(body, |request, _| calls.push(request.into()));
+                bodies.push((name.clone(), calls));
+            }
+        }
+        Arc::new(Finite {
+            functions: p.fns.select_clients(generic),
+            library: library.clone(),
+            bodies,
+            names,
+            traits: p.traits.clone(),
+            impls: p.impls.clone(),
+        })
+    }
+
     fn matches_bodies(&self, p: &Program) -> bool {
         let (library, clients) = p.bodies.layers();
         if !Arc::ptr_eq(&self.library, library) {
@@ -129,6 +188,18 @@ impl Finite {
 }
 
 impl GrowthSession {
+    /// Restore the result for the frozen, compiler-stamped standard
+    /// library. The sysroot producer must check growing_call before
+    /// publishing. Never use for a project snapshot or a source override.
+    /// Reconstruct the dependencies against the actual loaded tables.
+    pub fn from_checked_library(p: &Program) -> Self {
+        assert!(!p.fns.has_clients() && p.bodies.layers().1.next().is_none());
+        Self {
+            finite: Some(Finite::capture(p)),
+            pages: None,
+        }
+    }
+
     /// Reuse only a negative result. A growing edge always has the current
     /// function, parameter and path, and never replaces a successful entry.
     pub fn check<'p>(&mut self, p: &'p Program) -> (Option<Growth<'p>>, bool) {
@@ -143,58 +214,34 @@ impl GrowthSession {
         p: &'p Program,
         sibling: Option<&mut Self>,
     ) -> (Option<Growth<'p>>, bool) {
-        let generic = |row: &(String, FnSig)| !row.1.type_params.is_empty();
-        let matches = |old: &&Arc<Finite>| {
-            old.functions.matches_clients(&p.fns, generic)
-                && old.traits == p.traits
+        let matches = |session: &Self| {
+            let old = session.finite.as_ref()?;
+            (old.traits == p.traits
                 && old.impls == p.impls
-                && old.matches_bodies(p)
+                && (session
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| pages.preserves(p, old))
+                    || (old.functions.matches_clients(&p.fns, generic) && old.matches_bodies(p))))
+            .then(|| old.clone())
         };
-        let prior = self
-            .0
-            .as_ref()
-            .filter(matches)
-            .or_else(|| sibling.as_ref()?.0.as_ref().filter(matches));
+        let prior = matches(self).or_else(|| matches(sibling.as_deref()?));
         let reused = prior.is_some();
-        self.0 = Some(if let Some(old) = prior {
-            old.clone()
+        self.finite = Some(if let Some(old) = prior {
+            old
         } else {
             if let Some(edge) = growing_call(p) {
                 return (Some(edge), false);
             }
-            let names: FxSet<_> = p
-                .fns
-                .iter()
-                .filter(|row| generic(row))
-                .map(|(n, _)| n.clone())
-                .collect();
-            let (library, clients) = p.bodies.layers();
-            let mut bodies = Vec::new();
-            for (name, body) in clients {
-                if names.contains(name) {
-                    let mut calls = vec![];
-                    instance_uses(body, |request, _| {
-                        calls.push(match request {
-                            InstanceUse::Call(t) => SavedUse::Call(t.clone()),
-                            InstanceUse::Address(g, types) => {
-                                SavedUse::Address(g.to_owned(), types.to_vec())
-                            }
-                        })
-                    });
-                    bodies.push((name.clone(), calls));
-                }
-            }
-            Arc::new(Finite {
-                functions: p.fns.select_clients(generic),
-                library: library.clone(),
-                bodies,
-                names,
-                traits: p.traits.clone(),
-                impls: p.impls.clone(),
-            })
+            Finite::capture(p)
+        });
+        self.pages = (p.fns.shared_clients() && p.bodies.shared_clients()).then(|| Pages {
+            functions: p.fns.clone(),
+            bodies: p.bodies.clone(),
         });
         if let Some(peer) = sibling {
-            peer.0.clone_from(&self.0);
+            peer.finite.clone_from(&self.finite);
+            peer.pages.clone_from(&self.pages);
         }
         (None, reused)
     }
@@ -292,7 +339,7 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
     let mut solved = crate::intern::FxMap::default();
     let mut flows = vec![];
     let mut origins = vec![];
-    for (name, body) in &p.bodies {
+    for (name, body) in p.bodies.iter() {
         let Some(src) = functions.get(name.as_str()) else {
             continue;
         };
