@@ -695,6 +695,13 @@ logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {
     }
 }
 
+logic fn init_cons<T: ?Discard>(s: Snap<Slot<T>>, rest: List<Snap<Slot<T>>>,
+    h: @(all_init(List::Cons(s, rest))))
+    -> @(matches!(s, Slot::Init(_)) && all_init(rest)) {
+    let step: @(unfold!(all_init(List::Cons(s, rest)))) = h;
+    _
+}
+
 // A join returns its own length index. Transport it back to the
 // caller's index by proof, retaining the exact same linear claim.
 fn recount<T: ?Discard, a: Loc, k: Nat, f: Frac>(g: Grants<T, a, k, f>, n: Nat)

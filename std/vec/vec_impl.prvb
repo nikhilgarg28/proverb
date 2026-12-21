@@ -6,11 +6,11 @@
 // functions of `std::heap` to be built.
 
 use foundation::logical;
-use foundation::logical::{every_is, skip};
+use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
-use std::ops::abort;
+use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, init_cons, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::ops::{abort, unreachable};
 
 // Name the logical count before using it as a dependent index.
 logic fn as_count(n: Nat) -> Nat { n }
@@ -60,9 +60,54 @@ logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     }
 }
 
+logic fn values_step<T: ?Discard>(s: Snap<Slot<T>>, rest: List<Snap<Slot<T>>>,
+    h: @(matches!(s, Slot::Init(_))))
+    -> @(len(values(List::Cons(s, rest))) === len(values(rest)) + 1)
+{
+    match s {
+        Slot::Uninit => unreachable(_),
+        Slot::Init(x) => {
+            let slot: Snap<Slot<T>> = Slot::Init(x);
+            let step: @(values(List::Cons(slot, rest)) === List::Cons(x, values(rest))) = _;
+            let size = len_cons(x, values(rest));
+            rewrite values(List::Cons(slot, rest)) => List::Cons(x, values(rest)) by step;
+            _
+        }
+    }
+}
+
+// Filtering out empty slots cannot shorten an initialized prefix.
+logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l)))
+    -> @(len(values(l)) === len(l))
+{
+    match l {
+        List::Nil => {
+            let a = len_nil<Snap<T>>();
+            let b = len_nil<Snap<Slot<T>>>();
+            _
+        }
+        List::Cons(s, rest) => {
+            let ok = init_cons(s, rest, h);
+            let ih = values_len(rest, _);
+            let size = len_cons(s, rest);
+            let step = values_step(s, rest, _);
+            _
+        }
+    }
+}
+
 impl<T: ?Discard, A: Allocator> Vec<T, A> {
     logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
         values(logical::take(self.cells.slots, self.l))
+    }
+
+    logic fn elems_len(v: Snap<Self>) -> @(len(Self::elems(v)) === v.l) {
+        let count: @(len(v.cells.slots) === v.c) = v.cells.count;
+        let split: @(v.c === v.l + v.spare) = v.split;
+        let prefix = len_take(v.cells.slots, v.l, _);
+        let live = values_len(logical::take(v.cells.slots, v.l), v.full);
+        rewrite Self::elems(v) => unfold!(Self::elems(v));
+        _
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
@@ -102,10 +147,12 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
+        let length = Self::elems_len(snap!(self));
         self.len
     }
 
     fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
+        let length = Self::elems_len(snap!(self));
         self.cap
     }
 
