@@ -9251,6 +9251,38 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 }
 
 #[test]
+fn callback_loans_exclusive_group_requires_a_single_place() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
+    let source = r#"
+fn borrow() needs(_g: &mut ((), ((), ()))) {}
+fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn main() -> u32 {
+    let mut group = ((), ((), ()));
+    forward() # (&mut group);
+    42u32
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{source}
+        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
+        ),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0224"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn callback_loans_nested_groups_across_backends() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -9268,8 +9300,8 @@ fn main() -> u32 needs(Abort) {
     let b = 20u32;
     using a.lend() as r {
         using b.lend() as s {
-            (3u32..4u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
-                .map(|x| x).sum()
+            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+                .map(|x| x).rev().sum()
         }
     }
 }
@@ -9326,7 +9358,7 @@ fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
     let n = 1u32;
     using n.lend() as s {
         (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
-            .map(|x| x).sum()
+            .map(|x| x).rev().sum()
     }
 }
 fn main() -> u32 { 0u32 }

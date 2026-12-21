@@ -92,7 +92,7 @@ forwarding, local aliases and overrides. The signature decides whether
 loans are permitted. Generating the specialized call still requires the
 implementation so the compiler can pass each borrowed place separately.
 The [reverse defaults](../../examples/iterators/tests/capabilities.prvb)
-exercise this on a custom `Back<A>` implementation.
+exercise this on a custom `Back` implementation.
 
 ## References in lazy adapters
 
@@ -119,16 +119,25 @@ cannot leave the scope. See the [lazy reference tests](../../examples/iterators/
 `Map` combines the source and mapper requirements as `(I::Needs, F::Needs)`.
 Handwritten implementations of `Mapper` must define `type Needs` and declare
 the shared requirement on `apply`. For a pure mapper use `type Needs = ();`
-and `needs(&())`. Reverse iteration through `Back` requires a mapper with
-`Needs = ()` because `next_back` takes no permissions.
+and `needs(&())`. Handwritten implementations of `Expand` follow the same
+rule on `expand`. An explicit closure result type such as `-> Range<u32>`
+still lets the compiler infer permissions from the body.
 
 Shared groups compose recursively. A mapper can capture two references
 with `[r, s]`, and `.map([r] |x| x.wrapping_add(r.get())).map(|x| x)`
 preserves the first mapper's requirement. One live permission can satisfy
 several leaves. Each distinct lifetime still needs its own permission.
 
-Methods requiring exactly
-`Needs = ()` also distinguish that type from a pure map's `((), ())`.
+Both `zip` and `chain` require the permissions of both inputs. `flatten`
+combines the outer and inner requirements. `flat_map` also includes the
+callback, giving `(I::Needs, F::Needs, J::Needs)` for an expansion from
+`I` through `F` to `J`. `copied` and `cloned` require the source permissions
+and the live reference scope. These requirements apply when pulling an
+item from either supported end. A group of units such as `((), ())` works
+without an explicit argument.
+
+An exclusive `&mut` tuple requirement always borrows one whole tuple.
+Separate mutable permissions cannot supply it.
 
 ## Callback types and permissions
 
@@ -158,7 +167,11 @@ bound must cover it. `ExactSize::len` reports a representable remaining
 length. A chain of two exact sources can overflow, so its hint uses a
 saturating lower bound and drops the upper bound on overflow.
 
-`Back` supports pulling from the opposite end. The two ends share progress.
+`Back` extends `Iterator`. The two ends share progress, item type and
+permission requirements. Write `impl Back for Cursor` and give `next_back`
+the same `needs` clause as `next`, including `needs(&())` for a pure cursor.
+Use `I: Iterator<Item = A> + Back` to constrain the item type in generic code.
+
 A reverse zip needs both lengths to line up the two tails. A reverse take
 skips the suffix outside the budget. `FusedIterator` promises that a cursor
 stays exhausted. `map_while` and `scan` can resume after a callback returns

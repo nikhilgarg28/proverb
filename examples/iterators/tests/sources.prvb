@@ -182,6 +182,11 @@ impl Clone for Number {
 fn cloning_during_a_loan() needs(Abort) {
     let x = Number { n: 42u32 };
     using x.lend() as r {
+        let mut back = once(r).cloned().rev();
+        match back.next() {
+            Some(y) => assert(y.n == 42u32),
+            None => assert(false),
+        }
         let mut it = once(r).cloned();
         match it.next() {
             Some(y) => assert(y.n == 42u32),
@@ -299,4 +304,15 @@ fn lazy_offset_from_a_reference() needs(Abort) {
         repeat(r).copied().zip(xs).map(|pair| pair.0.wrapping_add(pair.1)).sum()
     };
     assert(total == 41u32);
+}
+
+#[test]
+fn nested_iterators_forward_permissions() needs(Abort) {
+    let n = 19u32;
+    using n.lend() as r {
+        let inner = (1u32..3u32).map([r] |x| x.wrapping_add(r.get()));
+        assert(once(inner).flatten().sum() == 41u32);
+        assert(once(1u32).flat_map([r] |x| -> Range<u32> x..r.get()).count() == 18usize);
+        assert(once(r).chain(once(r)).copied().rev().sum() == 38u32);
+    }
 }

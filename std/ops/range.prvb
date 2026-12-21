@@ -123,8 +123,8 @@ impl Iterator for Range<u8> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<u8> for Range<u8> {
-    fn next_back(&mut self) -> Option<u8> {
+impl Back for Range<u8> {
+    fn next_back(&mut self) -> Option<u8> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1u8;
             Some(self.end)
@@ -211,8 +211,8 @@ impl Iterator for Range<u16> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<u16> for Range<u16> {
-    fn next_back(&mut self) -> Option<u16> {
+impl Back for Range<u16> {
+    fn next_back(&mut self) -> Option<u16> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1u16;
             Some(self.end)
@@ -299,8 +299,8 @@ impl Iterator for Range<u32> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<u32> for Range<u32> {
-    fn next_back(&mut self) -> Option<u32> {
+impl Back for Range<u32> {
+    fn next_back(&mut self) -> Option<u32> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1u32;
             Some(self.end)
@@ -387,8 +387,8 @@ impl Iterator for Range<u64> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<u64> for Range<u64> {
-    fn next_back(&mut self) -> Option<u64> {
+impl Back for Range<u64> {
+    fn next_back(&mut self) -> Option<u64> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1u64;
             Some(self.end)
@@ -475,8 +475,8 @@ impl Iterator for Range<u128> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<u128> for Range<u128> {
-    fn next_back(&mut self) -> Option<u128> {
+impl Back for Range<u128> {
+    fn next_back(&mut self) -> Option<u128> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1u128;
             Some(self.end)
@@ -563,8 +563,8 @@ impl Iterator for Range<usize> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<usize> for Range<usize> {
-    fn next_back(&mut self) -> Option<usize> {
+impl Back for Range<usize> {
+    fn next_back(&mut self) -> Option<usize> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1usize;
             Some(self.end)
@@ -651,8 +651,8 @@ impl Iterator for Range<i8> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<i8> for Range<i8> {
-    fn next_back(&mut self) -> Option<i8> {
+impl Back for Range<i8> {
+    fn next_back(&mut self) -> Option<i8> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1i8;
             Some(self.end)
@@ -739,8 +739,8 @@ impl Iterator for Range<i16> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<i16> for Range<i16> {
-    fn next_back(&mut self) -> Option<i16> {
+impl Back for Range<i16> {
+    fn next_back(&mut self) -> Option<i16> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1i16;
             Some(self.end)
@@ -827,8 +827,8 @@ impl Iterator for Range<i32> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<i32> for Range<i32> {
-    fn next_back(&mut self) -> Option<i32> {
+impl Back for Range<i32> {
+    fn next_back(&mut self) -> Option<i32> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1i32;
             Some(self.end)
@@ -915,8 +915,8 @@ impl Iterator for Range<i64> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<i64> for Range<i64> {
-    fn next_back(&mut self) -> Option<i64> {
+impl Back for Range<i64> {
+    fn next_back(&mut self) -> Option<i64> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1i64;
             Some(self.end)
@@ -1003,8 +1003,8 @@ impl Iterator for Range<i128> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<i128> for Range<i128> {
-    fn next_back(&mut self) -> Option<i128> {
+impl Back for Range<i128> {
+    fn next_back(&mut self) -> Option<i128> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1i128;
             Some(self.end)
@@ -1091,8 +1091,8 @@ impl Iterator for Range<isize> {
 }
 
 // The same half-open interval is shared by the front and back cursors.
-impl Back<isize> for Range<isize> {
-    fn next_back(&mut self) -> Option<isize> {
+impl Back for Range<isize> {
+    fn next_back(&mut self) -> Option<isize> needs(&()) {
         if h: self.start < self.end {
             self.end = self.end - 1isize;
             Some(self.end)
