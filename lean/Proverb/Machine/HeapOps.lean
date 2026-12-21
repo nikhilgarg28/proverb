@@ -9,11 +9,11 @@ import Proverb.Machine.Heap
 namespace Proverb.Machine
 open Charter Classical
 
-variable {Vs : Values} {R : Nat → Type} [∀ n, Charter (R n)]
+variable {Vs : Values} {R : Nat → Type _} [∀ n, Charter (R n)]
 
 /-- Everything a Setting needs besides the Heap: the stakes in each
     logical part, and the other Corps (tags 1, 2, ...). -/
-structure HeapParams (Vs : Values) (R : Nat → Type) [∀ n, Charter (R n)] where
+structure HeapParams (Vs : Values) (R : Nat → Type _) [∀ n, Charter (R n)] where
   gst : Vs.G → Holding (heapFamily Vs R)
   gst_copy : ∀ g, Vs.copyable g → gst g = empty
   Cs : (n : Nat) → Corp Vs (heapFamily Vs R) (n + 1)
