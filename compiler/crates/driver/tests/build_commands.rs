@@ -8355,3 +8355,29 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
         text(&rejected)
     );
 }
+
+#[test]
+fn dependent_components_inside_option_patterns() {
+    for example in [
+        include_str!("dependent-tuples/match-component-pattern.accept.json"),
+        include_str!("dependent-tuples/match-tuple-in-gives.accept.json"),
+        include_str!("dependent-tuples/variant-component-mismatch.reject.json"),
+    ] {
+        let case: Value = serde_json::from_str(example).unwrap();
+        let w = Workspace::new();
+        w.write(
+            "main.prvb",
+            case["files"]["app/main.prvb"].as_str().unwrap(),
+        );
+        let result = w.run(&["typecheck", "--loose", "main.prvb"]);
+        if let Some(expected) = case["error"]["contains"].as_str() {
+            assert!(
+                !result.status.success() && text(&result).contains(expected),
+                "{}",
+                text(&result)
+            );
+        } else {
+            success(result);
+        }
+    }
+}
