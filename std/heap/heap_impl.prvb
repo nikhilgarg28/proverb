@@ -451,6 +451,72 @@ logic fn run_one<T: ?Discard>(a: Loc, x: Snap<Slot<T>>) -> @(run_of<T>(a, List::
     hunit(cell_of<T>(a, x))
 }
 
+// The stake of a run follows its slots.
+logic fn run_eq<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>, t: List<Snap<Slot<T>>>, e: @(s === t)) -> @(run_of<T>(a, s) === run_of<T>(a, t)) {
+    rewrite s => t by e;
+    _
+}
+
+// The empty stake is a unit on the left too.
+logic fn hunit_left(x: HeapStake) -> @(hjoin(hempty(), x) === x) {
+    trans(hcomm(hempty(), x), hunit(x))
+}
+
+// The stake of two runs one after the other is the join of their stakes.
+logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Slot<T>>>)
+    -> @(run_of<T>(a, append(l, r)) === hjoin(run_of<T>(a, l), run_of<T>(a.elem<T>(len(l)), r)))
+{
+    match l {
+        List::Nil => {
+            rewrite append(List::Nil, r) => r by append_nil(r);
+            rewrite len<Snap<Slot<T>>>(List::Nil) => 0 by len_nil<Snap<Slot<T>>>();
+            rewrite a.elem<T>(0) => a by Loc::elem_zero<T>(a);
+            rewrite run_of<T>(a, List::Nil) => hempty() by prove!(run_of<T>(a, List::Nil) === unfold!(run_of<T>(a, List::Nil)));
+            sym(hunit_left(run_of<T>(a, r)))
+        }
+        List::Cons(x, rest) => {
+            let ih: @(run_of<T>(a.elem<T>(1), append(rest, r))
+                === hjoin(run_of<T>(a.elem<T>(1), rest), run_of<T>(a.elem<T>(1).elem<T>(len(rest)), r))) =
+                run_append<T>(a.elem<T>(1), rest, r);
+            rewrite append(List::Cons(x, rest), r) => List::Cons(x, append(rest, r)) by append_cons(x, rest, r);
+            rewrite run_of<T>(a, List::Cons(x, append(rest, r)))
+                => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), append(rest, r)))
+                by prove!(run_of<T>(a, List::Cons(x, append(rest, r))) === unfold!(run_of<T>(a, List::Cons(x, append(rest, r)))));
+            rewrite run_of<T>(a.elem<T>(1), append(rest, r))
+                => hjoin(run_of<T>(a.elem<T>(1), rest), run_of<T>(a.elem<T>(1).elem<T>(len(rest)), r)) by ih;
+            rewrite run_of<T>(a, List::Cons(x, rest)) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest))
+                by prove!(run_of<T>(a, List::Cons(x, rest)) === unfold!(run_of<T>(a, List::Cons(x, rest))));
+            rewrite len(List::Cons(x, rest)) => len(rest) + 1 by len_cons(x, rest);
+            rewrite a.elem<T>(1).elem<T>(len(rest)) => a.elem<T>(1 + len(rest)) by Loc::elem_add<T>(a, 1, len(rest));
+            let c: @(1 + len(rest) === len(rest) + 1) = _;
+            rewrite 1 + len(rest) => len(rest) + 1 by c;
+            sym(hassoc(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest), run_of<T>(a.elem<T>(len(rest) + 1), r)))
+        }
+    }
+}
+
+// The stake of a run is the join of its first `k` cells' and the rest's.
+logic fn run_split<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>, k: Nat, h: @(k <= len(s)))
+    -> @(run_of<T>(a, s) === hjoin(run_of<T>(a, logical::take(s, k)), run_of<T>(a.elem<T>(k), skip(s, k))))
+{
+    let ra: @(run_of<T>(a, append(logical::take(s, k), skip(s, k)))
+        === hjoin(run_of<T>(a, logical::take(s, k)), run_of<T>(a.elem<T>(len(logical::take(s, k))), skip(s, k)))) =
+        run_append<T>(a, logical::take(s, k), skip(s, k));
+    let lt: @(len(logical::take(s, k)) === k) = len_take(s, k, h);
+    let rk: @(run_of<T>(a, append(logical::take(s, k), skip(s, k)))
+        === hjoin(run_of<T>(a, logical::take(s, k)), run_of<T>(a.elem<T>(k), skip(s, k)))) = {
+        rewrite a.elem<T>(k) => a.elem<T>(len(logical::take(s, k))) by elem_eq<T>(a, k, len(logical::take(s, k)), sym(lt));
+        ra
+    };
+    trans(run_eq<T>(a, s, append(logical::take(s, k), skip(s, k)), sym(take_skip(s, k))), rk)
+}
+
+// Elements at equal positions are one location.
+logic fn elem_eq<T: ?Discard>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(a.elem<T>(i) === a.elem<T>(j)) {
+    rewrite i => j by e;
+    _
+}
+
 // PENDING (RFC 0090): exchanges in the Heap's books, proved once.
 fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
     b: Loc,
@@ -463,7 +529,28 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
         @(b === a.elem<T>(k) && m === n - k),
         @(l.slots === logical::take(g.slots, k) && r.slots === skip(g.slots, k)),
     )
-{ .. }
+{
+    let g0 = snap!(g);
+    let Grants { slots, count, claim } = g;
+    let link: @(slots === g0.slots) = _;
+    let c: @(len(slots) === n) = count;
+    let kn: @(k <= n) = _;
+    let h: @(k <= len(slots)) = _;
+    let lc: @(len(logical::take(slots, k)) === k) = len_take(slots, k, h);
+    let rk: @(len(skip(slots, k)) + k === len(slots)) = len_skip(slots, k, h);
+    let m: Nat = logical::to_nat(n - k);
+    let rc: @(len(skip(slots, k)) === m) = _;
+    let b: Loc = a.elem<T>(k);
+    let whole: @(run_of<T>(a, slots)
+        === <HeapStake as Charter>::join(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)))) = {
+        rewrite <HeapStake as Charter>::join(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)))
+            => hjoin(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)))
+            by HeapStake::join_is(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)));
+        run_split<T>(a, slots, k, h)
+    };
+    let (lh, rh) = Holding::split(run_of<T>(a, logical::take(slots, k)), run_of<T>(b, skip(slots, k)), claim);
+    (b, m, Grants { slots: logical::take(slots, k), count: lc, claim: lh }, Grants { slots: skip(slots, k), count: rc, claim: rh })
+}
 
 fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
     k: Nat,
@@ -471,7 +558,36 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
 )
     needs(@(b === a.elem<T>(n)))
     gives(@(k === n + m && g.slots === append(l.slots, r.slots)))
-{ .. }
+{
+    let l0 = snap!(l);
+    let r0 = snap!(r);
+    let Grants { slots: ls, count: lc, claim: lh } = l;
+    let Grants { slots: rs, count: rc, claim: rh } = r;
+    let ll: @(ls === l0.slots) = _;
+    let rl: @(rs === r0.slots) = _;
+    let bn: @(b === a.elem<T>(n)) = _;
+    let (j, jt, both) = Holding::join(lh, rh);
+    let whole: @(j === <HeapStake as Charter>::join(run_of<T>(a, append(ls, rs)), hempty())) = {
+        rewrite <HeapStake as Charter>::join(run_of<T>(a, append(ls, rs)), hempty())
+            => hjoin(run_of<T>(a, append(ls, rs)), hempty())
+            by HeapStake::join_is(run_of<T>(a, append(ls, rs)), hempty());
+        rewrite hjoin(run_of<T>(a, append(ls, rs)), hempty()) => run_of<T>(a, append(ls, rs)) by hunit(run_of<T>(a, append(ls, rs)));
+        rewrite j => <HeapStake as Charter>::join(run_of<T>(a, ls), run_of<T>(b, rs)) by jt;
+        rewrite <HeapStake as Charter>::join(run_of<T>(a, ls), run_of<T>(b, rs)) => hjoin(run_of<T>(a, ls), run_of<T>(b, rs))
+            by HeapStake::join_is(run_of<T>(a, ls), run_of<T>(b, rs));
+        rewrite run_of<T>(a, append(ls, rs)) => hjoin(run_of<T>(a, ls), run_of<T>(a.elem<T>(len(ls)), rs)) by run_append<T>(a, ls, rs);
+        rewrite b => a.elem<T>(n) by bn;
+        rewrite len(ls) => n by lc;
+        _
+    };
+    let (g, _none) = Holding::split(run_of<T>(a, append(ls, rs)), hempty(), both);
+    let k: Nat = n + m;
+    let la: @(len(append(ls, rs)) === len(ls) + len(rs)) = len_append(ls, rs);
+    let ln: @(len(ls) === n) = lc;
+    let rm: @(len(rs) === m) = rc;
+    let count: @(len(append(ls, rs)) === k) = _;
+    (k, Grants { slots: append(ls, rs), count, claim: g })
+}
 
 fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
     gives(@(List::Cons(c.slot, List::Nil) === g.slots))

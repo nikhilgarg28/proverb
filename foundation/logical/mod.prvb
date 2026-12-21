@@ -985,6 +985,105 @@ pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> 
     prove!(append(List::Cons(x, rest), b) === unfold!(append(List::Cons(x, rest), b)))
 }
 
+// The first `k` elements, then what follows them, are the whole list.
+pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(append(take(l, k), skip(l, k)) === l) {
+    match l {
+        List::Nil => {
+            rewrite take<T>(List::Nil, k) => List::Nil by take_nil<T>(k);
+            rewrite skip<T>(List::Nil, k) => List::Nil by skip_nil<T>(k);
+            append_nil<T>(List::Nil)
+        }
+        List::Cons(x, rest) => if decide!(k === 0) {
+            let z: @(k === 0) = _;
+            rewrite take(List::Cons(x, rest), k) => List::Nil by take_cons_zero(x, rest, k, z);
+            rewrite skip(List::Cons(x, rest), k) => List::Cons(x, rest) by skip_cons_zero(x, rest, k, z);
+            append_nil(List::Cons(x, rest))
+        } else {
+            let p: @(1 <= k) = _;
+            let ih: @(append(take(rest, pred(k)), skip(rest, pred(k))) === rest) = take_skip(rest, pred(k));
+            rewrite take(List::Cons(x, rest), k) => List::Cons(x, take(rest, pred(k))) by take_cons_pos(x, rest, k, p);
+            rewrite skip(List::Cons(x, rest), k) => skip(rest, pred(k)) by skip_cons_pos(x, rest, k, p);
+            rewrite append(List::Cons(x, take(rest, pred(k))), skip(rest, pred(k)))
+                => List::Cons(x, append(take(rest, pred(k)), skip(rest, pred(k))))
+                by append_cons(x, take(rest, pred(k)), skip(rest, pred(k)));
+            rewrite append(take(rest, pred(k)), skip(rest, pred(k))) => rest by ih;
+            _
+        },
+    }
+}
+
+// Taking at most the whole list takes exactly `k` elements.
+pub logic fn len_take<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(len(take(l, k)) === k) {
+    match l {
+        List::Nil => {
+            let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
+            rewrite take<T>(List::Nil, k) => List::Nil by take_nil<T>(k);
+            _
+        }
+        List::Cons(x, rest) => {
+            let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
+            if decide!(k === 0) {
+                let z: @(k === 0) = _;
+                rewrite take(List::Cons(x, rest), k) => List::Nil by take_cons_zero(x, rest, k, z);
+                let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
+                _
+            } else {
+                let p: @(1 <= k) = _;
+                let q: @(pred(k) + 1 === k) = pred_pos(k, p);
+                let hh: @(pred(k) <= len(rest)) = _;
+                let ih: @(len(take(rest, pred(k))) === pred(k)) = len_take(rest, pred(k), hh);
+                rewrite take(List::Cons(x, rest), k) => List::Cons(x, take(rest, pred(k))) by take_cons_pos(x, rest, k, p);
+                let d: @(len(List::Cons(x, take(rest, pred(k)))) === len(take(rest, pred(k))) + 1) = len_cons(x, take(rest, pred(k)));
+                _
+            }
+        }
+    }
+}
+
+// What follows the first `k` elements has the rest of the length.
+pub logic fn len_skip<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(len(skip(l, k)) + k === len(l)) {
+    match l {
+        List::Nil => {
+            let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
+            rewrite skip<T>(List::Nil, k) => List::Nil by skip_nil<T>(k);
+            _
+        }
+        List::Cons(x, rest) => {
+            let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
+            if decide!(k === 0) {
+                let z: @(k === 0) = _;
+                rewrite skip(List::Cons(x, rest), k) => List::Cons(x, rest) by skip_cons_zero(x, rest, k, z);
+                _
+            } else {
+                let p: @(1 <= k) = _;
+                let q: @(pred(k) + 1 === k) = pred_pos(k, p);
+                let hh: @(pred(k) <= len(rest)) = _;
+                let ih: @(len(skip(rest, pred(k))) + pred(k) === len(rest)) = len_skip(rest, pred(k), hh);
+                rewrite skip(List::Cons(x, rest), k) => skip(rest, pred(k)) by skip_cons_pos(x, rest, k, p);
+                _
+            }
+        }
+    }
+}
+
+// Lengths add along `append`.
+pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(len(append(a, b)) === len(a) + len(b)) {
+    match a {
+        List::Nil => {
+            let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
+            rewrite append(List::Nil, b) => b by append_nil(b);
+            _
+        }
+        List::Cons(x, rest) => {
+            let ih: @(len(append(rest, b)) === len(rest) + len(b)) = len_append(rest, b);
+            let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
+            rewrite append(List::Cons(x, rest), b) => List::Cons(x, append(rest, b)) by append_cons(x, rest, b);
+            let d: @(len(List::Cons(x, append(rest, b))) === len(append(rest, b)) + 1) = len_cons(x, append(rest, b));
+            _
+        }
+    }
+}
+
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
 // bodies: each rewrites along its equation and leaves the rest to search.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
