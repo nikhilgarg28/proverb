@@ -357,7 +357,7 @@ pub fn closure_parameter(
     let interface = Tokens::ident(iface);
     let mut generic = Tokens::default();
     generic.push(K::Ident, &format!("$Closure{pos}"), false);
-    let bound = crate::quote!([generic] ": std::ops::" [interface] "<" [args] [result] ">");
+    let bound = crate::quote!([generic] ": ::std::ops::" [interface] "<" [args] [result] ">");
     let function = item.child(K::Ident)?;
     let mut declarations = Tokens::default();
     // Mandatory anonymous parameters precede any defaulted parameters.
