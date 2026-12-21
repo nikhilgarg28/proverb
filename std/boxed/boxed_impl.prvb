@@ -7,8 +7,14 @@
 
 use std::alloc::Raw;
 use std::heap::{Bytes, Grant, Slot, Spent, init, take, nothing, forget_nothing};
-use foundation::mem::{FULL, Loc, Place, layout_size};
+use foundation::mem::{FULL, Loc, Place, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::ops::{abort, unreachable};
+
+// `x` is a power of two, as `y` is, which it equals.
+logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
 
 struct Box<T: ?Discard, A: Allocator = Global> {
     // the cell
@@ -45,6 +51,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     {
         let size = size_of<T>();
         let align = align_of<T>();
+        // the alignment is a power of two
+        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         // a zero-sized value takes no memory and never fails
         let (a, n, block): (a: Loc, n: Nat, r: Raw<a, n>) = if size == 0 {
             let (a, p, b) = nothing(A::id(), align);
