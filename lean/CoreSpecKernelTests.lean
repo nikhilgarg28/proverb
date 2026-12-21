@@ -74,12 +74,30 @@ private def lengthSig : FnSig KTm KTy :=
 #guard Erase.hasOpenLength
   { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
+-- Mirror the Rust admission test against Lean's native kernel. Packing
+-- succeeds only when the record lives above the payload universe.
+private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
+  let record := Proverb.ProofKernel.Term.constant "Record" []
+  let decl : Proverb.ProofKernel.Inductive := {
+    name := "Record", params := 0, type := .sort 2
+    ctors := [⟨"Record.mk", .pi (.sort 1) (.pi (.bound 0) record)⟩] }
+  let pack := fun ty x => Proverb.ProofKernel.Term.app (.app (.constant "Record.mk" []) ty) x
+  let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
+  let ok := fun d term => (Proverb.ProofKernel.check env {
+    inductives := [d], term, type := record }).isOk
+  return ok decl value && !ok decl (pack record value) &&
+    !ok { decl with type := .sort 1 } value &&
+    !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  unless semanticRecordChecks env do
+    IO.println "FAIL semantic record universe boundary"
+    bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
   let canOpen := access.destructible (.named "Locked" [] [])
