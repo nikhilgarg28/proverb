@@ -322,3 +322,18 @@ fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
         assert(shifted_sum(Countdown { remaining: 3 }, r) == 42u32);
     }
 }
+
+#[test]
+fn custom_source_composes_two_scoped_adapters() needs(Abort) {
+    let limit = 3u32;
+    let offset = 10u32;
+    using limit.lend() as r {
+        using offset.lend() as s {
+            let items = Countdown { remaining: 5u32 };
+            let selected =
+                items.filter([r] |x| x <= r.get())
+                    .filter_map([s] |x| Some(x.wrapping_add(s.get())));
+            assert(selected.sum() == 36u32);
+        }
+    }
+}

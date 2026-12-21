@@ -118,8 +118,12 @@ struct Counter {
     n: u32,
 }
 
-impl Generate<u32> for Counter {
-    fn generate(&mut self) -> Option<u32> {
+impl Generate for Counter {
+    type Output = u32;
+
+    type Needs = ();
+
+    fn generate(&mut self) -> Option<u32> needs(&()) {
         if self.n == 0u32 {
             return None;
         }
@@ -147,7 +151,7 @@ fn bounded_and_unbounded() needs(Abort) {
             .sum()
             == 10u32,
     );
-    assert(from_fn<u32, Counter>(Counter { n: 4u32 }).sum() == 6u32);
+    assert(from_fn<Counter>(Counter { n: 4u32 }).sum() == 6u32);
 }
 
 #[test]
@@ -196,8 +200,12 @@ fn cloning_during_a_loan() needs(Abort) {
     }
 }
 
-impl Produce<u32> for Counter {
-    fn produce(&mut self) -> u32 {
+impl Produce for Counter {
+    type Output = u32;
+
+    type Needs = ();
+
+    fn produce(&mut self) -> u32 needs(&()) {
         self.n = self.n.wrapping_add(1u32);
         self.n
     }
@@ -206,8 +214,8 @@ impl Produce<u32> for Counter {
 #[test]
 fn lazy_sources() needs(Abort) {
     assert(empty<u32>().count() == 0usize);
-    assert(once_with<u32, Counter>(Counter { n: 6u32 }).sum() == 7u32);
-    assert(repeat_with<u32, Counter>(Counter { n: 0u32 }).take(3).sum() == 6u32);
+    assert(once_with<Counter>(Counter { n: 6u32 }).sum() == 7u32);
+    assert(repeat_with<Counter>(Counter { n: 0u32 }).take(3).sum() == 6u32);
 }
 
 #[test]
@@ -315,4 +323,103 @@ fn nested_iterators_forward_permissions() needs(Abort) {
         assert(once(1u32).flat_map([r] |x| -> Range<u32> x..r.get()).count() == 18usize);
         assert(once(r).chain(once(r)).copied().rev().sum() == 38u32);
     }
+}
+
+#[test]
+fn scoped_adapters_on_both_ends() needs(Abort) {
+    let limit = 4u32;
+    using limit.lend() as r {
+        let mut xs = (1u32..6u32).filter([r] |x| x < r.get());
+        assert(xs.next_back() == Some(3u32));
+        assert(xs.next() == Some(1u32));
+        let selected = (1u32..4u32).filter_map([r] |x| Some(x.wrapping_add(r.get())));
+        assert(selected.rev().sum() == 18u32);
+        assert((1u32..6u32).take_while([r] |x| x < r.get()).count() == 3usize);
+        assert((1u32..6u32).skip_while([r] |x| x < r.get()).count() == 2usize);
+        assert(once(1u32).map_while([r] |x| Some(x.wrapping_add(r.get()))).sum() == 5u32);
+        let seen =
+            (1u32..4u32)
+                .inspect(
+                    [r] |x| {
+                        assert(x < r.get());
+                    },
+                );
+        assert(seen.rev().sum() == 6u32);
+        let sums =
+            (1u32..3u32)
+                .scan(
+                    0u32,
+                    [r] |acc, x| {
+                        acc = acc.wrapping_add(x).wrapping_add(r.get());
+                        Some(acc)
+                    },
+                );
+        assert(sums.sum() == 16u32);
+    }
+}
+
+#[test]
+fn scoped_generators() needs(Abort) {
+    let mut empty_source = from_fn(|| -> Option<u32> None);
+    assert(empty_source.next().is_none());
+    let n = 4u32;
+    using n.lend() as r {
+        assert(
+            successors(
+                Some(1u32),
+                [r] |x| if x < r.get() {
+                    Some(x.wrapping_add(1u32))
+                } else {
+                    None
+                },
+            )
+                .sum()
+                == 10u32,
+        );
+        assert(once_with([r] || r.get()).sum() == 4u32);
+        assert(repeat_with([r] || r.get()).take(3).sum() == 12u32);
+        assert(from_fn([r] || Some(r.get())).take(2).sum() == 8u32);
+    }
+}
+
+#[test]
+fn peek_and_inspect_keep_non_copy_items() needs(Abort) {
+    let mut xs =
+        once(Number { n: 42u32 })
+            .inspect(
+                |item| {
+                    assert(item.n == 42u32);
+                },
+            )
+            .peekable();
+    {
+        let slot = &xs.peek_ref();
+        match &slot {
+            Some(item) => assert(item.n == 42u32),
+            None => assert(false),
+        }
+    }
+    assert(xs.next_if(|item| item.n == 0u32).is_none());
+    match xs.next_back() {
+        Some(item) => assert(item.n == 42u32),
+        None => assert(false),
+    }
+    assert(xs.next().is_none());
+}
+
+#[test]
+fn successors_lends_the_previous_item() needs(Abort) {
+    let start = Number { n: 3u32 };
+    let values =
+        successors(
+            Some(start),
+            |item| {
+                if item.n == 1u32 {
+                    None
+                } else {
+                    Some(Number { n: item.n.wrapping_sub(1u32) })
+                }
+            },
+        );
+    assert(values.map(|item| item.n).sum() == 6u32);
 }

@@ -5735,7 +5735,7 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
-    /// Temporaries an alias's place reads (a frozen index): they live to
+    /// Temporaries held by aliases (frozen indices and permissions) live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
     alias_temps: BTreeSet<String>,
@@ -6561,7 +6561,13 @@ impl<'a> Body<'a> {
             });
         }
         let mut args = self.args(&args)?;
+        // Omitted unit permissions (including leaves of shared groups)
+        // materialize as temporaries. A named result keeps the call held
+        // past the let statement, so its backing places must survive too.
+        let start = self.seg.flow.scope.len();
         args.extend(self.value_args(e.node, needs)?);
+        self.alias_temps
+            .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();

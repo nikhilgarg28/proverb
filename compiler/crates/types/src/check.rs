@@ -1667,7 +1667,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.pattern(pattern, ty, p.mode);
                     }
                 }
-                self.check(expr, None);
+                // A result annotation also fixes nested outputs when the
+                // body cannot supply them (for example, a bare None).
+                let expected = c
+                    .children()
+                    .find(|n| crate::items::is_type_node(n.kind()))
+                    .map(|ty| Exp {
+                        ty: self.lower(ty),
+                        why: self.why(ty.span(), Reason::Said("the closure declares this result")),
+                    });
+                self.check(expr, expected.as_ref());
             }
             result.push((position, c.index(), inputs));
         }

@@ -459,15 +459,13 @@ pub trait Iterator {
         it.ge(other)
     }
 
-    fn peekable(self) -> Iter<Peekable<Self, Self::Item>, Self::Item>
-    where Self: Discard, Self::Item: Copy
-    {
+    fn peekable(self) -> Iter<Peekable<Self, Self::Item>, Self::Item> where Self: Discard {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.peekable()
     }
 
     fn inspect<F: Visit<Self::Item>>(self, f: F) -> Iter<Inspect<Self, Self::Item, F>, Self::Item>
-    where Self: Discard, Self::Item: Copy
+    where Self: Discard
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.inspect(f)
@@ -667,19 +665,22 @@ pub fn repeat_n<A: Copy>(x: A, n: usize) -> Iter<FiniteRepeat<Repeat<A>, A>, A> 
     Iter { source: FiniteRepeat { source: Repeat { value: x }, remaining: n } }
 }
 
-pub fn successors<A: Copy, F: Select<A>>(first: Option<A>, f: F) -> Iter<Successors<A, F>, A> {
+pub fn successors<A, F: Select<A>>(first: Option<A>, f: F) -> Iter<Successors<A, F>, A> {
     Iter { source: Successors { value: first, f } }
 }
 
-pub fn from_fn<A, F: Generate<A>>(f: F) -> Iter<FromFn<A, F>, A> {
+pub fn from_fn<F: Generate>(f: F) -> Iter<FromFn<F::Output, F>, F::Output> {
     Iter { source: FromFn { f } }
 }
 
-pub fn once_with<A, F: Produce<A>>(f: F) -> Iter<FiniteRepeat<RepeatWith<A, F>, A>, A> {
+pub fn once_with<F: Produce>(f: F) -> Iter<
+    FiniteRepeat<RepeatWith<F::Output, F>, F::Output>,
+    F::Output,
+> {
     Iter { source: FiniteRepeat { source: RepeatWith { f }, remaining: 1usize } }
 }
 
-pub fn repeat_with<A, F: Produce<A>>(f: F) -> Iter<RepeatWith<A, F>, A> {
+pub fn repeat_with<F: Produce>(f: F) -> Iter<RepeatWith<F::Output, F>, F::Output> {
     Iter { source: RepeatWith { f } }
 }
 
@@ -690,12 +691,20 @@ pub fn zip<A, I: Iterator<Item = A>, J: Iterator>(first: Iter<I, A>, second: J) 
     first.zip(second)
 }
 
-pub trait Produce<A> {
-    fn produce(&mut self) -> A;
+pub trait Produce {
+    type Output;
+
+    type Needs: ?Discard + Fungible;
+
+    fn produce(&mut self) -> Self::Output needs(&Self::Needs);
 }
 
-pub trait Generate<A> {
-    fn generate(&mut self) -> Option<A>;
+pub trait Generate {
+    type Output;
+
+    type Needs: ?Discard + Fungible;
+
+    fn generate(&mut self) -> Option<Self::Output> needs(&Self::Needs);
 }
 
 // Public operations on a cursor. Constructors store their inputs without pulling.
@@ -760,7 +769,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         Iter { source: SkipWhile { source: self.source, predicate: f, started: false } }
     }
 
-    pub fn inspect<F: Visit<A>>(self, f: F) -> Iter<Inspect<I, A, F>, A> where A: Copy {
+    pub fn inspect<F: Visit<A>>(self, f: F) -> Iter<Inspect<I, A, F>, A> {
         Iter { source: Inspect { source: self.source, visitor: f } }
     }
 
@@ -1139,7 +1148,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         Iter { source: Enumerate { source: self.source, index: 0usize, pairing: TuplePair {} } }
     }
 
-    pub fn peekable(self) -> Iter<Peekable<I, A>, A> where A: Copy {
+    pub fn peekable(self) -> Iter<Peekable<I, A>, A> {
         Iter { source: Peekable { source: self.source, cached: false, value: None } }
     }
 
@@ -1512,7 +1521,9 @@ impl<A, I: Iterator<Item = A>> Iterator for Iter<I, A> {
 }
 
 pub trait Predicate<A> {
-    fn test(&mut self, x: &A) -> bool;
+    type Needs: ?Discard + Fungible;
+
+    fn test(&mut self, x: &A) -> bool needs(&Self::Needs);
 }
 
 pub trait Combine<A, B = A> {
@@ -1520,17 +1531,23 @@ pub trait Combine<A, B = A> {
 }
 
 pub trait Visit<A> {
-    fn visit(&mut self, x: A);
+    type Needs: ?Discard + Fungible;
+
+    fn visit(&mut self, x: &A) needs(&Self::Needs);
 }
 
 pub trait Choose<A> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn select(&mut self, x: A) -> Option<Self::Output>;
+    fn select(&mut self, x: A) -> Option<Self::Output> needs(&Self::Needs);
 }
 
 pub trait Select<A> {
-    fn select(&self, x: A) -> Option<A>;
+    type Needs: ?Discard + Fungible;
+
+    fn select(&mut self, x: &A) -> Option<A> needs(&Self::Needs);
 }
 
 pub trait SumItem<A = Self> {
@@ -1729,7 +1746,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for Filter<I, A, F> {
 
     type Item = A;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -1755,7 +1772,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for Filter<I, A, F> {
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         loop {
@@ -1796,7 +1813,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for FilterM
 
     type Item = B;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<B>>, a: ModelOf<Self>) -> Prop {
         true
@@ -1822,7 +1839,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for FilterM
     }
 
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         loop {
@@ -1852,7 +1869,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for MapWhil
 
     type Item = B;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<B>>, a: ModelOf<Self>) -> Prop {
         true
@@ -1878,7 +1895,7 @@ impl<A, B, I: Iterator<Item = A>, F: Choose<A, Output = B>> Iterator for MapWhil
     }
 
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -1905,7 +1922,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for TakeWhile<I, A, F> 
 
     type Item = A;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -1931,7 +1948,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for TakeWhile<I, A, F> 
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if self.done {
@@ -1965,7 +1982,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for SkipWhile<I, A, F> 
 
     type Item = A;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -1991,7 +2008,7 @@ impl<A, I: Iterator<Item = A>, F: Predicate<A>> Iterator for SkipWhile<I, A, F> 
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if self.started {
@@ -2016,14 +2033,14 @@ pub struct Inspect<I, A, F> {
     visitor: F,
 }
 
-impl<A: Copy, I: Iterator<Item = A>, F: Visit<A>> Iterator for Inspect<I, A, F> {
+impl<A, I: Iterator<Item = A>, F: Visit<A>> Iterator for Inspect<I, A, F> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.source.size_hint()
     }
 
     type Item = A;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -2049,13 +2066,13 @@ impl<A: Copy, I: Iterator<Item = A>, F: Visit<A>> Iterator for Inspect<I, A, F> 
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
             None => None,
             Some(x) => {
-                self.visitor.visit(x);
+                self.visitor.visit(&x);
                 Some(x)
             },
         }
@@ -2438,7 +2455,7 @@ pub struct Peekable<I, A> {
     value: Option<A>,
 }
 
-impl<A: Copy, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
+impl<A, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         if !self.cached {
             return self.source.size_hint();
@@ -2488,51 +2505,50 @@ impl<A: Copy, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
     }
 }
 
-impl<A: Copy, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
+impl<A, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
     pub fn next_if(&mut self, f: |&A| -> bool) -> Option<A> needs(&I::Needs) {
-        match self.peek() {
-            None => None,
-            Some(x) => {
-                if f(&x) {
-                    self.source.cached = false;
-                    self.source.value = None;
-                    Some(x)
-                } else {
-                    None
-                }
-            },
+        self.fill_cache();
+        let accept = match &self.source.value {
+            Some(x) => f(&x),
+            None => true,
+        };
+        if accept {
+            self.source.cached = false;
+            replace(&mut self.source.value, None)
+        } else {
+            None
         }
     }
 
     pub fn next_if_eq(&mut self, expected: &A) -> Option<A> where A: PartialEq needs(&I::Needs) {
-        match self.peek() {
-            None => None,
-            Some(x) => {
-                if x.eq(&expected) {
-                    self.source.cached = false;
-                    self.source.value = None;
-                    Some(x)
-                } else {
-                    None
-                }
-            },
+        self.fill_cache();
+        let accept = match &self.source.value {
+            Some(x) => x.eq(&expected),
+            None => true,
+        };
+        if accept {
+            self.source.cached = false;
+            replace(&mut self.source.value, None)
+        } else {
+            None
         }
     }
 
-    pub fn peek(&mut self) -> Option<A> needs(&I::Needs) {
-        if self.source.cached {
-            return match &self.source.value {
-                Some(x) => Some(x),
-                None => None,
-            };
+    fn fill_cache(&mut self) needs(&I::Needs) {
+        if !self.source.cached {
+            self.source.value = self.source.source.next();
+            self.source.cached = true;
         }
-        let item = self.source.source.next();
-        self.source.value = item;
-        self.source.cached = true;
-        match &self.source.value {
-            Some(x) => Some(x),
-            None => None,
-        }
+    }
+
+    pub fn peek_ref(&mut self) -> &Option<A> needs(&I::Needs) {
+        self.fill_cache();
+        &self.source.value
+    }
+
+    pub fn peek(&mut self) -> Option<A> where A: Copy needs(&I::Needs) {
+        self.fill_cache();
+        copy_cached(&self.source.value)
     }
 }
 
@@ -2573,7 +2589,7 @@ impl<A, S, B, I: Iterator<Item = A>, F: Scanner<A, S, Output = B>> Iterator for 
 
     type Item = B;
 
-    type Needs = I::Needs;
+    type Needs = (I::Needs, F::Needs);
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<B>>, a: ModelOf<Self>) -> Prop {
         true
@@ -2599,7 +2615,7 @@ impl<A, S, B, I: Iterator<Item = A>, F: Scanner<A, S, Output = B>> Iterator for 
     }
 
     fn next(&mut self) -> (item: Option<B>)
-        needs(&I::Needs)
+        needs(group: &(I::Needs, F::Needs))
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match self.source.next() {
@@ -2903,9 +2919,11 @@ pub trait TryVisit<A> {
 }
 
 pub trait Scanner<A, S> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn scan(&mut self, state: &mut S, x: A) -> Option<Self::Output>;
+    fn scan(&mut self, state: &mut S, x: A) -> Option<Self::Output> needs(&Self::Needs);
 }
 
 pub trait Restart {
@@ -3021,10 +3039,10 @@ pub struct Successors<A, F> {
     f: F,
 }
 
-impl<A: Copy, F: Select<A>> Iterator for Successors<A, F> {
+impl<A, F: Select<A>> Iterator for Successors<A, F> {
     type Item = A;
 
-    type Needs = ();
+    type Needs = F::Needs;
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -3050,13 +3068,13 @@ impl<A: Copy, F: Select<A>> Iterator for Successors<A, F> {
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&())
+        needs(&F::Needs)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         match replace(&mut self.value, None) {
             None => None,
             Some(x) => {
-                self.value = self.f.select(x);
+                self.value = self.f.select(&x);
                 Some(x)
             },
         }
@@ -3067,10 +3085,10 @@ pub struct FromFn<A, F> {
     f: F,
 }
 
-impl<A, F: Generate<A>> Iterator for FromFn<A, F> {
+impl<A, F: Generate<Output = A>> Iterator for FromFn<A, F> {
     type Item = A;
 
-    type Needs = ();
+    type Needs = F::Needs;
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -3096,7 +3114,7 @@ impl<A, F: Generate<A>> Iterator for FromFn<A, F> {
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&())
+        needs(&F::Needs)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         self.f.generate()
@@ -3107,14 +3125,14 @@ pub struct RepeatWith<A, F> {
     f: F,
 }
 
-impl<A, F: Produce<A>> Iterator for RepeatWith<A, F> {
+impl<A, F: Produce<Output = A>> Iterator for RepeatWith<A, F> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         (0usize.wrapping_sub(1usize), None)
     }
 
     type Item = A;
 
-    type Needs = ();
+    type Needs = F::Needs;
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
         true
@@ -3140,7 +3158,7 @@ impl<A, F: Produce<A>> Iterator for RepeatWith<A, F> {
     }
 
     fn next(&mut self) -> (item: Option<A>)
-        needs(&())
+        needs(&F::Needs)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         Some(self.f.produce())
@@ -3487,7 +3505,7 @@ impl<A, B, I: Iterator<Item = A> + Back, F: Mapper<A, Output = B>> Back for Map<
 }
 
 impl<A, I: Iterator<Item = A> + Back, F: Predicate<A>> Back for Filter<I, A, F> {
-    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
+    fn next_back(&mut self) -> Option<A> needs(group: &(I::Needs, F::Needs)) {
         loop {
             match self.source.next_back() {
                 None => return None,
@@ -3502,7 +3520,7 @@ impl<A, I: Iterator<Item = A> + Back, F: Predicate<A>> Back for Filter<I, A, F> 
 }
 
 impl<A, B, I: Iterator<Item = A> + Back, F: Choose<A, Output = B>> Back for FilterMap<I, A, F, B> {
-    fn next_back(&mut self) -> Option<B> needs(&I::Needs) {
+    fn next_back(&mut self) -> Option<B> needs(group: &(I::Needs, F::Needs)) {
         loop {
             match self.source.next_back() {
                 None => return None,
@@ -3517,12 +3535,12 @@ impl<A, B, I: Iterator<Item = A> + Back, F: Choose<A, Output = B>> Back for Filt
     }
 }
 
-impl<A: Copy, I: Iterator<Item = A> + Back, F: Visit<A>> Back for Inspect<I, A, F> {
-    fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
+impl<A, I: Iterator<Item = A> + Back, F: Visit<A>> Back for Inspect<I, A, F> {
+    fn next_back(&mut self) -> Option<A> needs(group: &(I::Needs, F::Needs)) {
         match self.source.next_back() {
             None => None,
             Some(x) => {
-                self.visitor.visit(x);
+                self.visitor.visit(&x);
                 Some(x)
             },
         }
@@ -3679,7 +3697,7 @@ impl<A, I: Iterator<Item = A> + Back + ExactSize> Back for StepBy<I, A> {
     }
 }
 
-impl<A: Copy, I: Iterator<Item = A> + Back> Back for Peekable<I, A> {
+impl<A, I: Iterator<Item = A> + Back> Back for Peekable<I, A> {
     fn next_back(&mut self) -> Option<A> needs(&I::Needs) {
         if !self.cached {
             return self.source.next_back();
@@ -3697,8 +3715,8 @@ impl<A: Copy, I: Iterator<Item = A> + Back> Back for Peekable<I, A> {
     }
 }
 
-impl<A, F: Produce<A>> Back for RepeatWith<A, F> {
-    fn next_back(&mut self) -> Option<A> needs(&()) {
+impl<A, F: Produce<Output = A>> Back for RepeatWith<A, F> {
+    fn next_back(&mut self) -> Option<A> needs(&F::Needs) {
         Some(self.f.produce())
     }
 }
@@ -3899,4 +3917,11 @@ fn whole_steps(n: usize, step: usize) -> usize {
         return 0usize;
     }
     n / step
+}
+
+fn copy_cached<A: Copy>(slot: &Option<A>) -> Option<A> {
+    match &slot {
+        Some(x) => Some(x),
+        None => None,
+    }
 }
