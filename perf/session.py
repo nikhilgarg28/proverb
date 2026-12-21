@@ -29,8 +29,8 @@ def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
     return process
 
 
-def request(process, revision, start, expected, jitter):
-    print("run", file=process.stdin, flush=True)
+def request(process, revision, start, expected, jitter, command="run"):
+    print(command, file=process.stdin, flush=True)
     report = None
     for line in process.stdout:
         now = time.perf_counter_ns()
@@ -85,7 +85,66 @@ def check_mixed_replay(row):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
+def check_width_replay(row):
+    """A byte displacement must meet the same work budget as a fixed-width edit."""
+    check_leaf_replay(row)
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
+              for s in row["stages"] if s["stage"] == "resident-bodies"]
+    if bodies != [(1, n - 2, True), (1, n, True)]:
+        raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
+
+
+def check_leaf_replay(row):
+    """Check both the library and test target, independently of wall time."""
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    for stage, expected in [
+        ("module-revisions", [(0, 1), (1, 0)]),
+        ("selected-source-groups", [(n // 128, 1)]),
+        ("root-projections", [(1, 0), (1, 0)]),
+        ("interface-revisions", [(1, 0), (1, 0)]),
+        ("source-bridge-index", [(1, 0), (1, 0)]),
+        ("priority-dispatch", [(False, True)]),
+        ("resolved-environment", [(1, 0), (1, 0)]),
+        ("typed-export", [(n - 2, 1), (n, 1)]),
+        ("elaborated-decl", [(n - 2, 1), (n, 1)]),
+        ("checked-body", [(n - 2, 1), (n, 1)]),
+        ("erased-instance", [1, 1]),
+        ("resident-bodies", [(True, True, 1)] * 2),
+        ("elaboration-ready", [(True, 1)] * 2),
+        ("admission-work", [(True, 1)] * 2),
+    ]:
+        rows = [s for s in row["stages"] if s["stage"] == stage]
+        if stage == "priority-dispatch":
+            actual = [(s["identity_index_built"], s["identity_index_retained"]) for s in rows]
+        elif stage == "resident-bodies":
+            actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
+        elif stage in ("elaboration-ready", "admission-work"):
+            count = "visited" if stage == "elaboration-ready" else "body_jobs"
+            actual = [(s["sparse"], s[count]) for s in rows]
+        elif stage == "erased-instance":
+            actual = [s["recomputed"] for s in rows]
+        else:
+            actual = [(s["reused"], s["recomputed"]) for s in rows]
+        if actual != expected:
+            raise RuntimeError(f"sample {row['sample']} {stage} expected {expected}, got {actual}")
+
+
 def edits(args):
+    if args.edit_width:
+        # Put the edit first so every subsequent absolute position moves.
+        rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                       for i in range(args.functions - 3))
+        rest += ("fn caller() -> u32 { leaf() }\n"
+                 "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i in range(args.samples + 1):
+            value = (10000 if i % 2 else 1000000) + i
+            yield f"fn leaf() -> u32 {{ {value}u32 }}\n" + rest, value, None
+        return
     if args.edit_mixed:
         yield from mixed_edits(args)
         return
@@ -192,12 +251,18 @@ def measure(args, root, jitter, compiler, sysroot=None):
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
-            if not args.unchanged or i == 0:
+            command = "run"
+            if args.ranges and i:
+                offset = len("fn leaf() -> u32 { ")
+                command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
+                                                 end=offset + len(str(previous)), text=str(value)))
+            elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
+            previous = value
             start = time.perf_counter_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
-            row = request(process, 1 if args.fresh else i+1, start, value, jitter)
+            row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             if args.callbacks:
@@ -212,6 +277,9 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["unchanged"] = True
             if args.edit_mixed:
                 row["edit_mixed"] = True
+            if args.edit_width:
+                row["edit_width"] = True
+                row["ranges"] = args.ranges
             if args.edit_many:
                 row["edit_many"] = True
             if args.call_chain:
@@ -265,6 +333,11 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
+                if (name == "candidate" and args.edit_width
+                        and not args.verify_incremental and not args.fresh):
+                    check_width_replay(row)
+                if name == "candidate" and args.check_leaf:
+                    check_leaf_replay(row)
                 if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
                     check_mixed_replay(row)
                 if args.baseline:
@@ -291,7 +364,13 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--ranges", action="store_true",
+                        help="supply the width change as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-width", action="store_true",
+                          help="grow and shrink a leaf before all other functions")
+    workload.add_argument("--check-leaf", action="store_true",
+                          help="require warm declaration reuse and one changed body per target")
     workload.add_argument("--unchanged", action="store_true",
                           help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
@@ -329,8 +408,12 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
+    if args.ranges and (args.fresh or not args.edit_width or args.baseline):
+        parser.error("--ranges needs --edit-width and one live compiler")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
+        parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
     if args.edit_mixed and args.functions < 4:
         parser.error("--edit-mixed needs at least four functions")
     if args.edit_generic_edge and args.functions < 4:
