@@ -7,10 +7,29 @@
 
 use std::alloc::Raw;
 use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
-use foundation::mem::{FULL, Loc, Place, is_pow2, layout_align, layout_align_is_pow2, layout_size};
+use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::ops::{abort, unreachable};
 
-// `x` is a power of two, as `y` is, which it equals.
+// Bind the location once for the pointer and the place. In particular,
+// the mutable call must keep that same index through writeback.
+fn borrow_cell<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &Grant<T, a, FULL>) -> (e: &T)
+    needs(@(ptr.loc() === a), r: @(<Grant<T, a, FULL> as Place<T, a>>::ready(snap!(g))))
+    gives(@(snap!(e) === Grant::value(snap!(g), r)))
+{
+    ptr.via(&g)
+}
+
+fn borrow_cell_mut<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (e: &mut T)
+    needs(@(ptr.loc() === a), r: @(<Grant<T, a, FULL> as Place<T, a>>::ready(snap!(g))))
+    gives(
+        @(snap!(e) === Grant::value(snap!(g), r)),
+        @(snap!(final!(g)) === <Grant<T, a, FULL> as PlaceMut<T, a>>::set(snap!(g), snap!(final!(e)))),
+    )
+{
+    ptr.via_mut(&mut g)
+}
+
+// Transport pointer locations through a cast.
 logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x === z) {
     rewrite x => y by e;
     h
@@ -128,8 +147,10 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     }
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
-        let r = Grant::ready_of(snap!(self.grant), snap!(self).full);
-        self.ptr.via(&self.grant)
+        let me: Snap<Self> = snap!(self);
+        let r = Grant::ready_of(me.grant, me.full);
+        let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
+        borrow_cell(self.ptr, &self.grant)
     }
 
     fn get_mut(&mut self) -> (e: &mut T)
@@ -138,8 +159,10 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
             @(Self::value(snap!(final!(self))) === snap!(final!(e))),
         )
     {
-        let r = Grant::ready_of(snap!(self.grant), snap!(self).full);
-        self.ptr.via_mut(&mut self.grant)
+        let me: Snap<Self> = snap!(self);
+        let r = Grant::ready_of(me.grant, me.full);
+        let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
+        borrow_cell_mut(self.ptr, &mut self.grant)
     }
 }
 
