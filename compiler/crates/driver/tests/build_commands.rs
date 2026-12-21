@@ -6805,6 +6805,8 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             (11, 22, "two", 22, None, 0),
             (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
+            (15, 23, "two", 23, Some(2), 1),
+            (11, 21, "two", 21, Some(2), 1),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -6819,6 +6821,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if misses == Some(1) {
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),
+                    [(0, 1), (1, 0)]
+                );
+            }
             let bytes: Vec<_> = done["stages"]
                 .as_array()
                 .unwrap()
@@ -6828,6 +6836,13 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                     // Fresh collection already populated the live file.
                     // A same-width call edit changes a resolved binding.
                     assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
+                    assert_eq!(s["declarations_reused"], signature_hit == 1 && !verify);
+                })
+                .inspect(|s| {
+                    if !verify && let Some(n) = misses {
+                        assert_eq!(s["sparse"], true, "{s}");
+                        assert_eq!(s["visited"], n, "{s}");
+                    }
                 })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();
@@ -6850,6 +6865,36 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
     }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"untaken\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, ty) in ["u32", "u64", "u32"].iter().enumerate() {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unused() -> u32 {{ 7{ty} }} #[test] fn report() -> Result<(),u32> {{ Ok(()) }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(done["success"], i != 1, "{events:?}");
+        let hits = stages
+            .iter()
+            .filter(|s| s["stage"] == "resident-bodies" && s["declarations_reused"] == true)
+            .count();
+        assert_eq!(hits, [0, 1, 2][i], "{done}");
+        assert_eq!(events.iter().any(|e| e["event"] == "finished"), i != 1);
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
 }
 
 #[cfg(feature = "kv")]
@@ -6889,6 +6934,8 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], code);
             let stages = done["stages"].as_array().unwrap();
+            let hit = if retain { (1, 0) } else { (0, 1) };
+            assert_eq!(revision_counts(stages, "resolved-environment"), [hit, hit]);
             let counts = revision_counts(stages, "typed-export");
             assert_eq!(counts.len(), 2);
             for (hits, misses) in counts {

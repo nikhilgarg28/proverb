@@ -67,6 +67,69 @@ against the paired baseline per repository policy. Report remaining
 whole-program costs. 100,000 functions is a follow-up capacity experiment.
 Record CI and local limitations in the draft PR. No merge.
 
+## M7 — live declaration reuse
+
+The workload is a same-width leaf value edit in one selected source file.
+The exit criteria are independent of the number of unrelated functions.
+
+- Run `python3 perf/scale.py /path/to/proverb` with 100, 1,000 and 10,000
+  functions, ten warm edits after cold start, both AOT and Jitter. Require
+  the edited result every time. Both targets must reuse resolution and
+  declaration tables, with exactly one typed export, elaboration, body
+  check and erasure recomputed in each target on every edit.
+- A change to names, headers or positions must safely fall back. Invalid
+  edits outside the selected test must prevent execution. Run the live
+  driver tests and 70 mixed edits per mode against fresh checking.
+- Compare with the merged M1–M6 compiler in alternating order. Require
+  lower median report latency at 10,000 functions in both modes. Record
+  cold start, warm median, p95 and peak RSS at all three sizes. Investigate
+  repeatable regressions above 5%.
+
+This closes reuse of declaration tables for this class of edit. It leaves
+a separate scaling problem. Fresh source selection and comparison,
+per-body validation, whole-target admission and runtime publication
+still visit unchanged data. This gate makes no constant-time claim.
+
+## M8–M13 — live revisions
+
+Count work as well as misses. Use the M7 workload, both targets, both
+execution modes, and compare against 7e2396439. The sparse path is
+deliberately restricted to clean runtime functions with position-stable
+literal edits. Rejecting an edit must leave a usable parent or force
+ordinary checking. A cache miss is always allowed outside that workload.
+
+- M8. A point update shares untouched pages. Compare against a dense
+  model and test forks, page boundaries and different frozen prefixes.
+  Parent identity must distinguish a missed revision from the last
+  successful producer output.
+- M9. Visit exactly one typed job per target per edit, including after
+  reverting to previously cached source. Invalidate on changed binding,
+  dependency or exported summary.
+- M10. Visit and materialize one elaborated function per target per
+  edit. Retain the origins and order of unchanged functions. Check both
+  jobs when two bodies change.
+- M11. Core independently detects changed rows. One ordinary body job
+  per target per edit. Compare acceptance, rejection and recovery with
+  fresh checking. Check the Lean preservation lemma under equality of
+  observed inputs. Rust must establish those conditions independently.
+- M12. Reparse one top-level function, including changes in length.
+  Require exact agreement of encoded syntax with a fresh parse and test
+  malformed input, comments, changed headers and multi-item edits.
+  Full source-delta support still needs explicit ranges and relative
+  positions through selection, resolution and diagnostics.
+- M13. Share raw syntax across test and production, keeping distinct
+  configuration and acceptance. Preserve checked generic growth and
+  declaration locations on eligible edits. Require a single erasure per
+  target and correct execution. Remaining work includes sharing semantic
+  results across compatible configurations and bounding end-to-end
+  publication and runner preparation independent of unrelated functions.
+
+Run `perf/scale.py` to enforce M9–M11 work counts. The counts exclude
+comparisons inside a changed page, file reads, configuration selection,
+metadata collection, scheduling, publication and runner preparation.
+Keep reporting cold time, warm median and p95, and memory at all sizes.
+These checks alone cannot establish constant edit latency.
+
 ## Log
 
 - Fixed the acceptance boundary for each milestone at main a5d717385.

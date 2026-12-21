@@ -42,11 +42,19 @@ pub trait SourceCache: Sync {
 /// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
-    pub(crate) entries: FastMap<Identity, std::sync::Arc<Candidate>>,
+    pub(crate) snapshot: Option<crate::Snapshot>,
+    pub visited: usize,
+    pub sparse: bool,
+    pub(crate) declarations: Option<Declarations>,
+    pub declarations_reused: bool,
+    // FnId is only a hint for a portable candidate. On renumbering build
+    // the identity index once, off the unchanged dispatch path.
+    pub(crate) entries: proverb_layered::Pages<Option<std::sync::Arc<Candidate>>>,
+    relocated: std::sync::OnceLock<FastMap<Identity, usize>>,
     // Separate from the portable entries. These use current node and call
     // numbers and can only be consumed after validating the entire index.
     pub(crate) namespace: Option<Revision>,
-    pub(crate) exports: FastMap<Identity, std::sync::Arc<Export>>,
+    pub(crate) exports: proverb_layered::Pages<Option<std::sync::Arc<Export>>>,
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
     sources: FastMap<FileId, std::sync::Arc<str>>,
@@ -54,6 +62,16 @@ pub struct ResidentBodies {
     pub signature_hits: usize,
     pub hits: usize,
     pub bytes: usize,
+}
+
+/// The numbered inputs shared by resolution, checking and export. Body
+/// contents and dependency answers are deliberately outside this record.
+pub(crate) struct Declarations {
+    pub epoch: proverb_resolve::DeclarationEpoch,
+    pub prefix: std::sync::Arc<Identities>,
+    pub sigs: std::sync::Arc<crate::items::Sigs>,
+    pub revisions: std::sync::Arc<Revisions>,
+    pub files: usize,
 }
 
 /// An exported function and the observations that still have to
@@ -135,6 +153,7 @@ fn export_validation_checks_call_sites_independently_of_map_order() {
 }
 
 /// Downstream queries and the next revision share the same read set.
+#[derive(Clone)]
 pub(crate) enum BodyKeys {
     Owned(Vec<crate::keys::Key>),
     Resident(std::sync::Arc<Candidate>, bool),
@@ -187,6 +206,23 @@ impl Candidate {
 }
 
 impl ResidentBodies {
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            exports: self.exports.clone(),
+            namespace: self.namespace,
+            sources: self.sources.clone(),
+            bytes: self.bytes,
+            ..Default::default()
+        }
+    }
+    pub(crate) fn update_source(&mut self, resolved: &Resolved, id: FileId) {
+        let text = resolved.world.file(id).text.as_str();
+        if self.sources.get(&id).map(AsRef::as_ref) != Some(text) {
+            self.sources.insert(id, text.into());
+        }
+    }
+
     /// Selected source bytes held alongside portable records in this revision.
     pub fn source_bytes(&self) -> usize {
         self.sources.values().map(|source| source.len()).sum()
@@ -196,6 +232,7 @@ impl ResidentBodies {
         &mut self,
         resolved: &Resolved,
         prior: Option<&Self>,
+        index: usize,
         export: std::sync::Arc<Export>,
     ) {
         let id = export.at.0;
@@ -212,7 +249,7 @@ impl ResidentBodies {
                 .cloned()
                 .unwrap_or_else(|| text.into())
         });
-        self.exports.insert(export.entry.slot, export);
+        self.exports[index] = Some(export);
     }
 
     /// The caller established export_namespace equality. Its file-wide
@@ -222,13 +259,14 @@ impl ResidentBodies {
     pub(crate) fn live_export(
         &self,
         resolved: &Resolved,
+        index: usize,
         signature: &crate::items::FnSig,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Export>> {
         let at = (signature.file, signature.node);
         let ids = current.identities();
-        let old = self.exports.get(&ids.of(at.0, at.1)?)?;
-        if old.at != at {
+        let old = self.exports.get(index)?.as_ref()?;
+        if old.at != at || old.entry.slot != ids.of(at.0, at.1)? {
             return None;
         }
         let file = resolved.world.file(at.0);
@@ -238,17 +276,37 @@ impl ResidentBodies {
             .sources
             .get(&at.0)?
             .get(span.start as usize..span.end as usize)?;
-        (text == decl.text(&file.text) && old.entry.valid(ids.file(at.0), current)).then_some(old)
+        if text != decl.text(&file.text) || old.entry.archive != ids.file(at.0) {
+            return None;
+        }
+        let unchanged = self
+            .declarations
+            .as_ref()
+            .is_some_and(|tables| current.unchanged(tables, &old.entry.keys));
+        (unchanged || current.list(&old.entry.keys) == Some(old.entry.revision)).then_some(old)
     }
 
     pub(crate) fn lookup(
         &self,
+        index: usize,
         archive: Identity,
         slot: Identity,
         content: Revision,
         current: &crate::keys::Current<'_>,
     ) -> Option<&std::sync::Arc<Candidate>> {
-        let entry = self.entries.get(&slot)?;
+        let entry = match self.entries.get(index).and_then(Option::as_ref) {
+            Some(entry) if entry.slot == slot => entry,
+            _ => {
+                let locations = self.relocated.get_or_init(|| {
+                    self.entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, e)| Some((e.as_ref()?.slot, i)))
+                        .collect()
+                });
+                self.entries[*locations.get(&slot)?].as_ref()?
+            }
+        };
         (entry.content == content && entry.valid(archive, current)).then_some(entry)
     }
 }

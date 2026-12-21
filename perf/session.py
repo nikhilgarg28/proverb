@@ -85,6 +85,36 @@ def check_mixed_replay(row):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
+def check_leaf_replay(row):
+    """Check both the library and test target, independently of wall time."""
+    if not row["sample"]:
+        return
+    n = row["functions"]
+    for stage, expected in [
+        ("module-revisions", [(0, 1), (1, 0)]),
+        ("resolved-environment", [(1, 0), (1, 0)]),
+        ("typed-export", [(n - 2, 1), (n, 1)]),
+        ("elaborated-decl", [(n - 2, 1), (n, 1)]),
+        ("checked-body", [(n - 2, 1), (n, 1)]),
+        ("erased-instance", [1, 1]),
+        ("resident-bodies", [(True, True, 1)] * 2),
+        ("elaboration-ready", [(True, 1)] * 2),
+        ("admission-work", [(True, 1)] * 2),
+    ]:
+        rows = [s for s in row["stages"] if s["stage"] == stage]
+        if stage == "resident-bodies":
+            actual = [(s["declarations_reused"], s["sparse"], s["visited"]) for s in rows]
+        elif stage in ("elaboration-ready", "admission-work"):
+            count = "visited" if stage == "elaboration-ready" else "body_jobs"
+            actual = [(s["sparse"], s[count]) for s in rows]
+        elif stage == "erased-instance":
+            actual = [s["recomputed"] for s in rows]
+        else:
+            actual = [(s["reused"], s["recomputed"]) for s in rows]
+        if actual != expected:
+            raise RuntimeError(f"sample {row['sample']} {stage} expected {expected}, got {actual}")
+
+
 def edits(args):
     if args.edit_mixed:
         yield from mixed_edits(args)
@@ -265,6 +295,8 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
+                if name == "candidate" and args.check_leaf:
+                    check_leaf_replay(row)
                 if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
                     check_mixed_replay(row)
                 if args.baseline:
@@ -292,6 +324,8 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--check-leaf", action="store_true",
+                          help="require warm declaration reuse and one changed body per target")
     workload.add_argument("--unchanged", action="store_true",
                           help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
@@ -331,6 +365,8 @@ def main():
         args.baseline_sysroot = args.baseline_sysroot.resolve()
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
+    if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
+        parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
     if args.edit_mixed and args.functions < 4:
         parser.error("--edit-mixed needs at least four functions")
     if args.edit_generic_edge and args.functions < 4:
