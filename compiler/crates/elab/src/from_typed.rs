@@ -5683,8 +5683,6 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
-        "mem.via" => c::MemOp::Via,
-        "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,
