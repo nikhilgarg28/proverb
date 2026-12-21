@@ -1104,14 +1104,16 @@ fn admit_through(
         for (index, d) in program.definitions.iter().enumerate() {
             if index > 0 {
                 for i in inductives_at(&inductives, index) {
-                    env.admit_inductive(i.clone()).map_err(types)?;
+                    env.admit_inductive(i.clone())
+                        .map_err(|e| types(format!("{}: {e}", i.name)))?;
                 }
             }
             admit_definition(env, d, index < prefix_len)?;
         }
         if n > 0 {
             for i in inductives_at(&inductives, n) {
-                env.admit_inductive(i.clone()).map_err(types)?;
+                env.admit_inductive(i.clone())
+                    .map_err(|e| types(format!("{}: {e}", i.name)))?;
             }
         }
         Ok::<(), Unadmitted>(())

@@ -1905,7 +1905,9 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
             for i in &inductives {
-                kernel.admit_inductive(i)?;
+                kernel
+                    .admit_inductive(i)
+                    .map_err(|e| format!("{}: {e}", i.name))?;
             }
             for d in &definitions {
                 kernel.admit(d)?;
