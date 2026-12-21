@@ -16,4 +16,5 @@ import Proverb.Machine.Arena
 import Proverb.Machine.HeapOps
 import Proverb.Machine.TypedClaim
 import Proverb.Machine.Contiguous
+import Proverb.Machine.RangeHeap
 import Proverb.Machine.Example
