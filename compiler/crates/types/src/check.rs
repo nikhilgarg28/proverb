@@ -493,9 +493,9 @@ pub struct Lending {
 
 #[derive(Debug)]
 pub struct BodyCall {
-    /// Context for a direct callback before its literal is lowered. A
-    /// projection must be instantiated in the caller's inference arena.
-    pub callback_inputs: Vec<(u32, Vec<Ty>)>,
+    /// Argument position, literal node (possibly at a local binding),
+    /// and trait inputs instantiated in the caller's inference arena.
+    pub callback_inputs: Vec<(usize, u32, Vec<Ty>)>,
     pub function: FnId,
     /// Declared arguments followed by the resolved projected receivers.
     pub arguments: Vec<Ty>,
@@ -580,6 +580,7 @@ struct Fcx<'c, 'r> {
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
+    closure_initializers: FastMap<u32, Node<'r>>,
     loops: Vec<LoopCx<'r>>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
@@ -939,6 +940,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
+            closure_initializers: FastMap::default(),
             loops: Vec::new(),
             diags: Vec::new(),
             literals: Vec::new(),
@@ -1593,7 +1595,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Retain each literal's own substituted trait arguments. A closure
     /// can occur before another callback, a seed or a trailing option.
-    fn callback_inputs(&mut self, node: u32, fid: FnId, args: &[Ty]) -> Vec<(u32, Vec<Ty>)> {
+    fn callback_inputs(&mut self, node: u32, fid: FnId, args: &[Ty]) -> Vec<(usize, u32, Vec<Ty>)> {
         let callee = &self.cx.sigs.fns[fid.0 as usize];
         if callee.bounds.is_empty() || callee.logic || callee.erase {
             return vec![];
@@ -1602,17 +1604,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return vec![];
         };
         let mut result = vec![];
-        for (c, param) in actuals
+        for (position, (actual, param)) in actuals
             .children()
             .filter(|c| !c.is_token())
             .zip(&callee.params)
+            .enumerate()
         {
-            if c.kind() != K::ClosureExpr
-                || param.mode != Mode::Val
-                || !matches!(self.kind(param.ty), Kind::Param(_))
-            {
+            if param.mode != Mode::Val || !matches!(self.kind(param.ty), Kind::Param(_)) {
                 continue;
             }
+            // A local's environment is constructed at its initializer. Its
+            // single-method target can come from a later argument position.
+            let c = match actual.kind() {
+                K::ClosureExpr => actual,
+                K::PathExpr => {
+                    let Some(last) = segments(actual).last().copied() else {
+                        continue;
+                    };
+                    let Some(Def::Local(local)) = self.cx.reader.def(self.file, last.index())
+                    else {
+                        continue;
+                    };
+                    let Some(&literal) = self.closure_initializers.get(&local.decl) else {
+                        continue;
+                    };
+                    literal
+                }
+                _ => continue,
+            };
             let mut bounds = callee.bounds.iter().filter(|b| b.receiver == param.ty);
             let Some(bound) = bounds.next() else { continue };
             if bounds.next().is_some() {
@@ -1651,7 +1670,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.check(expr, None);
             }
-            result.push((c.index(), inputs));
+            result.push((position, c.index(), inputs));
         }
         result
     }
@@ -3679,6 +3698,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.any_witnesses();
+        // Checking the body of a literal can discover another call with
+        // its own literal. Visit those calls before freezing the call table
+        // so the driver can lower the inner callback first. A named local
+        // can appear at several call sites, so process each node once.
+        let mut callbacks = FastMap::default();
+        if self.cx.locals {
+            let mut i = 0;
+            while i < self.calls.len() {
+                let (node, function, args) = &self.calls[i];
+                i += 1;
+                if self.cx.sigs.fns[function.0 as usize].bounds.is_empty()
+                    || callbacks.contains_key(node)
+                {
+                    continue;
+                }
+                if self.closure_initializers.is_empty()
+                    && self
+                        .cx
+                        .reader
+                        .node(self.file, *node)
+                        .child(K::Args)
+                        .is_none_or(|args| args.child(K::ClosureExpr).is_none())
+                {
+                    continue;
+                }
+                let (node, function, mut args) = (*node, *function, args.clone());
+                for ty in &mut args {
+                    *ty = self.final_type(*ty);
+                }
+                let inputs = self.callback_inputs(node, function, &args);
+                if !inputs.is_empty() {
+                    callbacks.insert(node, inputs);
+                }
+            }
+        }
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         let mut call_contracts: Vec<Vec<Ty>> = Vec::with_capacity(calls.len());
@@ -3994,7 +4048,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             }
                         }
                     }
-                    let callback_inputs = self.callback_inputs(node, function, &arguments);
+                    let callback_inputs = callbacks.remove(&node).unwrap_or_default();
                     let mut arguments = arguments;
                     let callee = &self.cx.sigs.fns[function.0 as usize];
                     let written = arguments.len();
@@ -4951,6 +5005,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
+        if let Some(c) = init.filter(|n| n.kind() == K::ClosureExpr)
+            && let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+        {
+            self.closure_initializers.insert(id.index(), c);
+        }
         let annotated = annot.map(|t| (self.lower(t), t.span()));
         if let Some(t) = annot {
             self.propositions(t);

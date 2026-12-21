@@ -147,6 +147,8 @@ impl Tokens {
             end,
         });
         let mut parser = P::new(&backing, &tokens, vec![]);
+        parser.explicit_modules = true;
+        parser.direct_captures = true;
         parser.file();
         let (suffix, errors) = parser.finish();
         if !errors.is_empty() {
@@ -211,7 +213,7 @@ pub fn expand_expressions(
         if span.start < prev
             || !matches!(
                 node.kind(),
-                Kind::ClosureExpr | Kind::MethodCall | Kind::CallExpr | Kind::FnItem
+                Kind::ClosureExpr | Kind::MethodCall | Kind::CallExpr | Kind::FnItem | Kind::Block
             )
         {
             return false;
@@ -228,6 +230,8 @@ pub fn expand_expressions(
         parser.direct_captures = true;
         if node.kind() == Kind::FnItem {
             parser.item();
+        } else if node.kind() == Kind::Block {
+            parser.block();
         } else {
             parser.expr();
         }

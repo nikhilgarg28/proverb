@@ -27,6 +27,36 @@ The integer in `take(3)` gets its type from the parameter `n: usize`.
 A suffix such as `3usize` is useful to choose the type when the context
 leaves it open.
 
+## Named callbacks
+
+A later call can supply the parameter type of a locally bound callback.
+The capture list takes effect at the binding. This example returns 15.
+
+```proverb
+fn main() -> u32 needs(Abort) {
+    let count = 0u32;
+    let mut add_index = [mut count] |n| {
+        count = count.wrapping_add(1u32);
+        n.wrapping_add(count)
+    };
+    let _first = add_index(0u32);
+    (1u32..4u32).map(add_index).sum()
+}
+```
+
+The direct call advances the private counter to 1. The mapper receives
+that state and adds 2, 3 and 4 to the next three items. The outer
+`count` stays zero. The same pattern works with a
+[user-defined source](../../examples/iterators/tests/countdown.prvb).
+
+A local `[&x]` or `[&mut x]` callback holds the place to the end of
+its block. It can be called directly or passed to a function taking a
+closure-typed parameter. A stored mapper needs an owned environment.
+Use a generic parameter to carry an anonymous callback through a
+function or store it in a record. See the
+[local callback tests](../../examples/iterators/tests/local_closures.prvb)
+for explicit signatures, nested calls and receiver captures.
+
 ## Cursor capabilities
 
 A custom source can override `size_hint` without implementing `ExactSize`.

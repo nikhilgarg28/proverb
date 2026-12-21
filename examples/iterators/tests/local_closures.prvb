@@ -1,0 +1,168 @@
+trait Action<T> {
+    type Output;
+
+    fn run(&self, arg: T) -> Self::Output;
+}
+
+fn keep<F: Action<u32>>(f: F) -> F {
+    f
+}
+
+#[test]
+fn stored_at_declaration() needs(Abort) {
+    let mut k = 2u32;
+    let add = [k] |x| x.wrapping_add(k);
+    k = 9u32;
+    let f = keep(add);
+    assert(f.run(40u32) == 42u32);
+    assert(k == 9u32);
+}
+
+#[test]
+fn named_mapper() needs(Abort) {
+    let k = 1u32;
+    let inc = [k] |x| x.wrapping_add(k);
+    let sum: u32 = (0u32..3u32).map(inc).sum();
+    assert(sum == 6u32);
+}
+
+#[test]
+fn local_calls() needs(Abort) {
+    let k = 2u32;
+    let add = [k] |x| x.wrapping_add(k);
+    assert(add(add(38u32)) == 42u32);
+    let mut next =
+        [mut k] || {
+            k = k.wrapping_add(1u32);
+            k
+        };
+    assert(next() == 3u32);
+    assert(next() == 4u32);
+    assert(k == 2u32);
+}
+
+#[test]
+fn local_loans() needs(Abort) {
+    let step = 2u32;
+    let mut n = 38u32;
+    {
+        let tick =
+            [& step, & mut n] || {
+                n = n.wrapping_add(step);
+            };
+        tick();
+        tick();
+    }
+    assert(n == 42u32);
+}
+
+#[test]
+fn typed_local_signature() needs(Abort) {
+    let plus: |u32, u32| -> u32 = |x, y| x.wrapping_add(y);
+    let update: |&mut u32| =
+        |x| {
+            x = x.wrapping_add(2u32);
+        };
+    let mut n = plus(20, 20);
+    update(&mut n);
+    assert(n == 42u32);
+}
+
+#[test]
+fn same_environment_for_call_and_generic_argument() needs(Abort) {
+    let k = 2u32;
+    let add = [k] |x| x.wrapping_add(k);
+    let n = add(38u32);
+    let f = keep(add);
+    assert(f.run(n) == 42u32);
+}
+
+struct Counter {
+    value: u32,
+}
+
+fn twice(f: ||) {
+    f();
+    f();
+}
+
+impl Counter {
+    fn increment(&mut self) {
+        twice(
+            [& mut self] || {
+                self.value = self.value.wrapping_add(1u32);
+            },
+        );
+    }
+
+    fn read(&self) -> u32 {
+        let get = [& self] || self.value;
+        get()
+    }
+
+    fn finish(self) -> u32 {
+        let add = [self] |x| self.value.wrapping_add(x);
+        add(2u32)
+    }
+}
+
+#[test]
+fn receiver_captures() needs(Abort) {
+    let mut n = Counter { value: 38u32 };
+    n.increment();
+    assert(n.read() == 40u32);
+    assert(n.finish() == 42u32);
+}
+
+fn constant<T: Copy>(x: T) -> T {
+    let f = keep([x] |_| x);
+    f.run(0u32)
+}
+
+fn choose<T: Copy>(x: T, y: T) -> T {
+    let second = [y] |_: T| y;
+    second(x)
+}
+
+fn through_trait<T: Copy>(x: T) -> T {
+    let mut it = (0u32..2u32).map([x] |_| x);
+    match it.next() {
+        Some(n) => n,
+        None => x,
+    }
+}
+
+#[test]
+fn generic_fields_and_output() needs(Abort) {
+    assert(constant(42u32) == 42u32);
+    assert(constant(true));
+    assert(choose(1u32, 42u32) == 42u32);
+    assert(through_trait(true));
+}
+
+#[test]
+fn forward_local_loans() needs(Abort) {
+    let mut n = 32u32;
+    let step = 2u32;
+    {
+        let tick =
+            [step, & mut n] || {
+                n = n.wrapping_add(step);
+            };
+        twice(tick);
+        tick();
+        twice(tick);
+    }
+    assert(n == 42u32);
+}
+
+#[test]
+fn nested_direct_captures() needs(Abort) {
+    let n = 2u32;
+    let add =
+        [n] |x| {
+            let inner = [n] |y| y.wrapping_add(n);
+            inner(x)
+        };
+    assert(add(40u32) == 42u32);
+}
