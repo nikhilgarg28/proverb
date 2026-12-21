@@ -96,6 +96,7 @@ fn t_closed(t: &TTm) -> bool {
             shape_closed(s) && t_closed(t) && t_closed(r) && arms.iter().all(t_closed)
         }
         TTm::Model { t, r } => t_closed(t) && t_closed(r),
+        TTm::StoreOf { t } => t_closed(t),
         _ => true,
     }
 }
@@ -160,6 +161,7 @@ fn t_raw(t: &TTm) -> String {
             commas(arms.iter().map(t_term))
         ),
         TTm::Model { t, r } => format!("model {} : {}", t_atom(t), t_atom(r)),
+        TTm::StoreOf { t } => format!("store_of {}", t_atom(t)),
         TTm::Unrepresented { what } => format!("unrepresented({what})"),
         TTm::Hole { id } => format!("?{id}"),
         TTm::Now { id, x } => format!("now{id}({x})"),
