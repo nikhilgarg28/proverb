@@ -251,18 +251,6 @@ fn callback(
     let world = &resolved.world;
     let file = world.file(file_id);
     let path = |id| item_path(resolved, file_id, id);
-    let types = inputs
-        .iter()
-        .map(|&t| input_type(&view, t, scope.params, &path))
-        .collect::<Option<Vec<_>>>()?;
-    let mut generics = Tokens::default();
-    if !types.is_empty() {
-        generics.splice(&Tokens::literal("<"));
-        for t in &types {
-            generics.splice(&quote!([t] ","));
-        }
-        generics.splice(&Tokens::literal(">"));
-    }
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
     children.next_if(|n| n.kind() == K::CaptureList);
@@ -273,6 +261,36 @@ fn callback(
         None
     };
     let expr = children.next()?;
+    let types = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            input_type(&view, t, scope.params, &path).or_else(|| {
+                // A result-only type parameter can be constrained by the
+                // literal even if the caller does not otherwise mention it.
+                if !matches!(view.kind(method.ret), Kind::Param(j) if j as usize==i+1) {
+                    return None;
+                }
+                if let Some(a) = annotation {
+                    return Some(Tokens::capture(a, &file.text));
+                }
+                input_type(
+                    &view,
+                    *enclosing.exprs.get(&expr.index())?,
+                    scope.params,
+                    &path,
+                )
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut generics = Tokens::default();
+    if !types.is_empty() {
+        generics.splice(&Tokens::literal("<"));
+        for t in &types {
+            generics.splice(&quote!([t] ","));
+        }
+        generics.splice(&Tokens::literal(">"));
+    }
     let mut associated = Tokens::default();
     // Substitute every trait parameter, including independent state and
     // input types. The associated output can occur inside a return type.

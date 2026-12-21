@@ -88,7 +88,7 @@ pub trait Iterator {
         it.filter(predicate)
     }
 
-    fn fold<F: Combine<Self::Item, B>, B = Self::Item>(self, initial: B, f: F) -> B
+    fn fold<B = Self::Item>(self, initial: B, f: |B, Self::Item| -> B) -> B
     where Self: Discard
         needs(&Self::Needs)
     {
@@ -149,7 +149,7 @@ pub trait Iterator {
         it.last()
     }
 
-    fn reduce<F: Combine<Self::Item>>(self, mut f: F) -> Option<Self::Item>
+    fn reduce(self, f: |Self::Item, Self::Item| -> Self::Item) -> Option<Self::Item>
     where Self: Discard
         needs(&Self::Needs)
     {
@@ -157,7 +157,7 @@ pub trait Iterator {
         it.reduce(f)
     }
 
-    fn for_each<F: Visit<Self::Item>>(self, f: F) where Self: Discard needs(&Self::Needs) {
+    fn for_each(self, f: |Self::Item|) where Self: Discard needs(&Self::Needs) {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.for_each(f)
     }
@@ -197,7 +197,7 @@ pub trait Iterator {
         it.collect()
     }
 
-    fn partition<C: Gather<Self::Item>, F: Predicate<Self::Item>>(self, f: F) -> (C, C)
+    fn partition<C: Gather<Self::Item>>(self, f: |&Self::Item| -> bool) -> (C, C)
     where Self: Discard
         needs(&Self::Needs)
     {
@@ -243,20 +243,16 @@ pub trait Iterator {
         }
     }
 
-    fn try_fold<F: TryCombine<Self::Item, B>, B = Self::Item>(
-        &mut self,
-        initial: B,
-        mut f: F,
-    ) -> F::Output
-    where F::Output: Fallible<B>
+    fn try_fold<R, B = Self::Item>(&mut self, initial: B, f: |B, Self::Item| -> R) -> R
+    where R: Fallible<B>
         needs(&Self::Needs)
     {
         let mut acc = initial;
         loop {
             match self.next() {
-                None => return finished<B, F::Output>(acc),
+                None => return <R as Fallible<B>>::finish(acc),
                 Some(x) => {
-                    match f.combine(acc, x).branch() {
+                    match f(acc, x).branch() {
                         Err(stop) => return stop,
                         Ok(y) => {
                             acc = y;
@@ -267,12 +263,12 @@ pub trait Iterator {
         }
     }
 
-    fn all<F: Predicate<Self::Item>>(&mut self, mut f: F) -> bool needs(&Self::Needs) {
+    fn all(&mut self, f: |&Self::Item| -> bool) -> bool needs(&Self::Needs) {
         loop {
             match self.next() {
                 None => return true,
                 Some(x) => {
-                    if !f.test(&x) {
+                    if !f(&x) {
                         return false;
                     }
                 },
@@ -280,12 +276,12 @@ pub trait Iterator {
         }
     }
 
-    fn any<F: Predicate<Self::Item>>(&mut self, mut f: F) -> bool needs(&Self::Needs) {
+    fn any(&mut self, f: |&Self::Item| -> bool) -> bool needs(&Self::Needs) {
         loop {
             match self.next() {
                 None => return false,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return true;
                     }
                 },
@@ -293,14 +289,12 @@ pub trait Iterator {
         }
     }
 
-    fn find<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<Self::Item>
-        needs(&Self::Needs)
-    {
+    fn find(&mut self, f: |&Self::Item| -> bool) -> Option<Self::Item> needs(&Self::Needs) {
         loop {
             match self.next() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(x);
                     }
                 },
@@ -308,14 +302,12 @@ pub trait Iterator {
         }
     }
 
-    fn find_map<F: Choose<Self::Item>>(&mut self, mut f: F) -> Option<F::Output>
-        needs(&Self::Needs)
-    {
+    fn find_map<B>(&mut self, f: |Self::Item| -> Option<B>) -> Option<B> needs(&Self::Needs) {
         loop {
             match self.next() {
                 None => return None,
                 Some(x) => {
-                    match f.select(x) {
+                    match f(x) {
                         None => {},
                         Some(y) => return Some(y),
                     }
@@ -324,15 +316,13 @@ pub trait Iterator {
         }
     }
 
-    fn position<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<usize>
-        needs(&Self::Needs, &Abort)
-    {
+    fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize> needs(&Self::Needs, &Abort) {
         let mut n = 0usize;
         loop {
             match self.next() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(n);
                     }
                     n = n.wrapping_add(1usize);
@@ -344,14 +334,14 @@ pub trait Iterator {
         }
     }
 
-    fn try_for_each<F: TryVisit<Self::Item>>(&mut self, mut f: F) -> F::Output
-    where F::Output: Fallible<()>
+    fn try_for_each<R>(&mut self, f: |Self::Item| -> R) -> R
+    where R: Fallible<()>
         needs(&Self::Needs)
     {
         loop {
             match self.next() {
-                None => return finished<(), F::Output>(()),
-                Some(x) => match f.visit(x).branch() {
+                None => return <R as Fallible<()>>::finish(()),
+                Some(x) => match f(x).branch() {
                     Err(stop) => return stop,
                     Ok(_) => {},
                 },
@@ -483,48 +473,48 @@ pub trait Iterator {
         it.inspect(f)
     }
 
-    fn min_by<F: Compare<Self::Item>>(self, mut f: F) -> Option<Self::Item>
-    where F::Output: Comparison, Self: Discard, Self::Item: Copy
+    fn min_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> Option<Self::Item>
+    where R: Comparison, Self: Discard
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.min_by(f)
     }
 
-    fn max_by<F: Compare<Self::Item>>(self, mut f: F) -> Option<Self::Item>
-    where F::Output: Comparison, Self: Discard, Self::Item: Copy
+    fn max_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> Option<Self::Item>
+    where R: Comparison, Self: Discard
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.max_by(f)
     }
 
-    fn is_sorted_by<F: Compare<Self::Item>>(self, mut f: F) -> bool
-    where F::Output: Comparison, Self: Discard, Self::Item: Copy
+    fn is_sorted_by<R>(self, f: |&Self::Item, &Self::Item| -> R) -> bool
+    where R: Comparison, Self: Discard
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.is_sorted_by(f)
     }
 
-    fn min_by_key<F: Mapper<Self::Item>>(self, f: F) -> Option<Self::Item>
-    where Self: Discard, Self::Item: Copy, F::Output: PartialOrd
+    fn min_by_key<R>(self, f: |&Self::Item| -> R) -> Option<Self::Item>
+    where Self: Discard, R: PartialOrd
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.min_by_key(f)
     }
 
-    fn max_by_key<F: Mapper<Self::Item>>(self, f: F) -> Option<Self::Item>
-    where Self: Discard, Self::Item: Copy, F::Output: PartialOrd
+    fn max_by_key<R>(self, f: |&Self::Item| -> R) -> Option<Self::Item>
+    where Self: Discard, R: PartialOrd
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.max_by_key(f)
     }
 
-    fn is_sorted_by_key<F: Mapper<Self::Item>>(self, f: F) -> bool
-    where Self: Discard, F::Output: PartialOrd
+    fn is_sorted_by_key<R>(self, f: |&Self::Item| -> R) -> bool
+    where Self: Discard, R: PartialOrd
         needs(&Self::Needs)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
@@ -553,7 +543,7 @@ pub trait Iterator {
         it.flatten()
     }
 
-    fn rposition<F: Predicate<Self::Item>>(&mut self, mut f: F) -> Option<usize>
+    fn rposition(&mut self, f: |&Self::Item| -> bool) -> Option<usize>
     where Self: Back<Self::Item> + ExactSize
         needs(&Self::Needs)
     {
@@ -561,7 +551,7 @@ pub trait Iterator {
             match self.next_back() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(self.len());
                     }
                 },
@@ -730,14 +720,14 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         Iter { source: Filter { source: self.source, predicate } }
     }
 
-    pub fn fold<F: Combine<A, B>, B = A>(self, initial: B, mut f: F) -> B needs(&I::Needs) {
+    pub fn fold<B = A>(self, initial: B, f: |B, A| -> B) -> B needs(&I::Needs) {
         let mut it = self.source;
         let mut acc = initial;
         loop {
             match it.next() {
                 None => return acc,
                 Some(x) => {
-                    acc = f.combine(acc, x);
+                    acc = f(acc, x);
                 },
             }
         }
@@ -812,7 +802,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn reduce<F: Combine<A>>(self, mut f: F) -> Option<A> needs(&I::Needs) {
+    pub fn reduce(self, f: |A, A| -> A) -> Option<A> needs(&I::Needs) {
         let mut it = self.source;
         let mut acc = match it.next() {
             None => return None,
@@ -822,22 +812,22 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match it.next() {
                 None => return Some(acc),
                 Some(x) => {
-                    acc = f.combine(acc, x);
+                    acc = f(acc, x);
                 },
             }
         }
     }
 
-    pub fn try_fold<F: TryCombine<A, B>, B = A>(&mut self, initial: B, mut f: F) -> F::Output
-    where F::Output: Fallible<B>
+    pub fn try_fold<R, B = A>(&mut self, initial: B, f: |B, A| -> R) -> R
+    where R: Fallible<B>
         needs(&I::Needs)
     {
         let mut acc = initial;
         loop {
             match self.source.next() {
-                None => return finished<B, F::Output>(acc),
+                None => return <R as Fallible<B>>::finish(acc),
                 Some(x) => {
-                    match f.combine(acc, x).branch() {
+                    match f(acc, x).branch() {
                         Err(stop) => return stop,
                         Ok(y) => {
                             acc = y;
@@ -848,24 +838,24 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn for_each<F: Visit<A>>(self, mut f: F) needs(&I::Needs) {
+    pub fn for_each(self, f: |A|) needs(&I::Needs) {
         let mut it = self.source;
         loop {
             match it.next() {
                 None => return,
                 Some(x) => {
-                    f.visit(x);
+                    f(x);
                 },
             }
         }
     }
 
-    pub fn all<F: Predicate<A>>(&mut self, mut f: F) -> bool needs(&I::Needs) {
+    pub fn all(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs) {
         loop {
             match self.source.next() {
                 None => return true,
                 Some(x) => {
-                    if !f.test(&x) {
+                    if !f(&x) {
                         return false;
                     }
                 },
@@ -873,12 +863,12 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn any<F: Predicate<A>>(&mut self, mut f: F) -> bool needs(&I::Needs) {
+    pub fn any(&mut self, f: |&A| -> bool) -> bool needs(&I::Needs) {
         loop {
             match self.source.next() {
                 None => return false,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return true;
                     }
                 },
@@ -886,12 +876,12 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn find<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> needs(&I::Needs) {
+    pub fn find(&mut self, f: |&A| -> bool) -> Option<A> needs(&I::Needs) {
         loop {
             match self.source.next() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(x);
                     }
                 },
@@ -899,12 +889,12 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn find_map<F: Choose<A>>(&mut self, mut f: F) -> Option<F::Output> needs(&I::Needs) {
+    pub fn find_map<B>(&mut self, f: |A| -> Option<B>) -> Option<B> needs(&I::Needs) {
         loop {
             match self.source.next() {
                 None => return None,
                 Some(x) => {
-                    match f.select(x) {
+                    match f(x) {
                         None => {},
                         Some(y) => return Some(y),
                     }
@@ -913,15 +903,13 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn position<F: Predicate<A>>(&mut self, mut f: F) -> Option<usize>
-        needs(&I::Needs, &Abort)
-    {
+    pub fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, &Abort) {
         let mut n = 0usize;
         loop {
             match self.source.next() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(n);
                     }
                     n = n.wrapping_add(1usize);
@@ -933,10 +921,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn min_by<F: Compare<A>>(self, mut f: F) -> Option<A>
-    where F::Output: Comparison, A: Copy
-        needs(&I::Needs)
-    {
+    pub fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -946,7 +931,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match it.next() {
                 None => return Some(best),
                 Some(x) => {
-                    if f.before(copied_value(&x), copied_value(&best)).less() {
+                    if f(&x, &best).less() {
                         best = x;
                     }
                 },
@@ -954,10 +939,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn max_by<F: Compare<A>>(self, mut f: F) -> Option<A>
-    where F::Output: Comparison, A: Copy
-        needs(&I::Needs)
-    {
+    pub fn max_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
@@ -967,7 +949,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match it.next() {
                 None => return Some(best),
                 Some(x) => {
-                    if !f.before(copied_value(&x), copied_value(&best)).less() {
+                    if !f(&x, &best).less() {
                         best = x;
                     }
                 },
@@ -975,10 +957,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn is_sorted_by<F: Compare<A>>(self, mut f: F) -> bool
-    where F::Output: Comparison, A: Copy
-        needs(&I::Needs)
-    {
+    pub fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool where R: Comparison needs(&I::Needs) {
         let mut it = self.source;
         let mut prev = match it.next() {
             None => return true,
@@ -988,7 +967,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match it.next() {
                 None => return true,
                 Some(x) => {
-                    if !f.before(prev, copied_value(&x)).in_order() {
+                    if !f(&prev, &x).in_order() {
                         return false;
                     }
                     prev = x;
@@ -1041,16 +1020,16 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn try_rfold<F: TryCombine<A, B>, B = A>(&mut self, initial: B, mut f: F) -> F::Output
-    where F::Output: Fallible<B>, I: Back<A>
+    pub fn try_rfold<R, B = A>(&mut self, initial: B, f: |B, A| -> R) -> R
+    where R: Fallible<B>, I: Back<A>
         needs(&I::Needs)
     {
         let mut acc = initial;
         loop {
             match self.source.next_back() {
-                None => return finished<B, F::Output>(acc),
+                None => return <R as Fallible<B>>::finish(acc),
                 Some(x) => {
-                    match f.combine(acc, x).branch() {
+                    match f(acc, x).branch() {
                         Err(stop) => return stop,
                         Ok(y) => {
                             acc = y;
@@ -1069,31 +1048,25 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         self.source.len() == 0usize
     }
 
-    pub fn rfold<F: Combine<A, B>, B = A>(self, initial: B, mut f: F) -> B
-    where I: Back<A>
-        needs(&I::Needs)
-    {
+    pub fn rfold<B = A>(self, initial: B, f: |B, A| -> B) -> B where I: Back<A> needs(&I::Needs) {
         let mut it = self.source;
         let mut n = initial;
         loop {
             match it.next_back() {
                 None => return n,
                 Some(x) => {
-                    n = f.combine(n, x);
+                    n = f(n, x);
                 },
             }
         }
     }
 
-    pub fn rfind<F: Predicate<A>>(&mut self, mut f: F) -> Option<A>
-    where I: Back<A>
-        needs(&I::Needs)
-    {
+    pub fn rfind(&mut self, f: |&A| -> bool) -> Option<A> where I: Back<A> needs(&I::Needs) {
         loop {
             match self.source.next_back() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(x);
                     }
                 },
@@ -1293,21 +1266,18 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn min_by_key<F: Mapper<A>>(self, mut f: F) -> Option<A>
-    where A: Copy, F::Output: PartialOrd
-        needs(&I::Needs)
-    {
+    pub fn min_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
             Some(x) => x,
         };
-        let mut best_key = f.apply(copied_value(&best));
+        let mut best_key = f(&best);
         loop {
             match it.next() {
                 None => return Some(best),
                 Some(x) => {
-                    let key = f.apply(copied_value(&x));
+                    let key = f(&x);
                     if key.lt(&best_key) {
                         best_key = key;
                         best = x;
@@ -1317,21 +1287,18 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn max_by_key<F: Mapper<A>>(self, mut f: F) -> Option<A>
-    where A: Copy, F::Output: PartialOrd
-        needs(&I::Needs)
-    {
+    pub fn max_by_key<R>(self, f: |&A| -> R) -> Option<A> where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut best = match it.next() {
             None => return None,
             Some(x) => x,
         };
-        let mut best_key = f.apply(copied_value(&best));
+        let mut best_key = f(&best);
         loop {
             match it.next() {
                 None => return Some(best),
                 Some(x) => {
-                    let key = f.apply(copied_value(&x));
+                    let key = f(&x);
                     if key.ge(&best_key) {
                         best_key = key;
                         best = x;
@@ -1341,20 +1308,17 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn is_sorted_by_key<F: Mapper<A>>(self, mut f: F) -> bool
-    where F::Output: PartialOrd
-        needs(&I::Needs)
-    {
+    pub fn is_sorted_by_key<R>(self, f: |&A| -> R) -> bool where R: PartialOrd needs(&I::Needs) {
         let mut it = self.source;
         let mut prev = match it.next() {
             None => return true,
-            Some(x) => f.apply(x),
+            Some(x) => f(&x),
         };
         loop {
             match it.next() {
                 None => return true,
                 Some(x) => {
-                    let key = f.apply(x);
+                    let key = f(&x);
                     if !prev.le(&key) {
                         return false;
                     }
@@ -1377,7 +1341,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn partition<C: Gather<A>, F: Predicate<A>>(self, mut f: F) -> (C, C) needs(&I::Needs) {
+    pub fn partition<C: Gather<A>>(self, f: |&A| -> bool) -> (C, C) needs(&I::Needs) {
         let mut yes = <C as Gather<A>>::empty();
         let mut no = <C as Gather<A>>::empty();
         let mut it = self.source;
@@ -1385,7 +1349,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match it.next() {
                 None => return (yes, no),
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         yes.push(x);
                     } else {
                         no.push(x);
@@ -1395,14 +1359,11 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         }
     }
 
-    pub fn try_for_each<F: TryVisit<A>>(&mut self, mut f: F) -> F::Output
-    where F::Output: Fallible<()>
-        needs(&I::Needs)
-    {
+    pub fn try_for_each<R>(&mut self, f: |A| -> R) -> R where R: Fallible<()> needs(&I::Needs) {
         loop {
             match self.source.next() {
-                None => return finished<(), F::Output>(()),
-                Some(x) => match f.visit(x).branch() {
+                None => return <R as Fallible<()>>::finish(()),
+                Some(x) => match f(x).branch() {
                     Err(stop) => return stop,
                     Ok(_) => {},
                 },
@@ -1432,7 +1393,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
         self
     }
 
-    pub fn rposition<F: Predicate<A>>(&mut self, mut f: F) -> Option<usize>
+    pub fn rposition(&mut self, f: |&A| -> bool) -> Option<usize>
     where I: Back<A> + ExactSize
         needs(&I::Needs)
     {
@@ -1440,7 +1401,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
             match self.source.next_back() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(self.source.len());
                     }
                 },
@@ -2166,10 +2127,6 @@ impl<A, I: Iterator<Item = A>> Iterator for StepBy<I, A> {
     }
 }
 
-fn copied_value<A: Copy>(x: &A) -> A {
-    x
-}
-
 pub trait ProductItem<A = Self> {
     fn one() -> Self;
 
@@ -2193,15 +2150,13 @@ pub trait Back<A> {
         }
     }
 
-    fn try_rfold<F: TryCombine<A, B>, B = A>(&mut self, initial: B, mut f: F) -> F::Output
-    where F::Output: Fallible<B>
-    {
+    fn try_rfold<R, B = A>(&mut self, initial: B, f: |B, A| -> R) -> R where R: Fallible<B> {
         let mut acc = initial;
         loop {
             match self.next_back() {
-                None => return finished<B, F::Output>(acc),
+                None => return <R as Fallible<B>>::finish(acc),
                 Some(x) => {
-                    match f.combine(acc, x).branch() {
+                    match f(acc, x).branch() {
                         Err(stop) => return stop,
                         Ok(y) => {
                             acc = y;
@@ -2212,16 +2167,16 @@ pub trait Back<A> {
         }
     }
 
-    fn rfold<F: Combine<A, B>, B = A>(self, initial: B, f: F) -> B where Self: Discard {
-        back_fold<A, Self, B, F>(self, initial, f)
+    fn rfold<B = A>(self, initial: B, f: |B, A| -> B) -> B where Self: Discard {
+        back_fold<A, Self, B>(self, initial, f)
     }
 
-    fn rfind<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> {
+    fn rfind(&mut self, f: |&A| -> bool) -> Option<A> {
         loop {
             match self.next_back() {
                 None => return None,
                 Some(x) => {
-                    if f.test(&x) {
+                    if f(&x) {
                         return Some(x);
                     }
                 },
@@ -2516,11 +2471,11 @@ impl<A: Copy, I: Iterator<Item = A>> Iterator for Peekable<I, A> {
 }
 
 impl<A: Copy, I: Iterator<Item = A>> Iter<Peekable<I, A>, A> {
-    pub fn next_if<F: Predicate<A>>(&mut self, mut f: F) -> Option<A> needs(&I::Needs) {
+    pub fn next_if(&mut self, f: |&A| -> bool) -> Option<A> needs(&I::Needs) {
         match self.peek() {
             None => None,
             Some(x) => {
-                if f.test(&x) {
+                if f(&x) {
                     self.source.cached = false;
                     self.source.value = None;
                     Some(x)
@@ -3622,10 +3577,6 @@ impl Comparison for Ordering {
     }
 }
 
-fn finished<B, R: Fallible<B>>(value: B) -> R {
-    <R as Fallible<B>>::finish(value)
-}
-
 fn lower_sum(x: usize, y: usize) -> usize {
     let (sum, overflow) = x.overflowing_add(y);
     if overflow {
@@ -3882,14 +3833,14 @@ impl<A, I: Back<A>> Back<A> for FiniteRepeat<I, A> {
     }
 }
 
-fn back_fold<A, I: Back<A>, B, F: Combine<A, B>>(input: I, initial: B, mut f: F) -> B {
+fn back_fold<A, I: Back<A>, B>(input: I, initial: B, f: |B, A| -> B) -> B {
     let mut it = input;
     let mut n = initial;
     loop {
         match it.next_back() {
             None => return n,
             Some(x) => {
-                n = f.combine(n, x);
+                n = f(n, x);
             },
         }
     }

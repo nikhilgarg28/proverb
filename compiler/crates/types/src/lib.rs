@@ -27,6 +27,7 @@ pub mod record;
 mod recursive;
 pub mod replay;
 mod specs;
+pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
