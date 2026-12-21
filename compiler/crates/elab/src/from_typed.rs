@@ -286,9 +286,10 @@ pub struct Env {
     /// model type the variable `a::model` (`types.logical.model`).
     #[serde(default)]
     pub logical_fields: LayeredMap<String, Vec<(String, c::TmTree)>>,
-    /// Each run-time struct's logical types written inside its fields'
-    /// types (`Holding<HeapStake, ..>`), as trees, by its path: the
-    /// snapshot types of those arguments (`Kernel.shapeOfTy`).
+    /// Each run-time struct's logical types and index terms written inside
+    /// its fields' types (`Holding<HeapStake, ..>`, `Grant<T, a, FULL>`),
+    /// as trees, by its path: the snapshot types of those arguments and the
+    /// indices a field's shape is read at (`Kernel.shapeOfTy`).
     #[serde(default)]
     pub logical_args: LayeredMap<String, Vec<(c::Tm, c::TmTree)>>,
     /// Each struct with its own model, by its path: the model type over its
@@ -393,8 +394,11 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
         c::Ty::Logical {
             ty: c::LogicalTy::Ty { r#type },
         } => f(*r#type),
-        c::Ty::Named { args, .. } | c::Ty::Assoc { args, .. } => {
-            args.iter().for_each(|a| logical_args_in(a, f))
+        // an index term too, which a field's shape reads its type's
+        // fields at (`Kernel.fieldsAt`)
+        c::Ty::Named { args, indices, .. } | c::Ty::Assoc { args, indices, .. } => {
+            args.iter().for_each(|a| logical_args_in(a, f));
+            indices.iter().for_each(|t| f(*t));
         }
         c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| logical_args_in(e, f)),
         c::Ty::Ptr { target } => logical_args_in(target, f),
@@ -1328,6 +1332,23 @@ impl Env {
                 }
                 _ => {}
             }
+        }
+        // A language item std declares without a body is the prelude
+        // definition it names, which nothing declared here changes: it is
+        // lowered first, so that a field fact naming it (`n ===
+        // layout_size<T>()`) reads the same term as a body does.
+        for (d, f) in inputs.dependency_order() {
+            if f.body.is_some() || f.attrs.lang.is_none() {
+                continue;
+            }
+            let path = d.path_of(d.path).to_string();
+            let tys = Types::new(&env, d);
+            let names = local_names(f);
+            let (Ok(ty), Ok(v)) = (tys.logic_fn_type(f, &names), tys.logic_fn(f, &names)) else {
+                continue;
+            };
+            env.logic_types.insert(path.clone(), ty);
+            env.logic_fns.insert(path, v);
         }
         // Drop checking needs the fields of runtime aggregates. Going
         // through every declaration here also lowers and discards bodies
@@ -2483,6 +2504,7 @@ fn elaborate_with_reads(
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
 
 /// The interface's hidden associated type for the snapshot type of the
 /// trait's type parameter `i`, where a member names `Snap<T>`: like
@@ -12467,6 +12489,29 @@ impl<'a> Body<'a> {
         let types: Vec<(String, c::Ty)> = names.into_iter().zip(types).collect();
         let mut values: Vec<(String, c::Tm)> =
             generic.into_iter().zip(f.indices.iter().copied()).collect();
+        // a type parameter given another one stands for it in the terms
+        // too: its snapshot type, model type and model function, and, for
+        // a trait member's `Self`, its witness of the trait
+        // (`Kernel.typeTerms`)
+        for (a, t) in &types {
+            let c::Ty::Param { name: q } = t else {
+                continue;
+            };
+            let mut renamed = vec![
+                (a.clone(), q.clone()),
+                (c::kernel::model_name(a), c::kernel::model_name(q)),
+                (c::kernel::model_fn_name(a), c::kernel::model_fn_name(q)),
+            ];
+            if let c::Callee::Member { r#trait, .. } = &f.callee
+                && a == "Self"
+            {
+                renamed.push((c::kernel::dict_name(a, r#trait), c::kernel::dict_name(q, r#trait)));
+            }
+            for (x, y) in renamed {
+                let v = self.id(&c::TmTree::Var { x: y });
+                values.push((x, v));
+            }
+        }
         for (x, a) in params.iter().zip(args) {
             let snapshot = match a {
                 c::Arg::Val { o } => self.integer_snapshot(o),

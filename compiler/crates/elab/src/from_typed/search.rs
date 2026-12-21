@@ -94,6 +94,16 @@ pub(super) fn first_same(
     k.first_same(st, l, &t, &refs)
 }
 
+/// Whether `t` is the case analysis of a snapshot on a known variant,
+/// applied to any arguments: a match whose arms take the equation of the
+/// value they matched is applied to its proof (`logic.match`).
+fn known_cases(mut t: &c::TmTree) -> bool {
+    while let c::TmTree::App { f, .. } = t {
+        t = f;
+    }
+    matches!(t, c::TmTree::Cases { t, .. } if matches!(**t, c::TmTree::Variant { .. }))
+}
+
 /// `t` with its head reduced under `l`, where it reduces.
 pub(super) fn reduce_head(
     k: &c::kernel::Kernel<'_>,
@@ -2868,8 +2878,7 @@ fn derive_reporting(
     // A `match` goal on a known value is its arm: the recursor, or the
     // case analysis of a snapshot, reduces by iota, unfolding no
     // definition.
-    if (spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-        || matches!(goal, c::TmTree::Cases { t, .. } if matches!(**t, c::TmTree::Variant { .. })))
+    if (spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec")) || known_cases(goal))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
         return required(st, &arm);
