@@ -55,6 +55,7 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
+    let mut library = None;
     for case in sorted(&here().join("tests/ui")) {
         let sources: Vec<PackageSource> = sorted(&case)
             .into_iter()
@@ -75,7 +76,26 @@ fn packages_check_as_recorded() {
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
         if types.exists() {
-            recorded(&types, &checked.dump(&resolved), &mut wrong);
+            // Every UI package includes the same library locals. Compare
+            // them for every case but keep only one copy on disk.
+            let dump = checked.dump(&resolved);
+            let start = dump
+                .split_inclusive('\n')
+                .take_while(|line| {
+                    line.starts_with(' ')
+                        || line.starts_with("foundation/")
+                        || line.starts_with("std/")
+                })
+                .map(str::len)
+                .sum();
+            let (shared, local) = dump.split_at(start);
+            if let Some(first) = &library {
+                assert_eq!(first, shared, "different library in {}", case.display());
+            } else {
+                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                library = Some(shared.to_owned());
+            }
+            recorded(&types, local, &mut wrong);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
