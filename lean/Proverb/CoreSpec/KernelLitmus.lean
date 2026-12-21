@@ -2897,7 +2897,27 @@ def valCases : List TraitCase :=
     (.lam (eq val (ofAt (.bound 3) (.bound 2) (.bound 1)) (ofAt (.bound 3) (.bound 2) (.bound 0))) inj))))
   let decodeOf := .pi (.sort 1) (.pi (store (.bound 0)) (.pi (.bound 1) (.pi (.bound 2)
     (eq (.bound 3) (apps (c "Val.decode") [.bound 3, .bound 2, .bound 1, ofAt (.bound 3) (.bound 2) (.bound 0)]) (.bound 0)))))
-  [case "a function from a plain type into Val is storable" (store (.pi nat val)) natToVal "ok",
+  -- the shapes of a proof field: `Σ' n : Nat, n = n`, `Σ' h : 0 = 0, Val`
+  -- and `0 = 0 → Val`
+  let refl0 := eq nat (.nat 0) (.nat 0)
+  let natRefl := .lam nat (eq nat (.bound 0) (.bound 0))
+  let sub := apps (c "PSigma" [1, 0]) [nat, natRefl]
+  let guarded := apps (c "PSigma" [0, 1]) [refl0, .lam refl0 val]
+  [case "a value with a proof about it is plain" (plain sub)
+     (apps (c "Plain.sigma_prop") [nat, natRefl, c "Plain.nat"]) "ok",
+   case "a storable value with a proof about it is storable" (store (apps (c "PSigma" [1, 0]) [val, .lam val (eq val (.bound 0) (.bound 0))]))
+     (apps (c "Store.sigma_prop") [val, .lam val (eq val (.bound 0) (.bound 0)), c "Store.val"]) "ok",
+   case "a proof then a storable value is storable" (store guarded)
+     (apps (c "Store.prop_sigma") [refl0, .lam refl0 val, .lam refl0 (c "Store.val")]) "ok",
+   case "a proof then a plain value is plain" (plain (apps (c "PSigma" [0, 1]) [refl0, .lam refl0 nat]))
+     (apps (c "Plain.prop_sigma") [refl0, .lam refl0 nat, .lam refl0 (c "Plain.nat")]) "ok",
+   case "a function from a proof into Val is storable" (store (.pi refl0 val))
+     (apps (c "Store.prop_pi") [refl0, .lam refl0 val, .lam refl0 (c "Store.val")]) "ok",
+   case "a function from a proof into a plain type is plain" (plain (.pi refl0 nat))
+     (apps (c "Plain.prop_pi") [refl0, .lam refl0 nat, .lam refl0 (c "Plain.nat")]) "ok",
+   case "a proof then Val is not plain" (plain guarded)
+     (apps (c "Plain.prop_sigma") [refl0, .lam refl0 val, .lam refl0 (c "Store.val")]) "core.check.join",
+case "a function from a plain type into Val is storable" (store (.pi nat val)) natToVal "ok",
    case "a set of naturals is plain" (plain (.pi nat (.sort 0))) natSet "ok",
    case "a plain type is storable" (store (.pi nat (.sort 0)))
      (apps (c "Plain.store") [.pi nat (.sort 0), natSet]) "ok",

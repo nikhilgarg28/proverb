@@ -153,12 +153,28 @@ private def former (hA hB res : Term → Term) (build : Term → Term → Term) 
       (.pi (.pi (.bound 2) (hB (.app (.bound 2) (.bound 0))))
         (res (build (.bound 3) (.bound 2))))))
 
+/-- `(A : Prop) (B : A → Type), (∀ x : A, cls (B x)) → cls (build A B)`:
+a former over a proposition (a proof field, a snapshot's marker). -/
+private def propFormer (cls : Term → Term) (build : Term) : Term :=
+  .pi (.sort 0) (.pi (.pi (.bound 0) tType)
+    (.pi (.pi (.bound 1) (cls (.app (.bound 1) (.bound 0))))
+      (cls build)))
+
+/-- `(A : Type) (B : A → Prop), cls A → cls (PSigma A B)`: a value with a
+proof about it (an integer, a sequence with its length). -/
+private def sigmaProp (cls : Term → Term) : Term :=
+  .pi tType (.pi (.pi (.bound 0) (.sort 0))
+    (.pi (cls (.bound 1))
+      (cls (.app (.app (.constant "PSigma" [1, 0]) (.bound 2)) (.bound 1)))))
+
 /-- The memory prelude, in admission order. -/
 def memoryPrelude : List (String × Term) :=
   let sigma (A B : Term) : Term := .app (.app (.constant "PSigma" [1, 1]) A) B
   -- `(x : A) → B x`, with `A` and `B` the binders `#3` and `#2` of `former`
   -- seen from inside the new binder
   let pi (_A _B : Term) : Term := .pi (.bound 3) (.app (.bound 3) (.bound 0))
+  let propSigma : Term := .app (.app (.constant "PSigma" [0, 1]) (.bound 2)) (.bound 1)
+  let propPi : Term := .pi (.bound 2) (.app (.bound 2) (.bound 0))
   [ ("Val", tType),
     ("Plain", .pi tType (.sort 0)),
     ("Store", .pi tType (.sort 0)),
@@ -178,7 +194,15 @@ def memoryPrelude : List (String × Term) :=
     ("Plain.pi", former cPlain cPlain cPlain pi),
     ("Store.pi", former cPlain cStore cStore pi),
     ("Plain.sigma", former cPlain cPlain cPlain sigma),
-    ("Store.sigma", former cStore cStore cStore sigma) ]
+    ("Store.sigma", former cStore cStore cStore sigma),
+    -- over a proposition: `A` and `B` the binders `#2` and `#1` of
+    -- `propFormer`, under its hypothesis
+    ("Plain.sigma_prop", sigmaProp cPlain),
+    ("Store.sigma_prop", sigmaProp cStore),
+    ("Plain.prop_sigma", propFormer cPlain propSigma),
+    ("Store.prop_sigma", propFormer cStore propSigma),
+    ("Plain.prop_pi", propFormer cPlain propPi),
+    ("Store.prop_pi", propFormer cStore propPi) ]
 
 /-- The memory prelude's names: no request may declare one. -/
 def memoryNames : List String := memoryPrelude.map (·.1)
