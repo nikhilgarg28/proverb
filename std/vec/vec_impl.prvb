@@ -7,10 +7,18 @@
 
 use foundation::logical;
 use foundation::logical::{every_is, skip};
-use foundation::mem::{FULL, Loc, layout_size};
+use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::alloc::Raw;
 use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
 use std::ops::abort;
+
+// Name the logical count before using it as a dependent index.
+logic fn as_count(n: Nat) -> Nat { n }
+
+logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
 
 // The first `len` of `cap` cells hold the elements, the rest are empty.
 // A zero-sized `T` has the largest capacity and a block of no bytes.
@@ -63,8 +71,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         } else {
             0
         };
-        let (a, p, bytes, ticket) = nothing(A::id(), align_of<T>());
-        let capacity: Nat = cap;
+        let align = align_of<T>();
+        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
+        let (a, p, bytes, ticket) = nothing(A::id(), align);
+        let capacity: Nat = as_count(cap);
         let (cells, rest) = bytes.into_grants<T>(capacity);
         Vec {
             ptr: p.cast(),
@@ -209,6 +219,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             return false;
         }
         let align = align_of<T>();
+        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         let (a, n, block, h): (
             a: Loc,
             n: Nat,
@@ -220,7 +231,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         };
         let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
         let ptr: Ptr<T> = raw.cast();
-        let capacity: Nat = cap;
+        let capacity: Nat = as_count(cap);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
         // the first `len` cells of each, then the rest
         let len = self.len;
@@ -231,7 +242,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (_cells_count, cells) = join(new, new_spare);
         // give the old block back
         Self::give_back(self.ptr, self.at, self.cap, old_cells, self.rest, self.ticket);
-        let l: Nat = len;
+        let l: Nat = as_count(len);
         self = Vec {
             ptr, a, at: _, len, cap, fits: _,
             l, counted: _, c: capacity, capped: _,

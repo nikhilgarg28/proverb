@@ -128,7 +128,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     }
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
-        let r = Grant::ready_of(snap!(self.grant), _);
+        let r = Grant::ready_of(snap!(self.grant), snap!(self).full);
         self.ptr.via(&self.grant)
     }
 
@@ -138,6 +138,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
             @(Self::value(snap!(final!(self))) === snap!(final!(e))),
         )
     {
+        let r = Grant::ready_of(snap!(self.grant), snap!(self).full);
         self.ptr.via_mut(&mut self.grant)
     }
 }
