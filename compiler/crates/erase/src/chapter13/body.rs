@@ -1835,7 +1835,7 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// `hold x = f(..)`: the accessor returns a pointer per yielded place.
+    /// `hold x = f(..)`: the accessor returns a descriptor for a slice and a pointer for other places.
     fn hold_call(
         &mut self,
         x: &str,
@@ -1873,6 +1873,7 @@ impl Fx<'_, '_> {
         self.emit(Stmt::Assign(Place::local(tmp), v));
         self.flush(start, out);
         let bind = match components.as_slice() {
+            [(_, t @ Ty::Slice { .. })] => Bind::Place(Place::local(tmp), t.clone()),
             [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
             _ => {
                 let mut parts = vec![];
@@ -1912,7 +1913,7 @@ impl Fx<'_, '_> {
                     }
                     // A range descriptor lives in this frame. Return its data
                     // pointer and length together, never the address of the slot.
-                    let (ty, value) = if ps.len() > 1 && matches!(rt, RTy::Slice(_)) {
+                    let (ty, value) = if matches!(rt, RTy::Slice(_)) {
                         (rt, Value::Use(Operand::Read(path)))
                     } else {
                         (RTy::Ptr(Box::new(rt)), Value::Address(path))
@@ -2184,7 +2185,7 @@ pub(crate) fn close_sig_in(
 }
 
 /// The runtime result of a function: its value, or a pointer per yielded
-/// place. In a tuple, each slice is its own (data, length) descriptor.
+/// place. Each slice is its own (data, length) descriptor.
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => match cx.rty(ty)? {
@@ -2196,7 +2197,7 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(if components.len() > 1 && matches!(rt, RTy::Slice(_)) {
+                    ptrs.push(if matches!(rt, RTy::Slice(_)) {
                         rt
                     } else {
                         RTy::Ptr(Box::new(rt))
