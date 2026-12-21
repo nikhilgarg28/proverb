@@ -139,6 +139,53 @@ without an explicit argument.
 An exclusive `&mut` tuple requirement always borrows one whole tuple.
 Separate mutable permissions cannot supply it.
 
+## Stored callback signatures
+
+Every user-supplied lazy callback has an associated `Needs` and borrows it
+when invoked. A handwritten implementation with no requirements declares
+`type Needs = ();` and adds `needs(&())` to its method.
+
+| Operations | Callback trait | Item access |
+|---|---|---|
+| `filter`, `take_while`, `skip_while` | `Predicate<A>` | Test `&A` |
+| `filter_map`, `map_while` | `Choose<A>` | Consume `A`, return an optional output |
+| `inspect` | `Visit<A>` | Observe `&A` before returning the item |
+| `scan` | `Scanner<A, S>` | Update `&mut S` and consume `A` |
+| `successors` | `Select<A>` | Borrow the previous value as `&A` |
+| `once_with`, `repeat_with` | `Produce` | Return `Self::Output` |
+| `from_fn` | `Generate` | Return `Option<Self::Output>` |
+
+For a named generator, move the former trait argument into an associated
+definition, such as `type Output = u32;`. Write `from_fn(counter)` or
+`from_fn<Counter>(counter)`. The output type follows from the generator.
+See the [source tests](../../examples/iterators/tests/sources.prvb).
+
+Implementations of a public callback trait inherit its visibility. A
+module-private type written into the generated method signature can
+trigger P0105. This also affects callbacks that return an otherwise
+private item type. The [visibility rule](../../spec/16-modules.md)
+applies to handwritten implementations too.
+
+## Peeking without copying
+
+`peek_ref()` fills the cache once and lends the cached option. Keep the
+alias in a block so its borrow ends before the next mutable operation.
+
+```proverb
+let mut it = items.peekable();
+{
+    let slot = &it.peek_ref();
+    match &slot {
+        Some(item) => assert(item.n == 42u32),
+        None => assert(false),
+    }
+}
+let first = it.next_if(|item| item.n > 0u32);
+```
+
+A rejected item stays in the cache. A successful pull moves it out.
+`peek()` returns an owned option and requires a copyable item.
+
 ## Callback types and permissions
 
 For an anonymous callback passed to a trait bound, let the compiler infer
@@ -243,11 +290,41 @@ with `proverb test --manifest-path examples/iterators/Proverb.toml`.
 | Method lookup | All 61 names are on Iterator. Existing Iter methods remain available. Reverse traversal requires Back and rposition also requires ExactSize. Cycle uses Restart. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
 | Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. Closure-typed consumers such as `any` can call a borrowed closure directly. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
 | Adapters | Folds infer a separate accumulator. Filter_map, map_while, find_map and scan infer an optional output, and scan has independent state. Try operations use Fallible for Option and Result and leave the cursor after the stopping item. Comparators and key selectors borrow their inputs, so they can compare non-Copy items. Comparators can return Ordering or bool. Keys need PartialOrd. |
-| Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Write a `using` block around the chain or loop for shared or exclusive lending. Loop heads require iterators. Call `into_iter()` explicitly to convert a collection. |
+| Permissions | Pulls carry the source's Needs. Chain and zip compose both sources. Flatten and flat_map include inner permissions. Copied and cloned use a live shared loan. Write a `using` block around the chain or loop for shared or exclusive lending. Loop heads require iterators. Call `into_iter()` explicitly to convert a collection. |
 | Reductions | Both Iterator and Iter can sum or multiply into a different result type implementing SumItem or ProductItem. Use an expected result type or an explicit generic argument. These operations and count need Abort for overflow. The checked variants return None at the first overflowing prefix. On Iter the checked versions use the item type. Position checks index overflow. Enumerate wraps its usize index. |
-| Cursor behavior | Range hints use unsigned distance and saturate the lower bound on overflow. Adapters propagate bounds according to their state. Unknown lengths default to (0, None). Back, ExactSize, Restart and FusedIterator are separate capabilities. Peekable caches a copy. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |
+| Cursor behavior | Range hints use unsigned distance and saturate the lower bound on overflow. Adapters propagate bounds according to their state. Unknown lengths default to (0, None). Back, ExactSize, Restart and FusedIterator are separate capabilities. Peekable owns the cached item and can lend it through `peek_ref()`. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |
 | Collection | Collect, partition and unzip build user-defined Gather targets. The tests use a total accumulator. A general collection library and FromIterator conversions remain open. |
 
 Most adapter contracts currently assert only the basic iterator laws.
 Tests cover concrete sequences. They do not establish general sequence
 equivalence or Rust's specialization and performance guarantees.
+
+
+## Checking generated code
+
+Compare release LLVM IR for these two functions with dynamic inputs.
+The wrapping operations make the overflow policy identical.
+
+```proverb
+pub extern fn pipeline(n: u32, threshold: u32) -> u32 {
+    using threshold.lend() as r {
+        (0u32..n).filter([r] |x| x < r.get()).map(|x| x.wrapping_add(1u32)).fold(0u32, |a,x| a.wrapping_add(x))
+    }
+}
+pub extern fn manual(n: u32, threshold: u32) -> u32 {
+    let mut i = 0u32;
+    let mut total = 0u32;
+    while i < n {
+        if i < threshold {total = total.wrapping_add(i.wrapping_add(1u32));}
+        i = i.wrapping_add(1u32);
+    }
+    total
+}
+```
+
+Run `proverb build cost.prvb --profile release --emit=llvm-ir -o cost.ll`
+with the snippet in `cost.prvb`. Inspect both function bodies for allocation,
+calls and vector operations. In the x86-64 audit the adapter and closure
+calls inlined and the shared handle required no heap allocation. The
+filter search remained a scalar loop inside the fold. LLVM vectorized
+the handwritten loop. Inlining alone does not guarantee equal throughput.
