@@ -251,8 +251,9 @@ fn zip_and_chain_share_both_source_permissions() needs(Abort) {
             let mut zipped = left.zip(right);
             assert(zipped.next_back() == Some((17usize, 27usize)));
             assert(zipped.next() == Some((10usize, 20usize)));
-            let mut both = cursor().map([r] |x| x.wrapping_add(r.get()))
-                .chain(cursor().map([s] |x| x.wrapping_add(s.get())));
+            let mut both =
+                cursor().map([r] |x| x.wrapping_add(r.get()))
+                    .chain(cursor().map([s] |x| x.wrapping_add(s.get())));
             assert(both.next() == Some(10usize));
             assert(both.next_back() == Some(27usize));
         }

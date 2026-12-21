@@ -68,25 +68,45 @@ impl<k: Lifetime, T: ?Discard> Ref<k, T> {
 // These two accessor traits have derived implementations for every type.
 // The scope index is the fresh logical key of a single entry.
 #[attr(Lang { item: "lend" })]
-pub trait Lend { fn lend(&self) -> &Lending<Self>; }
+pub trait Lend {
+    fn lend(&self) -> &Lending<Self>;
+}
+
 #[attr(Lang { item: "lend_mut" })]
-pub trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
-pub struct Lending<T: ?Discard> { value: T }
-pub struct LendingMut<T: ?Discard> { value: T }
+pub trait LendMut {
+    fn lend_mut(&mut self) -> &mut LendingMut<Self>;
+}
+
+pub struct Lending<T: ?Discard> {
+    value: T,
+}
+
+pub struct LendingMut<T: ?Discard> {
+    value: T,
+}
+
 #[attr(Lang { item: "scope" })]
 pub trait Scope<k: Lifetime> {
     type Key;
+
     type Inside;
+
     type Token: ?Discard;
 }
+
 impl<k: Lifetime, T: ?Discard> Scope<k> for Lending<T> {
     type Key = Lifetime;
+
     type Inside = Ref<k, T>;
+
     type Token = Alive<k>;
 }
+
 impl<k: Lifetime, T: ?Discard> Scope<k> for LendingMut<T> {
     type Key = Lifetime;
+
     type Inside = RefMut<k, T>;
+
     type Token = Alive<k>;
 }
 
