@@ -258,3 +258,19 @@ fn owned_mutable_fold_callback() needs(Abort) {
     assert(total == 6usize);
     assert(count == 0usize);
 }
+
+#[test]
+fn named_mapper_preserves_state_on_a_custom_source() needs(Abort) {
+    let count = 0u32;
+    let mut add_index =
+        [mut count] |n| {
+            count = count.wrapping_add(1u32);
+            n.wrapping_add(count)
+        };
+    assert(add_index(0u32) == 1u32);
+    let x = Countdown { remaining: 3 };
+    let total: u32 = x.iter().map(add_index).sum();
+    // The map receives the state after the first direct call.
+    assert(total == 15u32);
+    assert(count == 0u32);
+}

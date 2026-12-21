@@ -8627,7 +8627,7 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
         (
             "needs(Abort)",
             "let _ = r.iter().map(|x| x.wrapping_add(offset)); 0u32",
-            "error[P0300]",
+            "error[P0209]",
         ),
         (
             "needs(Abort)",
@@ -8982,6 +8982,18 @@ fn direct_capture_call_and_storage() {
     ] {
         check_package_case(&format!("direct-captures/{case}.accept"), false, None);
     }
+    for (case, code) in [
+        ("duplicate", "P0202"),
+        ("absent", "P0209"),
+        ("shared", "P0210"),
+        ("immutable", "P0210"),
+        ("lent", "P0211"),
+        ("initializer", "P0010"),
+        ("rest", "P0010"),
+        ("later-write", "P0307"),
+    ] {
+        check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
+    }
     check_package_case("direct-captures/stale.reject", false, Some("P0312"));
     check_package_case("direct-captures/move-prefix.reject", false, Some("P0010"));
 }
@@ -9016,4 +9028,61 @@ fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
         "{}",
         text(&bad)
     );
+}
+
+#[test]
+fn direct_capture_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cross_callback\"\n");
+    w.write(
+        "src/calls.prvb",
+        r#"
+pub fn twice(f: ||) { f(); f(); }
+pub fn apply(f: |u32| -> u32) -> u32 { f(1u32) }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod calls;
+fn main() -> u32 {
+    let mut x = 36u32;
+    calls::twice([&mut x] || { x=x.wrapping_add(2u32); });
+    let inc=|v| v.wrapping_add(1u32);
+    calls::apply(inc).wrapping_add(x)
+}"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn direct_capture_local_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"capture_errors\"\n");
+    for (body, code) in [
+        ("let mut n=1u32;let f=[&n] || n;n=42u32;f()", "P0307"),
+        ("let mut n=1u32;let f=[&mut n] || {n=42u32;};f();n", "P0307"),
+        (
+            "let v=2u32;let f=[v] |x| x.wrapping_add(v);let _a=f(38u32);f(true)",
+            "P0200",
+        ),
+        ("let n=2u32;let f=[&n] || n;let _s=Stage{f:f};0u32", "P0211"),
+        ("let n=2u32;let f=|| n;f()", "P0209"),
+        ("let n=2u32;let f=[n] |n| n;f(1u32)", "P0202"),
+        ("let x=X{n:1u32};let f=[x] || x.n;let _n=x.n;f()", "P0310"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("struct X{{ n:u32 }} struct Stage<T>{{ f:T }} fn main()->u32 {{ {body} }}"),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
 }

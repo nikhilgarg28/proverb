@@ -11,10 +11,10 @@ struct Loan {
     fact: Option<(Tokens, Tokens)>,
 }
 
-pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec<Edit> {
+pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Checked, file: FileId) {
     let source = resolved.world.file(file);
     let tree = &source.parsed.tree;
-    let mut changes = Vec::new();
+    let start = resolved.world.files.len() - edits.len();
     for (id, f) in checked.sigs.fns.iter().enumerate() {
         if f.file != file || f.logic || f.erase || f.owner.is_some() || f.trait_owner.is_some() {
             continue;
@@ -43,13 +43,14 @@ pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec
         let signature = Signature {
             resolved,
             file,
+            site: file,
             item,
             name,
             binding,
             param: *param,
             ty: *ty,
         };
-        let mut prefix = format!("ProverbFn{}", item.index());
+        let mut prefix = format!("ProverbFn{}At{}", file.0, item.index());
         while source.text.contains(&prefix) {
             prefix.push('_');
         }
@@ -57,7 +58,11 @@ pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec
             continue;
         };
         for (caller, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
-            if caller.file != file || caller.logic || caller.erase || caller.node == item.index() {
+            if (caller.file.0 as usize) < start
+                || caller.logic
+                || caller.erase
+                || (caller.file == file && caller.node == item.index())
+            {
                 continue;
             }
             let Some(body) = body else { continue };
@@ -68,7 +73,7 @@ pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec
                 .collect::<Vec<_>>();
             calls.sort_by_key(|(at, _)| **at);
             for (&at, _) in calls {
-                let call = tree.node(at);
+                let call = resolved.world.file(caller.file).parsed.tree.node(at);
                 let Some(args) = call.child(K::Args) else {
                     continue;
                 };
@@ -80,20 +85,24 @@ pub(super) fn lower(resolved: &Resolved, checked: &Checked, file: FileId) -> Vec
                 else {
                     continue;
                 };
-                if let Some((edit, decl)) = signature.borrowed(&prefix, call, c, body, checked) {
+                let site = Signature {
+                    site: caller.file,
+                    ..signature
+                };
+                if let Some((edit, decl)) = site.borrowed(&prefix, call, c, body, checked) {
                     declarations.splice(&decl);
-                    changes.push(edit);
+                    edits[caller.file.0 as usize - start].push(edit);
                 }
             }
         }
-        changes.push((item.index(), definition, declarations));
+        edits[file.0 as usize - start].push((item.index(), definition, declarations));
     }
-    changes
 }
 
 struct Signature<'a> {
     resolved: &'a Resolved,
     file: FileId,
+    site: FileId,
     item: Node<'a>,
     name: Node<'a>,
     binding: Node<'a>,
@@ -184,7 +193,12 @@ impl Signature<'_> {
             quote!("needs(" [facts] ")")
         };
         let block = self.item.child(K::Block)?;
-        let decl = quote!("trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
+        let visibility = self
+            .item
+            .child(K::Vis)
+            .map(|v| Tokens::capture(v, src))
+            .unwrap_or_default();
+        let decl = quote!([visibility] "trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
         let mut calls = Vec::new();
         for u in &self.resolved.files[self.file.0 as usize].uses {
             if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
@@ -235,7 +249,7 @@ impl Signature<'_> {
         body: &Body,
         checked: &Checked,
     ) -> Option<(Tokens, Tokens)> {
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let uses = &self.resolved.files[self.site.0 as usize].uses;
         let Def::Local(local) = uses.iter().find(|u| u.at == name.index())?.def else {
             return None;
         };
@@ -245,7 +259,7 @@ impl Signature<'_> {
         {
             return None;
         }
-        let file = self.resolved.world.file(self.file);
+        let file = self.resolved.world.file(self.site);
         let tree = &file.parsed.tree;
         let stmt = (0..local.decl)
             .rev()
@@ -276,11 +290,12 @@ impl Signature<'_> {
         body: &Body,
         checked: &Checked,
     ) -> Option<(Edit, Tokens)> {
-        let file = self.resolved.world.file(self.file);
+        let file = self.resolved.world.file(self.site);
         let src = &file.text;
+        let tree = &file.parsed.tree;
         let list = c.child(K::CaptureList)?;
         let params = c.child(K::Params)?;
-        let prefix = format!("{prefix}At{}", call.index());
+        let prefix = format!("{prefix}From{}At{}", self.site.0, call.index());
         let mut setup = Tokens::default();
         let mut earlier = Vec::new();
         // Evaluate earlier arguments before taking loans. The aliases
@@ -313,18 +328,22 @@ impl Signature<'_> {
             earlier.push((arg.index(), quote!([mode][tmp])));
         }
         let mut owned = Tokens::default();
+        let mut receiver_loan = false;
         let mut borrowed = Tokens::default();
         let mut arguments = Tokens::default();
         let mut modes = Vec::new();
         let mut names = std::collections::HashSet::new();
         for entry in list.children().filter(|n| n.kind() == K::Capture) {
-            let name = entry.child(K::Ident)?;
+            let name = entry
+                .child(K::Ident)
+                .or_else(|| entry.child(K::SelfLower))?;
             if !names.insert(name.text(src)) {
                 return None;
             }
             let capture = Tokens::capture(entry, src);
             if entry.child(K::Amp).is_some() {
-                let ident = Tokens::capture(name, src);
+                receiver_loan |= name.kind() == K::SelfLower;
+                let ident = super::capture_name(name, src);
                 let exclusive = entry.child(K::Mut).is_some();
                 let fact = if exclusive
                     || self.item.child(K::Needs).is_some()
@@ -352,10 +371,14 @@ impl Signature<'_> {
             return None;
         }
         let (variant, interface) = self.variant(&prefix, &modes)?;
-        let function = Tokens::ident(format!("{prefix}Call"));
+        let mut function = super::module_prefix(self.resolved, self.site, self.file)?;
+        function.splice(&Tokens::ident(format!("{prefix}Call")));
         let target = call.children().next()?;
         let open = params.children().next()?;
         let literal = Tokens::capture_with(c, src, |at| {
+            if receiver_loan && tree.node(at).kind() == K::SelfLower {
+                return Some(super::capture_name(tree.node(at), src));
+            }
             if at == list.index() {
                 return Some(quote!("[" [owned] "]"));
             }
