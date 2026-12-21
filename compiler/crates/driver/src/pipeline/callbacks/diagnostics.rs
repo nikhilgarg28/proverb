@@ -16,12 +16,37 @@ pub(crate) fn validate(
     let mut edits: Vec<Vec<super::Edit>> = (first..resolved.world.files.len())
         .map(|_| Vec::new())
         .collect();
-    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+    for (id, (f, body)) in checked.sigs.fns.iter().zip(&checked.bodies).enumerate() {
+        if f.file.0 as usize >= first
+            && f.restates.is_some()
+            && let Some(error) = proverb_types::closure_restatement(
+                resolved,
+                &checked.sigs,
+                proverb_types::FnId(id as u32),
+            )
+        {
+            resolved.files[f.file.0 as usize].diags.push(error);
+        }
         let Some(body) = body else { continue };
         if (f.file.0 as usize) < first || f.logic || f.erase {
             continue;
         }
         let tree = &resolved.world.file(f.file).parsed.tree;
+        for (pos, p) in f.params.iter().enumerate() {
+            if (super::immediate::declared(resolved, f, pos)
+                || super::immediate::immediate(checked, f, pos))
+                && !super::immediate::valid_body(resolved, checked, f, body, pos)
+            {
+                resolved.files[f.file.0 as usize]
+                    .diags
+                    .push(Diagnostic::new(
+                        codes::BORROW_AS_VALUE,
+                        "a closure parameter cannot escape",
+                        tree.node(p.decl).span(),
+                        "invoke it or forward it to a closure-typed parameter",
+                    ));
+            }
+        }
         let mut literals = Vec::new();
         for (&at, call) in &body.calls {
             let Some(args) = tree.node(at).child(K::Args) else {

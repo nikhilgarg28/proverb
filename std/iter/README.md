@@ -57,11 +57,13 @@ function or store it in a record. See the
 [local callback tests](../../examples/iterators/tests/local_closures.prvb)
 for explicit signatures, nested calls and receiver captures.
 
-## Borrowing in generic calls
+## Borrowing in immediate calls
 
-A closure literal can borrow for the duration of a call when the
-consumer invokes it directly or forwards it to another immediate
-consumer. Here `any` stops at 4. The loan ends when the call returns,
+A closure-typed parameter such as `f: |&Self::Item| -> bool` promises
+that the callback stays within the call. Both borrowed and owned captures
+work. An ordinary value parameter `f: F` permits storage, even when its
+current implementation only calls `f`. Pass an owned environment there.
+Here `any` stops at 4. The loan ends when the call returns,
 so the caller can read `visited` immediately.
 This example returns 5.
 
@@ -85,23 +87,44 @@ For example, the default `Iterator.fold` forwards the callback to
 `Iter.fold`, which invokes it once per item. A borrowed accumulator or
 configuration value stays borrowed throughout both calls.
 
-The compiler follows simple local moves, branches, recursive calls and
-method overrides. It passes borrowed places separately and checks each
-reborrow with the ordinary argument rules. This also works for the
-[reverse defaults](../../examples/iterators/tests/capabilities.prvb)
-on a custom `Back<A>` implementation.
+The compiler checks closure-typed parameters at their definition, including
+forwarding, local aliases and overrides. The signature decides whether
+loans are permitted. Generating the specialized call still requires the
+implementation so the compiler can pass each borrowed place separately.
+The [reverse defaults](../../examples/iterators/tests/capabilities.prvb)
+exercise this on a custom `Back<A>` implementation.
 
-Every use must lead to an invocation or a checked consumer of the same
-single-method trait. The compiler needs the consumer bodies. A lazy
-adapter such as `map` stores its callback, even in `map(...).any(...)`,
-so use owned captures for the mapper. A direct loan cannot become a
-field or a return value.
+## References in lazy adapters
+
+`map` stores its mapper, even in `map(...).sum()`. A direct loan such as
+`[&offset]` cannot become a field. Use `[offset]` to copy a scalar.
+A lazy adapter can also hold a `Ref<k, T>` value and require `Alive<k>`
+when pulling items. The following pipeline reads the reference twice.
+
+```proverb
+use std::iter::repeat;
+
+fn main() -> u32 needs(Abort) {
+    let offset = 19u32;
+    let xs = 1u32..3u32;
+    using offset.lend() as r {
+        repeat(r).copied().zip(xs).map(|pair| pair.0.wrapping_add(pair.1)).sum()
+    }
+}
+```
+
+Here `copied()` reads through the reference. The mapper receives the
+pair `(19, 1)` and then `(19, 2)`, giving a total of 41.
+See the [lazy reference tests](../../examples/iterators/tests/sources.prvb).
+Calling `r.get()` inside a stored mapper would require a way to
+declare the mapper's permission and combine it with the source iterator's
+requirements. `Mapper.apply` currently has no such permission parameter.
 
 ## Callback types and permissions
 
 For an anonymous callback passed to a trait bound, let the compiler infer
 its type. A generic forwarding function can name its own callback type
-and pass explicit arguments such as `either<T, F>(x, f, y)`. A function
+and pass explicit arguments such as `run_action<F>(f)`. A function
 with a closure-typed parameter can take explicit arguments at the literal
 call site, as in `explicit_input<u32>(41u32, [&k] |x| x.wrapping_add(k))`.
 The written types constrain the call even when the closure borrows.
@@ -195,8 +218,8 @@ with `proverb test --manifest-path examples/iterators/Proverb.toml`.
 |---|---|
 | Sources | Integer ranges have `iter()`. Use `empty`, `once`, `once_with`, `repeat`, `repeat_n`, `repeat_with`, `from_fn`, `successors`, `chain` and `zip` from std::iter. Generators can use named implementations of Produce or Generate. Arrays, slices and Vec lack equivalent entry points. |
 | Method lookup | All 61 names are on Iterator. Existing Iter methods remain available. Reverse traversal requires Back and rposition also requires ExactSize. Cycle uses Restart. Owning conversion is still Consume, also exported as std::IntoIterator, with explicit identity implementations. |
-| Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. Generic consumers such as `any` can call a borrowed closure directly. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
-| Adapters | Folds infer a separate accumulator. Filter_map, map_while, find_map and scan infer an optional output, and scan has independent state. Try operations use Fallible for Option and Result and leave the cursor after the stopping item. Comparators can return Ordering or bool. Keys need PartialOrd. Some operations require Copy. |
+| Callbacks | A direct argument can target a single-method trait. Owned records and tuples can move into stored adapters. A closure with known Copy captures can be copied, so a mapped cursor can restart if the source supports Restart. Local free functions can take several closure-typed parameters and mixed shared and exclusive captures for direct calls. Closure-typed consumers such as `any` can call a borrowed closure directly. A borrowed closure cannot be stored in an adapter. See [callback tests](../../examples/iterators/tests/callbacks.prvb). |
+| Adapters | Folds infer a separate accumulator. Filter_map, map_while, find_map and scan infer an optional output, and scan has independent state. Try operations use Fallible for Option and Result and leave the cursor after the stopping item. Comparators and key selectors borrow their inputs, so they can compare non-Copy items. Comparators can return Ordering or bool. Keys need PartialOrd. |
 | Permissions | Pulls carry the source's Needs. Chain and zip require an unrestricted right cursor. Flatten and flat_map require unrestricted inner cursors. Copied and cloned use a live shared loan. Write a `using` block around the chain or loop for shared or exclusive lending. Loop heads require iterators. Call `into_iter()` explicitly to convert a collection. |
 | Reductions | Both Iterator and Iter can sum or multiply into a different result type implementing SumItem or ProductItem. Use an expected result type or an explicit generic argument. These operations and count need Abort for overflow. The checked variants return None at the first overflowing prefix. On Iter the checked versions use the item type. Position checks index overflow. Enumerate wraps its usize index. |
 | Cursor behavior | Range hints use unsigned distance and saturate the lower bound on overflow. Adapters propagate bounds according to their state. Unknown lengths default to (0, None). Back, ExactSize, Restart and FusedIterator are separate capabilities. Peekable caches a copy. By_ref permits advancing the original cursor through a mutable alias, with restrictions on consuming the alias. |

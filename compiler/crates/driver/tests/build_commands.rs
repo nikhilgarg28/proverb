@@ -9095,15 +9095,18 @@ fn callback_loans_reject_escape_and_overlap() {
     let api = r#"
 trait Act { fn run(&mut self) -> bool; }
 fn change(n: &mut u32) -> u32 { n = 1u32; n }
-fn call<F: Act>(mut f: F, _n: u32) -> bool { f.run() }
+fn generic<F: Act>(mut f: F) -> bool { f.run() }
+fn call(f: || -> bool, _n: u32) -> bool { f() }
 fn escape<F: Act>(mut f: F) -> F { let _b = f.run(); f }
 fn relay<F: Act>(f: F) -> F { escape(f) }
 struct Saved<F> { f: F }
 fn store<F: Act>(f: F) -> Saved<F> { Saved { f: f } }
 fn save<F: Act>(f: F) -> Saved<F> { store(f) }
-fn forward<F: Act>(f: F, n: u32) -> bool { call(f, n) }
+fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
 "#;
     for (body, code) in [
+        ("let _b=generic([&k] || k==1u32);", "P0211"),
+        ("let f=[&k] || k==1u32; let _b=generic(f);", "P0211"),
         ("let _m=r.map([&k] |x| x.wrapping_add(k));", "P0211"),
         ("let _m=escape([&k] || k==1u32);", "P0211"),
         ("let _m=relay([&k] || k==1u32);", "P0211"),
@@ -9151,8 +9154,8 @@ fn main() -> u32 {
         r#"
 pub trait Test { fn check(&self, v: u32) -> bool; }
 pub fn adjust(v: u32) -> u32 { v.wrapping_add(2u32) }
-pub fn consume<F: Test>(v: u32, f: F) -> bool { finish(f, v) }
-pub fn finish<F: Test>(f: F, v: u32) -> bool { f.check(adjust(v)) }
+pub fn consume(v: u32, f: |u32| -> bool) -> bool { finish(f, v) }
+pub fn finish(f: |u32| -> bool, v: u32) -> bool { f(adjust(v)) }
 "#,
     );
     let run = w.run(&["run"]);
@@ -9171,7 +9174,7 @@ mod source;
 use source::Ask;
 struct S {}
 impl Ask for S {
-    fn ask<F: source::Test>(&self, f: F) -> u32 { source::run(f, 41u32) }
+    fn ask(&self, f: |u32| -> u32) -> u32 { source::run(f, 41u32) }
 }
 fn through<A: Ask>(s: A) -> u32 {
     let k = 1u32;
@@ -9184,9 +9187,9 @@ fn main() -> u32 { through(S {}) }
         "src/source.prvb",
         r#"
 pub trait Test { fn test(&self, x: u32) -> u32; }
-pub fn run<F: Test>(f: F, x: u32) -> u32 { f.test(x) }
+pub fn run(f: |u32| -> u32, x: u32) -> u32 { f(x) }
 pub trait Ask {
-    fn ask<F: Test>(&self, f: F) -> u32 { run(f, 40u32) }
+    fn ask(&self, f: |u32| -> u32) -> u32 { run(f, 40u32) }
 }
 "#,
     );
@@ -9212,7 +9215,7 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
 "#;
     for (body, code) in [
         (
-            "run([&k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
             "P0224",
         ),
         ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
@@ -9245,4 +9248,46 @@ fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
             text(&check)
         );
     }
+}
+
+#[test]
+fn callback_loans_use_public_spec_and_check_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_spec\"\n");
+    let api = r#"
+spec mod api { pub fn apply(x:u32,f:|u32|->u32)->u32; }
+impl mod api {
+    fn private(x:u32)->u32{x.wrapping_add(1u32)}
+    fn apply(x:u32,f:|u32|->u32)->u32{f(private(x))}
+}
+fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x);k})}
+"#;
+    w.write("src/main.prvb", api);
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32", "|&u32|->u32")
+            .replace("f(private(x))", "let v=private(x);f(&v)"),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32)->u32{", "|bool|->u32)->u32{"),
+    );
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0251"),
+        "{}",
+        text(&check)
+    );
+    w.write("src/main.prvb", "struct Box<F>{f:F} fn bad(f:|u32|->u32)->u32 {let _b=Box{f:f};42u32} fn main()->u32 {42u32}");
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0211"),
+        "{}",
+        text(&check)
+    );
 }

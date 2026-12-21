@@ -16,7 +16,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
     let tree = &source.parsed.tree;
     let start = resolved.world.files.len() - edits.len();
     for (id, f) in checked.sigs.fns.iter().enumerate() {
-        if f.file != file || f.logic || f.erase || f.owner.is_some() || f.trait_owner.is_some() {
+        if f.file != file || f.logic || f.erase {
             continue;
         }
         let item = tree.node(f.node);
@@ -40,6 +40,57 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         let Some(name) = item.child(K::Ident) else {
             continue;
         };
+        // Methods and forwarding functions must agree on a calling
+        // convention across independent declarations and implementations.
+        let borrowed_input = ty
+            .children()
+            .any(|p| p.kind() == K::Param && p.child(K::RefType).is_some());
+        let forwarded = checked
+            .sigs
+            .fns
+            .iter()
+            .zip(&checked.bodies)
+            .any(|(caller, b)| {
+                let tree = &resolved.world.file(caller.file).parsed.tree;
+                b.as_ref().is_some_and(|b| {
+                    b.calls.iter().any(|(&at, c)| {
+                        c.function.0 as usize == id
+                            && tree
+                                .node(at)
+                                .child(K::Args)
+                                .and_then(|a| a.children().filter(|p| !p.is_token()).nth(*index))
+                                .is_some_and(|a| a.kind() == K::PathExpr)
+                    })
+                })
+            });
+        let indirect = resolved.files[file.0 as usize].uses.iter().any(|u| {
+            matches!(u.def,Def::Local(l) if l.decl==binding.index())
+                && !(item.index()..u.at).rev().map(|i| tree.node(i)).any(|n| {
+                    n.kind() == K::CallExpr
+                        && n.children()
+                            .next()
+                            .is_some_and(|p| p.span() == tree.node(u.at).span())
+                })
+        });
+        let shared = (forwarded || indirect || borrowed_input)
+            && f.restated_by.is_none()
+            && f.restates.is_none();
+        if f.owner.is_some() || f.trait_owner.is_some() || shared {
+            if let Some(edit) = proverb_syntax::expansion::closure_parameter(
+                tree,
+                item,
+                &source.text,
+                |path, binding| {
+                    resolved.files[file.0 as usize].uses.iter().any(|u| {
+                        (path.index()..path.end_index()).contains(&u.at)
+                            && matches!(u.def,Def::Local(l) if l.decl==binding.index())
+                    })
+                },
+            ) {
+                edits[file.0 as usize - start].push(edit);
+            }
+            continue;
+        }
         let signature = Signature {
             resolved,
             file,
@@ -50,13 +101,19 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
             param: *param,
             ty: *ty,
         };
-        let mut prefix = format!("ProverbFn{}At{}", file.0, item.index());
-        while source.text.contains(&prefix) {
+        // Spec and implementation share one callback interface. The
+        // callable declaration determines the public name and visibility.
+        let header = f.restates.map_or(f, |i| &checked.sigs.fns[i.0 as usize]);
+        let mut prefix = format!("ProverbFn{}At{}", header.file.0, header.node);
+        while resolved.world.file(header.file).text.contains(&prefix) {
             prefix.push('_');
         }
         let Some((definition, mut declarations)) = signature.variant(&prefix, &[], false) else {
             continue;
         };
+        if f.restates.is_some() {
+            declarations = Tokens::default();
+        }
         for (caller, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
             if (caller.file.0 as usize) < start
                 || caller.logic
@@ -69,7 +126,11 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
             let mut calls = body
                 .calls
                 .iter()
-                .filter(|(_, c)| c.function.0 as usize == id)
+                .filter(|(_, c)| {
+                    c.function.0 as usize == id
+                        || Some(c.function) == f.restated_by
+                        || Some(c.function) == f.restates
+                })
                 .collect::<Vec<_>>();
             calls.sort_by_key(|(at, _)| **at);
             for (&at, _) in calls {
@@ -89,9 +150,13 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
                     site: caller.file,
                     ..signature
                 };
-                if let Some((edit, decl)) = site.at_call(&prefix, call, c, body, checked) {
+                if let Some((edit, decl)) =
+                    site.at_call(&prefix, call, c, body, checked, f.restates.is_some())
+                {
                     declarations.splice(&decl);
-                    edits[caller.file.0 as usize - start].push(edit);
+                    if f.restates.is_none() {
+                        edits[caller.file.0 as usize - start].push(edit);
+                    }
                 }
             }
         }
@@ -208,7 +273,11 @@ impl Signature<'_> {
         } else {
             quote!("needs(" [facts] ")")
         };
-        let block = self.item.child(K::Block)?;
+        let end = self
+            .item
+            .child(K::Block)
+            .and_then(|b| b.children().next())
+            .or_else(|| self.item.child(K::Semi))?;
         let visibility = self
             .item
             .child(K::Vis)
@@ -236,8 +305,9 @@ impl Signature<'_> {
             calls.push((u.at, call.child(K::Args)?.children().next()?.index()));
         }
         let expanded = Tokens::capture_with(self.item, src, |at| {
-            if block.children().next().is_some_and(|b| at == b.index()) && !contract.is_empty() {
-                return Some(quote!([contract] "{"));
+            if at == end.index() && !contract.is_empty() {
+                let token = Tokens::capture(end, src);
+                return Some(quote!([contract][token]));
             }
             if generics.is_some_and(|g| at == g.index()) {
                 return Some(Tokens::default());
@@ -310,6 +380,7 @@ impl Signature<'_> {
         c: Node<'_>,
         body: &Body,
         checked: &Checked,
+        implementation: bool,
     ) -> Option<(Edit, Tokens)> {
         let file = self.resolved.world.file(self.site);
         let src = &file.text;
@@ -442,7 +513,11 @@ impl Signature<'_> {
                 quote!("{" [setup] [replacement] "}"),
                 Tokens::default(),
             ),
-            quote!([interface][variant]),
+            if implementation {
+                variant
+            } else {
+                quote!([interface][variant])
+            },
         ))
     }
 }
