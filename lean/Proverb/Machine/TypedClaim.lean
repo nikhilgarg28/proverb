@@ -100,4 +100,35 @@ theorem ExactTake.writable {z : S.F.S c} {new : S.Vs.V}
       cases live'
       exact (post _ _ store).2
 
+/-- Exact take factors into the usual step triple and an observation.
+    A triple alone does not specify which value is returned. -/
+theorem exactTake_iff : ExactTake S c t a v x y ↔
+    reads S c t x a v ∧ Triple S c x (.take t a) (fun _ => y) := by
+  constructor
+  · exact fun h => ⟨h.readable,h.triple⟩
+  rintro ⟨read,step⟩ m rest wf books
+  obtain ⟨⟨b,at_b⟩,seen⟩ := read m rest wf books
+  obtain ⟨live,tag⟩ := view_some at_b
+  simp only [observe,live,Option.bind_some] at seen
+  exact ⟨b,live,tag,seen,(step m rest wf books).2 _ _ (Step.take m t a v b live seen) |>.2⟩
+
+section Heap
+variable {V : Values} {R : Nat → Type _} [∀ i, Charter (R i)]
+
+theorem heap_exact (P : HeapParams V R) (ty : V.Ty) (loc : Loc) (old : V.V) :
+    ExactTake (heapSetting P) 0 ty loc old (cellS ty loc PFrac.one (some old))
+      (cellS ty loc PFrac.one none) := by
+  refine exactTake_iff.mpr ⟨?_,take_triple P ty loc old⟩
+  intro m rest wf books
+  obtain ⟨_,_,b,hb,_,read⟩ := cell_at books
+  obtain ⟨live,_⟩ := view_some hb
+  exact ⟨⟨b,hb⟩,by simp only [observe,live,Option.bind_some]; exact read⟩
+
+theorem heap_write (P : HeapParams V R) (ty : V.Ty) (loc : Loc) (old new : V.V)
+    (ht : V.hasTy new ty) :
+    writes (heapSetting P) 0 ty (cellS ty loc PFrac.one (some old)) loc new
+      (cellS ty loc PFrac.one (some new)) :=
+  (heap_exact P ty loc old).writable (init_triple P ty loc new ht)
+
+end Heap
 end Proverb.Machine

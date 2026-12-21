@@ -203,6 +203,11 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             Some(s) => s,
             None => return false,
         };
+        // Synthetic zero-byte buffers never go through Allocator::alloc.
+        // In particular a full zero-sized Vec has no larger capacity.
+        if size == 0 {
+            return false;
+        }
         let align = align_of<T>();
         let (a, n, block, h): (
             a: Loc,
