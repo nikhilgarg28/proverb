@@ -1206,6 +1206,21 @@ fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     Some(case)
 }
 
+/// What the variable `x` is defined as, where its definition is a path:
+/// a variable or a field of one, as a pattern's binders are.
+fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: &str) -> Option<c::TmTree> {
+    let (_, a) = l.iter().rev().find(|(y, _)| y == x)?;
+    let c::LogicalTy::Defined { value, .. } = a else {
+        return None;
+    };
+    let v = c::tree::tree(st, *value);
+    let mut p = &v;
+    while let c::TmTree::Field { t, .. } = p {
+        p = t;
+    }
+    matches!(p, c::TmTree::Var { .. }).then_some(v)
+}
+
 /// `t` read as the kernel reads it: a field of a snapshot as the kernel's
 /// projection of it ([`c::kernel::Kernel::as_read`]), and every field of a
 /// value written out as that field, inside out (`projected`). The kernel
@@ -1230,6 +1245,15 @@ fn normal(
                     normal(k, st, l, &r)
                 }
                 _ => t.clone(),
+            };
+        }
+        // A variable defined as another one, as a captured local is, is
+        // that one: the kernel reads it so (zeta), and facts about either
+        // name one atom.
+        c::TmTree::Var { x } => {
+            return match alias(st, l, x) {
+                Some(y) => normal(k, st, l, &y),
+                None => t.clone(),
             };
         }
         _ => return t.clone(),
