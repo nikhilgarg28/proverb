@@ -2189,11 +2189,13 @@ impl<'a> Emit<'a> {
             }
         }
         let mut logical = Vec::new();
+        let mut logical_at_generic = Vec::new();
         let free = self.free_generics(sig);
         for (i, g) in sig.generics.iter().enumerate() {
             if g.kind != GenericKind::Logical || free.contains(&i) {
                 continue;
             }
+            logical_at_generic.push(i);
             // an opaque index: the parameter in scope the call's types fix
             // it to, else a hole at its type
             if let Some(opaque) = g.opaque_index {
@@ -2250,6 +2252,23 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|c| self.impl_ref(n, c))
             .collect::<R<Vec<_>>>()?;
+        let mut agree = Vec::new();
+        for &(param, generic, term) in &call.agreements {
+            let Some(at) = logical_at_generic
+                .iter()
+                .position(|&g| g == generic as usize)
+            else {
+                return unsupported(n, "a call whose arguments find a parameter differently");
+            };
+            agree.push(t::Agreement {
+                param,
+                logical: at as u32,
+                term: {
+                    let node = self.resolved.world.file(self.file).parsed.tree.node(term);
+                    self.term(node)?
+                },
+            });
+        }
         let mut outputs = Vec::new();
         for (slot, g) in sig.permission_outputs() {
             let ty = match call.contract.get(slot) {
@@ -2300,6 +2319,7 @@ impl<'a> Emit<'a> {
                 types,
                 logical,
                 impls,
+                agree,
             },
         ))
     }

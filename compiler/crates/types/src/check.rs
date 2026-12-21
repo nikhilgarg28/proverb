@@ -508,6 +508,10 @@ pub struct BodyCall {
     /// What meets each bound of the callee, in the order of its
     /// `bounds`; `None` when this stage could not find it.
     pub impls: Option<Vec<CallImpl>>,
+    /// Each later finding of a logical parameter by a proof argument
+    /// (`logic.call.infer.agree`): the parameter's position among the
+    /// callee's parameters, the generic's index, and the found term's node.
+    pub agreements: Vec<(u32, u32, u32)>,
 }
 
 /// What meets one requirement of a call.
@@ -581,6 +585,9 @@ struct Fcx<'c, 'r> {
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
     closure_initializers: FastMap<u32, Node<'r>>,
+    /// The `@(..)` written for a proof local of this body, by its
+    /// declaring token: its stated proposition (`logic.call.infer.proposition`).
+    stated: FastMap<u32, u32>,
     loops: Vec<LoopCx<'r>>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
@@ -629,6 +636,7 @@ struct Fcx<'c, 'r> {
     return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
+    call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -941,6 +949,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             vars: Vec::new(),
             locals: FastMap::default(),
             closure_initializers: FastMap::default(),
+            stated: FastMap::default(),
             loops: Vec::new(),
             diags: Vec::new(),
             literals: Vec::new(),
@@ -961,6 +970,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
+            call_agreements: FastMap::default(),
             builtins: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -4073,6 +4083,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             contract,
                             output_names: self.call_output_names.remove(&node).unwrap_or_default(),
                             impls,
+                            agreements: self.call_agreements.remove(&node).unwrap_or_default(),
                         },
                     )
                 })
@@ -5036,6 +5047,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let annotated = annot.map(|t| (self.lower(t), t.span()));
         if let Some(t) = annot {
             self.propositions(t);
+        }
+        if let (Some(proof), Some(name)) = (
+            s.proof_annotation(),
+            pat.filter(|p| p.kind() == K::IdentPat)
+                .and_then(|p| p.child(K::Ident)),
+        ) {
+            self.stated.insert(name.index(), proof.index());
         }
         // `let x = &p;` names a place
         let (ty, mode, diverges) = if let Some(init) = init
@@ -6928,9 +6946,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
         // the parameters a call leaves out take their defaults
         // (`gen.param.default.call`)
-        let missing_default = f.generics[offset + given.len().min(own)..]
-            .iter()
-            .any(|p| p.default.is_none());
+        // a logic call's list may stop early, the rest found from its
+        // proof arguments (`logic.call.infer`)
+        let missing_default = !f.logic
+            && f.generics[offset + given.len().min(own)..]
+                .iter()
+                .any(|p| p.default.is_none());
         let written_count = given.len().min(own);
         if given.len() > own || (given.len() < own && missing_default) {
             let d=Diagnostic::new(codes::WRONG_COUNT,
@@ -8146,11 +8167,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.unchecked_args(args);
         }
-        let targs = self.call_types(n, f);
+        let mut targs = self.call_types(n, f);
         if let Some(application) = application {
             for (v, t) in targs.iter().zip(application) {
                 self.unify(*v, *t);
             }
+        }
+        // whether every proof argument was read: one whose stated
+        // proposition this stage does not read yet may still determine a
+        // parameter, which elaboration then finds
+        let mut all_read = true;
+        if f.logic {
+            let first = usize::from(receiver.is_none() && f.receiver.is_some());
+            all_read =
+                self.find_from_proofs(n, f, &mut targs, args.get(first..).unwrap_or_default());
         }
         // A dot selects a method on an owner, but the value passed as self
         // must also satisfy any explicit receiver type in its signature.
@@ -8275,6 +8305,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify(expected, actual);
             }
         }
+        if self.f.logic && f.logic && all_read {
+            self.undetermined(n, f, &targs);
+        }
         self.record_input_indices(n, f, &targs);
         if self.cx.locals
             || self.logic
@@ -8295,6 +8328,271 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // stays `Component`: that part of this same value
         // (`types.tuple.dependent`)
         self.tys.subst_values(ret, &values)
+    }
+
+    /// The generic arguments of a logic call that its proof arguments
+    /// determine (`logic.call.infer`): each proof parameter's proposition,
+    /// as written in the callee, matched against the argument's stated
+    /// proposition, as written here. A logical parameter left open is
+    /// found as the term at its place; its type, and so the type
+    /// parameters in it, by unifying with that term's.
+    fn find_from_proofs(
+        &mut self,
+        n: Node<'r>,
+        f: &FnSig,
+        targs: &mut [Ty],
+        args: &[Node<'r>],
+    ) -> bool {
+        let open: Vec<bool> = f
+            .generics
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                g.kind == GenericKind::Logical
+                    && g.opaque_index.is_none()
+                    && targs
+                        .get(i)
+                        .is_some_and(|&t| matches!(self.kind(t), Kind::Var(_)))
+            })
+            .collect();
+        if !open.contains(&true) {
+            return true;
+        }
+        let mut all_read = true;
+        let mut found: Vec<Option<Node<'r>>> = vec![None; open.len()];
+        let mut agreements = Vec::new();
+        for (j, (p, &arg)) in f.params.iter().zip(args).enumerate() {
+            let Some(due) = p.proof_type else {
+                continue;
+            };
+            let Some(stated) = self.stated_proposition(arg) else {
+                all_read &= unparen(arg).kind() == K::Hole;
+                continue;
+            };
+            let due = self.cx.reader.node(f.file, due);
+            if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
+                let mut here = vec![None; open.len()];
+                self.match_proposition(f, due, stated, &open, &mut here);
+                // a term that mentions a variable bound inside the
+                // proposition is not in scope at the call
+                for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
+                    let Some(at) = at.filter(|&at| !self.binds_inside(at, stated)) else {
+                        continue;
+                    };
+                    match slot {
+                        None => *slot = Some(at),
+                        // a later place: the obligation that it is the
+                        // value that stands (`logic.call.infer.agree`)
+                        Some(v) if !self.same_term(*v, at) => {
+                            agreements.push((j as u32, i as u32, at.index()));
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+        for (i, at) in found.into_iter().enumerate() {
+            let Some(at) = at else {
+                continue;
+            };
+            if let (Some(Some(lt)), Some(ty)) = (f.logical_tys.get(i), self.term_type(at)) {
+                let lt = self.tys.subst(*lt, targs);
+                self.unify(lt, ty);
+            }
+            targs[i] = self.value_argument(at);
+        }
+        if !agreements.is_empty() {
+            self.call_agreements.insert(n.index(), agreements);
+        }
+        all_read
+    }
+
+    /// Whether two terms written in this body are the same as written.
+    fn same_term(&self, a: Node<'r>, b: Node<'r>) -> bool {
+        let text = self.cx.reader.text(self.file);
+        let words = |n: Node<'r>| -> String {
+            n.text(text)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        words(unparen(a)) == words(unparen(b))
+    }
+
+    /// A logical parameter of a logic call in a logic body that nothing
+    /// fixes: not written, not by the ordinary arguments' types, not found
+    /// from a proof argument, with no default (`logic.call.infer`).
+    fn undetermined(&mut self, n: Node<'r>, f: &FnSig, targs: &[Ty]) {
+        let Some(i) = f.generics.iter().enumerate().position(|(i, g)| {
+            g.kind == GenericKind::Logical
+                && g.opaque_index.is_none()
+                && g.default.is_none()
+                && targs
+                    .get(i)
+                    .is_some_and(|&t| matches!(self.kind(t), Kind::Var(_)))
+        }) else {
+            return;
+        };
+        let name = &f.generics[i].name;
+        let d = Diagnostic::new(
+            codes::UNDETERMINED_PARAMETER,
+            format!("nothing determines `{name}` in this call of `{}`", f.name),
+            n.span(),
+            format!("`{name}` is not written, and no proof argument finds it"),
+        )
+        .help(format!(
+            "write it in `{}<..>`, or pass a proof whose stated proposition has the form the parameter's has, as written",
+            f.name
+        ));
+        let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+        self.report(d);
+    }
+
+    /// Whether `term` names a local declared inside `within`, as a
+    /// variable bound by a quantifier of the proposition.
+    fn binds_inside(&self, term: Node<'r>, within: Node<'r>) -> bool {
+        let span = within.span();
+        let reader = &self.cx.reader;
+        let mut todo = vec![term];
+        while let Some(n) = todo.pop() {
+            if n.kind() == K::PathExpr
+                && let [seg] = segments(n)[..]
+                && let Some(Def::Local(l)) = reader.def(self.file, seg.index())
+            {
+                let at = reader.node(self.file, l.decl).span();
+                if at.start >= span.start && at.end <= span.end {
+                    return true;
+                }
+            }
+            todo.extend(n.children().filter(|c| !c.is_token()));
+        }
+        false
+    }
+
+    /// The `@(..)` written for what `arg` names: a parameter or a local of
+    /// this body declared with a proof type.
+    fn stated_proposition(&self, arg: Node<'r>) -> Option<Node<'r>> {
+        let arg = unparen(arg);
+        if arg.kind() != K::PathExpr {
+            return None;
+        }
+        let [seg] = segments(arg)[..] else {
+            return None;
+        };
+        let Some(Def::Local(l)) = self.cx.reader.def(self.file, seg.index()) else {
+            return None;
+        };
+        let at = self
+            .f
+            .params
+            .iter()
+            .find(|p| p.decl == l.decl)
+            .and_then(|p| p.proof_type)
+            .or_else(|| self.stated.get(&l.decl).copied())?;
+        Some(self.cx.reader.node(self.file, at))
+    }
+
+    /// The type of a term written in this body, where it is a name: a
+    /// local, or a logical generic of this fn.
+    fn term_type(&self, at: Node<'r>) -> Option<Ty> {
+        let at = unparen(at);
+        if at.kind() != K::PathExpr {
+            return None;
+        }
+        let [seg] = segments(at)[..] else {
+            return None;
+        };
+        let Some(Def::Local(l)) = self.cx.reader.def(self.file, seg.index()) else {
+            return None;
+        };
+        if let Some(local) = self.locals.get(&l.decl) {
+            return Some(local.ty);
+        }
+        let i = self
+            .f
+            .generics
+            .iter()
+            .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)?;
+        self.f.logical_tys.get(i).copied().flatten()
+    }
+
+    /// Matches `due`, in `f`'s file, against `stated`, in this one
+    /// (`logic.call.infer.proposition`): part by part, as written. Where
+    /// `due` names one of `f`'s `open` logical parameters, the term at
+    /// that place is found for it, the first time. At a place where the
+    /// two differ, nothing beneath is found.
+    fn match_proposition(
+        &self,
+        f: &FnSig,
+        due: Node<'r>,
+        stated: Node<'r>,
+        open: &[bool],
+        found: &mut [Option<Node<'r>>],
+    ) {
+        let reader = &self.cx.reader;
+        let (due, stated) = (unparen(due), unparen(stated));
+        if due.kind() == K::PathExpr
+            && let [seg] = segments(due)[..]
+            && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
+        {
+            if let Some(i) = f
+                .generics
+                .iter()
+                .position(|g| g.decl == l.decl && g.kind == GenericKind::Logical)
+                && open.get(i) == Some(&true)
+                && found[i].is_none()
+            {
+                found[i] = Some(stated);
+            }
+            return;
+        }
+        if due.kind() != stated.kind() {
+            return;
+        }
+        let (dt, st) = (reader.text(f.file), reader.text(self.file));
+        let parts = |n: Node<'r>| -> Vec<Node<'r>> { n.children().collect() };
+        let (ds, ss) = (parts(due), parts(stated));
+        if ds.len() != ss.len() {
+            return;
+        }
+        // the same operator, constructor or name at this place
+        // a part that is itself a term is compared by the recursion below,
+        // where a parameter matches any term
+        for (d, s) in ds.iter().zip(&ss) {
+            if d.is_token() != s.is_token() {
+                return;
+            }
+            if d.is_token()
+                && (d.kind() != s.kind() || (d.kind() != K::Ident && d.text(dt) != s.text(st)))
+            {
+                return;
+            }
+        }
+        if due.kind() == K::PathExpr {
+            let same = segments(due)
+                .iter()
+                .zip(segments(stated).iter())
+                .all(|(a, b)| {
+                    match (
+                        reader.def(f.file, a.index()),
+                        reader.def(self.file, b.index()),
+                    ) {
+                        (Some(Def::Local(_)), _) | (_, Some(Def::Local(_))) => false,
+                        (x, y) => x.is_some() && x == y,
+                    }
+                });
+            if !same || segments(due).len() != segments(stated).len() {
+                return;
+            }
+        }
+        if due.is_token() && due.text(dt) != stated.text(st) {
+            return;
+        }
+        for (d, s) in ds.into_iter().zip(ss) {
+            if !d.is_token() {
+                self.match_proposition(f, d, s, open, found);
+            }
+        }
     }
 
     /// What each argument is as a logical type argument
@@ -12874,4 +13172,19 @@ fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
         }
     }
     (types, indices)
+}
+
+/// The proposition written in a proof type `@(..)`.
+fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
+    proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
+}
+
+/// `e` without the parentheses around it.
+fn unparen(mut e: Node<'_>) -> Node<'_> {
+    while e.kind() == K::ParenExpr
+        && let Some(inner) = e.children().find(|c| !c.is_token())
+    {
+        e = inner;
+    }
+    e
 }
