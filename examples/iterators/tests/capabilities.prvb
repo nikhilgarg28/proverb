@@ -209,3 +209,22 @@ fn signed_and_oversized_range_hints() needs(Abort) {
     assert(low == 0usize.wrapping_sub(1usize));
     assert(high.is_none());
 }
+
+#[test]
+fn reverse_defaults_with_borrowed_callbacks() needs(Abort) {
+    let mut it = cursor();
+    let limit = 3usize;
+    assert(it.rfind([& limit] |x| x == limit) == Some(3usize));
+    let mut calls = 0u32;
+    let total =
+        it
+            .rfold(
+                0usize,
+                [& mut calls] |acc, x| {
+                    calls = calls.wrapping_add(1u32);
+                    acc.wrapping_add(x)
+                },
+            );
+    assert(total == 3usize);
+    assert(calls == 3u32);
+}

@@ -142,3 +142,32 @@ fn generic_and_multiple_typed_parameters() needs(Abort) {
     );
     assert(count == 4u32);
 }
+
+fn make_increment() -> fn(u32) -> u32 {
+    |x| x.wrapping_add(1u32)
+}
+
+fn call_pointer(f: fn(&u32) -> u32) -> u32 {
+    let x = 41u32;
+    f(&x)
+}
+
+#[test]
+fn captureless_function_pointers() needs(Abort) {
+    let increment = make_increment();
+    assert(increment(41u32) == 42u32);
+    let add: fn(u32, u32) -> u32 = [] |a, b| a.wrapping_add(b);
+    assert(add(40u32, 2u32) == 42u32);
+    assert(call_pointer(|x| x.wrapping_add(1u32)) == 42u32);
+}
+
+fn identity_pointer<T>(x: T) -> T {
+    let id: fn(T) -> T = |value| value;
+    id(x)
+}
+
+#[test]
+fn pointer_in_generic_function() needs(Abort) {
+    assert(identity_pointer(42u32) == 42u32);
+    assert(identity_pointer(true));
+}

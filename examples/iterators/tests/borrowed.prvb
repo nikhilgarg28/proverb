@@ -1,3 +1,5 @@
+use std::perm::Fungible;
+
 trait Check<T> {
     fn accepts(&mut self, x: &T) -> bool;
 }
@@ -265,4 +267,183 @@ fn recursive_borrowed_callback() needs(Abort) {
         ),
     );
     assert(attempts == 4usize);
+}
+
+fn alias_then_forward<T, F: Check<T>>(x: T, y: T, f: F) -> bool {
+    let first = f;
+    let second = first;
+    either<T, F>(x, second, y)
+}
+
+fn ask_source<S: Source, F: Check<u32>>(s: S, f: F) -> bool {
+    s.ask(f)
+}
+
+#[test]
+fn forwarded_alias_and_override() needs(Abort) {
+    let n = 1u32;
+    assert(alias_then_forward(0u32, 1u32, [& n] |x| x == n));
+    assert(ask_source(Override {}, [& n] |x| x == n));
+    assert(!ask_source(DefaultSource {}, [& n] |x| x == n));
+}
+
+trait CheckedAction {
+    fn act(&mut self, x: u32) -> u32 needs(&Abort);
+}
+
+fn execute<F: CheckedAction>(mut f: F) -> u32 needs(&Abort) {
+    f.act(41u32)
+}
+
+#[test]
+fn callbacks_with_permission() needs(Abort) {
+    let offset = 1u32;
+    assert(
+        execute(
+            [offset] |x| {
+                assert(x > 0u32);
+                x.wrapping_add(offset)
+            },
+        )
+            == 42u32,
+    );
+    let mut result = 0u32;
+    let value =
+        execute(
+            [& mut result] |x| {
+                assert(x > 0u32);
+                result = x;
+                x
+            },
+        );
+    assert(result == 41u32);
+    assert(value == result);
+}
+
+fn explicit_input<T>(v: T, f: |x: T| -> u32) -> u32 {
+    f(v)
+}
+
+#[test]
+fn explicit_callback_types() needs(Abort) {
+    let k = 1u32;
+    assert(explicit_input<u32>(41u32, [& k] |x| x.wrapping_add(k)) == 42u32);
+    assert(explicit_input<u32>(41u32, [k] |x| x.wrapping_add(k)) == 42u32);
+    assert(explicit_input<u32>(41u32, |x| x.wrapping_add(1u32)) == 42u32);
+}
+
+trait Action {
+    type Power: ?Discard + Fungible;
+
+    fn run(&mut self, x: u32) -> u32 needs(&Self::Power);
+}
+
+fn run_action<F: Action>(mut f: F) -> u32 needs(&F::Power) {
+    f.run(41u32)
+}
+
+fn checked_increment(x: u32) -> u32 needs(&Abort) {
+    assert(x > 0u32);
+    x.wrapping_add(1u32)
+}
+
+fn pure_action() -> u32 {
+    run_action(|x| x.wrapping_add(1u32))
+}
+
+#[test]
+fn associated_permission_from_callback() needs(Abort) {
+    assert(pure_action() == 42u32);
+    let offset = 1u32;
+    let x =
+        run_action(
+            [& offset] |n| {
+                assert(n > 0u32);
+                n.wrapping_add(offset)
+            },
+        );
+    assert(x == 42u32);
+    let y = run_action(|n| checked_increment(n));
+    assert(y == 42u32);
+}
+
+#[test]
+fn named_callback_through_alias() needs(Abort) {
+    let mut count = 0usize;
+    {
+        let callback =
+            [& mut count] |x| {
+                count = count.wrapping_add(1usize);
+                x == 2u32
+            };
+        let alias = callback;
+        let moved = alias;
+        let mut cursor = 0u32..4u32;
+        assert(cursor.any(moved));
+    }
+    assert(count == 3usize);
+}
+
+fn compose<F: CheckedAction, G: CheckedAction>(mut f: F, mut g: G) -> u32 needs(&Abort) {
+    g.act(f.act(40u32))
+}
+
+#[test]
+fn multiple_borrowed_arguments() needs(Abort) {
+    let step = 1u32;
+    let mut last = 0u32;
+    let result =
+        compose(
+            [& step] |x| x.wrapping_add(step),
+            [& mut last] |y| {
+                last = y;
+                y.wrapping_add(1u32)
+            },
+        );
+    assert(result == 42u32);
+    assert(last == 41u32);
+}
+
+#[test]
+fn named_permission_is_borrowed_per_call() needs(Abort) {
+    let k = 1u32;
+    let add =
+        [& k] |x| {
+            assert(x > 0u32);
+            x.wrapping_add(k)
+        };
+    assert(execute(add) == 42u32);
+    assert(execute(add) == 42u32);
+}
+
+struct Deferred<F> {
+    callback: F,
+}
+
+fn defer<F: Action>(callback: F) -> Deferred<F> {
+    Deferred { callback: callback }
+}
+
+#[test]
+fn stored_owned_action_with_permission() needs(Abort) {
+    let k = 1u32;
+    let mut later =
+        defer(
+            [k] |x| {
+                assert(x > 0u32);
+                x.wrapping_add(k)
+            },
+        );
+    assert(later.callback.run(41u32) == 42u32);
+}
+
+fn fixed_action<F: Action<Power = Abort>>(mut f: F) -> u32 needs(&Abort) {
+    f.run(41u32)
+}
+
+#[test]
+fn explicit_permission_bound() needs(Abort) {
+    let k = 1u32;
+    assert(fixed_action([& k] |x| x.wrapping_add(k)) == 42u32);
+    assert(fixed_action(|x| x.wrapping_add(1u32)) == 42u32);
 }

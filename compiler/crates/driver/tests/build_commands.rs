@@ -9158,3 +9158,91 @@ pub fn finish<F: Test>(f: F, v: u32) -> bool { f.check(adjust(v)) }
     let run = w.run(&["run"]);
     assert_eq!(run.status.code(), Some(42), "{}", text(&run));
 }
+
+#[test]
+fn callback_loans_dispatch_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_dispatch\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+use source::Ask;
+struct S {}
+impl Ask for S {
+    fn ask<F: source::Test>(&self, f: F) -> u32 { source::run(f, 41u32) }
+}
+fn through<A: Ask>(s: A) -> u32 {
+    let k = 1u32;
+    s.ask([&k] |x| x.wrapping_add(k))
+}
+fn main() -> u32 { through(S {}) }
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn test(&self, x: u32) -> u32; }
+pub fn run<F: Test>(f: F, x: u32) -> u32 { f.test(x) }
+pub trait Ask {
+    fn ask<F: Test>(&self, f: F) -> u32 { run(f, 40u32) }
+}
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_enforce_contracts_and_storage() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_contracts\"\n");
+    let api = r#"
+use std::perm::Fungible;
+trait Action {
+    type Power: ?Discard + Fungible;
+    fn run(&mut self, x: u32) -> u32 needs(&Self::Power);
+}
+fn run<F: Action>(mut f: F) -> u32 needs(&F::Power) { f.run(41u32) }
+fn pass<T>(x: T, f: |x: T| -> u32) -> u32 { f(x) }
+struct Saved<F> { f: F }
+fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
+"#;
+    for (body, code) in [
+        (
+            "run([&k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "P0224",
+        ),
+        ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
+        (
+            "let f: fn(u32) -> u32 = [k] |x| x.wrapping_add(k); f(41u32)",
+            "P0226",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| x.wrapping_add(k); f(41u32)",
+            "P0209",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| { assert(x > 0u32); x }; f(41u32)",
+            "P0224",
+        ),
+        ("let _s = save([&k] |x| x.wrapping_add(k)); 0u32", "P0211"),
+        (
+            "let f = [&k] |x| x.wrapping_add(k); let g = f; let _s = save(g); 0u32",
+            "P0211",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("{api} fn main() -> u32 {{ let k = 1u32; {body} }}"),
+        );
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{body}: {}",
+            text(&check)
+        );
+    }
+}

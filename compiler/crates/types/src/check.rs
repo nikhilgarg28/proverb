@@ -5005,10 +5005,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
-        if let Some(c) = init.filter(|n| n.kind() == K::ClosureExpr)
-            && let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+        // Preserve contextual callback types through simple local moves.
+        if let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+            && let Some(value) = init
         {
-            self.closure_initializers.insert(id.index(), c);
+            let literal = match value.kind() {
+                K::ClosureExpr => Some(value),
+                K::PathExpr if annot.is_none() && !self.closure_initializers.is_empty() => {
+                    last_segment(value).and_then(|name| {
+                        let Def::Local(local) = self.cx.reader.def(self.file, name.index())? else {
+                            return None;
+                        };
+                        self.closure_initializers.get(&local.decl).copied()
+                    })
+                }
+                _ => None,
+            };
+            if let Some(c) = literal {
+                self.closure_initializers.insert(id.index(), c);
+            }
         }
         let annotated = annot.map(|t| (self.lower(t), t.span()));
         if let Some(t) = annot {
@@ -5749,6 +5764,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.logical(|s| s.proof_closure(n))
             }
             K::ClosureExpr if self.logic => self.logical(|s| s.logic_closure(n, exp)),
+            // Expose the expected pointer signature to provisional closure
+            // lowering. Only an ordinary function item can survive elaboration.
+            K::ClosureExpr
+                if let Some(e) = exp
+                    && matches!(self.kind(self.shallow(e.ty)), Kind::FnPtr(..)) =>
+            {
+                e.ty
+            }
             K::QuantExpr => {
                 let prop = self.mk(Kind::Prop);
                 self.logical(|s| {
