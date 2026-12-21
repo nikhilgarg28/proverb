@@ -3175,7 +3175,13 @@ impl Types<'_> {
         let node = self.d.node;
         let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
         let params = &params[..];
-        let level = if name == LARGE_OPTION || self.env.large_types.contains(name) {
+        let level = if name == "$semantic.Charter.interface"
+            || name == LARGE_OPTION
+            || self.env.large_types.contains(name)
+            || ctors
+                .iter()
+                .any(|(_, fs)| fs.iter().any(|(_, ty)| self.env.large(ty)))
+        {
             2
         } else {
             1
@@ -4506,7 +4512,7 @@ impl Types<'_> {
                     .collect();
                 self.named_shape_at(
                     node,
-                    &self.path(*path),
+                    &self.runtime_name(node, *path, args)?,
                     &shapes,
                     &models,
                     indices.as_deref(),
@@ -5628,6 +5634,97 @@ impl Types<'_> {
         witness.specialize(path, generic.iter()).map(Some)
     }
 
+    // Specialize the generic prefix only. A semantic record cannot be passed
+    // to a small universe binder. Re-check the specialized lambda at its
+    // specialized signature, retaining every value and proof application.
+    fn specialize_large(&self, term: &mut c::TmTree, fuel: usize) {
+        use super::opening::spine;
+        use c::TmTree as T;
+        if fuel == 0 {
+            return;
+        }
+        if let Some((name, _, args)) = spine(term) {
+            if let Some(base) = name.strip_suffix(".interface.rec")
+                && let Some(iface) = self
+                    .env
+                    .interfaces
+                    .values()
+                    .find(|i| i.name.strip_suffix(".interface") == Some(base))
+                && args.len() >= iface.params.len() + 3
+            {
+                let n = iface.params.len();
+                let mut receiver = args[n + 2].clone();
+                self.specialize_large(&mut receiver, fuel - 1);
+                if let Some((ctor, _, fields)) = spine(&receiver)
+                    && ctor.strip_suffix(".mk") == Some(iface.name.as_str())
+                    && fields.len() == n + iface.members.len()
+                {
+                    let mut arm = args[n + 1];
+                    for _ in &iface.members {
+                        let T::Lam { body, .. } = arm else {
+                            return;
+                        };
+                        arm = body;
+                    }
+                    if let T::Bound { i } = arm
+                        && (*i as usize) < iface.members.len()
+                    {
+                        *term = t_::apps(
+                            fields[fields.len() - 1 - *i as usize].clone(),
+                            args[n + 3..].iter().copied().cloned(),
+                        );
+                        self.specialize_large(term, fuel - 1);
+                        return;
+                    }
+                }
+            }
+            if args.iter().any(|a| self.env.large(a)) && self.env.logic_generics.contains_key(name)
+            {
+                let n = self.own_generic_vars(name).len();
+                if n > 0
+                    && args.len() >= n
+                    && args[..n].iter().any(|a| self.env.large(a))
+                    && let Some(def) = self.definition(name)
+                    && !def.elided
+                    && !def.opaque
+                    && !def.recursive
+                    && def.fuel.is_none()
+                    && def.holes.is_empty()
+                {
+                    let mut ty = def.ty.clone();
+                    let mut value = def.value.clone();
+                    for arg in &args[..n] {
+                        let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
+                            return;
+                        };
+                        ty = super::holes::instantiate(&cod, arg);
+                        value = super::holes::instantiate(&body, arg);
+                    }
+                    let f = T::LetE {
+                        ty: Box::new(ty),
+                        value: Box::new(value),
+                        body: Box::new(T::Bound { i: 0 }),
+                    };
+                    *term = t_::apps(f, args[n..].iter().copied().cloned());
+                    self.specialize_large(term, fuel - 1);
+                    return;
+                }
+            }
+        }
+        match term {
+            T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
+                self.specialize_large(f, fuel);
+                self.specialize_large(a, fuel);
+            }
+            T::LetE { ty, value, body } => {
+                self.specialize_large(ty, fuel);
+                self.specialize_large(value, fuel);
+                self.specialize_large(body, fuel);
+            }
+            _ => {}
+        }
+    }
+
     fn logical_constant(&self, path: &str) -> c::TmTree {
         // A language item std declares without a body is the prelude
         // definition it names (`logic_lang_item`): its calls name that
@@ -5802,7 +5899,14 @@ impl Types<'_> {
             ));
         }
         if needs.is_empty() {
-            return Ok(Self::call_at(f, args, result));
+            let mut call = Self::call_at(f, args, result);
+            if generic.iter().any(|a| self.env.large(a)) {
+                if self.definition(path).is_none() {
+                    return unsupported(e.node, "a semantic specialization before its definition");
+                }
+                self.specialize_large(&mut call, 16);
+            }
+            return Ok(call);
         }
         if result.is_some() {
             return unsupported(e.node, "a logical argument its arguments do not determine");
@@ -7849,7 +7953,7 @@ impl super::Env {
         t_::apps(t_::c("Eq", &[level]), [ty, a, b])
     }
 
-    fn large(&self, ty: &c::TmTree) -> bool {
+    pub(super) fn large(&self, ty: &c::TmTree) -> bool {
         match ty {
             c::TmTree::Const { name, .. } => {
                 name == LARGE_OPTION || self.large_types.contains(name)

@@ -3900,3 +3900,48 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
         }
     }
 }
+
+#[test]
+fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
+    let mut env = Env::empty(64);
+    env.corp_trait = Some("lib::Corp".into());
+    env.large_types.insert("Record".into());
+    let mut issuer = c::Bound::new("lib::Corp");
+    issuer
+        .bindings
+        .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
+    let param = |name: &str, bound| c::TyParam {
+        name: name.into(),
+        bounds: vec![bound],
+        copy: false,
+        phantom: false,
+        maybe_linear: false,
+    };
+    let source = c::StructDecl {
+        name: "lib::Holding".into(),
+        c_abi: false,
+        type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
+        indices: vec!["x".into()],
+        fields: vec![("_seal".into(), c::Ty::unit())],
+        proofs: vec![],
+        plain: true,
+        linear: false,
+        copy: false,
+        drop: None,
+        model: Some("lib::Holding.model".into()),
+        own: None,
+        phantom: true,
+        sealed: Some("lib".into()),
+    };
+    // Merely spelling a type Holding cannot opt in.
+    assert!(env.semantic_holding(&source).is_none());
+    env.lifted_models
+        .insert("lib::Holding.model".into(), "$semantic.Holding".into());
+    let derived = env.semantic_holding(&source).unwrap();
+    let mut expected = source;
+    expected.name = "$semantic.lib::Holding".into();
+    expected.model = Some("$semantic.Holding".into());
+    expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
+    expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
+    assert_eq!(derived, expected);
+}

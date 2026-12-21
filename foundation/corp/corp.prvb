@@ -170,6 +170,7 @@ pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i))
 // A Corp is `Typed`: memory marks each block with the key of the Corp it was
 // born to (`typeid`), and different Corps have different keys, so each
 // Corp's books see only its own blocks.
+#[attr(Lang { item: "corp.trait" })]
 pub trait Corp: Typed where Self::Stake: Charter {
     // What its claims hold.
     type Stake: Charter;
@@ -228,7 +229,6 @@ pub logic fn exchanges_by<K: Corp>(x: <K as Corp>::Stake, y: <K as Corp>::Stake,
             ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))))
     -> @(exchanges<K>(x, y))
 {
-    rewrite exchanges<K>(x, y) => unfold!(exchanges<K>(x, y)) by prove!(exchanges<K>(x, y) === unfold!(exchanges<K>(x, y)));
     h
 }
 
@@ -330,7 +330,6 @@ pub logic fn stores_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc
     h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && matches!(store(m, a, v, cp), Option::Some(_)) && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
     -> @(stores<K, T>(x, a, v, cp, y))
 {
-    rewrite stores<K, T>(x, a, v, cp, y) => unfold!(stores<K, T>(x, a, v, cp, y)) by prove!(stores<K, T>(x, a, v, cp, y) === unfold!(stores<K, T>(x, a, v, cp, y)));
     h
 }
 
@@ -339,7 +338,6 @@ pub logic fn takes_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc,
     h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && take(m, a, v, cp, with_rec(m, a, Option::None)) && K::books(view(with_rec(m, a, Option::None), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
     -> @(takes<K, T>(x, a, v, cp, y))
 {
-    rewrite takes<K, T>(x, a, v, cp, y) => unfold!(takes<K, T>(x, a, v, cp, y)) by prove!(takes<K, T>(x, a, v, cp, y) === unfold!(takes<K, T>(x, a, v, cp, y)));
     h
 }
 

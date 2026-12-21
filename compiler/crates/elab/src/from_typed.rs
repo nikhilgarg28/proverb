@@ -184,6 +184,8 @@ pub struct Env {
     #[serde(default)]
     pub list_get: Option<String>,
     pub funext_fn: Option<String>,
+    #[serde(default)]
+    pub corp_trait: Option<String>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -299,6 +301,26 @@ pub struct OwnModel {
 }
 
 impl Env {
+    // Mirror the closed semantic dictionary instance in the erased
+    // permission. Its private seal, issuer and linearity are unchanged.
+    fn semantic_holding(&self, s: &c::StructDecl) -> Option<c::StructDecl> {
+        let model = self.lifted_models.get(s.model.as_ref()?)?;
+        if model != "$semantic.Holding" || self.large_types.is_empty() {
+            return None;
+        }
+        let mut out = s.clone();
+        out.name = format!("$semantic.{}", s.name);
+        out.model = Some(model.clone());
+        for p in &mut out.type_params {
+            for b in &mut p.bounds {
+                if b.r#trait == "Charter" || self.corp_trait.as_deref() == Some(&b.r#trait) {
+                    b.r#trait = format!("$semantic.{}", b.r#trait);
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// The name Core gives the trait `path`: the prelude's, for one bound
     /// to it by language item.
     pub fn core_trait(&self, path: &str) -> String {
@@ -497,11 +519,14 @@ impl Interface {
     /// The interface as Core's family of types: a function of its
     /// parameters to the structure at them.
     fn family(&self) -> c::TmTree {
+        self.family_at(self.param_domains())
+    }
+    fn family_at(&self, domains: Vec<(String, c::TmTree)>) -> c::TmTree {
         let whole = c::tree::apps(
             c::tree::c(&self.name, &[]),
             self.params.iter().map(|x| c::TmTree::Var { x: x.clone() }),
         );
-        self.param_domains()
+        domains
             .into_iter()
             .rev()
             .fold(whole, |body, (x, domain)| c::TmTree::Lam {
@@ -780,6 +805,7 @@ impl Env {
             pow_fn: None,
             list_get: None,
             funext_fn: None,
+            corp_trait: None,
             fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -841,6 +867,9 @@ impl Env {
         for d in decls {
             let d = d.borrow();
             let path = d.path_of(d.path);
+            if d.lang.as_deref() == Some("corp.trait") {
+                env.corp_trait = Some(path.to_owned());
+            }
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
             }
@@ -1368,6 +1397,9 @@ impl Env {
                         }
                         if !args.is_empty() {
                             env.logical_args.insert(s.name.clone(), args);
+                        }
+                        if let Some(special) = env.semantic_holding(&s) {
+                            env.adts.0.push(special);
                         }
                         env.adts.0.push(s);
                         added = true;
@@ -2356,12 +2388,36 @@ fn elaborate_with_reads(
             // knows it
             let r#trait = tys.path(tr.r#trait);
             let path = d.path_of(tr.r#trait);
-            let (witness, models) = match (env.interfaces.get(path), env.witnesses.get(&name)) {
+            let (mut witness, models) = match (env.interfaces.get(path), env.witnesses.get(&name)) {
                 (Some(_), Some(w)) => w.clone(),
                 // Elaborated again to report why it does not lower.
                 (Some(iface), None) => tys.witness(d.node, iface, i, tr)?,
                 (None, _) => (c::tree::c("PUnit.unit", &[1]), vec![]),
             };
+            let mut r#trait = r#trait;
+            if let Some((_, _, args)) = opening::spine(&witness)
+                && (r#trait == "Charter" && args.first().is_some_and(|a| env.large(a))
+                    || env.corp_trait.as_deref() == Some(path)
+                        && models.first().is_some_and(|a| env.large(a)))
+            {
+                r#trait = format!("$semantic.{}", r#trait);
+                fn redirect(t: &mut c::TmTree, owner: &str) {
+                    match t {
+                        c::TmTree::App { f, a } => {
+                            redirect(f, owner);
+                            redirect(a, owner);
+                        }
+                        c::TmTree::Const { name, .. }
+                            if name == "Charter.interface.mk"
+                                || *name == format!("{owner}.interface.mk") =>
+                        {
+                            *name = format!("$semantic.{name}")
+                        }
+                        _ => {}
+                    }
+                }
+                redirect(&mut witness, path);
+            }
             // the hidden associated types of the trait's `where` bounds
             // (`gen.trait.where`), each a logical type
             let mut assoc_tys = i
@@ -3015,6 +3071,92 @@ pub(crate) fn after_with_workers(
     Ok((p.linked_after(library), origins))
 }
 
+// Corp and Charter have proof-only members. When the stake itself
+// contains semantic records, generate the same interface one level up.
+// Keep the original bound Charter declaration byte-for-byte unchanged.
+fn semantic_interface(
+    st: &mut Store,
+    env: &Env,
+    d: &t::TypedDecl,
+    tr: &c::TraitDecl,
+) -> R<Option<(c::TraitDecl, proverb_core::proof_kernel::Inductive)>> {
+    use c::TmTree as T;
+    let pos = match d.lang.as_deref() {
+        Some("charter") => 0,
+        Some("corp.trait") => 1,
+        _ => return Ok(None),
+    };
+    if env.large_types.is_empty() {
+        return Ok(None);
+    }
+    let Some(mut iface) = env.interfaces.get(d.path_of(d.path)).cloned() else {
+        return unsupported(d.node, "a missing semantic interface");
+    };
+    let mut domains = iface.param_domains();
+    let Some((carrier, domain)) = domains.get_mut(pos) else {
+        return unsupported(d.node, "a semantic interface without a carrier");
+    };
+    if *domain != (T::Sort { u: 1 })
+        || !tr.params.is_empty()
+        || !tr.indices.is_empty()
+        || (pos == 1 && tr.assocs.first().map(String::as_str) != Some("Stake"))
+    {
+        return unsupported(
+            d.node,
+            "a semantic interface with an unexpected parameter telescope",
+        );
+    }
+    *domain = T::Sort { u: 2 };
+    fn lift(t: &mut T, carrier: &str) {
+        match t {
+            T::App { f, a } => {
+                if let T::Const { name, levels } = f.as_mut()
+                    && name == "Eq"
+                    && matches!(a.as_ref(), T::Var { x } if x == carrier)
+                {
+                    *levels = vec![2];
+                }
+                lift(f, carrier);
+                lift(a, carrier);
+            }
+            T::Lam { domain, body } | T::Pi { domain, body } => {
+                lift(domain, carrier);
+                lift(body, carrier);
+            }
+            T::LetE { ty, value, body } => {
+                lift(ty, carrier);
+                lift(value, carrier);
+                lift(body, carrier);
+            }
+            T::Const { name, levels } if name.starts_with("Charter.interface") => {
+                *name = format!("$semantic.{name}");
+                if levels.as_slice() == [1] {
+                    *levels = vec![2];
+                }
+            }
+            _ => {}
+        }
+    }
+    for (_, ty) in &mut iface.members {
+        lift(ty, carrier);
+    }
+    iface.name = format!("$semantic.{}", iface.name);
+    let ind = Types::new(env, d).inductive_with(
+        &iface.name,
+        &domains,
+        vec![("mk".into(), iface.members.clone())],
+    )?;
+    let mut out = tr.clone();
+    out.name = format!("$semantic.{}", tr.name);
+    for (_, bound) in &mut out.assoc_bounds {
+        if bound.r#trait == "Charter" {
+            bound.r#trait = "$semantic.Charter".into();
+        }
+    }
+    out.interface = c::tree::id(st, &iface.family_at(domains));
+    Ok(Some((out, ind)))
+}
+
 fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
@@ -3034,6 +3176,7 @@ fn elaborate_program_over(
     // with the receiver `Self` and the trait's parameters left free.
     let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
     let mut trait_sources = Vec::new();
+    let mut candidates = vec![];
     // A member with a body: that body is the trait's default, a function
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
@@ -3172,9 +3315,17 @@ fn elaborate_program_over(
                 p.fns.push((name, sig));
             }
             Elaborated::Static(s) => p.statics.push(s),
-            Elaborated::Struct(s) => p.structs.push(s),
+            Elaborated::Struct(s) => {
+                if let Some(special) = env.semantic_holding(&s) {
+                    p.structs.push(special);
+                }
+                p.structs.push(s)
+            }
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t, interface) => {
+                if d.lang.as_deref() == Some("corp.trait") {
+                    candidates.push((d, t.clone()));
+                }
                 trait_sources.push(d);
                 p.traits.push(t);
                 p.inductives.extend(interface);
@@ -3188,11 +3339,27 @@ fn elaborate_program_over(
             }
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
-            Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Bound(b) => {
+                for (_, entry) in &b {
+                    if let c::BoundDecl::Trait { d: tr } = entry
+                        && d.lang.as_deref() == Some("charter")
+                    {
+                        candidates.push((d, tr.clone()));
+                    }
+                }
+                p.bound.extend(b)
+            }
             Elaborated::Nothing => {}
         }
         Ok(())
     })?;
+    let mut semantic = vec![];
+    for (d, t) in candidates {
+        if let Some((tr, ind)) = semantic_interface(st, env, d, &t)? {
+            semantic.push(tr);
+            p.inductives.push(ind);
+        }
+    }
     // the models of this build's own declarations: a library's are its
     // program's already (`Env::freeze`)
     p.inductives
@@ -3229,6 +3396,7 @@ fn elaborate_program_over(
             }
         }
     }
+    p.traits.extend(semantic);
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
@@ -4860,6 +5028,22 @@ impl Types<'_> {
             .collect()
     }
 
+    fn runtime_name(&self, node: t::NodeId, path: t::PathId, args: &[t::TyId]) -> R<String> {
+        let name = self.path(path);
+        if self
+            .env
+            .lifted_models
+            .get(&format!("{name}.model"))
+            .is_some_and(|n| n == "$semantic.Holding")
+            && let Some(s) = args.first()
+            && self.env.large(&self.logical_type(node, *s)?)
+        {
+            Ok(format!("$semantic.{name}"))
+        } else {
+            Ok(name)
+        }
+    }
+
     /// The Core type of `id`, with `s` the scope a tuple type's proof
     /// components are read in: the signature's or the body's. A tuple
     /// type whose components name one another needs it.
@@ -4974,7 +5158,7 @@ impl Types<'_> {
                     });
                 }
                 c::Ty::Named {
-                    name: self.path(*path),
+                    name: self.runtime_name(node, *path, args)?,
                     args: self.tys_in(st, node, args, s)?,
                     indices: self.index_ids(st, node, indices)?,
                 }
