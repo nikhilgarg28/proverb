@@ -3,7 +3,7 @@ use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::manifest::{Resolution, Selected};
 use proverb_resolve::CrateEdges;
-use proverb_syntax::{Parsed, parse_module};
+use proverb_syntax::{Parsed, parse_direct_captures};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -72,7 +72,7 @@ pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
 
 pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
     let Some(compiler) = compiler() else {
-        return (parse_module(source), false);
+        return (parse_direct_captures(source), false);
     };
     let mut key = blake3::Hasher::new();
     key.update(&compiler);
@@ -88,7 +88,7 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
     {
         return (parsed, true);
     }
-    let parsed = parse_module(source);
+    let parsed = parse_direct_captures(source);
     if let Some(tree) = parsed.encode_clean() {
         let mut bytes = Vec::with_capacity(32 + tree.len());
         bytes.extend_from_slice(digest.as_bytes());

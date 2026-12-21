@@ -378,7 +378,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             ),
             Rule::CheckHold | Rule::CheckApart => Failure::new(
                 307,
-                e.detail.clone(),
+                format!("conflicting borrows: {}", e.detail),
                 "Use the alias, or end its block before accessing an overlapping place.",
             ),
             _ => compiler_bug(e),

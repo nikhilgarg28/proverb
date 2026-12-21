@@ -3,7 +3,7 @@ mod commas;
 mod document;
 mod rules;
 
-use proverb_syntax::{Diagnostic, Parsed, parse, parse_module};
+use proverb_syntax::{Diagnostic, Parsed, parse, parse_direct_captures};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub enum SourceKind {
@@ -15,7 +15,7 @@ pub enum SourceKind {
 impl SourceKind {
     pub fn parse(self, source: &str) -> Parsed {
         match self {
-            Self::Module => parse_module(source),
+            Self::Module => parse_direct_captures(source),
             Self::Loose => parse(source),
         }
     }

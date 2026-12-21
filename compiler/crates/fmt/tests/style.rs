@@ -270,3 +270,15 @@ fn signature_reserves_the_return_type() {
 ",
     );
 }
+
+#[test]
+fn capture_headers_and_parenthesized_array_pipe_expressions() {
+    golden(
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;}",
+        "fn test() {
+    let a = [x] |y| z;
+    let b = ([x]) | y | z;
+}
+",
+    );
+}

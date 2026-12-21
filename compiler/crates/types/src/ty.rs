@@ -445,18 +445,22 @@ impl Interner {
     /// Stored results name declarations by identity (RFC 0056), so the
     /// arena is rewritten on the way out and on the way in. The arena's
     /// lookup tables are dropped: it is only read after this.
+    /// A scope key or local index names a node in the enclosing function.
+    /// Rebase it with the body even if only an earlier function changed.
     pub(crate) fn map_items(
         &mut self,
+        node: impl Fn(u32) -> Option<u32>,
         f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
     ) -> Option<()> {
         self.map.clear();
         self.list_map.clear();
         for kind in &mut self.kinds {
             match kind {
-                Kind::Adt(id, _)
-                | Kind::ScopedIndex(_, id)
-                | Kind::LocalIndex(_, id)
-                | Kind::Trait(id, _) => {
+                Kind::ScopedIndex(at, id) | Kind::LocalIndex(at, id) => {
+                    *at = node(*at)?;
+                    *id = f(*id, None)?;
+                }
+                Kind::Adt(id, _) | Kind::Trait(id, _) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,

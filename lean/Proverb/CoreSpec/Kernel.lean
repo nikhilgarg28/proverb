@@ -1940,6 +1940,35 @@ type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
 
+/-- Snapshot shapes erase a nested argument's own model function. In
+that case build the structural conversion while the types are available.
+All resulting terms still go through the ordinary kernel checker. -/
+def hasOwnArg (P : Program) : Nat → Ty → Bool
+  | k + 1, .named n ts _ =>
+    P.structs.any (fun d => d.name == n && d.own.isSome) || ts.any (hasOwnArg P k)
+  | _, _ => false
+
+def composedModel (P : Program) (convert : Ty → KTm) (T : Ty) : Option KTm := do
+  let .named n ts is := T | none
+  guard (ts.any (hasOwnArg P fuel))
+  let s ← shapeOfTy P fuel T
+  let dom := KTm.shapeTy s
+  let args ← ts.mapM (modelOfTy P fuel)
+  if let some e := P.enums.find? (·.name == n) then
+    let m ← e.model
+    let vs ← e.variantsAt P (image P) ts
+    let arms := vs.map fun (v, us) =>
+      let parts := us.mapIdx fun i u => KTm.app (convert u) (.bound (us.length - 1 - i))
+      let body := apps (c (m ++ "." ++ v)) (args ++ parts)
+      us.foldr (fun u b => .lam (image P u) b) body
+    let r := KTm.lam dom (apps (c m) args)
+    return .lam dom (.cases s (.bound 0) r 1 (.ofList arms))
+  let d ← P.structs.find? (·.name == n)
+  let m ← d.model
+  let fields ← d.fieldsBound.fieldsAt P (image P) (modelImage P) ts is
+  let parts := fields.map fun (f, u) => KTm.app (convert u) (.field (.bound 0) f)
+  return .lam dom (apps (c (m ++ ".mk")) (args ++ parts))
+
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
@@ -1971,6 +2000,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
         | some s => .shapeTy s
         | none => image P T'
       .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+    | k + 1, _ => (composedModel P (modelFnF P k) T').getD (structural T')
     | _, _ => structural T'
   | T' => structural T'
   where
@@ -2801,7 +2831,13 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
+  -- The member's own parameters stay abstract, but their requirements
+  -- can refer to Self and to the enclosing trait's parameters and indices.
+  let bound (b : Bound) : Bound :=
+    { b with args := b.args.map ty, indices := b.indices.map (KTm.subst σ),
+             bindings := b.bindings.map fun (n, t) => (n, ty t) }
   { sig with
+    typeParams := sig.typeParams.map fun q => { q with bounds := q.bounds.map bound }
     needs := sig.needs.map fun n => { n with ty := lt n.ty }
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
@@ -2922,11 +2958,34 @@ def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
   | .named n .. => P.structs.any (·.name == n) && !isSealedFrom P T m
   | _ => false
 
+/-- After substitution, a call can require Foo<Source::Value<Concrete>>.
+Reduce argument projections before matching the implementation head. Keep
+the trait, logical indices and associated bindings of the requirement. -/
+def meetsInstantiated (P : Program) (T : Ty) (b : Bound) : Bool :=
+  meets P T { b with args := b.args.map (normTy P) }
+
+/-- The default records method-local refinements on the enclosing parameters.
+Check them at every call, including calls dispatched to an override. -/
+def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Id.run do
+  let .member I args m idx := f.callee | return true
+  let some t := P.traits.find? (·.name == I) | return false
+  let some g := t.defaults.lookup m | return true
+  let some fs := P.sigs.lookup g | return false
+  let n := t.lead.length
+  if (fs.typeParams.take n).map (·.bounds) == t.lead.map (·.bounds) then return true
+  let actual := args ++ f.types
+  let types := (fs.typeParams.map (·.name)).zip actual
+  let indices := (fs.generic.map (·.1)).zip (idx ++ f.indices)
+  let inst := substSig P types fs.typeParams fs indices
+  return (inst.typeParams.take n |>.zip args).all fun (q, u) =>
+    q.bounds.all (meetsInstantiated P (normTy P u))
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m idx => memberSig P I ts m idx
-  implements T b := meets P T b = true
+  memberBounds f := memberBounds P f = true
+  implements T b := meetsInstantiated P T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
   anyType T := anyTypeOk P T = true
@@ -2964,7 +3023,8 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := meets P T b
+  memberBounds := memberBounds P
+  implements T b := meetsInstantiated P T b
   copy := isCopy P
   plain := isPlain P
   anyType := anyTypeOk P
@@ -3242,8 +3302,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-        unless (fs.typeParams.take lead.length).map key == lead.map key
+        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy, q.phantom)
+        let base (q : TyParam) (r : TyParam) :=
+          key { q with bounds := r.bounds } == key r &&
+          r.bounds.all fun b => q.bounds.any fun a => { a with bindings := [] } == b
+        unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)
+            && (fs.typeParams.drop lead.length).map key == msig.typeParams.map key
             && fs.typeParams.length == lead.length + msig.typeParams.length
             && fs.generic.take t.indices.length == t.indices
             && fs.generic.length == t.indices.length + msig.generic.length
@@ -3332,9 +3396,19 @@ def Program.implsOk (P : Program) : Chk Unit := do
           let Pi := { P with scope := i.typeParams ++ fs.typeParams }
           -- The member's own type parameters are compared by position: the
           -- function may name them differently.
-          let own : List (String × Ty) :=
-            (msig.typeParams.zip fs.typeParams).map fun e => (e.1.name, .param e.2.name)
-          let exp := substSig Pi ((("Self", i.ty) :: t.params.zip i.args) ++ own)
+          let mut types := ("Self", i.ty) :: t.params.zip i.args
+          let ps := ((t.defaults.lookup m).bind (fun g => P.sigs.lookup g)).map (·.typeParams) |>.getD []
+          for (u, v) in msig.typeParams.zip fs.typeParams do
+            let mut value : Ty := .param v.name
+            if u.name.startsWith "$where" then
+              for q in ps do
+                let some recv := types.lookup q.name | continue
+                for b in q.bounds do
+                  for (name, ty) in b.bindings do
+                    if ty == .param u.name then
+                      value := .assoc b.trait name (recv :: b.args.map (·.subst types id id)) []
+            types := types ++ [(u.name, value)]
+          let exp := substSig Pi types
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with

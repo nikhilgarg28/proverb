@@ -1,0 +1,173 @@
+// These callbacks exercise ordinary traits independently of the iterator API.
+trait Transform<A> {
+    type Output;
+
+    fn apply(&mut self, value: A) -> Self::Output;
+}
+
+fn pipe<F: Transform<u32, Output = bool>, G: Transform<bool, Output = u32>>(
+    mut first: F,
+    x: u32,
+    mut second: G,
+) -> u32 {
+    second.apply(first.apply(x))
+}
+
+struct Config {
+    limit: u32,
+}
+
+struct Stage<F> {
+    transform: F,
+}
+
+fn store<F: Transform<u32>>(f: F) -> Stage<F> {
+    Stage { transform: f }
+}
+
+#[test]
+fn independent_callbacks_and_stored_environment() needs(Abort) {
+    let config = Config { limit: 3u32 };
+    let value =
+        pipe(
+            [config] |x| x > config.limit,
+            4u32,
+            |ok| if ok {
+                42u32
+            } else {
+                0u32
+            },
+        );
+    assert(value == 42u32);
+    let pair = (40u32, 2u32);
+    let mut stage = store([pair] |x| x.wrapping_add(pair.0).wrapping_add(pair.1));
+    assert(stage.transform.apply(0u32) == 42u32);
+}
+
+trait ConsumeOnce {
+    fn consume(self) -> u32;
+}
+
+fn invoke<F: ConsumeOnce>(f: F) -> u32 {
+    f.consume()
+}
+
+#[test]
+fn consuming_zero_argument_callback() needs(Abort) {
+    let c = Config { limit: 42u32 };
+    assert(invoke([c] || c.limit) == 42u32);
+}
+
+fn twice(f: ||) {
+    f();
+    f();
+}
+
+fn call_with(f: |u32| -> u32, n: u32) -> u32 {
+    f(n)
+}
+
+#[test]
+fn direct_place_captures() needs(Abort) {
+    let mut n = 1u32;
+    twice(
+        [& mut n] || {
+            n = n.wrapping_add(2u32);
+        },
+    );
+    assert(n == 5u32);
+    twice(
+        [mut n] || {
+            n = n.wrapping_add(2u32);
+        },
+    );
+    assert(n == 5u32);
+    let offset = 7u32;
+    assert(call_with([& n, offset] |x| x.wrapping_add(n).wrapping_add(offset), 30u32) == 42u32);
+    assert(call_with([] |x| x, 42u32) == 42u32);
+}
+
+#[test]
+fn explicit_argument_and_result() needs(Abort) {
+    let mut stage = store(|x: u32| -> bool x == 2u32);
+    assert(stage.transform.apply(2u32));
+}
+
+// A generic default based on an associated type must also work for
+// ordinary methods, including an unconstrained integer literal.
+trait Choice {
+    type Value;
+
+    fn choose<T = Self::Value>(&self, x: T) -> T {
+        x
+    }
+}
+
+impl Choice for Config {
+    type Value = u32;
+}
+
+#[test]
+fn projected_generic_default_keeps_explicit_values() needs(Abort) {
+    let c = Config { limit: 8 };
+    let n = c.choose(4);
+    let m = c.choose(4usize);
+    assert(n.wrapping_add(c.limit) == 12u32);
+    assert(m.wrapping_add(1usize) == 5usize);
+}
+
+fn apply_to<T>(x: T, transform: |T| -> T) -> T {
+    transform(x)
+}
+
+fn sequence(f: |u32| -> u32, g: |u32| -> u32) -> u32 {
+    g(f(1u32))
+}
+
+#[test]
+fn generic_and_multiple_typed_parameters() needs(Abort) {
+    let extra = 2u32;
+    assert(apply_to(40u32, [& extra] |x| x.wrapping_add(extra)) == 42u32);
+    assert(sequence(|x| x.wrapping_add(1u32), |x| x.wrapping_mul(21u32)) == 42u32);
+    let mut count = 1u32;
+    assert(
+        sequence(
+            [& extra] |x| x.wrapping_add(extra),
+            [& mut count] |x| {
+                count = count.wrapping_add(x);
+                count
+            },
+        )
+            == 4u32,
+    );
+    assert(count == 4u32);
+}
+
+fn make_increment() -> fn(u32) -> u32 {
+    |x| x.wrapping_add(1u32)
+}
+
+fn call_pointer(f: fn(&u32) -> u32) -> u32 {
+    let x = 41u32;
+    f(&x)
+}
+
+#[test]
+fn captureless_function_pointers() needs(Abort) {
+    let increment = make_increment();
+    assert(increment(41u32) == 42u32);
+    let add: fn(u32, u32) -> u32 = [] |a, b| a.wrapping_add(b);
+    assert(add(40u32, 2u32) == 42u32);
+    assert(call_pointer(|x| x.wrapping_add(1u32)) == 42u32);
+}
+
+fn identity_pointer<T>(x: T) -> T {
+    let id: fn(T) -> T = |value| value;
+    id(x)
+}
+
+#[test]
+fn pointer_in_generic_function() needs(Abort) {
+    assert(identity_pointer(42u32) == 42u32);
+    assert(identity_pointer(true));
+}

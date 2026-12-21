@@ -1178,6 +1178,47 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        // Member signatures exclude the enclosing parameters. The default
+        // retains their refinements, including associated equalities.
+        if let super::Callee::Member {
+            r#trait,
+            args,
+            m,
+            indices,
+        } = &f.callee
+            && let Some(t) = self.k.program.traits.iter().find(|t| t.name == *r#trait)
+            && let Some(g) = lookup(&t.defaults, m.as_str())
+        {
+            let Some(fs) = self.k.sig(self.st, &super::Callee::Fn { g: g.clone() }) else {
+                fail!(Rule::CheckTrait, "no function {g}")
+            };
+            let lead = super::kernel::lead(self.st, t);
+            if !fs.type_params.starts_with(&lead) {
+                let types: Vec<_> = fs
+                    .type_params
+                    .iter()
+                    .map(|q| q.name.clone())
+                    .zip(args.iter().chain(&f.types).cloned())
+                    .collect();
+                let terms: Vec<_> = fs
+                    .generic
+                    .iter()
+                    .map(|q| q.0.clone())
+                    .zip(indices.iter().chain(&f.indices).cloned())
+                    .collect();
+                let inst = self
+                    .k
+                    .subst_sig(self.st, &types, &fs.type_params, &fs, &terms);
+                need!(
+                    inst.type_params.iter().zip(args).all(|(q, u)| {
+                        let ty = self.k.norm_ty(self.st, u);
+                        q.bounds.iter().all(|b| self.k.meets(self.st, &ty, b))
+                    }),
+                    Rule::CheckTrait,
+                    "the receiver does not meet the member bounds"
+                );
+            }
+        }
         let sigma: Vec<(String, Ty)> = type_params
             .iter()
             .map(|q| q.name.clone())
@@ -1716,6 +1757,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ws.push((rp.clone(), var(self.st, &fv)));
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
+                }
+                (Some(Arg::Group { ps: places, shape }), Some((x, (Mode::Shr, p)))) => {
+                    let parts = self.parts(&s, x, places, false)?;
+                    let Some((t, v)) = super::group_places(
+                        shape,
+                        parts.iter().map(|e| (e.1.clone(), e.2)),
+                        |children| {
+                            let (ts, vs) = children.into_iter().unzip();
+                            let ty = Ty::tuple(ts);
+                            let value = k.tuple(self.st, &ty, vs);
+                            (ty, value)
+                        },
+                    ) else {
+                        fail!(Rule::CheckPlaceTuple, "invalid shared tuple shape")
+                    };
+                    let w = k.subst_ty(self.st, &inst, p);
+                    self.require_type(&t, &w, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
+                    inst = inst.bind(x, v);
+                    used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
+                    held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
                 }
                 (Some(Arg::Shrs { ps: places }), Some((x, (Mode::Shr, p)))) => {
                     let parts = self.parts(&s, x, places, false)?;
@@ -2625,6 +2688,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // whose pinned place is `q`.
                     let [
                         Arg::Shr {
+                            p: Place::Loc { x },
+                        }
+                        | Arg::Mut {
                             p: Place::Loc { x },
                         },
                         Arg::Val {
@@ -4507,14 +4573,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::Ctx, "no local {x}")
                 };
                 need!(
-                    l.access == Access::Lent(false),
+                    l.access == Access::Lent(matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))])),
                     Rule::CheckEnter,
                     "the hold is not of mode &"
                 );
                 let Content::Whole(t) = &l.content else {
                     fail!(Rule::CheckEnter, "the held place is not whole")
                 };
-                let [(this, (Mode::Shr, p))] = fs.params.as_slice() else {
+                let [(this, (Mode::Shr | Mode::Mut, p))] = fs.params.as_slice() else {
                     fail!(Rule::CheckEnter, "enter takes &self alone")
                 };
                 need!(
@@ -4763,6 +4829,36 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
     }
 }
 
+/// Recover the associated type fixed by a hidden method parameter.
+/// Earlier projections are already in `types`, so the same operation
+/// handles a chain of bindings rooted at Self or a trait argument.
+fn projected_param(default: &FnSig, param: &str, types: &[(String, Ty)]) -> Option<Ty> {
+    if !param.starts_with("$where") {
+        return None;
+    }
+    let mut value = None;
+    for q in &default.type_params {
+        let Some(recv) = lookup(types, q.name.as_str()) else {
+            continue;
+        };
+        for b in &q.bounds {
+            for (name, ty) in &b.bindings {
+                if matches!(ty, Ty::Param {name} if name == param) {
+                    value = Some(Ty::Assoc {
+                        r#trait: b.r#trait.clone(),
+                        name: name.clone(),
+                        args: std::iter::once(recv.clone())
+                            .chain(b.args.iter().map(|a| a.subst_types(types)))
+                            .collect(),
+                        indices: vec![],
+                    });
+                }
+            }
+        }
+    }
+    value
+}
+
 /// Each implementation is the unique one for its type and trait arguments,
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
@@ -4812,7 +4908,20 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 // and the trait's indices first among its logical parameters
                 let n = t.indices.len();
                 let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
-                    && fs.type_params[..lead.len()] == lead[..]
+                    && fs.type_params[lead.len()..] == msig.type_params[..]
+                    && fs.type_params.iter().zip(&lead).all(|(q, r)| {
+                        q.name == r.name
+                            && q.copy == r.copy
+                            && q.maybe_linear == r.maybe_linear
+                            && q.phantom == r.phantom
+                            && r.bounds.iter().all(|b| {
+                                q.bounds.iter().any(|a| {
+                                    a.r#trait == b.r#trait
+                                        && a.args == b.args
+                                        && a.indices == b.indices
+                                })
+                            })
+                    })
                     && fs.generic.len() == n + msig.generic.len()
                     && fs.generic[..n] == t.indices[..]
                     && params(st, &fs) == params(st, msig)
@@ -5039,9 +5148,14 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             // The member's own type parameters are compared by position:
             // the function may name them differently.
-            types.extend(msig.type_params.iter().zip(&fs.type_params).map(|(u, v)| {
-                (u.name.clone(), Ty::Param { name: v.name.clone() })
-            }));
+            let default = lookup(&t.defaults, m.as_str())
+                .and_then(|g| k.sig(st, &super::Callee::Fn { g: g.clone() }));
+            for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
+                let value = default.as_ref()
+                    .and_then(|d| projected_param(d, &u.name, &types))
+                    .unwrap_or_else(|| Ty::Param { name: v.name.clone() });
+                types.push((u.name.clone(), value));
+            }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
             // Substitution also selects conditional witnesses, so the

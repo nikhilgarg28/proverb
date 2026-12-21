@@ -167,6 +167,24 @@ inductive Operand (Tm LT : Type) where
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
 end
 
+/-- Shape of a shared tuple of places, in postfix order. Zero takes the
+next place. A positive arity joins that many preceding children, in order.
+Every leaf must be consumed and there must be exactly one result. -/
+def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+  let mut pending := leaves
+  let mut stack : List α := []
+  for n in shape do
+    if n == 0 then
+      let a :: rest := pending | return ← none
+      pending := rest
+      stack := a :: stack
+    else
+      if n > stack.length then return ← none
+      stack := join (stack.take n).reverse :: stack.drop n
+  let [a] := stack | none
+  guard (pending.isEmpty && shape.getLast? != some 0)
+  return a
+
 /-- `arg ::= o | &p | &mut p`. -/
 inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
@@ -175,6 +193,7 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
+  | group (ps : List (Place Tm LT)) (shape : List Nat)
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 

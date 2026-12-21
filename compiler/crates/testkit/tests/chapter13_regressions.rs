@@ -611,22 +611,46 @@ fn decision_4_litmus_migrations_check_with_a_logical_bound() {
     }
 }
 
+/// Exercise proof-only inference independently of std::logical::exact.
+#[test]
+fn nested_proofs_determine_type_and_value_parameters() {
+    let source = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, h: @(x === y)) -> @(x === y) { keep(keep<Nat>(h)) }
+logic fn g(x: (Nat, bool), y: (Nat, bool), h: @(x === y)) -> @(x === y) { keep(h) }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let conflict = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, z: Nat, h: @(x === z)) -> @(x === y) { keep<Nat, x, y>(h) }
+"#;
+    let report = litmus::report(conflict);
+    assert_eq!(report.all().next().unwrap().code, "P0312");
+}
+
 /// af1aec used a logical default. A partial explicit argument list must
-/// use the default and the declaration must check its class.
+/// use the default and the declaration must check its class. Without the
+/// default, a logic call's list may stop early: the argument's type fixes
+/// `B` (`logic.call.infer`).
 #[test]
 fn a_logical_default_is_checked_and_can_be_selected() {
     let source = r#"
 logic fn keep<A: Logical + Copy, B: Logical + Copy = Nat>(value: B) -> B { value }
 logic fn chosen(x: Nat) -> Nat { keep<Nat>(x) }
 "#;
-    if let Some(error) = litmus::report(source).all().next() {
-        panic!("{}", error.rendered);
+    for accepted in [source.to_string(), source.replace(" = Nat", "")] {
+        if let Some(error) = litmus::report(&accepted).all().next() {
+            panic!("{}", error.rendered);
+        }
     }
-    for (replacement, code) in [("", "P0201"), (" = bool", "P0225")] {
-        let wrong = source.replace(" = Nat", replacement);
-        let report = litmus::report(&wrong);
-        assert!(report.front_end.iter().any(|e| e.code == code), "{wrong}");
-    }
+    let wrong = source.replace(" = Nat", " = bool");
+    let report = litmus::report(&wrong);
+    assert!(
+        report.front_end.iter().any(|e| e.code == "P0225"),
+        "{wrong}"
+    );
 }
 
 /// In 471c47 the default calls through a wrapper that overrides the

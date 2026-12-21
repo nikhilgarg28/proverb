@@ -1,0 +1,12 @@
+{
+  "question": "Can take be constructed without stepping authority?",
+  "spec": [
+    "std.iter.needs"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nuse std::iter::Take;\nfn test<I: Iterator>(it: I) -> Take<I> { it.take(0usize) }\n"
+  }
+}

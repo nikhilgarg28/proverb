@@ -349,6 +349,8 @@ kinds! {
         ComputeProof,
         NamedPerms,
         PermEntry,
+        CaptureList,
+        Capture,
     }
 }
 
