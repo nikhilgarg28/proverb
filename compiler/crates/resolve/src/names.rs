@@ -165,7 +165,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("Raw", "alloc", Standing::Type),
     ("aligned_alloc", "alloc", Standing::Function),
     ("Lent", "lifetime", Standing::Type),
-    ("Scope", "lifetime", Standing::Trait),
     ("Iterate", "iter", Standing::Trait),
     ("IterateMut", "iter", Standing::Trait),
     ("Deref", "ops", Standing::Trait),

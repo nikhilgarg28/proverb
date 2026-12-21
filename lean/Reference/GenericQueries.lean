@@ -229,42 +229,36 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   modify fun s => {s with program := {s.program with traits := s.program.traits ++ [
     {name := traitName key,parameters := ps,bounds := inherited ++ ordinary,associated}]}}
   -- Scan all implementations of this declaration, including unused ones.
-  for source in [:w.files.size] do
-    let tf := w.files[source]!
-    let f := tf.src
-    for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
-      let ts := (f.nodes n).filter (fun c => isType (f.kind c))
-      let some path := ts[0]? | continue
-      let some tok := (segments f path).1.back? | continue
-      if tf.names[tok]? != some (.item key) then continue
-      if (f.child n "WhereClause").isSome || (f.child path "ValueArgs").isSome then throw "unrepresented implementation requirements"
-      let gs := genericsOf w source n
-      let (ps,indices) ← binders w source gs
-      let sc : TyScope := {file := source,generics := gs,selfTy := none}
-      let some selfNode := ts[1]? | throw "missing implementation receiver"
-      let receiver := readTy w sc selfNode
-      -- Check every candidate, even one unrelated to the selected type.
-      if logicalSelf && !logicalReceiver w receiver then
-        throw "unrepresented logical receiver"
-      -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
-      -- is `impl Sum<Nat> for Nat`
-      let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
-      let app : TraitApplication := {key,receiver,arguments}
-      let sc := {sc with selfTy := some receiver,traitContext := some app}
-      let head ← implementationHead w gs app
-      let requirements ← genericBounds w sc false
-      let mut definitions :=  []
-      for a in ((f.child n "ItemList").map f.nodes).getD #[] do
-        if f.kind a != "TypeItem" then continue
-        if (f.child a "Generics").isSome || (f.child a "Params").isSome ||
-            (f.child a "Bounds").isSome || (f.child a "WhereClause").isSome then throw "unrepresented associated definition"
-        let some tok := f.child a "Ident" | throw "unnamed associated definition"
-        let some value := (f.nodes a).find? (fun c => isType (f.kind c)) | throw "missing associated definition"
-        definitions := definitions ++ [{name := f.text tok,value := ← encode false (readTy w sc value) : Proverb.AssociatedDefinition}]
-      modify fun s => {s with program := {s.program with impls := s.program.impls ++ [
-        {name := s!"source implementation {source}:{n}",parameters := ps,indices,application := head,bounds := requirements,associated := definitions}]}}
-
+  for (source,n) in w.implSites.getD key #[] do
+    let f := w.files[source]!.src
+    let ts := (f.nodes n).filter (fun c => isType (f.kind c))
+    let some path := ts[0]? | continue
+    if (f.child n "WhereClause").isSome || (f.child path "ValueArgs").isSome then throw "unrepresented implementation requirements"
+    let gs := genericsOf w source n
+    let (ps,indices) ← binders w source gs
+    let sc : TyScope := {file := source,generics := gs,selfTy := none}
+    let some selfNode := ts[1]? | throw "missing implementation receiver"
+    let receiver := readTy w sc selfNode
+    -- Check every candidate, even one unrelated to the selected type.
+    if logicalSelf && !logicalReceiver w receiver then
+      throw "unrepresented logical receiver"
+    -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
+    -- is `impl Sum<Nat> for Nat`
+    let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
+    let app : TraitApplication := {key,receiver,arguments}
+    let sc := {sc with selfTy := some receiver,traitContext := some app}
+    let head ← implementationHead w gs app
+    let requirements ← genericBounds w sc false
+    let mut definitions :=  []
+    for a in ((f.child n "ItemList").map f.nodes).getD #[] do
+      if f.kind a != "TypeItem" then continue
+      if (f.child a "Generics").isSome || (f.child a "Params").isSome ||
+          (f.child a "Bounds").isSome || (f.child a "WhereClause").isSome then throw "unrepresented associated definition"
+      let some tok := f.child a "Ident" | throw "unnamed associated definition"
+      let some value := (f.nodes a).find? (fun c => isType (f.kind c)) | throw "missing associated definition"
+      definitions := definitions ++ [{name := f.text tok,value := ← encode false (readTy w sc value) : Proverb.AssociatedDefinition}]
+    modify fun s => {s with program := {s.program with impls := s.program.impls ++ [
+      {name := s!"source implementation {source}:{n}",parameters := ps,indices,application := head,bounds := requirements,associated := definitions}]}}
 private def readData (w : World) (key : String) : Build Unit := do
   let some a := w.adts[key]? | throw "data declaration is unavailable"
   let tf := w.files[a.file]!
@@ -293,15 +287,10 @@ private def readData (w : World) (key : String) : Build Unit := do
     | _ => false
   if a.kind == "UnionItem" || a.fields.any (fun fl => fl.logical && !holdsNothing fl) then
     throw "unrepresented data class dependencies"
-  for fi in [:w.files.size] do
-    let tf := w.files[fi]!
-    let f := tf.src
-    for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
+  if let some drop := w.lang.get? "drop" then
+    for (fi,n) in w.implSites.getD drop #[] do
+      let f := w.files[fi]!.src
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
-      let some path := ts[0]? | continue
-      let some tok := (segments f path).1.back? | continue
-      if !namesDrop w fi tok then continue
       let some selfNode := ts[1]? | continue
       let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
       if let .adt owner _ := readTy w sc selfNode then

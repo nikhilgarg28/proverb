@@ -424,6 +424,9 @@ structure World where
   fns : Array FnSig
   traitMembers : Std.HashMap String (Array Nat) := {}
   instances : Array TraitInstance := #[]
+  /-- All raw implementation heads in file order, including heads whose
+  receiver or requirements the generic query model cannot represent. -/
+  implSites : Std.HashMap String (Array (Nat × Nat)) := {}
   /-- some implementation's bound fixes an associated type,
   `impl<I: Tr<N = U>> ..`, which each use of it must meet -/
   implEqualities : Bool := false
@@ -1733,9 +1736,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if f.kind n != "ImplItem" || !(f.has n "For") then continue
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some traitPath := ts[0]? | continue
-      let some selfNode := ts[1]? | continue
       let some tok := (segments f traitPath).1.back? | continue
       let some (.item key) := tf.names[tok]? | continue
+      let sites := (w.implSites.getD key #[]).push (fi,n)
+      w := {w with implSites := w.implSites.insert key sites}
+      let some selfNode := ts[1]? | continue
       if w.kinds[key]? != some "TraitItem" then continue
       let gens := genericsOf w fi n
       let sc : TyScope := {file := fi,generics := gens,selfTy := none}
