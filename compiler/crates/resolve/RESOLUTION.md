@@ -1,14 +1,12 @@
 # What name resolution does
 
 The resolver implements chapter 16 and the accepted N1-N16 record in
-[resolution-choices](../../../issues/resolution-choices.md). Its input is
-explicitly named `PackageSource` values; file paths within a package select
-modules. `PackageSource::read_named` reads a physical tree while preserving
-its supplied source name across relocation and rejects invalid names.
-The prototype CLI's `read` compatibility path still infers names for loose
-source. Normal manifest-backed package builds remain blocked on the exact
-manifest format tracked by package-management PR #36; `read` must not be
-mistaken for that implementation.
+[resolution-choices](../../../issues/resolution-choices.md). The driver supplies the selected
+crate roots, dependency edges and module declarations. A file's position
+on disk does not declare a module. Stage tests use `PackageSource::read_files`
+with a fixture name and an explicit ordered list of inputs. A UI fixture
+defaults to `main.prvb`. List any other selection in `sources.txt`, one
+relative file per line. Raw parser benchmarks may select a single file.
 
 The output says, for every name used, what it refers to:
 

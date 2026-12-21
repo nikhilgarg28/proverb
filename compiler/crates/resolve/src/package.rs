@@ -391,10 +391,12 @@ impl PackageSource {
         packages
     }
 
-    /// Read source with a caller-supplied package name. A manifest reader
-    /// must use this boundary; physical directory names are not identity.
-    /// The manifest encoding itself is tracked by the package-formats issue.
-    pub fn read_named(path: &std::path::Path, name: &str) -> std::io::Result<PackageSource> {
+    /// Read only the files explicitly selected by a resolver fixture.
+    pub fn read_files(
+        path: &std::path::Path,
+        name: &str,
+        names: &[&str],
+    ) -> std::io::Result<PackageSource> {
         let spelling = format!("use {name};");
         let parsed = proverb_syntax::parse(&spelling);
         let valid = parsed.diags.is_empty()
@@ -412,66 +414,39 @@ impl PackageSource {
                 "package naming metadata must provide one valid source identifier",
             ));
         }
-        let mut source = Self::read(path)?;
-        source.name = name.to_string();
-        Ok(source)
+        let files = names
+            .iter()
+            .map(|file| Ok((file.to_string(), std::fs::read_to_string(path.join(file))?)))
+            .collect::<std::io::Result<_>>()?;
+        Ok(PackageSource {
+            name: name.into(),
+            standard: false,
+            shown_under: path.display().to_string(),
+            files,
+        })
     }
 
-    /// Read loose source for the prototype CLI and legacy test fixtures.
-    /// A directory is a package named after it,
-    /// with every `.prvb` file beneath it; a file is a package of one
-    /// module with that one file, named after the file.
-    ///
-    /// This compatibility entry does not implement normal package builds.
-    /// Those require explicit manifest metadata and `read_named`; the exact
-    /// manifest schema is still an owner decision in package-management PR #36.
-    pub fn read(path: &std::path::Path) -> std::io::Result<PackageSource> {
-        let stem = |p: &std::path::Path| {
-            p.file_stem().map_or_else(
-                || "package".to_string(),
-                |s| s.to_string_lossy().to_string(),
-            )
-        };
-        if path.is_file() {
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-            let dir = path
-                .parent()
-                .map_or_else(String::new, |d| d.to_string_lossy().to_string());
-            return Ok(PackageSource {
-                name: stem(path),
-                standard: false,
-                shown_under: dir,
-                files: vec![(name, std::fs::read_to_string(path)?)],
-            });
-        }
-        let mut files = Vec::new();
-        fn visit(
-            dir: &std::path::Path,
-            prefix: &str,
-            files: &mut Vec<(String, String)>,
-        ) -> std::io::Result<()> {
-            let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-            entries.sort_by_key(|e| e.file_name());
-            for entry in entries {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if path.is_dir() {
-                    visit(&path, &format!("{prefix}{name}/"), files)?;
-                } else if path.extension().is_some_and(|e| e == "prvb") {
-                    files.push((format!("{prefix}{name}"), std::fs::read_to_string(&path)?));
-                }
-            }
-            Ok(())
-        }
-        visit(path, "", &mut files)?;
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    /// One raw compiler test or benchmark input, with no sibling discovery.
+    pub fn read_file(path: &std::path::Path) -> std::io::Result<PackageSource> {
+        let file = path
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("expected a file"))?;
         Ok(PackageSource {
-            name: stem(&canonical),
+            name: path
+                .file_stem()
+                .unwrap_or(file)
+                .to_string_lossy()
+                .into_owned(),
             standard: false,
-            shown_under: path.to_string_lossy().trim_end_matches('/').to_string(),
-            files,
+            shown_under: path
+                .parent()
+                .unwrap_or(std::path::Path::new(""))
+                .display()
+                .to_string(),
+            files: vec![(
+                file.to_string_lossy().into_owned(),
+                std::fs::read_to_string(path)?,
+            )],
         })
     }
 }

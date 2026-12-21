@@ -638,25 +638,28 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
 }
 
 #[test]
-fn package_discovery_is_distinct_from_explicit_loose_and_core_inputs() {
+fn package_discovery_is_distinct_from_script_and_core_inputs() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() -> u32 { 7u32 }");
     let no_manifest = w.run(&["check"]);
     assert!(!no_manifest.status.success() && text(&no_manifest).contains("no Proverb.toml found"));
-    success(w.run(&["check", "--loose", "."]));
+    for command in ["check", "build", "run", "parse", "fmt", "resolve"] {
+        let out = w.run(&[command, "--loose", "main.prvb"]);
+        assert!(!out.status.success(), "{command} accepted --loose");
+    }
+    fs::create_dir(w.0.join("other")).unwrap();
+    for paths in [
+        &["check", ".", "other"][..],
+        &["check", "--std", "other", "."],
+    ] {
+        let out = w.run(paths);
+        assert!(!out.status.success(), "{paths:?}");
+    }
+    w.write("unused.prvb", "fn broken(");
+    success(w.run(&["check", "main.prvb"]));
     for backend in backends() {
-        success(w.run(&["build", "--loose", "--backend", backend]));
-        assert_eq!(
-            Command::new(w.0.join("target/dev/app"))
-                .status()
-                .unwrap()
-                .code(),
-            Some(7)
-        );
-        let implicit = w.run(&["run", "--loose", "--backend", backend]);
         let explicit = w.run(&["run", "main.prvb", "--backend", backend]);
-        assert_eq!(implicit.status.code(), Some(7), "{}", text(&implicit));
-        assert_eq!(implicit.status.code(), explicit.status.code());
+        assert_eq!(explicit.status.code(), Some(7), "{}", text(&explicit));
     }
     for command in ["build", "check", "run"] {
         let out = w.run(&[command, "--core"]);

@@ -1,6 +1,8 @@
 //! Name resolution against packages written for it, against the litmus
 //! programs, and against damaged programs.
 
+#[path = "common/fixture.rs"]
+mod fixture;
 use proverb_resolve::{PackageSource, codes, resolve};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,7 +49,7 @@ fn packages_resolve_as_recorded() {
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
-                let mut source = PackageSource::read(&dir).unwrap();
+                let mut source = fixture::read(&dir).unwrap();
                 // as the packages would be named from where they are kept
                 source.shown_under = source.name.clone();
                 source
@@ -238,9 +240,10 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "pub(pkg) fn get() -> u32 { 3 }",
     )
     .unwrap();
-    let before = PackageSource::read_named(&original, "net").unwrap();
+    let before =
+        PackageSource::read_files(&original, "net", &["http/get.prvb", "main.prvb"]).unwrap();
     fs::rename(&original, &moved).unwrap();
-    let after = PackageSource::read_named(&moved, "net").unwrap();
+    let after = PackageSource::read_files(&moved, "net", &["http/get.prvb", "main.prvb"]).unwrap();
     assert_eq!(before.name, after.name);
     assert_eq!(before.files, after.files);
     assert_eq!(resolve(vec![before]).errors(), 0);
@@ -254,12 +257,17 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "net; use other",
     ] {
         assert_eq!(
-            PackageSource::read_named(&moved, bad).err().unwrap().kind(),
+            PackageSource::read_files(&moved, bad, &["main.prvb"])
+                .err()
+                .unwrap()
+                .kind(),
             std::io::ErrorKind::InvalidInput
         );
     }
     fs::rename(moved.join("http"), moved.join("transport")).unwrap();
-    let changed = resolve(vec![PackageSource::read_named(&moved, "net").unwrap()]);
+    let changed = resolve(vec![
+        PackageSource::read_files(&moved, "net", &["transport/get.prvb", "main.prvb"]).unwrap(),
+    ]);
     assert!(
         changed.errors() > 0,
         "changing internal directories changes module paths"
@@ -418,7 +426,7 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })

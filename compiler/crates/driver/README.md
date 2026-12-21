@@ -5,10 +5,10 @@ current directory or the supplied directory. `--manifest-path` selects a
 manifest exactly. Their aliases are `b`, `c` and `r`. The developer stages
 `resolve`, `typecheck` and `elab` accept the same package and crate selectors.
 
-Passing a `.prvb` file selects a single-file package. Use `--loose` to inspect a
-legacy directory tree. In that mode each directory argument is a package,
-each file argument is a single-file package and the first input supplies
-the executable entry. `--core` takes an explicit core JSON file or fixture.
+Passing a `.prvb` file selects a single-file package. A directory selects
+the nearest ancestor manifest, starting in that directory. Only files
+selected by a crate root and its module declarations enter the build.
+`--core` takes an explicit core JSON file or fixture.
 
 ```sh
 proverb check
@@ -136,10 +136,9 @@ modules in the crate. Use `pub use` to publish an identity without publishing
 its containing module.
 
 The embedded standard crate and the runnable code-organization example use
-explicit module roots. The historical compiler and language litmus fixtures
-still use their original loose inputs so their decisions and diagnostic
-locations remain executable until the design migration lands. Manifest tests
-exercise the corresponding explicit module cases independently.
+explicit module roots. Resolver fixtures use an explicit list of files
+in `sources.txt` or a single `main.prvb`. The language litmus harness
+keeps its in-memory examples and original diagnostic locations.
 
 ### Differential tests
 
@@ -626,7 +625,6 @@ the same mapping from generated report functions to exported names.
 proverb fmt
 proverb fmt --all --check
 proverb fmt --diff src/
-proverb fmt --loose example.prvb
 proverb fmt --stdin-filename src/main.prvb - < src/main.prvb
 ```
 
@@ -643,8 +641,7 @@ file or directory path per line. Blank lines and lines starting with
 paths start a fresh scan. Without a manifest, the default scan includes
 nested packages. A package scan stops at nested manifest boundaries.
 
-The default parser supports explicit modules. Use `--loose` for legacy
-programs. A dash reads stdin and writes formatted source to stdout.
+The parser supports explicit modules. A dash reads stdin and writes formatted source to stdout.
 `--stdin-filename` supplies the diagnostic name. Use `--diff` for a unified
 diff or `--check` for a list of files that would change. Both leave source
 untouched and return 1 if changes are needed. Success returns 0. Errors

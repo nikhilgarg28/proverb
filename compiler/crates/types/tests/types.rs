@@ -1,6 +1,8 @@
 //! Type checking against packages written for it, against the litmus
 //! programs, and against damaged programs.
 
+#[path = "../../resolve/tests/common/fixture.rs"]
+mod fixture;
 use proverb_resolve::{PackageSource, parse_all, resolve, resolve_parsed, with_std};
 use proverb_types::{check, check_beside_checked_std, check_with_locals, codes};
 use std::fs;
@@ -60,7 +62,7 @@ fn packages_check_as_recorded() {
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
-                let mut source = PackageSource::read(&dir).unwrap();
+                let mut source = fixture::read(&dir).unwrap();
                 source.shown_under = source.name.clone();
                 source
             })
@@ -214,7 +216,7 @@ fn threads_do_not_change_what_is_found() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })
@@ -320,7 +322,7 @@ fn damaged_programs_are_checked() {
         .collect();
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
-            let source = PackageSource::read(&dir).unwrap();
+            let source = fixture::read(&dir).unwrap();
             texts.extend(source.files.into_iter().map(|(_, t)| t));
         }
     }
@@ -669,7 +671,7 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })

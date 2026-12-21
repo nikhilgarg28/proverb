@@ -444,6 +444,34 @@ fn add_manifest_std(
     Ok(())
 }
 
+/// Inspect a replacement library without a client crate.
+pub(crate) fn standard_only(
+    options: &Options,
+) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+    if !options.default_source_path || options.standard.is_none() {
+        return Err(Failure::new(
+            1,
+            "missing package",
+            "select a package or single .prvb file",
+        ));
+    }
+    let (mut sources, mut parsed, mut modules) = (Vec::new(), Vec::new(), Vec::new());
+    add_manifest_std(options, &mut sources, &mut parsed, &mut modules)?;
+    let inputs = sources
+        .iter()
+        .filter(|p| p.name == "std")
+        .flat_map(|p| {
+            p.files
+                .iter()
+                .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
+        })
+        .collect();
+    Ok((
+        proverb_resolve::resolve_organized(sources, parsed, modules, Vec::new(), options.threads),
+        inputs,
+    ))
+}
+
 /// The shipped library's prefix for packages with manifests, unless
 /// `--std` names another library.
 fn manifest_prefix(
@@ -668,55 +696,8 @@ pub fn load_in(
         })?;
         (resolved, inputs)
     } else {
-        let sources = timings.measure("read-input", || -> Result<_> {
-            let mut sources = Vec::new();
-            let mut read = |path: &Path| -> Result<proverb_resolve::PackageSource> {
-                let p =
-                    proverb_resolve::PackageSource::read(path).map_err(|e| Failure::io(path, e))?;
-                protected.extend(
-                    p.files
-                        .iter()
-                        .map(|(f, _)| PathBuf::from(&p.shown_under).join(f)),
-                );
-                Ok(p)
-            };
-            for path in &options.paths {
-                sources.push(read(path)?);
-            }
-            if let Some(path) = &options.standard {
-                let mut standard = read(path)?;
-                standard.name = "std".into();
-                standard.standard = true;
-                sources.push(standard);
-                return Ok(proverb_resolve::with_std_for_target(
-                    sources,
-                    options.target,
-                ));
-            }
-            Ok(sources)
-        })?;
-        if options.standard.is_none() {
-            prefix =
-                Some(timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)));
-        }
-        let inputs = sources
-            .iter()
-            .filter(|p| !p.standard || (options.standard.is_some() && p.name == "std"))
-            .flat_map(|p| {
-                p.files
-                    .iter()
-                    .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
-            })
-            .collect();
-        let parsed = timings.measure("parse", || {
-            proverb_resolve::parse_all(&sources, options.threads)
-        });
-        let resolved = timings.measure("resolve", || match &prefix {
-            Some(prefix) => {
-                proverb_resolve::resolve_beside(&prefix.resolved, sources, parsed, options.threads)
-            }
-            None => proverb_resolve::resolve_parsed(sources, parsed, options.threads),
-        });
+        let (resolved, inputs) = timings.measure("resolve", || standard_only(options))?;
+        protected.extend(inputs.iter().cloned());
         (resolved, inputs)
     };
     for (i, f) in resolved.files.iter().enumerate() {
