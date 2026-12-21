@@ -19,11 +19,11 @@ fn borrow_cell<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &Grant<T, a, FULL>) -> (e: &
     ptr.via(&g)
 }
 
-fn borrow_cell_mut<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &mut Grant<T, a, FULL>) -> (e: &mut T)
-    needs(@(ptr.loc() === a), r: @(<Grant<T, a, FULL> as Place<T, a>>::ready(snap!(g))))
+fn borrow_cell_mut<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &mut Initialized<T, a>) -> (e: &mut T)
+    needs(@(ptr.loc() === a), r: @(<Initialized<T, a> as Place<T, a>>::ready(snap!(g))))
     gives(
-        @(snap!(e) === Grant::value(snap!(g), r)),
-        @(snap!(final!(g)) === <Grant<T, a, FULL> as PlaceMut<T, a>>::set(snap!(g), snap!(final!(e)))),
+        @(snap!(e) === Initialized::value(snap!(g), r)),
+        @(snap!(final!(g)) === <Initialized<T, a> as PlaceMut<T, a>>::set(snap!(g), snap!(final!(e)))),
     )
 {
     ptr.via_mut(&mut g)
@@ -40,13 +40,47 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     h
 }
 
+// The dependent proof must be written back together with the grant.
+// A mutable loan of just the grant would leave a stale sibling field.
+#[derive(!Discard)]
+struct Initialized<T: ?Discard, a: Loc> {
+    grant: Grant<T, a, FULL>,
+    full: @(matches!(grant.slot, Slot::Init(_))),
+}
+
+impl<T: ?Discard, a: Loc> Place<T, a> for Initialized<T, a> {
+    logic fn ready(self: Snap<Self>) -> Prop {
+        <Grant<T, a, FULL> as Place<T, a>>::ready(self.grant)
+    }
+
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
+        Grant::value(self.grant, Grant::ready_of(self.grant, self.full))
+    }
+}
+
+impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Initialized<T, a> {
+    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
+        let grant = Grant::set(self.grant, v);
+        Initialized { grant, full: Grant::full_of(grant, Grant::set_ready(self.grant, v)) }
+    }
+
+    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
+        Grant::set_ready(self.grant, v)
+    }
+
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
+        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
+    ) {
+        Grant::set_value(self.grant, v)
+    }
+}
+
 struct Box<T: ?Discard, A: Allocator = Global> {
     // the cell
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
-    grant: Grant<T, a, FULL>,
-    full: @(matches!(grant.slot, Slot::Init(_))),
+    cell: Initialized<T, a>,
     // the block it was made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === layout_size<T>()),
@@ -59,7 +93,7 @@ struct Box<T: ?Discard, A: Allocator = Global> {
 impl<T: ?Discard, A: Allocator> Box<T, A> {
     // the value its cell holds, which is ready
     logic fn value(self: Snap<Self>) -> Snap<T> {
-        Grant::value(self.grant, Grant::ready_of(self.grant, self.full))
+        Grant::value(self.cell.grant, Grant::ready_of(self.cell.grant, self.cell.full))
     }
 
     logic fn flip(v: Snap<T>, w: Snap<T>, e: @(v === w)) -> @(w === v) {
@@ -68,9 +102,9 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     }
 
     // A box whose cell holds `v` has the value `v`.
-    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.grant.slot === Slot::Init(v))) -> @(Self::value(b) === v) {
+    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.grant.slot === Slot::Init(v))) -> @(Self::value(b) === v) {
         rewrite Self::value(b) => unfold!(Self::value(b));
-        Grant::value_of(b.grant, v, e, Grant::ready_of(b.grant, b.full))
+        Grant::value_of(b.cell.grant, v, e, Grant::ready_of(b.cell.grant, b.cell.full))
     }
 
     fn try_new_in(x: T) -> (r: Result<Self, T>)
@@ -121,7 +155,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let v: Snap<T> = snap!(x);
         init(ptr, &mut grant, x);
-        let b = Box { ptr, a, at, grant, full: _, n, sized: _, rest, carved: _, ticket, from: _ };
+        let b = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: _, rest, carved: _, ticket, from: _ };
         let holds = Self::value_is(snap!(b), v, _);
         Ok(b)
     }
@@ -131,7 +165,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let me: Snap<Self> = snap!(self);
-        let Box { ptr, a, at, grant, full, n, sized, rest, carved, ticket, from } = self;
+        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Initialized { grant, full } = cell;
         let mut grant = grant;
         let x = take(ptr, &mut grant);
         let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
@@ -148,9 +183,9 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
         let me: Snap<Self> = snap!(self);
-        let r = Grant::ready_of(me.grant, me.full);
+        let r = Grant::ready_of(me.cell.grant, me.cell.full);
         let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
-        borrow_cell(self.ptr, &self.grant)
+        borrow_cell(self.ptr, &self.cell.grant)
     }
 
     fn get_mut(&mut self) -> (e: &mut T)
@@ -160,9 +195,9 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         )
     {
         let me: Snap<Self> = snap!(self);
-        let r = Grant::ready_of(me.grant, me.full);
+        let r = Grant::ready_of(me.cell.grant, me.cell.full);
         let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
-        borrow_cell_mut(self.ptr, &mut self.grant)
+        borrow_cell_mut(self.ptr, &mut self.cell)
     }
 }
 

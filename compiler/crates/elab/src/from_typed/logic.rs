@@ -4685,9 +4685,32 @@ impl Types<'_> {
                             .iter()
                             .map(|a| self.core_shape(node, name, a, &sub, terms, active))
                             .collect::<R<Vec<_>>>()?;
+                        // Forward model variables alongside the snapshots for
+                        // parameters reused by an indexed field. Both are
+                        // under the preceding field binders here.
+                        let models = args
+                            .iter()
+                            .map(|a| {
+                                let c::Ty::Param { name } = a else {
+                                    return None;
+                                };
+                                let key = k::model_name(name);
+                                terms
+                                    .iter()
+                                    .find(|(k, _)| *k == key)
+                                    .map(|(_, t)| t.clone())
+                            })
+                            .collect::<Vec<_>>();
                         return Ok((
                             f.clone(),
-                            self.named_shape_at(node, inner, &shapes, &[], Some(&trees), active)?,
+                            self.named_shape_at(
+                                node,
+                                inner,
+                                &shapes,
+                                &models,
+                                Some(&trees),
+                                active,
+                            )?,
                         ));
                     }
                     Ok((

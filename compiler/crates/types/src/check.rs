@@ -4213,6 +4213,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// holding a permission.
     fn generic_head(&self, candidates: &[ImplId], goal: &TraitApplication) -> Option<ImplId> {
         let sigs = self.cx.sigs;
+        let (ordinary, _) = split_logical(sigs, goal);
         let mut found = candidates.iter().copied().filter(|&i| {
             let Some(imp) = sigs.impls.get(i.0 as usize) else {
                 return false;
@@ -4220,7 +4221,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(head) = imp.application() else {
                 return false;
             };
-            if imp.generics.is_empty() || head.arguments.len() != goal.arguments.len() {
+            if imp.generics.is_empty() || head.arguments.len() != ordinary.len() {
                 return false;
             }
             let mut subst = vec![None; imp.generics.len()];
@@ -4228,7 +4229,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && head
                     .arguments
                     .iter()
-                    .zip(&goal.arguments)
+                    .zip(&ordinary)
                     .all(|(&p, &a)| crate::founded::matches(&self.tys, p, a, &mut subst))
                 && imp
                     .generics
