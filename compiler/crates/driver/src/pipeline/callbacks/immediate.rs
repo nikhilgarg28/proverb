@@ -29,7 +29,12 @@ fn callback_bound(generic: Node<'_>) -> Option<Node<'_>> {
 // A specialized declaration is checked in the caller's module. Retain
 // item identities from the original body, including imported helpers.
 // Never let a same-named function in the client replace a callee's item.
-fn paths(r: &Resolved, site: FileId, from: FileId, root: Node<'_>) -> Option<HashMap<u32, Tokens>> {
+pub(super) fn paths(
+    r: &Resolved,
+    site: FileId,
+    from: FileId,
+    root: Node<'_>,
+) -> Option<HashMap<u32, Tokens>> {
     let mut names = HashMap::new();
     if site == from {
         return Some(names);
@@ -71,8 +76,18 @@ fn invocations(
     let tree = &file.parsed.tree;
     let text = &file.text;
     let mut uses = Uses::default();
-    for u in &r.files[f.file.0 as usize].uses {
-        if !matches!(u.def,Def::Local(l) if l.decl==decl) {
+    // Process uses in source order so aliases are known before their
+    // first use. Only a direct move into a simple binding preserves the
+    // interface. Keep the let itself for the ordinary move checker.
+    let mut bindings = HashSet::from([decl]);
+    let mut refs = r.files[f.file.0 as usize]
+        .uses
+        .iter()
+        .filter(|u| (block.index()..block.end_index()).contains(&u.at))
+        .collect::<Vec<_>>();
+    refs.sort_by_key(|u| u.at);
+    for u in refs {
+        if !matches!(u.def,Def::Local(l) if bindings.contains(&l.decl)) {
             continue;
         }
         let use_node = tree.node(u.at);
@@ -80,6 +95,14 @@ fn invocations(
         let mut found = false;
         for i in (block.index()..u.at).rev() {
             let n = tree.node(i);
+            if n.kind() == K::LetStmt
+                && n.child(K::PathExpr)
+                    .is_some_and(|a| a.span() == use_node.span())
+            {
+                bindings.insert(n.child(K::IdentPat)?.child(K::Ident)?.index());
+                found = true;
+                break;
+            }
             if n.end_index() <= u.at || !matches!(n.kind(), K::MethodCall | K::CallExpr) {
                 continue;
             }
@@ -106,6 +129,64 @@ fn invocations(
     Some(uses)
 }
 
+pub(super) fn written_args(node: Node<'_>) -> Option<Node<'_>> {
+    if node.kind() == K::MethodCall {
+        return node.child(K::GenericArgs);
+    }
+    let base = node.children().next()?;
+    base.child(K::GenericArgs)
+        .or_else(|| base.children().last()?.child(K::GenericArgs))
+}
+
+fn overrides(checked: &Checked, id: FnId) -> Vec<FnId> {
+    let sigs = &checked.sigs;
+    let f = &sigs.fns[id.0 as usize];
+    let mut overrides = Vec::new();
+    if let Some(id) = f.trait_owner {
+        for imp in sigs
+            .impls
+            .iter()
+            .filter(|imp| matches!(imp.interface,Some((Def::Item(t),_)) if t==id))
+        {
+            for m in &imp.methods {
+                let other = &sigs.fns[m.0 as usize];
+                if other.name == f.name && other.restated_by.is_none() {
+                    overrides.push(*m);
+                }
+            }
+        }
+    }
+    overrides
+}
+
+// A method lookup can fix trait arguments that a free function cannot
+// recover from its first parameter alone. Pass that evidence explicitly
+// as a fieldless record alongside the receiver.
+fn receiver_types(
+    r: &Resolved,
+    checked: &Checked,
+    body: &Body,
+    caller: &proverb_types::FnSig,
+    call: &BodyCall,
+    helper: &Tokens,
+    site: FileId,
+) -> Option<Tokens> {
+    let target = &checked.sigs.fns[call.function.0 as usize];
+    if target.trait_owner.is_none() || target.inherited_generics <= 1 {
+        return Some(Tokens::default());
+    }
+    let view = proverb_types::View {
+        global: &checked.sigs.interner,
+        local: &body.local,
+    };
+    let mut ty = Tokens::default();
+    for &arg in call.arguments.get(1..target.inherited_generics)? {
+        let t = super::input_type(&view, arg, &caller.generics, &|id| item_path(r, site, id))?;
+        ty.splice(&quote!([t] ","));
+    }
+    Some(quote!("{let witness:" [helper] "<" [ty] "> =" [helper] "{}; witness},"))
+}
+
 // One private interface per literal. Every helper in the call graph
 // shares its place parameters. Intern helpers before visiting their
 // bodies so branches and recursive calls cannot multiply expansion.
@@ -119,7 +200,8 @@ struct Chain<'a> {
     target: proverb_resolve::ItemId,
     queue: Vec<(FnId, usize)>,
     names: HashMap<(FnId, usize), usize>,
-    siblings: Vec<Edit>,
+    site: FileId,
+    siblings: Vec<(FileId, Edit)>,
 }
 
 impl Chain<'_> {
@@ -129,6 +211,121 @@ impl Chain<'_> {
             self.queue.len() - 1
         });
         Tokens::ident(format!("{}Call{i}", self.prefix))
+    }
+
+    fn redirects(
+        &mut self,
+        r: &Resolved,
+        checked: &Checked,
+        id: FnId,
+        from: FileId,
+        uses: &Uses,
+        subst: impl Fn(u32) -> Option<Tokens> + Copy,
+    ) -> Option<HashMap<u32, Tokens>> {
+        let sigs = &checked.sigs;
+        let f = &sigs.fns[id.0 as usize];
+        let file = r.world.file(f.file);
+        let tree = &file.parsed.tree;
+        let text = &file.text;
+        let reborrow = self.reborrow;
+        let mut redirects = HashMap::new();
+        if !uses.forwarded.is_empty() {
+            // Prefix checking normally omits library bodies. Recover only
+            // the forwarding body whose call identities we need.
+            let recovered;
+            let typed = if let Some(b) = checked.bodies.get(id.0 as usize)?.as_ref() {
+                b
+            } else {
+                recovered = proverb_types::provisional_body(r, checked, id)?;
+                &recovered
+            };
+            for &(at, arg_pos) in &uses.forwarded {
+                let node = tree.node(at);
+                let args = node.child(K::Args)?;
+                let actual = args.children().filter(|a| !a.is_token()).nth(arg_pos)?;
+                let call = typed.calls.get(&at)?;
+                let sig = &sigs.fns[call.function.0 as usize];
+                let next = sig.restated_by.unwrap_or(call.function);
+                let target = &sigs.fns[next.0 as usize];
+                let mut helper = self.enqueue(next, arg_pos);
+                let marker = Tokens::ident(format!(
+                    "{}Types{}",
+                    self.prefix,
+                    self.names[&(next, arg_pos)]
+                ));
+                let mut first = Tokens::default();
+                let base = node.children().next()?;
+                let dispatch = !overrides(checked, next).is_empty();
+                if !dispatch && from != self.site {
+                    let path = super::module_prefix(r, from, self.site)?;
+                    helper = quote!([path][helper]);
+                }
+                if let Some((mode, _)) = target.receiver {
+                    if node.kind() != K::MethodCall {
+                        return None;
+                    }
+                    let borrow = match mode {
+                        Mode::Val => Tokens::default(),
+                        Mode::Mut => quote!("&mut"),
+                        Mode::Shr => quote!("&"),
+                    };
+                    let value = Tokens::capture_with(base, text, subst);
+                    if dispatch {
+                        helper = quote!([value] "." [helper]);
+                    } else {
+                        let evidence = receiver_types(r, checked, typed, f, call, &marker, from)?;
+                        first = quote!([borrow][value] "," [evidence]);
+                    }
+                } else if node.kind() != K::CallExpr || base.kind() != K::PathExpr {
+                    return None;
+                }
+                // Preserve written type arguments in the caller's scope.
+                // The generated loan parameters precede the original ones.
+                if let Some(written) = written_args(node) {
+                    let types = self.types;
+                    let mut generics = quote!("<"[types]);
+                    if !dispatch && target.inherited_generics > 0 {
+                        let view = proverb_types::View {
+                            global: &sigs.interner,
+                            local: &typed.local,
+                        };
+                        for &ty in call.arguments.get(..target.inherited_generics)? {
+                            let arg = super::input_type(&view, ty, &f.generics, &|id| {
+                                item_path(r, f.file, id)
+                            })?;
+                            generics.splice(&quote!([arg] ","));
+                        }
+                    }
+                    for arg in written.children().filter(|n| !n.is_token()) {
+                        let arg = Tokens::capture_with(arg, text, subst);
+                        generics.splice(&quote!([arg] ","));
+                    }
+                    helper = quote!([helper][generics] ">");
+                }
+                // Avoid replacing an enclosing expression over a second use.
+                if (at..node.end_index())
+                    .any(|i| uses.opens.contains(&i) || redirects.contains_key(&i))
+                    || redirects
+                        .keys()
+                        .any(|&i| (i..tree.node(i).end_index()).contains(&at))
+                {
+                    return None;
+                }
+                let open = args.children().next()?;
+                let actuals = Tokens::capture_with(args, text, |i| {
+                    if i == open.index() {
+                        return Some(quote!("("[first]));
+                    }
+                    if i == actual.index() {
+                        let value = Tokens::capture(actual, text);
+                        return Some(quote!([value][reborrow]));
+                    }
+                    subst(i)
+                });
+                redirects.insert(at, quote!([helper][actuals]));
+            }
+        }
+        Some(redirects)
     }
 
     fn helper(
@@ -186,34 +383,19 @@ impl Chain<'_> {
         };
         let method = &sigs.fns[method.0 as usize];
         let uses = invocations(r, f, block, formal.decl, &method.name)?;
-        let mut overrides = Vec::new();
-        if let Some(id) = f.trait_owner {
-            for imp in sigs
-                .impls
-                .iter()
-                .filter(|imp| matches!(imp.interface,Some((Def::Item(t),_)) if t==id))
-            {
-                for m in &imp.methods {
-                    let other = &sigs.fns[m.0 as usize];
-                    if other.name == f.name && other.restated_by.is_none() {
-                        if other.file != site || f.file != site {
-                            return None;
-                        }
-                        overrides.push(other);
-                    }
-                }
-            }
-        }
-
-        if !overrides.is_empty() && (index != 0 || !uses.forwarded.is_empty()) {
-            return None;
-        }
+        let mut overrides = overrides(checked, id);
         // A free helper using the default body would bypass an override.
         // Give the checked trait and each override a matching method so
         // ordinary method dispatch still chooses the implementation.
         if !overrides.is_empty() {
-            overrides.push(f);
-            for entry in overrides {
+            overrides.push(id);
+            for entry_id in overrides {
+                let entry = &sigs.fns[entry_id.0 as usize];
+                let source = r.world.file(entry.file);
+                let tree = &source.parsed.tree;
+                let text = &source.text;
+                let qualifier = super::module_prefix(r, entry.file, site)?;
+                let interface = quote!([qualifier][interface]);
                 let decl = tree.node(entry.node);
                 let gs = decl.child(K::Generics)?;
                 let formal = entry.params.get(pos)?;
@@ -241,9 +423,8 @@ impl Chain<'_> {
                 let open = gs.children().next()?;
                 let invokes =
                     invocations(r, entry, decl.child(K::Block)?, formal.decl, &method.name)?;
-                if !invokes.forwarded.is_empty() {
-                    return None;
-                }
+                let redirects =
+                    self.redirects(r, checked, entry_id, entry.file, &invokes, |_| None)?;
                 let extra = Tokens::capture_with(decl, text, |i| {
                     if i == method_name.index() {
                         return Some(quote!([name]));
@@ -261,19 +442,20 @@ impl Chain<'_> {
                     if invokes.opens.contains(&i) {
                         return Some(quote!("("[forwards]));
                     }
-                    None
+                    redirects.get(&i).map(|v| quote!([v]))
                 });
                 let original = Tokens::capture(decl, text);
-                self.siblings
-                    .push((decl.index(), quote!([original][extra]), Tokens::default()));
+                self.siblings.push((
+                    entry.file,
+                    (decl.index(), quote!([original][extra]), Tokens::default()),
+                ));
             }
-        }
-
-        if !self.siblings.is_empty() {
             return Some(Tokens::default());
         }
         let mut function_params = quote!([types]);
         let mut self_param = Tokens::default();
+        let mut evidence = Tokens::default();
+        let mut decl = Tokens::default();
         let mut self_ty = quote!([owner]);
         if let Some((mode, _)) = f.receiver {
             if let Some(id) = f.owner {
@@ -304,25 +486,36 @@ impl Chain<'_> {
             } else {
                 let id = f.trait_owner?;
                 let tr = r.world.item(id);
-                if r.world
-                    .file(tr.file)
-                    .parsed
-                    .tree
-                    .node(tr.node)
-                    .child(K::Generics)
-                    .is_some()
-                {
-                    return None;
+                let source = r.world.file(tr.file);
+                let mut path = item_path(r, site, id)?;
+                let mut inherited = Tokens::default();
+                if let Some(params) = source.parsed.tree.node(tr.node).child(K::Generics) {
+                    let names = paths(r, site, tr.file, params)?;
+                    let mut arguments = Tokens::default();
+                    for p in parameters(params) {
+                        let arg = Tokens::capture(p.child(K::Ident)?, &source.text);
+                        arguments.splice(&quote!([arg] ","));
+                        let param = Tokens::capture_with(p, &source.text, |i| {
+                            names.get(&i).map(|path| quote!([path]))
+                        });
+                        inherited.splice(&quote!([param] ","));
+                    }
+                    path.splice(&quote!("<"[arguments] ">"));
+                    let marker = Tokens::ident(format!("{prefix}Types{index}"));
+                    let witness = Tokens::ident(format!("_{prefix}Evidence"));
+                    decl = quote!("struct" [marker] "<" [arguments] "> {}");
+                    evidence = quote!("," [witness] ":" [marker] "<" [arguments] ">");
                 }
-                let path = item_path(r, site, id)?;
-                function_params.splice(&quote!([owner] ":" [path] ","));
+                // Keep Self before the trait parameters, as in the
+                // resolved call's inherited type argument list.
+                function_params.splice(&quote!([owner] ":" [path] "," [inherited]));
             }
             let borrow = match mode {
                 Mode::Val => Tokens::default(),
                 Mode::Mut => quote!("&mut"),
                 Mode::Shr => quote!("&"),
             };
-            self_param = quote!([this] ":" [borrow] [self_ty]);
+            self_param = quote!([this] ":" [borrow] [self_ty][evidence]);
         }
         let imports = paths(r, site, f.file, item)?;
         let subst = |i| match tree.node(i).kind() {
@@ -331,72 +524,7 @@ impl Chain<'_> {
             _ => imports.get(&i).map(|path| quote!([path])),
         };
 
-        let reborrow = self.reborrow;
-        let mut redirects = HashMap::new();
-        if !uses.forwarded.is_empty() {
-            // Prefix checking normally omits library bodies. Recover only
-            // the forwarding body whose call identities we need.
-            let recovered;
-            let typed = if let Some(b) = checked.bodies.get(id.0 as usize)?.as_ref() {
-                b
-            } else {
-                recovered = proverb_types::provisional_body(r, checked, id)?;
-                &recovered
-            };
-            for (at, arg_pos) in uses.forwarded {
-                let node = tree.node(at);
-                let args = node.child(K::Args)?;
-                let actual = args.children().filter(|a| !a.is_token()).nth(arg_pos)?;
-                let call = typed.calls.get(&at)?;
-                let sig = &sigs.fns[call.function.0 as usize];
-                let next = sig.restated_by.unwrap_or(call.function);
-                let target = &sigs.fns[next.0 as usize];
-                let helper = self.enqueue(next, arg_pos);
-                let mut first = Tokens::default();
-                let base = node.children().next()?;
-                if node.child(K::GenericArgs).is_some() {
-                    return None;
-                }
-                if let Some((mode, _)) = target.receiver {
-                    if node.kind() != K::MethodCall {
-                        return None;
-                    }
-                    let borrow = match mode {
-                        Mode::Val => Tokens::default(),
-                        Mode::Mut => quote!("&mut"),
-                        Mode::Shr => quote!("&"),
-                    };
-                    let value = Tokens::capture_with(base, text, subst);
-                    first = quote!([borrow][value] ",");
-                } else if node.kind() != K::CallExpr
-                    || (base.index()..base.end_index())
-                        .any(|i| tree.node(i).kind() == K::GenericArgs)
-                {
-                    return None;
-                }
-                // Avoid replacing an enclosing expression over a second use.
-                if (at..node.end_index())
-                    .any(|i| uses.opens.contains(&i) || redirects.contains_key(&i))
-                    || redirects
-                        .keys()
-                        .any(|&i| (i..tree.node(i).end_index()).contains(&at))
-                {
-                    return None;
-                }
-                let open = args.children().next()?;
-                let actuals = Tokens::capture_with(args, text, |i| {
-                    if i == open.index() {
-                        return Some(quote!("("[first]));
-                    }
-                    if i == actual.index() {
-                        let value = Tokens::capture(actual, text);
-                        return Some(quote!([value][reborrow]));
-                    }
-                    subst(i)
-                });
-                redirects.insert(at, quote!([helper][actuals]));
-            }
-        }
+        let redirects = self.redirects(r, checked, id, site, &uses, subst)?;
         let mut target_args = quote!([types]);
         if let Some(a) = path.children().last()?.child(K::GenericArgs) {
             for arg in a.children().filter(|n| !n.is_token()) {
@@ -437,20 +565,22 @@ impl Chain<'_> {
             redirects.get(&i).map(|v| quote!([v])).or_else(|| subst(i))
         });
 
-        Some(new_fn)
+        decl.splice(&new_fn);
+        Some(decl)
     }
 }
 
 pub(super) fn expand(
     r: &Resolved,
     checked: &Checked,
-    site: FileId,
+    owner: &proverb_types::FnSig,
     body: &Body,
     at: u32,
     call: &BodyCall,
     pos: usize,
-) -> Option<Vec<Edit>> {
+) -> Option<Vec<(FileId, Edit)>> {
     let sigs = &checked.sigs;
+    let site = owner.file;
     let caller = r.world.file(site);
     let src = &caller.text;
     let node = caller.parsed.tree.node(at);
@@ -483,7 +613,7 @@ pub(super) fn expand(
         return None;
     };
     let method = &sigs.fns[method.0 as usize];
-    if method.logic || method.erase || method.receiver?.0 == Mode::Val || !method.needs.is_empty() {
+    if method.logic || method.erase || method.receiver?.0 == Mode::Val {
         return None;
     }
     let receiver = tf
@@ -574,6 +704,7 @@ pub(super) fn expand(
         target: bound.interface,
         queue: Vec::new(),
         names: HashMap::new(),
+        site,
         siblings: Vec::new(),
     };
     let name = chain.enqueue(signature.restated_by.unwrap_or(call.function), pos);
@@ -583,7 +714,13 @@ pub(super) fn expand(
         new_fn.splice(&chain.helper(r, checked, site, index, body)?);
         index += 1;
     }
+    let dispatch = !overrides(checked, signature.restated_by.unwrap_or(call.function)).is_empty();
     let mut siblings = chain.siblings;
+    let new_trait = if siblings.iter().any(|(file, _)| *file != site) {
+        quote!("pub"[new_trait])
+    } else {
+        new_trait
+    };
     let mut setup = Tokens::default();
     let mut first = Tokens::default();
     if let Some((mode, _)) = f.receiver {
@@ -612,8 +749,10 @@ pub(super) fn expand(
         } else {
             setup.splice(&quote!("let mut" [this] "=" [value] ";"));
         }
-        if siblings.is_empty() {
-            first.splice(&quote!([borrow][this] ","));
+        if !dispatch {
+            let marker = Tokens::ident(format!("{prefix}Types0"));
+            let evidence = receiver_types(r, checked, body, owner, call, &marker, site)?;
+            first.splice(&quote!([borrow][this] "," [evidence]));
         }
     } else if node.kind() != K::CallExpr {
         return None;
@@ -636,9 +775,6 @@ pub(super) fn expand(
     // later arguments. Preserve effects of the receiver and earlier args.
     let mut earlier = Vec::new();
     for arg in args.children().filter(|a| !a.is_token()).take(pos) {
-        if arg.kind() == K::ClosureExpr {
-            return None;
-        }
         let temp = Tokens::ident(format!("{prefix}Before{}", arg.index()));
         let value = Tokens::capture(arg, src);
         setup.splice(&quote!("let" [temp] "=" [value] ";"));
@@ -665,18 +801,18 @@ pub(super) fn expand(
         }
         None
     });
-    if siblings.is_empty() {
-        siblings.push((
-            at,
-            quote!("{" [setup] [name][actuals] "}"),
-            quote!([new_trait][new_fn]),
-        ));
+    let invoke = if dispatch {
+        quote!([this] "." [name])
     } else {
-        siblings.push((
+        name
+    };
+    siblings.push((
+        site,
+        (
             at,
-            quote!("{" [setup] [this] "." [name][actuals] "}"),
-            new_trait,
-        ));
-    }
+            quote!("{" [setup][invoke][actuals] "}"),
+            quote!([new_trait][new_fn]),
+        ),
+    ));
     Some(siblings)
 }

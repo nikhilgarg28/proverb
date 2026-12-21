@@ -61,8 +61,8 @@ for explicit signatures, nested calls and receiver captures.
 
 A closure literal can borrow for the duration of a call when the
 consumer invokes it directly or forwards it to another immediate
-consumer. Here `any` stops at 4. The loan ends
-when the call returns, so the caller can read `visited` immediately.
+consumer. Here `any` stops at 4. The loan ends when the call returns,
+so the caller can read `visited` immediately.
 This example returns 5.
 
 ```proverb
@@ -85,18 +85,37 @@ For example, the default `Iterator.fold` forwards the callback to
 `Iter.fold`, which invokes it once per item. A borrowed accumulator or
 configuration value stays borrowed throughout both calls.
 
-The compiler follows each use of the callback parameter through the
-resolved calls, including branches and recursive calls. Every use must
-either invoke the trait's single method or pass the callback as a direct
-argument to another checked consumer of the same trait. The compiler
-passes borrowed places separately and checks each reborrow with the
-ordinary argument rules.
+The compiler follows simple local moves, branches, recursive calls and
+method overrides. It passes borrowed places separately and checks each
+reborrow with the ordinary argument rules. This also works for the
+[reverse defaults](../../examples/iterators/tests/capabilities.prvb)
+on a custom `Back<A>` implementation.
 
-For now, use inferred call type arguments and a single inline callback
-bound. The compiler needs each consumer body. Forwarding through
-overridden methods and passing the callback through local aliases are
-still unsupported. A lazy adapter such as `map` stores its callback, even
-in `map(...).any(...)`, so use owned captures for the mapper.
+Every use must lead to an invocation or a checked consumer of the same
+single-method trait. The compiler needs the consumer bodies. A lazy
+adapter such as `map` stores its callback, even in `map(...).any(...)`,
+so use owned captures for the mapper. A direct loan cannot become a
+field or a return value.
+
+## Callback types and permissions
+
+For an anonymous callback passed to a trait bound, let the compiler infer
+its type. A generic forwarding function can name its own callback type
+and pass explicit arguments such as `either<T, F>(x, f, y)`. A function
+with a closure-typed parameter can take explicit arguments at the literal
+call site, as in `explicit_input<u32>(41u32, [&k] |x| x.wrapping_add(k))`.
+The written types constrain the call even when the closure borrows.
+
+A callback can use the permissions declared by its trait method. With a
+single associated permission such as `needs(&Self::Power)`, the accepting
+bound can fix the type. Otherwise the compiler infers a requirement from
+the callback body, including assertions and calls with known requirements.
+A pure callback needs `()`. The caller must supply the permission when
+the callback runs. See the [permission and storage tests](../../examples/iterators/tests/borrowed.prvb).
+
+An ordinary `fn(u32) -> u32` pointer can hold a captureless closure.
+The function has no environment or permission contract. See the
+[function pointer tests](../../examples/iterators/tests/callbacks.prvb).
 
 ## Cursor capabilities
 

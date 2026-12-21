@@ -30,10 +30,29 @@ pub(super) fn sites<'a>(
         .rev()
         .map(|j| tree.node(j))
         .find(|b| b.kind() == K::Block && b.end_index() > stmt.index())?;
-    let uses = resolved.files[file.0 as usize]
-        .uses
+    let refs = &resolved.files[file.0 as usize].uses;
+    let mut bindings = HashSet::from([name.index()]);
+    let mut moves = HashSet::new();
+    for i in stmt.end_index()..block.end_index() {
+        let n = tree.node(i);
+        if n.kind() == K::LetStmt
+            && n.child(K::Colon).is_none()
+            && let Some(path) = n.child(K::PathExpr)
+            && let Some(alias) = n.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+            && let Some(u) = refs.iter().find(|u| {
+                (path.index()..path.end_index()).contains(&u.at)
+                    && matches!(u.def,Def::Local(l) if bindings.contains(&l.decl))
+            })
+        {
+            bindings.insert(alias.index());
+            moves.insert(u.at);
+        }
+    }
+    let uses = refs
         .iter()
-        .filter(|u| matches!(u.def,Def::Local(l) if l.decl==name.index()))
+        .filter(|u| {
+            matches!(u.def,Def::Local(l) if bindings.contains(&l.decl)) && !moves.contains(&u.at)
+        })
         .map(|u| u.at)
         .collect::<HashSet<_>>();
     let calls = (stmt.end_index()..block.end_index())
@@ -137,7 +156,7 @@ pub(super) fn lower(
             .iter()
             .filter_map(|call| call.child(K::Args)?.children().next().map(|p| p.index()))
             .collect::<HashSet<_>>();
-        let target = Tokens::capture(name, src);
+
         // A generic consumer supplies a stronger signature than a bare
         // call. Use its method for both forms, with one environment.
         let context = body
@@ -167,7 +186,13 @@ pub(super) fn lower(
                 if targets.contains(&at) {
                     return Some(quote!([qualified]));
                 }
-                opens.contains(&at).then(|| quote!("(" [mode] [target] ","))
+                let call = calls.iter().find(|call| {
+                    call.child(K::Args)
+                        .and_then(|a| a.children().next())
+                        .is_some_and(|open| open.index() == at)
+                })?;
+                let target = Tokens::capture(call.children().next()?, src);
+                Some(quote!("(" [mode] [target] ","))
             });
             return Some((block.index(), expanded, decl));
         }
@@ -337,7 +362,10 @@ pub(super) fn lower(
             (quote!("type Output;"), quote!("Self::Output"))
         };
         let cb = Tokens::ident(format!("{prefix}F"));
-        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "; }");
+        // The binding creates the environment. The permission is borrowed
+        // on each invocation, including calls through forwarded aliases.
+        let power = Tokens::ident(format!("{prefix}Power"));
+        let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
         // Supply explicit type evidence without giving the caller a name
         // for the callback type. The witness has zero runtime fields.
         let mut witness = Tokens::default();
@@ -363,10 +391,11 @@ pub(super) fn lower(
             None
         });
         let borrow = if mutable { quote!("&mut") } else { quote!("&") };
-        let forward = quote!("[" [borrow] [target] "," [args] "] |" [forward_params] "|" [target] "." [invoke] "(" [args] [forward_args] ")");
         let start = stmt.children().next()?.index();
         let replacement = Tokens::capture_with(block, src, |at| {
             if forwards.contains(&at) {
+                let target = Tokens::capture(tree.node(at), src);
+                let forward = quote!("[" [borrow] [target] "," [args] "] |" [forward_params] "|" [target] "." [invoke] "(" [args] [forward_args] ")");
                 return Some(quote!([forward]));
             }
             if at == start {
@@ -381,6 +410,7 @@ pub(super) fn lower(
                 return Some(Tokens::default());
             }
             if targets.contains(&at) {
+                let target = Tokens::capture(tree.node(at), src);
                 return Some(quote!([target] "." [invoke]));
             }
             if !args.is_empty() && opens.contains(&at) {
