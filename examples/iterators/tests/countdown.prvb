@@ -293,3 +293,19 @@ fn borrowed_consumer_on_custom_cursor() needs(Abort) {
     assert(cursor.next() == Some(3u32));
     assert(cursor.all([& limit] |x| x < limit));
 }
+
+#[test]
+fn borrowed_through_iterator_defaults() needs(Abort) {
+    let mut visited = 0u32;
+    let cursor = Countdown { remaining: 4 };
+    cursor
+        .for_each(
+            [& mut visited] |x| {
+                visited = visited.wrapping_add(x);
+            },
+        );
+    assert(visited == 10u32);
+    let cursor = Countdown { remaining: 3 };
+    let sum = cursor.fold(0u32, [& visited] |acc, n| acc.wrapping_add(n).wrapping_add(visited));
+    assert(sum == 36u32);
+}

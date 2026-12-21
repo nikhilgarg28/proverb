@@ -60,7 +60,8 @@ for explicit signatures, nested calls and receiver captures.
 ## Borrowing in generic calls
 
 A closure literal can borrow for the duration of a call when the
-consumer only invokes it directly. Here `any` stops at 4. The loan ends
+consumer invokes it directly or forwards it to another immediate
+consumer. Here `any` stops at 4. The loan ends
 when the call returns, so the caller can read `visited` immediately.
 This example returns 5.
 
@@ -80,15 +81,22 @@ fn main() -> u32 {
 The same rule works for [user-defined generic functions](../../examples/iterators/tests/borrowed.prvb)
 and [custom iterators](../../examples/iterators/tests/countdown.prvb).
 A named closure still holds its captures for the enclosing block.
-The compiler checks the consumer body for direct calls to the callback
-trait's single method. It passes borrowed places separately and checks
-each reborrow with the ordinary argument rules.
+For example, the default `Iterator.fold` forwards the callback to
+`Iter.fold`, which invokes it once per item. A borrowed accumulator or
+configuration value stays borrowed throughout both calls.
+
+The compiler follows each use of the callback parameter through the
+resolved calls, including branches and recursive calls. Every use must
+either invoke the trait's single method or pass the callback as a direct
+argument to another checked consumer of the same trait. The compiler
+passes borrowed places separately and checks each reborrow with the
+ordinary argument rules.
 
 For now, use inferred call type arguments and a single inline callback
-bound. The compiler needs the body and cannot follow forwarding through
-another generic function or overrides spread across modules. A lazy
-adapter such as `map` stores its callback, even in `map(...).any(...)`,
-so use owned captures for the mapper.
+bound. The compiler needs each consumer body. Forwarding through
+overridden methods and passing the callback through local aliases are
+still unsupported. A lazy adapter such as `map` stores its callback, even
+in `map(...).any(...)`, so use owned captures for the mapper.
 
 ## Cursor capabilities
 
