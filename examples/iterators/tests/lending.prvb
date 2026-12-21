@@ -14,10 +14,22 @@ fn pair(a: u32, b: u32) -> (u32, u32) {
 #[test]
 fn shared_scope_ends_before_the_next_argument() needs(Abort) {
     let mut x = 20u32;
-    let first = pair(using x.lend() as r { r.get() }, bump(&mut x));
+    let first =
+        pair(
+            using x.lend() as r {
+                r.get()
+            },
+            bump(&mut x),
+        );
     assert(first.0 == 20u32);
     assert(first.1 == 21u32);
-    let second = pair(bump(&mut x), using x.lend() as r { r.get() });
+    let second =
+        pair(
+            bump(&mut x),
+            using x.lend() as r {
+                r.get()
+            },
+        );
     assert(second.0 == 22u32);
     assert(second.1 == 22u32);
 }
@@ -34,7 +46,16 @@ fn shared_scope_covers_the_reduction() needs(Abort) {
 #[test]
 fn callback_opens_its_own_scope() needs(Abort) {
     let numbers = 1u32..4u32;
-    assert(numbers.iter().map(|n| using n.lend() as r { r.get() }).sum() == 6u32);
+    assert(
+        numbers.iter()
+            .map(
+                |n| using n.lend() as r {
+                    r.get()
+                },
+            )
+            .sum()
+            == 6u32,
+    );
 }
 
 #[test]
@@ -155,11 +176,17 @@ fn loop_models_a_borrowed_item_and_its_adapter() needs(Abort) {
     assert(bump(&mut x) == 22u32);
 }
 
-struct Flag { value: bool, ignored: bool }
+struct Flag {
+    value: bool,
+    ignored: bool,
+}
 
 impl Model for Flag {
     type M = bool;
-    logic fn model(s: Snap<Self>) -> bool { s.value }
+
+    logic fn model(s: Snap<Self>) -> bool {
+        s.value
+    }
 }
 
 #[test]
@@ -236,11 +263,10 @@ fn chained_maps_keep_each_live_permission() needs(Abort) {
     let b = 9u32;
     using a.lend() as r {
         using b.lend() as s {
-            let total = xs.iter()
-                .map([r] |x| x.wrapping_add(r.get()))
-                .map([s] |x| x.wrapping_add(s.get()))
-                .map(|x| x)
-                .sum();
+            let total =
+                xs.iter().map([r] |x| x.wrapping_add(r.get())).map([s] |x| x.wrapping_add(s.get()))
+                    .map(|x| x)
+                    .sum();
             assert(total == 41u32);
         }
     }
@@ -252,7 +278,8 @@ fn one_mapper_reads_two_references() needs(Abort) {
     let b = 20u32;
     using a.lend() as r {
         using b.lend() as s {
-            let mut mapped = once(3u32).map([r, s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()));
+            let mut mapped =
+                once(3u32).map([r, s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()));
             assert(mapped.next() == Some(42u32));
             assert(mapped.next() == None);
         }
