@@ -22,6 +22,39 @@ pub fn with_source<I, R>(
     let sources = PackageSource::from_example(source);
     let parsed = parse_all(&sources, workers);
     let resolved = resolve_beside(&prefix.resolved, sources, parsed, workers);
+    with_resolved(resolved, target, workers, interface, inspect)
+}
+
+/// Check a current single-file program with its declared module visibility.
+pub fn with_script<I, R>(
+    source: &str,
+    target: Target,
+    workers: usize,
+    interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
+    inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
+) -> Result<R, String> {
+    let script =
+        proverb_resolve::organization::read_embedded_script("example", source, &Default::default())
+            .map_err(|e| e.to_string())?;
+    let resolved = proverb_resolve::resolve_organized_beside(
+        &proverb_sysroot::prefix(target).resolved,
+        vec![script.source],
+        script.parsed,
+        script.modules.into_iter().map(Some).collect(),
+        vec![Default::default()],
+        workers,
+    );
+    with_resolved(resolved, target, workers, interface, inspect)
+}
+
+fn with_resolved<I, R>(
+    resolved: proverb_resolve::Resolved,
+    target: Target,
+    workers: usize,
+    interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
+    inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
+) -> Result<R, String> {
+    let prefix = proverb_sysroot::prefix(target);
     if resolved.errors() != 0 {
         return Err(resolved.render());
     }
