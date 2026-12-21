@@ -961,6 +961,9 @@ impl<A,I: Source<Item = A>> Source for Wrap<A,I> {
     type Item = A;
     logic fn seen(x: Snap<A>) -> Prop { I::seen(x) }
 }
+// Source does not fix Item on the supertrait edge.
+trait Derived: Source {}
+impl<A,I: Source<Item = A>> Derived for Wrap<A,I> {}
 "#,
         )
         .unwrap();

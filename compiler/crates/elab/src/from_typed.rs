@@ -5455,7 +5455,13 @@ impl Types<'_> {
                 }
                 let snapshot = if n == RECEIVER_SNAPSHOT {
                     c::TmTree::Var { x: recv.into() }
-                } else if argument_snapshot(n).is_some() || assoc_snapshot(n).is_some() {
+                } else if argument_snapshot(n).is_some()
+                    || assoc_snapshot(n).is_some_and(|m| {
+                        // A supertrait with an open output obtains its
+                        // snapshot from the selected implementation.
+                        recv != "Self" || b.bindings.iter().any(|(a, _)| a == m)
+                    })
+                {
                     self.assoc_term(node, recv, path, &b.args, n)?
                 } else {
                     continue;
