@@ -116,18 +116,18 @@ pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
 // The only access through a pointer (`ptr.via`): built in, lowered to the
 // pointer itself.
 impl<T: ?Discard> Ptr<T> {
+    #[attr(Lang { item: "mem.via" })]
     pub fn via<a: Loc, P: ?Discard + Place<T, a>>(self, c: &P) -> (e: &T)
         needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
-        gives(@(snap!(e) === P::value(snap!(c), r)))
-    { .. }
+        gives(@(snap!(e) === P::value(snap!(c), r)));
 
+    #[attr(Lang { item: "mem.via_mut" })]
     pub fn via_mut<a: Loc, P: ?Discard + PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
         needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
         gives(
             @(snap!(e) === P::value(snap!(c), r)),
             @(snap!(final!(c)) === P::set(snap!(c), snap!(final!(e)))),
-        )
-    { .. }
+        );
 }
 
 // The whole of a cell. The design writes it as the literal `1`; until
