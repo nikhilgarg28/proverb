@@ -120,12 +120,6 @@ pub(super) const MEMORY: &[&str] = &[
     "Store.pi",
     "Plain.sigma",
     "Store.sigma",
-    "Plain.sigma_prop",
-    "Store.sigma_prop",
-    "Plain.prop_sigma",
-    "Store.prop_sigma",
-    "Plain.prop_pi",
-    "Store.prop_pi",
 ];
 
 fn memory(name: &str) -> bool {
@@ -157,36 +151,6 @@ fn memory_signature(name: &str) -> T {
             ),
         )
     };
-    // `(A : Prop) (B : A -> Type), (forall x : A, class (B x)) -> class
-    // (former A B)`: over a proposition (a proof field, a marker)
-    let prop_former = |class: fn(T) -> T, build: T| {
-        pi(
-            "A",
-            T::Sort(0),
-            pi(
-                "B",
-                arrow(v("A"), ty.clone()),
-                arrow(pi("x", v("A"), class(app(v("B"), v("x")))), class(build)),
-            ),
-        )
-    };
-    // `(A : Type) (B : A -> Prop), class A -> class (PSigma A B)`: a value
-    // with a proof about it
-    let sigma_prop = |class: fn(T) -> T| {
-        pi(
-            "A",
-            ty.clone(),
-            pi(
-                "B",
-                arrow(v("A"), T::Sort(0)),
-                arrow(
-                    class(v("A")),
-                    class(apps(T::C("PSigma", vec![1, 0]), [v("A"), v("B")])),
-                ),
-            ),
-        )
-    };
-    let prop_sigma = || apps(T::C("PSigma", vec![0, 1]), [v("A"), v("B")]);
     let function = || pi("x", v("A"), app(v("B"), v("x")));
     let sigma = || apps(T::C("PSigma", vec![1, 1]), [v("A"), v("B")]);
     match name {
@@ -222,12 +186,6 @@ fn memory_signature(name: &str) -> T {
         "Store.pi" => former(plain, store, store, function()),
         "Plain.sigma" => former(plain, plain, plain, sigma()),
         "Store.sigma" => former(store, store, store, sigma()),
-        "Plain.sigma_prop" => sigma_prop(plain),
-        "Store.sigma_prop" => sigma_prop(store),
-        "Plain.prop_sigma" => prop_former(plain, prop_sigma()),
-        "Store.prop_sigma" => prop_former(store, prop_sigma()),
-        "Plain.prop_pi" => prop_former(plain, function()),
-        "Store.prop_pi" => prop_former(store, function()),
         _ => unreachable!("not in the memory prelude"),
     }
 }

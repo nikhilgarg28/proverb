@@ -1439,8 +1439,7 @@ def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
   types.flatMap fun (a, T) => match T with
     | .param b =>
       if a == b then [] else
-        [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b)),
-         (storeName a, .var (storeName b))]
+        [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b))]
     | _ => []
 
 /-- The bounds a bound `b` on the receiver `T` brings: `b` and,

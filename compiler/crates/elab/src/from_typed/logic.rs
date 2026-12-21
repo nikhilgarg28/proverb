@@ -2647,12 +2647,6 @@ impl Types<'_> {
                         "a class bound on something other than a type parameter",
                     );
                 };
-                // every run-time parameter's own hypothesis (`logic.store`)
-                if class == "Store" && !self.logic_generic(a) {
-                    return Ok(c::TmTree::Var {
-                        x: k::store_name(a),
-                    });
-                }
                 let index = self.bound_index(node, a, tr, &by.args)?;
                 Ok(c::TmTree::Var {
                     x: k::dict_name(a, &k::slot_trait(class, index)),
