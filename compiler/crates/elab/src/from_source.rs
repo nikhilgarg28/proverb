@@ -1442,6 +1442,37 @@ fn inspect(x: u8) {
     }
 
     #[test]
+    fn tuple_result_index_binds_earlier_component_in_expressions() {
+        let source = r#"struct Packet<n: Nat> { value: u8 }
+logic fn next(x: Nat) -> Nat { x }
+fn pair() -> (a: Nat, b: Nat, p: Packet<{next(a)}>) {
+    loop {}
+}"#;
+        for (text, index) in [
+            (source.to_owned(), 1),
+            (source.replace("next(a)", "next(b)"), 0),
+        ] {
+            let (mut st, p) = unfilled_example(&text);
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(name, _)| name.ends_with("::pair"))
+                .unwrap();
+            let c::FnResult::Owned {
+                ty: c::Ty::Tuple { elems, .. },
+            } = &sig.ret
+            else {
+                panic!()
+            };
+            let c::Ty::Named { indices, .. } = &elems[2] else {
+                panic!()
+            };
+            let (_, args) = c::terms::mk::spine(&st, indices[0]);
+            assert_eq!(args, [c::terms::mk::bound(&mut st, index)]);
+        }
+    }
+
+    #[test]
     fn indexed_snapshot_result_and_literal_bind_the_same_length() {
         let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
 logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {

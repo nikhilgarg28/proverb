@@ -5918,7 +5918,26 @@ impl Types<'_> {
                 t::Mode::Val => c::FnResult::Owned {
                     ty: match split {
                         Some(layout) => layout.runtime_type(self, st, node)?,
-                        None => self.ty_in(st, node, f.ret, Some(&mut in_sig))?,
+                        None => {
+                            let mut ty = self.ty_in(st, node, f.ret, Some(&mut in_sig))?;
+                            // A direct tuple index uses $component0.j. A compound
+                            // expression such as next(a) still refers to the earlier
+                            // result by its local name. Scope it at the same depth.
+                            if let c::Ty::Tuple { elems, .. } = &mut ty
+                                && elems.len() == f.result_parts.len()
+                            {
+                                for (i, elem) in elems.iter_mut().enumerate().skip(1) {
+                                    let earlier = f.result_parts[..i]
+                                        .iter()
+                                        .rev()
+                                        .enumerate()
+                                        .map(|(j, id)| (st.sym(&names[id.0 as usize]), j as u32))
+                                        .collect::<Vec<_>>();
+                                    *elem = bind_ty(st, elem.clone(), &earlier, 0);
+                                }
+                            }
+                            ty
+                        }
                     },
                 },
                 _ if !f.ret_places.is_empty() => {
