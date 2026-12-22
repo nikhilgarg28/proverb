@@ -716,6 +716,12 @@ suffix. The suffix length plus the cut equals the input length. The
 result is a slice with a checked length. Rust's fixed-size array reference
 would additionally require an array projection and compatible layout.
 
+Releasing `first_chunk_mut` preserves the parent length. When the returned
+chunk still has length `cut`, reading that prefix back gives exactly its
+final snapshots, including for an empty or full prefix. This follows from
+the splice equation. The condition matters because the release proof must
+handle arbitrary replacement snapshots.
+
 ```
 pub fn reverse<T: ?Discard + Model>(s: &mut [T])
     gives(
@@ -764,6 +770,12 @@ pub fn first_chunk_mut<T: ?Discard>(s: &mut [T], cut: usize) -> (chunk: &mut [T]
         @(chunk === s[..cut]),
         @(final!(s) === s.splice(0, cut, final!(chunk))),
         @(chunk.len() === cut),
+        @(final!(s).len() === s.len()),
+        @(
+            final!(chunk).len() === cut
+                ==> take_list(cut, snapshots<T>(snap!(final!(s))))
+                    === snapshots<T>(snap!(final!(chunk)))
+        ),
     )
 
 pub fn split_first_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T], rest: &[T])
