@@ -4095,6 +4095,14 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       expect n result exp
       return result
   if name == "to_bits" then
+    -- Snapshot projection preserves all IEEE bits and the word bound.
+    if let .snap (.float w) := ← shallow rt then
+      if w == 32 || w == 64 then
+        checkBuiltinArgs n
+        args n #[]
+        let r := Ty.snap (.int (if w == 32 then "u32" else "u64"))
+        expect n r exp
+        return r
     if let .float w := ← shallow rt then
       checkBuiltinArgs n
       args n #[]
