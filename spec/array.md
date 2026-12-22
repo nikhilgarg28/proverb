@@ -117,7 +117,46 @@ reference may escape the scope.
 
 ```
 impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
-    pub fn iter(self) -> Iter<Scoped<k, Ref<k, T>, Refs<k, Ref<k, [T]>>>, Ref<k, T>>
+    pub fn iter(self) -> (it: Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>)
+        gives(@(it.source.source === self), @(it.source.pos === 0))
+}
+```
+
+Both cursors use [checked slice projections](lifetime-projections.md).
+The shared cursor implements `Iterator` and `FusedIterator` directly.
+Its public state is
+
+    pub struct Refs<k: Lifetime, R> {
+        pub source: R,
+        pub pos: usize,
+    }
+
+For `Refs<k, Ref<k, [T]>>`, the item is `Ref<k, T>` and the permission
+is `Alive<k>`. The iterator starts at zero on the given capture.
+The loop relation preserves the capture and never decreases the position.
+Each step preserves the capture. Below its length, the step returns
+`Some` with the element model at the previous position and advances
+exactly once. At or past its length the step returns `None` and leaves
+the position unchanged. This covers even a manually initialized cursor
+past the end. Editing the public state starts a new traversal.
+The cursor also implements `Generate` with the same operation.
+A client can use `explain_step` to recover the underlying facts from
+the iterator contract without opening the implementation.
+
+```
+impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Ref<k, T>>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        b.source === a.source && b.pos <= a.pos && match item {
+            None => length(b.source) <= b.pos && a.pos === b.pos,
+            Some(x) => b.pos < length(b.source) && a.pos === b.pos + 1 &&
+                (forall |h: @(b.pos < length(b.source))| x === read_at(b.source, b.pos, h)),
+        }
+    )
 }
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
@@ -128,14 +167,14 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
 }
 ```
 
-Both generators use [checked slice projections](lifetime-projections.md).
-The shared generator advances its position only within bounds. The
-exclusive generator removes the remaining handle before splitting it.
+The exclusive generator removes the remaining handle before splitting it.
 A successful step leaves only the suffix in the cursor. An empty suffix
 ends the iteration, and subsequent calls continue to return None.
-The `Scoped<k, A, F>` adapter implements `Iterator<Item = A, Needs = Alive<k>>`
-for a generator with the same output and permission. Like `from_fn`, its
-general step and loop contracts give no element or progress facts.
+Its state is private. The `Scoped<k, A, F>` adapter implements
+`Iterator<Item = A, Needs = Alive<k>>` for a generator with the same
+output and permission. Its general step and loop contracts give no
+element or progress facts.
+
 A loop consumes the iterator in `for x in r.iter()` or
 `for mut x in r.iter_mut()`. Use `for mut x in &mut it` to resume an
 iterator in place. The handle itself has no cursor position.
