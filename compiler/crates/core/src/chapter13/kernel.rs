@@ -25,6 +25,14 @@ use proverb_store::terms::{Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// How a field type refers to the preceding fields of its record.
+#[derive(Clone, Copy)]
+enum FieldScope {
+    Named,
+    Bound,
+    Snapshot(Tm),
+}
+
 /// Type and term arguments for the parameters of a signature.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inst {
@@ -3023,7 +3031,7 @@ impl<'p> Kernel<'p> {
     }
 
     /// The fields of `d` at type arguments and indices
-    /// (`StructDecl.fieldsAt`). With `bound` ([`fields_bound`]), field `j`
+    /// (`StructDecl.fieldsAt`). With `FieldScope::Bound` ([`fields_bound`]), field `j`
     /// is under the binders of the `j` fields before it, which an argument
     /// written outside is not.
     #[allow(clippy::too_many_arguments)]
@@ -3035,7 +3043,7 @@ impl<'p> Kernel<'p> {
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
-        bound: bool,
+        scope: FieldScope,
     ) -> Option<Vec<(String, Ty)>> {
         let sigma: Vec<(String, Ty)> = d
             .type_params
@@ -3069,7 +3077,7 @@ impl<'p> Kernel<'p> {
                 .enumerate()
                 .map(|(j, (f, t))| {
                     let lifted: Vec<(String, Tm)>;
-                    let s = if bound && j > 0 {
+                    let s = if matches!(scope, FieldScope::Bound) && j > 0 {
                         lifted = s
                             .iter()
                             .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
@@ -3077,6 +3085,21 @@ impl<'p> Kernel<'p> {
                         &lifted
                     } else {
                         &s
+                    };
+                    let mut at;
+                    let s = if let FieldScope::Snapshot(root) = scope {
+                        // Substitute siblings and arguments simultaneously.
+                        // A caller index can have the name of a field, and
+                        // a projection can mention an outer index variable.
+                        at = Vec::with_capacity(j + s.len());
+                        for (name, _) in &d.fields[..j] {
+                            let value = self.part(st, &root, &RProj::Field(name.clone()));
+                            at.push((name.clone(), value));
+                        }
+                        at.extend_from_slice(s);
+                        &at
+                    } else {
+                        s
                     };
                     (f.clone(), t.subst(st, &types, s))
                 })
@@ -3207,7 +3230,8 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields = self.fields_at(st, &image, &model, d, args, indices, true)?;
+                let fields =
+                    self.fields_at(st, &image, &model, d, args, indices, FieldScope::Bound)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -3510,7 +3534,8 @@ impl<'p> Kernel<'p> {
             let m = d.model.as_ref()?;
             let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
             let bound = fields_bound(st, d);
-            let fields = self.fields_at(st, &image, &model, &bound, args, indices, true)?;
+            let fields =
+                self.fields_at(st, &image, &model, &bound, args, indices, FieldScope::Bound)?;
             let mut parts = args_m;
             for (name, u) in fields {
                 let f = self.model_fn_fuel(st, fuel, &u);
@@ -3634,6 +3659,53 @@ impl<'p> Kernel<'p> {
         mk::lam(st, domain, body)
     }
 
+    /// Field types at a particular snapshot. Keep caller names free,
+    /// including names that coincide with a dependent field binder.
+    pub fn fields_at_snapshot(
+        &self,
+        st: &mut Store,
+        t: &Ty,
+        root: Tm,
+    ) -> Option<Vec<(String, Ty)>> {
+        match t {
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => {
+                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                self.fields_at(
+                    st,
+                    &|st, t| self.image(st, t),
+                    &|st, t| self.model_image(st, t),
+                    d,
+                    args,
+                    indices,
+                    FieldScope::Snapshot(root),
+                )
+            }
+            Ty::Tuple { elems, .. } => Some(
+                elems
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| {
+                        let ty = u.map_free(st, 0, &mut |st, j, depth| {
+                            if (j as usize) < i {
+                                let name = (i - 1 - j as usize).to_string();
+                                let part = self.part(st, &root, &RProj::Field(name));
+                                super::terms::shift(st, part, depth)
+                            } else {
+                                mk::bound(st, j - i as u32 + depth)
+                            }
+                        });
+                        (i.to_string(), ty)
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
     /// The fields of a struct type.
     pub fn fields_of_named(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
@@ -3650,7 +3722,7 @@ impl<'p> Kernel<'p> {
                     d,
                     args,
                     indices,
-                    false,
+                    FieldScope::Named,
                 )
             }
             _ => None,

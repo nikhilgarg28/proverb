@@ -30,6 +30,7 @@ use proverb_typed as t;
 
 mod arrays;
 mod binding;
+pub mod place_frame;
 mod common;
 
 /// The places a join point lists, as the core writes them: none of their

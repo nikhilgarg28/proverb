@@ -1868,6 +1868,89 @@ impl Get for S {
     }
 
     #[test]
+    fn projected_heap_claims_follow_declarations_through_box() {
+        use crate::from_typed::place_frame::Projection;
+        use c::terms::mk;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        let p = c::Program {
+            structs: env.adts.0.clone(),
+            enums: env.adts.1.clone(),
+            ..Default::default()
+        };
+        let k = c::kernel::Kernel::new(&mut st, &p);
+        let heap = c::Ty::Named {
+            name: "std::heap::Heap".into(),
+            args: vec![],
+            indices: vec![],
+        };
+        let root = mk::var(&mut st, "permission");
+        let addr = mk::var(&mut st, "address");
+        let frac = mk::var(&mut st, "fraction");
+        let count = mk::var(&mut st, "count");
+        for (name, indices, slot, operation) in [
+            ("std::heap::Grant", vec![addr, frac], "slot", "cell_of"),
+            (
+                "std::heap::Grants",
+                vec![addr, count, frac],
+                "slots",
+                "run_of",
+            ),
+            ("std::boxed::Initialized", vec![addr], "slot", "cell_of"),
+        ] {
+            let ty = c::Ty::Named {
+                name: name.into(),
+                args: vec![c::Ty::Bool],
+                indices,
+            };
+            let Some(Projection::Record { fields, .. }) =
+                env.place_projection(&k, &mut st, &heap, &ty, root)
+            else {
+                panic!("no projection for {name}");
+            };
+            let (fields, owner) = if name == "std::boxed::Initialized" {
+                let Projection::Record { fields: inner, .. } = &fields[0].1 else {
+                    panic!()
+                };
+                assert!(matches!(
+                    fields[1].1,
+                    Projection::Keep(c::Ty::Logical { .. }, _)
+                ));
+                (inner, mk::field(&mut st, root, "grant"))
+            } else {
+                (&fields, root)
+            };
+            let Projection::Claim(stake) = fields.last().unwrap().1 else {
+                panic!("no claim for {name}")
+            };
+            assert!(
+                fields[..fields.len() - 1]
+                    .iter()
+                    .all(|(_, p)| *p == Projection::Erased)
+            );
+            let tree = c::tree::tree(&st, stake);
+            let c::TmTree::App { f, a } = tree else {
+                panic!()
+            };
+            let sel = mk::field(&mut st, owner, slot);
+            assert_eq!(*a, c::tree::tree(&st, sel));
+            let c::TmTree::App { f, a } = *f else {
+                panic!()
+            };
+            assert_eq!(*a, c::tree::tree(&st, addr));
+            let mut head = &*f;
+            while let c::TmTree::App { f, .. } = head {
+                head = f;
+            }
+            assert_eq!(*head, c::tree::c(&format!("std::heap::{operation}"), &[]));
+        }
+    }
+
+    #[test]
     fn semantic_claim_rules_require_the_erased_holding_declaration() {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
