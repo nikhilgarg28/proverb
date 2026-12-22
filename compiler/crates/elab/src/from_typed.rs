@@ -1597,8 +1597,15 @@ impl Env {
     /// A value of the type exists only in checking.
     fn logical(&self, d: &t::TypedDecl, ty: t::TyId) -> bool {
         match d.ty(ty) {
-            // a snapshot is a logical value (`types.logical.snapshot`)
-            t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Proof(_) | t::Ty::Snap(_) => true,
+            // A snapshot and a logical function both erase. In particular
+            // an arrow field destructured from a runtime record is a term,
+            // just as in the field's Core type.
+            t::Ty::Nat
+            | t::Ty::IntLogic
+            | t::Ty::Prop
+            | t::Ty::Proof(_)
+            | t::Ty::Snap(_)
+            | t::Ty::Arrow { .. } => true,
             t::Ty::Adt { path, .. } => {
                 let path = d.path_of(*path);
                 self.perms.contains(path) || self.logical_adts.contains_key(path)

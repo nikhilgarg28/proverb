@@ -8841,6 +8841,55 @@ fn main() {}
 }
 
 #[test]
+fn restore_a_refinement_while_moving_two_foreign_holdings() {
+    let w = Workspace::new();
+    // Use only foundation. The check must reach linearity and proof replay.
+    fs::create_dir(w.0.join("empty")).unwrap();
+    w.write("empty/lib.prvb", "");
+    let std = w.0.join("empty");
+    let source = r#"use foundation::corp::{Corp, Holding};
+use foundation::perm::Charter;
+
+#[derive(!Discard)]
+struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
+    bits: u32,
+    permission: Holding<S, K, x>,
+    lease: Holding<U, L, y>,
+    history: S -> U -> Prop,
+}
+
+#[derive(!Discard)]
+struct Live<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
+    bits: u32,
+    permission: Holding<S, K, x>,
+    lease: Holding<U, L, y>,
+    history: S -> U -> Prop,
+    valid: @(bits !== 0),
+}
+
+fn restore<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    input: Ticket<S, K, U, L, x, y>
+) -> (out: Live<S, K, U, L, x, y>)
+    needs(valid: @(input.bits !== 0))
+    gives(@(out.bits === input.bits), @(out.history === input.history))
+{
+    let Ticket { bits, permission, lease, history } = input;
+    Live { bits, permission, lease, history, valid }
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&[
+        "check",
+        "--std",
+        std.to_str().unwrap(),
+        "--loose",
+        "main.prvb",
+    ]));
+}
+
+#[test]
 fn nested_mutable_place_keeps_the_issuing_corp() {
     let w = Workspace::new();
     let source = r#"use foundation::logical::len;

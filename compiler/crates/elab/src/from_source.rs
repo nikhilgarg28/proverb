@@ -1504,6 +1504,21 @@ fn inspect<T>(b: &Bag<T>) -> (v: &T) {
     }
 
     #[test]
+    fn move_an_erased_function_and_restore_a_proof_field() {
+        let source = r#"struct Packet { bits: u32, history: Nat -> Prop }
+struct Live { bits: u32, history: Nat -> Prop, valid: @(bits !== 0) }
+fn restore(input: Packet) -> (out: Live)
+    needs(valid: @(input.bits !== 0))
+    gives(@(out.bits === input.bits), @(out.history === input.history))
+{
+    let Packet { bits, history } = input;
+    Live { bits, history, valid }
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("input.bits !== 0", "input.bits === 0")).is_err());
+    }
+
+    #[test]
     fn borrowed_field_infers_opaque_sibling_from_snapshot() {
         let source = r#"#[derive(Logical, Copy)]
 struct Key { id: Nat }
