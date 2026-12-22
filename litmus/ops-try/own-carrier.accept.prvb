@@ -1,0 +1,79 @@
+//~ question: Can a user type with two failures implement `Try` and use `?`?
+//~ spec: ops.try.trait, ops.try.laws, gen.trait.contract.restate
+
+use std::logical::ModelOf;
+use std::ops::{Branch, Try};
+
+pub enum Attempt<T: ?Discard> {
+    Done(T),
+    Cancelled,
+    Failed(u32),
+}
+
+pub enum Stop {
+    Cancelled,
+    Failed(u32),
+}
+
+impl<T: ?Discard> Try for Attempt<T> {
+    type Output = T;
+    type Residual = Stop;
+
+    logic fn from_branch(b: ModelOf<Branch<T, Stop>>) -> ModelOf<Self> {
+        match b {
+            Branch::Continue(x) => Attempt::Done(x),
+            Branch::Break(stop) => match stop {
+                Stop::Cancelled => Attempt::Cancelled,
+                Stop::Failed(e) => Attempt::Failed(e),
+            },
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, Stop>) gives(@(self === unfold!(Self::from_branch(b)))) {
+        match self {
+            Attempt::Done(x) => Branch::Continue(x),
+            Attempt::Cancelled => Branch::Break(Stop::Cancelled),
+            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),
+        }
+    }
+
+    fn from_output(x: T) -> (r: Self) gives(@(r === unfold!(Self::from_branch(Branch::Continue(x))))) {
+        Attempt::Done(x)
+    }
+
+    fn from_residual(x: Stop) -> (r: Self) gives(@(r === unfold!(Self::from_branch(Branch::Break(x))))) {
+        match x {
+            Stop::Cancelled => Attempt::Cancelled,
+            Stop::Failed(e) => Attempt::Failed(e),
+        }
+    }
+}
+
+fn step(n: u32) -> Attempt<u32> {
+    if n == 0u32 {
+        Attempt::Cancelled
+    } else if n > 9u32 {
+        Attempt::Failed(n)
+    } else {
+        Attempt::Done(n)
+    }
+}
+
+fn positive(input: Attempt<u32>) -> Attempt<bool> {
+    let before = model!(input);
+    let n = input?;
+    prove!(before === Attempt::Done(n));
+    Attempt::Done(n > 0u32)
+}
+
+fn f(n: u32) -> u32 {
+    match positive(step(n)) {
+        Attempt::Done(yes) => if yes { 1u32 } else { 2u32 },
+        Attempt::Cancelled => 3u32,
+        Attempt::Failed(e) => e,
+    }
+}
+
+//~ run: f(4u32) => 1
+//~ run: f(0u32) => 3
+//~ run: f(12u32) => 12

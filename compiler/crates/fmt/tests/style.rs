@@ -79,6 +79,26 @@ fn f() {
 ");
 }
 
+/// `try` breaks as any block, and an empty one closes on its line.
+#[test]
+fn try_blocks() {
+    golden(
+        "fn f(a:Option<u32>)->Option<u32>{let r:Option<u32>=try{let x#(h)=a  ?;x};let s:Option<()>=try{};r?;try{1u32}}",
+        r"fn f(a: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try {
+        let x # (h) = a?;
+        x
+    };
+    let s: Option<()> = try {};
+    r?;
+    try {
+        1u32
+    }
+}
+",
+    );
+}
+
 /// A rewrite that fits stays on one line; one that does not breaks before
 /// `=>` and before the `by` of its proof (`logic.rewrite.by`).
 #[test]

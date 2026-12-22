@@ -1,0 +1,103 @@
+//~ question: Can `e?` be written wherever its value can: a receiver, an operand, a condition, what a `match` takes apart?
+//~ spec: ops.try
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn small(n: u32) -> Option<u32> {
+    if n < 10u32 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn receiver(n: u32) -> Option<u32> {
+    Some(small(n)?.wrapping_add(1u32))
+}
+
+fn operands(a: u32, b: u32) -> Option<bool> {
+    Some(small(a)? < small(b)?)
+}
+
+fn condition(a: u32) -> Option<u32> {
+    if small(a)? == 3u32 && small(a)? != 4u32 {
+        return Some(30u32);
+    }
+    Some(small(a)?)
+}
+
+fn taken_apart(a: Option<Option<u32>>) -> Option<u32> {
+    let first = match a? {
+        Some(n) => n,
+        None => 50u32,
+    };
+    Some(first)
+}
+
+fn conditional(a: Option<Option<u32>>) -> Option<u32> {
+    if let Some(n) = a? {
+        Some(n)
+    } else {
+        Some(60u32)
+    }
+}
+
+fn twice(a: Option<Option<u32>>) -> Option<u32> {
+    Some(a??)
+}
+
+fn passed(a: u32) -> Option<u32> {
+    receiver(small(a)?)
+}
+
+fn field(a: u32, b: u32) -> Option<Point> {
+    Some(Point { x: small(a)?, y: small(b)? })
+}
+
+fn or(a: Option<u32>) -> u32 {
+    match a {
+        Some(n) => n,
+        None => 99u32,
+    }
+}
+
+fn block(a: u32, b: u32) -> u32 {
+    let sum: Option<u32> = try {
+        small(a)?.wrapping_add(small(b)?)
+    };
+    or(sum)
+}
+
+fn all(a: u32) -> u32 {
+    let x = or(receiver(a));
+    let y = or(condition(a));
+    let z = match operands(a, 5u32) {
+        Some(less) => if less {
+            1u32
+        } else {
+            2u32
+        },
+        None => 3u32,
+    };
+    let w = match field(a, 2u32) {
+        Some(p) => p.x.wrapping_add(p.y),
+        None => 4u32,
+    };
+    x.wrapping_add(y).wrapping_add(z).wrapping_add(w).wrapping_add(or(passed(a)))
+}
+
+fn nested(a: u32) -> u32 {
+    let x = or(taken_apart(Some(small(a))));
+    let y = or(conditional(Some(small(a))));
+    x.wrapping_add(y).wrapping_add(or(twice(Some(small(a)))))
+}
+
+//~ run: all(3u32) => 44
+//~ run: all(12u32) => 304
+//~ run: nested(1u32) => 3
+//~ run: nested(12u32) => 209
+//~ run: block(3u32, 4u32) => 7
+//~ run: block(3u32, 11u32) => 99

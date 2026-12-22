@@ -1,10 +1,15 @@
-//~ question: Is this rejected: try past linear?
+//~ question: Is a `?` that would return past a live linear value rejected?
 //~ spec: ops.try.linear
 
 #[derive(!Discard)]
 struct Ticket { id: u32 }
 
-fn f(t: Ticket) -> Result<u32, Error> {
-    let n = step()?; //~ error[P0311]: would return with t unconsumed
-    Ok(redeem(t) + n)
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { id } = t;
+    id
+}
+
+fn f(t: Ticket, step: Result<u32, u8>) -> Result<u32, u8> {
+    let _n = step?; //~ error[P0311]: would return with t unconsumed
+    Ok(redeem(t))
 }

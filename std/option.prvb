@@ -2,6 +2,7 @@
 
 use std::logical::{False, ModelOf, PartialEquiv, Equiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::ops::{Branch, Try};
 
 #[attr(Lang { item: "option" })]
 pub enum Option<T: ?Discard> {
@@ -131,5 +132,43 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
                 Some(b) => a.cmp(&b),
             },
         }
+    }
+}
+
+// What `?` on a `None` passes on: nothing, under its own name, so that
+// `?` never turns an absent value into an error (`ops.try.standard`).
+pub struct NoneResidual {}
+
+impl<T: ?Discard> Try for Option<T> {
+    type Output = T;
+
+    type Residual = NoneResidual;
+
+    logic fn from_branch(b: ModelOf<Branch<T, NoneResidual>>) -> ModelOf<Self> {
+        match b {
+            Branch::Continue(x) => Some(x),
+            Branch::Break(_) => None,
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, NoneResidual>)
+        gives(@(self === unfold!(Self::from_branch(b))))
+    {
+        match self {
+            Some(x) => Branch::Continue(x),
+            None => Branch::Break(NoneResidual {}),
+        }
+    }
+
+    fn from_output(x: T) -> (r: Self)
+        gives(@(r === unfold!(Self::from_branch(Branch::Continue(x)))))
+    {
+        Some(x)
+    }
+
+    fn from_residual(x: NoneResidual) -> (r: Self)
+        gives(@(r === unfold!(Self::from_branch(Branch::Break(x)))))
+    {
+        None
     }
 }
