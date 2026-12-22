@@ -709,6 +709,24 @@ inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String �
       RootedAll S (e :: rest) (hs1 ++ hs2)
 end
 
+/-- Accessor results have no explicit apart argument. For two ranges of
+the same parent, an identical evaluated endpoint witnesses one side of
+`hi₁ ≤ lo₂ ∨ hi₂ ≤ lo₁` by reflexivity. Both ranges must already be in
+bounds. Compare the entire parent path, including any earlier ranges. -/
+def RPlace.adjacentRanges (a b : RPlace Tm) : Bool :=
+  match a.path.reverse, b.path.reverse with
+  | .range l h :: p, .range l' h' :: q =>
+    decide (a.root = b.root ∧ p = q ∧ (h = l' ∨ h' = l))
+  | _, _ => false
+
+/-- An element and a half-open range of exactly the same parent.
+Either endpoint can witness that these checked loans are apart. -/
+def RPlace.elementRange (a b : RPlace Tm) : Option (Tm × Tm × Tm) :=
+  match a.path.reverse, b.path.reverse with
+  | .elem i :: p, .range lo hi :: q | .range lo hi :: q, .elem i :: p =>
+    if a.root = b.root ∧ p = q then some (i, lo, hi) else none
+  | _, _ => none
+
 /-- The places `return places` yields against the declared components: each
 is whole, of the declared type, and rooted for its mode. A place in the
 payload of an open trait value has a type that mentions no opened name, and
@@ -723,6 +741,10 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
       (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
         l.content.sharedOpenOn rp.path = false) →
       Yields S ps cs ts rps hs →
+      (∀ q ∈ rps, ex = true ∨ q.2 = true →
+        PlaceSep K rp q.1 .disjoint ∨ rp.adjacentRanges q.1 = true ∨
+        (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
+          (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/

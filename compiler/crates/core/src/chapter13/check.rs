@@ -3379,6 +3379,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    fn adjacent_element(&mut self, s: &State, a: &RPlace, b: &RPlace) -> bool {
+        // Both places have already checked their bounds. Conversion at
+        // either endpoint proves i >= hi or i < lo on the same parent.
+        match (a.path.split_last(), b.path.split_last()) {
+            (Some((RProj::Elem(i), p)), Some((RProj::Range(lo, hi), q)))
+            | (Some((RProj::Range(lo, hi), q)), Some((RProj::Elem(i), p)))
+                if a.root == b.root && p == q =>
+            {
+                let succ = mk::c(self.st, "Nat.succ", &[]);
+                let next = mk::app(self.st, succ, *i);
+                self.k.same(self.st, &s.logic, i, hi) || self.k.same(self.st, &s.logic, &next, lo)
+            }
+            _ => false,
+        }
+    }
+
     /// `Yields`.
     #[allow(clippy::type_complexity)]
     fn yields(
@@ -3434,7 +3450,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // are apart
                     for (q, qex) in rps.clone() {
                         need!(
-                            !(*ex || qex) || !self.overlaps(&rp, &q),
+                            !(*ex || qex)
+                                || !self.overlaps(&rp, &q)
+                                || rp.adjacent_ranges(&q)
+                                || self.adjacent_element(s, &rp, &q),
                             Rule::CheckAccessorDef,
                             Cause::OverlappingResults,
                             "an exclusive yielded place overlaps another"

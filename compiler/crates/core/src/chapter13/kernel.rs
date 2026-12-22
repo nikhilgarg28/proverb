@@ -3904,6 +3904,25 @@ impl<'p> Kernel<'p> {
     pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Range(lo, hi) => {
+                let Some((e, r, _, _)) = self.seq_parts(st, ty) else {
+                    return mk::unrepresented(st, "a range of a non-sequence");
+                };
+                // RProj omits the proof that hi fits usize. Re-cap the
+                // prefix at usize::MAX as in Kernel.withPart, so nested
+                // writes have a well-typed old subview.
+                let l = seq_list(st, e, r, *t);
+                let top = mk::nat(st, self.usize_max());
+                let take = c(st, "List.take", &[]);
+                let prefix = apps(st, take, [e, *hi, l]);
+                let capped = apps(st, take, [e, top, prefix]);
+                let drop = c(st, "List.drop", &[]);
+                let sub = apps(st, drop, [e, *lo, capped]);
+                let bound = c(st, "List.range_le", &[]);
+                let h = apps(st, bound, [e, *lo, top, prefix]);
+                let sr = slice_range(st, self.usize(), e);
+                seq_mk(st, e, sr, sub, h)
+            }
             RProj::Payload(v) => match self.payload_shape(st, ty, v) {
                 Some((_, ps)) => {
                     let n = record_fields(st, ps).len();
@@ -3982,7 +4001,21 @@ impl<'p> Kernel<'p> {
                 let family = mk::lam(st, r, body);
                 mk::cases(st, s, *t, family, 1, &arms)
             }
-            _ => mk::unrepresented(st, "a range with a part replaced"),
+            RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
+                Some((e, r, l, _)) => {
+                    let parent = seq_list(st, e, r, *t);
+                    let sr = slice_range(st, self.usize(), e);
+                    let xs = seq_list(st, e, sr, inner);
+                    let splice = c(st, "List.splice", &[]);
+                    let ys = apps(st, splice, [e, parent, *lo, *hi, xs]);
+                    let keeps = c(st, "List.splice_keeps", &[]);
+                    let h = seq_proof(st, e, r, *t);
+                    let h = apps(st, keeps, [e, l, parent, *lo, *hi, xs, h]);
+                    seq_mk(st, e, r, ys, h)
+                }
+                None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
+            },
+            RProj::Any => mk::unrepresented(st, "the payload of a trait value"),
         }
     }
 

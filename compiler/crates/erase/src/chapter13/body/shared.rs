@@ -2756,6 +2756,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     {
         return Some(Requirement::Concrete);
     }
+    // A shared adapter expects pointers, not by-value slice descriptors.
+    if let FnResult::Places { components } = &sig.ret
+        && components
+            .iter()
+            .any(|(_, t)| matches!(t, Ty::Slice { .. }))
+    {
+        return Some(Requirement::Concrete);
+    }
     // Closed witnesses must have static tables in all profiles. Until
     // partial specialization is available, specialize the entire instance.
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {

@@ -693,6 +693,14 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<PrimProof>,
     },
+    /// A logical update of one element, or a bounded overwrite of
+    /// `start..end`. Both preserve the original sequence length.
+    SequenceWrite {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        value: Box<Expr>,
+    },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
     Len {

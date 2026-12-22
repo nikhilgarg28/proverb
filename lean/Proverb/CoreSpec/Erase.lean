@@ -911,6 +911,12 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b s).args.any mentionsParam)
 
+-- A slice result carries its descriptor by value, including when it is
+-- the only result. The shared byte-pointer ABI cannot represent it.
+def returnsSlice : Result KTm KTy → Bool
+  | .places cs => cs.any fun e => (e.2 matches .slice _)
+  | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`). A declaration without a body has only its declared
 ABI, so there is no shared definition to call. Intrinsics lower directly.
@@ -926,7 +932,7 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    else if returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1679,7 +1685,8 @@ def resultRty : Result KTm KTy → Except String RTy
     let mut ptrs := []
     for (_, t) in cs do
       let r ← rty P t
-      if r.isRuntime then ptrs := ptrs ++ [RTy.ptr r]
+      if r.isRuntime then
+        ptrs := ptrs ++ [if r matches .slice _ then r else RTy.ptr r]
     match ptrs with
     | [one] => pure one
     | _ => pure (.tuple ptrs)
@@ -2695,13 +2702,14 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       pure (.call g as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with
-  | [(_, t)] => setName x (.place ⟨tmp, [.deref]⟩ t)
+  | [(_, t)] => setName x (.place ⟨tmp, if t matches .slice _ then [] else [.deref]⟩ t)
   | _ => do
     let mut parts := []
     let mut i := 0
     for (_, t) in comps do
       if (← liftE (rty P t)).isRuntime then
-        parts := parts ++ [some (Path.mk tmp [.field i, .deref])]
+        let path : List Proj := if t matches .slice _ then [.field i] else [.field i, .deref]
+        parts := parts ++ [some (Path.mk tmp path)]
         i := i + 1
       else parts := parts ++ [none]
     setName x (.split parts (.tuple (comps.map (·.2))))
@@ -2713,9 +2721,14 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
     | .whole path t => do
       let rt ← liftE (rty P t)
       if !rt.isRuntime then continue
-      let tmp ← liftM (temp (.ptr rt))
-      emit (.assign ⟨tmp, []⟩ (.address path.ir))
-      addrs := addrs ++ [(tmp, .ptr rt)]
+      if rt matches .slice _ then
+        let tmp ← liftM (temp rt)
+        emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
+        addrs := addrs ++ [(tmp, rt)]
+      else
+        let tmp ← liftM (temp (.ptr rt))
+        emit (.assign ⟨tmp, []⟩ (.address path.ir))
+        addrs := addrs ++ [(tmp, .ptr rt)]
     | .erased _ => pure ()
     -- A dynamic place in a shared body: its address, as bytes.
     | .dyn l _ => addrs := addrs ++ [(l, bytePtr)]

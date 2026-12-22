@@ -2536,7 +2536,23 @@ def logic (P : Program) : Logic KTm KTy where
       match shapeOfTy P fuel T with
       | some s@(.enum _ _) => withPayload s t v g
       | _ => .unrepresented "a payload of a value that is not an enum"
-    | _, _, _, _ => .unrepresented "a range with a part replaced"
+    | T, t, .range lo hi, g =>
+      match seqParts P T with
+      | some (E, R, L, _) =>
+        let l := seqList E R t
+        -- A nested write needs the old subview. RProj erases the
+        -- endpoint proof. Capping the prefix again at usizeMax is
+        -- identity for every checked endpoint and recovers the bound.
+        let sr := sliceRange P.usize E
+        let top := KTm.nat P.usizeMax
+        let taken := apps (c "List.take") [E, hi, l]
+        let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, top, taken]]
+        let old := seqMk E sr sub (apps (c "List.range_le") [E, lo, top, taken])
+        let xs := seqList E sr (g old)
+        seqMk E R (apps (c "List.splice") [E, l, lo, hi, xs])
+          (apps (c "List.splice_keeps") [E, L, l, lo, hi, xs, seqProof E R t])
+      | none => .unrepresented "a range of a value that is not an array or a slice"
+    | _, _, .any, _ => .unrepresented "the payload of a trait value"
   len
     | T@(.slice _), t | T@(.str), t =>
       match seqParts P T with
@@ -2632,6 +2648,7 @@ def logic (P : Program) : Logic KTm KTy where
   falseProp := .ty (c "False")
   primValue := primValue
   defined := .defined
+  nextIndex i := some (.app (c "Nat.succ") i)
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   eqAt L a b := (typeOfIn P L a).toOption.map fun (A, w) => .ty (apps (c "Eq" [w]) [A, a, b])
   cast L a b h motive w := (castIn P L a b h motive w).toOption

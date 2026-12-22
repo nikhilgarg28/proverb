@@ -74,6 +74,25 @@ private def lengthSig : FnSig KTm KTy :=
 #guard Erase.hasOpenLength
   { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
+-- Each endpoint has its own kernel-checked bounds proof. Only the relation
+-- between the two intervals distinguishes the overlap case.
+private def splitRange (lo hi : Nat) : Place KTm KTy :=
+  .range (loc "a") (ixc lo) (ixc hi)
+    (apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat 4),
+      embed (numeralLe lo hi), embed (numeralLe hi 4)])
+
+section
+open Proverb.CoreSpec.ListLemmas
+private def four : PList Nat := .Cons 1 (.Cons 2 (.Cons 3 (.Cons 4 .Nil)))
+example : splice four 1 3 (.Cons 7 (.Cons 8 .Nil)) =
+    .Cons 1 (.Cons 7 (.Cons 8 (.Cons 4 .Nil))) := rfl
+example : splice four 2 2 (.Cons 7 .Nil) = four := rfl
+example : splice four 1 2 (.Cons 7 (.Cons 8 .Nil)) =
+    .Cons 1 (.Cons 7 (.Cons 3 (.Cons 4 .Nil))) := rfl
+example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 6 .Nil)) =
+    .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
+end
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
@@ -136,6 +155,24 @@ def main : IO UInt32 := do
         | .error e => target != width && e.rule == "core.check.assign"
       unless ok do bad := bad + 1
       IO.println s!"{if ok then "ok  " else "FAIL"} {test.name} on a {target}-bit target"
+  let split : Sig := { params := [("a", .mut, .array u32 (.lit 4))]
+                       ret := .places [(true, .slice u32), (true, .slice u32)] }
+  for (mid, start) in [(0, 0), (2, 2), (4, 4), (3, 2)] do
+    let pieces := [splitRange 0 mid, splitRange start 4]
+    for ps in [pieces, pieces.reverse] do
+      let ok := match checkFn P split (.retPlaces ps []) with
+        | .ok _ => mid == start
+        | .error e => mid > start && e.rule == "core.check.accessor-def"
+      unless ok do bad := bad + 1
+      IO.println s!"{if ok then "ok  " else "FAIL"} split [0,{mid}) [{start},4)"
+  for (i, lo, hi, expected) in [(0, 1, 4, true), (3, 0, 3, true), (0, 0, 4, false), (2, 0, 3, false)] do
+    let e : Place KTm KTy := .elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 4))
+    let mixed := { split with ret := .places [(true, u32), (true, .slice u32)] }
+    let ok := match checkFn P mixed (.retPlaces [e, splitRange lo hi] []) with
+      | .ok _ => expected
+      | .error err => !expected && err.rule == "core.check.accessor-def"
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} element {i} and [{lo},{hi})"
   for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
@@ -406,7 +443,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 28
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
