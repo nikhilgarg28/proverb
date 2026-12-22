@@ -6,8 +6,8 @@
 
 The accepted Project rule preserves the lifetime of a first-class shared
 reference when projecting to part of its referent. The tuple example in
-`life.lend.several` spells this operation `split`. The specification does
-not spell the operation for a named field or a slice element. A read-only
+`life.lend.several` spells this operation `split`. The specification leaves
+the general operation for named fields open. A read-only
 place such as `r.deref().field` can be read while the accessor is held.
 Calling `.lend()` on that place introduces a fresh key.
 
@@ -34,3 +34,10 @@ implementation dependencies in the lifetime build task.
 
 Generic source now uses checked read-only projections under a hold.
 First-class projections that retain the original key need an interface.
+
+### 2026-12-21, slice iteration
+
+`std::lifetime::project_index` covers one checked slice element. It keeps
+the input key and takes both fields from the same scoped loan. The
+exclusive counterpart consumes the remaining slice in a single split.
+These named operations leave the choice of a general field selector open.
