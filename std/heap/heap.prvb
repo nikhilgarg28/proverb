@@ -477,3 +477,37 @@ pub fn system_alloc(size: usize, align: usize) -> Option<(
     needs(&Heap, @(size > 0 && is_pow2(align)));
 
 pub fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === System::id()));
+
+pub logic fn cons_init<T: ?Discard>(s: Snap<Slot<T>>, ok: @(matches!(s, Slot::Init(_))), rest: List<Snap<Slot<T>>>, full: @(all_init(rest)))
+    -> @(all_init<T>(List::Cons(s, rest)));
+
+impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+    pub logic fn read_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)), b: @(i < len(self.slots)),
+        x: Snap<T>, eq: @(x === Self::value_at(self, i, r)))
+        -> @(get(self.slots, i) # (b) === Slot::Init(x));
+    pub logic fn ready_of_at(self: Snap<Self>, i: Nat, b: @(i < len(self.slots)),
+        h: @(matches!(get(self.slots, i) # (b), Slot::Init(_)))) -> @(Self::ready_at(self, i));
+    pub logic fn ready_at(self: Snap<Self>, i: Nat) -> Prop;
+    pub logic fn value_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i))) -> Snap<T>;
+}
+
+impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
+    pub logic fn run_stake(self: Snap<Self>) -> HeapStake;
+    pub logic fn set_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i))) -> Snap<Self>;
+    pub logic fn set_ready_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::ready_at(Self::set_at(self, i, v, r), i));
+    pub logic fn set_value_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::value_at(Self::set_at(self, i, v, r), i, Self::set_ready_at(self, i, v, r)) === v);
+    pub logic fn store_at_ok(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(corp::writes<Heap, Snap<T>>(Self::run_stake(self), a.elem<T>(i),
+            Self::value_at(self, i, r), v, copyable<T>(),
+            Self::run_stake(Self::set_at(self, i, v, r))));
+    pub logic fn replaced_slots(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::set_at(self, i, v, r).slots === set(self.slots, i, filled<T>(v)));
+}
+
+// The bound keeps pointer arithmetic inside the allocated run.
+pub fn indexed_ptr<T: ?Discard, a: Loc, n: Nat, f: Frac>(p: Ptr<T>, g: &Grants<T, a, n, f>, i: usize)
+    -> (q: Ptr<T>)
+    needs(@(p.loc() === a), b: @(i < n))
+    gives(@(q.loc() === a.elem<T>(i)));

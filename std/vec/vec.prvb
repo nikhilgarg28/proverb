@@ -60,12 +60,12 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
 
     // Element `i`, read in place.
     pub fn at(&self, i: usize) -> (e: &T)
-        needs(@(i < len(Self::elems(snap!(self)))))
+        needs(bound: @(i < len(Self::elems(snap!(self)))))
         gives(@(snap!(e) === get(Self::elems(snap!(self)), i)));
 
     // Element `i`, written in place.
     pub fn at_mut(&mut self, i: usize) -> (e: &mut T)
-        needs(@(i < len(Self::elems(snap!(self)))))
+        needs(bound: @(i < len(Self::elems(snap!(self)))))
         gives(
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
             @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),

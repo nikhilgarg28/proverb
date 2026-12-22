@@ -2167,6 +2167,7 @@ impl Get for S {
         for (name, write) in [
             ("std::heap::borrow_at", false),
             ("std::heap::borrow_at_mut", true),
+            ("std::vec::borrow_live", true),
         ] {
             let sig = &p.fns.iter().find(|(n, _)| n == name).unwrap().1;
             assert!(c::place_laws::via_ok(&mut st, &k, sig, write), "{name}");
