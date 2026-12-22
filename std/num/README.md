@@ -50,14 +50,10 @@ return options. The fields carry the range and nonzero proofs into
 
 ## Testing
 
-The [Proverb integration test](../../compiler/crates/driver/tests/ascii-num.prvb)
-runs in the driver test suite on each supported backend. From `compiler/`
-run `cargo test -p proverb-driver --test build_commands ascii_slice_mutation_and_nonzero_parsing`.
+Run `proverb test --std` from the checkout, or select `ascii::tests`
+or `num::tests` by name. Add `--release` to test the optimized build.
 
-For exhaustive byte coverage and parsing comparisons, build the compiler with `cargo build -p proverb-driver` in `compiler/`
-and run `python3 std/num/check.py` from the repository root. Set
-`PROVERB` to select a different driver. Returned slice views require the
-descriptor fix in #356. Until that lands, pass `--skip-returned-views`
-to omit the separate trim and edge-case program. The suite runs Cranelift and optimized LLVM and
-uses host Rust for byte, escape and integer expectations. The two
-invalid-radix cases exercise Proverb's additional recoverable error.
+The ASCII tests check each byte, escape sequence and byte pair directly.
+The numeric tests check ordinary and nonzero results for every integer
+width, including both endpoints and values just outside the range.
+The driver's compile-fail fixtures cover the invalid proof arguments.

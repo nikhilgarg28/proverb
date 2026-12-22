@@ -1,0 +1,10 @@
+exit: 1
+error[P0312]: cannot prove the condition required by this call
+ --> app/main.prvb:2:29
+  |
+2 | fn invalid() -> NonZeroU8 { NonZeroU8::from_nonzero(0u8) }
+  |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = the facts in scope do not imply it; state the step with `by` or as a named fact
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

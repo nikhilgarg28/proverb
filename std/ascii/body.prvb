@@ -379,3 +379,6 @@ fn make_ascii_uppercase(s: &mut [u8]) {
         i = i + 1usize;
     }
 }
+
+#[cfg(test)]
+mod tests;

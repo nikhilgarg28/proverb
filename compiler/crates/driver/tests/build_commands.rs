@@ -943,16 +943,6 @@ fn cli_diagnostic_pages_are_executable_examples() {
 }
 
 #[test]
-fn ascii_slice_mutation_and_nonzero_parsing() {
-    let w = Workspace::new();
-    w.write("main.prvb", include_str!("ascii-num.prvb"));
-    for backend in backends() {
-        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
-        assert_eq!(run.status.code(), Some(42), "{backend}: {}", text(&run));
-    }
-}
-
-#[test]
 fn chapter13_unsigned_negation_uses_checked_library_bodies() {
     let w = Workspace::new();
     w.write(

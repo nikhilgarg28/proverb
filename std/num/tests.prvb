@@ -1,0 +1,1602 @@
+use std::ops::Truncate;
+use std::test::{TestResult, expect};
+use std::num::{
+    IntErrorKind,
+    NonZeroU8,
+    NonZeroI8,
+    NonZeroU16,
+    NonZeroI16,
+    NonZeroU32,
+    NonZeroI32,
+    NonZeroU64,
+    NonZeroI64,
+    NonZeroU128,
+    NonZeroI128,
+    NonZeroUsize,
+    NonZeroIsize,
+};
+
+#[test]
+fn nonzero_proof() -> TestResult {
+    let n = NonZeroU32::from_nonzero(3u32);
+    let v = n.get();
+    prove(!(v === 0));
+    if v != 3u32 {
+        return expect(false);
+    }
+    expect(
+        match NonZeroI8::new(0i8) {
+            Some(_n) => false,
+            None => true,
+        },
+    )
+}
+
+fn kind(e: IntErrorKind) -> u8 {
+    match e {
+        IntErrorKind::Empty => 1u8,
+        IntErrorKind::InvalidDigit => 2u8,
+        IntErrorKind::PosOverflow => 3u8,
+        IntErrorKind::NegOverflow => 4u8,
+        IntErrorKind::Zero => 5u8,
+        IntErrorKind::InvalidRadix => 6u8,
+    }
+}
+
+// For each width the nonzero parser must preserve values and errors,
+// except that a successfully parsed zero becomes IntErrorKind::Zero.
+fn check_u8(s: &[u8], radix: u8, expected: Result<u8, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        u8::from_ascii(&s)
+    } else {
+        u8::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroU8::from_ascii(&s)
+    } else {
+        NonZeroU8::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0u8,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_i8(s: &[u8], radix: u8, expected: Result<i8, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        i8::from_ascii(&s)
+    } else {
+        i8::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroI8::from_ascii(&s)
+    } else {
+        NonZeroI8::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0i8,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_u16(s: &[u8], radix: u8, expected: Result<u16, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        u16::from_ascii(&s)
+    } else {
+        u16::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroU16::from_ascii(&s)
+    } else {
+        NonZeroU16::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0u16,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_i16(s: &[u8], radix: u8, expected: Result<i16, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        i16::from_ascii(&s)
+    } else {
+        i16::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroI16::from_ascii(&s)
+    } else {
+        NonZeroI16::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0i16,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_u32(s: &[u8], radix: u8, expected: Result<u32, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        u32::from_ascii(&s)
+    } else {
+        u32::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroU32::from_ascii(&s)
+    } else {
+        NonZeroU32::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0u32,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_i32(s: &[u8], radix: u8, expected: Result<i32, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        i32::from_ascii(&s)
+    } else {
+        i32::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroI32::from_ascii(&s)
+    } else {
+        NonZeroI32::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0i32,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_u64(s: &[u8], radix: u8, expected: Result<u64, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        u64::from_ascii(&s)
+    } else {
+        u64::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroU64::from_ascii(&s)
+    } else {
+        NonZeroU64::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0u64,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_i64(s: &[u8], radix: u8, expected: Result<i64, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        i64::from_ascii(&s)
+    } else {
+        i64::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroI64::from_ascii(&s)
+    } else {
+        NonZeroI64::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0i64,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_u128(s: &[u8], radix: u8, expected: Result<u128, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        u128::from_ascii(&s)
+    } else {
+        u128::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroU128::from_ascii(&s)
+    } else {
+        NonZeroU128::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0u128,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_i128(s: &[u8], radix: u8, expected: Result<i128, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        i128::from_ascii(&s)
+    } else {
+        i128::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroI128::from_ascii(&s)
+    } else {
+        NonZeroI128::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0i128,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_usize(s: &[u8], radix: u8, expected: Result<usize, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        usize::from_ascii(&s)
+    } else {
+        usize::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroUsize::from_ascii(&s)
+    } else {
+        NonZeroUsize::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0usize,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+fn check_isize(s: &[u8], radix: u8, expected: Result<isize, IntErrorKind>) -> bool {
+    let plain = if radix == 10u8 {
+        isize::from_ascii(&s)
+    } else {
+        isize::from_ascii_radix(&s, radix)
+    };
+    let nz = if radix == 10u8 {
+        NonZeroIsize::from_ascii(&s)
+    } else {
+        NonZeroIsize::from_ascii_radix(&s, radix)
+    };
+    match expected {
+        Ok(v) => {
+            let same = match plain {
+                Ok(x) => x == v,
+                Err(_e) => false,
+            };
+            let valid = match nz {
+                Ok(n) => n.get() == v,
+                Err(IntErrorKind::Zero) => v == 0isize,
+                _ => false,
+            };
+            same && valid
+        },
+        Err(e) => {
+            let same = match plain {
+                Err(x) => kind(x) == kind(e),
+                Ok(_x) => false,
+            };
+            let valid = match nz {
+                Err(x) => kind(x) == kind(e),
+                Ok(_n) => false,
+            };
+            same && valid
+        },
+    }
+}
+
+// All successful values shared across widths fit their smallest type.
+// Each pair of consecutive failure codes identifies an input below.
+fn unsigned(s: &[u8], radix: u8, expected: Result<u16, IntErrorKind>) -> bool {
+    match expected {
+        Ok(v) => {
+            if !check_u8(&s, radix, Ok(<u8 as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            if !check_u16(&s, radix, Ok(<u16 as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            if !check_u32(&s, radix, Ok(<u32 as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            if !check_u64(&s, radix, Ok(<u64 as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            if !check_u128(&s, radix, Ok(<u128 as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            if !check_usize(&s, radix, Ok(<usize as Truncate<u16>>::truncate(v))) {
+                return false;
+            }
+            true
+        },
+        Err(e) => {
+            if !check_u8(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_u16(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_u32(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_u64(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_u128(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_usize(&s, radix, Err(e)) {
+                return false;
+            }
+            true
+        },
+    }
+}
+
+fn signed(s: &[u8], radix: u8, expected: Result<i16, IntErrorKind>) -> bool {
+    match expected {
+        Ok(v) => {
+            if !check_i8(&s, radix, Ok(<i8 as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            if !check_i16(&s, radix, Ok(<i16 as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            if !check_i32(&s, radix, Ok(<i32 as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            if !check_i64(&s, radix, Ok(<i64 as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            if !check_i128(&s, radix, Ok(<i128 as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            if !check_isize(&s, radix, Ok(<isize as Truncate<i16>>::truncate(v))) {
+                return false;
+            }
+            true
+        },
+        Err(e) => {
+            if !check_i8(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_i16(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_i32(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_i64(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_i128(&s, radix, Err(e)) {
+                return false;
+            }
+            if !check_isize(&s, radix, Err(e)) {
+                return false;
+            }
+            true
+        },
+    }
+}
+
+#[test]
+fn syntax_and_radices() -> Result<(), u32> {
+    // ''
+    let a0 = [0u8];
+    if !unsigned(&a0[0..0], 10u8, Err(IntErrorKind::Empty)) {
+        return Err(1u32);
+    }
+    if !signed(&a0[0..0], 10u8, Err(IntErrorKind::Empty)) {
+        return Err(2u32);
+    }
+    // '+'
+    let a1 = [43u8];
+    if !unsigned(&a1[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(3u32);
+    }
+    if !signed(&a1[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(4u32);
+    }
+    // '-'
+    let a2 = [45u8];
+    if !unsigned(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(5u32);
+    }
+    if !signed(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(6u32);
+    }
+    // '-0'
+    let a3 = [45u8, 48u8];
+    if !unsigned(&a3[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(7u32);
+    }
+    if !signed(&a3[..], 10u8, Ok(0i16)) {
+        return Err(8u32);
+    }
+    // '+0'
+    let a4 = [43u8, 48u8];
+    if !unsigned(&a4[..], 10u8, Ok(0u16)) {
+        return Err(9u32);
+    }
+    if !signed(&a4[..], 10u8, Ok(0i16)) {
+        return Err(10u32);
+    }
+    // '0'
+    let a5 = [48u8];
+    if !unsigned(&a5[..], 10u8, Ok(0u16)) {
+        return Err(11u32);
+    }
+    if !signed(&a5[..], 10u8, Ok(0i16)) {
+        return Err(12u32);
+    }
+    // '+11'
+    let a6 = [43u8, 49u8, 49u8];
+    if !unsigned(&a6[..], 2u8, Ok(3u16)) {
+        return Err(13u32);
+    }
+    if !signed(&a6[..], 2u8, Ok(3i16)) {
+        return Err(14u32);
+    }
+    // '00'
+    let a7 = [48u8, 48u8];
+    if !unsigned(&a7[..], 8u8, Ok(0u16)) {
+        return Err(15u32);
+    }
+    if !signed(&a7[..], 8u8, Ok(0i16)) {
+        return Err(16u32);
+    }
+    // '0x1'
+    let a8 = [48u8, 120u8, 49u8];
+    if !unsigned(&a8[..], 16u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(17u32);
+    }
+    if !signed(&a8[..], 16u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(18u32);
+    }
+    // '001'
+    let a9 = [48u8, 48u8, 49u8];
+    if !unsigned(&a9[..], 10u8, Ok(1u16)) {
+        return Err(19u32);
+    }
+    if !signed(&a9[..], 10u8, Ok(1i16)) {
+        return Err(20u32);
+    }
+    // '1_'
+    let a10 = [49u8, 95u8];
+    if !unsigned(&a10[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(21u32);
+    }
+    if !signed(&a10[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(22u32);
+    }
+    // ' 1'
+    let a11 = [32u8, 49u8];
+    if !unsigned(&a11[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(23u32);
+    }
+    if !signed(&a11[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(24u32);
+    }
+    // '1 '
+    let a12 = [49u8, 32u8];
+    if !unsigned(&a12[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(25u32);
+    }
+    if !signed(&a12[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(26u32);
+    }
+    // '2'
+    let a13 = [50u8];
+    if !unsigned(&a13[..], 2u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(27u32);
+    }
+    if !signed(&a13[..], 2u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(28u32);
+    }
+    // 'Z'
+    let a14 = [90u8];
+    if !unsigned(&a14[..], 36u8, Ok(35u16)) {
+        return Err(29u32);
+    }
+    if !signed(&a14[..], 36u8, Ok(35i16)) {
+        return Err(30u32);
+    }
+    // 'aF'
+    let a15 = [97u8, 70u8];
+    if !unsigned(&a15[..], 16u8, Ok(175u16)) {
+        return Err(31u32);
+    }
+    // 0xAF fits every signed width except i8.
+    if !check_i8(&a15[..], 16u8, Err(IntErrorKind::PosOverflow)) {
+        return Err(32u32);
+    }
+    if !check_i16(&a15[..], 16u8, Ok(175i16)) {
+        return Err(32u32);
+    }
+    if !check_i32(&a15[..], 16u8, Ok(175i32)) {
+        return Err(32u32);
+    }
+    if !check_i64(&a15[..], 16u8, Ok(175i64)) {
+        return Err(32u32);
+    }
+    if !check_i128(&a15[..], 16u8, Ok(175i128)) {
+        return Err(32u32);
+    }
+    if !check_isize(&a15[..], 16u8, Ok(175isize)) {
+        return Err(32u32);
+    }
+    // '-a'
+    let a16 = [45u8, 97u8];
+    if !unsigned(&a16[..], 11u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(33u32);
+    }
+    if !signed(&a16[..], 11u8, Ok(-10i16)) {
+        return Err(34u32);
+    }
+    // '++1'
+    let a17 = [43u8, 43u8, 49u8];
+    if !unsigned(&a17[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(35u32);
+    }
+    if !signed(&a17[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(36u32);
+    }
+    // '+-0'
+    let a18 = [43u8, 45u8, 48u8];
+    if !unsigned(&a18[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(37u32);
+    }
+    if !signed(&a18[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(38u32);
+    }
+    // '\x00'
+    let a19 = [0u8];
+    if !unsigned(&a19[..], 16u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(39u32);
+    }
+    if !signed(&a19[..], 16u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(40u32);
+    }
+    // Non-ASCII UTF-8 for é
+    let a20 = [195u8, 169u8];
+    if !unsigned(&a20[..], 36u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(41u32);
+    }
+    if !signed(&a20[..], 36u8, Err(IntErrorKind::InvalidDigit)) {
+        return Err(42u32);
+    }
+    // ''
+    let a21 = [0u8];
+    if !unsigned(&a21[0..0], 1u8, Err(IntErrorKind::InvalidRadix)) {
+        return Err(43u32);
+    }
+    if !signed(&a21[0..0], 1u8, Err(IntErrorKind::InvalidRadix)) {
+        return Err(44u32);
+    }
+    // '1'
+    let a22 = [49u8];
+    if !unsigned(&a22[..], 37u8, Err(IntErrorKind::InvalidRadix)) {
+        return Err(45u32);
+    }
+    if !signed(&a22[..], 37u8, Err(IntErrorKind::InvalidRadix)) {
+        return Err(46u32);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_u8() -> TestResult {
+    let a0 = [50u8, 53u8, 53u8];
+    if !check_u8(&a0[..], 10u8, Ok(255u8)) {
+        return expect(false);
+    }
+    let a1 = [48u8];
+    if !check_u8(&a1[..], 10u8, Ok(0u8)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8];
+    if !check_u8(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return expect(false);
+    }
+    let a3 = [50u8, 53u8, 54u8];
+    if !check_u8(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_i8() -> TestResult {
+    let a0 = [49u8, 50u8, 55u8];
+    if !check_i8(&a0[..], 10u8, Ok(127i8)) {
+        return expect(false);
+    }
+    let a1 = [45u8, 49u8, 50u8, 56u8];
+    if !check_i8(&a1[..], 10u8, Ok(-128i8)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8, 50u8, 57u8];
+    if !check_i8(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+        return expect(false);
+    }
+    let a3 = [49u8, 50u8, 56u8];
+    if !check_i8(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_u16() -> TestResult {
+    let a0 = [54u8, 53u8, 53u8, 51u8, 53u8];
+    if !check_u16(&a0[..], 10u8, Ok(65535u16)) {
+        return expect(false);
+    }
+    let a1 = [48u8];
+    if !check_u16(&a1[..], 10u8, Ok(0u16)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8];
+    if !check_u16(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return expect(false);
+    }
+    let a3 = [54u8, 53u8, 53u8, 51u8, 54u8];
+    if !check_u16(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_i16() -> TestResult {
+    let a0 = [51u8, 50u8, 55u8, 54u8, 55u8];
+    if !check_i16(&a0[..], 10u8, Ok(32767i16)) {
+        return expect(false);
+    }
+    let a1 = [45u8, 51u8, 50u8, 55u8, 54u8, 56u8];
+    if !check_i16(&a1[..], 10u8, Ok(-32768i16)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 51u8, 50u8, 55u8, 54u8, 57u8];
+    if !check_i16(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+        return expect(false);
+    }
+    let a3 = [51u8, 50u8, 55u8, 54u8, 56u8];
+    if !check_i16(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_u32() -> TestResult {
+    let a0 = [52u8, 50u8, 57u8, 52u8, 57u8, 54u8, 55u8, 50u8, 57u8, 53u8];
+    if !check_u32(&a0[..], 10u8, Ok(4294967295u32)) {
+        return expect(false);
+    }
+    let a1 = [48u8];
+    if !check_u32(&a1[..], 10u8, Ok(0u32)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8];
+    if !check_u32(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return expect(false);
+    }
+    let a3 = [52u8, 50u8, 57u8, 52u8, 57u8, 54u8, 55u8, 50u8, 57u8, 54u8];
+    if !check_u32(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_i32() -> TestResult {
+    let a0 = [50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 55u8];
+    if !check_i32(&a0[..], 10u8, Ok(2147483647i32)) {
+        return expect(false);
+    }
+    let a1 = [45u8, 50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 56u8];
+    if !check_i32(&a1[..], 10u8, Ok(-2147483648i32)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 57u8];
+    if !check_i32(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+        return expect(false);
+    }
+    let a3 = [50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 56u8];
+    if !check_i32(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_u64() -> TestResult {
+    let a0 = [
+        49u8,
+        56u8,
+        52u8,
+        52u8,
+        54u8,
+        55u8,
+        52u8,
+        52u8,
+        48u8,
+        55u8,
+        51u8,
+        55u8,
+        48u8,
+        57u8,
+        53u8,
+        53u8,
+        49u8,
+        54u8,
+        49u8,
+        53u8,
+    ];
+    if !check_u64(&a0[..], 10u8, Ok(18446744073709551615u64)) {
+        return expect(false);
+    }
+    let a1 = [48u8];
+    if !check_u64(&a1[..], 10u8, Ok(0u64)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8];
+    if !check_u64(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return expect(false);
+    }
+    let a3 = [
+        49u8,
+        56u8,
+        52u8,
+        52u8,
+        54u8,
+        55u8,
+        52u8,
+        52u8,
+        48u8,
+        55u8,
+        51u8,
+        55u8,
+        48u8,
+        57u8,
+        53u8,
+        53u8,
+        49u8,
+        54u8,
+        49u8,
+        54u8,
+    ];
+    if !check_u64(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_i64() -> TestResult {
+    let a0 = [
+        57u8,
+        50u8,
+        50u8,
+        51u8,
+        51u8,
+        55u8,
+        50u8,
+        48u8,
+        51u8,
+        54u8,
+        56u8,
+        53u8,
+        52u8,
+        55u8,
+        55u8,
+        53u8,
+        56u8,
+        48u8,
+        55u8,
+    ];
+    if !check_i64(&a0[..], 10u8, Ok(9223372036854775807i64)) {
+        return expect(false);
+    }
+    let a1 = [
+        45u8,
+        57u8,
+        50u8,
+        50u8,
+        51u8,
+        51u8,
+        55u8,
+        50u8,
+        48u8,
+        51u8,
+        54u8,
+        56u8,
+        53u8,
+        52u8,
+        55u8,
+        55u8,
+        53u8,
+        56u8,
+        48u8,
+        56u8,
+    ];
+    if !check_i64(&a1[..], 10u8, Ok(-9223372036854775808i64)) {
+        return expect(false);
+    }
+    let a2 = [
+        45u8,
+        57u8,
+        50u8,
+        50u8,
+        51u8,
+        51u8,
+        55u8,
+        50u8,
+        48u8,
+        51u8,
+        54u8,
+        56u8,
+        53u8,
+        52u8,
+        55u8,
+        55u8,
+        53u8,
+        56u8,
+        48u8,
+        57u8,
+    ];
+    if !check_i64(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+        return expect(false);
+    }
+    let a3 = [
+        57u8,
+        50u8,
+        50u8,
+        51u8,
+        51u8,
+        55u8,
+        50u8,
+        48u8,
+        51u8,
+        54u8,
+        56u8,
+        53u8,
+        52u8,
+        55u8,
+        55u8,
+        53u8,
+        56u8,
+        48u8,
+        56u8,
+    ];
+    if !check_i64(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_u128() -> TestResult {
+    let a0 = [
+        51u8,
+        52u8,
+        48u8,
+        50u8,
+        56u8,
+        50u8,
+        51u8,
+        54u8,
+        54u8,
+        57u8,
+        50u8,
+        48u8,
+        57u8,
+        51u8,
+        56u8,
+        52u8,
+        54u8,
+        51u8,
+        52u8,
+        54u8,
+        51u8,
+        51u8,
+        55u8,
+        52u8,
+        54u8,
+        48u8,
+        55u8,
+        52u8,
+        51u8,
+        49u8,
+        55u8,
+        54u8,
+        56u8,
+        50u8,
+        49u8,
+        49u8,
+        52u8,
+        53u8,
+        53u8,
+    ];
+    if !check_u128(&a0[..], 10u8, Ok(340282366920938463463374607431768211455u128)) {
+        return expect(false);
+    }
+    let a1 = [48u8];
+    if !check_u128(&a1[..], 10u8, Ok(0u128)) {
+        return expect(false);
+    }
+    let a2 = [45u8, 49u8];
+    if !check_u128(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+        return expect(false);
+    }
+    let a3 = [
+        51u8,
+        52u8,
+        48u8,
+        50u8,
+        56u8,
+        50u8,
+        51u8,
+        54u8,
+        54u8,
+        57u8,
+        50u8,
+        48u8,
+        57u8,
+        51u8,
+        56u8,
+        52u8,
+        54u8,
+        51u8,
+        52u8,
+        54u8,
+        51u8,
+        51u8,
+        55u8,
+        52u8,
+        54u8,
+        48u8,
+        55u8,
+        52u8,
+        51u8,
+        49u8,
+        55u8,
+        54u8,
+        56u8,
+        50u8,
+        49u8,
+        49u8,
+        52u8,
+        53u8,
+        54u8,
+    ];
+    if !check_u128(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_i128() -> TestResult {
+    let a0 = [
+        49u8,
+        55u8,
+        48u8,
+        49u8,
+        52u8,
+        49u8,
+        49u8,
+        56u8,
+        51u8,
+        52u8,
+        54u8,
+        48u8,
+        52u8,
+        54u8,
+        57u8,
+        50u8,
+        51u8,
+        49u8,
+        55u8,
+        51u8,
+        49u8,
+        54u8,
+        56u8,
+        55u8,
+        51u8,
+        48u8,
+        51u8,
+        55u8,
+        49u8,
+        53u8,
+        56u8,
+        56u8,
+        52u8,
+        49u8,
+        48u8,
+        53u8,
+        55u8,
+        50u8,
+        55u8,
+    ];
+    if !check_i128(&a0[..], 10u8, Ok(170141183460469231731687303715884105727i128)) {
+        return expect(false);
+    }
+    let a1 = [
+        45u8,
+        49u8,
+        55u8,
+        48u8,
+        49u8,
+        52u8,
+        49u8,
+        49u8,
+        56u8,
+        51u8,
+        52u8,
+        54u8,
+        48u8,
+        52u8,
+        54u8,
+        57u8,
+        50u8,
+        51u8,
+        49u8,
+        55u8,
+        51u8,
+        49u8,
+        54u8,
+        56u8,
+        55u8,
+        51u8,
+        48u8,
+        51u8,
+        55u8,
+        49u8,
+        53u8,
+        56u8,
+        56u8,
+        52u8,
+        49u8,
+        48u8,
+        53u8,
+        55u8,
+        50u8,
+        56u8,
+    ];
+    if !check_i128(&a1[..], 10u8, Ok(-170141183460469231731687303715884105728i128)) {
+        return expect(false);
+    }
+    let a2 = [
+        45u8,
+        49u8,
+        55u8,
+        48u8,
+        49u8,
+        52u8,
+        49u8,
+        49u8,
+        56u8,
+        51u8,
+        52u8,
+        54u8,
+        48u8,
+        52u8,
+        54u8,
+        57u8,
+        50u8,
+        51u8,
+        49u8,
+        55u8,
+        51u8,
+        49u8,
+        54u8,
+        56u8,
+        55u8,
+        51u8,
+        48u8,
+        51u8,
+        55u8,
+        49u8,
+        53u8,
+        56u8,
+        56u8,
+        52u8,
+        49u8,
+        48u8,
+        53u8,
+        55u8,
+        50u8,
+        57u8,
+    ];
+    if !check_i128(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+        return expect(false);
+    }
+    let a3 = [
+        49u8,
+        55u8,
+        48u8,
+        49u8,
+        52u8,
+        49u8,
+        49u8,
+        56u8,
+        51u8,
+        52u8,
+        54u8,
+        48u8,
+        52u8,
+        54u8,
+        57u8,
+        50u8,
+        51u8,
+        49u8,
+        55u8,
+        51u8,
+        49u8,
+        54u8,
+        56u8,
+        55u8,
+        51u8,
+        48u8,
+        51u8,
+        55u8,
+        49u8,
+        53u8,
+        56u8,
+        56u8,
+        52u8,
+        49u8,
+        48u8,
+        53u8,
+        55u8,
+        50u8,
+        56u8,
+    ];
+    if !check_i128(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+        return expect(false);
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_usize() -> TestResult {
+    if !wide_pointer() {
+        let a0 = [52u8, 50u8, 57u8, 52u8, 57u8, 54u8, 55u8, 50u8, 57u8, 53u8];
+        if !check_usize(&a0[..], 10u8, Ok(<usize as Truncate<u32>>::truncate(4294967295u32))) {
+            return expect(false);
+        }
+        let a1 = [48u8];
+        if !check_usize(&a1[..], 10u8, Ok(<usize as Truncate<u32>>::truncate(0u32))) {
+            return expect(false);
+        }
+        let a2 = [45u8, 49u8];
+        if !check_usize(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+            return expect(false);
+        }
+        let a3 = [52u8, 50u8, 57u8, 52u8, 57u8, 54u8, 55u8, 50u8, 57u8, 54u8];
+        if !check_usize(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+            return expect(false);
+        }
+    }
+    if wide_pointer() {
+        let a0 = [
+            49u8,
+            56u8,
+            52u8,
+            52u8,
+            54u8,
+            55u8,
+            52u8,
+            52u8,
+            48u8,
+            55u8,
+            51u8,
+            55u8,
+            48u8,
+            57u8,
+            53u8,
+            53u8,
+            49u8,
+            54u8,
+            49u8,
+            53u8,
+        ];
+        if !check_usize(
+            &a0[..],
+            10u8,
+            Ok(<usize as Truncate<u64>>::truncate(18446744073709551615u64)),
+        ) {
+            return expect(false);
+        }
+        let a1 = [48u8];
+        if !check_usize(&a1[..], 10u8, Ok(<usize as Truncate<u64>>::truncate(0u64))) {
+            return expect(false);
+        }
+        let a2 = [45u8, 49u8];
+        if !check_usize(&a2[..], 10u8, Err(IntErrorKind::InvalidDigit)) {
+            return expect(false);
+        }
+        let a3 = [
+            49u8,
+            56u8,
+            52u8,
+            52u8,
+            54u8,
+            55u8,
+            52u8,
+            52u8,
+            48u8,
+            55u8,
+            51u8,
+            55u8,
+            48u8,
+            57u8,
+            53u8,
+            53u8,
+            49u8,
+            54u8,
+            49u8,
+            54u8,
+        ];
+        if !check_usize(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+            return expect(false);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn boundaries_isize() -> TestResult {
+    if !wide_pointer() {
+        let a0 = [50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 55u8];
+        if !check_isize(&a0[..], 10u8, Ok(<isize as Truncate<i32>>::truncate(2147483647i32))) {
+            return expect(false);
+        }
+        let a1 = [45u8, 50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 56u8];
+        if !check_isize(&a1[..], 10u8, Ok(<isize as Truncate<i32>>::truncate(-2147483648i32))) {
+            return expect(false);
+        }
+        let a2 = [45u8, 50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 57u8];
+        if !check_isize(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+            return expect(false);
+        }
+        let a3 = [50u8, 49u8, 52u8, 55u8, 52u8, 56u8, 51u8, 54u8, 52u8, 56u8];
+        if !check_isize(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+            return expect(false);
+        }
+    }
+    if wide_pointer() {
+        let a0 = [
+            57u8,
+            50u8,
+            50u8,
+            51u8,
+            51u8,
+            55u8,
+            50u8,
+            48u8,
+            51u8,
+            54u8,
+            56u8,
+            53u8,
+            52u8,
+            55u8,
+            55u8,
+            53u8,
+            56u8,
+            48u8,
+            55u8,
+        ];
+        if !check_isize(
+            &a0[..],
+            10u8,
+            Ok(<isize as Truncate<i64>>::truncate(9223372036854775807i64)),
+        ) {
+            return expect(false);
+        }
+        let a1 = [
+            45u8,
+            57u8,
+            50u8,
+            50u8,
+            51u8,
+            51u8,
+            55u8,
+            50u8,
+            48u8,
+            51u8,
+            54u8,
+            56u8,
+            53u8,
+            52u8,
+            55u8,
+            55u8,
+            53u8,
+            56u8,
+            48u8,
+            56u8,
+        ];
+        if !check_isize(
+            &a1[..],
+            10u8,
+            Ok(<isize as Truncate<i64>>::truncate(-9223372036854775808i64)),
+        ) {
+            return expect(false);
+        }
+        let a2 = [
+            45u8,
+            57u8,
+            50u8,
+            50u8,
+            51u8,
+            51u8,
+            55u8,
+            50u8,
+            48u8,
+            51u8,
+            54u8,
+            56u8,
+            53u8,
+            52u8,
+            55u8,
+            55u8,
+            53u8,
+            56u8,
+            48u8,
+            57u8,
+        ];
+        if !check_isize(&a2[..], 10u8, Err(IntErrorKind::NegOverflow)) {
+            return expect(false);
+        }
+        let a3 = [
+            57u8,
+            50u8,
+            50u8,
+            51u8,
+            51u8,
+            55u8,
+            50u8,
+            48u8,
+            51u8,
+            54u8,
+            56u8,
+            53u8,
+            52u8,
+            55u8,
+            55u8,
+            53u8,
+            56u8,
+            48u8,
+            56u8,
+        ];
+        if !check_isize(&a3[..], 10u8, Err(IntErrorKind::PosOverflow)) {
+            return expect(false);
+        }
+    }
+    Ok(())
+}
+
+// Only a 64-bit pointer can retain bit 32.
+fn wide_pointer() -> bool {
+    <usize as Truncate<u64>>::truncate(4294967296u64) != 0usize
+}
