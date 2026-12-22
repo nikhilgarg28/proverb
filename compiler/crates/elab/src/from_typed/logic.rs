@@ -3820,6 +3820,16 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
+            // An inferred index of a borrowed field can name a logical
+            // sibling of that field. The parameter holds its snapshot,
+            // so use its projection before considering a model recursor.
+            K::Field { base, .. }
+                if self.env.logical(self.d, e.ty)
+                    && !self.env.logical(self.d, base.ty)
+                    && let Some(t) = entry_field(e, s) =>
+            {
+                Ok(t)
+            }
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {

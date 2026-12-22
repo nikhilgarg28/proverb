@@ -5146,6 +5146,14 @@ impl Types<'_> {
             let names = local_names(f);
             let logical: Vec<t::LocalId> = (0..f.locals.len() as u32).map(t::LocalId).collect();
             let mut s = logic::Scope::new(&logical, &[], &names);
+            if matches!(self.d.kind, t::DeclKind::Fn(_)) {
+                s.entry = f
+                    .params
+                    .iter()
+                    .map(|p| p.local)
+                    .filter(|x| !self.env.logical(self.d, f.locals[x.0 as usize].ty))
+                    .collect();
+            }
             return self.term(e, &mut s);
         };
         let name = match &self.d.kind {

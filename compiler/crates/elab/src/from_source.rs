@@ -1491,6 +1491,35 @@ fn receive(al: Nat) {
     }
 
     #[test]
+    fn inferred_sibling_index_of_borrowed_field() {
+        let source = r#"struct Packet<T, n: Nat> { value: T }
+struct Bag<T> { n: Nat, other: Nat, packet: Packet<T, n> }
+fn access<T, n: Nat>(p: &Packet<T, n>) -> (v: &T) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access<T, {me.n}>(&b.packet)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
+    fn borrowed_field_infers_opaque_sibling_from_snapshot() {
+        let source = r#"#[derive(Logical, Copy)]
+struct Key { id: Nat }
+struct Packet<T, n: Key> { value: T }
+struct Bag<T> { n: Key, other: Key, packet: Packet<T, n> }
+fn access<T, n: Key>(p: &Packet<T, n>, k: Key) -> (v: &T)
+    needs(@(n === k)) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access(&b.packet, me.n)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
     fn indexed_snapshot_result_and_literal_bind_the_same_length() {
         let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
 logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
