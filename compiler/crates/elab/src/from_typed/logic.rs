@@ -8231,12 +8231,6 @@ impl super::Env {
                     self.lifted_models
                         .insert(format!("{}.model", d.path_of(d.path)), LARGE_OPTION.into());
                 }
-                Some("corp.holding") => {
-                    self.lifted_models.insert(
-                        format!("{}.model", d.path_of(d.path)),
-                        "$semantic.Holding".into(),
-                    );
-                }
                 _ => {}
             }
         }

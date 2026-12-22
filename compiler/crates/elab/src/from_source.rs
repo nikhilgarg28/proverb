@@ -1885,6 +1885,37 @@ impl Get for S {
             !env.semantic_access
                 .contains("foundation::perm::Share::split")
         );
+        // The memory primitive determines the family even when none
+        // of the trait, associated type or record names are familiar.
+        let mut take = decls
+            .iter()
+            .find(|d| d.path_of(d.path) == "foundation::corp::take_at")
+            .unwrap()
+            .clone();
+        for path in &mut take.paths {
+            *path = path
+                .replace("::Corp", "::Registry")
+                .replace("::Holding", "::Permit");
+        }
+        let proverb_typed::DeclKind::Fn(f) = &mut take.kind else {
+            unreachable!()
+        };
+        for bound in &mut f.type_params[2].bounds {
+            for (name, _) in &mut bound.bindings {
+                *name = "Entry".into();
+            }
+        }
+        let proverb_typed::DeclKind::Fn(f) = &take.kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            Env::memory_dependency(&take, f),
+            Some((
+                "foundation::corp::Registry".into(),
+                "Entry".into(),
+                "foundation::corp::Permit".into()
+            ))
+        );
         let split = "foundation::corp::Holding::split";
         let d = decls
             .iter_mut()

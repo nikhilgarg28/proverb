@@ -3909,7 +3909,7 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
 #[test]
 fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
     let mut env = Env::empty(64);
-    env.corp_trait = Some("lib::Corp".into());
+    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
     env.large_types.insert("Record".into());
     let mut issuer = c::Bound::new("lib::Corp");
     issuer
@@ -3939,13 +3939,15 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         sealed: Some("lib".into()),
     };
     // Merely spelling a type Holding cannot opt in.
-    assert!(env.semantic_holding(&source).is_none());
-    env.lifted_models
-        .insert("lib::Holding.model".into(), "$semantic.Holding".into());
-    let derived = env.semantic_holding(&source).unwrap();
+    assert!(env.semantic_record(&source).is_none());
+    env.lifted_models.insert(
+        "lib::Holding.model".into(),
+        "$semantic.lib::Holding.model".into(),
+    );
+    let derived = env.semantic_record(&source).unwrap();
     let mut expected = source;
     expected.name = "$semantic.lib::Holding".into();
-    expected.model = Some("$semantic.Holding".into());
+    expected.model = Some("$semantic.lib::Holding.model".into());
     expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
     expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
     assert_eq!(derived, expected);
@@ -3968,9 +3970,11 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     f.attrs.lang = Some("mem.store".into());
     let mut e = env(std::slice::from_ref(&d));
     assert!(e.semantic_access.contains(path));
-    e.corp_trait = Some("lib::Corp".into());
-    e.lifted_models
-        .insert("lib::Holding.model".into(), "$semantic.Holding".into());
+    e.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
+    e.lifted_models.insert(
+        "lib::Holding.model".into(),
+        "$semantic.lib::Holding.model".into(),
+    );
     e.large_types.insert("Record".into());
     let st = &mut c::new_store();
     let stake = c::Ty::Logical {

@@ -170,7 +170,6 @@ pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i))
 // A Corp is `Typed`: memory marks each block with the key of the Corp it was
 // born to (`typeid`), and different Corps have different keys, so each
 // Corp's books see only its own blocks.
-#[attr(Lang { item: "corp.trait" })]
 pub trait Corp: Typed where Self::Stake: Charter {
     // What its claims hold.
     type Stake: Charter;
@@ -247,7 +246,6 @@ pub logic fn exchanges_from<K: Corp>(x: <K as Corp>::Stake, z: <K as Corp>::Stak
 // `Share::update`. It holds nothing at run time; dropping one gives up the
 // claim, which the books allow (`books_drop`).
 #[derive(Phantom)]
-#[attr(Lang { item: "corp.holding" })]
 pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
     _seal: (),
 }

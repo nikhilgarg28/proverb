@@ -187,7 +187,7 @@ pub struct Env {
     pub list_get: Option<String>,
     pub funext_fn: Option<String>,
     #[serde(default)]
-    pub corp_trait: Option<String>,
+    memory_bound: Option<(String, String, String)>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -303,11 +303,58 @@ pub struct OwnModel {
 }
 
 impl Env {
+    fn memory_interface(&self) -> Option<&str> {
+        self.memory_bound
+            .as_ref()
+            .map(|(interface, _, _)| interface.as_str())
+    }
+
+    fn memory_record(&self, path: &str) -> bool {
+        self.memory_bound
+            .as_ref()
+            .is_some_and(|(_, _, record)| record == path)
+    }
+
+    // Derive the dependency from the memory primitive's signature:
+    // S, K: I<Associated = S>, ... R<S,K,..>. Neither the names of
+    // the library declarations nor their methods are language items.
+    pub(super) fn memory_dependency(
+        d: &t::TypedDecl,
+        f: &t::FnDecl,
+    ) -> Option<(String, String, String)> {
+        let [_, s, k] = f.type_params.as_slice() else {
+            return None;
+        };
+        let t::Ty::Adt { path, args, .. } = d.ty(f.params.last()?.ty) else {
+            return None;
+        };
+        let [a, b] = args.as_slice() else {
+            return None;
+        };
+        if !matches!(d.ty(*a), t::Ty::Param(x) if x == &s.name)
+            || !matches!(d.ty(*b), t::Ty::Param(x) if x == &k.name)
+        {
+            return None;
+        }
+        k.bounds.iter().find_map(|bound| {
+            let [(assoc, ty)] = bound.bindings.as_slice() else {
+                return None;
+            };
+            matches!(d.ty(*ty),t::Ty::Param(x) if x == &s.name).then(|| {
+                (
+                    d.path_of(bound.r#trait).to_owned(),
+                    assoc.clone(),
+                    d.path_of(*path).to_owned(),
+                )
+            })
+        })
+    }
+
     // Mirror the closed semantic dictionary instance in the erased
     // permission. Its private seal, issuer and linearity are unchanged.
-    fn semantic_holding(&self, s: &c::StructDecl) -> Option<c::StructDecl> {
+    fn semantic_record(&self, s: &c::StructDecl) -> Option<c::StructDecl> {
         let model = self.lifted_models.get(s.model.as_ref()?)?;
-        if model != "$semantic.Holding" || self.large_types.is_empty() {
+        if !self.memory_record(&s.name) || self.large_types.is_empty() {
             return None;
         }
         let mut out = s.clone();
@@ -315,7 +362,7 @@ impl Env {
         out.model = Some(model.clone());
         for p in &mut out.type_params {
             for b in &mut p.bounds {
-                if b.r#trait == "Charter" || self.corp_trait.as_deref() == Some(&b.r#trait) {
+                if b.r#trait == "Charter" || self.memory_interface() == Some(&b.r#trait) {
                     b.r#trait = format!("$semantic.{}", b.r#trait);
                 }
             }
@@ -808,7 +855,7 @@ impl Env {
             pow_fn: None,
             list_get: None,
             funext_fn: None,
-            corp_trait: None,
+            memory_bound: None,
             fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -870,9 +917,6 @@ impl Env {
         for d in decls {
             let d = d.borrow();
             let path = d.path_of(d.path);
-            if d.lang.as_deref() == Some("corp.trait") {
-                env.corp_trait = Some(path.to_owned());
-            }
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
             }
@@ -893,6 +937,13 @@ impl Env {
                         inputs.contracts.insert(path, (d, f));
                     }
                     if matches!(f.attrs.lang.as_deref(), Some("mem.store" | "mem.take")) {
+                        if let Some(dep) = Self::memory_dependency(d, f) {
+                            env.lifted_models.insert(
+                                format!("{}.model", dep.2),
+                                format!("$semantic.{}.model", dep.2),
+                            );
+                            env.memory_bound = Some(dep);
+                        }
                         env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
@@ -1047,7 +1098,7 @@ impl Env {
             }
         }
         env.classify_records(&aggregates);
-        // Only bodyless, erased rules on the language's sealed claim
+        // Only bodyless, erased rules on the primitive's record
         // can reuse their authority at a concrete semantic carrier.
         for decl in decls {
             let d = decl.borrow();
@@ -1056,11 +1107,8 @@ impl Env {
                 && f.attrs.trusted
                 && (f.attrs.erase || f.attrs.erased)
                 && f.body.is_none()
-                && let Some((owner, "split" | "join" | "exchange")) = path.rsplit_once("::")
-                && env
-                    .lifted_models
-                    .get(&format!("{owner}.model"))
-                    .is_some_and(|m| m == "$semantic.Holding")
+                && let Some((owner, _)) = path.rsplit_once("::")
+                && env.memory_record(owner)
             {
                 env.semantic_access.insert(path.to_owned());
             }
@@ -1422,7 +1470,7 @@ impl Env {
                         if !args.is_empty() {
                             env.logical_args.insert(s.name.clone(), args);
                         }
-                        if let Some(special) = env.semantic_holding(&s) {
+                        if let Some(special) = env.semantic_record(&s) {
                             env.adts.0.push(special);
                         }
                         env.adts.0.push(s);
@@ -2422,7 +2470,7 @@ fn elaborate_with_reads(
             let mut r#trait = r#trait;
             if let Some((_, _, args)) = opening::spine(&witness)
                 && (r#trait == "Charter" && args.first().is_some_and(|a| env.large(a))
-                    || env.corp_trait.as_deref() == Some(path)
+                    || env.memory_interface() == Some(path)
                         && models.first().is_some_and(|a| env.large(a)))
             {
                 r#trait = format!("$semantic.{}", r#trait);
@@ -3108,7 +3156,7 @@ fn semantic_interface(
     use c::TmTree as T;
     let pos = match d.lang.as_deref() {
         Some("charter") => 0,
-        Some("corp.trait") => 1,
+        _ if env.memory_interface() == Some(d.path_of(d.path)) => 1,
         _ => return Ok(None),
     };
     if env.large_types.is_empty() {
@@ -3124,7 +3172,7 @@ fn semantic_interface(
     if *domain != (T::Sort { u: 1 })
         || !tr.params.is_empty()
         || !tr.indices.is_empty()
-        || (pos == 1 && tr.assocs.first().map(String::as_str) != Some("Stake"))
+        || (pos == 1 && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
     {
         return unsupported(
             d.node,
@@ -3341,14 +3389,14 @@ fn elaborate_program_over(
             }
             Elaborated::Static(s) => p.statics.push(s),
             Elaborated::Struct(s) => {
-                if let Some(special) = env.semantic_holding(&s) {
+                if let Some(special) = env.semantic_record(&s) {
                     p.structs.push(special);
                 }
                 p.structs.push(s)
             }
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t, interface) => {
-                if d.lang.as_deref() == Some("corp.trait") {
+                if env.memory_interface() == Some(d.path_of(d.path)) {
                     candidates.push((d, t.clone()));
                 }
                 trait_sources.push(d);
@@ -3445,7 +3493,7 @@ fn semantic_memory(
     base: &c::Program,
     p: &c::Program,
 ) -> Vec<(String, c::FnSig)> {
-    let Some(owner) = env.corp_trait.as_deref() else {
+    let Some((owner, associated, _)) = &env.memory_bound else {
         return vec![];
     };
     let mut out = vec![];
@@ -3468,7 +3516,7 @@ fn semantic_memory(
         if !args.is_empty() || !indices.is_empty() {
             continue;
         }
-        let Some((_, stake)) = issuer.assoc_tys.iter().find(|(n, _)| n == "Stake") else {
+        let Some((_, stake)) = issuer.assoc_tys.iter().find(|(n, _)| n == associated) else {
             continue;
         };
         let Some(charter) = p
@@ -3522,12 +3570,7 @@ fn semantic_memory(
             closed.type_params.truncate(kept);
             fn lift(env: &Env, ty: &mut c::Ty) {
                 match ty {
-                    c::Ty::Named { name, .. }
-                        if env
-                            .lifted_models
-                            .get(&format!("{name}.model"))
-                            .is_some_and(|n| n == "$semantic.Holding") =>
-                    {
+                    c::Ty::Named { name, .. } if env.memory_record(name) => {
                         *name = format!("$semantic.{name}")
                     }
                     c::Ty::Tuple { elems, .. } => {
@@ -5193,11 +5236,7 @@ impl Types<'_> {
 
     fn runtime_name(&self, node: t::NodeId, path: t::PathId, args: &[t::TyId]) -> R<String> {
         let name = self.path(path);
-        if self
-            .env
-            .lifted_models
-            .get(&format!("{name}.model"))
-            .is_some_and(|n| n == "$semantic.Holding")
+        if self.env.memory_record(&name)
             && let Some(s) = args.first()
             && self.env.large(&self.logical_type(node, *s)?)
         {
