@@ -2010,6 +2010,28 @@ impl Get for S {
             }
         }
         assert!(n >= 4);
+        for (op, birth) in [(c::MemOp::BirthEmpty, true), (c::MemOp::RetireEmpty, false)] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, s)| s.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .unwrap();
+            let mut valid = |s| c::place_laws::synthetic_ok(&mut st, &k, s, birth);
+            assert!(valid(sig), "{op:?}");
+            let mut wrong = sig.clone();
+            wrong.module = Some("external".into());
+            assert!(!valid(&wrong));
+            let mut wrong = sig.clone();
+            wrong.needs.pop();
+            assert!(!valid(&wrong));
+            let mut wrong = sig.clone();
+            if birth {
+                wrong.gives[0].1 = sig.gives[1].1.clone();
+            } else {
+                wrong.needs[1].ty = sig.needs[0].ty.clone();
+            }
+            assert!(!valid(&wrong));
+        }
         let (_, cast) = p
             .fns
             .iter()

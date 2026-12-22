@@ -3,8 +3,7 @@
 //
 // Each Grant owns an indexed Holding in Heap's books. A separate
 // receipt identifies the allocator that must take the storage back.
-// Synthetic zero-byte blocks still have pending bodies. A program
-// reaching a pending operation cannot be built (`mod.std.pending`).
+// Synthetic blocks carry an indirect receipt and touch no runtime bytes.
 // Indexed borrows require a live run and an initialized slot.
 
 use foundation::logical;

@@ -1213,6 +1213,27 @@ impl Fx<'_, '_> {
             })
             .collect::<Result<Vec<_>>>()?;
         if let c::Intrinsic::Mem { op } = i {
+            if op == c::MemOp::BirthEmpty {
+                let FnResult::Owned {
+                    ty: Ty::Tuple { elems, .. },
+                } = ret
+                else {
+                    return Err(unsupported("a synthetic birth without a result tuple"));
+                };
+                let [_, ptr, _] = elems.as_slice() else {
+                    return Err(unsupported("invalid synthetic block result"));
+                };
+                let temp = self.temp(self.rty(ptr)?);
+                self.emit(Stmt::Assign(Place::local(temp), Value::EmptyPtr));
+                let rt = result_rty(self.cx, ret)?;
+                return Ok(Value::Struct(
+                    self.type_id(rt).0,
+                    vec![Operand::Read(Place::local(temp))],
+                ));
+            }
+            if op == c::MemOp::RetireEmpty {
+                return Ok(Value::Use(Operand::Unit));
+            }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
                     return Err(unsupported("invalid pointer cast"));

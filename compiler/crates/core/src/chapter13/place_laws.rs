@@ -8,6 +8,7 @@ use proverb_store::terms::Store;
 enum Law {
     Access { cell: Tm, write: bool },
     Extent,
+    Clean,
 }
 
 pub fn ptr_cast(k: &Kernel<'_>, st: &mut Store, sig: &super::FnSig) -> Option<()> {
@@ -247,6 +248,7 @@ impl<'a> Rules<'a> {
                 prefix.push(cell);
                 self.predicate(write)
             }
+            Law::Clean => format!("{}::clean_on_return", self.module),
             Law::Extent => format!("{}::within", self.module),
         };
         prefix.extend([
@@ -745,4 +747,214 @@ fn copyable(st: &mut Store, k: &Kernel<'_>, cell: &Ty) -> Tm {
     let cp = mk::c(st, "foundation::typed::copyable", &[]);
     let cp_args = [cell_ty, k.model_image(st, cell), k.model_fn(st, cell)];
     mk::apps(st, cp, cp_args)
+}
+
+/// Synthetic allocations have no backing bytes. Check the issuer and
+/// the exact born stake on both operations before erasing the permission.
+pub fn synthetic_ok(st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig, birth: bool) -> bool {
+    Rules::discover(k.program).is_some_and(|r| r.synthetic(st, k, sig, birth).is_some())
+}
+
+fn block_id(st: &mut Store, loc: Tm) -> Tm {
+    let addr = mk::c(st, "foundation::typed::Loc::addr", &[]);
+    let addr = mk::app(st, addr, loc);
+    let nat = mk::c(st, "Nat", &[]);
+    let address = mk::c(st, "foundation::bytes::Addr", &[]);
+    let motive = mk::lam(st, address, nat);
+    let first = mk::bound(st, 1);
+    let first = mk::lam(st, nat, first);
+    let first = mk::lam(st, nat, first);
+    let rec = mk::c(st, "foundation::bytes::Addr.rec", &[1]);
+    mk::apps(st, rec, [motive, first, addr])
+}
+
+impl Rules<'_> {
+    fn synthetic(
+        &self,
+        st: &mut Store,
+        k: &Kernel<'_>,
+        sig: &super::FnSig,
+        birth: bool,
+    ) -> Option<()> {
+        use super::FnResult;
+        let FnResult::Owned { ty: result } = &sig.ret else {
+            return None;
+        };
+        let nat = mk::c(st, "Nat", &[]);
+        let zero = mk::nat(st, 0);
+        if !sig.type_params.is_empty()
+            || sig.results != 0
+            || sig
+                .generic
+                .iter()
+                .any(|(_, t)| *t != (LogicalTy::Ty { r#type: nat }))
+        {
+            return None;
+        }
+        let (claim, i, n, al) = if birth {
+            let [(alignment, _)] = sig.generic.as_slice() else {
+                return None;
+            };
+            let al = mk::var(st, alignment);
+            let [pow] = sig.needs.as_slice() else {
+                return None;
+            };
+            let pow2 = mk::c(st, "foundation::mem::is_pow2", &[]);
+            if !sig.params.is_empty()
+                || pow.ty
+                    != (LogicalTy::Ty {
+                        r#type: mk::app(st, pow2, al),
+                    })
+            {
+                return None;
+            }
+            let Ty::Tuple { elems, proofs } = result else {
+                return None;
+            };
+            let [Ty::Logical { ty }, Ty::Ptr { target }, claim] = elems.as_slice() else {
+                return None;
+            };
+            let loc = mk::c(st, "foundation::typed::Loc", &[]);
+            if !proofs.is_empty()
+                || *ty != (LogicalTy::Ty { r#type: loc })
+                || !matches!(
+                    target.as_ref(),
+                    Ty::Int {
+                        width: 8,
+                        signed: false,
+                        size: false
+                    }
+                )
+            {
+                return None;
+            }
+            let [(_, observed), (_, start)] = sig.gives.as_slice() else {
+                return None;
+            };
+            let out = mk::var(st, &sig.result);
+            let a = mk::field(st, out, "0");
+            let ptr = mk::field(st, out, "1");
+            let generic = observation(st, self, k.program, "$cell", "$ptr")?;
+            let (observe, _) = mk::spine(st, generic);
+            let args = [
+                k.image(st, target),
+                k.model_image(st, target),
+                k.model_fn(st, target),
+                ptr,
+            ];
+            let p = mk::apps(st, observe, args);
+            let mut locals = sig.generic.clone();
+            locals.push((sig.result.clone(), k.snap(st, result)));
+            let goal = LogicalTy::Ty {
+                r#type: super::kernel::eq(st, loc, p, a),
+            };
+            if !k.conv(st, &locals, observed, &goal) {
+                return None;
+            }
+            let id = block_id(st, a);
+            let at = mk::c(st, "foundation::typed::cell_at", &[]);
+            let base = mk::apps(st, at, [id, zero, zero]);
+            let same = mk::c(st, "foundation::typed::same", &[]);
+            let test = mk::apps(st, same, [base, a]);
+            let boolean = mk::c(st, "Bool", &[]);
+            if eq_rhs(st, start, boolean, test)? != mk::c(st, "Bool.true", &[]) {
+                return None;
+            }
+            let bound = mk::bound(st, 1);
+            (claim, block_id(st, bound), zero, al)
+        } else {
+            let [(id, _), (size, _), (alignment, _)] = sig.generic.as_slice() else {
+                return None;
+            };
+            let [(_, (Mode::Val, claim))] = sig.params.as_slice() else {
+                return None;
+            };
+            let n = mk::var(st, size);
+            if !sig.gives.is_empty()
+                || *result != Ty::unit()
+                || sig.needs.len() != 2
+                || eq_rhs(st, &sig.needs[0].ty, nat, n)? != zero
+            {
+                return None;
+            }
+            (claim, mk::var(st, id), n, mk::var(st, alignment))
+        };
+        let Ty::Named {
+            name,
+            args,
+            indices,
+        } = claim
+        else {
+            return None;
+        };
+        let (
+            [
+                carrier,
+                owner @ Ty::Named {
+                    name: kind,
+                    args: params,
+                    indices: ids,
+                },
+            ],
+            [x],
+        ) = (args.as_slice(), indices.as_slice())
+        else {
+            return None;
+        };
+        let issuer = self.layout.issuer(st, k, owner)?;
+        let large = issuer.r#trait != self.layout.interface;
+        let prefix = if large { "$semantic." } else { "" };
+        if *name != format!("{prefix}{}", self.layout.record)
+            || !params.is_empty()
+            || !ids.is_empty()
+            || issuer
+                .assoc_tys
+                .iter()
+                .find(|(key, _)| key == self.layout.associated)?
+                .1
+                != *carrier
+            || sig.module.as_deref()? != kind.rsplit_once("::")?.0
+        {
+            return None;
+        }
+        let (raw, actual) = mk::spine(st, *x);
+        if actual != [i, n, al] || mk::as_const(st, raw).is_none() {
+            return None;
+        }
+        // Check the issuer's equation at arbitrary inputs, never at
+        // variables supplied by the caller or an assumed proof.
+        let (ctor, fields) = mk::spine(st, issuer.witness);
+        if mk::as_const(st, ctor)? != format!("{}.interface.mk", issuer.r#trait) {
+            return None;
+        }
+        let [_, _, _, _, born, _, _, _, _, _, _] = fields.as_slice() else {
+            return None;
+        };
+        let locals = ["$block", "$bytes", "$alignment"]
+            .map(|name| (name.to_owned(), LogicalTy::Ty { r#type: nat }));
+        let vars = locals.each_ref().map(|(name, _)| mk::var(st, name));
+        let addr = mk::c(st, "foundation::bytes::Addr.mk", &[]);
+        let addr = mk::apps(st, addr, [vars[0], zero]);
+        let stake = mk::apps(st, raw, vars);
+        let expected = mk::apps(st, *born, [addr, vars[1], vars[2]]);
+        let eq = mk::c(st, "Eq", &[if large { 2 } else { 1 }]);
+        let model = k.image(st, carrier);
+        let goal = LogicalTy::Ty {
+            r#type: mk::apps(st, eq, [model, stake, expected]),
+        };
+        let proof = mk::c(st, &format!("{kind}::raw_is_born"), &[]);
+        let proof = mk::apps(st, proof, vars);
+        if !k.proof_type(st, &locals, &goal) || !k.has_type(st, &locals, &proof, &goal) {
+            return None;
+        }
+        if !birth {
+            let clean = self.goal(st, k, issuer, Law::Clean, vec![i, *x])?;
+            if !k.proof_type(st, &sig.generic, &clean)
+                || !k.conv(st, &sig.generic, &sig.needs[1].ty, &clean)
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
 }

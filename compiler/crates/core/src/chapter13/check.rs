@@ -5451,6 +5451,9 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         };
     }
     match (op, tps.as_slice(), ps.as_slice()) {
+        (M::BirthEmpty, [], []) => matches!(&sig.ret, FnResult::Owned{ty:Ty::Tuple{elems,proofs}}
+            if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},claim] if phantom(claim))),
+        (M::RetireEmpty, [], [(Mode::Val, claim)]) => unit && phantom(claim),
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
         }
@@ -7604,6 +7607,16 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the pointer displacement lacks a proof of its live extent",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(op, super::MemOp::BirthEmpty | super::MemOp::RetireEmpty)
+                && !super::place_laws::synthetic_ok(st, &under, sig, op == super::MemOp::BirthEmpty)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "a synthetic block needs its exact born stake and checked zero-byte contract",
                 )
                 .in_decl(name));
             }

@@ -1078,14 +1078,68 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     Grants { slots: List::Cons(slot, List::Nil), count, claim: run }
 }
 
-// PENDING: a zero-sized block of the machine model, with its own location.
+// Synthetic regions have distinct logical locations even when their
+// pointers coincide at run time. They never go to a C allocator.
+#[attr(Lang { item: "mem.birth_empty" })]
+fn birth_empty(al: Nat) -> (
+    a: Loc, p: Ptr<u8>,
+    claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, 0, al)}>,
+)
+    needs(@(is_pow2(al)))
+    gives(@(p.loc() === a), @(same(cell_at(a.addr().blk, 0, 0), a) === true));
+
+#[attr(Lang { item: "mem.retire_empty" })]
+fn retire_empty(i: Nat, n: Nat, al: Nat, claim: Holding<HeapStake, Heap, {hborn(i, n, al)}>)
+    needs(@(n === 0), @(corp::clean_on_return<Heap>(i, hborn(i, n, al))));
+
+impl Heap {
+    logic fn raw_is_born(i: Nat, n: Nat, al: Nat)
+        -> @(hborn(i, n, al) === <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al))
+    {
+        rewrite <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al) => hborn(i, n, al)
+            by prove!(<Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)
+                === unfold!(<Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)));
+        _
+    }
+}
+
+logic fn as_alignment(n: Nat) -> Nat { n }
+logic fn as_alignment_eq(n: Nat) -> @(as_alignment(n) === n) {
+    rewrite as_alignment(n) => unfold!(as_alignment(n));
+    _
+}
+
 fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
     gives(@(ticket.issuer() === origin && !ticket.direct()),
           @(p.loc() === a && b.origin() === origin && b.align() === align))
-{ .. }
+{
+    let al: Nat = as_alignment(align);
+    let eq = as_alignment_eq(align);
+    let (a, p, claim) = birth_empty(al);
+    let at: @(same(cell_at(a.addr().blk, 0, 0), a) === true) = _;
+    let b: Bytes<a, 0> = Bytes { al, from: origin, at, claim };
+    let facts = Bytes::parts(snap!(b));
+    let ticket: Receipt<a, 0> = Receipt { owner: origin, backing: 0 };
+    let issue = Receipt::synthetic(snap!(ticket), _);
+    (a, p, b, ticket)
+}
 
-fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0)) { .. }
+fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0)) {
+    let Receipt { owner: _owner, backing: _backing } = ticket;
+    let Bytes { al, from: _from, at, claim } = b;
+    retire_empty(a.addr().blk, n, al, claim) # (_, raw_clean(a.addr().blk, n, al))
+}
+
+impl<a: Loc, n: Nat> Receipt<a, n> {
+    logic fn synthetic(self: Snap<Self>, h: @(self.backing === 0))
+        -> @(Self::issuer(self) === self.owner && !Self::direct(self))
+    {
+        rewrite Self::issuer(self) => unfold!(Self::issuer(self));
+        rewrite Self::direct(self) => unfold!(Self::direct(self));
+        _
+    }
+}
 
 // Every cell holds a value.
 logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop {

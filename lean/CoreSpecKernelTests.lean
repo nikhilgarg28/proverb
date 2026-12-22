@@ -152,6 +152,10 @@ private def placeChecks (env : Lean.Environment) : Bool := Id.run do
       intrinsic := some (.mem op) }
     unless memOpOk op sig (fun _ => false) && (PlaceLaw.viaOk P sig mutating).isNone do
       return false
+  for op in [MemOp.birthEmpty, MemOp.retireEmpty] do
+    let bare := MemRunLitmus.memSig op
+    if memOpOk op bare (fun _ => false) || (PlaceLaw.synthetic P bare (op == .birthEmpty)).isSome then
+      return false
   let cast := MemRunLitmus.memSig .ptrCast
   unless memOpOk .ptrCast cast (fun _ => false) && (PlaceLaw.ptrCast P cast).isNone do
     return false
@@ -237,6 +241,17 @@ private def systemChecks (word : Nat) : Bool :=
   [2, 3, 4].all fun i =>
     systemCycle word i mem matches .error (.stuck "free without a live System allocation")
 
+private def syntheticRange (P : Program) (n : Nat) : Run.M Unit := do
+  let .ret [.ptr a 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
+  let .ret [.ptr b 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
+  if a == b then Run.stuck "reused synthetic identity"
+  let _ ← Run.machineRange P MemRunLitmus.u32 ⟨a, 0⟩ 0
+  if n == 2 then
+    discard (Run.environment "free" [[.ptr a 0]])
+  let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ n
+  let .ret [] ← Run.memOp P .retireEmpty [] [] | Run.stuck "unexpected runtime receipt"
+  pure ()
+
 private def emptyChecks (word : Nat) : Bool :=
   let mem : IRRun.Mem := {fuel := 100}
   (emptyTransfer word 0 mem matches .ok _) &&
@@ -251,7 +266,10 @@ def main : IO UInt32 := do
   unless systemChecks 32 && systemChecks 64 do
     IO.println "FAIL fallible System allocation or retirement"
     bad := bad + 1
-  unless emptyChecks 32 && emptyChecks 64 do
+  unless emptyChecks 32 && emptyChecks 64 &&
+      (syntheticRange base 0 {fuel := 100} matches .ok _) &&
+      (syntheticRange base 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
+      (syntheticRange base 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) do
     IO.println "FAIL synthetic zero-byte region"
     bad := bad + 1
   let displaced := offsetRun base 1

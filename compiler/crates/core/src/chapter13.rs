@@ -1183,6 +1183,8 @@ pub enum MemOp {
     /// constants of the target, opaque to proofs (D167).
     SizeOf,
     AlignOf,
+    BirthEmpty,
+    RetireEmpty,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).

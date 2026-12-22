@@ -3873,6 +3873,77 @@ def observation (P : Program) (r : Rules) (param ptr : String) : Option KTm := d
   let (locFn, _) := spine (← args[10]?) []
   return apps locFn [cell, .var (modelName param), .var (modelFnName param), .var ptr]
 
+def blockId (a : KTm) : KTm :=
+  let n := c "Nat"
+  apps (c "foundation::bytes::Addr.rec" [1]) [
+    .lam (c "foundation::bytes::Addr") n, .lam n (.lam n (.bound 1)),
+    .app (c "foundation::typed::Loc::addr") a]
+
+/-- Synthetic birth and retirement use the actual Corp dictionary. The
+    same raw stake must be the born stake for every block, size and alignment. -/
+def synthetic (P : Program) (sig : FnSig KTm KTy) (birth : Bool) : Option Unit := do
+  let r ← discover P
+  let nat := c "Nat"
+  let zero := KTm.nat 0
+  let .owned result := sig.ret | none
+  guard (sig.typeParams.isEmpty && sig.results == 0 && sig.generic.all (·.2 == .ty nat))
+  let (claim, i, n, al) ← if birth then do
+      let [(alignment, _)] := sig.generic | none
+      let al := KTm.var alignment
+      let [pow] := sig.needs | none
+      guard (sig.params.isEmpty && pow.ty == .ty (.app (c "foundation::mem::is_pow2") al))
+      let .tuple [.logical (.ty loc), .ptr target, claim] [] := result | none
+      guard (loc == c "foundation::typed::Loc" && target == .int 8 false false)
+      let [(_, observed), (_, start)] := sig.gives | none
+      let out := KTm.var sig.result
+      let a := KTm.field out "0"
+      let (obs, _) := spine (← observation P r "$cell" "$ptr") []
+      let p := apps obs [image P target, modelImage P target, modelFn P target, .field out "1"]
+      let shape ← shapeOfTy P fuel result
+      let L := sig.generic ++ [(sig.result, KTy.snap shape)]
+      guard (accepted (convertible P L observed (.ty (eq loc p a))))
+      let base := apps (c "foundation::typed::cell_at") [blockId a, zero, zero]
+      let test := apps (c "foundation::typed::same") [base, a]
+      guard ((← eqRhs start (c "Bool") test) == c "Bool.true")
+      pure (claim, blockId (.bound 1), zero, al)
+    else do
+      let [(id, _), (size, _), (alignment, _)] := sig.generic | none
+      let [(_, .val, claim)] := sig.params | none
+      let [empty, _] := sig.needs | none
+      let n := KTm.var size
+      guard (sig.gives.isEmpty && result == .tuple [] [] && (← eqRhs empty.ty nat n) == zero)
+      pure (claim, .var id, n, .var alignment)
+  let .named name [carrier, K] [x] := claim | none
+  let .named kind [] [] := K | none
+  let issuer ← implOf P K r.interface [] <|> implOf P K ("$semantic." ++ r.interface) []
+  guard (issuer.ty == K && issuer.typeParams.isEmpty && issuer.indices.isEmpty)
+  let stake ← issuer.assocTys.lookup r.assoc
+  let large := issuer.trait != r.interface
+  let path := kind.splitOn "::"
+  guard (name == (if large then "$semantic." else "") ++ r.record && carrier == stake &&
+    path.length > 1 && sig.module == some (String.intercalate "::" path.dropLast))
+  let (raw, actual) := spine x []
+  guard (actual == [i, n, al] && (raw matches .const ..))
+  let [_, _, _, _, born, _, _, _, _, _, _] ← dictionary issuer.trait issuer.witness | none
+  let names := ["$block", "$bytes", "$alignment"]
+  let L := names.map fun id => (id, KTy.ty nat)
+  let args := names.map KTm.var
+  let addr := apps (c "foundation::bytes::Addr.mk") [.var "$block", zero]
+  let expected := apps born [addr, .var "$bytes", .var "$alignment"]
+  let goal := KTy.ty (apps (c "Eq" [if large then 2 else 1]) [image P carrier, apps raw args, expected])
+  let proof := apps (c (kind ++ "::raw_is_born")) args
+  guard ((oracle P).proofType L goal && (oracle P).hasType L proof goal)
+  unless birth do
+    let [_, clean] := sig.needs | none
+    let typed ← witnessOf P (typeVarTerms P (image P)) K "Typed" []
+    let params := [image P K, modelImage P K, modelFn P K,
+      image P carrier, modelImage P carrier, modelFn P carrier, issuer.witness, typed]
+    let d ← P.definitions.find? fun d => d.name == r.modName ++ "::clean_on_return" && !d.opaqueBody
+    let body ← params.foldlM instantiate (embed d.value)
+    let cleanGoal := KTy.ty (apps (← specialize r 512 body) [i, x])
+    guard ((oracle P).proofType sig.generic cleanGoal &&
+      accepted (convertible P sig.generic clean.ty cleanGoal))
+
 def ptrCast (P : Program) (sig : FnSig KTm KTy) : Option Unit := do
   let r ← discover P
   let [t, u] := sig.typeParams | none
@@ -4398,6 +4469,8 @@ def Program.check (P : Program) : Chk Unit := do
       unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if let .mem op := i then
+        if (op == .birthEmpty || op == .retireEmpty) && (PlaceLaw.synthetic P sig (op == .birthEmpty)).isNone then
+          throw { decl := name, rule := "core.check.prim", detail := "a synthetic block needs its exact born stake and checked zero-byte contract" }
         if op == .ptrCast && (PlaceLaw.ptrCast P sig).isNone then
           throw { decl := name, rule := "core.check.prim", detail := "a pointer cast must preserve the location" }
         if op == .offset && !PlaceLaw.offsetOk P sig then

@@ -329,7 +329,8 @@ def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) 
     pure (some [.ptr l.block 0])
   | "free", [[.ptr blk off]] =>
     let h ← get
-    if !(h.machine.any (·.1 == blk)) || off != 0 then stuck "free of a pointer the allocator did not give"
+    if !(h.machine.any fun (b, al) => b == blk && al != 0) || off != 0 then
+      stuck "free of a pointer the allocator did not give"
     if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
     free ⟨blk, off⟩
     pure (some [])
@@ -571,6 +572,13 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
 a `load` does: what it clears is the ghost record, which does not run. -/
 partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding) :
     M Flow := do
+  -- The runtime projection has no receipt. The zero byte range is
+  -- aligned for every type and cannot supply storage for any byte.
+  if op == .birthEmpty then
+    let l ← alloc []
+    modify fun h => { h with machine := (l.block, 0) :: h.machine }
+    return .ret [.ptr l.block 0]
+  if op == .retireEmpty then return .ret []
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
