@@ -5467,6 +5467,54 @@ std/mem/representation.prvb:
   46:9 y: U
   47:9 exact: @(..)
   48:9 kept: @(..)
+  60:22 x: Snap<u32>
+  62:15 self: u32
+  62:25 r: u32
+  65:13 r: u32
+  66:13 exact: @(..)
+  75:22 r: Snap<u32>
+  77:15 r: u32
+  77:27 out: u32
+  78:15 ok: @(..)
+  81:13 out: u32
+  82:13 exact: @(..)
+  91:26 x: Snap<u32>
+  98:22 x: Snap<f32>
+  100:15 self: f32
+  100:25 r: u32
+  103:13 r: u32
+  104:13 exact: @(..)
+  113:22 r: Snap<u32>
+  115:15 r: u32
+  115:27 out: f32
+  116:15 ok: @(..)
+  119:13 out: f32
+  120:13 exact: @(..)
+  129:26 x: Snap<u32>
+  136:22 x: Snap<u64>
+  138:15 self: u64
+  138:25 r: u64
+  141:13 r: u64
+  142:13 exact: @(..)
+  151:22 r: Snap<u64>
+  153:15 r: u64
+  153:27 out: u64
+  154:15 ok: @(..)
+  157:13 out: u64
+  158:13 exact: @(..)
+  167:26 x: Snap<u64>
+  174:22 x: Snap<f64>
+  176:15 self: f64
+  176:25 r: u64
+  179:13 r: u64
+  180:13 exact: @(..)
+  189:22 r: Snap<u64>
+  191:15 r: u64
+  191:27 out: f64
+  192:15 ok: @(..)
+  195:13 out: f64
+  196:13 exact: @(..)
+  205:26 x: Snap<u64>
 std/ops/ops.prvb:
   33:15 c: bool
   73:20 p: Prop

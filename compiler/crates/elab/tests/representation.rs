@@ -47,20 +47,15 @@ fn main() {}
 
 #[test]
 fn converting_through_a_linear_representation_requires_the_target_predicate() {
-    // Check the library body without building a sysroot. The execution
-    // test imports the same API across the actual module boundary.
-    let client = include_str!("representation.prvb")
-        .strip_prefix("use std::mem::representation::{Encode, Decode, convert};")
-        .unwrap();
-    let api = include_str!("../../../../std/mem/representation.prvb");
-    let source = format!("{api}\n{client}");
-    check(&source).unwrap();
-    let missing = source
-        .replace("needs(ok: @(U::accepts(T::encoded(snap!(x)))))", "")
-        .replace("same, ok);", "same, _);")
+    let client = include_str!("representation.prvb");
+    check_codec(client).unwrap();
+    // The value itself must not allow the caller to assume a proof.
+    let missing = client
+        .replace("needs(valid: @(input.bits !== 0))", "")
+        .replace("let legal = Live::legal(src, valid);", "")
         .replace("(input) # (legal)", "(input)");
-    let error = check(&missing).unwrap_err();
-    assert_eq!(error.decl, "example::convert");
+    let error = check_codec(&missing).unwrap_err();
+    assert!(error.decl.ends_with("::wrap"), "{error:?}");
     assert_eq!(error.rule, c::error::Rule::ElabHole);
 }
 
@@ -130,4 +125,59 @@ fn main() -> u32 {
     })
     .unwrap_err();
     assert_eq!(error.rule, c::error::Rule::CheckTrait);
+}
+
+#[test]
+fn float_snapshots_project_the_exact_bounded_word() {
+    check(
+        r#"
+logic fn word(x: Snap<f32>) -> Snap<u32> { x.to_bits() }
+fn bits(x: f32) -> (r: u32) gives(@(snap!(r) === snap!(x).to_bits())) { x.to_bits() }
+fn restore(x: u64) -> (r: f64) gives(@(snap!(r).to_bits() === snap!(x))) { f64::from_bits(x) }
+fn main() {}
+"#,
+    )
+    .unwrap();
+
+    for ty in ["u64", "i32"] {
+        let bad = format!("logic fn word(x: Snap<f32>) -> Snap<{ty}> {{ x.to_bits() }}");
+        let resolved = resolve(PackageSource::from_example(&bad));
+        assert!(check_with_locals(&resolved, 1).errors() > 0);
+    }
+}
+
+#[test]
+fn word_codecs() {
+    check_codec(include_str!(
+        "../../testkit/tests/source-runs/word-codecs.prvb"
+    ))
+    .unwrap();
+}
+
+// Include exactly the representation module so its primitive trait impls
+// are checked once, at their real std paths, alongside the client.
+fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
+    let resolved = resolve(PackageSource::from_example(text));
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let st = &mut c::new_store();
+    let std = proverb_types::typed_out::emit_std_named(&resolved, &checked);
+    let file = std
+        .iter()
+        .find(|(_, name, _)| name.ends_with("::representation::Encode"))
+        .unwrap()
+        .0;
+    let mut ds: Vec<_> = std
+        .into_iter()
+        .filter(|(i, _, _)| *i == file)
+        .map(|(_, _, r)| r.unwrap())
+        .collect();
+    ds.extend(
+        proverb_types::typed_out::emit_all(&resolved, &checked)
+            .into_iter()
+            .map(|(_, r)| r.unwrap()),
+    );
+    let env = Env::empty(64).with(st, &ds);
+    let (p, _) = elaborate_program_with_origins(st, &env, &ds).unwrap();
+    c::check::check_program_with(st, &p.after(c::prelude()), Some(&FactSearch)).map(|_| ())
 }

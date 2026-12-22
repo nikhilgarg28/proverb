@@ -24,6 +24,11 @@ fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
 }
 
 #[test]
+fn word_codecs_keep_nan_payloads_and_negative_zero() {
+    assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
+}
+
+#[test]
 fn checked_capacity_products_reject_overflow() {
     assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
 }

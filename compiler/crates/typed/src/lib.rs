@@ -534,7 +534,7 @@ pub enum LogicOp {
     Complement,
     /// The logical Nat shared by usize::BITS and isize::BITS (ops.by.prop).
     PointerWidth,
-    /// The mathematical integer carried by a bounded integer snapshot.
+    /// The mathematical value of a bounded integer or the bits of a float snapshot.
     SnapshotValue,
 }
 

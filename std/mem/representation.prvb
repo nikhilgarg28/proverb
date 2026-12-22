@@ -48,3 +48,162 @@ pub fn convert<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(x:
     let kept = chain<R>(U::encoded(snap!(y)), mid, T::encoded(old), exact, same);
     y
 }
+
+// A total decoder can discharge the same precondition for every R.
+pub trait TotalDecode<R: ?Discard>: Decode<R> {
+    logic fn accepts_all(x: Snap<R>) -> @(Self::accepts(x));
+}
+
+// IEEE words retain every bit, including NaN payloads and signed zero.
+
+impl Encode<u32> for u32 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u32> { x }
+
+    fn encode(self) -> (r: u32)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let r = self;
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
+            _
+        };
+        r
+    }
+}
+
+impl Decode<u32> for u32 {
+    logic fn accepts(r: Snap<u32>) -> Prop { true === true }
+
+    fn decode(r: u32) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = r;
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
+            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
+            _
+        };
+        out
+    }
+}
+
+impl TotalDecode<u32> for u32 {
+    logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
+        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
+        _
+    }
+}
+
+impl Encode<u32> for f32 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u32> { x.to_bits() }
+
+    fn encode(self) -> (r: u32)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let r = self.to_bits();
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
+            _
+        };
+        r
+    }
+}
+
+impl Decode<u32> for f32 {
+    logic fn accepts(r: Snap<u32>) -> Prop { true === true }
+
+    fn decode(r: u32) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = f32::from_bits(r);
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
+            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
+            _
+        };
+        out
+    }
+}
+
+impl TotalDecode<u32> for f32 {
+    logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
+        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
+        _
+    }
+}
+
+impl Encode<u64> for u64 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u64> { x }
+
+    fn encode(self) -> (r: u64)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let r = self;
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
+            _
+        };
+        r
+    }
+}
+
+impl Decode<u64> for u64 {
+    logic fn accepts(r: Snap<u64>) -> Prop { true === true }
+
+    fn decode(r: u64) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = r;
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
+            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
+            _
+        };
+        out
+    }
+}
+
+impl TotalDecode<u64> for u64 {
+    logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
+        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
+        _
+    }
+}
+
+impl Encode<u64> for f64 {
+    logic fn encoded(x: Snap<Self>) -> Snap<u64> { x.to_bits() }
+
+    fn encode(self) -> (r: u64)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let r = self.to_bits();
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
+            _
+        };
+        r
+    }
+}
+
+impl Decode<u64> for f64 {
+    logic fn accepts(r: Snap<u64>) -> Prop { true === true }
+
+    fn decode(r: u64) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let out = f64::from_bits(r);
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
+            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
+            _
+        };
+        out
+    }
+}
+
+impl TotalDecode<u64> for f64 {
+    logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
+        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
+        _
+    }
+}

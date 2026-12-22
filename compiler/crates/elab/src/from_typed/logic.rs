@@ -8091,6 +8091,20 @@ impl Types<'_> {
                 let t::Ty::Snap(inner) = self.d.ty(arg.ty) else {
                     return unsupported(node, "a projection on a non-snapshot");
                 };
+                if let t::Ty::Float { width } = self.d.ty(*inner) {
+                    if let t::Ty::Snap(bits) = self.d.ty(e.ty)
+                        && matches!(
+                            (width, self.d.ty(*bits)),
+                            (32, t::Ty::Int(t::IntTy::U32)) | (64, t::Ty::Int(t::IntTy::U64))
+                        )
+                    {
+                        return self.term(arg, s);
+                    }
+                    return unsupported(
+                        node,
+                        "a floating snapshot requires its matching unsigned word",
+                    );
+                }
                 let t::Ty::Int(i) = self.d.ty(*inner) else {
                     return unsupported(node, "a projection on a non-integer snapshot");
                 };

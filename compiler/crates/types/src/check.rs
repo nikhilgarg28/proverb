@@ -7677,23 +7677,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     return self.mk(Kind::Float(width));
                 }
-                if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                // Resolve static trait calls on floats as well as integers.
+                // The built-in from_bits above still takes precedence.
+                if let Some((primitive, _, _)) = std_name(base)
+                    && let Some(kind) = match primitive {
+                        "f32" => Some(Kind::Float(32)),
+                        "f64" => Some(Kind::Float(64)),
+                        _ => IntTy::from_name(primitive).map(Kind::Int),
+                    }
+                {
                     let own = self
                         .cx
                         .sigs
                         .primitive_methods
-                        .get(&Kind::Int(t))
+                        .get(&kind)
                         .is_some_and(|m| m.contains_key(name.as_str()));
-                    if !own && let Some(fid) = self.model_member(&name) {
-                        let receiver = self.mk(Kind::Int(t));
+                    if matches!(kind, Kind::Int(_))
+                        && !own
+                        && let Some(fid) = self.model_member(&name)
+                    {
+                        let receiver = self.mk(kind);
                         return self.call_trait_member(n, last, fid, &args, &[receiver]);
                     }
-                    return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
+                    return match self.find_primitive_method(kind, primitive, &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
                         Method::Member(fid) => {
-                            let receiver = self.mk(Kind::Int(t));
+                            let receiver = self.mk(kind);
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
                         Method::Unknown => self.unchecked_args(&args),
@@ -9718,6 +9729,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        // A floating snapshot is the full IEEE word. Keep its bound so
+        // a codec may return Snap<u32> or Snap<u64> without a new proof.
+        if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
+            && let Kind::Float(w @ (32 | 64)) = self.kind(self.tys.at(args_of_snap, 0))
+            && name == "to_bits"
+        {
+            self.builtin_call(n, recv, BuiltinOp::SnapshotValue);
+            self.payload_args(n, &args, &[], "`to_bits`", None);
+            let word = self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }));
+            return self.snap(word);
+        }
         // Bounded integers project to mathematical integers in proofs
         // (types.logical.snapshot.int). Require the matching signedness.
         if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)

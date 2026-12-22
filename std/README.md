@@ -47,9 +47,22 @@ uses a nonzero word and preserves a function-valued history.
   that encoding the result describes the same representation. A linear
   holding must travel in the value. A proof about its snapshot cannot
   supply it.
-* Choose R to express what must survive. For floating-point data use
-  `to_bits` and `from_bits` to preserve NaN payloads. Equality in R
-  alone says nothing about padding or the physical layout of a struct.
+* Choose R to express what must survive. Equality in R alone says
+  nothing about padding or the physical layout of a struct.
+
+For IEEE floats, use `u32` as the representation for `f32` and `u64`
+for `f64`. The [word codecs](../compiler/crates/testkit/tests/source-runs/word-codecs.prvb)
+preserve every bit, including signed zero and NaN payloads. Calling
+`to_bits()` on a float snapshot gives the matching unsigned snapshot.
+`TotalDecode` provides the destination proof for every word.
+
+```proverb
+use std::mem::representation::{Encode, TotalDecode, convert};
+
+let bits = 0x7fc01234u32;
+let legal = f32::accepts_all(u32::encoded(snap!(bits)));
+let x = convert<u32, u32, f32>(bits) # (legal);
+```
 
 `std::boxed::convert_box<R, T, U, A>(b)` converts the payload in the
 same allocation. Supply the destination proof above for `Box::value`,
