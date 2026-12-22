@@ -158,15 +158,52 @@ fn overlap(a: &[Pattern], b: &[Pattern]) -> bool {
     true
 }
 
+fn rigid(p: Pattern) -> Pattern {
+    match p {
+        Pattern::Var(n) => Pattern::Node(Head::Abstract(n), vec![]),
+        Pattern::Node(k, xs) => Pattern::Node(k, xs.into_iter().map(rigid).collect()),
+    }
+}
+
+/// Match a qualified trait application's ordinary arguments as one
+/// system of equations, so repeated head variables stay linked. The
+/// actual side is rigid and shared by all candidates. If either side
+/// cannot be represented, keep the candidate for full selection.
+pub(crate) fn candidate_count(
+    sigs: &Sigs,
+    store: &impl Store,
+    interface: ItemId,
+    actual: impl Iterator<Item = Ty>,
+) -> usize {
+    let actual = actual
+        .map(|t| pattern(sigs, store, t).map(rigid))
+        .collect::<Option<Vec<_>>>();
+    sigs.impls_of_trait
+        .get(&interface)
+        .into_iter()
+        .flatten()
+        .filter(|id| {
+            let imp = &sigs.impls[id.0 as usize];
+            let Some(args) = &imp.interface_args else {
+                return false;
+            };
+            let Some(actual) = &actual else {
+                return true;
+            };
+            let head = std::iter::once(imp.self_ty)
+                .chain(args.iter().copied())
+                .map(|t| pattern(sigs, store, t))
+                .collect::<Option<Vec<_>>>();
+            head.is_none_or(|head| overlap(&head, actual))
+        })
+        // Selection only distinguishes none, unique and ambiguous.
+        .take(2)
+        .count()
+}
+
 /// Filter only provably incompatible ordinary receiver shapes. This does
 /// not establish the implementation's bounds or logical index obligations.
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
-    fn rigid(p: Pattern) -> Pattern {
-        match p {
-            Pattern::Var(n) => Pattern::Node(Head::Abstract(n), vec![]),
-            Pattern::Node(k, xs) => Pattern::Node(k, xs.into_iter().map(rigid).collect()),
-        }
-    }
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
         _ => true,

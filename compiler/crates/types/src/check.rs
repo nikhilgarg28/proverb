@@ -7887,49 +7887,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let actual = std::iter::once(receiver)
             .chain(arguments.iter().copied())
             .collect::<Vec<_>>();
-        let list = if tr.generics.iter().all(|p| p.kind == GenericKind::Type) {
-            self.tys.mk_list(&actual)
-        } else {
-            let ordinary = std::iter::once(receiver)
-                .chain(
-                    tr.generics
-                        .iter()
-                        .zip(&arguments)
-                        .filter_map(|(param, arg)| {
-                            (param.kind == GenericKind::Type).then_some(*arg)
-                        }),
-                )
-                .collect::<Vec<_>>();
-            self.tys.mk_list(&ordinary)
-        };
-        let actual_tuple = self.mk(Kind::Tuple(list));
-        let mut candidates = 0;
-        for id in self
-            .cx
-            .sigs
-            .impls_of_trait
-            .get(&interface)
-            .into_iter()
-            .flatten()
-        {
-            let imp = &self.cx.sigs.impls[id.0 as usize];
-            let Some(arguments) = &imp.interface_args else {
-                continue;
-            };
-            let head = std::iter::once(imp.self_ty)
-                .chain(arguments.iter().copied())
-                .collect::<Vec<_>>();
-            let list = self.tys.mk_list(&head);
-            let head = self.mk(Kind::Tuple(list));
-            if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
-                candidates += 1;
-            }
-        }
         let member = tr
             .methods
             .iter()
             .find(|f| self.cx.sigs.fns[f.0 as usize].name == name.text(self.text))
             .copied();
+        if explicit && let Some(member) = member {
+            return self.call_trait_member(n, name, member, args, &actual);
+        }
+        let ordinary = std::iter::once(receiver).chain(
+            tr.generics
+                .iter()
+                .zip(&arguments)
+                .filter_map(|(param, arg)| (param.kind == GenericKind::Type).then_some(*arg)),
+        );
+        let candidates =
+            crate::coherence::candidate_count(self.cx.sigs, &self.tys, interface, ordinary);
         // Only overlapping heads need full selection. With no head,
         // inherited bounds are the only possible evidence.
         let inherited = !explicit
