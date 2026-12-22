@@ -3069,6 +3069,15 @@ impl<'p> Kernel<'p> {
         for (a, t) in &types {
             let m = model(st, t);
             s.push((model_name(a), m));
+            // An opened field can call a generic logic function in its
+            // index. Supply the actual model function, even when the
+            // caller has a parameter with the same name as the formal.
+            if !matches!(scope, FieldScope::Bound) {
+                let reader = model_fn_name(a);
+                if d.fields.iter().any(|(_, ty)| ty.mentions(st, &reader)) {
+                    s.push((reader, self.model_fn(st, t)));
+                }
+            }
         }
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
         Some(

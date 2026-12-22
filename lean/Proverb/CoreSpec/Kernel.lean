@@ -1761,7 +1761,8 @@ def Shape.asType : Option Shape → KTm
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
 def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
-    (types : List Ty) (indices : List KTm) (bound : Bool := false) : Option (List (String × Ty)) :=
+    (types : List Ty) (indices : List KTm) (bound : Bool := false)
+    (readModel : Option (Ty → KTm) := none) : Option (List (String × Ty)) :=
   if indices.length == d.indices.length && types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
         meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
@@ -1769,7 +1770,12 @@ def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl
     -- a logical field of type `ModelOf<a>` names `a::model`, the type
     -- argument's model type (`types.logical.model`)
     let models := types.map fun (a, T) => (modelName a, model T)
-    let σ := typeTerms P image types d.typeParams ++ models ++ d.indices.zip indices
+    -- Opening a concrete field also instantiates model functions in
+    -- dependent indices. Shape construction only asks for model types.
+    let readers := match readModel with
+      | none => []
+      | some read => types.map fun (a, T) => (modelFnName a, read T)
+    let σ := typeTerms P image types d.typeParams ++ models ++ readers ++ d.indices.zip indices
     -- with `bound` (`fieldsBound`), field `j` is under the binders of the
     -- `j` fields before it, which an argument written outside is not
     some (d.fields.mapIdx fun j f =>
@@ -2179,7 +2185,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
-    d.fieldsAt P (image P) (modelImage P) ts is
+    d.fieldsAt P (image P) (modelImage P) ts is false (some (modelFn P))
   | _ => none
 
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
@@ -3572,7 +3578,8 @@ def fieldsAtSnapshot (P : Program) (root : KTm) : Ty → Option (List (String ×
     guard (d.fieldsAt P (image P) (modelImage P) ts is).isSome
     let types := (d.typeParams.map TyParam.name).zip ts
     let models := types.map fun (a, T) => (modelName a, modelImage P T)
-    let σ := typeTerms P (image P) types d.typeParams ++ models ++ d.indices.zip is
+    let readers := types.map fun (a, T) => (modelFnName a, modelFn P T)
+    let σ := typeTerms P (image P) types d.typeParams ++ models ++ readers ++ d.indices.zip is
     return d.fields.mapIdx fun j (f, T) =>
       let prev := (d.fields.take j).map fun (g, _) => (g, partOf root (.field g))
       (f, T.subst types (KTm.subst (prev ++ σ)) (KTy.subst (prev ++ σ)))

@@ -1884,3 +1884,37 @@ fn shared_tuple_shapes_use_each_leaf_once_in_order() {
     }
     assert_eq!(group(&[0], &["x"]), None);
 }
+/// A stake in a field can depend on the model function as well as the
+/// model type. An outer T must not capture the T of Grant<U>.
+#[test]
+fn field_indices_instantiate_the_model_function_of_the_argument() {
+    use super::Ty;
+    use super::kernel::Kernel;
+    let mut st = super::new_store();
+    let decl = serde_json::json!({
+        "name": "Grant", "typeParams": [{"name":"T", "bounds": []}],
+        "plain": false, "indices": [], "fields": [["claim", named_json("Claim", "T::model_of")]]
+    });
+    let mut p = Program::default();
+    p.structs.push(from_json(&mut st, decl));
+    let k = Kernel::new(&mut st, &p);
+    let root = super::tree::id(&mut st, &super::tree::var("g"));
+    for argument in [Ty::Param { name: "U".into() }, Ty::Bool] {
+        let want = k.model_fn(&mut st, &argument);
+        let grant = Ty::Named {
+            name: "Grant".into(),
+            args: vec![argument],
+            indices: vec![],
+        };
+        for fields in [
+            k.fields_of(&mut st, &grant),
+            k.fields_at_snapshot(&mut st, &grant, root),
+        ] {
+            let fields = fields.unwrap();
+            let Ty::Named { indices, .. } = &fields[0].1 else {
+                panic!()
+            };
+            assert_eq!(indices, &[want]);
+        }
+    }
+}
