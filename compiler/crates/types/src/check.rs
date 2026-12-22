@@ -3107,6 +3107,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let logical = |p: u32| self.f.generics.get(p as usize).is_some_and(|g| g.logical);
                 i == j || !(logical(i) && logical(j))
             }
+            // A runtime parameter's abstract model can forget information.
+            // A logical parameter's snapshot already reduces to itself.
+            (Kind::Associated(tr, _, args), Kind::Std(Std::Snap, of))
+                if Some(tr) == self.cx.sigs.model_trait
+                    && self.tys.len(args) == 1
+                    && matches!(self.kind(self.tys.at(args, 0)), Kind::Param(_))
+                    && matches!(self.kind(self.tys.at(of, 0)), Kind::Param(_)) =>
+            {
+                false
+            }
             (Kind::Associated(..), Kind::Associated(..)) => {
                 match (self.model_view(found), self.model_view(expected)) {
                     (Some((i, _, View::Model)), Some((j, _, View::Model))) => i == j,

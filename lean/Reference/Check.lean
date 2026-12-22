@@ -597,6 +597,10 @@ partial def standsFor (found expected : Ty) : B Bool := do
     let sc ← scope
     let logical := genericLogical (← read).w sc.file
     return i == j || !((sc.generics[i]?).any logical && (sc.generics[j]?).any logical)
+  | .assoc key _ [.param _], .snap (.param _) =>
+    -- An abstract model may omit data in the snapshot. Other
+    -- associated outputs may still be resolved by elaboration.
+    return (← read).w.lang.get? "model" != some key
   | .assoc .., .assoc .. =>
     match ← modelView found, ← modelView expected with
     | some (i, _, .model), some (j, _, .model) => return i == j

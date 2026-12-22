@@ -71,6 +71,11 @@ def run : IO Unit := do
   let mk := keyOf mf (mf.src.nodes 0)[1]!
   let mw := build #[mf]
   let mw := {mw with lang := mw.lang.insert "model" mk}
+  let abstractModel := Ty.assoc mk "M" [.param 0]
+  assertThat "abstract model does not provide a snapshot"
+    (!evalWorld mw (standsFor abstractModel (.snap (.param 0))))
+  assertThat "an unrelated projection can still require elaboration"
+    (evalWorld mw (standsFor (.assoc family "Out" [.param 0]) (.snap (.param 0))))
   let proj := Ty.assoc mk "M" [.adt sample [.param 0, .bool]]
   assertThat "uniform replacement at a nested type argument" (directProjection mw default 16 proj == .bool)
   -- A default Discard bound is already implied by an ordinary parameter

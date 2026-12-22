@@ -2162,3 +2162,48 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         "{errors}"
     );
 }
+
+#[test]
+fn abstract_models_do_not_supply_snapshots() {
+    let source = r#"
+use std::logical::{Model, ModelOf};
+struct Wrapper<T> { t: T }
+impl<T> Model for Wrapper<T> {
+    type M = Snap<T>;
+    logic fn model(s: Snap<Self>) -> Snap<T> { s.t }
+}
+trait Produce {
+    type Item;
+    logic fn first(x: ModelOf<Self::Item>, y: ModelOf<Self>) -> ModelOf<Self::Item>;
+}
+struct Token<T> { value: T }
+impl<T> Produce for Token<T> {
+    type Item = Wrapper<T>;
+    logic fn first(x: ModelOf<Wrapper<T>>, y: ModelOf<Self>) -> ModelOf<Wrapper<T>> { x }
+}
+"#;
+    for (body, errors) in [("x", 0), ("y.value", 1)] {
+        let program = source.replace("{ x }", &format!("{{ {body} }}"));
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&program));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{body}: {diagnostics}");
+        if errors != 0 {
+            assert!(diagnostics.contains("P0200"), "{diagnostics}");
+            assert!(diagnostics.contains("Snap<T>"), "{diagnostics}");
+        }
+    }
+
+    let source = r#"
+use std::logical::ModelOf;
+logic fn logical_snapshot<T: Logical + Copy>(v: T) -> Snap<T> { v }
+logic fn full<T>(v: Snap<T>) -> Snap<T> { v }
+logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
+"#;
+    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    assert!(diagnostics.contains("fn wrong"), "{diagnostics}");
+}
