@@ -88,7 +88,7 @@ distinguish a tie from a strict comparison to determine whether the
 second component matters. Implementations prove the cases. This law
 provides no runtime value. Its [placement is open](../issues/logical-order-cases.md).
 
-## Order on option and result models
+## Runtime comparison and model order
 
 The [runtime order trait](07-generics.md) requires an order on the
 model. A caller can use its laws without making a runtime comparison.
@@ -97,9 +97,39 @@ obligation.
 
 ```
 pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
-    // The contract of cmp is given in gen.std.logical.
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r {
+            Ordering::Less =>
+                <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !(self == other),
+            Ordering::Equal =>
+                self == other
+                    && <ModelOf<Self> as TotalOrder>::le(self, other)
+                    && <ModelOf<Self> as TotalOrder>::le(other, self),
+            Ordering::Greater =>
+                <ModelOf<Self> as TotalOrder>::le(other, self)
+                    && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                    && !(self == other),
+        }));
 }
+```
 
+The three arms spell out the [runtime contract](07-generics.md#gen.std).
+In the equal arm a client can use either inequality directly. The
+strict arms each rule out the reverse inequality and equivalence.
+The fields of two equivalent values may differ. In particular, a search
+hit need only be equivalent to its key. No arm gives exact equality of
+the operands.
+
+For example, an implementation that swaps `Less` and `Greater` can
+still recognize every tie. It fails the direction proof for every
+strict pair. The implementation must establish the corresponding
+arm on every return path.
+
+## Order on option and result models
+
+```
 impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>>
 impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>>
 ```
