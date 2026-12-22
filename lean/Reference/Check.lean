@@ -1826,11 +1826,31 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- `final!(x)`: what `x` holds when its exclusive borrow ends, of the
   -- type it holds (`logic.forms`)
   | "FinalExpr" =>
-    let t ← match parts[0]? with
-      | some e => expr e none
-      | none => pure .unknown
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    let sig := (← read).sig
+    let atExit := (f.child sig.node "Gives").any fun g => g ≤ n && n < f.elems[g]!.next
+    let mut wrongMode := false
+    if let some tok := (pathToks f e).back? then
+      if let .loc d _ ← nameOf tok then
+        wrongMode := sig.params.any (fun p => p.decl == d && p.mode != .mut) ||
+          sig.receiver.any (fun (m, ident) => ident == d && m != .mut)
+    if !atExit || wrongMode then report "P0202" n
     expect n t exp
     return t
+  -- `model!(x)` captures a place, including a final value. Resolve
+  -- a declared carrier before checking the other side of an equality.
+  | "ModelExpr" =>
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    if f.kind e != "FinalExpr" && !(← isPlaceExpr e) then report "P0220" e
+    let mut carrier := t
+    if let .adt .. := ← shallow t then
+      if ← modelPending t then
+        if let some model := (← read).w.lang.get? "model" then
+          carrier ← resolvedType (.assoc model "M" [t])
+    expect n carrier exp
+    return carrier
   -- `snap!(x)`: the snapshot of the place's value, a
   -- `Snap<T>` (`logic.capture`)
   | "SnapExpr" =>

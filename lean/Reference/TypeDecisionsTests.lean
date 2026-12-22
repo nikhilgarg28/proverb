@@ -221,9 +221,33 @@ def checkStructuralHeads : IO Unit := do
     assertThat "only a structural projection is rigid" (head.isSome == !custom)
     assertThat "an unrelated projection stays abstract" (implementationReceiver w (.assoc model "Other" [row])).isNone
 
+def checkModelAtExit : IO Unit := do
+  for exclusive in [true, false] do
+    let mode := if exclusive then [tok "Mut" "mut"] else []
+    let arg := node "Param" [tok "Ident" "x", node "RefType" ([tok "Amp" "&"] ++ mode ++ [ty "u32"])]
+    let after := node "ModelExpr" [node "FinalExpr" [path "x"]]
+    let prop := node "ProofType" [node "ParenExpr" [node "BinExpr" [after, tok "Eq" "===", lit "1u32"]]]
+    let test := node "FnItem" [tok "Fn" "fn", tok "Ident" "test", node "Params" [arg],
+      node "Gives" [node "ContractItem" [prop]], block []]
+    let f := sourceFile [test]
+    let some d := (List.range f.src.elems.size).find? (fun i => f.src.kind i == "Ident" && f.src.text i == "x")
+      | throw (IO.userError "missing parameter")
+    let (files, unavailable) := checkAll #[named f "x" (.loc d "param")] false
+    let errors := files.toList.flatMap fun file => file.errors.toList.map Prod.fst
+    let expected := if exclusive then [] else ["P0202"]
+    assertThat s!"model at exit, exclusive={exclusive}, errors={errors}"
+      (unavailable.isEmpty && files.all (fun file => file.skipped.isEmpty) && errors == expected)
+
 def run : IO Unit := do
+  checkModelAtExit
   checkDeclaredEvidence
   checkStructuralHeads
+  let capture (e : Tree) := node "ModelExpr" [e]
+  let modelCase (e : Tree) := node "FnItem" [tok "Logic" "logic", tok "Ident" "test",
+    node "Params" [], block [letTree "x" (lit "1u32"), stmt (capture e) true]]
+  check "capture a local" [modelCase (path "x")] []
+  check "final outside gives" [modelCase (node "FinalExpr" [path "x"])] ["P0202"]
+  check "model rejects a value" [modelCase (lit "1u32")] ["P0220"]
   for (op, errors) in [("==", ["P0206"]), ("!=", ["P0206"]), ("===", []), ("!==", [])] do
     let pair := node "TupleExpr" [lit "1u32", lit "2u32"]
     let cmp := node "BinExpr" [pair, tok "Eq" op, pair]
