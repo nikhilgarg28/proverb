@@ -106,6 +106,115 @@ theorem stale {b : Book r k} {s : Interval r} (h : Free b s) :
   have e : b.next = b.next + 1 := congrArg Ticket.serial same
   omega
 
+/- A slice stays indexed by its backing receipt. Its offset is
+    absolute within that allocation, even after repeated splits. -/
+namespace Interval
+
+def alignment (s : Interval r) := Nat.gcd r.align s.off
+
+theorem aligned_iff (s : Interval r) (a : Nat) :
+    a ∣ s.alignment ↔ a ∣ r.align ∧ a ∣ s.off :=
+  ⟨fun h => ⟨Nat.dvd_trans h (Nat.gcd_dvd_left _ _),
+    Nat.dvd_trans h (Nat.gcd_dvd_right _ _)⟩, fun h => Nat.dvd_gcd h.1 h.2⟩
+
+private theorem power_divisor {a n : Nat} (h : a ∣ 2 ^ n) : ∃ m, a = 2 ^ m := by
+  induction n generalizing a with
+  | zero => exact ⟨0, Nat.dvd_one.mp h⟩
+  | succ n ih =>
+    rw [Nat.pow_succ] at h
+    obtain ⟨x,y,hx,hy,rfl⟩ := Nat.dvd_mul.mp h
+    obtain ⟨m,rfl⟩ := ih hx
+    have pos := Nat.pos_of_dvd_of_pos hy (by decide)
+    have le := Nat.le_of_dvd (by decide) hy
+    rcases (show y = 1 ∨ y = 2 by omega) with rfl | rfl
+    · exact ⟨m, Nat.mul_one _⟩
+    · exact ⟨m+1, (Nat.pow_succ _ _).symm⟩
+
+theorem power (s : Interval r) {n : Nat} (h : r.align = 2 ^ n) :
+    ∃ m, s.alignment = 2 ^ m :=
+  power_divisor (n := n) (by rw [← h]; exact Nat.gcd_dvd_left _ _)
+
+def left (s : Interval r) (n : Nat) (pos : 0 < n) (lt : n < s.len) : Interval r :=
+  ⟨s.off, n, pos, by have := s.fits; omega⟩
+
+def right (s : Interval r) (n : Nat) (lt : n < s.len) : Interval r :=
+  ⟨s.off + n, s.len - n, by omega, by have := s.fits; omega⟩
+
+theorem right_alignment (s : Interval r) (n : Nat) (lt : n < s.len) (a : Nat) :
+    a ∣ (s.right n lt).alignment ↔ a ∣ r.align ∧ a ∣ s.off + n :=
+  aligned_iff _ _
+
+theorem conservative_alignment (s : Interval r) (n : Nat) (lt : n < s.len) :
+    Nat.gcd s.alignment n ∣ (s.right n lt).alignment := by
+  have h := (aligned_iff s _).mp (Nat.gcd_dvd_left s.alignment n)
+  exact (right_alignment s n lt _).mpr ⟨h.1, Nat.dvd_add h.2 (Nat.gcd_dvd_right _ _)⟩
+
+def join (x y : Interval r) (adj : x.off + x.len = y.off) : Interval r :=
+  ⟨x.off, x.len + y.len, by have := x.positive; omega, by have := y.fits; omega⟩
+
+theorem rejoin (s : Interval r) (n : Nat) (pos : 0 < n) (lt : n < s.len) :
+    join (s.left n pos lt) (s.right n lt) rfl = s := by
+  cases s
+  simp [left, right, join, Nat.add_sub_of_le (Nat.le_of_lt lt)]
+
+theorem joined_alignment (x y : Interval r) (adj : x.off + x.len = y.off) :
+    (join x y adj).alignment = x.alignment := rfl
+
+theorem free_join {b : Book r k} (x y : Interval r) (adj : x.off + x.len = y.off) :
+    Free b (join x y adj) ↔ Free b x ∧ Free b y := by
+  simp only [Free, Covers, join]
+  constructor
+  · intro h
+    exact ⟨fun i hi => h i (by omega), fun i hi => h i (by omega)⟩
+  · rintro ⟨hx,hy⟩ i hi
+    by_cases h : i < y.off
+    · exact hx i (by omega)
+    · exact hy i (by omega)
+
+/-- Lending the left interval preserves the ability to lend the right.
+    The ledger simultaneously blocks returning the backing allocation. -/
+theorem lend_left {b : Book r k} (x y : Interval r) (adj : x.off + x.len = y.off)
+    (h : Free b (join x y adj)) :
+    let b' := issue b x ((free_join x y adj).mp h).1
+    Free b' y ∧ ¬ Clear b' := by
+  intro b'
+  refine ⟨?_, cannot_release (issued ((free_join x y adj).mp h).1)⟩
+  intro i hi
+  have away : ¬ Covers x i := by unfold Covers at *; omega
+  exact (ite_eq_right away).trans (((free_join x y adj).mp h).2 i hi)
+
+/-- Two neighboring loans can be returned in creation order. The
+    second one still prevents backing release after the first return. -/
+theorem adjacent_loans {b : Book r k} (x y : Interval r) (adj : x.off + x.len = y.off)
+    (h : Free b (join x y adj)) :
+    let hx := ((free_join x y adj).mp h).1
+    let hy := (lend_left x y adj h).1
+    let both := issue (issue b x hx) y hy
+    let leftTicket : Ticket r k := ⟨x,b.next⟩
+    let rightTicket : Ticket r k := ⟨y,b.next + 1⟩
+    ∃ l : Active both leftTicket,
+      ¬ Clear (giveBack both leftTicket l) ∧
+      ∃ u : Active (giveBack both leftTicket l) rightTicket,
+        Free (giveBack _ rightTicket u) (join x y adj) := by
+  intro hx hy both leftTicket rightTicket
+  have l : Active both leftTicket := issue_preserves hy (issued hx)
+  have u : Active both rightTicket := issued hy
+  have ne : rightTicket ≠ leftTicket := by
+    intro eq
+    exact Nat.succ_ne_self b.next (congrArg Ticket.serial eq)
+  have still := preserves_other l u ne
+  refine ⟨l, cannot_release still, still, (free_join x y adj).mpr ⟨?_, returned still⟩⟩
+  intro i hi
+  have away : ¬ Covers y i := by unfold Covers at *; omega
+  exact (ite_eq_right away).trans (returned l i hi)
+
+/-- A nested split can recover stronger alignment. For a block aligned
+    to eight, the suffix starting at byte two has alignment two, but
+    six more bytes bring the next interval back to alignment eight. -/
+example : Nat.gcd 8 (2 + 6) = 8 ∧ Nat.gcd (Nat.gcd 8 2) 6 = 2 := by decide
+
+end Interval
+
 /-- Closing returns the backing receipt. The empty loan book, whole
     backing stake and the Corp's record cleanup law are independent
     obligations. Only the backing receipt enters the direct ledger. -/
