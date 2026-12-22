@@ -492,3 +492,15 @@ establishes the whole-list identity for writing back the original cell.
 Two applications justify the same public postcondition as the distinct
 case. Reversal, rotations and sorting reuse the snapshot equation.
 Key extraction through `Mapper` still takes its argument by value.
+
+### Logical order on the element model
+
+The five laws of `TotalOrder` are proved by the implementations for
+`Nat`, `Int` and `bool`. A caller can use antisymmetry to recover the
+same equivalence it writes with `==`. The model bound supplies the
+equivalence operation inside the law. The caller must project it from
+that same bound when the logical parameter is its own model.
+
+This covers the logical side of the comparison. A proof about a runtime
+branch still needs the direction of `Ord::cmp` on the corresponding
+models. The current slice search and sorting contracts remain unchanged.
