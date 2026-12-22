@@ -140,6 +140,17 @@ private def placeChecks (env : Lean.Environment) : Bool := Id.run do
     { name := ticket, typeParams := [{ name := "S" }, { name := "C" }],
       indices := ["stake"], fields := [], phantom := true }],
     enums := [{ name := "choice", variants := [("none", []), ("some", [claim owner (.nat 7)])] }] }
+  -- The raw runtime fixtures omit foundation. An indexed permission
+  -- must still carry its checked law, even with a valid runtime shape.
+  for mutating in [false, true] do
+    let op := if mutating then MemOp.viaMut else MemOp.via
+    let sig : Sig := {
+      typeParams := [{ name := "T" }]
+      params := [("p", .val, .ptr (.param "T")), ("g", if mutating then .mut else .shr, owner)]
+      ret := .places [(mutating, .param "T")]
+      intrinsic := some (.mem op) }
+    unless memOpOk op sig (fun _ => false) && (PlaceLaw.viaOk P sig mutating).isNone do
+      return false
   let ops : PlaceLaw.StakeOps := ⟨c "Nat", 1, .nat 0, c "Nat.add"⟩
   let choice := PlaceLaw.stakes P ticket owner ops (.named "choice" [] [])
   let some (.cases s _ _ _ arms) := choice (.bound 0) | return false

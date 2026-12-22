@@ -2082,6 +2082,204 @@ fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
     (empty, filled)
 }
 
+// A total slot observation. A missing suffix can never be ready.
+logic fn slot_at<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat) -> Snap<Slot<T>> {
+    match skip(xs, i) {
+        List::Nil => emptied<T>(),
+        List::Cons(x, _) => x,
+    }
+}
+
+logic fn slot_get<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(xs)))
+    -> @(slot_at<T>(xs, i) === get(xs, i) # (bound))
+{
+    let x = get(xs, i) # (bound);
+    let right = skip(xs, i + 1);
+    let suffix = suffix_of_parts(xs, i, logical::take(xs, i), x, right,
+        logical::indexed_parts(xs, i, bound), len_take(xs, i, _));
+    rewrite slot_at<T>(xs, i) => unfold!(slot_at<T>(xs, i));
+    rewrite skip(xs, i) => List::Cons(x, right) by suffix;
+    _
+}
+
+logic fn transfer_index(i: Nat, x: Nat, y: Nat, bound: @(i < x), same: @(x === y)) -> @(i < y) {
+    rewrite y => x by sym(same);
+    bound
+}
+
+logic fn slot_or<T: ?Discard>(s: Snap<Slot<T>>, fallback: Snap<T>) -> Snap<T> {
+    match s {
+        Slot::Uninit => fallback,
+        Slot::Init(x) => x,
+    }
+}
+
+logic fn slot_or_of<T: ?Discard>(s: Snap<Slot<T>>, x: Snap<T>, v: Snap<T>,
+    h: @(s === Slot::Init(x))) -> @(slot_or<T>(s, v) === x)
+{
+    rewrite s => Slot::Init(x) by h;
+    prove!(slot_or<T>(Slot::Init(x), v) === unfold!(slot_or<T>(Slot::Init(x), v)))
+}
+
+logic fn read_init<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, t: @(matches!(s, Slot::Init(_))),
+    sv: @(s === Slot::Init(v))) -> @(contents<T>(s, t) === v)
+{
+    let left: @(slot_or<T>(s, v) === contents<T>(s, t)) =
+        slot_or_of<T>(s, contents<T>(s, t), v, init_contents<T>(s, t));
+    logical::trans(sym(left), slot_or_of<T>(s, v, v, sv))
+}
+
+impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+    logic fn ready_of_at(self: Snap<Self>, i: Nat, b: @(i < len(self.slots)),
+        h: @(matches!(get(self.slots, i) # (b), Slot::Init(_)))) -> @(Self::ready_at(self, i))
+    {
+        let full: @(matches!(slot_at<T>(self.slots, i), Slot::Init(_))) = {
+            rewrite slot_at<T>(self.slots, i) => get(self.slots, i) # (b) by slot_get<T>(self.slots, i, b);
+            h
+        };
+        Self::prove_ready(self, i, b, full)
+    }
+
+    logic fn prove_ready(self: Snap<Self>, i: Nat, b: @(i < len(self.slots)),
+        h: @(matches!(slot_at<T>(self.slots, i), Slot::Init(_)))) -> @(Self::ready_at(self, i))
+    {
+        rewrite Self::ready_at(self, i) => unfold!(Self::ready_at(self, i));
+        _
+    }
+
+    logic fn ready_at(self: Snap<Self>, i: Nat) -> Prop {
+        let s = slot_at<T>(self.slots, i);
+        i < len(self.slots) && matches!(s, Slot::Init(_))
+    }
+
+    logic fn value_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i))) -> Snap<T> {
+        let full: @(unfold!(Self::ready_at(self, i))) = r;
+        contents<T>(slot_at<T>(self.slots, i), _)
+    }
+
+    logic fn in_range(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)))
+        -> @(i < len(self.slots))
+    {
+        let full: @(unfold!(Self::ready_at(self, i))) = r;
+        _
+    }
+
+    logic fn selected_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)))
+        -> @(get(self.slots, i) # (Self::in_range(self, i, r)) === filled<T>(Self::value_at(self, i, r)))
+    {
+        let full: @(unfold!(Self::ready_at(self, i))) = r;
+        let s = slot_at<T>(self.slots, i);
+        let h: @(matches!(s, Slot::Init(_))) = _;
+        let v = contents<T>(s, h);
+        let val: @(Self::value_at(self, i, r) === v) =
+            prove!(Self::value_at(self, i, r) === unfold!(Self::value_at(self, i, r)));
+        rewrite Self::value_at(self, i, r) => v by val;
+        rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
+        logical::trans(sym(slot_get<T>(self.slots, i, Self::in_range(self, i, r))), init_contents<T>(s, h))
+    }
+
+    logic fn load_at_ok(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)))
+        -> @(corp::reads<Heap, Snap<T>>(run_of<T>(a, self.slots), a.elem<T>(i),
+            Self::value_at(self, i, r), copyable<T>()))
+    {
+        indexed_load<T>(a, self.slots, i, Self::value_at(self, i, r),
+            Self::in_range(self, i, r), Self::selected_at(self, i, r))
+    }
+}
+
+impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
+    logic fn slot_here(self: Snap<Self>, i: Nat) -> Snap<Slot<T>> {
+        slot_at<T>(self.slots, i)
+    }
+
+    logic fn run_stake(self: Snap<Self>) -> HeapStake { run_of<T>(a, self.slots) }
+
+    logic fn set_slot(self: Snap<Self>, i: Nat, v: Snap<T>,
+        r: @(Self::ready_at(self, i)))
+        -> @(Self::slot_here(Self::set_at(self, i, v, r), i) === Slot::Init(v))
+    {
+        let b = Self::in_range(self, i, r);
+        let y = filled<T>(v);
+        let xs = self.slots;
+        let ys = set(xs, i, y);
+        let same = replaced_len(xs, i, y, b);
+        let after: @(i < len(ys)) = { rewrite len(ys) => len(xs) by same; b };
+        let val: @(get(ys, i) # (after) === y) = replaced_value(xs, i, y, b, after);
+        let current: @(slot_at<T>(ys, i) === y) = logical::trans(slot_get<T>(ys, i, after), val);
+        rewrite Self::set_at(self, i, v, r)
+            => unfold!(Self::set_at(self, i, v, r));
+        logical::trans(current, filled_is<T>(v))
+    }
+
+    logic fn store_at_ok(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(corp::writes<Heap, Snap<T>>(run_of<T>(a, self.slots), a.elem<T>(i),
+            Self::value_at(self, i, r), v, copyable<T>(),
+            Self::run_stake(Self::set_at(self, i, v, r))))
+    {
+        rewrite Self::set_at(self, i, v, r)
+            => unfold!(Self::set_at(self, i, v, r));
+        indexed_store<T>(a, self.slots, i, Self::value_at(self, i, r), v,
+            Self::in_range(self, i, r), Self::selected_at(self, i, r))
+    }
+
+    logic fn set_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i))) -> Snap<Self> {
+        let size: @(len(set(self.slots, i, filled<T>(v))) === len(self.slots)) =
+            replaced_len(self.slots, i, filled<T>(v), Grants::in_range(self, i, r));
+        let counted: @(len(set(self.slots, i, filled<T>(v))) === n) = logical::trans(size, run_count(self));
+        Grants { slots: set(self.slots, i, filled<T>(v)), count: counted, claim: self.claim }
+    }
+
+    logic fn restore_at(self: Snap<Self>, i: Nat, v: Snap<T>, b: @(i < n),
+        sv: @(Self::slot_here(self, i) === Slot::Init(v))) -> @(Self::ready_at(self, i))
+    {
+        let bound: @(i < len(self.slots)) = {
+            rewrite len(self.slots) => n by run_count(self);
+            b
+        };
+        let held = is_filled<T>(slot_at<T>(self.slots, i), v, sv);
+        Grants::prove_ready(self, i, bound, held)
+    }
+
+    logic fn set_ready_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::ready_at(Self::set_at(self, i, v, r), i))
+    {
+        let b = transfer_index(i, len(self.slots), n, Grants::in_range(self, i, r), run_count(self));
+        Self::restore_at(Self::set_at(self, i, v, r), i, v, b, Self::set_slot(self, i, v, r))
+    }
+
+    logic fn observed_at(self: Snap<Self>, i: Nat, v: Snap<T>,
+        r: @(Self::ready_at(self, i)), sv: @(Self::slot_here(self, i) === Slot::Init(v)))
+        -> @(Self::value_at(self, i, r) === v)
+    {
+        let x = slot_at<T>(self.slots, i);
+        let t = is_filled<T>(x, v, sv);
+        let answer = read_init<T>(x, v, t, sv);
+        rewrite Self::value_at(self, i, r) => unfold!(Self::value_at(self, i, r));
+        answer
+    }
+
+    logic fn set_value_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::value_at(Self::set_at(self, i, v, r), i, Self::set_ready_at(self, i, v, r)) === v)
+    {
+        Self::observed_at(Self::set_at(self, i, v, r), i, v, Self::set_ready_at(self, i, v, r),
+            Self::set_slot(self, i, v, r))
+    }
+}
+
+// The index is erased. The caller passes the already advanced pointer.
+// Core replays the law at the location in the precondition, with the
+// whole run as the permission and the actual setter as the writeback.
+#[attr(Lang { item: "mem.via" })]
+fn borrow_at<T: ?Discard, a: Loc, n: Nat, f: Frac, i: Nat>(p: Ptr<T>, g: &Grants<T, a, n, f>) -> (e: &T)
+    needs(@(p.loc() === a.elem<T>(i)), r: @(Grants::ready_at(snap!(g), i)))
+    gives(@(snap!(e) === Grants::value_at(snap!(g), i, r)));
+
+#[attr(Lang { item: "mem.via_mut" })]
+fn borrow_at_mut<T: ?Discard, a: Loc, n: Nat, i: Nat>(p: Ptr<T>, g: &mut Grants<T, a, n, FULL>) -> (e: &mut T)
+    needs(@(p.loc() === a.elem<T>(i)), r: @(Grants::ready_at(snap!(g), i)))
+    gives(@(snap!(e) === Grants::value_at(snap!(g), i, r)),
+        @(snap!(final!(g)) === Grants::set_at(snap!(g), i, snap!(final!(e)), r)));
+
 impl<T: ?Discard> Ptr<T> {
     // PENDING (RFC 0090): built in, like `via`.
     fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)

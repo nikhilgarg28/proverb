@@ -5466,6 +5466,12 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                 && usize(n)
                 && unit
         }
+        (M::Via, [t], [(Mode::Val, q), (Mode::Shr, Ty::Named { .. })]) => {
+            ptr(q, t) && place(false, t)
+        }
+        (M::ViaMut, [t], [(Mode::Val, q), (Mode::Mut, Ty::Named { .. })]) => {
+            ptr(q, t) && place(true, t)
+        }
         (M::Via, [t, p], [(Mode::Val, q), (Mode::Shr, c)]) => {
             ptr(q, t) && is_param(c, p) && place(false, t)
         }
@@ -7562,7 +7568,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             }
             if let super::Intrinsic::Mem { op } = i
                 && matches!(op, super::MemOp::Via | super::MemOp::ViaMut)
-                && !super::place_laws::via_ok(st, p, sig, op == super::MemOp::ViaMut)
+                && !super::place_laws::via_ok(st, k, sig, op == super::MemOp::ViaMut)
             {
                 return Err(CoreError::new(
                     Rule::CheckPrim,

@@ -1961,23 +1961,52 @@ impl Get for S {
             }
         }
         assert!(n >= 4);
+        for (name, write) in [
+            ("std::heap::borrow_at", false),
+            ("std::heap::borrow_at_mut", true),
+        ] {
+            let sig = &p.fns.iter().find(|(n, _)| n == name).unwrap().1;
+            assert!(c::place_laws::via_ok(&mut st, &k, sig, write), "{name}");
+            let mut wrong = sig.clone();
+            let c::LogicalTy::Ty { r#type } = &mut wrong.needs[0].ty else {
+                panic!()
+            };
+            let (head, mut args) = mk::spine(&st, *r#type);
+            // The unadvanced base is still a location but it is not the
+            // address in the checked indexed load or store.
+            args[2] = mk::var(&mut st, "a");
+            *r#type = mk::apps(&mut st, head, args);
+            assert!(!c::place_laws::via_ok(&mut st, &k, &wrong, write));
+            if write {
+                let mut wrong = sig.clone();
+                let c::LogicalTy::Ty { r#type } = &mut wrong.gives[1].1 else {
+                    panic!()
+                };
+                let (head, mut args) = mk::spine(&st, *r#type);
+                args[2] = mk::var(&mut st, "g");
+                *r#type = mk::apps(&mut st, head, args);
+                assert!(!c::place_laws::via_ok(&mut st, &k, &wrong, true));
+            }
+        }
         for op in [c::MemOp::Via, c::MemOp::ViaMut] {
             let (_, sig) = p
                 .fns
                 .iter()
-                .find(|(_, sig)| sig.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .find(|(_, sig)| {
+                    sig.type_params.len() == 2 && sig.intrinsic == Some(c::Intrinsic::Mem { op })
+                })
                 .unwrap();
             let write = op == c::MemOp::ViaMut;
-            assert!(c::place_laws::via_ok(&mut st, &p, sig, write));
+            assert!(c::place_laws::via_ok(&mut st, &k, sig, write));
             let mut bad = sig.clone();
             bad.needs[1].ty = bad.needs[0].ty.clone();
-            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
             let mut bad = sig.clone();
             bad.gives.pop();
-            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
             let mut bad = sig.clone();
             bad.type_params[1].bounds.clear();
-            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
         }
     }
 

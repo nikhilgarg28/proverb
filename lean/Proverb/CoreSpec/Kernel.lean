@@ -3786,7 +3786,7 @@ def instantiate (t arg : KTm) : Option KTm := do
 def read := "foundation::mem::Place"
 def write := "foundation::mem::PlaceMut"
 
-def atIssuer (P : Program) (r : Rules) (imp : Impl) (K : Ty) : Option Unit := do
+def issuerOps (P : Program) (r : Rules) (K : Ty) : Option (Impl × Ty × StakeOps) := do
   let .named _ [] [] := K | none
   let issuer ← implOf P K r.interface [] <|> implOf P K ("$semantic." ++ r.interface) []
   guard (issuer.ty == K && issuer.typeParams.isEmpty && issuer.indices.isEmpty)
@@ -3797,6 +3797,22 @@ def atIssuer (P : Program) (r : Rules) (imp : Impl) (K : Ty) : Option Unit := do
   guard (charter.ty == stake && charter.typeParams.isEmpty && charter.indices.isEmpty)
   let [carrier, join, _, empty, _, _, _, _, _] ← dictionary tr charter.witness | none
   let ops : StakeOps := ⟨carrier, if large then 2 else 1, empty, join⟩
+  return (issuer, stake, ops)
+
+def checkLaw (P : Program) (r : Rules) (issuer : Impl) (stake cell : Ty)
+    (mutating : Bool) (actual : List KTm) (L : List (String × KTy)) (proof : KTm) : Option Unit := do
+  let K := issuer.ty
+  let typed ← witnessOf P (typeVarTerms P (image P)) K "Typed" []
+  let params := [image P K, modelImage P K, modelFn P K, image P cell,
+    image P stake, modelImage P stake, modelFn P stake, issuer.witness, typed]
+  let predicate := r.modName ++ (if mutating then "::writes" else "::reads")
+  let d ← P.definitions.find? fun d => d.name == predicate && !d.opaqueBody
+  let body ← params.foldlM instantiate (embed d.value)
+  let goal := KTy.ty (apps (← specialize r 512 body) actual)
+  guard ((oracle P).proofType L goal && (oracle P).hasType L proof goal)
+
+def atIssuer (P : Program) (r : Rules) (imp : Impl) (K : Ty) : Option Unit := do
+  let (issuer, stake, ops) ← issuerOps P r K
   let [cell] := imp.args | none
   let [addr] := imp.traitIndices | none
   let .named name .. := imp.ty | none
@@ -3822,16 +3838,9 @@ def atIssuer (P : Program) (r : Rules) (imp : Impl) (K : Ty) : Option Unit := do
     let after ← stakes P r.record K ops imp.ty updated
     actual := actual ++ [incoming, cp, after]
   else actual := actual ++ [cp]
-  let typed ← witnessOf P (typeVarTerms P (image P)) K "Typed" []
-  let params := [image P K, modelImage P K, modelFn P K, image P cell,
-    image P stake, modelImage P stake, modelFn P stake, issuer.witness, typed]
-  let predicate := r.modName ++ (if mutating then "::writes" else "::reads")
-  let d ← P.definitions.find? fun d => d.name == predicate && !d.opaqueBody
-  let body ← params.foldlM instantiate (embed d.value)
-  let goal := KTy.ty (apps (← specialize r 512 body) actual)
   let law := name ++ (if mutating then "::store_ok" else "::load_ok")
   let args := (scopeContext P ++ L).map (fun (x, _) => KTm.var x)
-  guard ((oracle P).proofType L goal && (oracle P).hasType L (apps (c law) args) goal)
+  checkLaw P r issuer stake cell mutating actual L (apps (c law) args)
 
 def replay (P : Program) (i : Impl) : Bool :=
   match discover P with
@@ -3846,9 +3855,69 @@ def eqRhs (ty : KTy) (A x : KTm) : Option KTm := do
   guard (d == A && lhs == x)
   return rhs
 
+def observation (P : Program) (r : Rules) (param ptr : String) : Option KTm := do
+  let cell := KTm.var param
+  let (_, take) ← P.fns.find? fun (_, s) =>
+    s.typeParams.length == 3 && s.intrinsic == some (.mem .take)
+  let [need] := take.needs | none
+  let .ty takes := need.ty | none
+  let (pred, args) := spine takes []
+  guard (args.length == 14 && pred == c (r.modName ++ "::takes"))
+  let (locFn, _) := spine (← args[10]?) []
+  return apps locFn [cell, .var (modelName param), .var (modelFnName param), .var ptr]
+
+/-- An indexed borrow receives the already advanced pointer. Check the
+actual precondition address and writeback in the access law. -/
+def indexed (P : Program) (r : Rules) (sig : FnSig KTm KTy) (mutating : Bool)
+    (K : Ty) : Option Unit := do
+  let (issuer, stake, ops) ← issuerOps P r K
+  let [t] := sig.typeParams | none
+  let [(ptr, (_, .ptr cell)), (owner, (_, perm))] := sig.params | none
+  let .named name .. := perm | none
+  let (idx, .ty (.const "Nat" [])) ← sig.generic.getLast? | none
+  let [address, ready] := sig.needs | none
+  let (_, result) :: post := sig.gives | none
+  guard (sig.results == 0 && post.length == (if mutating then 1 else 0))
+  let observed ← observation P r t.name ptr
+  let a ← eqRhs address.ty (c "foundation::typed::Loc") observed
+  let v ← eqRhs result (.var t.name) (.var sig.result)
+  let base := sig.generic ++ [(owner, KTy.ty (image P perm))]
+  guard ((oracle P).proofType base ready.ty)
+  let mut L := base ++ [(ready.name, ready.ty)]
+  guard ((oracle P).hasType L v (.ty (.var t.name)))
+  let before ← stakes P r.record K ops perm (.var owner)
+  let mut actual := [before, a, v]
+  let cp := apps (c "foundation::typed::copyable") [image P cell, modelImage P cell, modelFn P cell]
+  let mut args := ((scopeContext P ++ sig.generic.dropLast).map fun (x, _) => KTm.var x) ++
+    [.var owner, .var idx]
+  if let [(_, final)] := post then
+    let updated ← eqRhs final (image P perm) (.var (finalName owner))
+    let input := finalName sig.result
+    L := L ++ [(input, .ty (.var t.name))]
+    frameOk P L r.record K perm (.var owner) updated
+    let after ← stakes P r.record K ops perm updated
+    actual := actual ++ [.var input, cp, after]
+    args := args ++ [.var input]
+    let proofArgs := args ++ [.var ready.name]
+    let restored := apps (c (name ++ "::set_ready_at")) proofArgs
+    guard ((oracle P).hasType L restored (KTy.subst [(owner, updated)] ready.ty))
+    let back := KTm.subst [(owner, updated), (ready.name, restored)] v
+    let same := KTy.ty (apps (c "Eq" [1]) [.var t.name, back, .var input])
+    let agreement := apps (c (name ++ "::set_value_at")) proofArgs
+    guard ((oracle P).proofType L same && (oracle P).hasType L agreement same)
+  else actual := actual ++ [cp]
+  let law := name ++ (if mutating then "::store_at_ok" else "::load_at_ok")
+  checkLaw P r issuer stake cell mutating actual L (apps (c law) (args ++ [.var ready.name]))
+
 /-- For a program with the foundation interface, check the permission
 bound and projections in addition to the runtime shape of via. -/
 def viaOk (P : Program) (sig : FnSig KTm KTy) (mutating : Bool) : Option Unit := do
+  if sig.typeParams.length == 1 then
+    let r ← discover P
+    guard (P.impls.any fun issuer =>
+      (issuer.trait == r.interface || issuer.trait == "$semantic." ++ r.interface) &&
+      (indexed { P with scope := sig.typeParams } r sig mutating issuer.ty).isSome)
+    return ()
   unless P.traits.any (fun t => t.name == read || t.name == write) do return ()
   let r ← discover P
   let [t, perm] := sig.typeParams | none
@@ -3865,14 +3934,7 @@ def viaOk (P : Program) (sig : FnSig KTm KTy) (mutating : Bool) : Option Unit :=
       ("$argument_snapshot:0", .logical (.ty cell))] &&
     sig.results == 0 && loc == c "foundation::typed::Loc" &&
     rest.length == (if mutating then 1 else 0))
-  let (_, take) ← P.fns.find? fun (_, s) =>
-    s.typeParams.length == 3 && s.intrinsic == some (.mem .take)
-  let [need] := take.needs | none
-  let .ty takes := need.ty | none
-  let (pred, args) := spine takes []
-  guard (args.length == 14 && pred == c (r.modName ++ "::takes"))
-  let (locFn, _) := spine (← args[10]?) []
-  let observed := apps locFn [cell, .var (modelName t.name), .var (modelFnName t.name), .var ptr]
+  let observed ← observation P r t.name ptr
   guard ((← eqRhs addr.ty loc observed) == a)
   let .ty pre := ready.ty | none
   let value ← eqRhs result cell (.var sig.result)

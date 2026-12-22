@@ -153,9 +153,7 @@ impl<'a> Rules<'a> {
             return None;
         }
         let cell_ty = k.image(st, cell);
-        let cp = mk::c(st, "foundation::typed::copyable", &[]);
-        let cp_args = [cell_ty, k.model_image(st, cell), k.model_fn(st, cell)];
-        let cp = mk::apps(st, cp, cp_args);
+        let cp = copyable(st, k, cell);
         let mut actual = vec![a.before, a.address, a.value];
         actual.extend(incoming);
         actual.push(cp);
@@ -172,6 +170,24 @@ impl<'a> Rules<'a> {
             }
             actual.push(w.after);
         }
+        let goal = self.goal(st, k, issuer, cell_ty, write, actual)?;
+        args.push(owner);
+        args.extend(incoming);
+        args.push(h);
+        let law = format!("{name}::{}", if write { "store_ok" } else { "load_ok" });
+        let f = mk::c(st, &law, &[]);
+        let proof = mk::apps(st, f, args);
+        (k.proof_type(st, &locals, &goal) && k.has_type(st, &locals, &proof, &goal)).then_some(())
+    }
+    fn goal(
+        &self,
+        st: &mut Store,
+        k: &Kernel<'_>,
+        issuer: &Impl,
+        cell_ty: Tm,
+        write: bool,
+        actual: Vec<Tm>,
+    ) -> Option<LogicalTy> {
         let (_, stake) = issuer
             .assoc_tys
             .iter()
@@ -210,14 +226,146 @@ impl<'a> Rules<'a> {
         }
         let body = reduce(st, body, self.layout.interface, 512).ok()?;
         let expected = mk::apps(st, body, actual);
-        let goal = LogicalTy::Ty { r#type: expected };
-        args.push(owner);
-        args.extend(incoming);
+        Some(LogicalTy::Ty { r#type: expected })
+    }
+    /// The pointer has already been advanced by the caller. Check at the
+    /// exact address required by the contract, with the same index for the
+    /// receiver, load and replacement. No knowledge of the issuer is needed.
+    fn indexed(
+        &self,
+        st: &mut Store,
+        k: &Kernel<'_>,
+        sig: &super::FnSig,
+        write: bool,
+    ) -> Option<()> {
+        let [t] = sig.type_params.as_slice() else {
+            return None;
+        };
+        let [
+            (ptr, (_, Ty::Ptr { target })),
+            (owner, (_, ty @ Ty::Named { name, .. })),
+        ] = sig.params.as_slice()
+        else {
+            return None;
+        };
+        let [params @ .., (i, LogicalTy::Ty { r#type: nat })] = sig.generic.as_slice() else {
+            return None;
+        };
+        let [address, ready] = sig.needs.as_slice() else {
+            return None;
+        };
+        let [(_, result), post @ ..] = sig.gives.as_slice() else {
+            return None;
+        };
+        if sig.results != 0 || post.len() != usize::from(write) || *nat != mk::c(st, "Nat", &[]) {
+            return None;
+        }
+        let cell = mk::var(st, &t.name);
+        let observed = observation(st, self, k.program, &t.name, ptr)?;
+        let loc = mk::c(st, "foundation::typed::Loc", &[]);
+        let address = eq_rhs(st, &address.ty, loc, observed)?;
+        let element = mk::var(st, &sig.result);
+        let value = eq_rhs(st, result, cell, element)?;
+        let mut locals = sig.generic.clone();
+        let permission = k.image(st, ty);
+        locals.push((owner.clone(), LogicalTy::Ty { r#type: permission }));
+        locals.push((ready.name.clone(), ready.ty.clone()));
+        if !k.has_type(st, &locals, &value, &LogicalTy::Ty { r#type: cell }) {
+            return None;
+        }
+        let owner = mk::var(st, owner);
+        let h = mk::var(st, &ready.name);
+        let mut args = k
+            .scope_context(st)
+            .iter()
+            .map(|(n, _)| mk::var(st, n))
+            .collect::<Vec<_>>();
+        args.extend(params.iter().map(|(n, _)| mk::var(st, n)));
+        args.extend([owner, mk::var(st, i)]);
+        let update = if let [(_, post)] = post {
+            let final_owner = mk::var(st, &super::kernel::final_name(&sig.params[1].0));
+            let updated = eq_rhs(st, post, permission, final_owner)?;
+            let input = super::kernel::final_name(&sig.result);
+            let incoming = mk::var(st, &input);
+            locals.push((input, LogicalTy::Ty { r#type: cell }));
+            args.push(incoming);
+            Some((incoming, updated))
+        } else {
+            None
+        };
         args.push(h);
-        let law = format!("{name}::{}", if write { "store_ok" } else { "load_ok" });
+        if k.context_error(st, &locals).is_some()
+            || !k.proof_type(st, &locals[..sig.generic.len() + 1], &ready.ty)
+        {
+            return None;
+        }
+        // An indexed setter must restore the same ready predicate and
+        // observe the incoming value through the same getter.
+        if let Some((incoming, updated)) = update {
+            let owner_subst = (sig.params[1].0.clone(), updated);
+            let next = ready.ty.subst(st, std::slice::from_ref(&owner_subst));
+            let restore = mk::c(st, &format!("{name}::set_ready_at"), &[]);
+            let restored = mk::apps(st, restore, args.clone());
+            if !k.has_type(st, &locals, &restored, &next) {
+                return None;
+            }
+            let read_back = value.subst(st, &[owner_subst, (ready.name.clone(), restored)]);
+            let eq = mk::c(st, "Eq", &[1]);
+            let same = LogicalTy::Ty {
+                r#type: mk::apps(st, eq, [cell, read_back, incoming]),
+            };
+            let get = mk::c(st, &format!("{name}::set_value_at"), &[]);
+            let agreement = mk::apps(st, get, args.clone());
+            if !k.proof_type(st, &locals, &same) || !k.has_type(st, &locals, &agreement, &same) {
+                return None;
+            }
+        }
+        let law = format!(
+            "{name}::{}",
+            if write { "store_at_ok" } else { "load_at_ok" }
+        );
         let f = mk::c(st, &law, &[]);
         let proof = mk::apps(st, f, args);
-        (k.proof_type(st, &locals, &goal) && k.has_type(st, &locals, &proof, &goal)).then_some(())
+        let cp = copyable(st, k, target);
+        for candidate in &k.program.impls {
+            if candidate.r#trait != self.layout.interface
+                && candidate.r#trait != format!("$semantic.{}", self.layout.interface)
+            {
+                continue;
+            }
+            let Some(issuer) = self.layout.issuer(st, k, &candidate.ty) else {
+                continue;
+            };
+            let Some(before) = self.layout.place_stakes(k, st, &issuer.ty, ty, owner) else {
+                continue;
+            };
+            let mut actual = vec![before, address, value];
+            if let Some((incoming, updated)) = update {
+                let Some(after) = self.layout.place_stakes(k, st, &issuer.ty, ty, updated) else {
+                    continue;
+                };
+                if !self.layout.place_frame_converts(
+                    k,
+                    st,
+                    &locals,
+                    &issuer.ty,
+                    ty,
+                    [owner, updated],
+                ) {
+                    continue;
+                }
+                actual.extend([incoming, cp, after]);
+            } else {
+                actual.push(cp)
+            }
+            let Some(goal) = self.goal(st, k, issuer, cell, write, actual) else {
+                continue;
+            };
+            if k.proof_type(st, &locals, &goal) && k.has_type(st, &locals, &proof, &goal) {
+                return Some(());
+            }
+        }
+        None
     }
 }
 
@@ -272,7 +420,14 @@ fn reduce(st: &mut Store, t: Tm, interface: &str, fuel: u32) -> Result<Tm, ()> {
 // (MemRunLitmus). When checking a library with Place, require the
 // generic methods to carry the indexed bound and both sides of the
 // contract. A correctly shaped pointer alone is insufficient.
-pub fn via_ok(st: &mut Store, p: &Program, sig: &super::FnSig, write: bool) -> bool {
+pub fn via_ok(st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig, write: bool) -> bool {
+    let p = k.program;
+    if sig.type_params.len() == 1 {
+        return Rules::discover(p).is_some_and(|r| {
+            r.indexed(st, &k.scoped(sig.type_params.clone()), sig, write)
+                .is_some()
+        });
+    }
     const READ: &str = "foundation::mem::Place";
     const WRITE: &str = "foundation::mem::PlaceMut";
     if !p
@@ -323,43 +478,10 @@ pub fn via_ok(st: &mut Store, p: &Program, sig: &super::FnSig, write: bool) -> b
     {
         return false;
     }
-    let eq_rhs = |st: &mut Store, ty: &LogicalTy, domain, x| {
-        let LogicalTy::Ty { r#type: v } = ty else {
-            return None;
-        };
-        let (head, args) = mk::spine(st, *v);
-        let [d, lhs, rhs] = args.as_slice() else {
-            return None;
-        };
-        (head == mk::c(st, "Eq", &[1]) && *d == domain && *lhs == x).then_some(*rhs)
-    };
-    // Use the same pointer observation as the generic take contract.
-    let Some((_, take)) = p.fns.iter().find(|(_, s)| {
-        s.type_params.len() == 3 && s.intrinsic == Some(Intrinsic::Mem { op: MemOp::Take })
-    }) else {
+    let Some(observed) = observation(st, &rules, p, &t.name, ptr) else {
         return false;
     };
-    let [
-        super::NeedsParam {
-            ty: LogicalTy::Ty { r#type: takes },
-            ..
-        },
-    ] = take.needs.as_slice()
-    else {
-        return false;
-    };
-    let (pred, args) = mk::spine(st, *takes);
-    if args.len() != 14 || pred != mk::c(st, &format!("{}::takes", rules.module), &[]) {
-        return false;
-    }
-    let (loc_fn, _) = mk::spine(st, args[10]);
-    let ptr_args = [
-        cell,
-        mk::var(st, &format!("{}::model", t.name)),
-        mk::var(st, &format!("{}::model_of", t.name)),
-        mk::var(st, ptr),
-    ];
-    let observed = mk::apps(st, loc_fn, ptr_args);
+    let ptr_model = mk::var(st, &format!("{}::model", t.name));
     if eq_rhs(st, &addr.ty, *loc, observed) != Some(a) {
         return false;
     }
@@ -377,7 +499,7 @@ pub fn via_ok(st: &mut Store, p: &Program, sig: &super::FnSig, write: bool) -> b
         let (head, args) = mk::spine(st, term);
         let mut params = vec![
             mk::var(st, &format!("{}::model", perm.name)),
-            ptr_args[1],
+            ptr_model,
             mk::var(
                 st,
                 &format!("{}::{interface}::$receiver_snapshot::model", perm.name),
@@ -418,4 +540,50 @@ pub fn via_ok(st: &mut Store, p: &Program, sig: &super::FnSig, write: bool) -> b
         return method(st, update, WRITE, 2, &[final_element]);
     }
     true
+}
+
+fn eq_rhs(st: &mut Store, ty: &LogicalTy, domain: Tm, x: Tm) -> Option<Tm> {
+    let LogicalTy::Ty { r#type: v } = ty else {
+        return None;
+    };
+    let (head, args) = mk::spine(st, *v);
+    let [d, lhs, rhs] = args.as_slice() else {
+        return None;
+    };
+    (head == mk::c(st, "Eq", &[1]) && *d == domain && *lhs == x).then_some(*rhs)
+}
+fn observation(st: &mut Store, rules: &Rules, p: &Program, t: &str, ptr: &str) -> Option<Tm> {
+    let cell = mk::var(st, t);
+    // Use the same pointer observation as the generic take contract.
+    let (_, take) = p.fns.iter().find(|(_, s)| {
+        s.type_params.len() == 3 && s.intrinsic == Some(Intrinsic::Mem { op: MemOp::Take })
+    })?;
+    let [
+        super::NeedsParam {
+            ty: LogicalTy::Ty { r#type: takes },
+            ..
+        },
+    ] = take.needs.as_slice()
+    else {
+        return None;
+    };
+    let (pred, args) = mk::spine(st, *takes);
+    if args.len() != 14 || pred != mk::c(st, &format!("{}::takes", rules.module), &[]) {
+        return None;
+    }
+    let (loc_fn, _) = mk::spine(st, args[10]);
+    let ptr_args = [
+        cell,
+        mk::var(st, &format!("{}::model", t)),
+        mk::var(st, &format!("{}::model_of", t)),
+        mk::var(st, ptr),
+    ];
+    Some(mk::apps(st, loc_fn, ptr_args))
+}
+
+fn copyable(st: &mut Store, k: &Kernel<'_>, cell: &Ty) -> Tm {
+    let cell_ty = k.image(st, cell);
+    let cp = mk::c(st, "foundation::typed::copyable", &[]);
+    let cp_args = [cell_ty, k.model_image(st, cell), k.model_fn(st, cell)];
+    mk::apps(st, cp, cp_args)
 }

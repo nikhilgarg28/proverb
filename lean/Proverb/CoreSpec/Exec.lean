@@ -360,6 +360,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     byVal && ptr T s.2 && ptr T d.2 && usize n.2 && unit sig.ret
   | .writeBytes, [T], [d, b, n] =>
     byVal && ptr T d.2 && b.2 == .int 8 false false && usize n.2 && unit sig.ret
+  | .via, [T], [(Mode.val, p), (Mode.shr, .named ..)] =>
+    ptr T p && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  | .viaMut, [T], [(Mode.val, p), (Mode.mut, .named ..)] =>
+    ptr T p && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .via, [T, P], [(Mode.val, p), (Mode.shr, c)] =>
     ptr T p && isParam P c && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, [T, P], [(Mode.val, p), (Mode.mut, c)] =>

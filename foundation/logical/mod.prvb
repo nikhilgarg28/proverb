@@ -1068,6 +1068,22 @@ pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> 
     prove!(append(List::Cons(x, rest), b) === unfold!(append(List::Cons(x, rest), b)))
 }
 
+pub logic fn set_head<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, z: @(i === 0))
+    -> @(set(List::Cons(x, rest), i, y) === List::Cons(y, rest))
+{
+    rewrite set(List::Cons(x, rest), i, y) => unfold!(set(List::Cons(x, rest), i, y));
+    rewrite decide!(i === 0) => true by nat_eq_decide(i, 0, z);
+    _
+}
+
+pub logic fn set_tail<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, pos: @(1 <= i))
+    -> @(set(List::Cons(x, rest), i, y) === List::Cons(x, set(rest, pred(i), y)))
+{
+    rewrite set(List::Cons(x, rest), i, y) => unfold!(set(List::Cons(x, rest), i, y));
+    rewrite decide!(i === 0) => false by nat_ne_decide(i, 0, _);
+    _
+}
+
 // Replacing the element at a cut changes neither side of it.
 pub logic fn set_at_cut<A: Logical + Copy>(front: List<A>, x: A, tail: List<A>, v: A)
     -> @(set(append(front, List::Cons(x, tail)), len(front), v) === append(front, List::Cons(v, tail)))
