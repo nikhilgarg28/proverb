@@ -43,6 +43,21 @@ impl NonZeroU8 {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_u8(&input, radix) {
+            Ok(value) => if value == 0u8 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_u8(input: &[u8], radix: u8) -> (r: Result<u8, IntErrorKind>)
@@ -115,6 +130,21 @@ impl NonZeroU16 {
     fn get(self) -> (r: u16) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_u16(&input, radix) {
+            Ok(value) => if value == 0u16 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -189,6 +219,21 @@ impl NonZeroU32 {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_u32(&input, radix) {
+            Ok(value) => if value == 0u32 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_u32(input: &[u8], radix: u8) -> (r: Result<u32, IntErrorKind>)
@@ -262,6 +307,21 @@ impl NonZeroU64 {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_u64(&input, radix) {
+            Ok(value) => if value == 0u64 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_u64(input: &[u8], radix: u8) -> (r: Result<u64, IntErrorKind>)
@@ -334,6 +394,21 @@ impl NonZeroU128 {
     fn get(self) -> (r: u128) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_u128(&input, radix) {
+            Ok(value) => if value == 0u128 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -411,6 +486,21 @@ impl NonZeroUsize {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_usize(&input, radix) {
+            Ok(value) => if value == 0usize {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_usize(input: &[u8], radix: u8) -> (r: Result<usize, IntErrorKind>)
@@ -483,6 +573,21 @@ impl NonZeroI8 {
     fn get(self) -> (r: i8) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_i8(&input, radix) {
+            Ok(value) => if value == 0i8 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -565,6 +670,21 @@ impl NonZeroI16 {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_i16(&input, radix) {
+            Ok(value) => if value == 0i16 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_i16(input: &[u8], radix: u8) -> (r: Result<i16, IntErrorKind>)
@@ -645,6 +765,21 @@ impl NonZeroI32 {
     fn get(self) -> (r: i32) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_i32(&input, radix) {
+            Ok(value) => if value == 0i32 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -727,6 +862,21 @@ impl NonZeroI64 {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_i64(&input, radix) {
+            Ok(value) => if value == 0i64 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_i64(input: &[u8], radix: u8) -> (r: Result<i64, IntErrorKind>)
@@ -807,6 +957,21 @@ impl NonZeroI128 {
     fn get(self) -> (r: i128) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_i128(&input, radix) {
+            Ok(value) => if value == 0i128 {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -891,6 +1056,21 @@ impl NonZeroIsize {
     fn get(self) -> (r: isize) gives(@(r === self.value), @(!(r === 0))) {
         let _nonzero = self.valid;
         self.value
+    }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_isize(&input, radix) {
+            Ok(value) => if value == 0isize {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
     }
 }
 

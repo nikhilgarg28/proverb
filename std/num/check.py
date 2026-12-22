@@ -1,4 +1,5 @@
 """Compare the embedded standard library with Rust on the host target."""
+import argparse
 import ast
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ def reference(module, work):
     return check_output([binary], text=True).strip()
 
 
-def parser_cases(lines):
+def parser_cases(lines, nonzero):
     yield """use std::num::IntErrorKind;
 fn error(e: IntErrorKind) -> u32 {
     match e {
@@ -31,7 +32,9 @@ fn error(e: IntErrorKind) -> u32 {
     names = []
     for index, line in enumerate(lines, 1):
         ty, radix, rest = line.split(" ", 2)
-        data, expected = rest.rsplit(" ", 1)
+        data, plain, nz = rest.rsplit(" ", 2)
+        expected = nz if nonzero else plain
+        receiver = f"std::num::NonZero{ty.capitalize()}" if nonzero else ty
         values = ast.literal_eval(data)
         if not names or names[-1] != ty:
             if names:
@@ -40,12 +43,13 @@ fn error(e: IntErrorKind) -> u32 {
             names.append(ty)
         arr = ", ".join(f"{b}u8" for b in values or [0])
         view = f"&a{index}[..]" if values else f"&a{index}[0..0]"
-        call = (f"{ty}::from_ascii({view})" if radix == "10"
-                else f"{ty}::from_ascii_radix({view}, {radix}u8)")
+        call = (f"{receiver}::from_ascii({view})" if radix == "10"
+                else f"{receiver}::from_ascii_radix({view}, {radix}u8)")
         if expected in errors:
             ok, err = "false", f"error(e) == {errors.index(expected)+1}u32"
         else:
-            ok, err = f"n == {expected}{ty}", "false"
+            value = "n.get()" if nonzero else "n"
+            ok, err = f"{value} == {expected}{ty}", "false"
         yield f"let a{index} = [{arr}];"
         yield (f"let got{index} = match {call} {{ Ok({'n' if ok != 'false' else '_n'}) => {ok}, "
                f"Err({'e' if err != 'false' else '_e'}) => {err}, }};")
@@ -72,14 +76,22 @@ def reject(work, name, source):
         raise AssertionError(f"{name} did not fail its proof obligation: {result.stderr}")
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--skip-returned-views", action="store_true",
+                    help="skip only the trim program on compilers without the slice descriptor fix")
+args = parser.parse_args()
 with TemporaryDirectory() as tmp:
     work = Path(tmp)
     ascii_source = (ROOT / "std/ascii/parity.prvb.in").read_text()
     verify(work, "bytes", ascii_source.replace("EXPECTED", reference("ascii", work)))
-    verify(work, "edges", (ROOT / "std/ascii/edges.prvb.in").read_text())
     reject(work, "zero", "use std::num::NonZeroU8; fn bad() -> NonZeroU8 { NonZeroU8::from_nonzero(0u8) }")
     reject(work, "non_ascii", "use std::ascii::Char; fn bad() -> Char { Char::from_ascii(128u8) }")
     cases = reference("num", work).splitlines()
-    cases[0:0] = ["u8 1 [] InvalidRadix", "u8 37 [49] InvalidRadix"]
-    verify(work, "numbers", "\n".join(parser_cases(cases)))
-    print(f"256 bytes, 65536 byte pairs, {len(cases)} parses passed in both profiles")
+    cases[0:0] = ["u8 1 [] InvalidRadix InvalidRadix", "u8 37 [49] InvalidRadix InvalidRadix"]
+    for name, nonzero in (("numbers", False), ("nonzero", True)):
+        verify(work, name, "\n".join(parser_cases(cases, nonzero)))
+    if args.skip_returned_views:
+        print("SKIPPED returned slice views")
+    else:
+        verify(work, "edges", (ROOT / "std/ascii/edges.prvb.in").read_text())
+    print(f"256 bytes, 65536 byte pairs, {len(cases)} ordinary and {len(cases)} nonzero parses passed in both profiles")

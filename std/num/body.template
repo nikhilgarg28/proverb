@@ -41,6 +41,21 @@ impl NonZero{Name} {
         let _nonzero = self.valid;
         self.value
     }
+
+    fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind> {
+        Self::from_ascii_radix(&input, 10u8)
+    }
+
+    fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind> {
+        match parse_{T}(&input, radix) {
+            Ok(value) => if value == 0{T} {
+                Err(IntErrorKind::Zero)
+            } else {
+                Ok(Self::from_nonzero(value))
+            },
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn parse_{T}(input: &[u8], radix: u8) -> (r: Result<{T}, IntErrorKind>)

@@ -7,6 +7,8 @@ fn main() {
                 ("+", 10),
                 ("-", 10),
                 ("-0", 10),
+                ("+0", 10),
+                ("0", 10),
                 ("+11", 2),
                 ("00", 8),
                 ("0x1", 16),
@@ -33,8 +35,12 @@ fn main() {
                     Ok(n) => n.to_string(),
                     Err(e) => format!("{:?}", e.kind()),
                 };
+                let nonzero = match std::num::NonZero::<$t>::from_str_radix(input, radix) {
+                    Ok(n) => n.get().to_string(),
+                    Err(e) => format!("{:?}", e.kind()),
+                };
                 println!(
-                    "{} {radix} {:?} {expected}",
+                    "{} {radix} {:?} {expected} {nonzero}",
                     stringify!($t),
                     input.as_bytes()
                 );

@@ -4,8 +4,8 @@ The public ASCII signatures live in [api.prvb](../ascii/api.prvb).
 The numeric spec and implementation are generated from
 [api.template](api.template) and [body.template](body.template).
 Run `cargo xtask std` in `compiler/` after editing templates.
-The ASCII spec and implementation are ordinary source files. The primitive methods must be declared
-in `std::prim`, so [prim.template](../prim.template) forwards calls
+The ASCII spec and implementation are ordinary source files. Primitive
+methods must be declared in `std::prim`, so [prim.template](../prim.template) forwards calls
 to the two modules.
 
 ## Byte slices
@@ -27,6 +27,16 @@ prefixes or UTF-8 decoding are implicit. An overflow stops at the digit
 that caused it. Both bounds of each signed type are representable because
 a negative parse subtracts each digit directly.
 
+Each nonzero integer type has the same `from_ascii` and
+`from_ascii_radix` entry points. The parser preserves ordinary parse
+errors. A successfully parsed zero, including signed negative zero,
+returns `IntErrorKind::Zero`. On success `get()` proves the value is
+nonzero.
+
+`std::ascii::make_ascii_lowercase` and `make_ascii_uppercase` update a
+mutable byte slice in place. They change only ASCII letters of the
+opposite case. An empty slice is valid.
+
 The ASCII classification contracts describe both answers. The digit
 decoder maps case-insensitively to 0 through 35 and uses 255 for a
 non-digit. Successful parses expose facts about input length and radix.
@@ -40,9 +50,14 @@ return options. The fields carry the range and nonzero proofs into
 
 ## Testing
 
-Build the compiler with `cargo build -p proverb-driver` in `compiler/`
+The [Proverb integration test](../../compiler/crates/driver/tests/ascii-num.prvb)
+runs in the driver test suite on each supported backend. From `compiler/`
+run `cargo test -p proverb-driver --test build_commands ascii_slice_mutation_and_nonzero_parsing`.
+
+For exhaustive byte coverage and parsing comparisons, build the compiler with `cargo build -p proverb-driver` in `compiler/`
 and run `python3 std/num/check.py` from the repository root. Set
 `PROVERB` to select a different driver. Returned slice views require the
-descriptor fix in #356. The suite runs Cranelift and optimized LLVM and
+descriptor fix in #356. Until that lands, pass `--skip-returned-views`
+to omit the separate trim and edge-case program. The suite runs Cranelift and optimized LLVM and
 uses host Rust for byte, escape and integer expectations. The two
 invalid-radix cases exercise Proverb's additional recoverable error.

@@ -363,3 +363,19 @@ fn trim_ascii_end(s: &[u8]) -> (v: &[u8]) {
     }
     s[..end]
 }
+
+fn make_ascii_lowercase(s: &mut [u8]) {
+    let mut i = 0usize;
+    while i < s.len() {
+        s[i] = s[i].to_ascii_lowercase();
+        i = i + 1usize;
+    }
+}
+
+fn make_ascii_uppercase(s: &mut [u8]) {
+    let mut i = 0usize;
+    while i < s.len() {
+        s[i] = s[i].to_ascii_uppercase();
+        i = i + 1usize;
+    }
+}

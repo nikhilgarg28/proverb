@@ -37,6 +37,10 @@ impl NonZeroU8 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: u8) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_u8(input: &[u8], radix: u8) -> (r: Result<u8, IntErrorKind>)
@@ -69,6 +73,10 @@ impl NonZeroU16 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: u16) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_u16(input: &[u8], radix: u8) -> (r: Result<u16, IntErrorKind>)
@@ -101,6 +109,10 @@ impl NonZeroU32 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: u32) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_u32(input: &[u8], radix: u8) -> (r: Result<u32, IntErrorKind>)
@@ -133,6 +145,10 @@ impl NonZeroU64 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: u64) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_u64(input: &[u8], radix: u8) -> (r: Result<u64, IntErrorKind>)
@@ -165,6 +181,10 @@ impl NonZeroU128 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: u128) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_u128(input: &[u8], radix: u8) -> (r: Result<u128, IntErrorKind>)
@@ -197,6 +217,10 @@ impl NonZeroUsize {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: usize) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_usize(input: &[u8], radix: u8) -> (r: Result<usize, IntErrorKind>)
@@ -229,6 +253,10 @@ impl NonZeroI8 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: i8) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_i8(input: &[u8], radix: u8) -> (r: Result<i8, IntErrorKind>)
@@ -261,6 +289,10 @@ impl NonZeroI16 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: i16) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_i16(input: &[u8], radix: u8) -> (r: Result<i16, IntErrorKind>)
@@ -293,6 +325,10 @@ impl NonZeroI32 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: i32) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_i32(input: &[u8], radix: u8) -> (r: Result<i32, IntErrorKind>)
@@ -325,6 +361,10 @@ impl NonZeroI64 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: i64) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_i64(input: &[u8], radix: u8) -> (r: Result<i64, IntErrorKind>)
@@ -357,6 +397,10 @@ impl NonZeroI128 {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: i128) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_i128(input: &[u8], radix: u8) -> (r: Result<i128, IntErrorKind>)
@@ -389,6 +433,10 @@ impl NonZeroIsize {
         gives(@(r.value === value));
 
     pub fn get(self) -> (r: isize) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_isize(input: &[u8], radix: u8) -> (r: Result<isize, IntErrorKind>)

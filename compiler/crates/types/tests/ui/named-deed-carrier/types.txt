@@ -4798,6 +4798,10 @@ std/ascii/body.prvb:
   354:19 s: [u8], held by `&`
   355:13 end: usize
   356:13 le: @(..)
+  367:25 s: [u8], held by `&mut`
+  368:13 i: usize
+  375:25 s: [u8], held by `&mut`
+  376:13 i: usize
 std/num/body.prvb:
   3:10 b: u8
   3:21 d: u8
@@ -4807,240 +4811,300 @@ std/num/body.prvb:
   42:12 self: NonZeroU8
   42:22 r: u8
   43:13 _nonzero: @(..)
-  48:13 input: [u8], held by `&`
-  48:27 radix: u8
-  48:42 r: Result<u8, IntErrorKind>
-  73:9 first: u8
-  74:9 negative: bool
-  75:13 i: usize
-  83:9 base: u8
-  84:13 acc: u8
-  86:13 d: u8
-  90:13 v: u8
-  91:14 product: u8
-  91:23 over: bool
-  92:14 value: u8
-  92:21 carry: bool
-  103:12 value: u16
-  111:21 value: u16
-  111:37 r: NonZeroU16
-  115:12 self: NonZeroU16
-  115:22 r: u16
-  116:13 _nonzero: @(..)
-  121:14 input: [u8], held by `&`
-  121:28 radix: u8
-  121:43 r: Result<u16, IntErrorKind>
-  146:9 first: u8
-  147:9 negative: bool
-  148:13 i: usize
-  156:9 base: u16
-  157:13 acc: u16
-  159:13 d: u8
-  163:13 v: u16
-  164:14 product: u16
-  164:23 over: bool
-  165:14 value: u16
-  165:21 carry: bool
-  176:12 value: u32
-  184:21 value: u32
-  184:37 r: NonZeroU32
-  188:12 self: NonZeroU32
-  188:22 r: u32
-  189:13 _nonzero: @(..)
-  194:14 input: [u8], held by `&`
-  194:28 radix: u8
-  194:43 r: Result<u32, IntErrorKind>
-  219:9 first: u8
-  220:9 negative: bool
-  221:13 i: usize
-  229:9 base: u32
-  230:13 acc: u32
-  232:13 d: u8
-  236:13 v: u32
-  237:14 product: u32
-  237:23 over: bool
-  238:14 value: u32
-  238:21 carry: bool
-  249:12 value: u64
-  257:21 value: u64
-  257:37 r: NonZeroU64
-  261:12 self: NonZeroU64
-  261:22 r: u64
-  262:13 _nonzero: @(..)
-  267:14 input: [u8], held by `&`
-  267:28 radix: u8
-  267:43 r: Result<u64, IntErrorKind>
-  292:9 first: u8
-  293:9 negative: bool
-  294:13 i: usize
-  302:9 base: u64
-  303:13 acc: u64
-  305:13 d: u8
-  309:13 v: u64
-  310:14 product: u64
-  310:23 over: bool
-  311:14 value: u64
-  311:21 carry: bool
-  322:12 value: u128
-  330:21 value: u128
-  330:38 r: NonZeroU128
-  334:12 self: NonZeroU128
-  334:22 r: u128
-  335:13 _nonzero: @(..)
-  340:15 input: [u8], held by `&`
-  340:29 radix: u8
-  340:44 r: Result<u128, IntErrorKind>
-  365:9 first: u8
-  366:9 negative: bool
-  367:13 i: usize
-  375:9 base: u128
-  376:13 acc: u128
-  378:13 d: u8
-  382:13 v: u128
-  383:14 product: u128
-  383:23 over: bool
-  384:14 value: u128
-  384:21 carry: bool
-  395:12 value: usize
-  403:21 value: usize
-  403:39 r: NonZeroUsize
-  410:12 self: NonZeroUsize
-  410:22 r: usize
-  411:13 _nonzero: @(..)
-  416:16 input: [u8], held by `&`
-  416:30 radix: u8
-  416:45 r: Result<usize, IntErrorKind>
-  441:9 first: u8
-  442:9 negative: bool
-  443:13 i: usize
-  451:9 base: usize
-  452:13 acc: usize
-  454:13 d: u8
-  458:13 v: usize
-  459:14 product: usize
-  459:23 over: bool
-  460:14 value: usize
-  460:21 carry: bool
-  471:12 value: i8
-  479:21 value: i8
-  479:36 r: NonZeroI8
-  483:12 self: NonZeroI8
-  483:22 r: i8
-  484:13 _nonzero: @(..)
-  489:13 input: [u8], held by `&`
-  489:27 radix: u8
-  489:42 r: Result<i8, IntErrorKind>
-  514:9 first: u8
-  516:9 negative: bool
-  517:13 i: usize
-  525:9 base: i8
-  526:13 acc: i8
-  528:13 d: u8
-  532:13 v: i8
-  533:14 product: i8
-  533:23 over: bool
-  534:14 value: i8
-  534:21 carry: bool
-  552:12 value: i16
-  560:21 value: i16
-  560:37 r: NonZeroI16
-  564:12 self: NonZeroI16
-  564:22 r: i16
-  565:13 _nonzero: @(..)
-  570:14 input: [u8], held by `&`
-  570:28 radix: u8
-  570:43 r: Result<i16, IntErrorKind>
-  595:9 first: u8
-  597:9 negative: bool
-  598:13 i: usize
-  606:9 base: i16
-  607:13 acc: i16
-  609:13 d: u8
-  613:13 v: i16
-  614:14 product: i16
-  614:23 over: bool
-  615:14 value: i16
-  615:21 carry: bool
-  633:12 value: i32
-  641:21 value: i32
-  641:37 r: NonZeroI32
-  645:12 self: NonZeroI32
-  645:22 r: i32
-  646:13 _nonzero: @(..)
-  651:14 input: [u8], held by `&`
-  651:28 radix: u8
-  651:43 r: Result<i32, IntErrorKind>
-  676:9 first: u8
-  678:9 negative: bool
-  679:13 i: usize
-  687:9 base: i32
-  688:13 acc: i32
-  690:13 d: u8
-  694:13 v: i32
-  695:14 product: i32
-  695:23 over: bool
-  696:14 value: i32
-  696:21 carry: bool
-  714:12 value: i64
-  722:21 value: i64
-  722:37 r: NonZeroI64
-  726:12 self: NonZeroI64
-  726:22 r: i64
-  727:13 _nonzero: @(..)
-  732:14 input: [u8], held by `&`
-  732:28 radix: u8
-  732:43 r: Result<i64, IntErrorKind>
-  757:9 first: u8
-  759:9 negative: bool
-  760:13 i: usize
-  768:9 base: i64
-  769:13 acc: i64
-  771:13 d: u8
-  775:13 v: i64
-  776:14 product: i64
-  776:23 over: bool
-  777:14 value: i64
-  777:21 carry: bool
-  795:12 value: i128
-  803:21 value: i128
-  803:38 r: NonZeroI128
-  807:12 self: NonZeroI128
-  807:22 r: i128
-  808:13 _nonzero: @(..)
-  813:15 input: [u8], held by `&`
-  813:29 radix: u8
-  813:44 r: Result<i128, IntErrorKind>
-  838:9 first: u8
-  840:9 negative: bool
-  841:13 i: usize
-  849:9 base: i128
-  850:13 acc: i128
-  852:13 d: u8
-  856:13 v: i128
-  857:14 product: i128
-  857:23 over: bool
-  858:14 value: i128
-  858:21 carry: bool
-  876:12 value: isize
-  884:21 value: isize
-  884:39 r: NonZeroIsize
-  891:12 self: NonZeroIsize
-  891:22 r: isize
-  892:13 _nonzero: @(..)
-  897:16 input: [u8], held by `&`
-  897:30 radix: u8
-  897:45 r: Result<isize, IntErrorKind>
-  922:9 first: u8
-  924:9 negative: bool
-  925:13 i: usize
-  933:9 base: isize
-  934:13 acc: isize
-  936:13 d: u8
-  940:13 v: isize
-  941:14 product: isize
-  941:23 over: bool
-  942:14 value: isize
-  942:21 carry: bool
+  47:19 input: [u8], held by `&`
+  51:25 input: [u8], held by `&`
+  51:39 radix: u8
+  53:16 value: u8
+  58:17 e: IntErrorKind
+  63:13 input: [u8], held by `&`
+  63:27 radix: u8
+  63:42 r: Result<u8, IntErrorKind>
+  88:9 first: u8
+  89:9 negative: bool
+  90:13 i: usize
+  98:9 base: u8
+  99:13 acc: u8
+  101:13 d: u8
+  105:13 v: u8
+  106:14 product: u8
+  106:23 over: bool
+  107:14 value: u8
+  107:21 carry: bool
+  118:12 value: u16
+  126:21 value: u16
+  126:37 r: NonZeroU16
+  130:12 self: NonZeroU16
+  130:22 r: u16
+  131:13 _nonzero: @(..)
+  135:19 input: [u8], held by `&`
+  139:25 input: [u8], held by `&`
+  139:39 radix: u8
+  141:16 value: u16
+  146:17 e: IntErrorKind
+  151:14 input: [u8], held by `&`
+  151:28 radix: u8
+  151:43 r: Result<u16, IntErrorKind>
+  176:9 first: u8
+  177:9 negative: bool
+  178:13 i: usize
+  186:9 base: u16
+  187:13 acc: u16
+  189:13 d: u8
+  193:13 v: u16
+  194:14 product: u16
+  194:23 over: bool
+  195:14 value: u16
+  195:21 carry: bool
+  206:12 value: u32
+  214:21 value: u32
+  214:37 r: NonZeroU32
+  218:12 self: NonZeroU32
+  218:22 r: u32
+  219:13 _nonzero: @(..)
+  223:19 input: [u8], held by `&`
+  227:25 input: [u8], held by `&`
+  227:39 radix: u8
+  229:16 value: u32
+  234:17 e: IntErrorKind
+  239:14 input: [u8], held by `&`
+  239:28 radix: u8
+  239:43 r: Result<u32, IntErrorKind>
+  264:9 first: u8
+  265:9 negative: bool
+  266:13 i: usize
+  274:9 base: u32
+  275:13 acc: u32
+  277:13 d: u8
+  281:13 v: u32
+  282:14 product: u32
+  282:23 over: bool
+  283:14 value: u32
+  283:21 carry: bool
+  294:12 value: u64
+  302:21 value: u64
+  302:37 r: NonZeroU64
+  306:12 self: NonZeroU64
+  306:22 r: u64
+  307:13 _nonzero: @(..)
+  311:19 input: [u8], held by `&`
+  315:25 input: [u8], held by `&`
+  315:39 radix: u8
+  317:16 value: u64
+  322:17 e: IntErrorKind
+  327:14 input: [u8], held by `&`
+  327:28 radix: u8
+  327:43 r: Result<u64, IntErrorKind>
+  352:9 first: u8
+  353:9 negative: bool
+  354:13 i: usize
+  362:9 base: u64
+  363:13 acc: u64
+  365:13 d: u8
+  369:13 v: u64
+  370:14 product: u64
+  370:23 over: bool
+  371:14 value: u64
+  371:21 carry: bool
+  382:12 value: u128
+  390:21 value: u128
+  390:38 r: NonZeroU128
+  394:12 self: NonZeroU128
+  394:22 r: u128
+  395:13 _nonzero: @(..)
+  399:19 input: [u8], held by `&`
+  403:25 input: [u8], held by `&`
+  403:39 radix: u8
+  405:16 value: u128
+  410:17 e: IntErrorKind
+  415:15 input: [u8], held by `&`
+  415:29 radix: u8
+  415:44 r: Result<u128, IntErrorKind>
+  440:9 first: u8
+  441:9 negative: bool
+  442:13 i: usize
+  450:9 base: u128
+  451:13 acc: u128
+  453:13 d: u8
+  457:13 v: u128
+  458:14 product: u128
+  458:23 over: bool
+  459:14 value: u128
+  459:21 carry: bool
+  470:12 value: usize
+  478:21 value: usize
+  478:39 r: NonZeroUsize
+  485:12 self: NonZeroUsize
+  485:22 r: usize
+  486:13 _nonzero: @(..)
+  490:19 input: [u8], held by `&`
+  494:25 input: [u8], held by `&`
+  494:39 radix: u8
+  496:16 value: usize
+  501:17 e: IntErrorKind
+  506:16 input: [u8], held by `&`
+  506:30 radix: u8
+  506:45 r: Result<usize, IntErrorKind>
+  531:9 first: u8
+  532:9 negative: bool
+  533:13 i: usize
+  541:9 base: usize
+  542:13 acc: usize
+  544:13 d: u8
+  548:13 v: usize
+  549:14 product: usize
+  549:23 over: bool
+  550:14 value: usize
+  550:21 carry: bool
+  561:12 value: i8
+  569:21 value: i8
+  569:36 r: NonZeroI8
+  573:12 self: NonZeroI8
+  573:22 r: i8
+  574:13 _nonzero: @(..)
+  578:19 input: [u8], held by `&`
+  582:25 input: [u8], held by `&`
+  582:39 radix: u8
+  584:16 value: i8
+  589:17 e: IntErrorKind
+  594:13 input: [u8], held by `&`
+  594:27 radix: u8
+  594:42 r: Result<i8, IntErrorKind>
+  619:9 first: u8
+  621:9 negative: bool
+  622:13 i: usize
+  630:9 base: i8
+  631:13 acc: i8
+  633:13 d: u8
+  637:13 v: i8
+  638:14 product: i8
+  638:23 over: bool
+  639:14 value: i8
+  639:21 carry: bool
+  657:12 value: i16
+  665:21 value: i16
+  665:37 r: NonZeroI16
+  669:12 self: NonZeroI16
+  669:22 r: i16
+  670:13 _nonzero: @(..)
+  674:19 input: [u8], held by `&`
+  678:25 input: [u8], held by `&`
+  678:39 radix: u8
+  680:16 value: i16
+  685:17 e: IntErrorKind
+  690:14 input: [u8], held by `&`
+  690:28 radix: u8
+  690:43 r: Result<i16, IntErrorKind>
+  715:9 first: u8
+  717:9 negative: bool
+  718:13 i: usize
+  726:9 base: i16
+  727:13 acc: i16
+  729:13 d: u8
+  733:13 v: i16
+  734:14 product: i16
+  734:23 over: bool
+  735:14 value: i16
+  735:21 carry: bool
+  753:12 value: i32
+  761:21 value: i32
+  761:37 r: NonZeroI32
+  765:12 self: NonZeroI32
+  765:22 r: i32
+  766:13 _nonzero: @(..)
+  770:19 input: [u8], held by `&`
+  774:25 input: [u8], held by `&`
+  774:39 radix: u8
+  776:16 value: i32
+  781:17 e: IntErrorKind
+  786:14 input: [u8], held by `&`
+  786:28 radix: u8
+  786:43 r: Result<i32, IntErrorKind>
+  811:9 first: u8
+  813:9 negative: bool
+  814:13 i: usize
+  822:9 base: i32
+  823:13 acc: i32
+  825:13 d: u8
+  829:13 v: i32
+  830:14 product: i32
+  830:23 over: bool
+  831:14 value: i32
+  831:21 carry: bool
+  849:12 value: i64
+  857:21 value: i64
+  857:37 r: NonZeroI64
+  861:12 self: NonZeroI64
+  861:22 r: i64
+  862:13 _nonzero: @(..)
+  866:19 input: [u8], held by `&`
+  870:25 input: [u8], held by `&`
+  870:39 radix: u8
+  872:16 value: i64
+  877:17 e: IntErrorKind
+  882:14 input: [u8], held by `&`
+  882:28 radix: u8
+  882:43 r: Result<i64, IntErrorKind>
+  907:9 first: u8
+  909:9 negative: bool
+  910:13 i: usize
+  918:9 base: i64
+  919:13 acc: i64
+  921:13 d: u8
+  925:13 v: i64
+  926:14 product: i64
+  926:23 over: bool
+  927:14 value: i64
+  927:21 carry: bool
+  945:12 value: i128
+  953:21 value: i128
+  953:38 r: NonZeroI128
+  957:12 self: NonZeroI128
+  957:22 r: i128
+  958:13 _nonzero: @(..)
+  962:19 input: [u8], held by `&`
+  966:25 input: [u8], held by `&`
+  966:39 radix: u8
+  968:16 value: i128
+  973:17 e: IntErrorKind
+  978:15 input: [u8], held by `&`
+  978:29 radix: u8
+  978:44 r: Result<i128, IntErrorKind>
+  1003:9 first: u8
+  1005:9 negative: bool
+  1006:13 i: usize
+  1014:9 base: i128
+  1015:13 acc: i128
+  1017:13 d: u8
+  1021:13 v: i128
+  1022:14 product: i128
+  1022:23 over: bool
+  1023:14 value: i128
+  1023:21 carry: bool
+  1041:12 value: isize
+  1049:21 value: isize
+  1049:39 r: NonZeroIsize
+  1056:12 self: NonZeroIsize
+  1056:22 r: isize
+  1057:13 _nonzero: @(..)
+  1061:19 input: [u8], held by `&`
+  1065:25 input: [u8], held by `&`
+  1065:39 radix: u8
+  1067:16 value: isize
+  1072:17 e: IntErrorKind
+  1077:16 input: [u8], held by `&`
+  1077:30 radix: u8
+  1077:45 r: Result<isize, IntErrorKind>
+  1102:9 first: u8
+  1104:9 negative: bool
+  1105:13 i: usize
+  1113:9 base: isize
+  1114:13 acc: isize
+  1116:13 d: u8
+  1120:13 v: isize
+  1121:14 product: isize
+  1121:23 over: bool
+  1122:14 value: isize
+  1122:21 carry: bool
 app/main.prvb:
   4:5 input: Share<R, key, value>
   10:5 input: Share<R, key, value>

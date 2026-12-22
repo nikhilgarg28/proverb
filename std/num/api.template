@@ -34,6 +34,10 @@ impl NonZero{Name} {
         needs(@(!(value === 0)))
         gives(@(r.value === value));
     pub fn get(self) -> (r: {T}) gives(@(r === self.value), @(!(r === 0)));
+
+    pub fn from_ascii(input: &[u8]) -> Result<Self, IntErrorKind>;
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> Result<Self, IntErrorKind>;
 }
 
 pub fn parse_{T}(input: &[u8], radix: u8) -> (r: Result<{T}, IntErrorKind>)
