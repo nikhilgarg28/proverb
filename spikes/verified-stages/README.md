@@ -1,0 +1,201 @@
+# Spike: a compiler stage in Proverb, exported to Lean and to Rust
+
+The plan this tests: write the compiler's stages in Proverb, one at a time,
+each with a proof that its output is valid. Until every stage is ported, the
+pipeline stays in Rust and calls the ported stages as generated Rust. Lean
+checks the same functions and theorems, so that Proverb is not the only judge
+of its own compiler.
+
+## Questions
+
+- **A.** How feasible is it to write a stage in Proverb with a complete proof?
+- **B.** How feasible is it to export Proverb to Lean, both the specification
+  and the code it is about, and have Lean check the theorem?
+- **C.** How feasible is it to generate reasonable Rust from plain Proverb and
+  its `std`, with no imported libraries?
+
+All three use one example, [stage/scopes.prvb](stage/scopes.prvb): given a
+program as a flat list of tokens (open a block, close a block, declare a name,
+use a name), find the declaration a use refers to. It has nested blocks and
+shadowing, and nothing else of a real resolver.
+
+## Answers
+
+| | Answer | What stands in the way |
+|---|---|---|
+| A | Works for this function. A whole stage cannot be written yet. | `std` has no `Vec`, nothing can be proved about a slice a function writes, and checking the one function with a loop takes 21 s |
+| B | Works, for the part of the language covered. | Coverage: structs, enums, `&mut`, generics and recursion are not exported yet |
+| C | Works now, for almost everything the compiler accepts. | Rust's borrow checker refuses some valid Proverb, and `Ref`, `using` and raw pointers have no translation yet |
+
+### A. A stage with a complete proof
+
+`resolve` returns the nearest visible declaration or `None`, and its `gives`
+says exactly that. Nothing is assumed. The specification a person has to read
+is `below`, `visible`, `none_from` and `valid`, with the list functions under
+them.
+
+| Lines | |
+|---|---|
+| 31 | code that runs |
+| 17 | contracts |
+| 38 | definitions of the specification and of the loop's invariant |
+| 291 | proof: 262 of lemmas, 29 inside the code |
+
+- Seven broken versions ([stage/broken.py](stage/broken.py)) are all rejected.
+- The compiled function agrees with a direct reading of the specification on
+  every program of up to 7 tokens: 1,513,672 lookups
+  ([stage/brute.c](stage/brute.c)).
+
+**Checking time.** `proverb check` takes 21.3 s, and 20.8 s of it is Core
+checking the last function, `resolve`. Everything before it, 53 declarations,
+takes 0.16 s. Most stack samples from that time are in the comparison of two
+propositions (`proof_kernel::Kernel::equal`), about half of them while each
+fact in scope is tried against a goal. The cause was not looked into further.
+
+**What a stage needs that is missing**, most important first (main at
+`56646dc`):
+
+1. `Vec`, `Box`, maps and files in `std`.
+2. A fact about a slice element after it is written, and `final!(out)[i]` in a
+   contract. Without them a stage cannot fill an output and prove anything
+   about it, so the example answers one lookup per call.
+3. Facts from reading a slice of enums (`ts[q]`). They exist for `&[u32]`, so
+   the example keeps kinds and names in two slices.
+4. A way to turn a run-time slice into the list the specification talks about.
+   The example takes the lists as erased parameters, with facts that tie them
+   to the slices.
+5. `exists`, and propositions declared with cases. `floor` works around both.
+6. Smaller ones, each worth a lemma or two here: `linear` over `Int` does not
+   cancel `x + d <= l0 + d`; `rewrite` does not feed `linear`; a negated `&&`
+   after an early return gives no fact; facts kept in a `let mut` are lost
+   where the arms of a `match` meet; `Some(q) # (proof)` is refused; a proof
+   argument of the wrong type is the internal error P0907.
+
+### B. Lean checks the model and the code
+
+`proverb elab --core` already contains what Lean needs: every proof is a
+complete term, and every loop lists its state and its facts.
+[lean/export.py](lean/export.py) writes, for each crate:
+
+- the logic, as Lean definitions, and a proved equation that states each one
+  readably;
+- each running function, as a Lean function that returns, faults (what is
+  undefined behaviour in Proverb) or runs out of the steps it was given;
+- for each, the theorem that under its `needs` it does not fault, and that
+  what it returns satisfies its `gives`. The proof is made of Core's own proof
+  terms.
+
+What Lean accepted:
+
+- The resolver: 14 s, no axioms. Eight more small functions
+  ([stage/small.prvb](stage/small.prvb)): under 2 s.
+- [lean/Eval.lean](lean/Eval.lean) runs the exported function. Its answers are
+  the compiled ones on 44,922 lookups (the two print the same hash).
+- Nine broken exports ([lean/broken.py](lean/broken.py)), with the code, the
+  theorem, a proof or a definition changed, are all rejected.
+
+**What is still trusted:** the exporter (about 900 lines of Python),
+[lean/Proverb/Run.lean](lean/Proverb/Run.lean), which says what running means
+(200 lines, of which the theorems need no trust), and the step from source to
+Core. The Core checker and its proof search are not trusted here. Termination
+is not claimed.
+
+**Coverage.** Unsigned integers, `bool`, `Option`, shared slices, `if`,
+`while`, `return` and calls. Of the 2,875 function bodies in Core's own test
+corpus, 408 are inside that. Most of the rest are generic (1,810) or use
+structs, enums or signed integers (498). These are more cases of the same
+translation; raw pointers and permissions would need the memory model too.
+
+**Found on the way:** Lean's kernel did not finish within 50 s on the proof term
+Core stores for `x + 1` on a `usize`, neither through this exporter nor through the
+repository's own `proof-kernel` check. The term names a large numeral with a
+`let`, which turns off Lean's fast arithmetic. The exporter puts the numeral
+back in place; the compiler could avoid naming it.
+
+### C. Rust
+
+[rust/](rust/src) is a generator that reads the compiler's typed tree after the
+program is accepted. It is a Rust crate, and uses the compiler's crates.
+[rust/generated/scopes.rs](rust/generated/scopes.rs) is its output, unedited
+apart from `rustfmt`:
+
+```rust
+/// Resolves the use of `name` at position `i`: walks backwards to the nearest
+/// `let` of that name whose block is still open.
+/// ..
+/// Needs:
+/// - `i <= kinds.len()`
+/// ..
+/// Gives, for the result `r`:
+/// - `valid(ks, ns, name, i, r)`
+fn resolve(kinds: &[u32], names: &[u32], i: usize, name: u32) -> Option<usize> {
+    let mut p = i;
+    let mut skip = 0usize;
+    while p > 0 {
+        let q = p - 1;
+        let kind = kinds[q];
+        let found_name = names[q];
+        let now = passed(kind, skip, i);
+        if hit(kind, found_name, name, now) {
+            return Some(q);
+        }
+        p = q;
+        skip = now;
+    }
+    None
+}
+```
+
+It gives the same answers on all 1,513,672 lookups, optimized and also in a
+debug build, where Rust checks the arithmetic the proofs say cannot overflow.
+
+**Coverage**, measured by [rust/corpus.py](rust/corpus.py) on the accepted
+programs of `litmus/`, with `unsafe` forbidden:
+
+| Programs | |
+|---|---|
+| 646 | accepted by the compiler today (of 856) |
+| 576 | printed as Rust that `rustc` accepts |
+| 203 | of those state a result, and all 203 return it |
+| 55 | not printed: the generator names the construct and the line |
+| 15 | printed, but refused by `rustc` |
+
+The litmus programs are small and each is about one rule, so this measures how
+many features are covered and not how larger code reads.
+
+**Where Rust differs from Proverb:**
+
+- *Borrowing.* Proverb lets a `&mut` place be moved out of and filled again,
+  and lets two elements be borrowed when their indices are proved different.
+  Rust refuses both (7 of the 15). Stage code would use `mem::replace` and
+  avoid the second; `rustc` reports every case, so none is silent.
+- *`>>`.* Proverb defines a shift by more than the width, and Rust does not.
+  The generator writes `unbounded_shr` unless the amount is a small literal.
+  This is the one operator found that would have changed meaning silently.
+  Floats were not compared beyond what the litmus programs do.
+- *Proofs with effects.* An `if` whose value is a proof can still assign or
+  return in its branches. The first version dropped it, and two programs
+  returned the wrong result; that is how the comparison of results earned its
+  place.
+
+**What is trusted:** the generator (about 2,500 lines) and that Rust's
+`Option`, integer methods and comparisons do what Proverb's contracts for them
+say ([rust/src/names.rs](rust/src/names.rs) is the whole list).
+
+**Not done:** one `.rs` file per `.prvb` (the output is one file, with a `mod`
+per module), closures, `for .. else`, results of several places, C imports,
+type parameters only proofs mention, and `Ref`, `using` and raw pointers.
+
+## Running it
+
+Needs a release build of the compiler, and Lean 4.36.0 on `PATH` for B.
+
+```
+python3 stage/broken.py ../../compiler/target/release/proverb
+lean/check.sh && python3 lean/broken.py
+rust/check.sh
+python3 rust/corpus.py rust/target/release/to-rust
+```
+
+`stage/brute.c` includes the C of the resolver:
+`proverb build --emit c -o scopes.c stage/scopes.prvb`.
