@@ -1220,7 +1220,7 @@ impl Fx<'_, '_> {
                 else {
                     return Err(unsupported("a synthetic birth without a result tuple"));
                 };
-                let [_, ptr, _] = elems.as_slice() else {
+                let [_, ptr, _, _] = elems.as_slice() else {
                     return Err(unsupported("invalid synthetic block result"));
                 };
                 let temp = self.temp(self.rty(ptr)?);

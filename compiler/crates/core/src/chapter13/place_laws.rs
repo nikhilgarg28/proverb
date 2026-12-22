@@ -791,7 +791,7 @@ impl Rules<'_> {
         {
             return None;
         }
-        let (claim, i, n, al) = if birth {
+        let (token, token_id, claim, i, n, al) = if birth {
             let [(alignment, _)] = sig.generic.as_slice() else {
                 return None;
             };
@@ -811,7 +811,7 @@ impl Rules<'_> {
             let Ty::Tuple { elems, proofs } = result else {
                 return None;
             };
-            let [Ty::Logical { ty }, Ty::Ptr { target }, claim] = elems.as_slice() else {
+            let [Ty::Logical { ty }, Ty::Ptr { target }, token, claim] = elems.as_slice() else {
                 return None;
             };
             let loc = mk::c(st, "foundation::typed::Loc", &[]);
@@ -860,13 +860,16 @@ impl Rules<'_> {
             if eq_rhs(st, start, boolean, test)? != mk::c(st, "Bool.true", &[]) {
                 return None;
             }
-            let bound = mk::bound(st, 1);
-            (claim, block_id(st, bound), zero, al)
+            // The address is two binders back in the third component
+            // and three back in the fourth.
+            let a = mk::bound(st, 1);
+            let b = mk::bound(st, 2);
+            (token, block_id(st, a), claim, block_id(st, b), zero, al)
         } else {
             let [(id, _), (size, _), (alignment, _)] = sig.generic.as_slice() else {
                 return None;
             };
-            let [(_, (Mode::Val, claim))] = sig.params.as_slice() else {
+            let [(_, (Mode::Val, token)), (_, (Mode::Val, claim))] = sig.params.as_slice() else {
                 return None;
             };
             let n = mk::var(st, size);
@@ -877,7 +880,14 @@ impl Rules<'_> {
             {
                 return None;
             }
-            (claim, mk::var(st, id), n, mk::var(st, alignment))
+            (
+                token,
+                mk::var(st, id),
+                claim,
+                mk::var(st, id),
+                n,
+                mk::var(st, alignment),
+            )
         };
         let Ty::Named {
             name,
@@ -914,6 +924,13 @@ impl Rules<'_> {
                 .1
                 != *carrier
             || sig.module.as_deref()? != kind.rsplit_once("::")?.0
+        {
+            return None;
+        }
+        if !matches!(token, Ty::Named {name, args, indices}
+            if *name == format!("{}::Born", self.module)
+                && args.as_slice() == std::slice::from_ref(owner)
+                && indices.as_slice() == [token_id, n, al])
         {
             return None;
         }

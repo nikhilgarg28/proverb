@@ -239,6 +239,14 @@ pub logic fn exchanges_from<K: Corp>(x: <K as Corp>::Stake, z: <K as Corp>::Stak
     h
 }
 
+// The machine's linear record of the adopted block. Unlike a Holding,
+// it cannot be exchanged, split or discarded. The block number, size,
+// alignment and issuer must all agree again at retirement.
+#[derive(Phantom, !Discard)]
+pub struct Born<K: ?Discard, i: Nat, n: Nat, al: Nat> {
+    _seal: (),
+}
+
 // A Corp's permission: the exclusive claim to the stake `x` in `K`'s books,
 // `S` being `K`'s stake type, named so that stakes can be logical indices
 // (`corp.trait`). Its own sealed type, not a `Share`: only this module

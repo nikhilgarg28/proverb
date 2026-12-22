@@ -2018,6 +2018,25 @@ impl Get for S {
                 .unwrap();
             let mut valid = |s| c::place_laws::synthetic_ok(&mut st, &k, s, birth);
             assert!(valid(sig), "{op:?}");
+            // A real receipt at a different alignment is still a
+            // well-typed phantom. It cannot retire this claim.
+            let mut wrong = sig.clone();
+            let token = if birth {
+                let c::FnResult::Owned {
+                    ty: c::Ty::Tuple { elems, .. },
+                } = &mut wrong.ret
+                else {
+                    panic!()
+                };
+                &mut elems[2]
+            } else {
+                &mut wrong.params[0].1.1
+            };
+            let c::Ty::Named { indices, .. } = token else {
+                panic!()
+            };
+            indices.swap(1, 2);
+            assert!(!valid(&wrong));
             let mut wrong = sig.clone();
             wrong.module = Some("external".into());
             assert!(!valid(&wrong));

@@ -3887,12 +3887,12 @@ def synthetic (P : Program) (sig : FnSig KTm KTy) (birth : Bool) : Option Unit :
   let zero := KTm.nat 0
   let .owned result := sig.ret | none
   guard (sig.typeParams.isEmpty && sig.results == 0 && sig.generic.all (·.2 == .ty nat))
-  let (claim, i, n, al) ← if birth then do
+  let (token, tokenId, claim, i, n, al) ← if birth then do
       let [(alignment, _)] := sig.generic | none
       let al := KTm.var alignment
       let [pow] := sig.needs | none
       guard (sig.params.isEmpty && pow.ty == .ty (.app (c "foundation::mem::is_pow2") al))
-      let .tuple [.logical (.ty loc), .ptr target, claim] [] := result | none
+      let .tuple [.logical (.ty loc), .ptr target, token, claim] [] := result | none
       guard (loc == c "foundation::typed::Loc" && target == .int 8 false false)
       let [(_, observed), (_, start)] := sig.gives | none
       let out := KTm.var sig.result
@@ -3905,14 +3905,14 @@ def synthetic (P : Program) (sig : FnSig KTm KTy) (birth : Bool) : Option Unit :
       let base := apps (c "foundation::typed::cell_at") [blockId a, zero, zero]
       let test := apps (c "foundation::typed::same") [base, a]
       guard ((← eqRhs start (c "Bool") test) == c "Bool.true")
-      pure (claim, blockId (.bound 1), zero, al)
+      pure (token, blockId (.bound 1), claim, blockId (.bound 2), zero, al)
     else do
       let [(id, _), (size, _), (alignment, _)] := sig.generic | none
-      let [(_, .val, claim)] := sig.params | none
+      let [(_, .val, token), (_, .val, claim)] := sig.params | none
       let [empty, _] := sig.needs | none
       let n := KTm.var size
       guard (sig.gives.isEmpty && result == .tuple [] [] && (← eqRhs empty.ty nat n) == zero)
-      pure (claim, .var id, n, .var alignment)
+      pure (token, .var id, claim, .var id, n, .var alignment)
   let .named name [carrier, K] [x] := claim | none
   let .named kind [] [] := K | none
   let issuer ← implOf P K r.interface [] <|> implOf P K ("$semantic." ++ r.interface) []
@@ -3922,6 +3922,7 @@ def synthetic (P : Program) (sig : FnSig KTm KTy) (birth : Bool) : Option Unit :
   let path := kind.splitOn "::"
   guard (name == (if large then "$semantic." else "") ++ r.record && carrier == stake &&
     path.length > 1 && sig.module == some (String.intercalate "::" path.dropLast))
+  guard (token == .named (r.modName ++ "::Born") [K] [tokenId, n, al])
   let (raw, actual) := spine x []
   guard (actual == [i, n, al] && (raw matches .const ..))
   let [_, _, _, _, born, _, _, _, _, _, _] ← dictionary issuer.trait issuer.witness | none

@@ -1933,7 +1933,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if let .mem op := i then
     if op == .birthEmpty then
-      let .owned (t@(.tuple [_, ptr, _] _)) := ret | throwE (unsupported "invalid synthetic block result")
+      let .owned (t@(.tuple [_, ptr, _, _] _)) := ret | throwE (unsupported "invalid synthetic block result")
       let x ← liftM (temp (← liftE (rty P ptr)))
       emit (.assign ⟨x, []⟩ .emptyPtr)
       let rt ← liftE (rty P t)

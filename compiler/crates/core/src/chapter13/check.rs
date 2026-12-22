@@ -5452,8 +5452,10 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
     }
     match (op, tps.as_slice(), ps.as_slice()) {
         (M::BirthEmpty, [], []) => matches!(&sig.ret, FnResult::Owned{ty:Ty::Tuple{elems,proofs}}
-            if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},claim] if phantom(claim))),
-        (M::RetireEmpty, [], [(Mode::Val, claim)]) => unit && phantom(claim),
+            if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},token,claim] if phantom(token) && phantom(claim))),
+        (M::RetireEmpty, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
+            unit && phantom(token) && phantom(claim)
+        }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
         }

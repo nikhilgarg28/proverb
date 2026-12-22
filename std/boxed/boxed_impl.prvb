@@ -143,31 +143,26 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         // the alignment is a power of two
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         // a zero-sized value takes no memory and never fails
-        let (a, n, raw, raw_at, bytes, ticket, fit): (
-            a: Loc,
-            n: Nat,
-            raw: Ptr<u8>,
-            at: @(raw.loc() === a),
-            bytes: Bytes<a, n>,
-            ticket: Receipt<a, n>,
-            fit: @(
-                n === layout_size<T>()
-                    && layout_align<T>() <= bytes.align()
-                    && ticket.issuer() === A::id()
-            ),
-        ) = if size == 0 {
+        if size == 0 {
             let (a, p, b, ticket) = nothing(A::id(), align);
-            (a, 0, p, _, b, ticket, _)
+            let raw: Raw<a, 0> = Raw { ptr: p, at: _, bytes: b, ticket };
+            Ok(Self::initialize(x, a, 0, raw))
         } else {
             match alloc.alloc(size, align) {
-                Some((a, n, block, h)) => {
-                    let Raw { ptr, at, bytes, ticket } = block;
-                    (a, n, ptr, at, bytes, ticket, _)
-                }
-                None => return Err(x),
+                Some((a, n, block, h)) => Ok(Self::initialize(x, a, n, block)),
+                None => Err(x),
             }
-        };
-        let bytes: Bytes<a, n> = bytes;
+        }
+    }
+
+    // Initialize a whole allocation at its own indices. Both allocator
+    // paths transfer the same resources to this operation.
+    fn initialize(x: T, a: Loc, n: Nat, block: Raw<a, n>) -> (b: Self)
+        needs(@(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
+            @(block.ticket.issuer() === A::id()))
+        gives(@(Self::value(snap!(b)) === snap!(x)))
+    {
+        let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
         // the cast keeps the location
@@ -176,7 +171,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let grant = init(ptr, grant, x);
         let b = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: _, rest, carved: _, ticket, from: _ };
         let holds = Self::value_is(snap!(b), v, _);
-        Ok(b)
+        b
     }
 
     fn into_inner(self) -> (x: T)
