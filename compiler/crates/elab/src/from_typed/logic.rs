@@ -2817,10 +2817,12 @@ impl Types<'_> {
                 }),
             };
         }
-        // in a trait, a `where` bound's receiver is `Self`, whose snapshot
-        // type the trait's interface binds as `Self` (`gen.trait.where`)
-        if n == super::RECEIVER_SNAPSHOT && a == "Self" {
-            return Ok(c::TmTree::Var { x: "Self".into() });
+        // Core fixes the receiver snapshot to the runtime parameter
+        // itself (see `bound_on`). Projecting a fresh associated
+        // model here would give a forwarded postcondition a different
+        // dictionary type from the one used at the member call.
+        if n == super::RECEIVER_SNAPSHOT && (a == "Self" || !self.logic_generic(a)) {
+            return Ok(c::TmTree::Var { x: a.into() });
         }
         // a logical parameter is its own snapshot (`types.logical.snapshot`)
         if n == super::RECEIVER_SNAPSHOT
