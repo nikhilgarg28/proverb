@@ -1506,7 +1506,7 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[serde(rename_all = "camelCase")]
 pub struct Program {
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.

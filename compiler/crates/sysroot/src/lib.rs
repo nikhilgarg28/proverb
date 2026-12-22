@@ -399,6 +399,34 @@ mod tests {
         }
     }
 
+    // A missing admission position may be omitted in JSON. In the
+    // positional cache format it needs its own None tag, even when a
+    // second inductive (or the definition count) follows it.
+    #[test]
+    fn optional_program_fields_keep_their_binary_positions() {
+        use proverb_core::proof_kernel::{Inductive, Term};
+        let mut st = c::new_store();
+        for pointer_width in [Some(64), None] {
+            let mut p = c::Program {
+                pointer_width,
+                ..Default::default()
+            };
+            for (name, after) in [("First", None), ("Second", Some(1))] {
+                p.inductives.push(Inductive {
+                    name: name.into(),
+                    params: 0,
+                    r#type: Term::Sort { level: 1 },
+                    ctors: vec![],
+                    after,
+                });
+            }
+            c::terms::with_ids(&mut st, || {
+                let bytes = postcard::to_allocvec(&p).unwrap();
+                assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);
+            });
+        }
+    }
+
     fn round_trip(library: &Library) {
         let bytes = library.write().unwrap();
         let back =

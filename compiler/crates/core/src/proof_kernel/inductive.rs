@@ -43,7 +43,7 @@ pub struct Inductive {
     /// its constructors may name them; absent, before every definition
     /// (`core.syntax.decls`). Those admitted at the same point are admitted
     /// in list order.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "crate::chapter13::terms::omit_none")]
     pub after: Option<u32>,
 }
 
