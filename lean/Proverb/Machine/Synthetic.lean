@@ -34,8 +34,7 @@ theorem create_ok (hw : Inv S w) (id : d.base = w.mem.next) :
 /-- The observed block must be clean for every frame, even if its byte
     array is empty. The Heap provides this through hborn_parts. -/
 def Clean (S : Setting) (d : Ticket) (c : Nat) : Prop :=
-  ∀ v rest, (S.C c).books v (join rest ((S.C c).born ⟨d.base, 0⟩ 0 d.align)) →
-    ∃ b, v d.base = some b ∧ b.size = 0 ∧ b.align = d.align ∧ b.recs = []
+  CleanOnReturn S c d.base ((S.C c).born ⟨d.base, 0⟩ 0 d.align)
 
 theorem heap_clean {V : Values} (v : View V) (rest : HStake V)
     (h : hbooks v (join rest (hborn ⟨d.base, 0⟩ 0 d.align))) :
@@ -51,7 +50,8 @@ theorem forget_ok {rest : Holding S.F} (hw : Inv S w) (clean : Clean S d c)
   simp only [whole, Holding.join_apply, stake, Holding.single_same] at joined
   rw [show join (join (rest c) ((S.C c).born ⟨d.base, 0⟩ 0 d.align)) (recTotal S w.mem c) =
     join (join (rest c) (recTotal S w.mem c)) ((S.C c).born ⟨d.base, 0⟩ 0 d.align) by ac_rfl] at joined
-  obtain ⟨b, seen, _, _, empty⟩ := clean _ _ joined
+  obtain ⟨b, seen⟩ := (S.C c).born_live _ _ d.base 0 d.align joined
+  have empty := clean _ _ joined b seen
   have live : w.mem.live d.base = some b ∧ b.tag = c := by
     unfold Mem.view at seen
     split at seen

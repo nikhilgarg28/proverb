@@ -73,9 +73,19 @@ theorem adopt_ok (hw : Inv S w) (reserved : w.mem.blocks d.base = some (hidden S
     exact hw.2 t
 
 /-- The extra condition on a releasing Corp. A live block alone is insufficient. -/
+def CleanOnReturn (S : Setting) (c i : Nat) (x : S.F.S c) : Prop :=
+  ∀ v rest, (S.C c).books v (join rest x) → ∀ b, v i = some b → b.recs = []
+
+theorem heap_clean_on_return {i n al : Nat} (v : View V) (rest : HStake V)
+    (h : hbooks v (join rest (hborn ⟨i, 0⟩ n al))) (b : Block V) (e : v i = some b) :
+    b.recs = [] := by
+  obtain ⟨_, seen, _, _, clean⟩ := (hborn_parts h).2.2
+  rw [e] at seen
+  cases seen
+  exact clean
+
 def Clean (S : Setting) (d : Receipt) (c : Nat) : Prop :=
-  ∀ v rest, (S.C c).books v (join rest ((S.C c).born ⟨d.base, 0⟩ d.size d.align)) →
-    ∃ b, v d.base = some b ∧ b.size = d.size ∧ b.align = d.align ∧ b.recs = []
+  CleanOnReturn S c d.base ((S.C c).born ⟨d.base, 0⟩ d.size d.align)
 
 def release (w : World S) (d : Receipt) (rest : Holding S.F) : World S :=
   ⟨w.mem.set d.base (hidden S.Vs d), rest⟩
@@ -88,7 +98,8 @@ theorem release_ok {rest : Holding S.F} (hw : Inv S w) (clean : Clean S d c)
   simp only [whole, Holding.join_apply, stake, Holding.single_same] at joined
   rw [show join (join (rest c) ((S.C c).born ⟨d.base, 0⟩ d.size d.align)) (recTotal S w.mem c) =
     join (join (rest c) (recTotal S w.mem c)) ((S.C c).born ⟨d.base, 0⟩ d.size d.align) by ac_rfl] at joined
-  obtain ⟨b, seen, _, _, empty⟩ := clean _ _ joined
+  obtain ⟨b, seen⟩ := (S.C c).born_live _ _ d.base d.size d.align joined
+  have empty := clean _ _ joined b seen
   have live : w.mem.live d.base = some b ∧ b.tag = c := by
     unfold Mem.view at seen
     split at seen
