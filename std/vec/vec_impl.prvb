@@ -432,15 +432,6 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         self.cap
     }
 
-    logic fn appended(after: Snap<Self>, before: Snap<Self>, x: Snap<T>,
-        step: @(logical::take(after.run.cells.slots, after.l)
-            === append(logical::take(before.run.cells.slots, before.l), List::Cons(filled<T>(x), List::Nil))))
-        -> @(Self::elems(after) === append(Self::elems(before), List::Cons(x, List::Nil)))
-    {
-        appended_values<T>(logical::take(after.run.cells.slots, after.l),
-            logical::take(before.run.cells.slots, before.l), x, step, before.run.full)
-    }
-
     // Keep the capacity fact across the two paths to the write.
     fn reserve_one(&mut self) -> (ok: bool)
         needs(&Heap, alloc: &mut A)
@@ -485,32 +476,24 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     }
 
     fn insert_one(self, x: T) -> (out: Self)
-        needs(@(snap!(self).l < snap!(self).c))
+        needs(room: @(snap!(self).l < snap!(self).c))
         gives(@(Self::elems(snap!(out)) === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))))
     {
-        let me = snap!(self);
-        let v = snap!(x);
-        let room: @(me.l < me.c) = _;
-        let Vec { ptr, a: _a, at, len: i, cap, l: k, counted: old_counted, c, capped,
-            run, n: _n, sized, rest, carved,
+        let Vec { ptr, a, at, len: i, cap, l: k, counted: old_counted, c, capped,
+            run, n, sized, rest, carved,
             ticket, from, .. } = self;
-        let LiveRun { cells: source, full: live, empty: free } = run;
         let (len, spare) = advance(i, cap, k, c, old_counted, capped, room);
         let l: Nat = k + 1;
         let fits: @(len <= cap) = _;
         let counted: @(l === len) = _;
         let split: @(c === l + spare) = _;
-        let cells = insert_cell(ptr, source, i, k, x, at, old_counted, room, live, free);
-        let full: @(all_init(logical::take(cells.slots, l))) = _;
-        let empty: @(every_is(skip(cells.slots, l), snap!(Slot::Uninit))) = _;
-        let run = pack_run(cells, l, full, empty);
+        let run = push_run(ptr, run, i, l, x, at, old_counted, room, same_prefix(k + 1));
         let next = Vec {
-            ptr, a: me.a, at, len, cap, fits,
-            l, counted, c: me.c, capped, spare, split,
-            run, n: me.n, sized,
+            ptr, a, at, len, cap, fits,
+            l, counted, c, capped, spare, split,
+            run, n, sized,
             rest, carved, ticket, from,
         };
-        let added = Self::appended(snap!(next), me, v, _);
         next
     }
 
@@ -532,20 +515,18 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             let empty = logical::len_zero(Self::elems(me), _);
             return None;
         }
-        let len = self.len - 1;
-        let l: Nat = as_count(len);
-        let counted = count_eq(len);
-        let old = unpack_run(self.run);
-        let (x, cells) = take_last(self.ptr, old, len, l);
-        let run = pack_run(cells, l, _, _);
-        let next = Vec {
-            ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
-            l, counted, c: me.c, capped: me.capped, spare: logical::to_nat(me.c - l), split: _,
-            run, n: me.n, sized: me.sized,
-            rest: self.rest, carved: me.carved, ticket: self.ticket, from: me.from,
+        let owned = self;
+        let Vec { ptr, a, at, len: i, cap, l: k, counted: was, c, capped,
+            run, n, sized, rest, carved, ticket, from, spare: free, split: was_split, .. } = owned;
+        let (len, l, spare) = retreat(i, cap, k, c, free, was, capped, was_split, _);
+        let fits: @(len <= cap) = _;
+        let counted: @(l === len) = _;
+        let split: @(c === l + spare) = _;
+        let (x, run) = pop_run(ptr, run, len, l, at, counted, _, _);
+        self = Vec {
+            ptr, a, at, len, cap, fits, l, counted, c, capped, spare, split,
+            run, n, sized, rest, carved, ticket, from,
         };
-        let removed = Self::appended(me, snap!(next), snap!(x), _);
-        self = next;
         Some(x)
     }
 
@@ -690,8 +671,8 @@ impl<T: ?Discard> Vec<T, Global> {
         )
     {
         match self.try_push(x) {
-            Ok(()) => {}
-            Err(_) => abort(),
+            Ok(_unit) => {}
+            Err(_returned) => abort(),
         }
     }
 }
@@ -1234,4 +1215,107 @@ fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(ptr: Ptr<T>, g: &mut LiveRun<
     let picked = same_entry<T>(get(me.cells.slots, i) # (index), snap!(out),
         get(LiveRun::elems(me), i) # (bound), observed, element);
     out
+}
+
+// Move the boundary between the live prefix and spare suffix along
+// an equality of lengths. The cells themselves do not change.
+logic fn live_at_length<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, j: Nat,
+    eq: @(i === j), live: @(all_init(logical::take(xs, j))))
+    -> @(all_init(logical::take(xs, i)))
+{
+    rewrite i => j by eq;
+    live
+}
+
+logic fn spare_at_length<T: ?Discard>(xs: List<Snap<Slot<T>>>, i: Nat, j: Nat,
+    eq: @(i === j), free: @(every_is(skip(xs, j), snap!(Slot::Uninit))))
+    -> @(every_is(skip(xs, i), snap!(Slot::Uninit)))
+{
+    rewrite i => j by eq;
+    free
+}
+
+logic fn one_more<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, i: Nat, j: Nat, v: Snap<T>,
+    eq: @(i === j + 1), step: @(logical::take(xs, j + 1) === append(logical::take(ys, j), List::Cons(filled<T>(v), List::Nil))),
+    full: @(all_init(logical::take(ys, j))))
+    -> @(values(logical::take(xs, i)) === append(values(logical::take(ys, j)), List::Cons(v, List::Nil)))
+{
+    rewrite i => j + 1 by eq;
+    appended_values<T>(logical::take(xs, j + 1), logical::take(ys, j), v, step, full)
+}
+
+// The heap operations relate the underlying slots. Transport that
+// equality through the two run wrappers before returning either run.
+logic fn run_added<T: ?Discard, a: Loc, n: Nat, i: Nat, j: Nat>(
+    longer: Snap<LiveRun<T, a, n, i>>, shorter: Snap<LiveRun<T, a, n, j>>,
+    xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, v: Snap<T>,
+    left: @(longer.cells.slots === xs), right: @(shorter.cells.slots === ys),
+    step: @(values(logical::take(xs, i)) === append(values(logical::take(ys, j)), List::Cons(v, List::Nil))))
+    -> @(LiveRun::elems(longer) === append(LiveRun::elems(shorter), List::Cons(v, List::Nil)))
+{
+    let exact: @(values(logical::take(longer.cells.slots, i))
+        === append(values(logical::take(shorter.cells.slots, j)), List::Cons(v, List::Nil))) = {
+        rewrite longer.cells.slots => xs by left;
+        rewrite shorter.cells.slots => ys by right;
+        step
+    };
+    exact
+}
+
+// Append entirely within the run. The allocator and receipt play no
+// part in the relation between the two sequences.
+fn push_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
+    ptr: Ptr<T>, run: LiveRun<T, a, n, k>, i: usize, l: Nat, x: T,
+    at: @(ptr.loc() === a), counted: @(k === i), room: @(k < n), successor: @(l === k + 1),
+) -> (out: LiveRun<T, a, n, l>)
+    gives(@(LiveRun::elems(snap!(out)) === append(LiveRun::elems(snap!(run)), List::Cons(snap!(x), List::Nil))))
+{
+    let before = snap!(run);
+    let v = snap!(x);
+    let source = unpack_run(run);
+    let prior = snap!(source);
+    let original: @(prior.slots === before.cells.slots) = _;
+    let cells = insert_cell(ptr, source, i, k, x, at, counted, room, _, _);
+    let full = live_at_length<T>(cells.slots, l, k + 1, successor, _);
+    let empty = spare_at_length<T>(cells.slots, l, k + 1, successor, _);
+    let added = one_more<T>(cells.slots, prior.slots, l, k, v, successor, _, _);
+    let after = snap!(cells);
+    let next = pack_run(cells, l, full, empty);
+    let packed: @(snap!(next).cells.slots === after.slots) = _;
+    let result = run_added<T, a, n, l, k>(snap!(next), before, after.slots, prior.slots, v, packed, logical::sym(original), added);
+    next
+}
+
+// The final initialized slot becomes the first spare slot.
+fn retreat(i: usize, cap: usize, k: Nat, c: Nat, free: Nat,
+    was: @(k === i), capped: @(c === cap), split: @(c === k + free), positive: @(i !== 0))
+    -> (len: usize, l: Nat, spare: Nat)
+    gives(@(l === len), @(len <= cap), @(c === l + spare), @(k === l + 1), @(l < c))
+{
+    let len = i - 1;
+    let l: Nat = as_count(len);
+    let counted = count_eq(len);
+    let spare: Nat = free + 1;
+    (len, l, spare)
+}
+
+fn pop_run<T: ?Discard, a: Loc, n: Nat, k: Nat>(
+    ptr: Ptr<T>, run: LiveRun<T, a, n, k>, i: usize, l: Nat,
+    at: @(ptr.loc() === a), counted: @(l === i), bound: @(l < n), successor: @(k === l + 1),
+) -> (x: T, out: LiveRun<T, a, n, l>)
+    gives(@(LiveRun::elems(snap!(run)) === append(LiveRun::elems(snap!(out)), List::Cons(snap!(x), List::Nil))))
+{
+    let before = snap!(run);
+    let old = unpack_run(run);
+    let prior = snap!(old);
+    let original: @(prior.slots === before.cells.slots) = _;
+    let full = live_at_length<T>(prior.slots, l + 1, k, logical::sym(successor), _);
+    let empty = spare_at_length<T>(prior.slots, l + 1, k, logical::sym(successor), _);
+    let (x, cells) = take_last(ptr, old, i, l) # (_, full, empty);
+    let added = one_more<T>(prior.slots, cells.slots, k, l, snap!(x), successor, _, _);
+    let after = snap!(cells);
+    let next = pack_run(cells, l, _, _);
+    let packed: @(snap!(next).cells.slots === after.slots) = _;
+    let result = run_added<T, a, n, k, l>(before, snap!(next), prior.slots, after.slots, snap!(x), logical::sym(original), packed, added);
+    (x, next)
 }

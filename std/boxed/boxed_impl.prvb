@@ -221,7 +221,7 @@ impl<T: ?Discard> Box<T, Global> {
     {
         match Self::try_new_in(x) {
             Ok(b) => b,
-            Err(_) => abort(),
+            Err(_returned) => abort(),
         }
     }
 }
