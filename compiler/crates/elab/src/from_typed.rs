@@ -15256,8 +15256,22 @@ impl<'a> Body<'a> {
             (t::PatKind::Tuple(parts), c::Ty::Tuple { elems, .. })
                 if parts.len() == elems.len() =>
             {
-                for (p, u) in parts.iter().zip(elems) {
-                    self.part_types(p, u)?;
+                // Open each component at this pattern's earlier bindings.
+                // An inferred compound index, unlike a simple component
+                // reference, has no separate source term at the call site.
+                let mut renamed = vec![];
+                for (i, p) in parts.iter().enumerate() {
+                    if self.tys.has_open_index(p.ty) {
+                        let elem = c::Ty::tuple_element(self.st, elems, i);
+                        let ty = elem.subst(self.st, &[], &renamed);
+                        self.part_types(p, &ty)?;
+                    } else {
+                        self.part_types(p, &elems[i])?;
+                    }
+                    if let t::PatKind::Bind { local, .. } = p.kind {
+                        let x = self.local(local);
+                        renamed.push((i.to_string(), self.id(&c::TmTree::Var { x })));
+                    }
                 }
             }
             (t::PatKind::Struct { fields, .. }, c::Ty::Named { .. })

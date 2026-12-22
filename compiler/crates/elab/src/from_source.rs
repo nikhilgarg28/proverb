@@ -1476,6 +1476,21 @@ fn receive() {
     }
 
     #[test]
+    fn destructure_compound_result_index_with_captured_parameter() {
+        checked_example(
+            r#"struct Packet<n: Nat> { value: u8 }
+logic fn amount(x: Nat, n: Nat) -> Nat { x + n }
+fn pair(n: Nat) -> (a: Nat, b: u8, p: Packet<{amount(a, n)}>) {
+    loop {}
+}
+fn receive(al: Nat) {
+    let (first, second, packet) = pair(al);
+}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn indexed_snapshot_result_and_literal_bind_the_same_length() {
         let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
 logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
