@@ -1,0 +1,16 @@
+//~ question: Do a basic's `foundation` path and its `std` path name one declaration?
+//~ spec: mod.foundation.basics
+//~ rfc: 0085
+
+use foundation::option::Option as Base;
+use std::option::Option;
+
+fn pick(o: Base<u32>) -> Option<u32> { o }
+
+fn main() -> u32 {
+    match pick(Option::Some(7)) {
+        Option::Some(n) => n,
+        Option::None => 0,
+    }
+}
+//~ run: main() => 7
