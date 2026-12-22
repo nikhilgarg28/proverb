@@ -1179,15 +1179,16 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
     }
 }
 
-/// `t` one projection step on: `fst (mk x p)` is `x`, and a recursor at a
-/// constructor of an inductive type of the program is that constructor's
-/// case at its fields (iota, which the kernel's conversion confirms).
+/// `t` one projection step on: `fst (mk x y)` is `x`, `snd (mk x y)` is `y`,
+/// and a recursor at a constructor of an inductive type of the program is
+/// that constructor's case at its fields (iota, confirmed by kernel conversion).
 fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     let (head, args) = spine(t)?;
     let major = *args.last()?;
     let (inner, inner_args) = spine(major)?;
-    if head == "PSigma.fst" {
-        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2].clone());
+    if matches!(head, "PSigma.fst" | "PSigma.snd") && args.len() == 3 {
+        return (inner == "PSigma.mk" && inner_args.len() == 4)
+            .then(|| inner_args[if head == "PSigma.fst" { 2 } else { 3 }].clone());
     }
     let name = head.strip_suffix(".rec")?;
     let ind = k.inductives().find(|i| i.name == name)?;

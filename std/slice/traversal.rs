@@ -13,6 +13,10 @@ fn main() {
             println!("{lo} {hi} {} {} {} {} {}", a[0], a[1], a[2], a[3], a[4]);
         }
     }
+    for n in 0..=3 {
+        let a = [3u32, 5, 7];
+        println!("{n} {}", a[..n].last().copied().unwrap_or_default());
+    }
 }
 
 fn chunks<const L: usize, const R: usize>() {

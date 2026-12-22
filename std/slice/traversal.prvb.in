@@ -127,3 +127,21 @@ fn edit(a: &mut [u32], mode: usize, cut: usize) -> bool {
     reverse(&mut suffix);
     true
 }
+
+fn last_prefix(s: &[u32], n: usize) -> u32
+    needs(@(n <= s.len()))
+{
+    let mut last = 0u32;
+    for i in 0usize..n {
+        last = s[i];
+    }
+    last
+}
+
+fn prefix_case(n: usize, expected: u32) -> bool {
+    let a = [3u32, 5u32, 7u32];
+    if n > a.len() {
+        return false;
+    }
+    last_prefix(&a[..], n) == expected
+}

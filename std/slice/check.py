@@ -442,7 +442,7 @@ def parity(tmp, stem="reference"):
     rows = subprocess.check_output([oracle], text=True).splitlines()
     expected_rows = {
         "reference": 30, "mutable": 54, "views": 40, "search": 76,
-        "updates": 42, "traversal": 45, "permutations": 139,
+        "updates": 42, "traversal": 49, "permutations": 139,
         "overlap": 91, "fixed": 21, "ordering": 102, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:
@@ -460,7 +460,7 @@ def parity(tmp, stem="reference"):
     elif stem == "traversal":
         program = (ROOT / "std/slice/traversal.prvb.in").read_text()
         program += "\nfn main() -> u32 needs(Abort) {\n    if cursor_case() != 42 { return 1; }\n"
-        calls = ["chunk_case("] * 24 + ["reverse_case("] * 21
+        calls = ["chunk_case("] * 24 + ["reverse_case("] * 21 + ["prefix_case("] * 4
     elif stem == "mutable":
         program = (ROOT / "std/slice/mutable.prvb.in").read_text()
         program += "\nfn main() -> u32 {\n"

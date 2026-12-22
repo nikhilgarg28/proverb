@@ -786,3 +786,26 @@ fn check() -> bool {
     let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn symbolic_loop_end_can_be_related_to_the_slice_length() {
+    for (bound, valid) in [
+        ("n === s.len()", true),
+        ("n <= s.len()", true),
+        ("s.len() < n", false),
+        ("n === n", false),
+    ] {
+        let text = format!(
+            "fn read(s: &[u32], n: usize) needs(@({bound})) {{
+                for i in 0usize..n {{ let _item = s[i]; }}
+            }}"
+        );
+        let report = proverb_testkit::litmus::report(&text);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        if valid {
+            assert!(codes.is_empty(), "{text}: {codes:?}");
+        } else {
+            assert!(codes.contains(&"P0312"), "{text}: {codes:?}");
+        }
+    }
+}
