@@ -9,7 +9,18 @@ fn assert_source_returns_42(text: &str) {
 
 #[test]
 fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
-    assert_source_returns_42(include_str!("../../elab/tests/representation.prvb"));
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-main.prvb"),
+    ));
+}
+
+#[test]
+fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-box.prvb"),
+    ));
 }
 
 #[test]
@@ -35,14 +46,15 @@ fn a_whole_empty_run_can_change_stride_and_count() {
 #[test]
 fn a_live_vec_cannot_be_retyped_as_empty() {
     let text = r#"
-use std::perm::{Heap, Abort};
+use foundation::logical::List;
+use std::vec::Vec;
 
-fn main() needs(Heap, Abort) {
-    let mut v: Vec<u32> = Vec::new();
-    v.push(42);
-    let floats = v.retype_empty<f32>();
-    floats.deinit();
+fn reject(v: Vec<u32>) -> Vec<f32>
+    needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
+{
+    v.retype_empty<f32>()
 }
+fn main() {}
 "#;
     let error =
         proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())

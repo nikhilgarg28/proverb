@@ -275,3 +275,33 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
         }
     }
 }
+
+fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
+    b: Box<T, A>
+) -> (out: Box<U, A>)
+    needs(
+        valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(U::encoded(Box::value(snap!(out))) === T::encoded(Box::value(snap!(b)))))
+{
+    let old = Box::value(snap!(b));
+    let (input, storage) = b.into_parts();
+    let src = snap!(input);
+    let before: @(snap!(input) === old) = _;
+    let legal = logical::subst(logical::sym(before),
+        |x: Snap<T>| U::accepts(T::encoded(x)), valid);
+    let y = std::mem::representation::convert<R, T, U>(input) # (legal);
+    let same: @(U::encoded(snap!(y)) === T::encoded(src)) = _;
+    let dst = snap!(y);
+    let out = storage.fill<U>(y);
+    let after: @(Box::value(snap!(out)) === dst) = _;
+    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = {
+        rewrite Box::value(snap!(out)) => dst by after;
+        rewrite U::encoded(dst) => T::encoded(src) by same;
+        rewrite src => old by before;
+        _
+    };
+    out
+}

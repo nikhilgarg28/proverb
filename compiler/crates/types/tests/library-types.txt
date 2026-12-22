@@ -6024,6 +6024,22 @@ std/boxed/boxed_impl.prvb:
   268:13 bytes: Bytes<a, _n>
   272:17 raw: Ptr<u8>
   273:17 raw_at: @(..)
+  280:5 b: Box<T, A>
+  281:7 out: Box<U, A>
+  283:9 valid: @(..)
+  289:9 old: Snap<T>
+  290:10 input: T
+  290:17 storage: VacantBox<T, A>
+  291:9 src: Snap<T>
+  292:9 before: @(..)
+  293:9 legal: @(..)
+  294:10 x: Snap<T>
+  295:9 y: U
+  296:9 same: @(..)
+  297:9 dst: Snap<U>
+  298:9 out: Box<U, A>
+  299:9 after: @(..)
+  300:9 kept: @(..)
 std/heap/heap_impl.prvb:
   5:64 e: @(..)
   5:79 f: @(..)

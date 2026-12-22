@@ -8,6 +8,7 @@
 
 use std::alloc::{Allocator, Global};
 use std::perm::{Abort, Heap};
+use std::mem::representation::{Encode, Decode};
 use foundation::mem::{layout_align, layout_size};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
@@ -76,3 +77,16 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
     // Return an unused allocation to its original allocator.
     pub fn release(self) needs(alloc: &mut A);
 }
+
+// Convert the payload through R while keeping the same allocation.
+// Layout equality allows reuse. The destination's predicate separately
+// authorizes reconstruction of the value and its logical fields.
+pub fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
+    b: Box<T, A>
+) -> (out: Box<U, A>)
+    needs(
+        valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(U::encoded(Box::value(snap!(out))) === T::encoded(Box::value(snap!(b)))));

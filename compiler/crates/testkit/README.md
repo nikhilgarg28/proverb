@@ -96,6 +96,14 @@ Run it from `compiler` with
 The harness exercises both generic policies and both optimization settings
 on C, Cranelift and LLVM.
 
+The [codec fixture](../elab/tests/representation.prvb) is shared by the
+[direct client](tests/representation-main.prvb) and the
+[boxed client](tests/representation-box.prvb). Both preserve an arbitrary
+history and reconstruct a proof that the word is nonzero. Run both with
+`cargo test -p proverb-testkit --test source_execution -- conversion_restores`.
+The boxed client obtains its additional layout premises by comparing
+sizes and alignments before calling the generic helper.
+
 The [two-Corp client](tests/two-holdings.prvb) shows the extra obligations
 for a refined destination. The generic function is checked even though
 the test supplies no runtime instance of either Corp.

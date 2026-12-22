@@ -15,6 +15,10 @@ impl Encode<Packet> for Packet {
         gives(@(snap!(r) === Self::encoded(snap!(self))))
     {
         let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
+        let exact: @(snap!(self) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
+            _
+        };
         self
     }
 }
@@ -26,6 +30,10 @@ impl Encode<Packet> for Live {
         gives(@(snap!(r) === Self::encoded(snap!(self))))
     {
         let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
+        let exact: @(snap!(self).raw === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
+            _
+        };
         let Live { raw, valid: _valid } = self;
         raw
     }
@@ -53,27 +61,34 @@ impl Packet {
 }
 
 impl Live {
+    logic fn legal(src: Snap<Packet>, valid: @(src.bits.as_nat() !== 0))
+        -> @(Self::accepts(Packet::encoded(src)))
+    {
+        rewrite Packet::encoded(src) => src by Packet::encoded_is(src);
+        rewrite Self::accepts(src) => unfold!(Self::accepts(src));
+        valid
+    }
+
+    logic fn restored(x: Snap<Live>, src: Snap<Packet>, same: @(Self::encoded(x) === Packet::encoded(src)))
+        -> @(x.raw === src)
+    {
+        let back: @(x.raw === Self::encoded(x)) = {
+            rewrite Self::encoded(x) => unfold!(Self::encoded(x));
+            _
+        };
+        rewrite x.raw => Self::encoded(x) by back;
+        rewrite Self::encoded(x) => Packet::encoded(src) by same;
+        Packet::encoded_is(src)
+    }
+
     fn wrap(input: Packet) -> (out: Live)
         needs(valid: @(input.bits !== 0))
         gives(@(snap!(out).raw === snap!(input)))
     {
         let src = snap!(input);
-        let id = Packet::encoded_is(src);
-        let legal: @(Live::accepts(Packet::encoded(src))) = {
-            rewrite Packet::encoded(src) => src by id;
-            rewrite Live::accepts(src) => unfold!(Live::accepts(src));
-            valid
-        };
+        let legal = Live::legal(src, valid);
         let out = convert<Packet, Packet, Live>(input) # (legal);
-        let eq = prove!(Live::encoded(snap!(out)) === unfold!(Live::encoded(snap!(out))));
+        let exact = Live::restored(snap!(out), src, _);
         out
     }
-}
-
-fn main() -> u32 {
-    let history: Nat -> Prop = |n: Nat| n === 42;
-    let packet = Packet { bits: 42u32, history };
-    let live = Live::wrap(packet);
-    let Packet { bits, history: _history } = live.encode();
-    bits
 }

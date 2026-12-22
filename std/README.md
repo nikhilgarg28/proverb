@@ -51,9 +51,19 @@ uses a nonzero word and preserves a function-valued history.
   `to_bits` and `from_bits` to preserve NaN payloads. Equality in R
   alone says nothing about padding or the physical layout of a struct.
 
-To reuse a Box allocation, call `into_parts`, convert the returned value,
-then `fill` the vacant box with a value of equal size and alignment.
-Alternatively, `release` returns the vacancy to the original allocator.
+`std::boxed::convert_box<R, T, U, A>(b)` converts the payload in the
+same allocation. Supply the destination proof above for `Box::value`,
+plus equal size and alignment. For user-defined types the layout queries
+are opaque. The [Box client](../compiler/crates/testkit/tests/representation-box.prvb)
+compares `size_of` and `align_of` and calls the function in the branch
+where both equalities hold. The checks belong to the caller. The helper
+takes the old value, converts it and writes the result with `fill`.
+It does not promise a zero-instruction cast.
+
+For other conversions, `into_parts` returns the value and a vacant box.
+Use `fill` for a new value of equal size and alignment, or `release` to
+return the vacancy to the original allocator.
+
 An empty Vec supports `retype_empty<U>()` for equal element widths and
 a destination alignment no stricter than the original. Both paths keep
 the original allocator receipt private. Neither requires a new allocation
