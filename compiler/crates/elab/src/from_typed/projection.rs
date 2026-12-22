@@ -165,6 +165,35 @@ pub(super) fn reference(
         return None;
     }
     let body = f.body.as_ref()?;
+    // A failed split can return the parent after its borrow ends. On the
+    // successful path the partition must leave the function immediately.
+    let (body, scoped) = match body.stmts.as_slice() {
+        [
+            Stmt::Expr(t::Expr {
+                kind: E::Block(inner),
+                ..
+            }),
+        ] if exclusive => {
+            let E::Variant { fields, .. } = &body.tail.as_deref()?.kind else {
+                return None;
+            };
+            let [arg] = fields.as_slice() else {
+                return None;
+            };
+            let E::Use {
+                mode: t::UseMode::Move,
+                place,
+            } = &arg.kind
+            else {
+                return None;
+            };
+            if !local(place, parent.local) {
+                return None;
+            }
+            (inner, true)
+        }
+        _ => (body, false),
+    };
     let (first, rest) = body.stmts.split_first()?;
     let Stmt::Let {
         pat,
@@ -213,6 +242,21 @@ pub(super) fn reference(
     };
     let mut loans = vec![];
     let mut tail = body.tail.as_deref()?;
+    let rest = if scoped {
+        let E::If {
+            then, els: None, ..
+        } = &tail.kind
+        else {
+            return None;
+        };
+        if !rest.is_empty() {
+            return None;
+        }
+        tail = then.tail.as_deref()?;
+        after_logical_bindings(&then.stmts)
+    } else {
+        rest
+    };
     if exclusive {
         let [
             Stmt::Let {
@@ -306,6 +350,8 @@ pub(super) fn reference(
     }
     if let E::Return(Some(value)) = &tail.kind {
         tail = value;
+    } else if scoped {
+        return None;
     }
     // A return proof changes neither the value nor its origin.
     if let E::Giving { value, entries } = &tail.kind {

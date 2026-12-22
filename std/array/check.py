@@ -286,7 +286,28 @@ pub fn explained<k: Lifetime, T: ?Discard>(
     }
 }
 """
-    lifetime.write_text(original + explained)
+    guarded = """
+use std::result::Result;
+pub fn guarded_cut<k: Lifetime, T: ?Discard>(
+    mut parent: RefMut<k, [T]>, mid: usize,
+) -> Result<(RefMut<k, [T]>, RefMut<k, [T]>), RefMut<k, [T]>>
+    needs(&Alive<k>)
+{
+    {
+        let s = &mut parent.deref_mut();
+        if mid <= s.len() {
+            let (x, xs) = &mut split_at_mut(&mut s, mid);
+            using x.lend_mut() as a {
+                using xs.lend_mut() as b {
+                    return Ok((RefMut { pointer: a.pointer }, RefMut { pointer: b.pointer }))
+                }
+            }
+        }
+    }
+    Err(parent)
+}
+"""
+    lifetime.write_text(original + explained + guarded)
     case.write_text("fn probe() {}")
     subprocess.run([DRIVER, "elab", "--std", alternate, case], cwd=tmp, check=True,
                    stdout=subprocess.DEVNULL)
@@ -303,6 +324,8 @@ pub fn explained<k: Lifetime, T: ?Discard>(
     for forged in [
         runtime,
         duplicate,
+        guarded.replace("pointer: b.pointer", "pointer: a.pointer"),
+        guarded.replace("return Ok((", "let _held: (RefMut<k, [T]>, RefMut<k, [T]>) = (").replace("b.pointer }))", "b.pointer });"),
         """
 pub fn wrong_key<k: Lifetime, j: Lifetime, T>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<j, T>>
     needs(&Alive<k>)
