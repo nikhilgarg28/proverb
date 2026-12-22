@@ -138,10 +138,22 @@ fn last_prefix(s: &[u32], n: usize) -> u32
     last
 }
 
-fn prefix_case(n: usize, expected: u32) -> bool {
-    let a = [3u32, 5u32, 7u32];
+fn write_prefix(s: &mut [u32], n: usize)
+    needs(@(n <= s.len()))
+{
+    let mut bound: @(n <= s.len()) = _;
+    for i in 0usize..n {
+        s[i] = 17;
+        bound = _;
+    }
+}
+
+fn prefix_case(n: usize, expected: u32, x: u32, y: u32, z: u32) -> bool {
+    let mut a = [3u32, 5u32, 7u32];
     if n > a.len() {
         return false;
     }
-    last_prefix(&a[..], n) == expected
+    let last = last_prefix(&a[..], n);
+    write_prefix(&mut a[..], n);
+    last == expected && a[0] == x && a[1] == y && a[2] == z
 }

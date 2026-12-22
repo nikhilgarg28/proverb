@@ -13320,14 +13320,9 @@ impl<'a> Body<'a> {
                         flow.scope.push(x.clone());
                         flow.whole.insert(x.clone());
                     }
-                    let child = Seg::new(flow);
-                    let parent = mem::replace(&mut self.seg, child);
-                    let r = self.tree(sub, arms, exits, end, depth, dest, arrivals);
-                    let mut child = mem::replace(&mut self.seg, parent);
-                    r?;
-                    self.seg.written.extend(child.written.iter().cloned());
-                    let tail = child.tail.take().expect("a case arm ends");
-                    let (stmt, chain) = close(child.frames, tail);
+                    let ((stmt, chain), _) = self.path_from(flow, |fx| {
+                        fx.tree(sub, arms, exits, end, depth, dest, arrivals)
+                    })?;
                     origins.push(chain);
                     outs.push((v.clone(), moving.then_some(binds), stmt));
                 }
@@ -13718,37 +13713,20 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let h = self.fresh("h");
-        let pass = {
-            let child = Seg::new(self.seg.flow.clone());
-            let parent = mem::replace(&mut self.seg, child);
-            let r = match arm.name {
-                Some((h, holds)) => self
-                    .named_fact(h, arm.node, holds)
-                    .and_then(|()| go(self, arrivals)),
-                None => go(self, arrivals),
-            };
-            let mut child = mem::replace(&mut self.seg, parent);
-            r?;
-            self.seg.written.extend(child.written.iter().cloned());
-            let tail = child.tail.take().expect("a guarded arm ends");
-            close(child.frames, tail)
-        };
-        let fail = {
-            let child = Seg::new(self.seg.flow.clone());
-            let parent = mem::replace(&mut self.seg, child);
-            if arm_scope {
-                self.leave_scope(self.level);
+        let pass = self.path(|fx| {
+            if let Some((h, holds)) = arm.name {
+                fx.named_fact(h, arm.node, holds)?;
             }
-            leave_arm(self);
-            let r = self.end_to(bound_from).and_then(|()| {
-                self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals)
-            });
-            let mut child = mem::replace(&mut self.seg, parent);
-            r?;
-            self.seg.written.extend(child.written.iter().cloned());
-            let tail = child.tail.take().expect("a failed guard goes on");
-            close(child.frames, tail)
-        };
+            go(fx, arrivals)
+        })?;
+        let fail = self.path(|fx| {
+            if arm_scope {
+                fx.leave_scope(fx.level);
+            }
+            leave_arm(fx);
+            fx.end_to(bound_from)?;
+            fx.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals)
+        })?;
         let at = mem::replace(&mut self.at, guard.node);
         self.end_with(
             c::Stmt::Case {
@@ -14012,9 +13990,25 @@ impl<'a> Body<'a> {
 
     /// The same, with the locals of enclosing scopes the path writes.
     fn path_w(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<(Closed, BTreeSet<String>)> {
-        let child = Seg::new(self.seg.flow.clone());
+        self.path_from(self.seg.flow.clone(), f)
+    }
+
+    /// An independent path, including any payload bindings of its case.
+    fn path_from(
+        &mut self,
+        flow: Flow,
+        f: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<(Closed, BTreeSet<String>)> {
+        let child = Seg::new(flow);
         let parent = mem::replace(&mut self.seg, child);
+        // A proof assigned on this path is local to it. In particular,
+        // the None arm of next() exits with the loop head's proofs, not
+        // the proofs just renewed on the Some arm's back edge.
+        let kept = self.kept_now();
         let r = f(self);
+        for (h, x) in kept {
+            self.names[h.0 as usize] = x;
+        }
         let mut child = mem::replace(&mut self.seg, parent);
         r?;
         self.seg.written.extend(child.written.iter().cloned());

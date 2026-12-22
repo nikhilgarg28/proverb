@@ -14,8 +14,10 @@ fn main() {
         }
     }
     for n in 0..=3 {
-        let a = [3u32, 5, 7];
-        println!("{n} {}", a[..n].last().copied().unwrap_or_default());
+        let mut a = [3u32, 5, 7];
+        let last = a[..n].last().copied().unwrap_or_default();
+        a[..n].fill(17);
+        println!("{n} {last} {} {} {}", a[0], a[1], a[2]);
     }
 }
 

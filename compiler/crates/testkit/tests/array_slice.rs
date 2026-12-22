@@ -896,3 +896,40 @@ fn main() -> u32 {
     let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
     assert!(codes.contains(&"P0224"), "{codes:?}");
 }
+
+#[test]
+fn symbolic_loop_updates() {
+    let text = r#"
+fn write_prefix(s: &mut [u32], n: usize) needs(@(n <= s.len())) {
+    let mut bound: @(n <= s.len()) = _;
+    for i in 0usize..n {
+        s[i] = 17;
+        bound = _;
+    }
+}
+"#;
+    let report = proverb_testkit::litmus::report(text);
+    let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn iterator_paths_cannot_reuse_a_sibling_proof() {
+    let text = r#"
+fn stale(n: usize) {
+    let mut z = 0usize;
+    let mut zero: @(z === 0) = _;
+    for i in 0usize..n {
+        if i == 0 {
+            z = 0;
+            zero = _;
+            continue;
+        }
+        z = 1;
+    }
+}
+"#;
+    let report = proverb_testkit::litmus::report(text);
+    let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+    assert!(codes.contains(&"P0312"), "{codes:?}");
+}
