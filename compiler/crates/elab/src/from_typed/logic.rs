@@ -2211,6 +2211,108 @@ impl Types<'_> {
             .any(|(b, i, _)| b == a && i == tr))
     }
 
+    /// A logical definition binds the explicit dictionaries only. An
+    /// inherited interface consisting solely of a model prerequisite can
+    /// be built from evidence carried by the declared bound. Follow only
+    /// unary projections at the same model, keeping associated outputs
+    /// and repeated applications out of this reconstruction.
+    fn inherited_model_witness(
+        &self,
+        a: &str,
+        tr: &str,
+        iface: &super::Interface,
+        model: &c::TmTree,
+    ) -> Option<c::TmTree> {
+        // The runtime context already binds supertrait dictionaries.
+        // Only logic definitions and implementation witnesses need to
+        // recover them from the explicitly named arguments.
+        if !matches!(self.d.kind, t::DeclKind::LogicFn(_) | t::DeclKind::Impl(_)) {
+            return None;
+        }
+        let [required] = iface.wheres.as_slice() else {
+            return None;
+        };
+        if iface.params.len() != 1
+            || iface.members.len() != 1
+            || !required.field
+            || !required.args.is_empty()
+            || !matches!(&required.at, c::TmTree::Var { x } if x == &iface.params[0])
+        {
+            return None;
+        }
+        let q = self.scope_params().iter().find(|q| q.name == a)?;
+        let mut pending = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for b in &q.bounds {
+            let src = self.d.path_of(b.r#trait);
+            if !b.args.is_empty() || src == tr {
+                continue;
+            }
+            let mut parents = vec![src];
+            let mut visited = std::collections::BTreeSet::new();
+            while let Some(owner) = parents.pop() {
+                if !visited.insert(owner) {
+                    continue;
+                }
+                if let Some(supers) = self.env.simple_supers.get(owner) {
+                    parents.extend(supers.iter().map(String::as_str));
+                }
+            }
+            if visited.contains(tr) {
+                pending.push((
+                    src,
+                    c::TmTree::Var {
+                        x: k::dict_name(a, &self.core_name(src)),
+                    },
+                ));
+            }
+        }
+        while let Some((src, dict)) = pending.pop() {
+            if !seen.insert(src) {
+                continue;
+            }
+            let Some(owner) = self.env.interfaces.get(src) else {
+                continue;
+            };
+            if owner.params.len() != 1 || !owner.assocs.is_empty() {
+                continue;
+            }
+            for (i, w) in owner.wheres.iter().enumerate() {
+                if !w.field
+                    || !w.args.is_empty()
+                    || !w.assocs.is_empty()
+                    || !matches!(&w.at, c::TmTree::Var { x } if x == &owner.params[0])
+                {
+                    continue;
+                }
+                let field = super::where_field(i);
+                let at = owner.members.iter().position(|(n, _)| n == &field)?;
+                let laws: Vec<_> = owner
+                    .members
+                    .iter()
+                    .map(|(n, _)| owner.laws.contains(n))
+                    .collect();
+                let child = project_field(
+                    &owner.name,
+                    &owner.params,
+                    &owner.members,
+                    &laws,
+                    std::slice::from_ref(model),
+                    at,
+                    dict.clone(),
+                );
+                if w.r#trait == required.r#trait {
+                    return Some(t_::apps(
+                        t_::c(&format!("{}.mk", iface.name), &[]),
+                        [model.clone(), child],
+                    ));
+                }
+                pending.push((w.r#trait.as_str(), child));
+            }
+        }
+        None
+    }
+
     /// The witness meeting the bound `ty: by` in scope, with the values of
     /// its trait's interface's parameters (the receiver's model, the
     /// trait's arguments' and its associated types'): a bound `a: I`'s
@@ -2297,6 +2399,13 @@ impl Types<'_> {
         for n in &iface.assocs {
             // `Self::I::N` in the interface is `a::I::N` here.
             args.push(self.assoc_term(node, a, tr, &by.args, n)?);
+        }
+        if !direct
+            && args.len() == 1
+            && interface.is_none()
+            && let Some(dict) = self.inherited_model_witness(a, tr, iface, &args[0])
+        {
+            return Ok((args, dict));
         }
         Ok((
             args,

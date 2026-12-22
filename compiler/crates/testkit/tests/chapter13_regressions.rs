@@ -2998,3 +2998,11 @@ logic fn preserve(a: Cell, b: Cell, c: Cell, h: @(a === b && b === c)) -> @(a ==
         "P0312",
     );
 }
+
+#[test]
+fn inherited_comparison_uses_the_declared_model_evidence() {
+    let source = include_str!("../../elab/tests/inherited-model-order.prvb");
+    expect_accepted(source);
+    // Both directions are needed even when the relation is inherited.
+    expect_source_error(&source.replace(", ab, ba)", ", ab, ab)"), "P0312");
+}
