@@ -1061,9 +1061,11 @@ sort. `stable_reordering` permits only adjacent exchanges of strictly
 inverted pairs. For any predicate on snapshot lists, a caller proves
 the initial case and this one exchange case to derive the final case
 via `preserve_stable_reordering`. Distinct snapshots that compare equal
-cannot cross. The certificate alone also permits zero exchanges, so
-sortedness requires a separate proof. The unstable sort deliberately
-exposes only length and permutation.
+cannot cross. The certificate alone permits zero exchanges. Both natural sorts
+also establish the all-pairs order required by `binary_search`. A caller
+can therefore search the released slice directly. The unstable variant
+guarantees sortedness, length and permutation. Clients that need stability
+use `sort`.
 
 ```proverb
 pub trait SliceOrder<T: ?Discard> {
@@ -1129,6 +1131,14 @@ pub logic fn preserve_stable_reordering<X: Logical + Copy>(
 ```
 pub fn sort<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+        ),
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
         @(
@@ -1160,6 +1170,14 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
 
 pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+        ),
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
