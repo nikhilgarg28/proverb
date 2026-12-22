@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-22
 
-### Scopes entered exclusively (RFC 0087, proposed)
+### Scopes entered exclusively (RFC 0087, accepted, being built)
 
 - `std::lifetime::ScopeMut` is a second scope trait whose `enter` and
   `exit` take `&mut self`. `LendingMut` implements it, not `Scope`, so one

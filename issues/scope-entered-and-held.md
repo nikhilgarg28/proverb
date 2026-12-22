@@ -1,7 +1,8 @@
 # What a `using` block knows, and RFC 0030's rules in the chapters
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0087, accepted 2026-12-22
 - **Blocks:** RFC 0087; design PR #228; the build PR for `using` blocks through `Scope`
 - **Rules:** `ops.using`, `ops.using.deed`, `gen.scope.tuple`, `life.lend`, `life.shared-model`, `core.check.enter.tuple`, `core.check.join`, `core.check.trait`, `perm.tuple`
 
@@ -28,6 +29,9 @@ review.
 ## Log
 
 ### 2026-12-22
+
+The owner accepted RFC 0087 on a decision card, S4 to S6 and S9 included:
+`design/decisions/rfc-0087-accepted.md`.
 
 Entering a stored `LendingMut` twice gave two live `RefMut`s to one place
 in the build. The owner chose S8 (a) on a decision card in the same

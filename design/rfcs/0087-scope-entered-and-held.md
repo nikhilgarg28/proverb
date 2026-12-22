@@ -1,6 +1,6 @@
 # RFC 0087: What a `using` block knows, and RFC 0030 in the chapters
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/scope-entered-and-held.md
 - **Supersedes:** none
 - **Depends on:** RFC 0030 (`using` blocks), RFC 0080 (permissions as structs), RFC 0041 (`gen.trait.contract.restate`, proposed in `spec/41-proposed-range-loops.md`)
@@ -57,9 +57,9 @@ Accepting this RFC authorizes:
   models (`core.check.trait`). The built-in tuple scope is
   `core.check.enter.tuple`.
 
-The build is draft PR #307, which checks and runs the examples below
-except where *Unresolved questions* says otherwise. Nothing in this RFC
-has been run beyond that PR's tests.
+The build is PR #307 and, for S7, PR #321 on top of it. Together they give
+the outcome stated for every example this RFC adds, except where
+*Unresolved questions* says otherwise.
 
 ## Motivation
 
@@ -297,8 +297,8 @@ creation, and `final!(r)` plays the role of `^r`.
 
 ## Unresolved questions
 
-Decisions S4 to S6 in the issue were the agent's and await the owner's
-review. The build (#307) has these gaps:
+Decisions S4 to S6 and S9 in the issue were the agent's. The owner
+accepted the RFC with them as written. The build has these gaps:
 
 - A `using` block over a scope of a type parameter whose `Inside` is left
   abstract fails in elaboration on #307
