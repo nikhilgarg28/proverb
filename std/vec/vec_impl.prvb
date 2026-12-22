@@ -461,10 +461,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let capped: @(me.c === self.cap) = carry(me.capped);
         let ok = below_capacity(self.len, self.cap, me.l, me.c, counted, capped);
         if ok {
-            ok
-        } else {
-            self.grow()
+            return ok;
         }
+        self.grow()
     }
 
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
