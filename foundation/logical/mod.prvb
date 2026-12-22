@@ -787,27 +787,6 @@ pub logic fn len<T: Logical + Copy>(l: List<T>) -> Nat {
     }
 }
 
-// the element at `i`, which must be within the list
-#[attr(Lang { item: "list.get" })]
-pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(@(i < len(l))) {
-    match l {
-        List::Nil => {
-            // one layer of `len`: `len(l) === 0`, so `i < len(l)` is false
-            let z = prove!(len(l) === unfold!(len(l)));
-            unreachable(_)
-        }
-        List::Cons(x, rest) => {
-            // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
-            let e = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
-            if decide!(i === 0) {
-                x
-            } else {
-                get(rest, i - 1)
-            }
-        },
-    }
-}
-
 // the first `k` elements, or all of them when there are fewer
 pub logic fn take<T: Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
     match l {
@@ -1089,6 +1068,34 @@ pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> 
     prove!(append(List::Cons(x, rest), b) === unfold!(append(List::Cons(x, rest), b)))
 }
 
+// Replacing the element at a cut changes neither side of it.
+pub logic fn set_at_cut<A: Logical + Copy>(front: List<A>, x: A, tail: List<A>, v: A)
+    -> @(set(append(front, List::Cons(x, tail)), len(front), v) === append(front, List::Cons(v, tail)))
+{
+    match front {
+        List::Nil => {
+            rewrite append(List::Nil, List::Cons(x, tail)) => List::Cons(x, tail) by append_nil(List::Cons(x, tail));
+            rewrite append(List::Nil, List::Cons(v, tail)) => List::Cons(v, tail) by append_nil(List::Cons(v, tail));
+            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
+            rewrite set(List::Cons(x, tail), 0, v) => unfold!(set(List::Cons(x, tail), 0, v));
+            rewrite decide!(0 === 0) => true by nat_eq_decide(0, 0, _);
+            _
+        }
+        List::Cons(y, ys) => {
+            let rest = append(ys, List::Cons(x, tail));
+            let ih = set_at_cut(ys, x, tail, v);
+            rewrite len(List::Cons(y, ys)) => len(ys) + 1 by len_cons(y, ys);
+            rewrite append(List::Cons(y, ys), List::Cons(x, tail)) => List::Cons(y, append(ys, List::Cons(x, tail))) by append_cons(y, ys, List::Cons(x, tail));
+            rewrite append(List::Cons(y, ys), List::Cons(v, tail)) => List::Cons(y, append(ys, List::Cons(v, tail))) by append_cons(y, ys, List::Cons(v, tail));
+            rewrite set(List::Cons(y, rest), len(ys) + 1, v) => unfold!(set(List::Cons(y, rest), len(ys) + 1, v));
+            rewrite decide!(len(ys) + 1 === 0) => false by nat_ne_decide(len(ys) + 1, 0, _);
+            rewrite pred(len(ys) + 1) => len(ys) by pred_succ(len(ys));
+            rewrite set(rest, len(ys), v) => append(ys, List::Cons(v, tail)) by ih;
+            _
+        }
+    }
+}
+
 // The first `k` elements, then what follows them, are the whole list.
 pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(append(take(l, k), skip(l, k)) === l) {
     match l {
@@ -1168,6 +1175,60 @@ pub logic fn len_skip<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) 
             }
         }
     }
+}
+
+// The first element of a nonempty list.
+logic fn first<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs))) -> T {
+    match xs {
+        List::Nil => {
+            let zero = len_nil<T>();
+            unreachable(_)
+        }
+        List::Cons(x, _) => x,
+    }
+}
+
+logic fn room_after<T: Logical + Copy>(l: List<T>, i: Nat, h: @(i < len(l))) -> @(0 < len(skip(l, i))) {
+    let enough: @(i <= len(l)) = _;
+    let count: @(len(skip(l, i)) + i === len(l)) = len_skip(l, i, enough);
+    _
+}
+
+pub logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs) {
+    match xs {
+        List::Nil => skip_nil<A>(0),
+        List::Cons(x, rest) => skip_cons_zero(x, rest, 0, _),
+    }
+}
+
+logic fn first_split<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs)))
+    -> @(xs === List::Cons(first(xs, h), skip(xs, 1)))
+{
+    match xs {
+        List::Nil => {
+            let zero = len_nil<T>();
+            unreachable(_)
+        }
+        List::Cons(x, tail) => {
+            rewrite first(List::Cons(x, tail), h) => unfold!(first(List::Cons(x, tail), h));
+            rewrite skip(List::Cons(x, tail), 1) => skip(tail, 0) by skip_cons_succ(x, tail, 0);
+            rewrite skip(tail, 0) => tail by skip_start(tail);
+            _
+        }
+    }
+}
+
+// The element at an in-bounds index is the first of its nonempty suffix.
+#[attr(Lang { item: "list.get" })]
+pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(h: @(i < len(l))) {
+    first(skip(l, i), room_after(l, i, h))
+}
+
+logic fn get_split<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < len(xs)))
+    -> @(skip(xs, i) === List::Cons(get(xs, i) # (h), skip(skip(xs, i), 1)))
+{
+    rewrite get(xs, i) # (h) => unfold!(get(xs, i)) by prove!(get(xs, i) # (h) === unfold!(get(xs, i)));
+    first_split(skip(xs, i), room_after(xs, i, h))
 }
 
 // Lengths add along `append`.
@@ -1344,4 +1405,53 @@ pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @
     let le: @(k + 1 <= count) = _;
     let m: @((k + 1) * sz <= count * sz) = mul_le(k + 1, count, sz, le);
     _
+}
+
+// Advancing a cut by one element leaves the exact remaining suffix.
+pub logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>)
+    -> @(skip(append(xs, List::Cons(x, ys)), len(xs) + 1) === ys)
+{
+    match xs {
+        List::Nil => {
+            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
+            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
+            rewrite skip(List::Cons(x, ys), 0 + 1) => skip(ys, 0) by skip_cons_succ(x, ys, 0);
+            skip_start(ys)
+        }
+        List::Cons(h, t) => {
+            let ih: @(skip(append(t, List::Cons(x, ys)), len(t) + 1) === ys) = advance_tail(t, x, ys);
+            rewrite len(List::Cons(h, t)) => len(t) + 1 by len_cons(h, t);
+            rewrite append(List::Cons(h, t), List::Cons(x, ys)) => List::Cons(h, append(t, List::Cons(x, ys)))
+                by append_cons(h, t, List::Cons(x, ys));
+            rewrite skip(List::Cons(h, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
+                => skip(append(t, List::Cons(x, ys)), len(t) + 1)
+                by skip_cons_succ(h, append(t, List::Cons(x, ys)), len(t) + 1);
+            ih
+        }
+    }
+}
+
+logic fn finish_split<A: Logical + Copy>(xs: List<A>, k: Nat, left: List<A>, right: List<A>, x: A, tail: List<A>,
+    before: @(len(left) === k), split: @(xs === append(left, right)), parts: @(right === List::Cons(x, tail)))
+    -> @(xs === append(left, List::Cons(x, skip(xs, k + 1))))
+{
+    let shape: @(xs === append(left, List::Cons(x, tail))) = {
+        rewrite List::Cons(x, tail) => right by sym(parts);
+        split
+    };
+    let back: @(skip(xs, k + 1) === tail) = {
+        rewrite xs => append(left, List::Cons(x, tail)) by shape;
+        rewrite k => len(left) by sym(before);
+        advance_tail(left, x, tail)
+    };
+    rewrite skip(xs, k + 1) => tail by back;
+    shape
+}
+
+// Expose the selected element and the two unchanged ranges.
+pub logic fn indexed_parts<A: Logical + Copy>(xs: List<A>, k: Nat, bound: @(k < len(xs)))
+    -> @(xs === append(take(xs, k), List::Cons(get(xs, k) # (bound), skip(xs, k + 1))))
+{
+    finish_split(xs, k, take(xs, k), skip(xs, k), get(xs, k) # (bound), skip(skip(xs, k), 1),
+        len_take(xs, k, _), sym(take_skip(xs, k)), get_split(xs, k, bound))
 }

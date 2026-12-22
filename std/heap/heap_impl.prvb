@@ -118,6 +118,75 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     }
 }
 
+// State the access laws at the index of the sealed Holding. Taking a
+// cell gives enough evidence to observe it without moving its contents.
+logic fn take_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, old: Snap<T>, at: @(slot === Slot::Init(old)))
+    -> @(takes<Heap, Snap<T>>(cell_of<T>(a, slot), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit)))
+{
+    let full: @(cell_of<T>(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(old, copyable<T>()))))) = {
+        rewrite slot => Slot::Init(old) by at;
+        _
+    };
+    let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+    rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(old, copyable<T>())))) by full;
+    rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+    Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), old, copyable<T>())
+}
+
+logic fn store_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, v: Snap<T>, at: @(slot === Slot::Init(v)))
+    -> @(stores<Heap, Snap<T>>(cell_of<T>(a, Slot::Uninit), a, v, copyable<T>(), cell_of<T>(a, slot)))
+{
+    let full: @(cell_of<T>(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = {
+        rewrite slot => Slot::Init(v) by at;
+        _
+    };
+    let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+    rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
+    rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
+    Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
+}
+
+impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    logic fn owned(self: Snap<Self>) -> HeapStake { cell_of<T>(a, self.slot) }
+
+    // The exact value selected by Place, including all erased fields.
+    logic fn selected(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)))
+    {
+        let held = Self::full_of(self, r);
+        let v = contents<T>(self.slot, held);
+        let at: @(self.slot === Slot::Init(v)) = init_contents<T>(self.slot, held);
+        rewrite <Self as Place<T, a>>::value(self, r) => v by Self::value_of(self, v, at, r);
+        at
+    }
+
+    logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::reads<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, <Self as Place<T, a>>::value(self, r), copyable<T>()))
+    {
+        let old = <Self as Place<T, a>>::value(self, r);
+        corp::reads_from_take<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit),
+            take_cell_ok<T>(a, self.slot, old, Self::selected(self, r)))
+    }
+}
+
+impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
+    logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::writes<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, <Self as Place<T, a>>::value(self, r),
+            v, copyable<T>(), Self::owned(<Self as PlaceMut<T, a>>::set(self, v))))
+    {
+        let old = <Self as Place<T, a>>::value(self, r);
+        let changed: @(Self::owned(<Self as PlaceMut<T, a>>::set(self, v)) === cell_of<T>(a, filled<T>(v))) = {
+            rewrite <Self as PlaceMut<T, a>>::set(self, v) => unfold!(<Self as PlaceMut<T, a>>::set(self, v));
+            _
+        };
+        rewrite Self::owned(<Self as PlaceMut<T, a>>::set(self, v)) => cell_of<T>(a, filled<T>(v)) by changed;
+        corp::writes_from_take_store<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, v, copyable<T>(),
+            cell_of<T>(a, Slot::Uninit), cell_of<T>(a, filled<T>(v)),
+            take_cell_ok<T>(a, self.slot, old, Self::selected(self, r)),
+            store_cell_ok<T>(a, filled<T>(v), v, filled_is<T>(v)))
+    }
+}
+
 // A store into the empty cell: the Heap lets it fill the cell
 // (`Heap::cell_stores`).
 fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
@@ -756,6 +825,123 @@ logic fn run_append<T: ?Discard>(a: Loc, l: List<Snap<Slot<T>>>, r: List<Snap<Sl
     }
 }
 
+// A focus always puts the same frame beside the selected cell. Neither
+// the left nor the right range depends on that cell's value.
+logic fn focus_frame<T: ?Discard>(a: Loc, left: List<Snap<Slot<T>>>, right: List<Snap<Slot<T>>>) -> HeapStake {
+    hjoin(run_of<T>(a, left), run_of<T>(a.elem<T>(len(left)).elem<T>(1), right))
+}
+
+logic fn focus_join(l: HeapStake, x: HeapStake, r: HeapStake)
+    -> @(hjoin(l, hjoin(x, r)) === <HeapStake as Charter>::join(x, hjoin(l, r)))
+{
+    rewrite hjoin(l, hjoin(x, r)) => hjoin(hjoin(l, x), r) by stake_sym(hassoc(l, x, r));
+    rewrite hjoin(l, x) => hjoin(x, l) by hcomm(l, x);
+    rewrite <HeapStake as Charter>::join(x, hjoin(l, r)) => hjoin(x, hjoin(l, r)) by HeapStake::join_is(x, hjoin(l, r));
+    hassoc(x, l, r)
+}
+
+logic fn run_focus<T: ?Discard>(a: Loc, left: List<Snap<Slot<T>>>, x: Snap<Slot<T>>, right: List<Snap<Slot<T>>>)
+    -> @(run_of<T>(a, append(left, List::Cons(x, right))) ===
+        <HeapStake as Charter>::join(cell_of<T>(a.elem<T>(len(left)), x), focus_frame<T>(a, left, right)))
+{
+    rewrite run_of<T>(a, append(left, List::Cons(x, right)))
+        => hjoin(run_of<T>(a, left), run_of<T>(a.elem<T>(len(left)), List::Cons(x, right)))
+        by run_append<T>(a, left, List::Cons(x, right));
+    rewrite run_of<T>(a.elem<T>(len(left)), List::Cons(x, right))
+        => hjoin(cell_of<T>(a.elem<T>(len(left)), x), run_of<T>(a.elem<T>(len(left)).elem<T>(1), right))
+        by prove!(run_of<T>(a.elem<T>(len(left)), List::Cons(x, right)) === unfold!(run_of<T>(a.elem<T>(len(left)), List::Cons(x, right))));
+    rewrite focus_frame<T>(a, left, right) => unfold!(focus_frame<T>(a, left, right));
+    focus_join(run_of<T>(a, left), cell_of<T>(a.elem<T>(len(left)), x), run_of<T>(a.elem<T>(len(left)).elem<T>(1), right))
+}
+
+logic fn focus_load<T: ?Discard>(a: Loc, left: List<Snap<Slot<T>>>, old: Snap<T>, right: List<Snap<Slot<T>>>)
+    -> @(corp::reads<Heap, Snap<T>>(run_of<T>(a, append(left, List::Cons(filled<T>(old), right))),
+        a.elem<T>(len(left)), old, copyable<T>()))
+{
+    rewrite run_of<T>(a, append(left, List::Cons(filled<T>(old), right)))
+        => <HeapStake as Charter>::join(cell_of<T>(a.elem<T>(len(left)), filled<T>(old)), focus_frame<T>(a, left, right))
+        by run_focus<T>(a, left, filled<T>(old), right);
+    let b = a.elem<T>(len(left));
+    let frame = focus_frame<T>(a, left, right);
+    let x = cell_of<T>(b, filled<T>(old));
+    let clear = cell_of<T>(b, Slot::Uninit);
+    corp::reads_from_take<Heap, Snap<T>>(<HeapStake as Charter>::join(x, frame), b, old, copyable<T>(),
+        <HeapStake as Charter>::join(clear, frame),
+        corp::takes_frame<Heap, Snap<T>>(x, b, old, copyable<T>(), clear, frame, take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old))))
+}
+
+logic fn focus_store<T: ?Discard>(a: Loc, left: List<Snap<Slot<T>>>, old: Snap<T>, v: Snap<T>, right: List<Snap<Slot<T>>>)
+    -> @(corp::writes<Heap, Snap<T>>(run_of<T>(a, append(left, List::Cons(filled<T>(old), right))),
+        a.elem<T>(len(left)), old, v, copyable<T>(), run_of<T>(a, append(left, List::Cons(filled<T>(v), right)))))
+{
+    rewrite run_of<T>(a, append(left, List::Cons(filled<T>(old), right)))
+        => <HeapStake as Charter>::join(cell_of<T>(a.elem<T>(len(left)), filled<T>(old)), focus_frame<T>(a, left, right))
+        by run_focus<T>(a, left, filled<T>(old), right);
+    rewrite run_of<T>(a, append(left, List::Cons(filled<T>(v), right)))
+        => <HeapStake as Charter>::join(cell_of<T>(a.elem<T>(len(left)), filled<T>(v)), focus_frame<T>(a, left, right))
+        by run_focus<T>(a, left, filled<T>(v), right);
+    let b = a.elem<T>(len(left));
+    let frame = focus_frame<T>(a, left, right);
+    let x = cell_of<T>(b, filled<T>(old));
+    let y = cell_of<T>(b, filled<T>(v));
+    let clear = cell_of<T>(b, Slot::Uninit);
+    corp::writes_from_take_store<Heap, Snap<T>>(<HeapStake as Charter>::join(x, frame), b, old, v, copyable<T>(),
+        <HeapStake as Charter>::join(clear, frame), <HeapStake as Charter>::join(y, frame),
+        corp::takes_frame<Heap, Snap<T>>(x, b, old, copyable<T>(), clear, frame, take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old))),
+        corp::stores_frame<Heap, Snap<T>>(clear, b, v, copyable<T>(), y, frame, store_cell_ok<T>(b, filled<T>(v), v, filled_is<T>(v))))
+}
+
+logic fn indexed_shape<A: Logical + Copy>(xs: List<A>, i: Nat, x: A, h: @(i < len(xs)), at: @(get(xs, i) # (h) === x))
+    -> @(xs === append(logical::take(xs, i), List::Cons(x, skip(xs, i + 1))))
+{
+    rewrite x => get(xs, i) # (h) by sym(at);
+    logical::indexed_parts(xs, i, h)
+}
+
+logic fn set_parts<A: Logical + Copy>(xs: List<A>, i: Nat, x: A, v: A, left: List<A>, right: List<A>,
+    shape: @(xs === append(left, List::Cons(x, right))), length: @(len(left) === i))
+    -> @(set(xs, i, v) === append(left, List::Cons(v, right)))
+{
+    rewrite xs => append(left, List::Cons(x, right)) by shape;
+    rewrite i => len(left) by sym(length);
+    logical::set_at_cut(left, x, right, v)
+}
+
+logic fn indexed_load<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat, old: Snap<T>,
+    bound: @(i < len(slots)), at: @(get(slots, i) # (bound) === filled<T>(old)))
+    -> @(corp::reads<Heap, Snap<T>>(run_of<T>(a, slots), a.elem<T>(i), old, copyable<T>()))
+{
+    let left = logical::take(slots, i);
+    let right = skip(slots, i + 1);
+    let shape: @(slots === append(left, List::Cons(filled<T>(old), right))) =
+        indexed_shape(slots, i, filled<T>(old), bound, at);
+    let length: @(len(left) === i) = len_take(slots, i, _);
+    rewrite run_of<T>(a, slots) => run_of<T>(a, append(left, List::Cons(filled<T>(old), right)))
+        by run_eq<T>(a, slots, append(left, List::Cons(filled<T>(old), right)), shape);
+    rewrite a.elem<T>(i) => a.elem<T>(len(left)) by elem_eq<T>(a, i, len(left), sym(length));
+    focus_load<T>(a, left, old, right)
+}
+
+logic fn indexed_store<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat, old: Snap<T>, v: Snap<T>,
+    bound: @(i < len(slots)), at: @(get(slots, i) # (bound) === filled<T>(old)))
+    -> @(corp::writes<Heap, Snap<T>>(run_of<T>(a, slots), a.elem<T>(i), old, v, copyable<T>(),
+        run_of<T>(a, set(slots, i, filled<T>(v)))))
+{
+    let left = logical::take(slots, i);
+    let right = skip(slots, i + 1);
+    let shape: @(slots === append(left, List::Cons(filled<T>(old), right))) =
+        indexed_shape(slots, i, filled<T>(old), bound, at);
+    let length: @(len(left) === i) = len_take(slots, i, _);
+    let after: @(set(slots, i, filled<T>(v)) === append(left, List::Cons(filled<T>(v), right))) =
+        set_parts(slots, i, filled<T>(old), filled<T>(v), left, right, shape, length);
+    rewrite run_of<T>(a, set(slots, i, filled<T>(v))) => run_of<T>(a, append(left, List::Cons(filled<T>(v), right)))
+        by run_eq<T>(a, set(slots, i, filled<T>(v)), append(left, List::Cons(filled<T>(v), right)), after);
+    rewrite run_of<T>(a, slots) => run_of<T>(a, append(left, List::Cons(filled<T>(old), right)))
+        by run_eq<T>(a, slots, append(left, List::Cons(filled<T>(old), right)), shape);
+    rewrite a.elem<T>(i) => a.elem<T>(len(left)) by elem_eq<T>(a, i, len(left), sym(length));
+    focus_store<T>(a, left, old, v, right)
+}
+
 // The stake of a run is the join of its first `k` cells' and the rest's.
 logic fn run_split<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>, k: Nat, h: @(k <= len(s)))
     -> @(run_of<T>(a, s) === hjoin(run_of<T>(a, logical::take(s, k)), run_of<T>(a.elem<T>(k), skip(s, k))))
@@ -940,13 +1126,6 @@ logic fn take_start<A: Logical + Copy>(xs: List<A>) -> @(logical::take(xs, 0) ==
     }
 }
 
-logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs) {
-    match xs {
-        List::Nil => logical::skip_nil<A>(0),
-        List::Cons(x, rest) => logical::skip_cons_zero(x, rest, 0, _),
-    }
-}
-
 logic fn empty_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>,
     free: @(every_is(xs, snap!(Slot::Uninit))))
     -> @(all_init(logical::take(xs, 0)) && every_is(skip(xs, 0), snap!(Slot::Uninit)))
@@ -1106,31 +1285,6 @@ logic fn free_split<X: Logical + Copy>(all: List<X>, front: List<X>, back: List<
         free
     };
     free_parts(front, back, v, joined)
-}
-
-// Advancing a cut after transferring one element preserves both the
-// prefix order and the exact remainder. Both sides may contain resources.
-logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>)
-    -> @(skip(append(xs, List::Cons(x, ys)), len(xs) + 1) === ys)
-{
-    match xs {
-        List::Nil => {
-            rewrite len<A>(List::Nil) => 0 by len_nil<A>();
-            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
-            rewrite skip(List::Cons(x, ys), 0 + 1) => skip(ys, 0) by logical::skip_cons_succ(x, ys, 0);
-            skip_start(ys)
-        }
-        List::Cons(h, t) => {
-            let ih: @(skip(append(t, List::Cons(x, ys)), len(t) + 1) === ys) = advance_tail(t, x, ys);
-            rewrite len(List::Cons(h, t)) => len(t) + 1 by len_cons(h, t);
-            rewrite append(List::Cons(h, t), List::Cons(x, ys)) => List::Cons(h, append(t, List::Cons(x, ys)))
-                by append_cons(h, t, List::Cons(x, ys));
-            rewrite skip(List::Cons(h, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
-                => skip(append(t, List::Cons(x, ys)), len(t) + 1)
-                by logical::skip_cons_succ(h, append(t, List::Cons(x, ys)), len(t) + 1);
-            ih
-        }
-    }
 }
 
 logic fn advance_empty<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>, h: @(every_is(xs, x)))
