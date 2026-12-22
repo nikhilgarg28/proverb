@@ -686,6 +686,36 @@ impl<'a> Emit<'a> {
                 }
                 kind
             }
+            K::MethodCall
+                if let Some(&(
+                    op @ (crate::BuiltinOp::SequenceUpdate | crate::BuiltinOp::SequenceSplice),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let args: Vec<_> = n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|a| a.children())
+                    .filter(|c| !c.is_token())
+                    .collect();
+                let (start, end, value) = match (op, args.as_slice()) {
+                    (crate::BuiltinOp::SequenceUpdate, [i, x]) => (*i, None, *x),
+                    (crate::BuiltinOp::SequenceSplice, [lo, hi, xs]) => (*lo, Some(*hi), *xs),
+                    _ => return unsupported(n, "a malformed sequence update"),
+                };
+                let base = self.term(self.node(recv))?;
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: base.ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::SequenceWrite {
+                        base: Box::new(base),
+                        start: Box::new(self.term(start)?),
+                        end: end.map(|v| self.term(v).map(Box::new)).transpose()?,
+                        value: Box::new(self.term(value)?),
+                    },
+                });
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {

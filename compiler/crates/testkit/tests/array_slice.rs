@@ -37,7 +37,8 @@ fn adjacent_mutable_results_update_the_original_subslice() {
     let text = r#"
 fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [T])
     needs(@(mid <= s.len()))
-    gives(@(a === s[..mid]), @(b === s[mid..]))
+    gives(@(a === s[..mid]), @(b === s[mid..]),
+          @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))))
 {
     (s[..mid], s[mid..])
 }
@@ -150,5 +151,95 @@ fn wrong<T: ?Discard>(s: &[T], mid: usize) -> (a: &[T], b: &[T])
 }
 "#,
     );
+    assert!(report.all().any(|e| e.code == "P0312"));
+}
+
+#[test]
+fn restoring_a_split_uses_both_final_views_in_order() {
+    let split = r#"
+fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [T])
+    needs(@(mid <= s.len()))
+    gives(@(a === s[..mid]), @(b === s[mid..]),
+          @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))))
+{
+    (s[..mid], s[mid..])
+}
+"#;
+    for bad in [
+        split.replace("final!(a)", "final!(b)"),
+        split.replace("final!(b)", "b"),
+        split.replace(".splice(0, mid, final!(a))", ""),
+    ] {
+        let report = proverb_testkit::litmus::report(&bad);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(codes.contains(&"P0312"), "{bad}: {codes:?}");
+    }
+}
+
+#[test]
+fn mutable_element_contract_proves_more_than_the_entry_value() {
+    let accessor = r#"
+fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+{
+    s[i]
+}
+"#;
+    let report = proverb_testkit::litmus::report(accessor);
+    assert_eq!(report.all().count(), 0);
+    for bad in [
+        accessor.replace("final!(e)", "e"),
+        accessor.replace("s.update(i, final!(e))", "s"),
+    ] {
+        let report = proverb_testkit::litmus::report(&bad);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(codes.contains(&"P0312"), "{bad}: {codes:?}");
+    }
+}
+
+#[test]
+fn endpoint_loans_must_exclude_the_element_from_the_remainder() {
+    for (element, range, ok) in [
+        ("0", "1..", true),
+        ("i", "..i", true),
+        ("0", "0..", false),
+        ("i", "i..", false),
+    ] {
+        let text = format!(
+            "fn parts(s: &mut [u32], i: usize) -> (&mut u32, &mut [u32])
+             needs(@(0 < s.len()), @(i < s.len())) {{ (s[{element}], s[{range}]) }}"
+        );
+        let report = proverb_testkit::litmus::report(&text);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        if ok {
+            assert!(codes.is_empty(), "{text}: {codes:?}");
+        } else {
+            assert_eq!(codes, ["P0307"], "{text}");
+        }
+    }
+}
+
+#[test]
+fn release_establishes_a_callers_whole_slice_guarantee() {
+    let text = r#"
+pub fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
+    needs(@(i < s.len()))
+    gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
+{
+    s[i]
+}
+fn via_loan<T>(s: &mut [T], i: usize, x: T)
+    needs(@(i < s.len()))
+    gives(@(final!(s) === s.update(i, x)))
+{
+    let y = &mut at_mut(&mut s, i);
+    y = x;
+}
+"#;
+    let report = proverb_testkit::litmus::report(text);
+    assert_eq!(report.all().count(), 0);
+    let stale = text.replace("s.update(i, x)", "s");
+    let report = proverb_testkit::litmus::report(&stale);
     assert!(report.all().any(|e| e.code == "P0312"));
 }

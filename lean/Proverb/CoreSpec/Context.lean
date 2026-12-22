@@ -417,6 +417,8 @@ structure Logic (Tm LT : Type) where
   given, a natural: what an index stands for in a path and in the
   propositions below (`core.check.element`). -/
   indexModel : Nat → Tm → Tm
+  /-- Exclusive upper endpoint of an element, in mathematical naturals. -/
+  nextIndex : Tm → Option Tm := fun _ => none
   /-- The value a primitive operation computes, over its parameters `x..`
   of the types given, where the logic states it (`core.check.prim`): a
   comparison's is its decider, a `Bool` that is `true` exactly when the

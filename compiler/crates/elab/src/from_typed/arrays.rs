@@ -86,6 +86,43 @@ fn array_length(
     if let Some((e, n, x)) = array_list(xs) {
         return (*m == e && is_length(st)).then(|| (n.clone(), snd(&e, &n, &x)));
     }
+    // A second write may reuse an index bound from before the first.
+    // Peel off the rebuilt snapshot and transport the bound along
+    // the checked length theorem, without assuming that contents agree.
+    if is_const(head, "List.length") {
+        let (proj, args) = spine(xs);
+        let updated = match args.as_slice() {
+            [_, _, pair] if is_const(proj, "PSigma.fst") => {
+                let (mk, fields) = spine(pair);
+                match fields.as_slice() {
+                    [_, _, list, _] if is_const(mk, "PSigma.mk") => *list,
+                    _ => xs,
+                }
+            }
+            _ => xs,
+        };
+        let (op, args) = spine(updated);
+        match args.as_slice() {
+            [e, old, i, f] if is_const(op, "List.modify") && *e == m => {
+                let h = t_::apps(
+                    t_::c("List.length_modify", &[]),
+                    [m.clone(), (*old).clone(), (*i).clone(), (*f).clone()],
+                );
+                return Some((t_::list_len(m.clone(), (*old).clone()), h));
+            }
+            [e, old, lo, hi, part] if is_const(op, "List.splice") && *e == m => {
+                let count = t_::nat_op("Nat.sub", (*hi).clone(), (*lo).clone());
+                let written =
+                    t_::apps(t_::c("List.take", &[]), [m.clone(), count, (*part).clone()]);
+                let h = t_::apps(
+                    t_::c("List.length_overwrite", &[]),
+                    [m.clone(), written, (*old).clone(), (*lo).clone()],
+                );
+                return Some((t_::list_len(m.clone(), (*old).clone()), h));
+            }
+            _ => {}
+        }
+    }
     // `map f (list of x)`
     let (rh, ra) = spine(xs);
     if !is_const(rh, "List.rec") {

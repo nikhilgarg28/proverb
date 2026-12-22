@@ -78,6 +78,27 @@ theorem modify_keeps (T : Type) (P : Nat → Prop) (l : PList T) (i : Nat) (f : 
     P (length (modify l i f)) :=
   Eq.rec (motive := fun n _ => P n) h (length_modify l i f).symm
 
+/-- Restore in place. Stop at the cut even if the replacement is longer.
+A short input leaves the remainder unchanged. No element is inserted or removed. -/
+noncomputable def overwrite {T : Type} (xs : PList T) (l : PList T) (i : Nat) : PList T :=
+  PList.rec (motive := fun _ => PList T → Nat → PList T) (fun a _ => a)
+    (fun x _ ih a j => ih (modify a j (fun _ => x)) (Nat.succ j)) xs l i
+
+theorem length_overwrite {T : Type} (xs : PList T) :
+    (l : PList T) → (i : Nat) → length (overwrite xs l i) = length l := by
+  induction xs with
+  | Nil => intro _ _; exact Eq.refl _
+  | Cons x _ ih =>
+    intro l i
+    exact (ih (modify l i (fun _ => x)) (Nat.succ i)).trans (length_modify l i (fun _ => x))
+
+noncomputable def splice {T : Type} (l : PList T) (lo hi : Nat) (xs : PList T) : PList T :=
+  overwrite (take (Nat.sub hi lo) xs) l lo
+
+theorem splice_keeps (T : Type) (P : Nat → Prop) (l : PList T) (lo hi : Nat) (xs : PList T)
+    (h : P (length l)) : P (length (splice l lo hi xs)) :=
+  Eq.rec (motive := fun n _ => P n) h (length_overwrite (take (Nat.sub hi lo) xs) l lo).symm
+
 /-- `length (replicate n v) = n`. -/
 theorem length_replicate (T : Type) (n : Nat) (v : T) : length (replicate n v) = n := by
   induction n with
@@ -117,6 +138,8 @@ theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n
 #export_definitions exported [
   "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
+  "List.overwrite", overwrite; "List.length_overwrite", length_overwrite;
+  "List.splice", splice; "List.splice_keeps", splice_keeps;
   "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt]
 
 /-- The exported operations and lemmas, each after the library constants

@@ -3154,6 +3154,11 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
+            K::SequenceWrite { .. } => {
+                let (elem, xs, _) = self.updated_list(e, s)?;
+                let ty = self.snapshot_type(e.node, elem)?;
+                self.element_models(e.node, elem, ty, xs)
+            }
             // Match Kernel::range on snapshot contents *before* taking
             // the element models. Keep the bounds proof in the checked term.
             K::IndexRange {
@@ -4136,6 +4141,74 @@ impl Types<'_> {
         })
     }
 
+    /// Keep writes on snapshots until the whole chain is complete.
+    /// Bound every write by the original length, preserved by both operations.
+    fn updated_list(&self, e: &t::Expr, s: &mut Scope) -> R<(t::TyId, c::TmTree, c::TmTree)> {
+        use t::ExprKind as K;
+        let K::SequenceWrite {
+            base,
+            start,
+            end,
+            value,
+        } = &e.kind
+        else {
+            let (ty, at) = match &e.kind {
+                K::Model(place) => (place.ty, self.snapshot(place, s)?),
+                K::Final(id) => self.final_snapshot(e, *id, s)?,
+                _ => return unsupported(e.node, "a write without a slice snapshot"),
+            };
+            let t::Ty::Slice(elem) = self.d.ty(ty) else {
+                return unsupported(e.node, "a write to a non-slice");
+            };
+            let ty = self.snapshot_type(e.node, *elem)?;
+            let xs = t_::slice_list(self.env.pointer_width, ty.clone(), at);
+            return Ok((*elem, xs.clone(), t_::list_len(ty, xs)));
+        };
+        let (elem, xs, n) = self.updated_list(base, s)?;
+        let ty = self.snapshot_type(e.node, elem)?;
+        let lo = self.term(start, s)?;
+        let (goal, ys) = if let Some(end) = end {
+            let hi = self.term(end, s)?;
+            let (_, part, _) = self.updated_list(value, s)?;
+            let goal = t_::and_prop(
+                t_::nat_le(lo.clone(), hi.clone()),
+                t_::nat_le(hi.clone(), n.clone()),
+            );
+            (
+                goal,
+                t_::apps(t_::c("List.splice", &[]), [ty.clone(), xs, lo, hi, part]),
+            )
+        } else {
+            let at = match &value.kind {
+                K::Model(place) => self.snapshot(place, s)?,
+                K::Final(id) => self.final_snapshot(value, *id, s)?.1,
+                K::Call {
+                    callee,
+                    args,
+                    needs,
+                } => {
+                    let path = self.d.path_of(callee.item);
+                    let Some((_, at)) = self.index_snapshot(value, path, args, needs, s)? else {
+                        return unsupported(value.node, "an update without an element snapshot");
+                    };
+                    at
+                }
+                _ => return unsupported(value.node, "an update without an element snapshot"),
+            };
+            let f = t_::lam(ty.clone(), super::holes::shift(&at, 1));
+            (
+                t_::nat_lt(lo.clone(), n.clone()),
+                t_::apps(t_::c("List.modify", &[]), [ty.clone(), xs, lo, f]),
+            )
+        };
+        let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+        let checked = t_::apps(
+            t_::lam(goal, t_::lam(t_::list_ty(ty), t_::bound(0))),
+            [proof, ys],
+        );
+        Ok((elem, checked, n))
+    }
+
     fn element_models(
         &self,
         node: t::NodeId,
@@ -4278,6 +4351,25 @@ impl Types<'_> {
     }
 
     fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
+        // Core binds one final tuple for all yielded places. Project
+        // exactly the same field as the entry result, only for &mut.
+        if let t::DeclKind::Fn(f) = &self.d.kind
+            && let Some(i) = f.result_parts.iter().position(|p| *p == x)
+            && f.ret_places.get(i) == Some(&t::Mode::Mut)
+            && let t::Ty::Tuple(parts) = self.d.ty(f.ret)
+            && let Some((_, c::TmTree::Field { t, f })) = s.parts.iter().find(|(p, _)| *p == x)
+            && let c::TmTree::Var { x: result } = &**t
+        {
+            return Ok((
+                parts[i],
+                c::TmTree::Field {
+                    t: Box::new(c::TmTree::Var {
+                        x: k::final_name(result),
+                    }),
+                    f: f.clone(),
+                },
+            ));
+        }
         // A named exclusive result is also a place whose final value
         // the caller supplies at release (fn.accessor.final). Its binder
         // denotes the whole result only for a single-place accessor.
@@ -4846,18 +4938,14 @@ impl Types<'_> {
         }
     }
 
-    /// A call of a logic fn: the application of its definition, named by
-    /// its path (`logic.fn`).
-    fn logic_call(
+    fn index_snapshot(
         &self,
         e: &t::Expr,
-        callee: &t::Callee,
+        path: &str,
         args: &[t::Expr],
         needs: &[t::Entry],
         s: &mut Scope,
-    ) -> R<c::TmTree> {
-        let path = self.d.path_of(callee.item);
-        let goal = s.goal.take();
+    ) -> R<Option<(t::TyId, c::TmTree)>> {
         // Indexing a runtime place in logic reads the model of its
         // element snapshot. Keep logical lists (including logic fn
         // binders) and calls with written evidence on the normal path.
@@ -4881,7 +4969,25 @@ impl Types<'_> {
             let value = read.read(self.env.pointer_width, base, |bound| {
                 self.hole(e.node, bound, path, s)
             })?;
-            return self.model_of(e.node, elem, value);
+            return Ok(Some((elem, value)));
+        }
+        Ok(None)
+    }
+
+    /// A call of a logic fn: the application of its definition, named by
+    /// its path (`logic.fn`).
+    fn logic_call(
+        &self,
+        e: &t::Expr,
+        callee: &t::Callee,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let path = self.d.path_of(callee.item);
+        let goal = s.goal.take();
+        if let Some((elem, at)) = self.index_snapshot(e, path, args, needs, s)? {
+            return self.model_of(e.node, elem, at);
         }
         // `unreachable(p)` in logic is the empty match on `p` at the type
         // expected where it stands (`logic.unreachable.logic`).
