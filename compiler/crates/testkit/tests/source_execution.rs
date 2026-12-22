@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn moving_nested_boxes_through_vec_growth_preserves_the_first_value() {
+    assert_source_returns_42(include_str!("source-runs/nested-vec-growth.prvb"));
+}
+
+#[test]
 fn moving_a_logical_predicate_and_restoring_a_proof_keeps_the_word() {
     assert_source_returns_42(include_str!("../../elab/tests/restore-ghost-field.prvb"));
 }

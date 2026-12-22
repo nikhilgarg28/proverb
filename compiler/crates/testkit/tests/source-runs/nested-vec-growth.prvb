@@ -1,0 +1,25 @@
+//~ exit 42
+// The fifth push grows an already populated allocation. All five
+// elements own other allocations. No Global is supplied by the caller.
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<Box<u32>> = Vec::new();
+    v.push(Box::new(42u32));
+    v.push(Box::new(2u32));
+    v.push(Box::new(3u32));
+    v.push(Box::new(4u32));
+    v.push(Box::new(5u32));
+    let outer: Box<Vec<Box<u32>>> = Box::new(v);
+    let mut moved = outer.into_inner();
+    let mut last = 0u32;
+    loop {
+        match moved.pop() {
+            Some(b) => { last = b.into_inner(); }
+            None => {
+                moved.deinit();
+                return last;
+            }
+        }
+    }
+}
