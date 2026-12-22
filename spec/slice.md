@@ -1054,8 +1054,16 @@ consistent comparisons is tested against Rust.
 A permutation preserves every proposition on snapshot lists that holds
 initially and survives any exchange of two valid cells. This accounts
 for repeated values. The elimination lemma makes the proof usable by a
-client without opening the definition. Both declarations are implemented
-in std with checked proof terms.
+client without opening the definition.
+
+The same principle gives a stronger certificate for natural stable
+sort. `stable_reordering` permits only adjacent exchanges of strictly
+inverted pairs. For any predicate on snapshot lists, a caller proves
+the initial case and this one exchange case to derive the final case
+via `preserve_stable_reordering`. Distinct snapshots that compare equal
+cannot cross. The certificate alone also permits zero exchanges, so
+sortedness requires a separate proof. The unstable sort deliberately
+exposes only length and permutation.
 
 ```proverb
 pub trait SliceOrder<T: ?Discard> {
@@ -1085,13 +1093,54 @@ pub logic fn preserve_permutation<X: Logical + Copy>(
             )
                 ==> p(xs)
 );
+
+pub logic fn stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+) -> Prop;
+
+pub logic fn preserve_stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(stable_reordering(le, orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        v + 1 === u
+                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                ==> p(zs)
+                                    ==> p(
+                                        modify(
+                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                            v,
+                                            |_y: X| read_at(zs, u, hu),
+                                        ),
+                                    )
+            )
+                ==> p(xs)
+);
 ```
 
 ```
-pub fn sort<T: Model + Ord>(s: &mut [T])
+pub fn sort<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
     )
 
 pub fn sort_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
@@ -1109,7 +1158,7 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 
-pub fn sort_unstable<T: Model + Ord>(s: &mut [T])
+pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
