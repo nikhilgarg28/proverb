@@ -238,7 +238,11 @@ pub(super) fn expand(world: &mut World, done: usize) {
             })
             .collect();
         if output
-            .append_items(&mut file.parsed.tree, &mut file.text)
+            .append_in_mode(
+                &mut file.parsed.tree,
+                &mut file.text,
+                world.organized_modules.contains_key(&file.module),
+            )
             .is_err()
         {
             file.parsed.diags.push(proverb_syntax::Diagnostic::new(

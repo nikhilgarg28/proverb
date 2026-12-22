@@ -1,7 +1,11 @@
 //! Each directory of `tests/elab-ui` holds one package (`app` or
-//! `example`) checked by `proverb check --loose`. What it reports and the
+//! `example`) checked as a single-file package. What it reports and the
 //! exit status are recorded in `result.txt`. Run with `BLESS=1` to record
 //! what is produced now.
+
+#[path = "common/workspace.rs"]
+#[allow(dead_code)]
+mod workspace;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,10 +26,12 @@ fn check(case: &Path) -> String {
         .into_iter()
         .find(|p| p.is_dir())
         .unwrap_or_else(|| panic!("{}: no package directory", case.display()));
+    let cache = workspace::Workspace::new();
     let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
         .current_dir(case)
-        .args(["check", "--loose", "--threads", "1"])
-        .arg(package.file_name().unwrap())
+        .env("PROVERB_CACHE_DIR", &cache.0)
+        .args(["check", "--threads", "1"])
+        .arg(package.strip_prefix(case).unwrap().join("main.prvb"))
         .output()
         .unwrap();
     format!(
@@ -37,6 +43,7 @@ fn check(case: &Path) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
+    .replace(&format!("{}/", case.display()), "")
 }
 
 #[test]

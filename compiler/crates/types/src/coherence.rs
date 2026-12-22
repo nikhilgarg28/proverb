@@ -186,6 +186,22 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
         return None;
     }
 
+    // The structural model of a local record belongs to its declaring
+    // crate. A custom Model implementation can select a foreign type.
+    if world.is_model_relation(trait_id)
+        && let Kind::Associated(model, _, list) = sigs.interner.global_kind(imp.self_ty)
+        && world.is_lang(model, "model")
+        && let [of] = sigs.interner.global_list(list)
+        && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
+        && world.module(world.item(id).module).package == owning_crate
+        && !sigs.impls.iter().any(|other| {
+            matches!(other.interface, Some((Def::Item(t), _)) if t == model)
+                && matches!(sigs.interner.global_kind(other.self_ty), Kind::Adt(other_id, _) if other_id == id)
+        })
+    {
+        return None;
+    }
+
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;

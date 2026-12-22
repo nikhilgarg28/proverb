@@ -150,7 +150,7 @@ def main():
     # that work to setup, independently of the first kernel and its limit.
     setup = BUILD / "prepare_std.prvb"
     setup.write_text("fn main() -> u32 { 42 }\n")
-    build([proverb, "check", "--loose", setup], "prepare-std", timeout=900)
+    build([proverb, "check", setup], "prepare-std", timeout=900)
 
     harness = BUILD / "harness.o"
     build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")

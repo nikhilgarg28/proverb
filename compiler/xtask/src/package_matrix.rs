@@ -35,7 +35,7 @@ fn matches_error(d: &Value, expected: &Value, root: &Path) -> bool {
 enum Input {
     Manifest,
     Executable,
-    Loose,
+    Script,
     Tests,
 }
 
@@ -50,7 +50,7 @@ fn check(compiler: &Path, root: &Path, case: &Value, input: Input) -> Result<Val
     }
     match input {
         Input::Tests => cmd.args(["test", "--no-run", "--offline", "--json", "-j", "1"]),
-        Input::Loose => cmd.arg("--loose").arg(&dir),
+        Input::Script => cmd.arg("main.prvb"),
         Input::Manifest => cmd.arg("--offline"),
         Input::Executable => cmd.args(["--offline", "--executable"]),
     };
@@ -89,12 +89,12 @@ fn check(compiler: &Path, root: &Path, case: &Value, input: Input) -> Result<Val
 }
 
 pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
-    let loose = args.first().is_some_and(|a| a == "--loose");
+    let script = args.first().is_some_and(|a| a == "--script");
     let tests = args.first().is_some_and(|a| a == "--test");
-    let topic = match &args[usize::from(loose || tests)..] {
+    let topic = match &args[usize::from(script || tests)..] {
         [] => None,
         [prefix] if !prefix.starts_with('-') => Some(prefix.as_str()),
-        _ => return Err("expected [--loose|--test] [prefix]".into()),
+        _ => return Err("expected [--script|--test] [prefix]".into()),
     };
     let compiler = fs::canonicalize(compiler)?;
     let fixtures = root.join("litmus-packages");
@@ -140,12 +140,12 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
         // These older fixtures put a single source beside the manifest.
         // Probe its language rules separately, without claiming the package
         // has a discoverable target or changing either file.
-        let input = if loose {
+        let input = if script {
             if files.len() != 2 || !files.contains_key(&format!("{entry}/main.prvb")) {
                 *counts.entry("not a standalone main.prvb").or_insert(0) += 1;
                 continue;
             }
-            Input::Loose
+            Input::Script
         } else if tests {
             Input::Tests
         } else if name.starts_with("fn-entry/main-") {
@@ -164,7 +164,7 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
         }
         println!(
             "{}",
-            json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "loose": loose, "test_build": tests,
+            json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "script": script, "test_build": tests,
             "chapter13": current})
         );
     }

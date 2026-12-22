@@ -19,6 +19,7 @@
 //! that is left out and counted. The standard library's own files are
 //! compared once, in the case that holds nothing else.
 
+use crate::fixture;
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
@@ -139,10 +140,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 })
                 .unwrap_or_default();
             pkgs.sort();
-            let packages = pkgs
-                .iter()
-                .filter_map(|p| PackageSource::read(p).ok())
-                .collect();
+            let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),
@@ -179,15 +177,33 @@ fn package_json(
     let files: Vec<Value> = p
         .files
         .iter()
-        .map(|(path, text)| {
+        .enumerate()
+        .map(|(index, (physical, text))| {
+            // The reference wire format keys files by logical module and
+            // basename, including paired spec and implementation blocks.
+            use proverb_resolve::package::Layout;
+            let module = match &p.layout {
+                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Fixture(paths) => paths.get(physical),
+                Layout::Root => None,
+            };
+            let base = physical.rsplit('/').next().unwrap();
+            let path = module
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .chain(std::iter::once(base))
+                .collect::<Vec<_>>()
+                .join("/");
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
             let selected = world.and_then(|w| {
                 w.files.iter().enumerate().find_map(|(i, f)| {
                     let module = w.module(f.module);
-                    if w.packages[module.package.0 as usize].name != p.name
-                        || file_key(w, FileId(i as u32)).1 != *path
+                    if w.is_library(module.package) != p.standard
+                        || w.packages[module.package.0 as usize].name != p.name
+                        || file_key(w, FileId(i as u32)).1 != path
                     {
                         return None;
                     }
@@ -215,7 +231,18 @@ fn package_json(
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            json!({ "path": path, "text": text, "elems": elems })
+            // Share the loader's source blocks. Name lookup and pairing
+            // are performed independently by the reference.
+            let block = match &p.layout {
+                Layout::Embedded(input) => {
+                    input.modules[index].block.as_ref().map(|b| match b.kind {
+                        proverb_resolve::organization::BlockKind::Spec => "spec",
+                        proverb_resolve::organization::BlockKind::Implementation => "impl",
+                    })
+                }
+                _ => None,
+            };
+            json!({ "path": path, "text": text, "elems": elems, "block": block })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -276,15 +303,14 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     // Standard-library closure parameters expand before resolution too.
     // Serialize the selected syntax once per target, as for client files.
     let mut library_json = |library: &PackageSource| {
-        let selected =
-            proverb_resolve::resolve(vec![proverb_resolve::foundation(), library.clone()]);
+        let selected = proverb_resolve::resolve(vec![library.clone()]);
         package_json(library, &mut kinds, Some(&selected.world))
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
     // the crate below it (RFC 0082), the same for every target
     let shipped_foundation = proverb_resolve::foundation();
-    let foundation = package_json(&shipped_foundation, &mut kinds, None);
+    let foundation = library_json(&shipped_foundation);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -1051,6 +1077,7 @@ mod tests {
     #[test]
     fn comparison_keeps_replacement_standard_sources() {
         let custom = PackageSource {
+            layout: Default::default(),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
