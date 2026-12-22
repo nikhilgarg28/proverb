@@ -24,7 +24,17 @@ def signatures(text):
         elif block.startswith("pub trait"):
             yield block
         else:
-            methods = re.findall(r"^    pub fn .*?(?=\s*\{\n)", body, re.M | re.S)
+            methods = []
+            for method in re.finditer(r"^    pub (?:logic )?fn ", body, re.M):
+                # The match in a postcondition also has braces.
+                depth = 0
+                for i in range(method.end(), len(body)):
+                    if body[i] == "{" and depth == 0:
+                        methods.append(body[method.start():i].rstrip())
+                        break
+                    depth += (body[i] == "(") - (body[i] == ")")
+                else:
+                    sys.exit("missing array method body")
             if methods:
                 yield header + "{\n" + "\n\n".join(methods) + "\n}"
 
@@ -137,6 +147,10 @@ with tempfile.TemporaryDirectory() as folder:
         "needs(&Alive<k>) gives(@(match x { Some(v) => v === other, None => true, })) "
         "{ project_index(s, i) }",
         "fn past_end(s: &mut [u32]) { let _rest = &mut advance_mut(&mut s, 1); }",
+        "fn wrong(s: &[u32]) { using s.lend() as r { let it = r.iter(); "
+        "let _wrong: @(it.source.pos === 1) = _; } }",
+        "fn wrong(s: &[u32]) { using s.lend() as r { let mut it = r.iter(); "
+        "let _item = it.next(); let _wrong: @(it.source.pos === 0) = _; } }",
         "fn exhausted(s: &[u32]) { let end = &advance(&s, s.len()); "
         "let (_x, _tail) = &next(&end); }",
         "fn wrong(s: &mut [u32]) -> (r: &mut [u32]) "

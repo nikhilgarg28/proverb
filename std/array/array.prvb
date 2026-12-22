@@ -105,16 +105,134 @@ use std::logical::ModelOf;
 
 // A shared handle can be copied. The cursor owns only its position.
 pub struct Refs<k: Lifetime, R> {
-    source: R,
-    pos: usize,
+    pub source: R,
+    pub pos: usize,
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
-    pub fn iter(self) -> Iter<Scoped<k, Ref<k, T>, Refs<k, Ref<k, [T]>>>, Ref<k, T>> {
+    pub fn iter(self) -> (it: Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>)
+        gives(@(it.source.source === self), @(it.source.pos === 0))
+    {
         let cursor: Refs<k, Ref<k, [T]>> = Refs { source: self, pos: 0usize };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: cursor }
     }
 }
+
+use std::logical::{subst, project, congr, sym, trans, project_length, snapshots, Model, read_at};
+use std::iter::FusedIterator;
+
+fn captured_len<k: Lifetime, T: ?Discard + Model>(r: Ref<k, [T]>) -> (n: usize)
+    needs(&Alive<k>)
+    gives(@(n === length(r)))
+{
+    let s = &r.deref();
+    let x: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size = project_length(x, |v: Snap<T>| T::model(v));
+    let captured: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(r));
+    let link: @(project(x, |v: Snap<T>| T::model(v)) === captured) = _;
+    let rs: @(length(project(x, |v: Snap<T>| T::model(v))) === length(captured)) =
+        congr(link, |z: List<ModelOf<T>>| length(z));
+    let exact: @(s.len() === length(captured)) = trans(sym(size), rs);
+    let n = s.len();
+    n # (exact)
+}
+
+impl<k: Lifetime, T: ?Discard> Iterator for Refs<k, Ref<k, [T]>> {
+    type Item = Ref<k, T>;
+
+    type Needs = Alive<k>;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<Ref<k, T>>>, a: ModelOf<Self>) -> Prop {
+        b.source === a.source && b.pos <= a.pos
+            && match item {
+                None => length(b.source) <= b.pos && a.pos === b.pos,
+                Some(x) => b.pos < length(b.source) && a.pos === b.pos + 1
+                    && (forall |h: @(b.pos < length(b.source))| x === read_at(b.source, b.pos, h)),
+            }
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        o.source === n.source && o.pos <= n.pos
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Ref<k, T>>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        let left: @(o.source === b.source) = _;
+        let right: @(b.source === a.source) = _;
+        let same: @(o.source === a.source) = trans(left, right);
+        let progress: @(o.pos <= a.pos) = _;
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<Ref<k, T>>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.pull()
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<Ref<k, T>>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        b.source === a.source && b.pos <= a.pos
+            && match item {
+                None => length(b.source) <= b.pos && a.pos === b.pos,
+                Some(x) => b.pos < length(b.source) && a.pos === b.pos + 1
+                    && (forall |h: @(b.pos < length(b.source))| x === read_at(b.source, b.pos, h)),
+            }
+    ) {
+        let law = prove!(
+            <Self as Iterator>::step(b, item, a) === unfold!(<Self as Iterator>::step(b, item, a))
+        );
+        subst(law, |p: Prop| p, step)
+    }
+
+    fn pull(&mut self) -> (item: Option<Ref<k, T>>)
+        needs(&Alive<k>)
+        gives(@(unfold!(<Self as Iterator>::step(self, item, final!(self)))))
+    {
+        // The runtime length witnesses that the next position fits usize.
+        let _n = captured_len(self.source);
+        let i = self.pos;
+        let got = project_index(self.source, i);
+        match got {
+            None => {
+                return None;
+            },
+            Some(x) => {
+                self.pos += 1;
+                let step: @(
+                    self.source === self.source && i <= self.pos
+                        && (
+                            i < length(self.source) && self.pos === i + 1
+                                && (
+                                    forall |q: @(i < length(self.source))|
+                                        x === read_at(self.source, i, q)
+                                )
+                        )
+                ) = _;
+                return (Some(x)) # (step);
+            },
+        }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> FusedIterator for Refs<k, Ref<k, [T]>> {}
 
 impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
     type Output = Ref<k, T>;
@@ -122,13 +240,7 @@ impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
     type Needs = Alive<k>;
 
     fn generate(&mut self) -> Option<Ref<k, T>> needs(&Alive<k>) {
-        let s = &self.source.deref();
-        if self.pos >= s.len() {
-            return None;
-        }
-        let i = self.pos;
-        self.pos += 1;
-        project_index(self.source, i)
+        self.pull()
     }
 }
 
