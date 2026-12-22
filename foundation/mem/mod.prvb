@@ -81,7 +81,7 @@ pub struct Frac {
 impl<T: ?Discard> Ptr<T> {
     pub logic fn loc(self) -> Loc { .. }
 
-    pub logic fn addr(self) -> Addr { .. }
+    pub logic fn addr(self) -> Addr { self.loc().addr() }
 }
 
 // A readable cell permission (`place.trait`). Its inherent logic method

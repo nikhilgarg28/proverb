@@ -8910,6 +8910,34 @@ fn main() {}
 }
 
 #[test]
+fn pointer_add_requires_a_borrowed_run() {
+    let w = Workspace::new();
+    let source = r#"use foundation::logical::Nat;
+use foundation::mem::{Loc, FULL};
+use std::heap::Grants;
+fn step<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
+) -> (q: Ptr<T>)
+    needs(@(p.loc() === a), @(i < n))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.addr() === a.elem<T>(i).addr()))
+{
+    p.add(&run, i)
+}
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    w.write("main.prvb", source.replace("p.add(&run, i)", "p.add(i)"));
+    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("`add` takes 2 arguments"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
 fn allocator_tokens_cannot_be_forged_or_reindexed() {
     let w = Workspace::new();
     let source = r#"use foundation::corp::{Born, SystemFresh};
