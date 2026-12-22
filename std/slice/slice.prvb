@@ -4067,37 +4067,343 @@ pub fn is_sorted_by_key<T: Copy, K: PartialOrd, F: Mapper<T, Output = K, Needs =
     true
 }
 
-// Seek the first greater element. Its predecessor is the last possible
-// match. Check equality separately to give callers a usable witness.
-pub fn binary_search<T: Ord + PartialEq>(s: &[T], key: &T) -> (found: bool, i: usize)
-    gives(@(i <= s.len()), @(found ==> i < s.len()), @(found ==> i < s.len() ==> s[i] == key))
+use std::logical::{False, TotalOrder};
+
+logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @(p) {
+    let z: @(j === 0) = _;
+    let e: @(k < 0) = _;
+    let no: @(False) = _;
+    _
+}
+
+fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
+    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+{
+    match x.cmp(&y) {
+        Ordering::Less => true,
+        Ordering::Equal => true,
+        Ordering::Greater => false,
+    }
+}
+
+// Extend the proof for the prefix using one adjacent comparison.
+pub fn check_sorted<T: ?Discard + Model + Ord>(s: &[T]) -> (ok: bool)
+    gives(
+        @(
+            ok
+                <==> (
+                    forall |j: Nat|
+                        j < s.len()
+                            ==> forall |k: Nat|
+                                k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                )
+        ),
+    )
+{
+    let mut i = 1usize;
+    let mut pos: @(0 < i) = _;
+    let mut prior: @(
+        forall |j: Nat|
+            j < i
+                ==> j < s.len()
+                    ==> forall |k: Nat|
+                        k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+    ) =
+        |j, h, _b, k, lt, _bk| no_earlier_pair(
+            <ModelOf<T> as TotalOrder>::le(s[k], s[j]),
+            j,
+            k,
+            h,
+            lt,
+        );
+    while i < s.len() {
+        let p = i - 1;
+        let good = ordered(&s[p], &s[i]);
+        if !good {
+            let _no: @(
+                !(
+                    forall |j: Nat|
+                        j < s.len()
+                            ==> forall |k: Nat|
+                                k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                )
+            ) =
+                |
+                    all: @(
+                        forall |j: Nat|
+                            j < s.len()
+                                ==> forall |k: Nat|
+                                    k < j
+                                        ==> k < s.len()
+                                            ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                    ),
+                | {
+                    let known: @(
+                        forall |j: Nat|
+                            j < s.len()
+                                ==> forall |k: Nat|
+                                    k < j
+                                        ==> k < s.len()
+                                            ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                    ) = all;
+                    let _bad = known(model!(i), _, model!(p), _, _);
+                    let _yes = prove!(good);
+                    _
+                };
+            return false;
+        }
+        let step: @(<ModelOf<T> as TotalOrder>::le(s[p], s[i])) = _;
+        let next: @(
+            forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[i])
+        ) =
+            |k, _lt| if decide!(k < p) {
+                |_bk| {
+                    let before = prior(model!(p), _, _, k, _, _);
+                    <ModelOf<T> as TotalOrder>::le_trans(s[k], s[p], s[i], before, step)
+                }
+            } else {
+                transfer_index(
+                    |u: Nat| u < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[u], s[i]),
+                    model!(p),
+                    k,
+                    _,
+                    |_bk| step,
+                )
+            };
+        let extended: @(
+            forall |j: Nat|
+                j < i + 1
+                    ==> j < s.len()
+                        ==> forall |k: Nat|
+                            k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+        ) =
+            |j, _h| if decide!(j < i) {
+                prior(j, _)
+            } else {
+                transfer_index(
+                    |z: Nat| z < s.len()
+                        ==> forall |k: Nat|
+                            k < z ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[z]),
+                    model!(i),
+                    j,
+                    _,
+                    |_b| next,
+                )
+            };
+        i += 1;
+        pos = _;
+        prior = extended;
+    }
+    let _all: @(
+        forall |j: Nat|
+            j < s.len()
+                ==> forall |k: Nat|
+                    k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+    ) =
+        |j, b| prior(j, _, b);
+    true
+}
+
+logic fn exclude_interval(p: Prop, a: Nat, b: Nat, lt: @(a < b), ge: @(b <= a)) -> @(p) {
+    let _bad: @(False) = _;
+    _
+}
+
+// Maintain the two proved partitions outside [lo, hi).
+fn upper<T: ?Discard + Ord + Model>(s: &[T], key: &T) -> (i: usize)
+    needs(
+        sorted: @(
+            forall |j: Nat|
+                j < s.len()
+                    ==> forall |k: Nat|
+                        k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+        ),
+    )
+    gives(
+        @(i <= s.len()),
+        @(forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)),
+    )
 {
     let mut lo = 0usize;
     let mut hi = s.len();
-    let mut left: @(lo <= s.len()) = _;
-    let mut right: @(hi <= s.len()) = _;
+    let mut span: @(lo <= hi) = _;
+    let mut end: @(hi <= s.len()) = _;
+    let mut small: @(
+        forall |k: Nat| k < lo ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) =
+        |k, lt, _b| exclude_interval(
+            <ModelOf<T> as TotalOrder>::le(s[k], key),
+            k,
+            model!(lo),
+            lt,
+            _,
+        );
+    let mut large: @(
+        forall |k: Nat| hi <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) =
+        |k, _ge, b| exclude_interval(!<ModelOf<T> as TotalOrder>::le(s[k], key), k, s.len(), b, _);
     while lo < hi {
         let m = middle(lo, hi);
-        let greater = match key.cmp(&s[m]) {
-            Ordering::Less => true,
-            _ => false,
-        };
-        if greater {
-            hi = m;
-            right = _;
-        } else {
+        let le = ordered(&s[m], &key);
+        if le {
+            let hit: @(<ModelOf<T> as TotalOrder>::le(s[m], key)) = _;
+            let left: @(
+                forall |k: Nat|
+                    k < m + 1 ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+            ) =
+                |k, _lt| if decide!(k < m) {
+                    |_b| {
+                        let before = sorted(model!(m), _, k, _, _);
+                        <ModelOf<T> as TotalOrder>::le_trans(s[k], s[m], key, before, hit)
+                    }
+                } else {
+                    transfer_index(
+                        |z: Nat| z < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[z], key),
+                        model!(m),
+                        k,
+                        _,
+                        |_b| hit,
+                    )
+                };
             lo = m + 1;
-            left = _;
+            small = left;
+            span = _;
+        } else {
+            let miss: @(!<ModelOf<T> as TotalOrder>::le(s[m], key)) =
+                |_h| {
+                    let _yes = prove!(le);
+                    _
+                };
+            let right: @(
+                forall |k: Nat|
+                    m <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+            ) =
+                |k, _ge| if decide!(m < k) {
+                    |_b, bad| {
+                        let after = sorted(k, _, model!(m), _, _);
+                        miss(<ModelOf<T> as TotalOrder>::le_trans(s[m], s[k], key, after, bad))
+                    }
+                } else {
+                    transfer_index(
+                        |z: Nat| z < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[z], key),
+                        model!(m),
+                        k,
+                        _,
+                        |_b| miss,
+                    )
+                };
+            hi = m;
+            large = right;
+            span = _;
+            end = _;
         }
     }
-    if 0 < lo {
-        let i = lo - 1;
-        let same = s[i] == key;
-        if same {
-            return (true, i);
-        }
+    let _above: @(
+        forall |k: Nat| lo <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) =
+        |k, _ge, b| large(k, _, b);
+    lo
+}
+
+fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
+    needs(@(<ModelOf<T> as TotalOrder>::le(x, key)))
+    gives(@(r ==> x == key), @(!r ==> !<ModelOf<T> as TotalOrder>::le(key, x)))
+{
+    match x.cmp(&key) {
+        Ordering::Less => false,
+        Ordering::Equal => true,
+        Ordering::Greater => false,
     }
-    (false, lo)
+}
+
+// The predecessor of the first greater element is the last possible match.
+pub fn binary_search<T: ?Discard + Model + Ord>(s: &[T], key: &T) -> (found: bool, i: usize)
+    needs(
+        sorted: @(
+            forall |j: Nat|
+                j < s.len()
+                    ==> forall |k: Nat|
+                        k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+        ),
+    )
+    gives(
+        @(i <= s.len()),
+        @(found ==> i < s.len()),
+        @(found ==> i < s.len() ==> s[i] == key),
+        @(forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(forall |k: Nat| i < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(
+            !found
+                ==> forall |k: Nat|
+                    k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(key, s[k])
+        ),
+        @(
+            !found
+                ==> forall |k: Nat|
+                    i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+        ),
+    )
+{
+    let cut = upper(&s, &key);
+    let left: @(
+        forall |k: Nat| k < cut ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) = _;
+    let right: @(
+        forall |k: Nat| cut <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) = _;
+    let _hi: @(
+        forall |k: Nat| cut < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+    ) =
+        |k, _h, b| right(k, _, b);
+    if 0 < cut {
+        let p = cut - 1;
+        let h: @(p < cut) = _;
+        let b: @(p < s.len()) = _;
+        let _before: @(<ModelOf<T> as TotalOrder>::le(s[p], key)) = left(model!(p), h, b);
+        let equal = found_at(&s[p], &key);
+        if equal {
+            let _lo: @(
+                forall |k: Nat| k < p ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)
+            ) =
+                |k, _h, b| left(k, _, b);
+            let _hi: @(
+                forall |k: Nat| p < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+            ) =
+                |k, _h, b| right(k, _, b);
+            return (true, p);
+        }
+        let miss: @(!<ModelOf<T> as TotalOrder>::le(key, s[p])) = _;
+        let below: @(
+            forall |k: Nat| k < cut ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(key, s[k])
+        ) =
+            |k, _h| if decide!(k < p) {
+                |_b, bad| {
+                    let before = sorted(model!(p), _, k, _, _);
+                    miss(<ModelOf<T> as TotalOrder>::le_trans(key, s[k], s[p], bad, before))
+                }
+            } else {
+                transfer_index(
+                    |z: Nat| z < s.len() ==> !<ModelOf<T> as TotalOrder>::le(key, s[z]),
+                    model!(p),
+                    k,
+                    _,
+                    |_b| miss,
+                )
+            };
+        return (false, cut);
+    }
+    let _strict: @(
+        forall |k: Nat| k < cut ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(key, s[k])
+    ) =
+        |k, lt, _b| exclude_interval(
+            !<ModelOf<T> as TotalOrder>::le(key, s[k]),
+            k,
+            model!(cut),
+            lt,
+            _,
+        );
+    (false, cut)
 }
 
 pub fn binary_search_by<T: Copy, F: Mapper<T, Output = Ordering, Needs = ()>>(

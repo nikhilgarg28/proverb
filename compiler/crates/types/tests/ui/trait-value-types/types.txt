@@ -7421,82 +7421,239 @@ std/slice/slice.prvb:
   4056:13 i: usize
   4057:13 pos: @(..)
   4059:13 b: K
-  4072:42 s: [T], held by `&`
-  4072:51 key: T, held by `&`
-  4072:64 found: bool
-  4072:77 i: usize
-  4075:13 lo: usize
-  4076:13 hi: usize
-  4077:13 left: @(..)
-  4078:13 right: @(..)
-  4080:13 m: usize
-  4081:13 greater: bool
-  4094:13 i: usize
-  4095:13 same: bool
-  4104:5 s: [T], held by `&`
-  4105:5 compare: F, held by `&mut`
-  4106:7 found: bool
-  4106:20 i: usize
-  4109:13 lo: usize
-  4110:13 hi: usize
-  4111:13 left: @(..)
-  4112:13 right: @(..)
-  4114:13 m: usize
-  4115:13 greater: bool
-  4128:13 i: usize
-  4129:13 same: bool
-  4141:5 s: [T], held by `&`
-  4142:5 key: K, held by `&`
-  4143:5 extract: F, held by `&mut`
-  4144:7 found: bool
-  4144:20 i: usize
-  4147:13 lo: usize
-  4148:13 hi: usize
-  4149:13 left: @(..)
-  4150:13 right: @(..)
-  4152:13 m: usize
-  4153:13 value: K
-  4154:13 greater: bool
-  4167:13 i: usize
-  4168:13 value: K
-  4183:21 self: Natural<T>, held by `&mut`
-  4183:27 x: T, held by `&`
-  4183:34 y: T, held by `&`
-  4188:29 s: [T], held by `&mut`
-  4194:13 natural: Natural<T>
-  4199:55 s: [T], held by `&mut`
-  4199:68 compare: F, held by `&mut`
-  4205:9 original: List<Snap<T>>
-  4206:13 perm: @(..)
-  4207:9 n: usize
-  4208:13 i: usize
-  4209:13 size: @(..)
-  4211:17 j: usize
-  4212:17 valid: @(..)
-  4214:17 prev: usize
-  4215:17 less: bool
-  4220:21 before: List<Snap<T>>
-  4221:21 a: @(..)
-  4222:21 b: @(..)
-  4224:21 after: List<Snap<T>>
-  4225:21 changed: @(..)
-  4226:21 exact: @(..)
-  4229:48 _x: Snap<T>
-  4231:30 _y: Snap<T>
-  4234:43 l: List<Snap<T>>
-  4251:21 self: ByKey<T, K, F>, held by `&mut`
-  4251:27 x: T, held by `&`
-  4251:34 y: T, held by `&`
-  4252:13 a: K
-  4253:13 b: K
-  4259:5 s: [T], held by `&mut`
-  4260:5 key: F
-  4267:13 order: ByKey<T, K, F>
-  4271:38 s: [T], held by `&mut`
-  4280:64 s: [T], held by `&mut`
-  4280:77 compare: F, held by `&mut`
-  4290:5 s: [T], held by `&mut`
-  4291:5 key: F
+  4072:26 p: Prop
+  4072:35 j: Nat
+  4072:43 k: Nat
+  4072:51 h: @(..)
+  4072:64 l: @(..)
+  4073:9 z: @(..)
+  4074:9 e: @(..)
+  4075:9 no: @(..)
+  4079:39 x: T, held by `&`
+  4079:46 y: T, held by `&`
+  4079:57 r: bool
+  4090:48 s: [T], held by `&`
+  4090:61 ok: bool
+  4095:29 j: Nat
+  4097:41 k: Nat
+  4103:13 i: usize
+  4104:13 pos: @(..)
+  4105:13 prior: @(..)
+  4106:17 j: Nat
+  4109:33 k: Nat
+  4112:10 j: Nat
+  4112:13 h: @(..)
+  4112:16 _b: _
+  4112:20 k: Nat
+  4112:23 lt: @(..)
+  4112:27 _bk: _
+  4120:13 p: usize
+  4121:13 good: bool
+  4123:17 _no: @(..)
+  4125:29 j: Nat
+  4127:41 k: Nat
+  4132:21 all: @(..)
+  4141:25 known: @(..)
+  4142:33 j: Nat
+  4144:45 k: Nat
+  4149:25 _bad: @(..)
+  4150:25 _yes: @(..)
+  4155:13 step: @(..)
+  4156:13 next: @(..)
+  4157:21 k: Nat
+  4159:14 k: Nat
+  4159:17 _lt: _
+  4160:18 _bk: _
+  4161:25 before: @(..)
+  4166:22 u: Nat
+  4170:22 _bk: _
+  4173:13 extended: @(..)
+  4174:21 j: Nat
+  4177:37 k: Nat
+  4180:14 j: Nat
+  4180:17 _h: _
+  4184:22 z: Nat
+  4185:37 k: Nat
+  4190:22 _b: _
+  4197:9 _all: @(..)
+  4198:17 j: Nat
+  4200:29 k: Nat
+  4203:10 j: _
+  4203:13 b: _
+  4207:27 p: Prop
+  4207:36 a: Nat
+  4207:44 b: Nat
+  4207:52 lt: @(..)
+  4207:66 ge: @(..)
+  4208:9 _bad: @(..)
+  4213:37 s: [T], held by `&`
+  4213:46 key: T, held by `&`
+  4213:59 i: usize
+  4215:9 sorted: @(..)
+  4216:21 j: Nat
+  4218:33 k: Nat
+  4224:19 k: Nat
+  4225:19 k: Nat
+  4228:13 lo: usize
+  4229:13 hi: usize
+  4230:13 span: @(..)
+  4231:13 end: @(..)
+  4232:13 small: @(..)
+  4233:17 k: Nat
+  4235:10 k: Nat
+  4235:13 lt: @(..)
+  4235:17 _b: _
+  4242:13 large: @(..)
+  4243:17 k: Nat
+  4245:10 k: Nat
+  4245:13 _ge: _
+  4245:18 b: @(..)
+  4247:13 m: usize
+  4248:13 le: bool
+  4250:17 hit: @(..)
+  4251:17 left: @(..)
+  4252:25 k: Nat
+  4255:18 k: Nat
+  4255:21 _lt: _
+  4256:22 _b: _
+  4257:29 before: @(..)
+  4262:26 z: Nat
+  4266:26 _b: _
+  4273:17 miss: @(..)
+  4274:18 _h: _
+  4275:25 _yes: @(..)
+  4278:17 right: @(..)
+  4279:25 k: Nat
+  4282:18 k: usize
+  4282:21 _ge: _
+  4283:22 _b: _
+  4283:26 bad: @(..)
+  4284:29 after: @(..)
+  4289:26 z: Nat
+  4293:26 _b: _
+  4302:9 _above: @(..)
+  4303:17 k: Nat
+  4305:10 k: _
+  4305:13 _ge: _
+  4305:18 b: _
+  4309:40 x: T, held by `&`
+  4309:47 key: T, held by `&`
+  4309:60 r: bool
+  4321:49 s: [T], held by `&`
+  4321:58 key: T, held by `&`
+  4321:71 found: bool
+  4321:84 i: usize
+  4323:9 sorted: @(..)
+  4324:21 j: Nat
+  4326:33 k: Nat
+  4334:19 k: Nat
+  4335:19 k: Nat
+  4338:29 k: Nat
+  4343:29 k: Nat
+  4348:9 cut: usize
+  4349:9 left: @(..)
+  4350:17 k: Nat
+  4352:9 right: @(..)
+  4353:17 k: Nat
+  4355:9 _hi: @(..)
+  4356:17 k: Nat
+  4358:10 k: _
+  4358:13 _h: _
+  4358:17 b: _
+  4360:13 p: usize
+  4361:13 h: @(..)
+  4362:13 b: @(..)
+  4363:13 _before: @(..)
+  4364:13 equal: bool
+  4366:17 _lo: @(..)
+  4367:25 k: Nat
+  4369:18 k: _
+  4369:21 _h: _
+  4369:25 b: _
+  4370:17 _hi: @(..)
+  4371:25 k: Nat
+  4373:18 k: _
+  4373:21 _h: _
+  4373:25 b: _
+  4376:13 miss: @(..)
+  4377:13 below: @(..)
+  4378:21 k: Nat
+  4380:14 k: Nat
+  4380:17 _h: _
+  4381:18 _b: _
+  4381:22 bad: @(..)
+  4382:25 before: @(..)
+  4387:22 z: Nat
+  4391:22 _b: _
+  4396:9 _strict: @(..)
+  4397:17 k: Nat
+  4399:10 k: Nat
+  4399:13 lt: @(..)
+  4399:17 _b: _
+  4410:5 s: [T], held by `&`
+  4411:5 compare: F, held by `&mut`
+  4412:7 found: bool
+  4412:20 i: usize
+  4415:13 lo: usize
+  4416:13 hi: usize
+  4417:13 left: @(..)
+  4418:13 right: @(..)
+  4420:13 m: usize
+  4421:13 greater: bool
+  4434:13 i: usize
+  4435:13 same: bool
+  4447:5 s: [T], held by `&`
+  4448:5 key: K, held by `&`
+  4449:5 extract: F, held by `&mut`
+  4450:7 found: bool
+  4450:20 i: usize
+  4453:13 lo: usize
+  4454:13 hi: usize
+  4455:13 left: @(..)
+  4456:13 right: @(..)
+  4458:13 m: usize
+  4459:13 value: K
+  4460:13 greater: bool
+  4473:13 i: usize
+  4474:13 value: K
+  4489:21 self: Natural<T>, held by `&mut`
+  4489:27 x: T, held by `&`
+  4489:34 y: T, held by `&`
+  4494:29 s: [T], held by `&mut`
+  4500:13 natural: Natural<T>
+  4505:55 s: [T], held by `&mut`
+  4505:68 compare: F, held by `&mut`
+  4511:9 original: List<Snap<T>>
+  4512:13 perm: @(..)
+  4513:9 n: usize
+  4514:13 i: usize
+  4515:13 size: @(..)
+  4517:17 j: usize
+  4518:17 valid: @(..)
+  4520:17 prev: usize
+  4521:17 less: bool
+  4526:21 before: List<Snap<T>>
+  4527:21 a: @(..)
+  4528:21 b: @(..)
+  4530:21 after: List<Snap<T>>
+  4531:21 changed: @(..)
+  4532:21 exact: @(..)
+  4535:48 _x: Snap<T>
+  4537:30 _y: Snap<T>
+  4540:43 l: List<Snap<T>>
+  4557:21 self: ByKey<T, K, F>, held by `&mut`
+  4557:27 x: T, held by `&`
+  4557:34 y: T, held by `&`
+  4558:13 a: K
+  4559:13 b: K
+  4565:5 s: [T], held by `&mut`
+  4566:5 key: F
+  4573:13 order: ByKey<T, K, F>
+  4577:38 s: [T], held by `&mut`
+  4586:64 s: [T], held by `&mut`
+  4586:77 compare: F, held by `&mut`
+  4596:5 s: [T], held by `&mut`
+  4597:5 key: F
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure

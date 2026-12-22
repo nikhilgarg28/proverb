@@ -407,7 +407,23 @@ fn bad<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
         }
         0
     }""",
-    "fn bad(s: &[u32], k: &u32) -> u32 { let (_ok,i) = binary_search(&s,&k); s[i] }",
+    "fn bad(s: &[u32], k: &u32) { let (_ok, _i) = binary_search(&s, &k); }",
+    """fn bad(k: &u32) {
+        let xs = [2u32, 1u32];
+        let (_ok, _i) = binary_search(&xs[..], &k);
+    }""",
+    """fn bad(s: &[u32], k: &u32) -> u32 {
+        if !check_sorted(&s) { return 0; }
+        let (_ok, i) = binary_search(&s, &k);
+        s[i]
+    }""",
+    """fn bad(s: &[u32], k: &u32) {
+        if !check_sorted(&s) { return; }
+        let (ok, i) = binary_search(&s, &k);
+        if ok {
+            let _first: @(forall |j: Nat| j < i ==> j < s.len() ==> !(s[j] == k)) = _;
+        }
+    }""",
     "fn bad(s: &mut [u32]) gives(@(final!(s) === s)) { sort(&mut s); }",
     """use std::slice::permutation;
     fn bad(s: &mut [u32]) needs(@(0 < s.len()))

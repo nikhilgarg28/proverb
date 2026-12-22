@@ -940,11 +940,13 @@ fn binary_search_on_options_and_results_agrees_with_rust() {
 
     let mut program = String::from(
         r#"
-use std::slice::binary_search;
+use std::slice::{binary_search, check_sorted};
 
 fn main() -> u32 {
     let options: [Option<u8>; 3] = [None, Some(2), Some(4)];
     let results: [Result<u8, u8>; 4] = [Ok(2), Ok(4), Err(1), Err(3)];
+    if !check_sorted(&options[..]) { return 98; }
+    if !check_sorted(&results[..]) { return 99; }
 "#,
     );
     let mut case = 0;
