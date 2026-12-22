@@ -1447,12 +1447,15 @@ fn inspect(x: u8) {
 logic fn next(x: Nat) -> Nat { x }
 fn pair() -> (a: Nat, b: Nat, p: Packet<{next(a)}>) {
     loop {}
+}
+fn receive() {
+    let (first, second, packet) = pair();
 }"#;
         for (text, index) in [
             (source.to_owned(), 1),
             (source.replace("next(a)", "next(b)"), 0),
         ] {
-            let (mut st, p) = unfilled_example(&text);
+            let (mut st, p) = checked_example(&text).unwrap();
             let (_, sig) = p
                 .fns
                 .iter()

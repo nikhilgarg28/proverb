@@ -1340,7 +1340,7 @@ impl Env {
             let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
             let contract = Bindings::new(d, f).contract;
             let mut s = logic::Scope::new(&contract, &modeled, &names);
-            if let Ok(ty) = Types::new(&env, d).ty_in(st, d.node, f.ret, Some(&mut s)) {
+            if let Ok(ty) = Types::new(&env, d).result_ty(st, d.node, f, &mut s) {
                 let params = runtime
                     .iter()
                     .map(|p| names[p.local.0 as usize].clone())
@@ -5462,6 +5462,35 @@ impl Types<'_> {
         })
     }
 
+    // Use one result telescope for both the declaration and the temporary
+    // receiving a call. Compound indices must be instantiated in both.
+    fn result_ty(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        f: &t::FnDecl,
+        scope: &mut logic::Scope,
+    ) -> R<c::Ty> {
+        let mut ty = self.ty_in(st, node, f.ret, Some(scope))?;
+        // A direct tuple index uses $component0.j. A compound
+        // expression such as next(a) still refers to the earlier
+        // result by its local name. Scope it at the same depth.
+        if let c::Ty::Tuple { elems, .. } = &mut ty
+            && elems.len() == f.result_parts.len()
+        {
+            for (i, elem) in elems.iter_mut().enumerate().skip(1) {
+                let earlier = f.result_parts[..i]
+                    .iter()
+                    .rev()
+                    .enumerate()
+                    .map(|(j, id)| (st.sym(&scope.names[id.0 as usize]), j as u32))
+                    .collect::<Vec<_>>();
+                *elem = bind_ty(st, elem.clone(), &earlier, 0);
+            }
+        }
+        Ok(ty)
+    }
+
     /// A tuple type whose components name one another
     /// (`types.tuple.dependent`): component `i` mentions component
     /// `j < i` as the bound variable `i - 1 - j`, and a tuple within it
@@ -5918,26 +5947,7 @@ impl Types<'_> {
                 t::Mode::Val => c::FnResult::Owned {
                     ty: match split {
                         Some(layout) => layout.runtime_type(self, st, node)?,
-                        None => {
-                            let mut ty = self.ty_in(st, node, f.ret, Some(&mut in_sig))?;
-                            // A direct tuple index uses $component0.j. A compound
-                            // expression such as next(a) still refers to the earlier
-                            // result by its local name. Scope it at the same depth.
-                            if let c::Ty::Tuple { elems, .. } = &mut ty
-                                && elems.len() == f.result_parts.len()
-                            {
-                                for (i, elem) in elems.iter_mut().enumerate().skip(1) {
-                                    let earlier = f.result_parts[..i]
-                                        .iter()
-                                        .rev()
-                                        .enumerate()
-                                        .map(|(j, id)| (st.sym(&names[id.0 as usize]), j as u32))
-                                        .collect::<Vec<_>>();
-                                    *elem = bind_ty(st, elem.clone(), &earlier, 0);
-                                }
-                            }
-                            ty
-                        }
+                        None => self.result_ty(st, node, f, &mut in_sig)?,
                     },
                 },
                 _ if !f.ret_places.is_empty() => {
