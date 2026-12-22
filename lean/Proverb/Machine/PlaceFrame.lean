@@ -101,6 +101,32 @@ def checked {S : Setting} {c : Nat} {t : S.Vs.Ty} {a : Loc} {A P : Type}
   frame p v := (frame_keeps (same p v)).2
   write := store
 
+/-- Evidence about a nested place is erased. Its proposition can depend
+on the old contents, so the setter must provide a new proof. No such
+rule applies to a data field, even when that field is logical. -/
+def withEvidence {S : Setting} {c : Nat} {t : S.Vs.Ty} {a : Loc} {A P : Type}
+    (place : TypedPlaceMut S c t a A P) (valid : P → Prop)
+    (restore : ∀ p : Subtype valid, ∀ x, valid (place.set p.val x)) :
+    TypedPlaceMut S c t a A (Subtype valid) where
+  read := {
+    stakes := fun p => place.read.stakes p.val
+    ready := fun p => place.read.ready p.val
+    value := fun p => place.read.value p.val
+    load_ok := fun p => place.read.load_ok p.val }
+  repr := place.repr
+  typed := place.typed
+  set p x := ⟨place.set p.val x, restore p x⟩
+  ready p := place.ready p.val
+  result p := place.result p.val
+  frame p := place.frame p.val
+  write p := place.write p.val
+
+/-- Box's initialized wrapper restores readiness at the updated slot. -/
+def initialized {S : Setting} {c : Nat} {t : S.Vs.Ty} {a : Loc} {A P : Type}
+    (place : TypedPlaceMut S c t a A P) :
+    TypedPlaceMut S c t a A (Subtype place.read.ready) :=
+  withEvidence place place.read.ready (fun p => place.ready p.val)
+
 /-- A snapshot in an erased field alone carries no permission, even
 if its type is itself a claim. -/
 theorem snapshot_only (x : Claim F) :

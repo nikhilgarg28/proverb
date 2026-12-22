@@ -49,7 +49,23 @@ impl Projection {
     ) -> bool {
         match (self, other) {
             (Self::Claim(_), Self::Claim(_)) | (Self::Erased, Self::Erased) => true,
-            (Self::Keep(t, x), Self::Keep(u, y)) => k.conv_ty(st, l, t, u) && k.same(st, l, x, y),
+            (Self::Keep(t, x), Self::Keep(u, y)) => {
+                if k.conv_ty(st, l, t, u) && k.same(st, l, x, y) {
+                    return true;
+                }
+                // A wrapper can carry evidence about a nested claim (e.g.
+                // Initialized.full). The new slot needs its own evidence.
+                // This is proof restoration, not equality between proofs
+                // of different propositions. Prop-valued data, snapshots
+                // and all other logical state still require conversion.
+                let (Ty::Logical { ty: a }, Ty::Logical { ty: b }) = (t, u) else {
+                    return false;
+                };
+                k.proof_type(st, l, a)
+                    && k.proof_type(st, l, b)
+                    && k.has_type(st, l, x, a)
+                    && k.has_type(st, l, y, b)
+            }
             (Self::Record { ty: t, fields: xs }, Self::Record { ty: u, fields: ys }) => {
                 k.conv_ty(st, l, t, u)
                     && xs.len() == ys.len()
@@ -264,6 +280,33 @@ mod tests {
         let mut env = Env::empty(64);
         env.memory_bound = Some(("book".into(), "index".into(), "ledger::Ticket".into()));
         env
+    }
+
+    #[test]
+    fn nested_evidence_is_rechecked_at_the_new_index() {
+        let mut st = c::new_store();
+        let k = Kernel::new(&mut st, c::prelude());
+        let nat = mk::c(&mut st, "Nat", &[]);
+        let zero = mk::nat(&mut st, 0);
+        let one = mk::nat(&mut st, 1);
+        let old = c::kernel::eq(&mut st, nat, zero, zero);
+        let new = c::kernel::eq(&mut st, nat, one, one);
+        let first = c::kernel::refl(&mut st, nat, zero);
+        let second = c::kernel::refl(&mut st, nat, one);
+        let keep = |t, v| {
+            Projection::Keep(
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: t },
+                },
+                v,
+            )
+        };
+        assert!(keep(old, first).same_frame(&keep(new, second), &k, &mut st, &[]));
+        assert!(!keep(old, first).same_frame(&keep(new, first), &k, &mut st, &[]));
+        assert!(!keep(old, second).same_frame(&keep(new, second), &k, &mut st, &[]));
+        let prop = mk::sort(&mut st, 0);
+        assert!(!keep(prop, old).same_frame(&keep(prop, new), &k, &mut st, &[]));
+        assert!(!keep(nat, zero).same_frame(&keep(nat, one), &k, &mut st, &[]));
     }
 
     #[test]
