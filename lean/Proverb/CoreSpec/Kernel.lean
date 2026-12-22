@@ -1353,6 +1353,14 @@ structure Impl where
   meets each bound the trait declares on it, in the trait's order
   (`core.check.evidence`). -/
   assocEvidence : List (String × List Ev) := []
+  /-- For each member it gives its own function in place of a default that
+  asks more of an associated type: for each hidden type parameter of the
+  member, fixed to a projection whose receiver does not meet its trait by
+  this implementation or by a bound of the member, the evidence by which the
+  receiver does. The function's signature is compared at the types these
+  give. One left out leaves its projection as written
+  (`core.check.evidence`). -/
+  memberEvidence : List (String × List (String × Ev)) := []
 
 /-- The evidence that an implementation's receiver meets its trait, at the
 implementation's own parameters and indices, each bound of a parameter by
@@ -3820,6 +3828,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
           let evs := ("Self", [i.selfEv]) :: ownEv
           let mut types := ("Self", i.ty) :: t.params.zip i.args
           let ps := ((t.defaults.lookup m).bind (fun g => P.sigs.lookup g)).map (·.typeParams) |>.getD []
+          let given := (i.memberEvidence.lookup m).getD []
           for (u, v) in msig.typeParams.zip fs.typeParams do
             let mut value : Ty := .param v.name
             if u.name.startsWith "$where" then
@@ -3828,8 +3837,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
                 for (b, k) in q.bounds.zipIdx do
                   for (name, ty) in b.bindings do
                     if ty == .param u.name then
-                      value := .assoc b.trait name (recv :: b.args.map (·.subst types id id)) []
-                        (((evs.lookup q.name).bind (·[k]?)).toList)
+                      let args := b.args.map (·.subst types id id)
+                      let own := (evs.lookup q.name).bind (·[k]?)
+                      if own.isNone then
+                        if let some e := given.lookup u.name then
+                          unless checkEvidence Pi e (normTy Pi recv) { trait := b.trait, args } do
+                            throw (err "core.check.evidence" s!"the evidence of {f} for a projection does not prove {b.trait}")
+                      value := .assoc b.trait name (recv :: args) []
+                        (own <|> given.lookup u.name).toList
             types := types ++ [(u.name, value)]
           let exp := substSig Pi types
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)

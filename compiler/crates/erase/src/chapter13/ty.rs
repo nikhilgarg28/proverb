@@ -356,9 +356,8 @@ impl Cx<'_> {
         let me = Ty::Param {
             name: p.name.clone(),
         };
-        let at = |c: &c::Bound| {
-            c.r#trait == b.r#trait && super::bound_at(self, c, &vec![]).args == b.args
-        };
+        let at =
+            |c: &c::Bound| c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args;
         let (k, via) = self.impls().path_to(&me, &p.bounds, &at)?;
         let mut e = es.get(k)?.clone();
         for j in via {

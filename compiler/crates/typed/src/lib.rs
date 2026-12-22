@@ -443,6 +443,13 @@ pub struct ImplDecl {
     /// class, say) and has no evidence (`core.check.evidence`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_impls: Vec<(String, Vec<TraitMet>)>,
+    /// For each member whose default asks more of an associated type and
+    /// which this implementation gives its own function: what meets the
+    /// trait of each projection a hidden type parameter `$whereN` of the
+    /// member is fixed to, by N, where its receiver is not `Self`
+    /// (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_impls: Vec<(String, Vec<(u32, ImplRef)>)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,

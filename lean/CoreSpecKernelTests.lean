@@ -241,8 +241,10 @@ def main : IO UInt32 := do
     -- if that type satisfies all of the method's own bounds; nor leave out
     -- the evidence for what the default asks beyond the trait.
     let hidden : TyParam := { name := "$where0" }
-    let source : TraitDecl := { name := "Source", interface := .var "source", assocs := ["Value"],
-      members := [("get", { typeParams := [hidden] })], defaults := [("get", "defaultGet")] }
+    let member : FnSig KTm KTy := { typeParams := [hidden] }
+    let source : TraitDecl :=
+      { name := "Source", interface := .var "source", assocs := ["Value"], members := [("get", member)],
+        defaults := [("get", "defaultGet")] }
     let own : Bound := { trait := "Source", bindings := [("Value", .param "$where0")] }
     let get (more : List Bound) : FnSig KTm KTy :=
       { typeParams := [{ name := "Self", maybeLinear := true, bounds := own :: more }, hidden] }

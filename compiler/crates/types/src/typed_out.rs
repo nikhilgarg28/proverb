@@ -401,6 +401,24 @@ pub fn emit_impl(
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
+    let mut member_met = Vec::new();
+    if let Some((Def::Item(interface), _)) = &imp.interface
+        && let Some(tr) = sigs.traits.get(interface)
+    {
+        for m in &tr.methods {
+            let member = &sigs.fns[m.0 as usize];
+            if imp
+                .methods
+                .iter()
+                .any(|g| sigs.fns[g.0 as usize].name == member.name)
+            {
+                let met = crate::founded::member_evidence(sigs, &mut store, id, member);
+                if !met.is_empty() {
+                    member_met.push((member.name.clone(), met));
+                }
+            }
+        }
+    }
     let empty = Body {
         local: store.into_local(),
         ..Body::default()
@@ -545,6 +563,14 @@ pub fn emit_impl(
         }
         assoc_impls.push((name.clone(), refs));
     }
+    let mut member_impls = Vec::new();
+    for (name, met) in &member_met {
+        let refs = met
+            .iter()
+            .map(|(n, found)| Ok((*n, e.impl_ref(decl, found)?)))
+            .collect::<R<Vec<_>>>()?;
+        member_impls.push((name.clone(), refs));
+    }
     e.type_impls(decl, &extra)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
@@ -555,6 +581,7 @@ pub fn emit_impl(
         where_impls,
         super_impls,
         assoc_impls,
+        member_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -2247,6 +2274,38 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// What meets each of a declaration's `bounds`, given in their order,
+    /// as its typed tree lists them: by type parameter, the `projected`
+    /// types a function's bounds are on after those it declares, and each
+    /// parameter's in the order written (`Self::type_params`). A `where`
+    /// clause can bound an earlier parameter after a later one.
+    fn impl_refs<'c>(
+        &mut self,
+        at: Node<'_>,
+        bounds: &[crate::items::TraitApplication],
+        projected: &[Ty],
+        met: impl ExactSizeIterator<Item = &'c CallImpl>,
+    ) -> R<Vec<t::ImplRef>> {
+        if met.len() != bounds.len() {
+            return unsupported(at, "a requirement met by none of the bounds declared");
+        }
+        let mut order: Vec<_> = bounds.iter().zip(met).collect();
+        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
+            Kind::Param(i) => (0, i as usize),
+            _ => (
+                1,
+                projected
+                    .iter()
+                    .position(|p| *p == b.receiver)
+                    .unwrap_or(projected.len()),
+            ),
+        });
+        order
+            .into_iter()
+            .map(|(_, c)| self.impl_ref(at, c))
+            .collect()
+    }
+
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
@@ -2256,7 +2315,9 @@ impl<'a> Emit<'a> {
             }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
-                let generics = &self.sigs.impls[id.0 as usize].generics;
+                let crate::items::ImplSig {
+                    generics, bounds, ..
+                } = &self.sigs.impls[id.0 as usize];
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2275,10 +2336,7 @@ impl<'a> Emit<'a> {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-                    impls: nested
-                        .iter()
-                        .map(|c| self.impl_ref(at, c))
-                        .collect::<R<Vec<_>>>()?,
+                    impls: self.impl_refs(at, bounds, &[], nested.iter())?,
                 }
             }
         })
@@ -2404,10 +2462,8 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Hole,
             });
         }
-        let impls = found
-            .iter()
-            .map(|c| self.impl_ref(n, c))
-            .collect::<R<Vec<_>>>()?;
+        let projected = crate::items::projected(self.sigs, sig);
+        let impls = self.impl_refs(n, &sig.bounds, &projected, found.iter())?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic

@@ -1566,6 +1566,15 @@ pub struct Impl {
     /// (`core.check.evidence`).
     #[serde(default)]
     pub assoc_evidence: Vec<(String, Vec<Ev>)>,
+    /// For each member it gives its own function in place of a default that
+    /// asks more of an associated type: for each hidden type parameter of
+    /// the member, fixed to a projection whose receiver does not meet its
+    /// trait by this implementation or by a bound of the member, the
+    /// evidence by which the receiver does. The function's signature is
+    /// compared at the types these give. One left out leaves its projection
+    /// as written (`core.check.evidence`).
+    #[serde(default)]
+    pub member_evidence: Vec<(String, Vec<(String, Ev)>)>,
 }
 
 /// The kernel's prelude as the Lean model exports it

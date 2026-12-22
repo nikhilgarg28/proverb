@@ -1791,6 +1791,33 @@ def dropCases : List TraitCase :=
       fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
       impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)]
                             assocEvidence := evs }] }
+  -- `trait Holder { type Part; fn pass(&self, x: <Self::Part as Flag>::Out)
+  -- -> <Self::Part as Flag>::Out where Self::Part: Flag { x } }`, whose
+  -- member takes each projection as a hidden type parameter, and
+  -- `impl Holder for bool { type Part = Pair; fn pass(&self, x: bool) .. }`:
+  -- what the override's types are is told by the evidence for `Pair: Flag`.
+  let nested (name : String) (evs : List (String × List (String × Ev))) (expect : String)
+      (result : Ty := .bool) : TraitCase :=
+    let passSig (ps : List TyParam) (self out : Ty) : Sig :=
+      { typeParams := ps, params := [("self", .shr, self), ("x", .val, out)], ret := .owned out }
+    let hidden : List TyParam := [{ name := "$where0" }, { name := "$where1" }]
+    let asked : List TyParam :=
+      [{ name := "$where0", bounds := [{ trait := "Flag", bindings := [("Out", .param "$where1")] }] },
+       { name := "$where1" }]
+    let self : TyParam :=
+      { name := "Self", maybeLinear := true
+        bounds := [{ trait := "Holder", bindings := [("Part", .param "$where0")] }] }
+    { name, sig := concreteSig, body := getOf pair "p", expect
+      traits := [{ name := "Holder", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Part"]
+                   members := [("pass", passSig asked (.param "Self") (.param "$where1"))]
+                   defaults := [("pass", "dflt_pass")] }]
+      fns := [("pair_get", pairGetSig), ("dflt_pass", passSig (self :: asked) (.param "Self") (.param "$where1")),
+        ("bool_pass", passSig hidden .bool result)]
+      bodies := [("pair_get", pairGetBody), ("dflt_pass", .ret (.move (loc "x")) []),
+        ("bool_pass", .ret (.copy (loc "x")) [])]
+      impls := [flagImpl, { name := "holder_bool", ty := .bool, trait := "Holder", witness := star
+                            assocTys := [("Part", pair)], members := [("pass", "bool_pass")]
+                            memberEvidence := evs }] }
   let useOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
     { name, traits := [familyDecl], impls := [], expect
       sig := { boundSig ["Family"] with params := [("x", .val, .bool)] }
@@ -1823,6 +1850,11 @@ def dropCases : List TraitCase :=
     supply "an associated value with no evidence for its bound" pair "core.check.evidence" [],
     supply "an associated value whose evidence proves another trait" pair "core.check.evidence"
       [("Out", [.impl "strict_pair" [] [] []])],
+    nested "an override at the types its evidence gives" [("pass", [("$where1", flagEv pair)])] "ok",
+    nested "an override with no evidence for a projection it names" [] "core.check.trait",
+    nested "an override whose evidence is for another trait" [("pass", [("$where1", .impl "holder_bool" [] [] [])])] "core.check.evidence",
+    nested "an override at a type its evidence does not give" [("pass", [("$where1", flagEv pair)])] "core.check.trait"
+      (result := u8),
     useOut "a projected type carrying its bound" bounded "ok",
     useOut "a projected type with no declared bound" (family false) "core.check.evidence",
     projection "a default Discard projection dropped" false "ok",

@@ -4848,7 +4848,9 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
     }
 }
 
-/// Recover the associated type fixed by a hidden method parameter.
+/// Recover the associated type fixed by a hidden method parameter: its
+/// projection, by the evidence `evs` has for its receiver, else by `given`,
+/// and what `given` then has to prove, its receiver and bound.
 /// Earlier projections are already in `types`, so the same operation
 /// handles a chain of bindings rooted at Self or a trait argument.
 fn projected_param(
@@ -4856,7 +4858,8 @@ fn projected_param(
     param: &str,
     types: &[(String, Ty)],
     evs: &[(String, Vec<super::Ev>)],
-) -> Option<Ty> {
+    given: Option<&super::Ev>,
+) -> Option<(Ty, Option<(Ty, super::Bound)>)> {
     if !param.starts_with("$where") {
         return None;
     }
@@ -4867,23 +4870,28 @@ fn projected_param(
         };
         for (k, b) in q.bounds.iter().enumerate() {
             for (name, ty) in &b.bindings {
-                if matches!(ty, Ty::Param {name} if name == param) {
-                    value = Some(Ty::Assoc {
-                        r#trait: b.r#trait.clone(),
-                        name: name.clone(),
-                        args: std::iter::once(recv.clone())
-                            .chain(b.args.iter().map(|a| a.subst_types(types)))
-                            .collect(),
-                        indices: vec![],
-                        evidence: super::Evidence(
-                            lookup(evs, q.name.as_str())
-                                .and_then(|es| es.get(k))
-                                .cloned()
-                                .into_iter()
-                                .collect(),
-                        ),
-                    });
+                if !matches!(ty, Ty::Param {name} if name == param) {
+                    continue;
                 }
+                let args: Vec<Ty> = b.args.iter().map(|a| a.subst_types(types)).collect();
+                let own = lookup(evs, q.name.as_str()).and_then(|es| es.get(k));
+                let proves = (own.is_none() && given.is_some()).then(|| {
+                    let bound = super::Bound {
+                        r#trait: b.r#trait.clone(),
+                        args: args.clone(),
+                        indices: vec![],
+                        bindings: vec![],
+                    };
+                    (recv.clone(), bound)
+                });
+                let ty = Ty::Assoc {
+                    r#trait: b.r#trait.clone(),
+                    name: name.clone(),
+                    args: std::iter::once(recv.clone()).chain(args).collect(),
+                    indices: vec![],
+                    evidence: super::Evidence(own.or(given).cloned().into_iter().collect()),
+                };
+                value = Some((ty, proves));
             }
         }
     }
@@ -5237,17 +5245,29 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             }));
             let default = lookup(&t.defaults, m.as_str())
                 .and_then(|g| k.sig(st, &super::Callee::Fn { g: g.clone() }, &[]));
+            // Substitution also selects conditional witnesses, so the
+            // implementation's bounds must already be in scope here.
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
+            let given = lookup(&i.member_evidence, m.as_str());
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
-                let value = default.as_ref()
-                    .and_then(|d| projected_param(d, &u.name, &types, &evs))
-                    .unwrap_or_else(|| Ty::Param { name: v.name.clone() });
+                let given = given.and_then(|es| lookup(es, u.name.as_str()));
+                let fixed = default.as_ref()
+                    .and_then(|d| projected_param(d, &u.name, &types, &evs, given));
+                let value = match fixed {
+                    None => Ty::Param { name: v.name.clone() },
+                    Some((value, proves)) => {
+                        if let (Some(e), Some((recv, b))) = (given, &proves) {
+                            let recv = under.norm_ty(st, recv);
+                            need!(under.impls().check_evidence(st, e, &recv, b), Rule::CheckEvidence,
+                                "the evidence of {f} for a projection does not prove {}", b.r#trait);
+                        }
+                        value
+                    }
+                };
                 types.push((u.name.clone(), value));
             }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
-            // Substitution also selects conditional witnesses, so the
-            // implementation's bounds must already be in scope here.
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             let exp = under.subst_sig(
                 st,
                 &types,

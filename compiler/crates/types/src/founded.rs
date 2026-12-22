@@ -1124,6 +1124,60 @@ pub(crate) fn projection_evidence(
     solver.evidence(store, &goal, 0)
 }
 
+/// What meets the trait of each projection that a hidden type parameter of
+/// the trait member `member` is fixed to ([`crate::items::projected`]), at
+/// the implementation `id`, by the parameter's position. One whose receiver
+/// is a parameter needs none (Core has it from the implementation itself or
+/// from a bound), and one not met is left out: the implementation is valid
+/// without it, and only the default needed it (`core.check.evidence`).
+pub(crate) fn member_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+    member: &crate::items::FnSig,
+) -> Vec<(u32, crate::check::CallImpl)> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    // the projection's trait, receiver and arguments, where it is of an
+    // associated type of the head
+    let of_head = |store: &crate::ty::Types<'_>, t: Ty| {
+        let Kind::Associated(item, _, args) = store.kind(t) else {
+            return None;
+        };
+        let parts = store.list(args).to_vec();
+        let mut root = *parts.first()?;
+        if matches!(store.kind(root), Kind::Param(_)) {
+            return None;
+        }
+        while let Kind::Associated(_, _, args) = store.kind(root) {
+            root = *store.list(args).first()?;
+        }
+        match store.kind(root) {
+            Kind::Param(i) if i as usize >= head.len() => None,
+            _ => Some((item, parts)),
+        }
+    };
+    let mut out = vec![];
+    for (n, t) in crate::items::projected(sigs, member)
+        .into_iter()
+        .enumerate()
+    {
+        let Some((item, parts)) = of_head(store, t) else {
+            continue;
+        };
+        let parts: Vec<Ty> = parts.iter().map(|p| store.subst(*p, &head)).collect();
+        if let Some(met) = projection_evidence(sigs, store, Some(id), &imp.bounds, item, &parts) {
+            out.push((n as u32, met));
+        }
+    }
+    out
+}
+
 /// What meets each supertrait, transitively, of the trait an
 /// implementation implements, at its receiver and arguments, under its
 /// bounds: the implementation carries that evidence

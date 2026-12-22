@@ -2206,11 +2206,22 @@ fn elaborate_with_reads(
                     assoc_evidence.push((n.clone(), evs));
                 }
             }
+            // the evidence that fixes the projections among the hidden type
+            // parameters of a member it gives in place of a default
+            let mut member_evidence = vec![];
+            for (m, refs) in &i.member_impls {
+                let mut evs = vec![];
+                for (n, r) in refs {
+                    evs.push((format!("$where{n}"), tys.evidence(st, d.node, r)?));
+                }
+                member_evidence.push((m.clone(), evs));
+            }
             Ok(Elaborated::Impl(c::Impl {
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
                 supers,
                 assoc_evidence,
+                member_evidence,
                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices
@@ -4584,7 +4595,6 @@ impl Types<'_> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
-                let mut evidence = self.call_evidence(st, node, callee, Some(m.trait_arity))?;
                 // a call that selects a (non-generic) implementation calls
                 // its own fn, and so sees its signature as it wrote it
                 // (`gen.trait.contract.restate`)
@@ -4596,10 +4606,7 @@ impl Types<'_> {
                         .get(self.d.path_of(*path))
                         .and_then(|ms| ms.get(&m.name))
                 {
-                    // the receiver's evidence selected it
-                    if !evidence.is_empty() {
-                        evidence.remove(0);
-                    }
+                    let evidence = self.override_evidence(st, node, callee, m.trait_arity, f)?;
                     return Ok(c::Target {
                         callee: c::Callee::Fn { g: f.clone() },
                         types: own.to_vec(),
@@ -4616,7 +4623,7 @@ impl Types<'_> {
                     },
                     types: own.to_vec(),
                     indices: own_indices,
-                    evidence,
+                    evidence: self.call_evidence(st, node, callee, Some(m.trait_arity))?,
                 }
             }
             None => c::Target {

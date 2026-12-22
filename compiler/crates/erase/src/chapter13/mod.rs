@@ -379,7 +379,7 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
-            let j = bound_at(cx, &j, &vec![]);
+            let j = own_bound(cx, &j, &[]);
             if !out
                 .iter()
                 .any(|o| o.r#trait == j.r#trait && o.args == j.args)
@@ -391,25 +391,34 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     out
 }
 
-/// The bound `b` with the type parameters of `s` replaced in its arguments,
-/// each normalized as [`Cx::close`] does.
-pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
-    bound_at_in(cx, b, s, &[])
-}
-
-/// Resolve associated arguments fixed by the caller's bounds before
-/// selecting a dictionary, just as for value types under close_in.
-fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
+/// The bound `b` with the type parameters `params` replaced as `s` says, by
+/// the evidence `evs` for their bounds, in its arguments: each closed as a
+/// value type is ([`Cx::close_ev`]), so an associated type among them is the
+/// one that evidence gives, or that a bound of `scope` fixes.
+pub(crate) fn bound_at(
+    cx: &Cx<'_>,
+    b: &c::Bound,
+    params: &[c::TyParam],
+    s: &ty::Subst,
+    evs: &ty::EvSubst,
+    scope: &[c::TyParam],
+) -> c::Bound {
+    let close = |t| cx.close_ev(t, s, evs, params, scope);
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
+        args: b.args.iter().map(close).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
+            .map(|(n, t)| (n.clone(), close(t)))
             .collect(),
     }
+}
+
+/// The bound `b` of a declaration, over that declaration's own parameters.
+pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::Bound {
+    bound_at(cx, b, &[], &vec![], &vec![], scope)
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
