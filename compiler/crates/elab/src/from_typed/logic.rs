@@ -3192,57 +3192,10 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
-            K::SequenceWrite { .. } => {
+            K::SequenceWrite { .. } | K::IndexRange { proof: None, .. } => {
                 let (elem, xs, _) = self.updated_list(e, s)?;
                 let ty = self.snapshot_type(e.node, elem)?;
                 self.element_models(e.node, elem, ty, xs)
-            }
-            // Match Kernel::range on snapshot contents *before* taking
-            // the element models. Keep the bounds proof in the checked term.
-            K::IndexRange {
-                base,
-                start,
-                end,
-                proof: None,
-            } => {
-                let (base_ty, at) = match &base.kind {
-                    K::Model(place) => (place.ty, self.snapshot(place, s)?),
-                    K::Final(id) => self.final_snapshot(base, *id, s)?,
-                    _ => return unsupported(e.node, "a range of a logical list"),
-                };
-                let (elem, len) = match self.d.ty(base_ty) {
-                    t::Ty::Array { elem, len } => {
-                        (*elem, Some(len_tm(len, self.env.pointer_width)))
-                    }
-                    t::Ty::Slice(elem) => (*elem, None),
-                    _ => return unsupported(e.node, "a logical range of a non-sequence"),
-                };
-                let ty = self.snapshot_type(e.node, elem)?;
-                let xs = match &len {
-                    Some(n) => t_::array_list(ty.clone(), n.clone(), at),
-                    None => t_::slice_list(self.env.pointer_width, ty.clone(), at),
-                };
-                let n = len.unwrap_or_else(|| t_::list_len(ty.clone(), xs.clone()));
-                let lo = match start {
-                    Some(v) => self.term(v, s)?,
-                    None => t_::nat(0),
-                };
-                let hi = match end {
-                    Some(v) => self.term(v, s)?,
-                    None => n.clone(),
-                };
-                let goal = t_::and_prop(
-                    t_::nat_le(lo.clone(), hi.clone()),
-                    t_::nat_le(hi.clone(), n),
-                );
-                let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
-                let taken = t_::apps(t_::c("List.take", &[]), [ty.clone(), hi, xs]);
-                let sub = t_::apps(t_::c("List.drop", &[]), [ty.clone(), lo, taken]);
-                let checked = t_::apps(
-                    t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
-                    [proof, sub],
-                );
-                self.element_models(e.node, elem, ty, checked)
             }
             // `p.len()`: the number of elements of an array or a slice, a
             // `Nat`, as Core states a slice's `len` (`core.check.len`)
@@ -4214,6 +4167,39 @@ impl Types<'_> {
     /// Bound every write by the original length, preserved by both operations.
     fn updated_list(&self, e: &t::Expr, s: &mut Scope) -> R<(t::TyId, c::TmTree, c::TmTree)> {
         use t::ExprKind as K;
+        // A range can itself supply the replacement of a splice. As in
+        // Kernel::range, take and drop snapshots before mapping to models.
+        if let K::IndexRange {
+            base,
+            start,
+            end,
+            proof: None,
+        } = &e.kind
+        {
+            let (elem, xs, n) = self.updated_list(base, s)?;
+            let ty = self.snapshot_type(e.node, elem)?;
+            let lo = match start {
+                Some(v) => self.term(v, s)?,
+                None => t_::nat(0),
+            };
+            let hi = match end {
+                Some(v) => self.term(v, s)?,
+                None => n.clone(),
+            };
+            let goal = t_::and_prop(
+                t_::nat_le(lo.clone(), hi.clone()),
+                t_::nat_le(hi.clone(), n),
+            );
+            let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+            let taken = t_::apps(t_::c("List.take", &[]), [ty.clone(), hi, xs]);
+            let sub = t_::apps(t_::c("List.drop", &[]), [ty.clone(), lo, taken]);
+            let checked = t_::apps(
+                t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
+                [proof, sub],
+            );
+            let length = t_::list_len(ty, checked.clone());
+            return Ok((elem, checked, length));
+        }
         let K::SequenceWrite {
             base,
             start,

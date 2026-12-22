@@ -293,6 +293,13 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 """
 
 REJECT = [
+    "fn bad(s: &mut [u32]) needs(@(0 < s.len())) { let (x,y) = &mut get_two_mut(&mut s,0,0); x = y; }",
+    "fn bad(s: &mut [u32]) needs(@(2 <= s.len())) { let (x,y,z) = &mut get_three_mut(&mut s,0,1,0); x = z; }",
+    "fn bad(s: &mut [u32]) needs(@(3 <= s.len())) { let (a,b) = &mut get_two_ranges_mut(&mut s,0,2,1,3); }",
+    "fn bad(s: &mut [u32]) needs(@(2 <= s.len())) { let (x,a) = &mut get_element_range_mut(&mut s,1,0,2); x = 9; }",
+    "fn bad(s: &mut [u32]) { let n = s.len(); let (a,x,b) = &mut split_element_mut(&mut s,n); x = 1; }",
+    "fn bad(s: &mut [u32]) needs(@(1 <= s.len())) { let (a,b,c) = &mut split_around_mut(&mut s,1,0); }",
+    "fn bad(s: &mut [u32]) needs(@(2 <= s.len())) gives(@(final!(s) === s)) { let (x,y) = &mut get_two_mut(&mut s,0,1); x = 7; y = 8; }",
     """fn wrong_width(s: &[u32]) needs(@(3 <= s.len())) {
         let x = &fixed_view<u32, 3>(&s, 1, 3);
     }""",
@@ -434,11 +441,11 @@ def parity(tmp, stem="reference"):
     expected_rows = {
         "reference": 30, "mutable": 51, "views": 40, "search": 76,
         "updates": 42, "traversal": 45, "permutations": 133,
-        "overlap": 91, "fixed": 21, "ordering": 102,
+        "overlap": 91, "fixed": 21, "ordering": 102, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:
         sys.exit(f"incomplete Rust matrix for {stem}")
-    if stem in ("search", "permutations", "overlap", "fixed", "ordering"):
+    if stem in ("search", "permutations", "overlap", "fixed", "ordering", "disjoint"):
         program = (ROOT / f"std/slice/{stem}.prvb.in").read_text()
         program += "\nfn main() -> u32 {\n"
         cases = [row.split(maxsplit=1) for row in rows]
@@ -472,6 +479,7 @@ def parity(tmp, stem="reference"):
 with tempfile.TemporaryDirectory() as tmp:
     case = Path(tmp) / "client.prvb"
     for name, program in [
+        ("Disjoint mutable access", IMPORT + "\n" + parity(tmp, "disjoint")),
         ("Ordering and search", IMPORT + "\n" + parity(tmp, "ordering")),
         ("Fixed widths", IMPORT + "\n" + parity(tmp, "fixed")),
         ("Swaps and rotations", IMPORT + "\n" + parity(tmp, "permutations")),

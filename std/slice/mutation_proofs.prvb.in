@@ -110,3 +110,37 @@ fn right_once<T: Copy + Model>(s: &mut [T])
     ) = _;
     () # (size, matched(0, _, 2, _, _), matched(1, _, 0, _, _))
 }
+
+fn three<T>(s: &mut [T], i: usize, j: usize, k: usize, p: T, q: T, r: T)
+    needs(
+        @(i < s.len()),
+        @(j < s.len()),
+        @(k < s.len()),
+        @(!(i === j)),
+        @(!(i === k)),
+        @(!(j === k)),
+    )
+    gives(@(final!(s) === s.update(i, p).update(j, q).update(k, r)))
+{
+    let (x, y, z) = &mut get_three_mut(&mut s, i, j, k);
+    x = p;
+    y = q;
+    z = r;
+}
+
+fn pivot_lengths<T: ?Discard>(s: &mut [T], i: usize)
+    needs(@(i < s.len()))
+{
+    let n = s.len();
+    let (left, _x, right) = &mut split_element_mut(&mut s, i);
+    let _prefix: @(left.len() === i) = _;
+    let _suffix: @(right.len() + (i + 1) === n) = _;
+}
+
+fn gap_lengths<T: ?Discard>(s: &mut [T], a: usize, b: usize, c: usize, d: usize)
+    needs(@(a <= b), @(b <= c), @(c <= d), @(d <= s.len()))
+{
+    let (right, left) = &mut get_two_ranges_mut(&mut s, c, d, a, b);
+    let _first: @(right.len() + c === d) = _;
+    let _second: @(left.len() + a === b) = _;
+}

@@ -751,3 +751,20 @@ fn main() -> u32 {
         assert!(codes.contains(&expected), "{bad}: {codes:?}");
     }
 }
+
+#[test]
+fn splice_replacements_check_their_own_range_bounds() {
+    use proverb_testkit::litmus;
+    let source = r#"
+fn prefix<T: ?Discard>(s: &[T], i: usize)
+    needs(@(i <= s.len()))
+    gives(@(s.splice(0, i, s[..i]) === s.splice(0, i, s[0..i])))
+{}
+"#;
+    for source in [source.to_owned(), source.replace("&[T]", "&[T; 4]")] {
+        assert_eq!(litmus::report(&source).all().count(), 0);
+        // Even two identical replacements need in-bounds source ranges.
+        let bad = source.replace("..i]", "..i + 1]");
+        assert!(litmus::report(&bad).all().any(|e| e.code == "P0312"));
+    }
+}

@@ -343,6 +343,136 @@ pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut
     (s[i], s[..i])
 }
 
+pub fn split_element_mut<T: ?Discard>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a === s[..i]),
+        @(x === s[i]),
+        @(b === s[i + 1..]),
+        @(
+            final!(s)
+                === s.splice(0, i, final!(a)).update(i, final!(x)).splice(i + 1, s.len(), final!(b))
+        ),
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _a: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
+    let _b = view_length(xs, model!(i) + 1, length(xs), _, _);
+    let _apart = prove!(i <= i + 1 || s.len() <= 0);
+    (s[..i], s[i], s[i + 1..])
+}
+
+pub fn split_around_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (
+    a: &mut [T],
+    b: &mut [T],
+    c: &mut [T],
+)
+    needs(@(lo <= hi && hi <= s.len()))
+    gives(
+        @(a === s[..lo]),
+        @(b === s[lo..hi]),
+        @(c === s[hi..]),
+        @(
+            final!(s)
+                === s.splice(0, lo, final!(a)).splice(lo, hi, final!(b))
+                    .splice(hi, s.len(), final!(c))
+        ),
+        @(a.len() === lo),
+        @(b.len() + lo === hi),
+        @(c.len() + hi === s.len()),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _a: @(length(take_list(lo, xs)) === lo) = take_length(xs, model!(lo))(_);
+    let _b = view_length(xs, model!(lo), model!(hi), _, _);
+    let _c = view_length(xs, model!(hi), length(xs), _, _);
+    let _apart = prove!(lo <= hi || s.len() <= 0);
+    (s[..lo], s[lo..hi], s[hi..])
+}
+
+pub fn get_two_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
+    needs(@(i < s.len()), @(j < s.len()), @(!(i === j)))
+    gives(
+        @(a === s[i]),
+        @(b === s[j]),
+        @(final!(s) === s.update(i, final!(a)).update(j, final!(b))),
+    )
+{
+    (s[i], s[j])
+}
+
+pub fn get_three_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize, k: usize) -> (
+    a: &mut T,
+    b: &mut T,
+    c: &mut T,
+)
+    needs(
+        @(i < s.len()),
+        @(j < s.len()),
+        @(k < s.len()),
+        @(!(i === j)),
+        @(!(i === k)),
+        @(!(j === k)),
+    )
+    gives(
+        @(a === s[i]),
+        @(b === s[j]),
+        @(c === s[k]),
+        @(final!(s) === s.update(i, final!(a)).update(j, final!(b)).update(k, final!(c))),
+    )
+{
+    (s[i], s[j], s[k])
+}
+
+pub fn get_two_ranges_mut<T: ?Discard>(
+    s: &mut [T],
+    lo: usize,
+    hi: usize,
+    start: usize,
+    end: usize,
+) -> (a: &mut [T], b: &mut [T])
+    needs(
+        @(lo <= hi && hi <= s.len()),
+        @(start <= end && end <= s.len()),
+        @(hi <= start || end <= lo),
+    )
+    gives(
+        @(a === s[lo..hi]),
+        @(b === s[start..end]),
+        @(final!(s) === s.splice(lo, hi, final!(a)).splice(start, end, final!(b))),
+        @(a.len() + lo === hi),
+        @(b.len() + start === end),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _a = view_length(xs, model!(lo), model!(hi), _, _);
+    let _b = view_length(xs, model!(start), model!(end), _, _);
+    (s[lo..hi], s[start..end])
+}
+
+pub fn get_element_range_mut<T: ?Discard>(s: &mut [T], i: usize, lo: usize, hi: usize) -> (
+    x: &mut T,
+    a: &mut [T],
+)
+    needs(@(i < s.len()), @(lo <= hi && hi <= s.len()), @(i < lo || hi <= i))
+    gives(
+        @(x === s[i]),
+        @(a === s[lo..hi]),
+        @(final!(s) === s.update(i, final!(x)).splice(lo, hi, final!(a))),
+        @(a.len() + lo === hi),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _a = view_length(xs, model!(lo), model!(hi), _, _);
+    (s[i], s[lo..hi])
+}
+
 pub fn set<T>(s: &mut [T], i: usize, x: T)
     needs(@(i < s.len()))
     gives(
