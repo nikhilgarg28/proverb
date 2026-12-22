@@ -7616,44 +7616,171 @@ std/slice/slice.prvb:
   4460:13 greater: bool
   4473:13 i: usize
   4474:13 value: K
-  4489:21 self: Natural<T>, held by `&mut`
-  4489:27 x: T, held by `&`
-  4489:34 y: T, held by `&`
-  4494:29 s: [T], held by `&mut`
-  4500:13 natural: Natural<T>
-  4505:55 s: [T], held by `&mut`
-  4505:68 compare: F, held by `&mut`
-  4511:9 original: List<Snap<T>>
-  4512:13 perm: @(..)
-  4513:9 n: usize
-  4514:13 i: usize
-  4515:13 size: @(..)
-  4517:17 j: usize
-  4518:17 valid: @(..)
-  4520:17 prev: usize
-  4521:17 less: bool
-  4526:21 before: List<Snap<T>>
-  4527:21 a: @(..)
-  4528:21 b: @(..)
-  4530:21 after: List<Snap<T>>
-  4531:21 changed: @(..)
-  4532:21 exact: @(..)
-  4535:48 _x: Snap<T>
-  4537:30 _y: Snap<T>
-  4540:43 l: List<Snap<T>>
-  4557:21 self: ByKey<T, K, F>, held by `&mut`
-  4557:27 x: T, held by `&`
-  4557:34 y: T, held by `&`
-  4558:13 a: K
-  4559:13 b: K
-  4565:5 s: [T], held by `&mut`
-  4566:5 key: F
-  4573:13 order: ByKey<T, K, F>
-  4577:38 s: [T], held by `&mut`
-  4586:64 s: [T], held by `&mut`
-  4586:77 compare: F, held by `&mut`
-  4596:5 s: [T], held by `&mut`
-  4597:5 key: F
+  4490:5 le: (X, X) -> Prop
+  4491:5 orig: List<X>
+  4492:5 xs: List<X>
+  4494:13 p: List<X> -> Prop
+  4497:25 zs: List<X>
+  4497:38 u: Nat
+  4497:46 v: Nat
+  4498:29 hu: @(..)
+  4498:52 hv: @(..)
+  4504:60 _x: X
+  4506:46 _y: X
+  4515:5 le: (X, X) -> Prop
+  4516:5 orig: List<X>
+  4517:5 xs: List<X>
+  4518:5 prior: @(..)
+  4520:13 p: List<X> -> Prop
+  4523:25 zs: List<X>
+  4523:38 u: Nat
+  4523:46 v: Nat
+  4524:29 hu: @(..)
+  4524:52 hv: @(..)
+  4530:60 _x: X
+  4532:46 _y: X
+  4540:10 q: Prop
+  4546:5 le: (X, X) -> Prop
+  4547:5 orig: List<X>
+  4548:5 xs: List<X>
+  4549:5 h: @(..)
+  4550:17 p: List<X> -> Prop
+  4553:29 zs: List<X>
+  4553:42 u: Nat
+  4553:50 v: Nat
+  4554:33 hu: @(..)
+  4554:56 hv: @(..)
+  4560:64 _x: X
+  4562:50 _y: X
+  4571:10 q: Prop
+  4576:40 le: (X, X) -> Prop
+  4576:60 xs: List<X>
+  4582:6 _p: _
+  4582:10 h: @(..)
+  4582:13 _step: _
+  4586:5 le: (X, X) -> Prop
+  4587:5 xs: List<X>
+  4588:5 i: Nat
+  4589:5 j: Nat
+  4590:5 a: @(..)
+  4591:5 b: @(..)
+  4592:5 adjacent: @(..)
+  4593:5 inverted: @(..)
+  4594:5 p: List<X> -> Prop
+  4595:5 h: @(..)
+  4596:5 step: @(..)
+  4597:17 zs: List<X>
+  4597:30 u: Nat
+  4597:38 v: Nat
+  4598:21 hu: @(..)
+  4598:44 hv: @(..)
+  4604:52 _x: X
+  4606:38 _y: X
+  4610:32 _x: X
+  4610:63 _y: X
+  4615:5 le: (X, X) -> Prop
+  4616:5 orig: List<X>
+  4617:5 xs: List<X>
+  4618:5 i: Nat
+  4619:5 j: Nat
+  4620:5 a: @(..)
+  4621:5 b: @(..)
+  4622:5 adjacent: @(..)
+  4623:5 inverted: @(..)
+  4624:5 prior: @(..)
+  4629:31 _x: X
+  4629:62 _y: X
+  4632:9 result: List<X>
+  4632:40 _x: X
+  4632:71 _y: X
+  4633:9 expanded: @(..)
+  4634:17 p: List<X> -> Prop
+  4637:29 zs: List<X>
+  4637:42 u: Nat
+  4637:50 v: Nat
+  4638:33 hu: @(..)
+  4638:56 hv: @(..)
+  4644:64 _x: X
+  4646:50 _y: X
+  4657:10 p: List<X> -> Prop
+  4657:13 h: _
+  4657:16 step: @(..)
+  4673:40 x: T, held by `&`
+  4673:47 y: T, held by `&`
+  4673:58 r: bool
+  4688:68 s: [T], held by `&mut`
+  4688:81 j: usize
+  4689:5 moved_one: bool
+  4694:9 perm: @(..)
+  4695:9 stable: @(..)
+  4697:18 pair: (Snap<T>, Snap<T>)
+  4711:18 pair: (Snap<T>, Snap<T>)
+  4721:9 prev: usize
+  4722:9 broken: bool
+  4724:13 before: List<Snap<T>>
+  4725:13 a: @(..)
+  4726:13 b: @(..)
+  4727:13 bad: @(..)
+  4733:13 adjacent: @(..)
+  4734:13 moved: @(..)
+  4736:18 pair: (Snap<T>, Snap<T>)
+  4751:13 after: List<Snap<T>>
+  4752:13 changed: @(..)
+  4753:13 exact: @(..)
+  4756:40 _x: Snap<T>
+  4758:22 _y: Snap<T>
+  4761:13 _perm: @(..)
+  4761:40 l: List<Snap<T>>
+  4762:13 _stable: @(..)
+  4765:18 l: List<Snap<T>>
+  4766:22 pair: (Snap<T>, Snap<T>)
+  4780:40 s: [T], held by `&mut`
+  4786:18 pair: (Snap<T>, Snap<T>)
+  4796:9 original: List<Snap<T>>
+  4797:13 perm: @(..)
+  4798:13 stable: @(..)
+  4800:14 pair: (Snap<T>, Snap<T>)
+  4809:14 pair: (Snap<T>, Snap<T>)
+  4815:9 n: usize
+  4816:13 i: usize
+  4817:13 size: @(..)
+  4819:17 j: usize
+  4820:17 valid: @(..)
+  4822:17 prev: usize
+  4823:17 step: bool
+  4839:55 s: [T], held by `&mut`
+  4839:68 compare: F, held by `&mut`
+  4845:9 original: List<Snap<T>>
+  4846:13 perm: @(..)
+  4847:9 n: usize
+  4848:13 i: usize
+  4849:13 size: @(..)
+  4851:17 j: usize
+  4852:17 valid: @(..)
+  4854:17 prev: usize
+  4855:17 less: bool
+  4860:21 before: List<Snap<T>>
+  4861:21 a: @(..)
+  4862:21 b: @(..)
+  4864:21 after: List<Snap<T>>
+  4865:21 changed: @(..)
+  4866:21 exact: @(..)
+  4869:48 _x: Snap<T>
+  4871:30 _y: Snap<T>
+  4874:43 l: List<Snap<T>>
+  4891:21 self: ByKey<T, K, F>, held by `&mut`
+  4891:27 x: T, held by `&`
+  4891:34 y: T, held by `&`
+  4892:13 a: K
+  4893:13 b: K
+  4899:5 s: [T], held by `&mut`
+  4900:5 key: F
+  4907:13 order: ByKey<T, K, F>
+  4911:49 s: [T], held by `&mut`
+  4920:64 s: [T], held by `&mut`
+  4920:77 compare: F, held by `&mut`
+  4930:5 s: [T], held by `&mut`
+  4931:5 key: F
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure

@@ -4483,22 +4483,356 @@ pub trait SliceOrder<T: ?Discard> {
     fn compare(&mut self, a: &T, b: &T) -> Ordering;
 }
 
-struct Natural<T> {}
+// The only allowed step exchanges adjacent elements in strictly
+// descending order. Predicates can observe both original snapshots,
+// even when the two models compare equal.
+pub logic fn stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+) -> Prop {
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        v + 1 === u
+                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                ==> p(zs)
+                                    ==> p(
+                                        modify(
+                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                            v,
+                                            |_y: X| read_at(zs, u, hu),
+                                        ),
+                                    )
+            )
+                ==> p(xs)
+}
 
-impl<T: Ord> SliceOrder<T> for Natural<T> {
-    fn compare(&mut self, x: &T, y: &T) -> Ordering {
-        x.cmp(&y)
+// Expose the elimination rule without opening the body at a call site.
+pub logic fn preserve_stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(stable_reordering(le, orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        v + 1 === u
+                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                ==> p(zs)
+                                    ==> p(
+                                        modify(
+                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                            v,
+                                            |_y: X| read_at(zs, u, hu),
+                                        ),
+                                    )
+            )
+                ==> p(xs)
+) {
+    subst(
+        prove!(stable_reordering(le, orig, xs) === unfold!(stable_reordering(le, orig, xs))),
+        |q: Prop| q,
+        prior,
+    )
+}
+
+logic fn conclude_stable_reordering<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    h: @(
+        forall |p: List<X> -> Prop|
+            p(orig)
+                ==> (
+                    forall |zs: List<X>, u: Nat, v: Nat|
+                        forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                            v + 1 === u
+                                ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                    ==> p(zs)
+                                        ==> p(
+                                            modify(
+                                                modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                                v,
+                                                |_y: X| read_at(zs, u, hu),
+                                            ),
+                                        )
+                )
+                    ==> p(xs)
+    ),
+) -> @(stable_reordering(le, orig, xs)) {
+    subst(
+        sym(prove!(stable_reordering(le, orig, xs) === unfold!(stable_reordering(le, orig, xs)))),
+        |q: Prop| q,
+        h,
+    )
+}
+
+logic fn stationary<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>) -> @(
+    stable_reordering(le, xs, xs)
+) {
+    rewrite stable_reordering(le, xs, xs)
+        => unfold!(stable_reordering(le, xs, xs))
+        by prove!(stable_reordering(le, xs, xs) === unfold!(stable_reordering(le, xs, xs)));
+    |_p, h, _step| h
+}
+
+logic fn cross_step<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    adjacent: @(j + 1 === i),
+    inverted: @(!le((read_at(xs, j, b), read_at(xs, i, a)))),
+    p: List<X> -> Prop,
+    h: @(p(xs)),
+    step: @(
+        forall |zs: List<X>, u: Nat, v: Nat|
+            forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                v + 1 === u
+                    ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                        ==> p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+    ),
+) -> @(p(modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a)))) {
+    step(xs, i, j, a, b, adjacent, inverted, h)
+}
+
+logic fn cross_inversion<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    orig: List<X>,
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    adjacent: @(j + 1 === i),
+    inverted: @(!le((read_at(xs, j, b), read_at(xs, i, a)))),
+    prior: @(stable_reordering(le, orig, xs)),
+) -> @(
+    stable_reordering(
+        le,
+        orig,
+        modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a)),
+    )
+) {
+    let result = modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a));
+    let expanded: @(
+        forall |p: List<X> -> Prop|
+            p(orig)
+                ==> (
+                    forall |zs: List<X>, u: Nat, v: Nat|
+                        forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                            v + 1 === u
+                                ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
+                                    ==> p(zs)
+                                        ==> p(
+                                            modify(
+                                                modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                                v,
+                                                |_y: X| read_at(zs, u, hu),
+                                            ),
+                                        )
+                )
+                    ==> p(xs)
+    ) =
+        preserve_stable_reordering(le, orig, xs, prior);
+    conclude_stable_reordering(
+        le,
+        orig,
+        result,
+        |p, h, step| cross_step(
+            le,
+            xs,
+            i,
+            j,
+            a,
+            b,
+            adjacent,
+            inverted,
+            p,
+            expanded(p, h, step),
+            step,
+        ),
+    )
+}
+
+fn inverted<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
+    gives(
+        @(r ==> !<ModelOf<T> as TotalOrder>::le(x, y)),
+        @(!r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
+    )
+{
+    match x.cmp(&y) {
+        Ordering::Greater => true,
+        Ordering::Less => false,
+        Ordering::Equal => false,
     }
 }
 
-pub fn sort<T: Model + Ord>(s: &mut [T])
+// The starting list is a logical argument. On both exits, the caller
+// gets the permutation and stability proofs for the released slice.
+fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>>(s: &mut [T], j: usize) -> (
+    moved_one: bool,
+)
+    needs(
+        @(0 < j),
+        @(j < s.len()),
+        perm: @(permutation(original, snapshots<T>(snap!(s)))),
+        stable: @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(s)),
+            )
+        ),
+    )
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(original, snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
+    )
+{
+    let prev = j - 1;
+    let broken = inverted(&s[prev], &s[j]);
+    if broken {
+        let before: List<Snap<T>> = snapshots<T>(snap!(s));
+        let a: @(j < s.len()) = _;
+        let b: @(prev < s.len()) = _;
+        let bad: @(
+            !<ModelOf<T> as TotalOrder>::le(
+                T::model(read_at(before, prev, b)),
+                T::model(read_at(before, j, a)),
+            )
+        ) = _;
+        let adjacent: @(prev + 1 === j) = _;
+        let moved =
+            cross_inversion(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                original,
+                before,
+                model!(j),
+                model!(prev),
+                a,
+                b,
+                adjacent,
+                bad,
+                stable,
+            );
+        swap(&mut s, j, prev);
+        let after: List<Snap<T>> = snapshots<T>(snap!(s));
+        let changed = apply_swap(original, before, model!(j), model!(prev), a, b, perm);
+        let exact: @(
+            after
+                === modify(
+                    modify(before, j, |_x: Snap<T>| read_at(before, prev, b)),
+                    prev,
+                    |_y: Snap<T>| read_at(before, j, a),
+                )
+        ) = _;
+        let _perm = subst(sym(exact), |l: List<Snap<T>>| permutation(original, l), changed);
+        let _stable =
+            subst(
+                sym(exact),
+                |l: List<Snap<T>>| stable_reordering(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    original,
+                    l,
+                ),
+                moved,
+            );
+        return true;
+    }
+    false
+}
+
+pub fn sort<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
     )
 {
-    let mut natural: Natural<T> = Natural {};
-    sort_by(&mut s, &mut natural)
+    let original: List<Snap<T>> = snapshots<T>(snap!(s));
+    let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = unchanged(original);
+    let mut stable: @(
+        stable_reordering(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+            snapshots<T>(snap!(s)),
+        )
+    ) =
+        stationary(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+        );
+    let n = s.len();
+    let mut i = 1usize;
+    let mut size: @(s.len() === n) = _;
+    while i < n {
+        let mut j = i;
+        let mut valid: @(j < n) = _;
+        while j > 0 {
+            let prev = j - 1;
+            let step = insert_step<T, original>(&mut s, j);
+            perm = _;
+            stable = _;
+            size = _;
+            if step {
+                j = prev;
+                valid = _;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
 }
 
 // Insert by adjacent exchanges. Equal keys never cross.
@@ -4574,7 +4908,7 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
     sort_by(&mut s, &mut order)
 }
 
-pub fn sort_unstable<T: Model + Ord>(s: &mut [T])
+pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),

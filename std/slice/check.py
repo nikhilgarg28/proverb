@@ -21,8 +21,8 @@ if not declared or declared.split() != implemented.split():
 # The sorting predicate and its proof interface use a separate code fence.
 ordering = re.search(r"^```proverb\n(pub trait SliceOrder.*?)^```", spec, re.M | re.S)
 order_trait = re.search(r"^pub trait SliceOrder.*?^}", source, re.M | re.S)
-laws = re.findall(r"^pub logic fn (?:permutation|preserve_permutation)<.*?(?= \{\n)", source, re.M | re.S)
-if not ordering or not order_trait or len(laws) != 2 or (
+laws = re.findall(r"^pub logic fn (?:permutation|preserve_permutation|stable_reordering|preserve_stable_reordering)<.*?(?= \{\n)", source, re.M | re.S)
+if not ordering or not order_trait or len(laws) != 4 or (
     order_trait[0] + " " + " ".join(law + ";" for law in laws)
 ).split() != ordering[1].split():
     sys.exit("spec/slice.md and std::slice ordering contracts differ")
@@ -423,6 +423,27 @@ fn bad<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
         if ok {
             let _first: @(forall |j: Nat| j < i ==> j < s.len() ==> !(s[j] == k)) = _;
         }
+    }""",
+    """use std::slice::{permutation, stable_reordering};
+    use std::logical::TotalOrder;
+
+    fn bad<T: ?Discard + Model + Ord>(s: &mut [T])
+        gives(
+            @(final!(s).len() === s.len()),
+            @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+            @(
+                stable_reordering(
+                    |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                        T::model(pair.0),
+                        T::model(pair.1),
+                    ),
+                    snapshots<T>(snap!(s)),
+                    snapshots<T>(snap!(final!(s))),
+                )
+            ),
+        )
+    {
+        sort_unstable(&mut s)
     }""",
     "fn bad(s: &mut [u32]) gives(@(final!(s) === s)) { sort(&mut s); }",
     """use std::slice::permutation;

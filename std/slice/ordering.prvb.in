@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::iter::{Compare, Mapper, Predicate};
-use std::slice::{SliceOrder, permutation};
+use std::slice::{SliceOrder, permutation, stable_reordering};
 
 struct Numbers {}
 
@@ -169,10 +169,20 @@ fn search_order_case(
 }
 
 // The proof transfers to a caller using only the public contract.
-fn keep_elements<T: Ord + Copy + Model>(s: &mut [T])
+fn keep_elements<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+        @(
+            stable_reordering(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                snapshots<T>(snap!(final!(s))),
+            )
+        ),
     )
 {
     sort(&mut s)
