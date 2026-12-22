@@ -1,11 +1,9 @@
-//~ question: Must even the unselected candidate have the same type?
+//~ question: Does black_box preserve the type of a copied value?
 //~ spec: hint.value
 //~ rfc: 0094
 
-use std::hint::{black_box, select};
+use std::hint::black_box;
 
-fn pick() -> u32 {
-    select(true, black_box(7u32), 9u32)
-}
+fn keep() -> u32 { black_box(7u32) }
 
 fn main() {}

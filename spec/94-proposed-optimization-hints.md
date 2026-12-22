@@ -1,82 +1,85 @@
 # 94. Proposed optimization hints
 
-[Proposed RFC 0094](../design/rfcs/0094-optimization-hints.md) proposes seven
-functions in `std::hint` and three declaration attributes. All examples
-in this chapter describe the proposal.
+[RFC 0094](../design/rfcs/0094-optimization-hints.md) proposes adding
+`#[hint(...)]` to the closed directive set of `syntax.attr`. It leaves
+`#[attr(...)]` and its placement unchanged.
 
-## Function definitions
+## Placement
+
+| Immediately before | Allowed payloads |
+|---|---|
+| Runtime function or method declaration with a body | `cold`, `inline(prefer)`, `inline(always)`, `inline(never)`, `optimize(size)` |
+| `if` or `while`, including pattern conditions | `likely`, `unlikely`, `unpredictable` |
+| Whole `match` | `unpredictable` |
+| Individual match arm, before its optional name and pattern | `likely`, `unlikely` |
+
+Use one payload per directive. Spellings are literal and case-sensitive.
+No imports or user-defined payloads participate. Under `cfg.helpers`, check syntax and placement
+even for hints supplied by inactive `cfg_attr`. Count duplicates only
+among directives retained after configuration. Reject unknown or malformed payloads, repeated
+categories and all other placements. In particular, no hint attaches to a
+bare block, binding, assignment, return, guard, boolean operand, pattern,
+`for`, unconditional `loop` or arbitrary expression. An eligible branch
+can itself be a subexpression, including a function's tail expression.
+A directive before `let` cannot reach the initializer.
+
+Removing valid directives preserves typing, proof obligations, ownership,
+evaluation order and observable behavior. A backend may ignore any
+preference. None permits assuming a fact, deleting a check, speculating
+an observable effect or requiring a particular instruction.
 
 r[hint.function]
-After configuration, a runtime function or method with a Proverb body
-may carry each of the following attributes once. This includes a generic
-definition, a default method body and a defined extern function. Reject
-other placements, repeated attributes, missing or extra fields and
-unknown choices. The names and choices below are literal, case-sensitive
-attribute tokens. They require no imports.
-
-| Form | Request |
-|---|---|
-| `#[attr(Cold)]` | Expect few calls and favor space on this path. |
-| `#[attr(Inline { mode: Prefer })]` | Bias the normal decision toward inlining. |
-| `#[attr(Inline { mode: Always })]` | Attempt every eligible direct call even above the usual size budget. |
-| `#[attr(Inline { mode: Never })]` | Request that the optimizer keep the function out of line. |
-| `#[attr(Optimize { goal: Size })]` | Favor small code for this body. |
-
-Absence leaves the decision to the build profile. Distinct attributes
-compose. An explicit inline mode takes precedence over incidental inline
-preferences from Cold or Size. Hints belong to the selected body, including
-its specializations. An override inherits no hint from a default body.
-All requests are advisory. A valid definition remains valid if the target,
-profile or optimizer ignores a request. No request changes linkage, an ABI,
-a proof obligation, a permission or the set of allowed observable behaviors.
-
-## Ordinary calls
+A runtime definition may carry one hint of each of three categories on
+its declaration. Cold predicts few calls. Inline requests a bias within
+the normal cost model (`prefer`), an attempt at every eligible direct call
+even over the size budget (`always`), or retaining the call boundary
+(`never`). Optimize requests smaller code (`size`). With no directive
+the profile decides. An explicit inline preference takes priority over
+incidental effects of cold or size. Even two identical inline hints
+conflict. Generic definitions, default method definitions and defined
+extern functions qualify. Imported prototypes, required methods without
+bodies, logical functions and closures do not. A specialization follows
+the chosen definition. An override inherits no hint from a default method.
+Hints are excluded from type equality, trait compatibility and ABI.
 
 r[hint.condition]
-The functions `likely`, `unlikely` and `unpredictable` in `std::hint` each
-take one `bool` by value, evaluate the argument once and return it unchanged.
-The first two request a bias toward true and false respectively. The third
-signals difficulty predicting the outcome without assigning a probability.
-All three can annotate an `if` condition or the first argument of `select`.
-An `if` still evaluates only its taken arm. For a direct call to any of
-these items, the facts available on the true and false paths are exactly
-those of the wrapped condition, including short-circuit consequences.
-Neither outcome is a fact before the branch. This transparency does not
-extend the scope of names or the lifetime of an access.
+A runtime `if` or `while` may carry at most one prediction. It describes
+the outcome of the entire test each time execution reaches it. Likely
+favors entering the then arm or loop body. Unlikely favors the other
+outcome. Unpredictable signals difficulty predicting the result without
+specifying a probability. This includes `if let` and `while let`.
+In an else-if chain, `else #[hint(likely)] if ...` targets only the
+nested test. No prediction on a compound test applies independently to
+its operands. Short-circuiting, bindings and facts on each path are unchanged.
+
+r[hint.match]
+A runtime match can carry one `unpredictable` hint on its dispatch.
+Each arm can independently carry one `likely` or `unlikely` hint on
+selection of that arm after pattern and guard success. Selection is
+relative to all executions reaching the match. Likely arms rank above
+unmarked arms, which rank above unlikely arms. Ties are permitted,
+including multiple likely arms. A match prediction and arm preferences
+can coexist. They describe predictability and relative frequency
+respectively. Neither changes first-match order, guard evaluation,
+exhaustiveness, binding modes or proof facts. These rules apply also
+to boolean matches.
+
+## Library operations
+
+The following ordinary functions in `std::hint` require import or
+qualification and have no needs blocks. Their checked bodies determine
+behavior on every target. Ordinary function-pointer restrictions apply.
 
 r[hint.value]
-`std::hint::select<T: Copy>(c: bool, a: T, b: T) -> T`
-returns `a` when `c` is true and `b` otherwise. It requests value selection
-without a prediction. Both candidates are ordinary
-by-value arguments. All argument evaluations follow the normal call
-order and abort rules. `std::hint::black_box<T: Copy>(x: T) -> T`
-returns `x` and requests that optimization treat its input as consumed
-and its result as opaque for benchmarking. Neither function promises
-a particular instruction, evaluation time, synchronization or secrecy.
+`black_box<T: Copy>(x: T) -> (r: T) gives(@(r === x))` returns its argument
+and requests that optimization consume the input and treat the result
+as opaque. It promises no timing, synchronization or secrecy.
 
 r[hint.prefetch]
-`std::hint::prefetch_read<T: ?Discard>(x: &T)` and
-`std::hint::prefetch_write<T: ?Discard>(x: &mut T)` return unit and
-request preparation of the addressed storage for a future read or write.
-Both require an ordinary valid loan for the call. Both leave the entire
-place unchanged and restore its permissions. No initialization, logical
-read or write of the payload, address escape, synchronization or extra
-access is authorized. The absence of a hardware request never suppresses
-argument evaluation or its checks.
-
-## Public contracts
-
-All seven functions require an import or qualification. Their public
-declarations have no needs block. The following gives blocks are part
-of the signatures. Here `r` names the result and `x` the sole input.
-
-| Function | Postcondition |
-|---|---|
-| likely, unlikely, unpredictable, black_box | `gives(@(r === x))` |
-| select | `gives(@((c ==> r === a) && (!c ==> r === b)))` |
-| prefetch_read | No gives block |
-| prefetch_write | `gives(@(final!(x) === x))` |
-
-The ordinary function pointer rule (`fn.pointer.from`) excludes every
-function with a gives block. An otherwise eligible indirect call, such
-as a call to a contract-free wrapper, can lose the optimization.
+`prefetch_read<T: ?Discard>(x: &T)` and
+`prefetch_write<T: ?Discard>(x: &mut T) gives(@(final!(x) === x))`
+return unit and request preparation of the addressed storage for a
+future read or write. Both require the written loan and restore its
+permissions. Neither initializes, reads or writes the payload logically,
+lets the address escape or synchronizes. Omitting the hardware request
+preserves argument evaluation and its checks.

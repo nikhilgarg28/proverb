@@ -1,0 +1,12 @@
+{
+  "question": "Can a while test carry a prediction?",
+  "spec": [
+    "hint.condition"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn once(c: bool) {\n    #[hint(unlikely)]\n    while c { break; }\n}\n"
+  }
+}

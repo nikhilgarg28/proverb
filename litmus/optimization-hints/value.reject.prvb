@@ -1,12 +1,12 @@
-//~ question: Can a false value fill the unselected integer argument?
+//~ question: Can a benchmark barrier change an integer into a boolean?
 //~ spec: hint.value
 //~ rfc: 0094
 
-use std::hint::{black_box, select};
+use std::hint::black_box;
 
-fn pick() -> u32 {
-    select(true, black_box(7u32), false) //~ error[P0200]: expected u32
+fn keep() -> bool {
+    black_box(7u32) //~ error[P0200]: expected bool
 }
-//~ if-run: The true condition would conceal the mismatched candidate.
+//~ if-run: The integer would be used as a boolean.
 
 fn main() {}

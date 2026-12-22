@@ -1,0 +1,16 @@
+{
+  "question": "Can one branch have two predictions?",
+  "spec": [
+    "hint.condition"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 {\n    #[hint(unpredictable)]\n    #[hint(likely)]\n    if c { 1 } else { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "prediction"
+  }
+}

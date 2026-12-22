@@ -64,7 +64,7 @@ predate numbered RFCs without changing their status.
 | [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
 | [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
-| [94-proposed-optimization-hints](94-proposed-optimization-hints.md) | Advisory function attributes and std::hint (RFC 0094, proposed) |
+| [94-proposed-optimization-hints](94-proposed-optimization-hints.md) | Function and branch hint directives and std::hint (RFC 0094, proposed) |
 
 ## Conventions
 
