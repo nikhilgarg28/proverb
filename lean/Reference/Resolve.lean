@@ -32,7 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
-   ("Phantom", "marker"),
+   ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
