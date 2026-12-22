@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
+    assert_source_returns_42(include_str!("../../elab/tests/representation.prvb"));
+}
+
+#[test]
 fn checked_capacity_products_reject_overflow() {
     assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
 }

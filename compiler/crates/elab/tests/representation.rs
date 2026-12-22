@@ -43,7 +43,8 @@ fn converting_through_a_linear_representation_requires_the_target_predicate() {
     check(source).unwrap();
     let missing = source
         .replace("needs(ok: @(U::accepts(T::encoded(snap!(x)))))", "")
-        .replace("same, ok);", "same, _);");
+        .replace("same, ok);", "same, _);")
+        .replace("(input) # (legal)", "(input)");
     let error = check(&missing).unwrap_err();
     assert_eq!(error.decl, "example::convert");
     assert_eq!(error.rule, c::error::Rule::ElabHole);
