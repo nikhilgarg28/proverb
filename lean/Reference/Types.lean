@@ -456,6 +456,8 @@ structure World where
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
+  /-- Inherent constants of closed implementations, by resolved receiver. -/
+  inherentConsts : Array (RDef × String × Ty) := #[]
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
@@ -1871,6 +1873,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
+          if f.kind m == "ConstItem" && !iface && gens.isEmpty then
+            let some head := selfNode | continue
+            let some tok := (segments f head).1.back? | continue
+            let some base := tf.names[tok]? | continue
+            let some name := f.child m "Ident" | continue
+            let some ty := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+            w := {w with inherentConsts := w.inherentConsts.push (base,f.text name,readTy w sc ty)}
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0

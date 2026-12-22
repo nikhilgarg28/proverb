@@ -2446,6 +2446,12 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   | .builtin "prim" _ | .selfType =>
     report "P0209" last
     return .error
+  | .member =>
+    let some qualifier := (pathToks f n).pop.back? | return .unknown
+    let base ← nameOf qualifier
+    for (owner, name, ty) in w.inherentConsts do
+      if owner == base && name == f.text last then return ty
+    return .unknown
   | .module | .unresolved => return .error
   | _ => return .unknown
 
