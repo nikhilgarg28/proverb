@@ -344,7 +344,7 @@ fn read_manifest_sources(
     let mut organization = Vec::new();
     let mut parsed = Vec::new();
     let mut sources = Vec::new();
-    let mut report_wrappers = Vec::new();
+    let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
     let mut parse_reused = 0;
@@ -433,6 +433,16 @@ fn add_manifest_std(
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
+    prepend_libraries(standard, sources, parsed, organization);
+    Ok(())
+}
+
+fn prepend_libraries(
+    standard: proverb_resolve::organization::OrganizedCrate,
+    sources: &mut Vec<proverb_resolve::PackageSource>,
+    parsed: &mut Vec<proverb_syntax::Parsed>,
+    organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
+) {
     organization.splice(0..0, standard.modules.into_iter().map(Some));
     parsed.splice(0..0, standard.parsed);
     sources.insert(0, standard.source);
@@ -441,12 +451,18 @@ fn add_manifest_std(
     organization.splice(0..0, foundation.modules.into_iter().map(Some));
     parsed.splice(0..0, foundation.parsed);
     sources.insert(0, foundation.source);
-    Ok(())
 }
 
 /// Inspect a replacement library without a client crate.
 pub(crate) fn standard_only(
     options: &Options,
+) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+    load_standard(options, &mut Default::default())
+}
+
+fn load_standard(
+    options: &Options,
+    wrappers: &mut crate::testing::ReportWrappers,
 ) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
     if !options.default_source_path || options.standard.is_none() {
         return Err(Failure::new(
@@ -456,7 +472,23 @@ pub(crate) fn standard_only(
         ));
     }
     let (mut sources, mut parsed, mut modules) = (Vec::new(), Vec::new(), Vec::new());
-    add_manifest_std(options, &mut sources, &mut parsed, &mut modules)?;
+    let directory = options.standard.as_ref().unwrap();
+    let mut library =
+        proverb_resolve::configured_standard_at(directory, options.target, options.test_build)
+            .map_err(|e| Failure::io(directory, e))?;
+    if options.test_build {
+        *wrappers = crate::testing::add_report_wrappers(&mut library)?;
+        // The process harness has no Proverb files. Keep std in its normal
+        // library role for declaration admission and Core elaboration.
+        sources.push(proverb_resolve::PackageSource {
+            layout: Default::default(),
+            name: "proverb_test_harness".into(),
+            standard: false,
+            shown_under: String::new(),
+            files: Vec::new(),
+        });
+    }
+    prepend_libraries(library, &mut sources, &mut parsed, &mut modules);
     let inputs = sources
         .iter()
         .filter(|p| p.name == "std")
@@ -648,7 +680,7 @@ pub fn load_in(
             },
         });
     }
-    let mut report_wrappers = Vec::new();
+    let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut cache = None;
     let mut frontend_key = None;
     // the shipped library resolved and its signatures, once per process,
@@ -691,12 +723,13 @@ pub fn load_in(
                 parsed,
                 organization,
                 graph.edges,
-                &mut report_wrappers,
+                &mut report_wrappers.files,
             )
         })?;
         (resolved, inputs)
     } else {
-        let (resolved, inputs) = timings.measure("resolve", || standard_only(options))?;
+        let (resolved, inputs) =
+            timings.measure("resolve", || load_standard(options, &mut report_wrappers))?;
         protected.extend(inputs.iter().cloned());
         (resolved, inputs)
     };

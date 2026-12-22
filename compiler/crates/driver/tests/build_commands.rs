@@ -4607,20 +4607,64 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
-#[test]
-fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
-    fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let e = entry.unwrap();
-            let dest = to.join(e.file_name());
-            if e.path().is_dir() {
-                copy_sources(&e.path(), &dest);
-            } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
-                fs::copy(e.path(), dest).unwrap();
-            }
+fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let e = entry.unwrap();
+        let dest = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_sources(&e.path(), &dest);
+        } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
+            fs::copy(e.path(), dest).unwrap();
         }
     }
+}
+
+#[test]
+fn std_tests_select_checkout_sources_and_propagate_failures() {
+    let w = Workspace::new();
+    assert!(!w.run(&["test", "--std"]).status.success());
+    copy_sources(&root().join("std"), &w.0.join("std"));
+    let file = "std/test/tests.prvb";
+    // Change only the on-disk test module. The installed compiler has
+    // neither this test nor even the original test source.
+    w.write(
+        file,
+        r#"
+use std::test::{expect, TestResult};
+#[test]
+fn fails() -> TestResult { expect(false) }
+#[test]
+fn passes() -> TestResult { expect(true) }
+"#,
+    );
+    let list = success(w.run(&["test", "--std", "--", "--list"]));
+    assert!(
+        String::from_utf8_lossy(&list.stdout).contains("test::tests::fails: test"),
+        "{}",
+        String::from_utf8_lossy(&list.stdout)
+    );
+    success(w.run(&[
+        "test",
+        "--std",
+        "test::tests::passes",
+        "--",
+        "--exact",
+        "--require-match",
+    ]));
+    let fail = w.run(&["test", "--std", "test::tests::fails"]);
+    assert!(!fail.status.success());
+    assert!(
+        String::from_utf8_lossy(&fail.stdout).contains("test::tests::fails"),
+        "{}",
+        String::from_utf8_lossy(&fail.stdout)
+    );
+    let conflict = w.run(&["test", "--std", "--lib"]);
+    assert_eq!(conflict.status.code(), Some(2));
+}
+
+#[test]
+fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
     let src = Workspace::new();
     let library = Workspace::new();
     copy_sources(
