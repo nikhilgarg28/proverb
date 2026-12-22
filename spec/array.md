@@ -172,8 +172,36 @@ A successful step leaves only the suffix in the cursor. An empty suffix
 ends the iteration, and subsequent calls continue to return None.
 Its state is private. The `Scoped<k, A, F>` adapter implements
 `Iterator<Item = A, Needs = Alive<k>>` for a generator with the same
-output and permission. Its general step and loop contracts give no
-element or progress facts.
+output and permission. It also implements `FusedIterator`. Its logical
+model is `ScopedState<Snap<F>>`. The model keeps the full generator
+snapshot private and exposes a public `done: ModelOf<bool>` field.
+Only the iterator can change the runtime flag.
+
+The flag starts false. It records whether a call has already returned
+`None`, so consuming the last item does not set it. Returning `Some`
+requires the flag to be false before and after the call. Returning
+`None` sets it to true. Once true, the flag stays true across a step or
+any number of loop iterations. A subsequent step returns `None` without
+calling the generator. These guarantees apply to mutable element
+iteration and to the scoped view and group iterators. They give no
+identity or restoration proof for the referent of an exclusive handle.
+
+```
+impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        ((b.done === true) ==> (a.done === true))
+            && match item {
+                None => (a.done === true),
+                Some(_) => (b.done === false) && (a.done === false),
+            }
+    )
+}
+```
 
 A loop consumes the iterator in `for x in r.iter()` or
 `for mut x in r.iter_mut()`. Use `for mut x in &mut it` to resume an
