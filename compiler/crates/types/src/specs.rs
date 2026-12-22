@@ -30,7 +30,11 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if let Some(&spec) = world.completions.get(&(f.file, f.node)) {
+        // The shared prefix has already paired its declarations. Writing
+        // those pairs again would copy all its frozen signatures.
+        if !sigs.done(f.file)
+            && let Some(&spec) = world.completions.get(&(f.file, f.node))
+        {
             copies.insert(spec, FnId(i as u32));
         }
     }

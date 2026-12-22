@@ -860,9 +860,20 @@ impl World {
             if !self.in_std(item.module) {
                 continue;
             }
-            let file = self.file(item.file);
-            let decl = file.parsed.tree.node(item.node);
-            if let Some(name) = lang_attr(decl, &file.text) {
+            // A sealed type's item points at its completed definition.
+            // Its language identity is declared on the public spec.
+            let attr = |(file, node)| {
+                let file = self.file(file);
+                lang_attr(file.parsed.tree.node(node), &file.text)
+            };
+            let key = (item.file, item.node);
+            if let Some(name) = self
+                .completions
+                .get(&key)
+                .copied()
+                .and_then(attr)
+                .or_else(|| attr(key))
+            {
                 lang.entry(name).or_insert(ItemId(i as u32));
             }
         }

@@ -165,7 +165,12 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
     for (i, item) in resolved.world.items.iter().enumerate() {
-        if item.kind == proverb_resolve::ItemKind::Fn {
+        // A logical constant also gets a nullary logic signature.
+        let logical_const = item.kind == proverb_resolve::ItemKind::Const
+            && checked.sigs.fns.iter().any(|f| {
+                f.logic && f.params.is_empty() && (f.file, f.node) == (item.file, item.node)
+            });
+        if item.kind == proverb_resolve::ItemKind::Fn || logical_const {
             functions += 1;
             let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
             let f = &checked.sigs.fns[id.0 as usize];
@@ -1428,6 +1433,12 @@ fn trusted_returns_require_the_same_root_by_value() {
         (grant.replace("Abort", "Globals"), Some("Globals")),
         (grant.replace("Abort", "Heap"), Some("Heap")),
         (
+            grant
+                .replace("Abort", "Heap")
+                .replace("fn grant", "fn start"),
+            Some("Heap"),
+        ),
+        (
             format!(
                 "use std::perm::Abort as Stop; {}",
                 grant.replace("Abort", "Stop")
@@ -2014,7 +2025,13 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         let file = resolved.world.files.last().unwrap();
         let mut found = Vec::new();
-        for body in checked.bodies.iter().flatten() {
+        // The library now uses these primitives too. Node indices are
+        // local to their file, and this case relocates the client file.
+        for (sig, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+            if sig.file.0 as usize != resolved.world.files.len() - 1 {
+                continue;
+            }
+            let Some(body) = body else { continue };
             for (&call, &(op, operand)) in &body.builtins {
                 let text = |index| file.parsed.tree.node(index).text(&file.text);
                 found.push((call, op, text(call), text(operand)));
