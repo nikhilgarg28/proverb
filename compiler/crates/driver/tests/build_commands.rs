@@ -8833,6 +8833,23 @@ fn main() {
     owned();
 }
 "#;
+    // A singleton and a Fungible proof alone do not authorize synthesis.
+    // Nor can fallback silently replace an invalid explicit loan.
+    for (invalid, code) in [
+        (source.replace("#[derive(Ambient)]", ""), "P0224"),
+        (
+            source.replace(
+                "    shared();",
+                "    let ctx = Context {}; exclusive() # (&mut ctx);",
+            ),
+            "P0210",
+        ),
+    ] {
+        w.write("main.prvb", invalid);
+        let bad = w.run(&["check", "--std", std, "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains(code), "{}", text(&bad));
+    }
     w.write("main.prvb", source);
     success(w.run(&["check", "--std", std, "--loose", "main.prvb"]));
 }
