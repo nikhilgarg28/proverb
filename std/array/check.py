@@ -50,12 +50,12 @@ if len(contract) != 1 or "".join(contract).split() != "".join(library).split():
     sys.exit("CheckIndex signature differs from spec/index.md")
 
 
-# The keyed element and range projections are implemented in the lifetime module.
-projection = re.compile(r"^pub fn project_(?:index|range)<.*?(?=\n(?:\n|\{))", re.M | re.S)
+# The keyed slice projections are implemented in the lifetime module.
+projection = re.compile(r"^pub fn (?:project_index|project_range|split_first_or_empty_ref_mut)<.*?(?=\n(?:\n|\{))", re.M | re.S)
 expected = projection.findall((ROOT / "spec/lifetime-projections.md").read_text())
 actual = projection.findall((ROOT / "std/lifetime.prvb").read_text())
-if len(expected) != 2 or [s.split() for s in expected] != [s.split() for s in actual]:
-    sys.exit("shared projection signatures differ from spec/lifetime-projections.md")
+if len(expected) != 3 or sorted(s.split() for s in expected) != sorted(s.split() for s in actual):
+    sys.exit("keyed projection signatures differ from spec/lifetime-projections.md")
 
 
 def group_cases(oracle):
@@ -138,6 +138,10 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "use std::lifetime::{RefMut, Alive, Lifetime}; "
+        "fn unchanged<k: Lifetime>(s: RefMut<k, [u32]>) -> (x: RefMut<k, [u32]>) "
+        "needs(&Alive<k>) gives(@(snap!(x) === snap!(s))) "
+        "{ let mut it = s.iter_mut(); let _first = it.next(); it.into_slice() }",
         "use std::lifetime::{Ref, Alive, Lifetime}; "
         "fn original<k: Lifetime>(s: Ref<k, [u32]>) -> (x: Ref<k, [u32]>) "
         "needs(&Alive<k>) gives(@(x === s)) "
@@ -222,6 +226,7 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
         "using s.lend() as r { r.windows(1) }",
         "using s.lend() as r { let mut it = r.chunks(2); it.next() }",
         "using s.lend_mut() as r { r.iter_mut() }",
+        "using s.lend_mut() as r { r.iter_mut().into_slice() }",
         "using s.lend_mut() as r { let mut it = r.chunks_mut(1); it.next() }",
         "using s.lend_mut() as r { r.chunks_exact_mut(2).into_remainder() }",
         "using s.lend() as r { let mut it = r.iter(); it.next() }",
@@ -246,6 +251,21 @@ fn bad(s: &mut [u32]) {
                          capture_output=True, text=True)
     if run.returncode == 0 or "P0310" not in run.stdout + run.stderr:
         sys.exit(f"expected use after move rejection\n{run.stdout}{run.stderr}")
+
+    # Recovering the suffix consumes the iterator, even before the first step.
+    case.write_text("""
+fn bad(s: &mut [u32]) {
+    using s.lend_mut() as r {
+        let it = r.iter_mut();
+        let _first = it.into_slice();
+        let _second = it.into_slice();
+    }
+}
+""")
+    run = subprocess.run([DRIVER, "check", case], cwd=tmp,
+                         capture_output=True, text=True)
+    if run.returncode == 0 or "P0310" not in run.stdout + run.stderr:
+        sys.exit(f"expected consumed iterator rejection\n{run.stdout}{run.stderr}")
 
     # A real accessor call may do work before returning its loan. A
     # compiler that dispatches brackets by receiver shape alone would
@@ -287,7 +307,6 @@ pub fn explained<k: Lifetime, T: ?Discard>(
 }
 """
     guarded = """
-use std::result::Result;
 pub fn guarded_cut<k: Lifetime, T: ?Discard>(
     mut parent: RefMut<k, [T]>, mid: usize,
 ) -> Result<(RefMut<k, [T]>, RefMut<k, [T]>), RefMut<k, [T]>>

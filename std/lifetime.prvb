@@ -985,22 +985,39 @@ pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: u
     }
 }
 
-// Consume the entire handle. The checked split produces two simultaneous
-// exclusive loans. Only the disjoint tail can be used for the next step.
+use std::result::Result;
+
+// End the exclusive borrow before moving the empty parent into Err.
+// The successful branch returns both disjoint subloans immediately.
+
+pub fn split_first_or_empty_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Result<
+    (RefMut<k, T>, RefMut<k, [T]>),
+    RefMut<k, [T]>,
+>
+    needs(&Alive<k>)
+{
+    {
+        let s = &mut parent.deref_mut();
+        if s.len() > 0 {
+            let (x, xs) = &mut split_first_mut(&mut s);
+            using x.lend_mut() as a {
+                using xs.lend_mut() as b {
+                    return Ok((RefMut { pointer: a.pointer }, RefMut { pointer: b.pointer }))
+                }
+            }
+        }
+    }
+    Err(parent)
+}
+
 pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
     (RefMut<k, T>, RefMut<k, [T]>),
 >
     needs(&Alive<k>)
 {
-    let s = &mut parent.deref_mut();
-    if s.len() == 0 {
-        return None;
-    }
-    let (x, xs) = &mut split_first_mut(&mut s);
-    using x.lend_mut() as a {
-        using xs.lend_mut() as b {
-            Some((RefMut { pointer: a.pointer }, RefMut { pointer: b.pointer }))
-        }
+    match split_first_or_empty_ref_mut(parent) {
+        Ok(parts) => Some(parts),
+        Err(_) => None,
     }
 }
 

@@ -3,7 +3,8 @@ use std::lifetime::{Lifetime, Ref, RefMut, Alive};
 use std::lifetime::{project_index, project_range};
 use std::logical::{Model, ModelOf, length, read_at, take_list, drop_list};
 
-use std::array::{Refs, Scoped};
+use std::array::{Refs, RefsMut, Scoped};
+use std::logical::trans;
 use std::iter::{Iterator, Iter, Generate};
 
 logic fn exhausted_loop<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
@@ -79,22 +80,43 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(
     project_index(parent, i)
 }
 
+fn recover<k: Lifetime, T: ?Discard>(r: RefMut<k, [T]>) -> (out: RefMut<k, [T]>)
+    needs(&Alive<k>)
+    gives(@(snap!(out) === snap!(r)))
+{
+    let input: Snap<RefMut<k, [T]>> = snap!(r);
+    let it = r.iter_mut();
+    let current: Snap<RefMut<k, [T]>> =
+        Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>::remaining_handle(snap!(it));
+    let before: @(current === input) = _;
+    let out = it.into_slice();
+    let after: @(snap!(out) === current) = _;
+    let same: @(snap!(out) === input) = trans(after, before);
+    out # (same)
+}
+
 fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
-    let mut it = r.iter_mut();
+    let parent = recover(r);
+    let mut it = parent.iter_mut();
     let _fresh: @(model!(it).source.done === false) = _;
     let first = checked_scoped_step(&mut it);
     let second = checked_scoped_step(&mut it);
-    for mut x in &mut it {
+    let tail = it.into_slice();
+    let mut rest = tail.iter_mut();
+    for mut x in &mut rest {
         x.deref_mut() = 13;
     }
-    match checked_scoped_step(&mut it) {
+    match checked_scoped_step(&mut rest) {
         Some(_) => return false,
         None => {},
     }
-    match checked_scoped_step(&mut it) {
+    match checked_scoped_step(&mut rest) {
         Some(_) => return false,
         None => {},
     }
+    let mut empty = rest.into_slice();
+    let end = &mut empty.deref_mut();
+    if end.len() != 0 { return false; }
     match second {
         Some(mut x) => {
             x.deref_mut() = 17;

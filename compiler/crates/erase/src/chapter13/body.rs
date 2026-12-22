@@ -2086,8 +2086,21 @@ impl Fx<'_, '_> {
                 .position(|(n, _)| n == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
             let mut locals = vec![];
-            for (x, ft) in binds.iter().flatten().zip(&variants[vi].1) {
-                locals.extend(self.bind_local(x, ft.clone())?);
+            // Core permits a whole payload to be ignored. A runtime value
+            // case still consumes each represented field, even without a
+            // source name. Keep the destinations out of the name map.
+            let payload = variants[vi].1.iter().filter(|ft| !ft.is_logical());
+            if let Some(names) = binds {
+                for (x, ft) in names.iter().zip(payload) {
+                    locals.extend(self.bind_local(x, ft.clone())?);
+                }
+            } else {
+                for ft in payload {
+                    let rt = self.rty(ft)?;
+                    if rt.is_runtime() {
+                        locals.push(self.temp(rt));
+                    }
+                }
             }
             let body = self.nested(i, body)?;
             self.names = saved.clone();

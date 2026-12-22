@@ -3,13 +3,16 @@ fn main() {
     for lo in 0..=4 {
         for hi in lo..=4 {
             let mut a = [3u32, 7, 11, 19];
-            let mut it = a[lo..hi].iter_mut();
+            let it = a[lo..hi].iter_mut();
+            let mut it = it.into_slice().iter_mut();
             let first = it.next();
             let second = it.next();
+            let mut it = it.into_slice().iter_mut();
             for x in it.by_ref() {
                 *x = 13;
             }
             assert!(it.next().is_none());
+            assert!(it.into_slice().is_empty());
             if let Some(x) = second {
                 *x = 17;
             }

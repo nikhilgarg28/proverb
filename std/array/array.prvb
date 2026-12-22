@@ -99,7 +99,15 @@ pub fn advance_mut<T: ?Discard>(it: &mut [T], n: usize) -> (rest: &mut [T])
 }
 
 use std::mem::replace;
-use std::lifetime::{Ref, RefMut, Lifetime, Alive, project_index, split_first_ref_mut};
+use std::lifetime::{
+    Ref,
+    RefMut,
+    Lifetime,
+    Alive,
+    project_index,
+    split_first_ref_mut,
+    split_first_or_empty_ref_mut,
+};
 use std::iter::{Generate, Iter, Iterator};
 use std::logical::ModelOf;
 
@@ -244,19 +252,28 @@ impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
     }
 }
 
-// Pull out the remaining exclusive handle before splitting. On exhaustion
-// leave None in the cursor. The yielded reference never remains in it.
+// Splitting consumes the handle. Put only the suffix back, retaining the
+// empty handle on exhaustion so into_slice is total.
 pub struct RefsMut<k: Lifetime, R> {
-    source: Option<R>,
+    source: R,
 }
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
     pub fn iter_mut(self) -> (
         it: Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>,
     )
-        gives(@(model!(it).source.done === false))
+        gives(
+            @(model!(it).source.done === false),
+            @(
+                Iter<
+                    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+                    RefMut<k, T>,
+                >::remaining_handle(snap!(it))
+                    === snap!(self)
+            ),
+        )
     {
-        let cursor: RefsMut<k, RefMut<k, [T]>> = RefsMut { source: Some(self) };
+        let cursor: RefsMut<k, RefMut<k, [T]>> = RefsMut { source: self };
         Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
@@ -267,17 +284,28 @@ impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
     type Needs = Alive<k>;
 
     fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>) {
-        let rest = replace(&mut self.source, None);
-        match rest {
-            None => None,
-            Some(parent) => match split_first_ref_mut(parent) {
-                None => None,
-                Some((x, tail)) => {
-                    self.source = Some(tail);
-                    Some(x)
-                },
-            },
-        }
+        let (head, tail) = match split_first_or_empty_ref_mut(self.source) {
+            Ok((x, xs)) => (Some(x), xs),
+            Err(empty) => (None, empty),
+        };
+        self.source = tail;
+        head
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, T>,
+> {
+    pub logic fn remaining_handle(s: Snap<Self>) -> Snap<RefMut<k, [T]>> {
+        s.source.generator.source
+    }
+
+    pub fn into_slice(self) -> (out: RefMut<k, [T]>)
+        needs(&Alive<k>)
+        gives(@(snap!(out) === Self::remaining_handle(snap!(self))))
+    {
+        self.source.generator.source
     }
 }
 

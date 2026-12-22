@@ -993,3 +993,37 @@ fn main() -> u32 {
     program.push_str("    42\n}\n");
     source::compare(&program, "returns 42", false);
 }
+
+#[test]
+fn ignored_exclusive_error_payload_keeps_its_runtime_destination() {
+    source::compare(
+        r#"
+use std::lifetime::{split_first_ref_mut, Lifetime, RefMut, Alive};
+fn first<k: Lifetime>(r: RefMut<k, [u32]>) -> u32 needs(&Alive<k>) {
+    match split_first_ref_mut(r) {
+        Some((mut head, _tail)) => {
+            head.deref_mut() = 42;
+            1
+        },
+        None => 0,
+    }
+}
+fn main() -> u32 {
+    let mut a = [3u32];
+    {
+        let s = &mut a[1..];
+        let n = using s.lend_mut() as r { first(r) };
+        if n != 0 { return 0; }
+    }
+    {
+        let s = &mut a[..];
+        let n = using s.lend_mut() as r { first(r) };
+        if n != 1 { return 0; }
+    }
+    a[0]
+}
+"#,
+        "returns 42",
+        false,
+    );
+}
