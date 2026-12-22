@@ -8008,6 +8008,42 @@ fn exclusive_lending_invalidates_facts_about_the_owner() {
     );
 }
 
+/// One exclusive loan is entered at most once at a time, whether it is
+/// stored or written twice in one head, and a head may mix exclusive and
+/// shared loans.
+#[test]
+fn an_exclusive_scope_is_entered_once_at_a_time() {
+    let cases = [
+        (
+            "let v = &mut x.lend_mut(); \
+             using v as mut a { using v as mut b { a.deref_mut() = 1u32; b.deref_mut() = 2u32; } }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), x.lend_mut()) as (mut a, mut b) \
+             { a.deref_mut() = 1u32; b.deref_mut() = 2u32; }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), y.lend()) as (mut a, b) { a.deref_mut() = b.get(); }",
+            None,
+        ),
+    ];
+    for (body, code) in cases {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"once\"\n");
+        w.write(
+            "src/lib.prvb",
+            format!("pub fn f(x: &mut u32, y: &u32) {{ {body} }}\n"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.success(), code.is_none(), "{body}: {log}");
+        assert!(code.is_none_or(|code| log.contains(code)), "{body}: {log}");
+    }
+}
+
 /// Explicit entry still checks the handle method’s Copy bound.
 #[test]
 fn explicit_lending_requires_copy_for_get() {
