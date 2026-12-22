@@ -480,6 +480,34 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
+    /// Nested shared places. The shape records leaf markers and tuple
+    /// arities in postfix order, preserving the type of a whole subtree.
+    Group {
+        ps: Vec<Place>,
+        shape: Vec<usize>,
+    },
+}
+
+/// Interpret a shared tuple shape. No leaf can be skipped or used twice
+/// by the encoding. Repeated loans are separate checked places.
+fn group_places<T>(
+    shape: &[usize],
+    mut leaves: impl Iterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -540,20 +568,29 @@ pub struct Target {
     pub indices: Vec<Tm>,
     /// The evidence for each bound of the callee's type parameters at
     /// `types`, in declaration order, after, for a trait member, the
-    /// receiver's `Self: I` (`core.check.call`, `core.check.evidence`).
+    /// receiver's `Self: I` and what the member's default asks beyond it
+    /// (`core.check.call`, `core.check.evidence`).
     #[serde(default)]
     pub evidence: Vec<Ev>,
 }
 
 impl Target {
-    /// The evidence for the callee's own bounds: a trait member call's
-    /// first piece is its receiver's (`Context.Target.ownEvidence`).
-    pub fn own_evidence(&self) -> &[Ev] {
+    /// The evidence for the bounds of the callee's own type parameters,
+    /// `type_params`. A trait member call's evidence starts with that for
+    /// the enclosing parameters (`Context.Target.ownEvidence`).
+    pub fn own_evidence(&self, type_params: &[TyParam]) -> &[Ev] {
         match self.callee {
-            Callee::Member { .. } => self.evidence.get(1..).unwrap_or(&[]),
+            Callee::Member { .. } => member_evidence(&self.evidence, type_params),
             Callee::Fn { .. } => &self.evidence,
         }
     }
+}
+
+/// The last pieces of a member call's evidence: those for the bounds of the
+/// member's own type parameters (`Kernel.TraitDecl.ownEv`).
+pub fn member_evidence<'e>(evs: &'e [Ev], type_params: &[TyParam]) -> &'e [Ev] {
+    let own: usize = type_params.iter().map(|q| q.bounds.len()).sum();
+    &evs[evs.len().saturating_sub(own)..]
 }
 
 /// `r` of `core.syntax.statements`.

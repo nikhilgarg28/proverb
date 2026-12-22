@@ -459,6 +459,14 @@ fn arg(st: &Store, a: &Arg) -> String {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
+        Arg::Group { ps, shape } => format!(
+            "&{}",
+            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
+                "({})",
+                commas(xs.into_iter())
+            ))
+            .unwrap_or_else(|| "?".into())
+        ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
     }

@@ -589,6 +589,23 @@ pub struct Callee {
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.
     pub impls: Vec<ImplRef>,
+    /// Where a proof argument found a logical parameter as another term
+    /// than the one that stands (`logic.call.infer.agree`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agree: Vec<Agreement>,
+}
+
+/// A proof argument's own finding of a logical parameter: the argument is
+/// moved to its parameter along `term === ` the standing value, a proof
+/// the search finds (`logic.call.infer.agree`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agreement {
+    /// The argument, by its parameter's position among the callee's
+    /// parameters (`self` not counted).
+    pub param: u32,
+    /// The parameter, by its position in `Callee::logical`.
+    pub logical: u32,
+    pub term: Expr,
 }
 
 /// The `Iterator` members a `for` loop proves its facts with, at the loop's
@@ -914,9 +931,11 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// Compiler-selected shared lending. The key and its capability
+    /// Compiler-selected lending. The key and its capability
     /// are distinct locals even when the key has no source name.
     Lend {
+        #[serde(default)]
+        exclusive: bool,
         place: Box<Expr>,
         key: LocalId,
         pin: LocalId,

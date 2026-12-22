@@ -519,6 +519,9 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  /-- A trait member call's evidence proves its receiver's trait, and what
+  the member's default asks beyond it (`core.check.trait`). -/
+  memberBounds : Target Tm LT → Prop
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → List (Ev Tm LT) → Option (FnSig Tm LT)
@@ -1102,36 +1105,28 @@ def evidenceFor (typeParams : List (TyParam Tm LT)) (es : List (Ev Tm LT)) :
   (typeParams.foldl (fun (acc : List (String × List (Ev Tm LT)) × List (Ev Tm LT)) q =>
     (acc.1 ++ [(q.name, acc.2.take q.bounds.length)], acc.2.drop q.bounds.length)) ([], es)).1
 
-/-- A trait member call's first piece of evidence is its receiver's: it
-proves the full trait application (`core.check.trait`). The rest are the
-callee's bounds'. -/
-def Target.ownEvidence (f : Target Tm LT) : List (Ev Tm LT) :=
+/-- The evidence for the bounds of the callee's own type parameters. A
+trait member call's evidence starts with that for the enclosing parameters:
+its receiver's, which proves the full trait application, then what the
+member's default asks beyond it (`Decls.memberBounds`, `core.check.trait`). -/
+def Target.ownEvidence (f : Target Tm LT) (typeParams : List (TyParam Tm LT)) : List (Ev Tm LT) :=
   match f.callee with
-  | .member .. => f.evidence.drop 1
+  | .member .. => f.evidence.drop (f.evidence.length - (typeParams.map (·.bounds.length)).sum)
   | .fn _ => f.evidence
-
-/-- A trait member call's receiver meets the trait by its first piece of
-evidence (`core.check.trait`, `core.check.evidence`). -/
-def SelfProved (f : Target Tm LT) : Prop :=
-  match f.callee with
-  | .member I (recv :: args) _ idx =>
-    ∃ e, f.evidence.head? = some e ∧ D.proves e recv { trait := I, args, indices := idx }
-  | .member .. => False
-  | .fn _ => True
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  D.memberBounds f ∧
   f.types.length = typeParams.length ∧
-  SelfProved D f ∧
   -- one piece of evidence for each bound, in declaration order
-  f.ownEvidence.length = (typeParams.map (·.bounds.length)).sum ∧
+  (f.ownEvidence typeParams).length = (typeParams.map (·.bounds.length)).sum ∧
   IndicesOk K L
     { types := (typeParams.map TyParam.name).zip f.types, params := typeParams
-      evidence := evidenceFor typeParams f.ownEvidence }
+      evidence := evidenceFor typeParams (f.ownEvidence typeParams) }
     f.indices generic σ ∧
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation; each bound holds by its evidence
-  (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip f.ownEvidence,
+  (∀ e ∈ ((typeParams.zip f.types).flatMap fun e => e.1.bounds.map fun b => (e.2, b)).zip (f.ownEvidence typeParams),
     D.proves e.2 e.1.1 (K.substBound σ e.1.2)) ∧
   -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
   (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)

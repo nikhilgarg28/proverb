@@ -390,19 +390,19 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
   | .fn g => pure ((runtimeSig P g).map fun _ => (g, types, evs))
   | .member I args m _ =>
     match args.map (close P fr), evs with
-    | recv :: rest, e :: own =>
+    | recv :: rest, e :: _ =>
       -- The implementation's function takes its parameters first, and the
       -- evidence for its bounds; a member it names no function for is the
       -- trait's default, which takes the receiver and the trait's
       -- arguments first, `Self: I` by `e` (`core.check.trait`).
       let .impl name ps _ reqs := e | stuck "a member call P whose receiver's evidence names no implementation"
       let some i := P.implNamed name | stuck s!"no implementation {name}"
+      let some t := P.traits.find? (·.name == I) | stuck s!"no trait {I}"
       match i.members.lookup m with
-      | some g => pure ((runtimeSig P g).map fun _ => (g, ps ++ types, reqs ++ own))
+      | some g => pure ((runtimeSig P g).map fun _ => (g, ps ++ types, reqs ++ t.ownEv m evs))
       | none =>
-        let some g := (P.traits.find? (·.name == I)).bind (·.defaults.lookup m)
-          | stuck "a member its implementation does not name"
-        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, e :: own))
+        let some g := t.defaults.lookup m | stuck "a member its implementation does not name"
+        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs))
     | [], _ => stuck "a member call P with no receiver"
     | _, [] => stuck "a member call P without its receiver's evidence"
 
@@ -510,6 +510,12 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let l ← alloc cs
     pure (.at l T none)
   | .shr p | .mut p => place P fr p
+  | .group ps shape => do
+    let join := fun (bs : List Binding) => Binding.parts bs (.tuple (bs.map fun
+      | .at _ t _ | .parts _ t => t))
+    let some b := groupPlaces join shape (← ps.mapM (place P fr))
+      | stuck "invalid shared tuple shape"
+    pure b
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 

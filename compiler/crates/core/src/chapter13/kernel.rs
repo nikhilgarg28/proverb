@@ -2005,6 +2005,66 @@ pub struct Impls<'p, 's> {
 }
 
 impl<'p> Impls<'p, '_> {
+    /// A search for the evidence that `t` implements `i<args..>`: for the
+    /// dictionaries elaboration's law search reads a logical type by
+    /// (`logic.hole.laws`), and for a member table's entry, whose default
+    /// may ask more of its receiver than any call names evidence for
+    /// (erasure's `thunk_evidence`): a type parameter by the first of its bounds
+    /// in scope that brings the trait, along the first path of supertraits;
+    /// any other type by the one implementation whose head matches by
+    /// types and whose bounds are met in turn, at no indices. The checker
+    /// never calls it: Core checks the evidence a program gives and looks
+    /// for none (`core.check.evidence`).
+    pub fn search_evidence(&self, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
+        if let Ty::Param { name } = t {
+            let q = self.scope.iter().find(|q| &q.name == name)?;
+            let (k, via) = self.path_to(t, &q.bounds, &|b| b.r#trait == i && b.args == args)?;
+            return Some(super::Ev::Bound {
+                recv: t.clone(),
+                k,
+                via,
+            });
+        }
+        let ts: Vec<Ty> = std::iter::once(t.clone())
+            .chain(args.iter().cloned())
+            .collect();
+        let mut found = self
+            .program
+            .impls
+            .iter()
+            .filter(|m| m.r#trait == i && m.indices.is_empty())
+            .filter_map(|m| {
+                let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+                let head: Vec<Ty> = std::iter::once(m.ty.clone())
+                    .chain(m.args.iter().cloned())
+                    .collect();
+                let mut s = vec![];
+                match_tys(&vars, &mut s, &head, &ts)?;
+                let types = m
+                    .type_params
+                    .iter()
+                    .map(|q| lookup(&s, q.name.as_str()).cloned())
+                    .collect::<Option<Vec<Ty>>>()?;
+                let mut reqs = vec![];
+                for (q, u) in m.type_params.iter().zip(&types) {
+                    for b in &q.bounds {
+                        let b = b.subst(&s);
+                        reqs.push(self.search_evidence(u, &b.r#trait, &b.args)?);
+                    }
+                }
+                Some(super::Ev::Impl {
+                    name: m.name.clone(),
+                    types,
+                    indices: vec![],
+                    reqs,
+                })
+            });
+        match (found.next(), found.next()) {
+            (Some(e), None) => Some(e),
+            _ => None,
+        }
+    }
+
     /// `T` implements `I<args..>`, its indices not asked about
     /// ([`Impls::implements_at`]).
     pub fn implements(&self, st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> bool {
@@ -3214,6 +3274,22 @@ impl<'p> Kernel<'p> {
             self.norm_ty(st, &u)
         };
         let mut out = sig.clone();
+        // Member type parameters are still binders. Their bounds, like
+        // value parameter types, can mention the enclosing trait's Self,
+        // type parameters and logical indices (Kernel.substSig).
+        for param in &mut out.type_params {
+            for bound in &mut param.bounds {
+                for arg in &mut bound.args {
+                    *arg = ty(st, arg);
+                }
+                for index in &mut bound.indices {
+                    *index = index.subst(st, &s);
+                }
+                for (_, value) in &mut bound.bindings {
+                    *value = ty(st, value);
+                }
+            }
+        }
         out.generic = sig
             .generic
             .iter()
@@ -3273,6 +3349,76 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx), &evs))
     }
 
+    /// A trait member call's receiver and trait arguments meet the bounds
+    /// of the member's enclosing parameters, by the first pieces of the
+    /// call's evidence: `Self: I`, then what the member's default asks of
+    /// them beyond the trait, which it records on its own parameters. A call
+    /// dispatched to an override meets them too (`Kernel.memberBounds`).
+    pub fn member_bounds(&self, st: &mut Store, f: &super::Target) -> bool {
+        let super::Callee::Member {
+            r#trait,
+            args: ts,
+            m,
+            indices: idx,
+        } = &f.callee
+        else {
+            return true;
+        };
+        let Some(t) = self.program.traits.iter().find(|t| t.name == *r#trait) else {
+            return false;
+        };
+        let Some(msig) = lookup(&t.members, m) else {
+            return false;
+        };
+        let own = super::member_evidence(&f.evidence, &msig.type_params);
+        let es = &f.evidence[..f.evidence.len() - own.len()];
+        let default = match lookup(&t.defaults, m) {
+            Some(g) => match self.sig(st, &super::Callee::Fn { g: g.clone() }, &[]) {
+                Some(fs) => Some(fs),
+                None => return false,
+            },
+            None => None,
+        };
+        let trait_lead = lead(st, t);
+        let n = trait_lead.len();
+        if ts.len() != n {
+            return false;
+        }
+        let refined = default.filter(|fs| fs.type_params.get(..n) != Some(&trait_lead[..]));
+        let Some(fs) = refined else {
+            // nothing but the receiver's `Self: I`
+            let b = Bound {
+                r#trait: r#trait.clone(),
+                args: ts[1..].to_vec(),
+                indices: idx.clone(),
+                bindings: vec![],
+            };
+            return matches!(es, [e] if self.impls().check_evidence(st, e, &ts[0], &b));
+        };
+        let types: Vec<(String, Ty)> = fs
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(ts.iter().chain(&f.types).cloned())
+            .collect();
+        let mut indices = index_names(&t.indices, idx);
+        indices.extend(index_names(&msig.generic, &f.indices));
+        let evs = evidence_for(&fs.type_params, &f.evidence);
+        // the bounds at the call's arguments, as a member's own are
+        let inst = self.subst_sig(st, &types, &fs.type_params, &fs, &indices, &evs);
+        let reqs: Vec<(&Ty, &Bound)> = inst
+            .type_params
+            .iter()
+            .zip(ts)
+            .flat_map(|(q, u)| q.bounds.iter().map(move |b| (u, b)))
+            .collect();
+        es.len() == reqs.len()
+            && reqs
+                .iter()
+                .zip(es)
+                .all(|((u, b), e)| self.impls().check_evidence(st, e, u, b))
+    }
+
     /// The slot of the bound `a: i<args..>` in scope, its dictionary's
     /// name (`Kernel.boundKey`).
     fn bound_key(&self, st: &mut Store, a: &str, i: &str, args: &[Ty]) -> String {
@@ -3288,78 +3434,19 @@ impl<'p> Kernel<'p> {
             .map_or_else(|| i.to_owned(), |(key, _)| key)
     }
 
-    /// Elaboration's search for the evidence that `t` implements
-    /// `i<args..>`, for the dictionaries the law search reads a logical type
-    /// by (`logic.hole.laws`): a type parameter by the first of its bounds
-    /// in scope that brings the trait, along the first path of supertraits;
-    /// any other type by the one implementation whose head matches by
-    /// types and whose bounds are met in turn, at no indices. The checker
-    /// never calls it: Core checks the evidence a program gives and looks
-    /// for none (`core.check.evidence`).
-    fn search_evidence(&self, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
-        let impls = self.impls();
-        if let Ty::Param { name } = t {
-            let q = self.scope.iter().find(|q| &q.name == name)?;
-            let (k, via) = impls.path_to(t, &q.bounds, &|b| b.r#trait == i && b.args == args)?;
-            return Some(super::Ev::Bound {
-                recv: t.clone(),
-                k,
-                via,
-            });
-        }
-        let ts: Vec<Ty> = std::iter::once(t.clone())
-            .chain(args.iter().cloned())
-            .collect();
-        let mut found = self
-            .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i && m.indices.is_empty())
-            .filter_map(|m| {
-                let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
-                let head: Vec<Ty> = std::iter::once(m.ty.clone())
-                    .chain(m.args.iter().cloned())
-                    .collect();
-                let mut s = vec![];
-                match_tys(&vars, &mut s, &head, &ts)?;
-                let types = m
-                    .type_params
-                    .iter()
-                    .map(|q| lookup(&s, q.name.as_str()).cloned())
-                    .collect::<Option<Vec<Ty>>>()?;
-                let mut reqs = vec![];
-                for (q, u) in m.type_params.iter().zip(&types) {
-                    for b in &q.bounds {
-                        let b = b.subst(&s);
-                        reqs.push(self.search_evidence(u, &b.r#trait, &b.args)?);
-                    }
-                }
-                Some(super::Ev::Impl {
-                    name: m.name.clone(),
-                    types,
-                    indices: vec![],
-                    reqs,
-                })
-            });
-        match (found.next(), found.next()) {
-            (Some(e), None) => Some(e),
-            _ => None,
-        }
-    }
-
-    /// The dictionary of the logical type `x` for the trait `i`, which has
-    /// no parameters: the witness of the implementation that applies
-    /// (`logic.hole.laws`); `None` when none does.
     /// The program being checked.
     pub fn program(&self) -> &'p Program {
         self.program
     }
 
+    /// The dictionary of the logical type `x` for the trait `i`, which has
+    /// no parameters: the witness of the implementation that applies
+    /// (`logic.hole.laws`); `None` when none does.
     pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
         let t = self.ty_of_image(st, x, i, FUEL);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
         // the dictionary of the evidence elaboration's search finds
-        let e = self.search_evidence(&t, i, &[])?;
+        let e = self.impls().search_evidence(&t, i, &[])?;
         self.ev_dict(st, &image, true, &e)
     }
 
@@ -4038,6 +4125,82 @@ impl<'p> Kernel<'p> {
         self.model_fn_fuel(st, FUEL, t)
     }
 
+    // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
+    // cannot recover the model function of a nested type argument.
+    fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = ty else {
+            return false;
+        };
+        fuel != 0
+            && (self
+                .program
+                .structs
+                .iter()
+                .any(|d| d.name == *name && d.own.is_some())
+                || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
+    }
+
+    fn composed_model(&self, st: &mut Store, fuel: u32, ty: &Ty) -> Option<Tm> {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+            evidence,
+        } = ty
+        else {
+            return None;
+        };
+        if !args.iter().any(|u| self.has_own_arg(FUEL, u)) {
+            return None;
+        }
+        let s = self.shape_of_ty(st, ty)?;
+        let domain = mk::shape_ty(st, s);
+        let args_m = args
+            .iter()
+            .map(|u| self.model_of_ty(st, u))
+            .collect::<Option<Vec<_>>>()?;
+        let value = mk::bound(st, 0);
+        let image = |st: &mut Store, u: &Ty| self.image(st, u);
+        let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
+            let m = e.model.as_ref()?;
+            let mut arms = vec![];
+            for (v, us) in self.variants_at(st, &image, e, args, &evidence.0)? {
+                let mut parts = args_m.clone();
+                for (i, u) in us.iter().rev().enumerate().rev() {
+                    let f = self.model_fn_fuel(st, fuel, u);
+                    let x = mk::bound(st, i as u32);
+                    parts.push(app(st, f, x));
+                }
+                let ctor = c(st, &format!("{m}.{v}"), &[]);
+                let mut arm = apps(st, ctor, parts);
+                for u in us.iter().rev() {
+                    let dom = self.image(st, u);
+                    arm = mk::lam(st, dom, arm);
+                }
+                arms.push(arm);
+            }
+            let head = c(st, m, &[]);
+            let result = apps(st, head, args_m);
+            let motive = mk::lam(st, domain, result);
+            mk::cases(st, s, value, motive, 1, &arms)
+        } else {
+            let d = self.program.structs.iter().find(|d| d.name == *name)?;
+            let m = d.model.as_ref()?;
+            let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
+            let bound = fields_bound(st, d);
+            let fields = self.fields_at(st, &image, &model, &bound, args, indices, &evidence.0)?;
+            let mut parts = args_m;
+            for (name, u) in fields {
+                let f = self.model_fn_fuel(st, fuel, &u);
+                let x = mk::field(st, value, &name);
+                parts.push(app(st, f, x));
+            }
+            let ctor = c(st, &format!("{m}.mk"), &[]);
+            apps(st, ctor, parts)
+        };
+        Some(mk::lam(st, domain, body))
+    }
+
     fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
@@ -4127,6 +4290,10 @@ impl<'p> Kernel<'p> {
                         None => self.image(st, t),
                     };
                     return mk::lam(st, domain, body);
+                }
+                let normalized = self.norm_ty(st, t);
+                if let Some(f) = self.composed_model(st, fuel - 1, &normalized) {
+                    return f;
                 }
             }
             _ => {}

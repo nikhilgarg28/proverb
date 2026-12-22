@@ -1,0 +1,12 @@
+{
+  "question": "May chain join equal item types?",
+  "spec": [
+    "std.iter.adapter"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test() -> Option<u32> { (0u32..1u32).chain(2u32..4u32).checked_sum() }\n"
+  }
+}

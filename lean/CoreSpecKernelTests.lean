@@ -80,6 +80,40 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
+  -- A nested shared loan keeps each original place in the overlap check.
+  -- The postcondition observes the second leaf inside the first component.
+  let nested : Sig := { params := [("t", .shr, .tuple [boolPair, .bool])], ret := .owned .bool
+                        gives := [("pf", .ty (eq boolTy (v "result") (.field (.field (v "t") "0") "1")))] }
+  let grouped := { P with fns := ("nested", nested) :: P.fns }
+  for (shape, expected) in [([0,0,2,0,2], "ok"), ([0,0,0,2,2], "core.check.call"),
+                            ([0,0,2], "core.check.place-tuple"), ([0,0,4], "core.check.place-tuple")] do
+    let arg := Arg.group [loc "a", loc "b", loc "a"] shape
+    let got := match checkFn grouped (tupleMainSig (v "y")) (tupleMainBody "nested" arg "r") with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    unless got == expected do
+      IO.println s!"FAIL nested shared places {shape}: expected {expected}, got {got}"
+      bad := bad + 1
+  -- The grouped places remain distinct through execution and erasure.
+  let nestedRead : Sig := { params := [("g", .shr, .tuple [boolPair, .bool])], ret := .owned .bool }
+  let leaf : S := .ret (.copy (.field (.field (loc "g") "0") "1")) []
+  let entry : Sig := { ret := .owned .bool }
+  let entryBody : S :=
+    .var "a" .bool <| .var "b" .bool <| .var "r" .bool <|
+    .assign (loc "a") (.use (.const (.bool false))) <|
+    .assign (loc "b") (.use (.const (.bool true))) <|
+    .assign (loc "r") (.call { callee := .fn "nested" }
+      [.group [loc "a", loc "b", loc "a"] [0,0,2,0,2]] [] [] []) <|
+    .ret (.copy (loc "r")) []
+  let sample : Program := { env, fns := [("main",entry), ("nested",nestedRead)]
+                            bodies := [("main",entryBody), ("nested",leaf)] }
+  let good : Run.Outcome → Bool
+    | .returned [.bool true] => true
+    | _ => false
+  unless sample.check.isOk && good (Run.run sample "main") &&
+      (match Erase.link sample with | .ok ir => good (IRRun.run ir) | .error _ => false) do
+    IO.println "FAIL nested shared tuple execution"
+    bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
   let canOpen := access.destructible (.named "Locked" [] [] [])
@@ -191,6 +225,54 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  -- A substituted method bound can still contain a projection. Only
+  -- the implementation at the projected argument supplies evidence.
+  let srcTy : Ty := .named "Origin" [] [] []
+  let worker : Ty := .named "Worker" [] [] []
+  let srcEv : Ev := .impl "src" [] [] []
+  let workEv : Ev := .impl "work" [] [] []
+  let proj : Ty := .assoc "Source" "Value" [srcTy] [] [srcEv]
+  for width in [8, 16, 32, 64] do
+    let value : Ty := .int width false false
+    let program := { P with impls := [
+        { name := "src", ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
+        { name := "work", ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
+    -- A caller cannot supply an unrelated type for a projection, even
+    -- if that type satisfies all of the method's own bounds; nor leave out
+    -- the evidence for what the default asks beyond the trait.
+    let hidden : TyParam := { name := "$where0" }
+    let source : TraitDecl := { name := "Source", interface := .var "source", assocs := ["Value"],
+      members := [("get", { typeParams := [hidden] })], defaults := [("get", "defaultGet")] }
+    let own : Bound := { trait := "Source", bindings := [("Value", .param "$where0")] }
+    let get (more : List Bound) : FnSig KTm KTy :=
+      { typeParams := [{ name := "Self", maybeLinear := true, bounds := own :: more }, hidden] }
+    let refined (more : List Bound) := { program with traits := [source], fns := [("defaultGet", get more)] }
+    let call (actual : Ty) (evidence : List Ev) : Target KTm KTy :=
+      { callee := .member "Source" [srcTy] "get" [], types := [actual], evidence }
+    for actual in [value, worker] do
+      unless (oracle (refined [])).memberBounds (call actual [srcEv]) == (actual == value) do
+        IO.println s!"FAIL receiver equality at width {width}"
+        bad := bad + 1
+    let marked := refined [{ trait := "Marked" }]
+    let marked := { marked with impls := marked.impls ++
+      [{ name := "mark", ty := srcTy, trait := "Marked", witness := .var "m" }] }
+    for (evidence, want) in [([srcEv, .impl "mark" [] [] []], true), ([srcEv], false),
+        ([srcEv, workEv], false), ([], false)] do
+      unless (oracle marked).memberBounds (call value evidence) == want do
+        IO.println s!"FAIL evidence for a default's own requirement at width {width}"
+        bad := bad + 1
+    let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
+      { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] [] []] }] }] }
+    let applied := substSig program [("Self", srcTy)] [{ name := "Self", bounds := [{ trait := "Source" }] }]
+      member [] [("Self", [srcEv])]
+    unless (applied.typeParams.flatMap (·.bounds) |>.flatMap (·.args)) == [value] do
+      IO.println s!"FAIL member substitution at width {width}"
+      bad := bad + 1
+    for arg in [proj, .int width true false] do
+      let accepted := (oracle program).proves workEv worker { trait := "Operation", args := [arg] }
+      unless accepted == (arg == proj) do
+        IO.println s!"FAIL projected method bound at width {width}"
+        bad := bad + 1
   -- termination by form (RFC 0044) and finite types (RFC 0045), each
   -- check on its own: not exported, since the compiler's chapter 13
   -- checker does not run them yet
@@ -338,7 +420,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 15
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

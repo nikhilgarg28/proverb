@@ -20,6 +20,7 @@ def oracle : Oracle String LTy where
   hasType L t A := L.lookup t == some A || A == .prop "true"
   conv _ _ A B := A == B
   convTy _ _ T U := T == U
+  memberBounds _ := true
   implements _ _ := false
   proves _ _ _ := false
   copy

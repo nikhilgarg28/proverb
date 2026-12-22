@@ -181,7 +181,7 @@ impl Cx<'_> {
         self.norm(&t.subst_types(s), scope, &[])
     }
 
-    fn impls(&self) -> c::kernel::Impls<'_, '_> {
+    pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
         c::kernel::Impls {
             program: self.p,
             scope: &[],

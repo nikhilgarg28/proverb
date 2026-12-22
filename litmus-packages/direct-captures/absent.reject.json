@@ -1,0 +1,16 @@
+{
+  "question": "Does omitting the list capture k?",
+  "spec": [
+    "fn.capture.names"
+  ],
+  "rfc": "0091",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn apply(f: |u32| -> u32) -> u32 { f(1u32) }\nfn test(k: u32) -> u32 { apply(|x| x.wrapping_add(k)) }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "not captured"
+  }
+}

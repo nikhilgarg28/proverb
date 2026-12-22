@@ -58,6 +58,7 @@ deriving instance BEq for Hold
 (`Logic.hasType`, `Logic.conv`, `Logic.convTy`, and the predicates of
 `Decls`). -/
 structure Oracle (Tm LT : Type) where
+  memberBounds : Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
   hasType : List (String × LT) → Tm → LT → Bool
@@ -476,15 +477,9 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
-  -- `SelfProved`
-  match f.callee with
-  | .member I (recv :: args) _ idx =>
-    let some e := f.evidence.head? | throw (err "core.check.evidence" "a member call has no evidence for its receiver")
-    need (O.proves e recv { trait := I, args, indices := idx })
-      (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
-  | .member .. => throw (err "core.check.trait" "a member call names no receiver")
-  | .fn _ => pure ()
-  let own := f.ownEvidence
+  need (O.memberBounds f)
+    (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
+  let own := f.ownEvidence typeParams
   need (own.length == (typeParams.map (·.bounds.length)).sum)
     (err "core.check.evidence" "a call gives the wrong number of pieces of evidence")
   let types := (typeParams.map TyParam.name).zip f.types
@@ -759,6 +754,18 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
     let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.tuple T (parts.map (·.2.2))))
     pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
       parts.map (fun e => (e.1, Mode.shr)) ++ held)
+  | .group qs shape :: as, (x, .shr, P) :: ps, σ => do
+    let parts ← qs.mapM fun q => do
+      let (rp, T, c) ← place K D O S q
+      let .whole t := c | throw (err "core.check.place-tuple" s!"a part passed for {x} is not whole")
+      need (canRead K S rp) (err "core.check.hold" s!"a part passed for {x} is held by &mut")
+      pure (rp, T, t)
+    let some (T, t) := groupPlaces (groupTerm K) shape (parts.map Prod.snd)
+      | throw (err "core.check.place-tuple" "invalid shared tuple shape")
+    need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x t)
+    pure (S2, σ2, ws, parts.map (fun e => (e.1, Mode.shr)) ++ used,
+      parts.map (fun e => (e.1, Mode.shr)) ++ held)
   | .muts qs :: as, (x, .mut, P) :: ps, σ => do
     let parts ← qs.mapM fun q => do
       let (rp, T, c) ← place K D O S q
@@ -1026,8 +1033,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)
     let S ← if fs.scopeExit then do
       -- `RValOk.exitCall`
-      let [.shr (.loc x), .val (.move q)] := as
-        | throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
+      let (x, q) ← match as with
+        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)] => pure (x, q)
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       let (rq, _, _) ← place K D O S q
       need (h.entered && h.pinned == some rq && h.exitFn == some f)
@@ -1780,9 +1788,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
     need (!h.entered) (err "core.check.enter" "the hold was entered before")
     let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
-    need (l.access == .lent false) (err "core.check.enter" "the hold is not of mode &")
+    let exclusive := fs.params.head?.any (fun p => p.2.1 == .mut)
+    need (l.access == .lent exclusive) (err "core.check.enter" "the hold is not of mode &")
     let .whole t := l.content | throw (err "core.check.enter" "the held place is not whole")
-    let [(self, .shr, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
+    let [(self, mode, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
+    need (mode != .val) (err "core.check.enter" "enter takes &self alone")
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")

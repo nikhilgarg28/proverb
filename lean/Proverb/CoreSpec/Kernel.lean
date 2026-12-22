@@ -2263,6 +2263,35 @@ type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
 
+/-- Snapshot shapes erase a nested argument's own model function. In
+that case build the structural conversion while the types are available.
+All resulting terms still go through the ordinary kernel checker. -/
+def hasOwnArg (P : Program) : Nat → Ty → Bool
+  | k + 1, .named n ts _ _ =>
+    P.structs.any (fun d => d.name == n && d.own.isSome) || ts.any (hasOwnArg P k)
+  | _, _ => false
+
+def composedModel (P : Program) (convert : Ty → KTm) (T : Ty) : Option KTm := do
+  let .named n ts is es := T | none
+  guard (ts.any (hasOwnArg P fuel))
+  let s ← shapeOfTy P fuel T
+  let dom := KTm.shapeTy s
+  let args ← ts.mapM (modelOfTy P fuel)
+  if let some e := P.enums.find? (·.name == n) then
+    let m ← e.model
+    let vs ← e.variantsAt P (image P) ts es
+    let arms := vs.map fun (v, us) =>
+      let parts := us.mapIdx fun i u => KTm.app (convert u) (.bound (us.length - 1 - i))
+      let body := apps (c (m ++ "." ++ v)) (args ++ parts)
+      us.foldr (fun u b => .lam (image P u) b) body
+    let r := KTm.lam dom (apps (c m) args)
+    return .lam dom (.cases s (.bound 0) r 1 (.ofList arms))
+  let d ← P.structs.find? (·.name == n)
+  let m ← d.model
+  let fields ← d.fieldsBound.fieldsAt P (image P) (modelImage P) ts is es
+  let parts := fields.map fun (f, u) => KTm.app (convert u) (.field (.bound 0) f)
+  return .lam dom (apps (c (m ++ ".mk")) (args ++ parts))
+
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
@@ -2294,6 +2323,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
         | some s => .shapeTy s
         | none => image P T'
       .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+    | k + 1, _ => (composedModel P (modelFnF P k) T').getD (structural T')
     | _, _ => structural T'
   | T' => structural T'
   where
@@ -3158,7 +3188,13 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   let ty (T : Ty) : Ty := normTy P ((P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
     (fun e => (P.substEv types indices evs e).getD e))
   let lt (A : KTy) : KTy := A.subst σ
+  -- The member's own parameters stay abstract, but their requirements
+  -- can refer to Self and to the enclosing trait's parameters and indices.
+  let bound (b : Bound) : Bound :=
+    { b with args := b.args.map ty, indices := b.indices.map (KTm.subst σ),
+             bindings := b.bindings.map fun (n, t) => (n, ty t) }
   { sig with
+    typeParams := sig.typeParams.map fun q => { q with bounds := q.bounds.map bound }
     needs := sig.needs.map fun n => { n with ty := lt n.ty }
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
@@ -3274,10 +3310,42 @@ def canDestruct (P : Program) (T : Ty) (m : Option String) : Bool :=
   | .named n .. => P.structs.any (·.name == n) && !isSealedFrom P T m
   | _ => false
 
+/-- The evidence for the member `m`'s own bounds, from the evidence `evs` of
+a call of it: that for the enclosing parameters comes first
+(`Target.ownEvidence`). -/
+def TraitDecl.ownEv (t : TraitDecl) (m : String) (evs : List Ev) : List Ev :=
+  let own := ((t.members.lookup m).map (·.typeParams)).getD []
+  evs.drop (evs.length - (own.map (·.bounds.length)).sum)
+
+/-- A trait member call's receiver and trait arguments meet the bounds of
+the member's enclosing parameters, by the first pieces of the call's
+evidence (`core.check.trait`, `core.check.evidence`): `Self: I`, then what
+the member's default asks of them beyond the trait, which it records on its
+own parameters. A call dispatched to an override meets them too. -/
+def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt := false) do
+  let .member I (recv :: args) m idx := f.callee | return f.callee matches .fn _
+  let t ← P.traits.find? (·.name == I)
+  let msig ← t.members.lookup m
+  let own := (msig.typeParams.map (·.bounds.length)).sum
+  let es := f.evidence.take (f.evidence.length - own)
+  let ts := recv :: args
+  let types := ((t.lead ++ msig.typeParams).map (·.name)).zip (ts ++ f.types)
+  let lead ← match t.defaults.lookup m with
+    | some g => do pure ((← P.sigs.lookup g).typeParams.take t.lead.length)
+    | none => pure t.lead
+  let indices := ((t.indices ++ msig.generic).map (·.1)).zip (idx ++ f.indices)
+  -- the bounds at the call's arguments, as a member's own are (`substSig`)
+  let inst := substSig P types (lead ++ msig.typeParams) { typeParams := lead } indices
+    (evidenceFor (lead ++ msig.typeParams) f.evidence)
+  let reqs := (inst.typeParams.zip ts).flatMap fun (q, u) => q.bounds.map (u, ·)
+  return ts.length == lead.length && es.length == reqs.length &&
+    (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
     | .member I ts m idx, es => memberSig P I ts m idx (es.take 1)
+  memberBounds f := memberBounds P f = true
   implements T b := meets P T b = true
   proves e T b := checkEvidence P e T b = true
   copy T := isCopy P T = true
@@ -3317,6 +3385,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   conv L _ A B := accepted (convertible P L A B)
   same L a b := accepted (sameIn P L a b)
   convTy _ _ T U := normTy P T == normTy P U
+  memberBounds := memberBounds P
   implements T b := meets P T b
   proves := checkEvidence P
   copy := isCopy P
@@ -3622,8 +3691,13 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-        unless (fs.typeParams.take lead.length).map key == lead.map key
+        let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy, q.phantom)
+        let base (q : TyParam) (r : TyParam) :=
+          key { q with bounds := r.bounds } == key r &&
+          -- the trait's own bounds first: a call's evidence gives them first
+          (q.bounds.take r.bounds.length).map ({ · with bindings := [] }) == r.bounds
+        unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)
+            && (fs.typeParams.drop lead.length).map key == msig.typeParams.map key
             && fs.typeParams.length == lead.length + msig.typeParams.length
             && fs.generic.take t.indices.length == t.indices
             && fs.generic.length == t.indices.length + msig.generic.length
@@ -3737,16 +3811,29 @@ def Program.implsOk (P : Program) : Chk Unit := do
           let Pi := { P with scope := i.typeParams ++ fs.typeParams }
           -- The member's own type parameters are compared by position: the
           -- function may name them differently.
-          let own : List (String × Ty) :=
-            (msig.typeParams.zip fs.typeParams).map fun e => (e.1.name, .param e.2.name)
           -- `Self` meets the trait by this implementation, at its own
           -- parameters; the member's own parameters by their bounds
-          -- (`core.check.evidence`)
+          -- (`core.check.evidence`). A parameter the default fixes to an
+          -- associated type of an earlier one is that associated type.
           let ownEv : List (String × List Ev) := (msig.typeParams.zip fs.typeParams).map fun (u, v) =>
             (u.name, v.bounds.zipIdx.map fun (_, k) => .bound (.param v.name) k [])
-          let exp := substSig Pi ((("Self", i.ty) :: t.params.zip i.args) ++ own)
+          let evs := ("Self", [i.selfEv]) :: ownEv
+          let mut types := ("Self", i.ty) :: t.params.zip i.args
+          let ps := ((t.defaults.lookup m).bind (fun g => P.sigs.lookup g)).map (·.typeParams) |>.getD []
+          for (u, v) in msig.typeParams.zip fs.typeParams do
+            let mut value : Ty := .param v.name
+            if u.name.startsWith "$where" then
+              for q in ps do
+                let some recv := types.lookup q.name | continue
+                for (b, k) in q.bounds.zipIdx do
+                  for (name, ty) in b.bindings do
+                    if ty == .param u.name then
+                      value := .assoc b.trait name (recv :: b.args.map (·.subst types id id)) []
+                        (((evs.lookup q.name).bind (·[k]?)).toList)
+            types := types ++ [(u.name, value)]
+          let exp := substSig Pi types
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
-            (("Self", [i.selfEv]) :: ownEv)
+            evs
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]

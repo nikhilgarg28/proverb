@@ -719,14 +719,19 @@ def proposition (w : World) : Def → Bool
   | _ => false
 
 /-- A path, given the tokens of its names. -/
-def path (segs : Array Nat) (ty : Bool := false) : M Def := do
+def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M Def := do
   let f := (← read).f
   let mut prev : Def := .unresolved
   for k in [0:segs.size] do
     let tok := segs[k]!
     let name := f.text tok
     let d ← if k == 0 then do
-        if f.kind tok == "SelfUpper" then do
+        if absolute then do
+          let w := (← read).w
+          match w.package name with
+          | some pi => pure (.module w.roots[pi]!)
+          | none => report "P0100" tok; pure .unresolved
+        else if f.kind tok == "SelfUpper" then do
           if (← get).selfType then pure Def.selfType
           else do
             -- reported at each use, not once in the file
@@ -851,7 +856,7 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       report "P0100" segs[0]!
       use segs[0]! .unresolved
   else if !segs.isEmpty then
-    notModule (← path segs ty) segs.back!
+    notModule (← path segs ty ((f.children n)[0]?.any (f.kind · == "ColonColon"))) segs.back!
   for x in extra do
     if f.kind x == "GenericArgs" then
       let st ← get
