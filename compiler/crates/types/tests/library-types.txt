@@ -3056,1134 +3056,1224 @@ std/prim.prvb:
   6935:26 x: isize
   6936:14 product: isize
   6936:23 overflow: bool
-  7085:25 self: u128
-  7085:35 r: u128
-  7089:24 self: u128
-  7089:34 r: Option<u128>
-  7093:26 v: u128
-  7106:28 self: u128
-  7106:38 r: u128
-  7106:47 o: bool
-  7112:27 self: u128
-  7112:37 r: u128
-  7142:24 self: u128
-  7142:30 n: u32
-  7142:42 r: Option<u128>
-  7146:26 v: u128
-  7155:28 self: u128
-  7155:34 n: u32
-  7155:46 r: u128
-  7155:55 o: bool
-  7280:24 x: <u8 as Model>::M
-  7289:24 x: <u16 as Model>::M
-  7298:24 x: <u32 as Model>::M
-  7307:24 x: <u64 as Model>::M
-  7316:24 x: <u128 as Model>::M
-  7325:24 x: <usize as Model>::M
-  7334:24 x: <i8 as Model>::M
-  7351:24 x: <i16 as Model>::M
-  7368:24 x: <i32 as Model>::M
-  7385:24 x: <i64 as Model>::M
-  7402:24 x: <i128 as Model>::M
-  7419:24 x: <isize as Model>::M
-  7440:21 self: u128, held by `&`
-  7440:27 other: u128, held by `&`
-  7452:13 self: u128, held by `&`
-  7452:19 other: u128, held by `&`
-  7452:37 r: Ordering
-  7483:21 a: Nat
-  7483:29 b: Nat
-  7496:28 a: Nat
-  7496:36 b: Nat
-  7500:38 self: u128, held by `&mut`
-  7500:44 rhs: u128
-  7501:26 bound: @(..)
-  7504:13 ok: @(..)
-  7505:13 op: @(..)
-  7516:21 a: Nat
-  7516:29 b: Nat
-  7529:28 a: Nat
-  7529:36 b: Nat
-  7533:38 self: u128, held by `&mut`
-  7533:44 rhs: u128
-  7534:26 bound: @(..)
-  7537:13 ok: @(..)
-  7538:13 op: @(..)
-  7549:21 a: Nat
-  7549:29 b: Nat
-  7562:28 a: Nat
-  7562:36 b: Nat
-  7566:38 self: u128, held by `&mut`
-  7566:44 rhs: u128
-  7567:26 bound: @(..)
-  7570:13 ok: @(..)
-  7571:13 op: @(..)
-  7582:21 a: Nat
-  7582:29 b: Nat
-  7595:28 a: Nat
-  7595:36 b: Nat
-  7599:38 self: u128, held by `&mut`
-  7599:44 rhs: u128
-  7600:26 bound: @(..)
-  7603:13 ok: @(..)
-  7604:13 op: @(..)
-  7615:21 a: Nat
-  7615:29 b: Nat
-  7628:28 a: Nat
-  7628:36 b: Nat
-  7632:38 self: u128, held by `&mut`
-  7632:44 rhs: u128
-  7633:26 bound: @(..)
-  7636:13 ok: @(..)
-  7637:13 op: @(..)
-  7648:21 a: Nat
-  7648:29 b: Nat
-  7661:28 a: Nat
-  7661:36 b: Nat
-  7665:38 self: u128, held by `&mut`
-  7665:44 rhs: u32
-  7666:26 bound: @(..)
-  7669:13 ok: @(..)
-  7670:13 op: @(..)
-  7680:21 a: Nat
-  7680:29 b: Nat
-  7684:26 self: u128
-  7684:32 rhs: u32
-  7684:46 r: u128
-  7685:26 bound: @(..)
-  7696:28 a: Nat
-  7696:36 b: Nat
-  7700:38 self: u128, held by `&mut`
-  7700:44 rhs: u32
-  7701:26 bound: @(..)
-  7714:24 a: Nat
-  7714:32 b: Nat
-  7718:29 self: u128
-  7718:35 rhs: u128
-  7718:50 r: u128
-  7719:26 bound: @(..)
-  7730:31 a: Nat
-  7730:39 b: Nat
-  7734:41 self: u128, held by `&mut`
-  7734:47 rhs: u128
-  7735:26 bound: @(..)
-  7750:23 a: Nat
-  7750:31 b: Nat
-  7754:28 self: u128
-  7754:34 rhs: u128
-  7754:49 r: u128
+  7012:24 self: u128
+  7012:30 b: u128
+  7012:43 r: Option<u128>
+  7016:26 v: u128
+  7022:14 _wrapped: u128
+  7022:24 overflow: bool
+  7028:17 fits: @(..)
+  7033:27 n: Nat
+  7033:35 flag: bool
+  7033:47 e: @(..)
+  7033:81 no: @(..)
+  7036:13 big: @(..)
+  7037:13 small: @(..)
+  7038:14 h: @(..)
+  7039:21 impossible: @(..)
+  7105:25 self: u128
+  7105:35 r: u128
+  7109:24 self: u128
+  7109:34 r: Option<u128>
+  7113:26 v: u128
+  7126:28 self: u128
+  7126:38 r: u128
+  7126:47 o: bool
+  7132:27 self: u128
+  7132:37 r: u128
+  7162:24 self: u128
+  7162:30 n: u32
+  7162:42 r: Option<u128>
+  7166:26 v: u128
+  7175:28 self: u128
+  7175:34 n: u32
+  7175:46 r: u128
+  7175:55 o: bool
+  7300:24 x: <u8 as Model>::M
+  7309:24 x: <u16 as Model>::M
+  7318:24 x: <u32 as Model>::M
+  7327:24 x: <u64 as Model>::M
+  7336:24 x: <u128 as Model>::M
+  7345:24 x: <usize as Model>::M
+  7354:24 x: <i8 as Model>::M
+  7371:24 x: <i16 as Model>::M
+  7388:24 x: <i32 as Model>::M
+  7405:24 x: <i64 as Model>::M
+  7422:24 x: <i128 as Model>::M
+  7439:24 x: <isize as Model>::M
+  7460:21 self: u128, held by `&`
+  7460:27 other: u128, held by `&`
+  7472:13 self: u128, held by `&`
+  7472:19 other: u128, held by `&`
+  7472:37 r: Ordering
+  7503:21 a: Nat
+  7503:29 b: Nat
+  7516:28 a: Nat
+  7516:36 b: Nat
+  7520:38 self: u128, held by `&mut`
+  7520:44 rhs: u128
+  7521:26 bound: @(..)
+  7524:13 ok: @(..)
+  7525:13 op: @(..)
+  7536:21 a: Nat
+  7536:29 b: Nat
+  7549:28 a: Nat
+  7549:36 b: Nat
+  7553:38 self: u128, held by `&mut`
+  7553:44 rhs: u128
+  7554:26 bound: @(..)
+  7557:13 ok: @(..)
+  7558:13 op: @(..)
+  7569:21 a: Nat
+  7569:29 b: Nat
+  7582:28 a: Nat
+  7582:36 b: Nat
+  7586:38 self: u128, held by `&mut`
+  7586:44 rhs: u128
+  7587:26 bound: @(..)
+  7590:13 ok: @(..)
+  7591:13 op: @(..)
+  7602:21 a: Nat
+  7602:29 b: Nat
+  7615:28 a: Nat
+  7615:36 b: Nat
+  7619:38 self: u128, held by `&mut`
+  7619:44 rhs: u128
+  7620:26 bound: @(..)
+  7623:13 ok: @(..)
+  7624:13 op: @(..)
+  7635:21 a: Nat
+  7635:29 b: Nat
+  7648:28 a: Nat
+  7648:36 b: Nat
+  7652:38 self: u128, held by `&mut`
+  7652:44 rhs: u128
+  7653:26 bound: @(..)
+  7656:13 ok: @(..)
+  7657:13 op: @(..)
+  7668:21 a: Nat
+  7668:29 b: Nat
+  7681:28 a: Nat
+  7681:36 b: Nat
+  7685:38 self: u128, held by `&mut`
+  7685:44 rhs: u32
+  7686:26 bound: @(..)
+  7689:13 ok: @(..)
+  7690:13 op: @(..)
+  7700:21 a: Nat
+  7700:29 b: Nat
+  7704:26 self: u128
+  7704:32 rhs: u32
+  7704:46 r: u128
+  7705:26 bound: @(..)
+  7716:28 a: Nat
+  7716:36 b: Nat
+  7720:38 self: u128, held by `&mut`
+  7720:44 rhs: u32
+  7721:26 bound: @(..)
+  7734:24 a: Nat
+  7734:32 b: Nat
+  7738:29 self: u128
+  7738:35 rhs: u128
+  7738:50 r: u128
+  7739:26 bound: @(..)
+  7750:31 a: Nat
+  7750:39 b: Nat
+  7754:41 self: u128, held by `&mut`
+  7754:47 rhs: u128
   7755:26 bound: @(..)
-  7766:30 a: Nat
-  7766:38 b: Nat
-  7770:40 self: u128, held by `&mut`
-  7770:46 rhs: u128
-  7771:26 bound: @(..)
-  7786:24 a: Nat
-  7786:32 b: Nat
-  7790:29 self: u128
-  7790:35 rhs: u128
-  7790:50 r: u128
+  7770:23 a: Nat
+  7770:31 b: Nat
+  7774:28 self: u128
+  7774:34 rhs: u128
+  7774:49 r: u128
+  7775:26 bound: @(..)
+  7786:30 a: Nat
+  7786:38 b: Nat
+  7790:40 self: u128, held by `&mut`
+  7790:46 rhs: u128
   7791:26 bound: @(..)
-  7802:31 a: Nat
-  7802:39 b: Nat
-  7806:41 self: u128, held by `&mut`
-  7806:47 rhs: u128
-  7807:26 bound: @(..)
-  7822:21 a: Nat
-  7827:24 a: Nat
-  7831:26 self: u128
-  7831:36 r: u128
-  7832:26 bound: @(..)
-  7838:13 value: @(..)
-  7848:28 a: Nat
-  7848:36 b: Nat
-  7852:35 a: Nat
-  7852:43 b: Nat
-  7858:28 a: Nat
-  7858:36 b: Nat
-  7862:35 a: Nat
-  7862:43 b: Nat
-  7866:28 a: Nat
-  7866:36 b: Nat
-  7870:35 a: Nat
-  7870:43 b: Nat
-  7876:28 a: Nat
-  7876:36 b: Nat
-  7880:35 a: Nat
-  7880:43 b: Nat
-  7884:28 a: Nat
-  7884:36 b: Nat
-  7888:35 a: Nat
-  7888:43 b: Nat
-  7892:28 a: Nat
-  7892:36 b: Nat
-  7898:35 a: Nat
-  7898:43 b: Nat
+  7806:24 a: Nat
+  7806:32 b: Nat
+  7810:29 self: u128
+  7810:35 rhs: u128
+  7810:50 r: u128
+  7811:26 bound: @(..)
+  7822:31 a: Nat
+  7822:39 b: Nat
+  7826:41 self: u128, held by `&mut`
+  7826:47 rhs: u128
+  7827:26 bound: @(..)
+  7842:21 a: Nat
+  7847:24 a: Nat
+  7851:26 self: u128
+  7851:36 r: u128
+  7852:26 bound: @(..)
+  7858:13 value: @(..)
+  7868:28 a: Nat
+  7868:36 b: Nat
+  7872:35 a: Nat
+  7872:43 b: Nat
+  7878:28 a: Nat
+  7878:36 b: Nat
+  7882:35 a: Nat
+  7882:43 b: Nat
+  7886:28 a: Nat
+  7886:36 b: Nat
+  7890:35 a: Nat
+  7890:43 b: Nat
+  7896:28 a: Nat
+  7896:36 b: Nat
+  7900:35 a: Nat
+  7900:43 b: Nat
   7904:28 a: Nat
   7904:36 b: Nat
   7908:35 a: Nat
   7908:43 b: Nat
-  7912:31 a: Nat
-  7912:39 b: Nat
-  7916:38 a: Nat
-  7916:46 b: Nat
-  7920:30 a: Nat
-  7920:38 b: Nat
-  7924:37 a: Nat
-  7924:45 b: Nat
-  7928:31 a: Nat
-  7928:39 b: Nat
-  7932:38 a: Nat
-  7932:46 b: Nat
-  7936:31 a: Nat
-  7948:20 self: u128
-  7948:26 x: u128
-  7949:14 sum: u128
-  7949:19 overflow: bool
-  7963:20 self: u128
-  7963:26 x: u128
-  7964:14 product: u128
-  7964:23 overflow: bool
-  8110:25 self: u16
-  8110:35 r: u16
-  8114:24 self: u16
-  8114:34 r: Option<u16>
-  8118:26 v: u16
-  8131:28 self: u16
-  8131:38 r: u16
-  8131:46 o: bool
-  8137:27 self: u16
-  8137:37 r: u16
-  8167:24 self: u16
-  8167:30 n: u32
-  8167:42 r: Option<u16>
-  8171:26 v: u16
-  8180:28 self: u16
-  8180:34 n: u32
-  8180:46 r: u16
-  8180:54 o: bool
-  8305:24 x: <u8 as Model>::M
-  8314:24 x: <u16 as Model>::M
-  8323:24 x: <u32 as Model>::M
-  8332:24 x: <u64 as Model>::M
-  8341:24 x: <u128 as Model>::M
-  8350:24 x: <usize as Model>::M
-  8359:24 x: <i8 as Model>::M
-  8368:24 x: <i16 as Model>::M
-  8377:24 x: <i32 as Model>::M
-  8386:24 x: <i64 as Model>::M
-  8395:24 x: <i128 as Model>::M
-  8405:24 x: <isize as Model>::M
-  8418:21 self: u16, held by `&`
-  8418:27 other: u16, held by `&`
-  8430:13 self: u16, held by `&`
-  8430:19 other: u16, held by `&`
-  8430:37 r: Ordering
-  8461:21 a: Nat
-  8461:29 b: Nat
-  8474:28 a: Nat
-  8474:36 b: Nat
-  8478:38 self: u16, held by `&mut`
-  8478:44 rhs: u16
-  8479:26 bound: @(..)
-  8482:13 ok: @(..)
-  8483:13 op: @(..)
-  8493:21 a: Nat
-  8493:29 b: Nat
-  8506:28 a: Nat
-  8506:36 b: Nat
-  8510:38 self: u16, held by `&mut`
-  8510:44 rhs: u16
-  8511:26 bound: @(..)
-  8514:13 ok: @(..)
-  8515:13 op: @(..)
-  8525:21 a: Nat
-  8525:29 b: Nat
-  8538:28 a: Nat
-  8538:36 b: Nat
-  8542:38 self: u16, held by `&mut`
-  8542:44 rhs: u16
-  8543:26 bound: @(..)
-  8546:13 ok: @(..)
-  8547:13 op: @(..)
-  8557:21 a: Nat
-  8557:29 b: Nat
-  8570:28 a: Nat
-  8570:36 b: Nat
-  8574:38 self: u16, held by `&mut`
-  8574:44 rhs: u16
-  8575:26 bound: @(..)
-  8578:13 ok: @(..)
-  8579:13 op: @(..)
-  8589:21 a: Nat
-  8589:29 b: Nat
-  8602:28 a: Nat
-  8602:36 b: Nat
-  8606:38 self: u16, held by `&mut`
-  8606:44 rhs: u16
-  8607:26 bound: @(..)
-  8610:13 ok: @(..)
-  8611:13 op: @(..)
-  8621:21 a: Nat
-  8621:29 b: Nat
-  8634:28 a: Nat
-  8634:36 b: Nat
-  8638:38 self: u16, held by `&mut`
-  8638:44 rhs: u32
-  8639:26 bound: @(..)
-  8642:13 ok: @(..)
-  8643:13 op: @(..)
-  8653:21 a: Nat
-  8653:29 b: Nat
-  8657:26 self: u16
-  8657:32 rhs: u32
-  8657:46 r: u16
-  8658:26 bound: @(..)
-  8669:28 a: Nat
-  8669:36 b: Nat
-  8673:38 self: u16, held by `&mut`
-  8673:44 rhs: u32
-  8674:26 bound: @(..)
-  8687:24 a: Nat
-  8687:32 b: Nat
-  8691:29 self: u16
-  8691:35 rhs: u16
-  8691:49 r: u16
-  8692:26 bound: @(..)
-  8703:31 a: Nat
-  8703:39 b: Nat
-  8707:41 self: u16, held by `&mut`
-  8707:47 rhs: u16
-  8708:26 bound: @(..)
-  8723:23 a: Nat
-  8723:31 b: Nat
-  8727:28 self: u16
-  8727:34 rhs: u16
-  8727:48 r: u16
-  8728:26 bound: @(..)
-  8739:30 a: Nat
-  8739:38 b: Nat
-  8743:40 self: u16, held by `&mut`
-  8743:46 rhs: u16
-  8744:26 bound: @(..)
-  8759:24 a: Nat
-  8759:32 b: Nat
-  8763:29 self: u16
-  8763:35 rhs: u16
-  8763:49 r: u16
-  8764:26 bound: @(..)
-  8775:31 a: Nat
-  8775:39 b: Nat
-  8779:41 self: u16, held by `&mut`
-  8779:47 rhs: u16
-  8780:26 bound: @(..)
-  8795:21 a: Nat
-  8800:24 a: Nat
-  8804:26 self: u16
-  8804:36 r: u16
-  8805:26 bound: @(..)
-  8811:13 value: @(..)
-  8821:28 a: Nat
-  8821:36 b: Nat
-  8825:35 a: Nat
-  8825:43 b: Nat
-  8831:28 a: Nat
-  8831:36 b: Nat
-  8835:35 a: Nat
-  8835:43 b: Nat
-  8839:28 a: Nat
-  8839:36 b: Nat
-  8843:35 a: Nat
-  8843:43 b: Nat
-  8849:28 a: Nat
-  8849:36 b: Nat
-  8853:35 a: Nat
-  8853:43 b: Nat
-  8857:28 a: Nat
-  8857:36 b: Nat
-  8861:35 a: Nat
-  8861:43 b: Nat
-  8865:28 a: Nat
-  8865:36 b: Nat
-  8869:35 a: Nat
-  8869:43 b: Nat
-  8875:28 a: Nat
-  8875:36 b: Nat
-  8879:35 a: Nat
-  8879:43 b: Nat
-  8883:31 a: Nat
-  8883:39 b: Nat
-  8887:38 a: Nat
-  8887:46 b: Nat
-  8891:30 a: Nat
-  8891:38 b: Nat
-  8895:37 a: Nat
-  8895:45 b: Nat
-  8899:31 a: Nat
-  8899:39 b: Nat
-  8903:38 a: Nat
-  8903:46 b: Nat
-  8907:31 a: Nat
-  8917:20 self: u16
-  8917:26 x: u16
-  8918:14 sum: u16
-  8918:19 overflow: bool
-  8932:20 self: u16
-  8932:26 x: u16
-  8933:14 product: u16
-  8933:23 overflow: bool
-  9079:25 self: u32
-  9079:35 r: u32
-  9083:24 self: u32
-  9083:34 r: Option<u32>
-  9087:26 v: u32
-  9100:28 self: u32
-  9100:38 r: u32
-  9100:46 o: bool
-  9106:27 self: u32
-  9106:37 r: u32
-  9136:24 self: u32
-  9136:30 n: u32
-  9136:42 r: Option<u32>
-  9140:26 v: u32
-  9149:28 self: u32
-  9149:34 n: u32
-  9149:46 r: u32
-  9149:54 o: bool
-  9274:24 x: <u8 as Model>::M
-  9283:24 x: <u16 as Model>::M
-  9292:24 x: <u32 as Model>::M
-  9301:24 x: <u64 as Model>::M
-  9310:24 x: <u128 as Model>::M
-  9319:24 x: <usize as Model>::M
-  9328:24 x: <i8 as Model>::M
-  9337:24 x: <i16 as Model>::M
-  9346:24 x: <i32 as Model>::M
-  9355:24 x: <i64 as Model>::M
-  9365:24 x: <i128 as Model>::M
-  9375:24 x: <isize as Model>::M
-  9389:21 self: u32, held by `&`
-  9389:27 other: u32, held by `&`
-  9401:13 self: u32, held by `&`
-  9401:19 other: u32, held by `&`
-  9401:37 r: Ordering
-  9432:21 a: Nat
-  9432:29 b: Nat
-  9445:28 a: Nat
-  9445:36 b: Nat
-  9449:38 self: u32, held by `&mut`
-  9449:44 rhs: u32
-  9450:26 bound: @(..)
-  9453:13 ok: @(..)
-  9454:13 op: @(..)
-  9464:21 a: Nat
-  9464:29 b: Nat
-  9477:28 a: Nat
-  9477:36 b: Nat
-  9481:38 self: u32, held by `&mut`
-  9481:44 rhs: u32
-  9482:26 bound: @(..)
-  9485:13 ok: @(..)
-  9486:13 op: @(..)
-  9496:21 a: Nat
-  9496:29 b: Nat
-  9509:28 a: Nat
-  9509:36 b: Nat
-  9513:38 self: u32, held by `&mut`
-  9513:44 rhs: u32
-  9514:26 bound: @(..)
-  9517:13 ok: @(..)
-  9518:13 op: @(..)
-  9528:21 a: Nat
-  9528:29 b: Nat
-  9541:28 a: Nat
-  9541:36 b: Nat
-  9545:38 self: u32, held by `&mut`
-  9545:44 rhs: u32
-  9546:26 bound: @(..)
-  9549:13 ok: @(..)
-  9550:13 op: @(..)
-  9560:21 a: Nat
-  9560:29 b: Nat
-  9573:28 a: Nat
-  9573:36 b: Nat
-  9577:38 self: u32, held by `&mut`
-  9577:44 rhs: u32
-  9578:26 bound: @(..)
-  9581:13 ok: @(..)
-  9582:13 op: @(..)
-  9592:21 a: Nat
-  9592:29 b: Nat
-  9605:28 a: Nat
-  9605:36 b: Nat
-  9609:38 self: u32, held by `&mut`
-  9609:44 rhs: u32
-  9610:26 bound: @(..)
-  9613:13 ok: @(..)
-  9614:13 op: @(..)
-  9624:21 a: Nat
-  9624:29 b: Nat
-  9628:26 self: u32
-  9628:32 rhs: u32
-  9628:46 r: u32
-  9629:26 bound: @(..)
-  9640:28 a: Nat
-  9640:36 b: Nat
-  9644:38 self: u32, held by `&mut`
-  9644:44 rhs: u32
-  9645:26 bound: @(..)
-  9658:24 a: Nat
-  9658:32 b: Nat
-  9662:29 self: u32
-  9662:35 rhs: u32
-  9662:49 r: u32
-  9663:26 bound: @(..)
-  9674:31 a: Nat
-  9674:39 b: Nat
-  9678:41 self: u32, held by `&mut`
-  9678:47 rhs: u32
-  9679:26 bound: @(..)
-  9694:23 a: Nat
-  9694:31 b: Nat
-  9698:28 self: u32
-  9698:34 rhs: u32
-  9698:48 r: u32
-  9699:26 bound: @(..)
-  9710:30 a: Nat
-  9710:38 b: Nat
-  9714:40 self: u32, held by `&mut`
-  9714:46 rhs: u32
-  9715:26 bound: @(..)
-  9730:24 a: Nat
-  9730:32 b: Nat
-  9734:29 self: u32
-  9734:35 rhs: u32
-  9734:49 r: u32
-  9735:26 bound: @(..)
-  9746:31 a: Nat
-  9746:39 b: Nat
-  9750:41 self: u32, held by `&mut`
-  9750:47 rhs: u32
-  9751:26 bound: @(..)
-  9766:21 a: Nat
-  9771:24 a: Nat
-  9775:26 self: u32
-  9775:36 r: u32
-  9776:26 bound: @(..)
-  9782:13 value: @(..)
-  9792:28 a: Nat
-  9792:36 b: Nat
-  9796:35 a: Nat
-  9796:43 b: Nat
-  9802:28 a: Nat
-  9802:36 b: Nat
-  9806:35 a: Nat
-  9806:43 b: Nat
-  9810:28 a: Nat
-  9810:36 b: Nat
-  9814:35 a: Nat
-  9814:43 b: Nat
-  9820:28 a: Nat
-  9820:36 b: Nat
-  9824:35 a: Nat
-  9824:43 b: Nat
-  9828:28 a: Nat
-  9828:36 b: Nat
-  9832:35 a: Nat
-  9832:43 b: Nat
-  9836:28 a: Nat
-  9836:36 b: Nat
-  9840:35 a: Nat
-  9840:43 b: Nat
-  9846:28 a: Nat
-  9846:36 b: Nat
-  9850:35 a: Nat
-  9850:43 b: Nat
-  9854:31 a: Nat
-  9854:39 b: Nat
-  9858:38 a: Nat
-  9858:46 b: Nat
-  9862:30 a: Nat
-  9862:38 b: Nat
-  9866:37 a: Nat
-  9866:45 b: Nat
-  9870:31 a: Nat
-  9870:39 b: Nat
-  9874:38 a: Nat
-  9874:46 b: Nat
-  9878:31 a: Nat
-  9888:20 self: u32
-  9888:26 x: u32
-  9889:14 sum: u32
-  9889:19 overflow: bool
-  9903:20 self: u32
-  9903:26 x: u32
-  9904:14 product: u32
-  9904:23 overflow: bool
-  10050:25 self: u64
-  10050:35 r: u64
-  10054:24 self: u64
-  10054:34 r: Option<u64>
-  10058:26 v: u64
-  10071:28 self: u64
-  10071:38 r: u64
-  10071:46 o: bool
-  10077:27 self: u64
-  10077:37 r: u64
-  10107:24 self: u64
-  10107:30 n: u32
-  10107:42 r: Option<u64>
-  10111:26 v: u64
-  10120:28 self: u64
-  10120:34 n: u32
-  10120:46 r: u64
-  10120:54 o: bool
-  10245:24 x: <u8 as Model>::M
-  10254:24 x: <u16 as Model>::M
-  10263:24 x: <u32 as Model>::M
-  10272:24 x: <u64 as Model>::M
-  10281:24 x: <u128 as Model>::M
-  10290:24 x: <usize as Model>::M
-  10299:24 x: <i8 as Model>::M
-  10309:24 x: <i16 as Model>::M
-  10319:24 x: <i32 as Model>::M
-  10329:24 x: <i64 as Model>::M
-  10339:24 x: <i128 as Model>::M
-  10355:24 x: <isize as Model>::M
-  10369:21 self: u64, held by `&`
-  10369:27 other: u64, held by `&`
-  10381:13 self: u64, held by `&`
-  10381:19 other: u64, held by `&`
-  10381:37 r: Ordering
-  10412:21 a: Nat
-  10412:29 b: Nat
-  10425:28 a: Nat
-  10425:36 b: Nat
-  10429:38 self: u64, held by `&mut`
-  10429:44 rhs: u64
-  10430:26 bound: @(..)
-  10433:13 ok: @(..)
-  10434:13 op: @(..)
-  10444:21 a: Nat
-  10444:29 b: Nat
-  10457:28 a: Nat
-  10457:36 b: Nat
-  10461:38 self: u64, held by `&mut`
-  10461:44 rhs: u64
-  10462:26 bound: @(..)
-  10465:13 ok: @(..)
-  10466:13 op: @(..)
-  10476:21 a: Nat
-  10476:29 b: Nat
-  10489:28 a: Nat
-  10489:36 b: Nat
-  10493:38 self: u64, held by `&mut`
-  10493:44 rhs: u64
-  10494:26 bound: @(..)
-  10497:13 ok: @(..)
-  10498:13 op: @(..)
-  10508:21 a: Nat
-  10508:29 b: Nat
-  10521:28 a: Nat
-  10521:36 b: Nat
-  10525:38 self: u64, held by `&mut`
-  10525:44 rhs: u64
-  10526:26 bound: @(..)
-  10529:13 ok: @(..)
-  10530:13 op: @(..)
-  10540:21 a: Nat
-  10540:29 b: Nat
-  10553:28 a: Nat
-  10553:36 b: Nat
-  10557:38 self: u64, held by `&mut`
-  10557:44 rhs: u64
-  10558:26 bound: @(..)
-  10561:13 ok: @(..)
-  10562:13 op: @(..)
-  10572:21 a: Nat
-  10572:29 b: Nat
-  10585:28 a: Nat
-  10585:36 b: Nat
-  10589:38 self: u64, held by `&mut`
-  10589:44 rhs: u32
-  10590:26 bound: @(..)
-  10593:13 ok: @(..)
-  10594:13 op: @(..)
-  10604:21 a: Nat
-  10604:29 b: Nat
-  10608:26 self: u64
-  10608:32 rhs: u32
-  10608:46 r: u64
-  10609:26 bound: @(..)
-  10620:28 a: Nat
-  10620:36 b: Nat
-  10624:38 self: u64, held by `&mut`
-  10624:44 rhs: u32
-  10625:26 bound: @(..)
-  10638:24 a: Nat
-  10638:32 b: Nat
-  10642:29 self: u64
-  10642:35 rhs: u64
-  10642:49 r: u64
-  10643:26 bound: @(..)
-  10654:31 a: Nat
-  10654:39 b: Nat
-  10658:41 self: u64, held by `&mut`
-  10658:47 rhs: u64
-  10659:26 bound: @(..)
-  10674:23 a: Nat
-  10674:31 b: Nat
-  10678:28 self: u64
-  10678:34 rhs: u64
-  10678:48 r: u64
-  10679:26 bound: @(..)
-  10690:30 a: Nat
-  10690:38 b: Nat
-  10694:40 self: u64, held by `&mut`
-  10694:46 rhs: u64
-  10695:26 bound: @(..)
-  10710:24 a: Nat
-  10710:32 b: Nat
-  10714:29 self: u64
-  10714:35 rhs: u64
-  10714:49 r: u64
-  10715:26 bound: @(..)
-  10726:31 a: Nat
-  10726:39 b: Nat
-  10730:41 self: u64, held by `&mut`
-  10730:47 rhs: u64
-  10731:26 bound: @(..)
-  10746:21 a: Nat
-  10751:24 a: Nat
-  10755:26 self: u64
-  10755:36 r: u64
-  10756:26 bound: @(..)
-  10762:13 value: @(..)
-  10772:28 a: Nat
-  10772:36 b: Nat
-  10776:35 a: Nat
-  10776:43 b: Nat
-  10782:28 a: Nat
-  10782:36 b: Nat
-  10786:35 a: Nat
-  10786:43 b: Nat
-  10790:28 a: Nat
-  10790:36 b: Nat
-  10794:35 a: Nat
-  10794:43 b: Nat
-  10800:28 a: Nat
-  10800:36 b: Nat
-  10804:35 a: Nat
-  10804:43 b: Nat
-  10808:28 a: Nat
-  10808:36 b: Nat
-  10812:35 a: Nat
-  10812:43 b: Nat
-  10816:28 a: Nat
-  10816:36 b: Nat
-  10820:35 a: Nat
-  10820:43 b: Nat
-  10826:28 a: Nat
-  10826:36 b: Nat
-  10830:35 a: Nat
-  10830:43 b: Nat
-  10834:31 a: Nat
-  10834:39 b: Nat
-  10838:38 a: Nat
-  10838:46 b: Nat
-  10842:30 a: Nat
-  10842:38 b: Nat
-  10846:37 a: Nat
-  10846:45 b: Nat
-  10850:31 a: Nat
-  10850:39 b: Nat
-  10854:38 a: Nat
-  10854:46 b: Nat
-  10858:31 a: Nat
-  10868:20 self: u64
-  10868:26 x: u64
-  10869:14 sum: u64
-  10869:19 overflow: bool
-  10883:20 self: u64
-  10883:26 x: u64
-  10884:14 product: u64
-  10884:23 overflow: bool
-  11019:25 self: u8
-  11019:35 r: u8
-  11023:24 self: u8
-  11023:34 r: Option<u8>
-  11027:26 v: u8
-  11040:28 self: u8
-  11040:38 r: u8
-  11040:45 o: bool
-  11046:27 self: u8
-  11046:37 r: u8
-  11076:24 self: u8
-  11076:30 n: u32
-  11076:42 r: Option<u8>
-  11080:26 v: u8
-  11089:28 self: u8
-  11089:34 n: u32
-  11089:46 r: u8
-  11089:53 o: bool
-  11206:24 x: <u8 as Model>::M
-  11215:24 x: <u16 as Model>::M
-  11224:24 x: <u32 as Model>::M
-  11233:24 x: <u64 as Model>::M
-  11242:24 x: <u128 as Model>::M
-  11251:24 x: <usize as Model>::M
-  11260:24 x: <i8 as Model>::M
-  11269:24 x: <i16 as Model>::M
-  11278:24 x: <i32 as Model>::M
-  11287:24 x: <i64 as Model>::M
-  11296:24 x: <i128 as Model>::M
-  11306:24 x: <isize as Model>::M
-  11319:21 self: u8, held by `&`
-  11319:27 other: u8, held by `&`
-  11331:13 self: u8, held by `&`
-  11331:19 other: u8, held by `&`
-  11331:37 r: Ordering
-  11362:21 a: Nat
-  11362:29 b: Nat
-  11375:28 a: Nat
-  11375:36 b: Nat
-  11379:38 self: u8, held by `&mut`
-  11379:44 rhs: u8
-  11380:26 bound: @(..)
-  11383:13 ok: @(..)
-  11384:13 op: @(..)
-  11394:21 a: Nat
-  11394:29 b: Nat
-  11407:28 a: Nat
-  11407:36 b: Nat
-  11411:38 self: u8, held by `&mut`
-  11411:44 rhs: u8
-  11412:26 bound: @(..)
-  11415:13 ok: @(..)
-  11416:13 op: @(..)
-  11426:21 a: Nat
-  11426:29 b: Nat
-  11439:28 a: Nat
-  11439:36 b: Nat
-  11443:38 self: u8, held by `&mut`
-  11443:44 rhs: u8
-  11444:26 bound: @(..)
-  11447:13 ok: @(..)
-  11448:13 op: @(..)
-  11458:21 a: Nat
-  11458:29 b: Nat
-  11471:28 a: Nat
-  11471:36 b: Nat
-  11475:38 self: u8, held by `&mut`
-  11475:44 rhs: u8
-  11476:26 bound: @(..)
-  11479:13 ok: @(..)
-  11480:13 op: @(..)
-  11490:21 a: Nat
-  11490:29 b: Nat
-  11503:28 a: Nat
-  11503:36 b: Nat
-  11507:38 self: u8, held by `&mut`
-  11507:44 rhs: u8
-  11508:26 bound: @(..)
-  11511:13 ok: @(..)
-  11512:13 op: @(..)
-  11522:21 a: Nat
-  11522:29 b: Nat
-  11535:28 a: Nat
-  11535:36 b: Nat
-  11539:38 self: u8, held by `&mut`
-  11539:44 rhs: u32
-  11540:26 bound: @(..)
-  11543:13 ok: @(..)
-  11544:13 op: @(..)
-  11554:21 a: Nat
-  11554:29 b: Nat
-  11558:26 self: u8
-  11558:32 rhs: u32
-  11558:46 r: u8
-  11559:26 bound: @(..)
-  11570:28 a: Nat
-  11570:36 b: Nat
-  11574:38 self: u8, held by `&mut`
-  11574:44 rhs: u32
-  11575:26 bound: @(..)
-  11588:24 a: Nat
-  11588:32 b: Nat
-  11592:29 self: u8
-  11592:35 rhs: u8
-  11592:48 r: u8
-  11593:26 bound: @(..)
-  11604:31 a: Nat
-  11604:39 b: Nat
-  11608:41 self: u8, held by `&mut`
-  11608:47 rhs: u8
-  11609:26 bound: @(..)
-  11624:23 a: Nat
-  11624:31 b: Nat
-  11628:28 self: u8
-  11628:34 rhs: u8
-  11628:47 r: u8
-  11629:26 bound: @(..)
-  11640:30 a: Nat
-  11640:38 b: Nat
-  11644:40 self: u8, held by `&mut`
-  11644:46 rhs: u8
-  11645:26 bound: @(..)
-  11660:24 a: Nat
-  11660:32 b: Nat
-  11664:29 self: u8
-  11664:35 rhs: u8
-  11664:48 r: u8
-  11665:26 bound: @(..)
-  11676:31 a: Nat
-  11676:39 b: Nat
-  11680:41 self: u8, held by `&mut`
-  11680:47 rhs: u8
-  11681:26 bound: @(..)
-  11696:21 a: Nat
-  11701:24 a: Nat
-  11705:26 self: u8
-  11705:36 r: u8
-  11706:26 bound: @(..)
-  11712:13 value: @(..)
-  11722:28 a: Nat
-  11722:36 b: Nat
-  11726:35 a: Nat
-  11726:43 b: Nat
-  11732:28 a: Nat
-  11732:36 b: Nat
-  11736:35 a: Nat
-  11736:43 b: Nat
-  11740:28 a: Nat
-  11740:36 b: Nat
-  11744:35 a: Nat
-  11744:43 b: Nat
-  11750:28 a: Nat
-  11750:36 b: Nat
-  11754:35 a: Nat
-  11754:43 b: Nat
-  11758:28 a: Nat
-  11758:36 b: Nat
-  11762:35 a: Nat
-  11762:43 b: Nat
-  11766:28 a: Nat
-  11766:36 b: Nat
-  11770:35 a: Nat
-  11770:43 b: Nat
-  11776:28 a: Nat
-  11776:36 b: Nat
-  11780:35 a: Nat
-  11780:43 b: Nat
-  11784:31 a: Nat
-  11784:39 b: Nat
-  11788:38 a: Nat
-  11788:46 b: Nat
-  11792:30 a: Nat
-  11792:38 b: Nat
-  11796:37 a: Nat
-  11796:45 b: Nat
-  11800:31 a: Nat
-  11800:39 b: Nat
-  11804:38 a: Nat
-  11804:46 b: Nat
-  11808:31 a: Nat
-  11818:20 self: u8
-  11818:26 x: u8
-  11819:14 sum: u8
-  11819:19 overflow: bool
-  11833:20 self: u8
-  11833:26 x: u8
-  11834:14 product: u8
-  11834:23 overflow: bool
-  11980:25 self: usize
-  11980:35 r: usize
-  11984:24 self: usize
-  11984:34 r: Option<usize>
-  11988:26 v: usize
-  12001:28 self: usize
-  12001:38 r: usize
-  12001:48 o: bool
-  12007:27 self: usize
-  12007:37 r: usize
-  12037:24 self: usize
-  12037:30 n: u32
-  12037:42 r: Option<usize>
-  12041:26 v: usize
-  12050:28 self: usize
-  12050:34 n: u32
-  12050:46 r: usize
-  12050:56 o: bool
-  12175:24 x: <u8 as Model>::M
-  12184:24 x: <u16 as Model>::M
-  12193:24 x: <u32 as Model>::M
-  12202:24 x: <u64 as Model>::M
-  12211:24 x: <u128 as Model>::M
-  12220:24 x: <usize as Model>::M
-  12229:24 x: <i8 as Model>::M
-  12239:24 x: <i16 as Model>::M
-  12249:24 x: <i32 as Model>::M
-  12259:24 x: <i64 as Model>::M
-  12269:24 x: <i128 as Model>::M
-  12285:24 x: <isize as Model>::M
-  12299:21 self: usize, held by `&`
-  12299:27 other: usize, held by `&`
-  12311:13 self: usize, held by `&`
-  12311:19 other: usize, held by `&`
-  12311:37 r: Ordering
-  12342:21 a: Nat
-  12342:29 b: Nat
-  12355:28 a: Nat
-  12355:36 b: Nat
-  12359:38 self: usize, held by `&mut`
-  12359:44 rhs: usize
-  12360:26 bound: @(..)
-  12363:13 ok: @(..)
-  12364:13 op: @(..)
-  12375:21 a: Nat
-  12375:29 b: Nat
-  12388:28 a: Nat
-  12388:36 b: Nat
-  12392:38 self: usize, held by `&mut`
-  12392:44 rhs: usize
-  12393:26 bound: @(..)
-  12396:13 ok: @(..)
-  12397:13 op: @(..)
-  12408:21 a: Nat
-  12408:29 b: Nat
-  12421:28 a: Nat
-  12421:36 b: Nat
-  12425:38 self: usize, held by `&mut`
-  12425:44 rhs: usize
-  12426:26 bound: @(..)
-  12429:13 ok: @(..)
-  12430:13 op: @(..)
-  12441:21 a: Nat
-  12441:29 b: Nat
-  12454:28 a: Nat
-  12454:36 b: Nat
-  12458:38 self: usize, held by `&mut`
-  12458:44 rhs: usize
-  12459:26 bound: @(..)
-  12462:13 ok: @(..)
-  12463:13 op: @(..)
-  12474:21 a: Nat
-  12474:29 b: Nat
-  12487:28 a: Nat
-  12487:36 b: Nat
-  12491:38 self: usize, held by `&mut`
-  12491:44 rhs: usize
-  12492:26 bound: @(..)
-  12495:13 ok: @(..)
-  12496:13 op: @(..)
-  12507:21 a: Nat
-  12507:29 b: Nat
-  12520:28 a: Nat
-  12520:36 b: Nat
-  12524:38 self: usize, held by `&mut`
-  12524:44 rhs: u32
-  12525:26 bound: @(..)
-  12528:13 ok: @(..)
-  12529:13 op: @(..)
-  12540:21 a: Nat
-  12540:29 b: Nat
-  12544:26 self: usize
-  12544:32 rhs: u32
-  12544:46 r: usize
-  12545:26 bound: @(..)
-  12556:28 a: Nat
-  12556:36 b: Nat
-  12560:38 self: usize, held by `&mut`
-  12560:44 rhs: u32
-  12561:26 bound: @(..)
-  12574:24 a: Nat
-  12574:32 b: Nat
-  12578:29 self: usize
-  12578:35 rhs: usize
-  12578:51 r: usize
+  7912:28 a: Nat
+  7912:36 b: Nat
+  7918:35 a: Nat
+  7918:43 b: Nat
+  7924:28 a: Nat
+  7924:36 b: Nat
+  7928:35 a: Nat
+  7928:43 b: Nat
+  7932:31 a: Nat
+  7932:39 b: Nat
+  7936:38 a: Nat
+  7936:46 b: Nat
+  7940:30 a: Nat
+  7940:38 b: Nat
+  7944:37 a: Nat
+  7944:45 b: Nat
+  7948:31 a: Nat
+  7948:39 b: Nat
+  7952:38 a: Nat
+  7952:46 b: Nat
+  7956:31 a: Nat
+  7968:20 self: u128
+  7968:26 x: u128
+  7969:14 sum: u128
+  7969:19 overflow: bool
+  7983:20 self: u128
+  7983:26 x: u128
+  7984:14 product: u128
+  7984:23 overflow: bool
+  8060:24 self: u16
+  8060:30 b: u16
+  8060:42 r: Option<u16>
+  8064:26 v: u16
+  8070:14 _wrapped: u16
+  8070:24 overflow: bool
+  8076:17 fits: @(..)
+  8081:27 n: Nat
+  8081:35 flag: bool
+  8081:47 e: @(..)
+  8081:80 no: @(..)
+  8084:13 big: @(..)
+  8085:13 small: @(..)
+  8086:14 h: @(..)
+  8087:21 impossible: @(..)
+  8150:25 self: u16
+  8150:35 r: u16
+  8154:24 self: u16
+  8154:34 r: Option<u16>
+  8158:26 v: u16
+  8171:28 self: u16
+  8171:38 r: u16
+  8171:46 o: bool
+  8177:27 self: u16
+  8177:37 r: u16
+  8207:24 self: u16
+  8207:30 n: u32
+  8207:42 r: Option<u16>
+  8211:26 v: u16
+  8220:28 self: u16
+  8220:34 n: u32
+  8220:46 r: u16
+  8220:54 o: bool
+  8345:24 x: <u8 as Model>::M
+  8354:24 x: <u16 as Model>::M
+  8363:24 x: <u32 as Model>::M
+  8372:24 x: <u64 as Model>::M
+  8381:24 x: <u128 as Model>::M
+  8390:24 x: <usize as Model>::M
+  8399:24 x: <i8 as Model>::M
+  8408:24 x: <i16 as Model>::M
+  8417:24 x: <i32 as Model>::M
+  8426:24 x: <i64 as Model>::M
+  8435:24 x: <i128 as Model>::M
+  8445:24 x: <isize as Model>::M
+  8458:21 self: u16, held by `&`
+  8458:27 other: u16, held by `&`
+  8470:13 self: u16, held by `&`
+  8470:19 other: u16, held by `&`
+  8470:37 r: Ordering
+  8501:21 a: Nat
+  8501:29 b: Nat
+  8514:28 a: Nat
+  8514:36 b: Nat
+  8518:38 self: u16, held by `&mut`
+  8518:44 rhs: u16
+  8519:26 bound: @(..)
+  8522:13 ok: @(..)
+  8523:13 op: @(..)
+  8533:21 a: Nat
+  8533:29 b: Nat
+  8546:28 a: Nat
+  8546:36 b: Nat
+  8550:38 self: u16, held by `&mut`
+  8550:44 rhs: u16
+  8551:26 bound: @(..)
+  8554:13 ok: @(..)
+  8555:13 op: @(..)
+  8565:21 a: Nat
+  8565:29 b: Nat
+  8578:28 a: Nat
+  8578:36 b: Nat
+  8582:38 self: u16, held by `&mut`
+  8582:44 rhs: u16
+  8583:26 bound: @(..)
+  8586:13 ok: @(..)
+  8587:13 op: @(..)
+  8597:21 a: Nat
+  8597:29 b: Nat
+  8610:28 a: Nat
+  8610:36 b: Nat
+  8614:38 self: u16, held by `&mut`
+  8614:44 rhs: u16
+  8615:26 bound: @(..)
+  8618:13 ok: @(..)
+  8619:13 op: @(..)
+  8629:21 a: Nat
+  8629:29 b: Nat
+  8642:28 a: Nat
+  8642:36 b: Nat
+  8646:38 self: u16, held by `&mut`
+  8646:44 rhs: u16
+  8647:26 bound: @(..)
+  8650:13 ok: @(..)
+  8651:13 op: @(..)
+  8661:21 a: Nat
+  8661:29 b: Nat
+  8674:28 a: Nat
+  8674:36 b: Nat
+  8678:38 self: u16, held by `&mut`
+  8678:44 rhs: u32
+  8679:26 bound: @(..)
+  8682:13 ok: @(..)
+  8683:13 op: @(..)
+  8693:21 a: Nat
+  8693:29 b: Nat
+  8697:26 self: u16
+  8697:32 rhs: u32
+  8697:46 r: u16
+  8698:26 bound: @(..)
+  8709:28 a: Nat
+  8709:36 b: Nat
+  8713:38 self: u16, held by `&mut`
+  8713:44 rhs: u32
+  8714:26 bound: @(..)
+  8727:24 a: Nat
+  8727:32 b: Nat
+  8731:29 self: u16
+  8731:35 rhs: u16
+  8731:49 r: u16
+  8732:26 bound: @(..)
+  8743:31 a: Nat
+  8743:39 b: Nat
+  8747:41 self: u16, held by `&mut`
+  8747:47 rhs: u16
+  8748:26 bound: @(..)
+  8763:23 a: Nat
+  8763:31 b: Nat
+  8767:28 self: u16
+  8767:34 rhs: u16
+  8767:48 r: u16
+  8768:26 bound: @(..)
+  8779:30 a: Nat
+  8779:38 b: Nat
+  8783:40 self: u16, held by `&mut`
+  8783:46 rhs: u16
+  8784:26 bound: @(..)
+  8799:24 a: Nat
+  8799:32 b: Nat
+  8803:29 self: u16
+  8803:35 rhs: u16
+  8803:49 r: u16
+  8804:26 bound: @(..)
+  8815:31 a: Nat
+  8815:39 b: Nat
+  8819:41 self: u16, held by `&mut`
+  8819:47 rhs: u16
+  8820:26 bound: @(..)
+  8835:21 a: Nat
+  8840:24 a: Nat
+  8844:26 self: u16
+  8844:36 r: u16
+  8845:26 bound: @(..)
+  8851:13 value: @(..)
+  8861:28 a: Nat
+  8861:36 b: Nat
+  8865:35 a: Nat
+  8865:43 b: Nat
+  8871:28 a: Nat
+  8871:36 b: Nat
+  8875:35 a: Nat
+  8875:43 b: Nat
+  8879:28 a: Nat
+  8879:36 b: Nat
+  8883:35 a: Nat
+  8883:43 b: Nat
+  8889:28 a: Nat
+  8889:36 b: Nat
+  8893:35 a: Nat
+  8893:43 b: Nat
+  8897:28 a: Nat
+  8897:36 b: Nat
+  8901:35 a: Nat
+  8901:43 b: Nat
+  8905:28 a: Nat
+  8905:36 b: Nat
+  8909:35 a: Nat
+  8909:43 b: Nat
+  8915:28 a: Nat
+  8915:36 b: Nat
+  8919:35 a: Nat
+  8919:43 b: Nat
+  8923:31 a: Nat
+  8923:39 b: Nat
+  8927:38 a: Nat
+  8927:46 b: Nat
+  8931:30 a: Nat
+  8931:38 b: Nat
+  8935:37 a: Nat
+  8935:45 b: Nat
+  8939:31 a: Nat
+  8939:39 b: Nat
+  8943:38 a: Nat
+  8943:46 b: Nat
+  8947:31 a: Nat
+  8957:20 self: u16
+  8957:26 x: u16
+  8958:14 sum: u16
+  8958:19 overflow: bool
+  8972:20 self: u16
+  8972:26 x: u16
+  8973:14 product: u16
+  8973:23 overflow: bool
+  9049:24 self: u32
+  9049:30 b: u32
+  9049:42 r: Option<u32>
+  9053:26 v: u32
+  9059:14 _wrapped: u32
+  9059:24 overflow: bool
+  9065:17 fits: @(..)
+  9070:27 n: Nat
+  9070:35 flag: bool
+  9070:47 e: @(..)
+  9070:80 no: @(..)
+  9073:13 big: @(..)
+  9074:13 small: @(..)
+  9075:14 h: @(..)
+  9076:21 impossible: @(..)
+  9139:25 self: u32
+  9139:35 r: u32
+  9143:24 self: u32
+  9143:34 r: Option<u32>
+  9147:26 v: u32
+  9160:28 self: u32
+  9160:38 r: u32
+  9160:46 o: bool
+  9166:27 self: u32
+  9166:37 r: u32
+  9196:24 self: u32
+  9196:30 n: u32
+  9196:42 r: Option<u32>
+  9200:26 v: u32
+  9209:28 self: u32
+  9209:34 n: u32
+  9209:46 r: u32
+  9209:54 o: bool
+  9334:24 x: <u8 as Model>::M
+  9343:24 x: <u16 as Model>::M
+  9352:24 x: <u32 as Model>::M
+  9361:24 x: <u64 as Model>::M
+  9370:24 x: <u128 as Model>::M
+  9379:24 x: <usize as Model>::M
+  9388:24 x: <i8 as Model>::M
+  9397:24 x: <i16 as Model>::M
+  9406:24 x: <i32 as Model>::M
+  9415:24 x: <i64 as Model>::M
+  9425:24 x: <i128 as Model>::M
+  9435:24 x: <isize as Model>::M
+  9449:21 self: u32, held by `&`
+  9449:27 other: u32, held by `&`
+  9461:13 self: u32, held by `&`
+  9461:19 other: u32, held by `&`
+  9461:37 r: Ordering
+  9492:21 a: Nat
+  9492:29 b: Nat
+  9505:28 a: Nat
+  9505:36 b: Nat
+  9509:38 self: u32, held by `&mut`
+  9509:44 rhs: u32
+  9510:26 bound: @(..)
+  9513:13 ok: @(..)
+  9514:13 op: @(..)
+  9524:21 a: Nat
+  9524:29 b: Nat
+  9537:28 a: Nat
+  9537:36 b: Nat
+  9541:38 self: u32, held by `&mut`
+  9541:44 rhs: u32
+  9542:26 bound: @(..)
+  9545:13 ok: @(..)
+  9546:13 op: @(..)
+  9556:21 a: Nat
+  9556:29 b: Nat
+  9569:28 a: Nat
+  9569:36 b: Nat
+  9573:38 self: u32, held by `&mut`
+  9573:44 rhs: u32
+  9574:26 bound: @(..)
+  9577:13 ok: @(..)
+  9578:13 op: @(..)
+  9588:21 a: Nat
+  9588:29 b: Nat
+  9601:28 a: Nat
+  9601:36 b: Nat
+  9605:38 self: u32, held by `&mut`
+  9605:44 rhs: u32
+  9606:26 bound: @(..)
+  9609:13 ok: @(..)
+  9610:13 op: @(..)
+  9620:21 a: Nat
+  9620:29 b: Nat
+  9633:28 a: Nat
+  9633:36 b: Nat
+  9637:38 self: u32, held by `&mut`
+  9637:44 rhs: u32
+  9638:26 bound: @(..)
+  9641:13 ok: @(..)
+  9642:13 op: @(..)
+  9652:21 a: Nat
+  9652:29 b: Nat
+  9665:28 a: Nat
+  9665:36 b: Nat
+  9669:38 self: u32, held by `&mut`
+  9669:44 rhs: u32
+  9670:26 bound: @(..)
+  9673:13 ok: @(..)
+  9674:13 op: @(..)
+  9684:21 a: Nat
+  9684:29 b: Nat
+  9688:26 self: u32
+  9688:32 rhs: u32
+  9688:46 r: u32
+  9689:26 bound: @(..)
+  9700:28 a: Nat
+  9700:36 b: Nat
+  9704:38 self: u32, held by `&mut`
+  9704:44 rhs: u32
+  9705:26 bound: @(..)
+  9718:24 a: Nat
+  9718:32 b: Nat
+  9722:29 self: u32
+  9722:35 rhs: u32
+  9722:49 r: u32
+  9723:26 bound: @(..)
+  9734:31 a: Nat
+  9734:39 b: Nat
+  9738:41 self: u32, held by `&mut`
+  9738:47 rhs: u32
+  9739:26 bound: @(..)
+  9754:23 a: Nat
+  9754:31 b: Nat
+  9758:28 self: u32
+  9758:34 rhs: u32
+  9758:48 r: u32
+  9759:26 bound: @(..)
+  9770:30 a: Nat
+  9770:38 b: Nat
+  9774:40 self: u32, held by `&mut`
+  9774:46 rhs: u32
+  9775:26 bound: @(..)
+  9790:24 a: Nat
+  9790:32 b: Nat
+  9794:29 self: u32
+  9794:35 rhs: u32
+  9794:49 r: u32
+  9795:26 bound: @(..)
+  9806:31 a: Nat
+  9806:39 b: Nat
+  9810:41 self: u32, held by `&mut`
+  9810:47 rhs: u32
+  9811:26 bound: @(..)
+  9826:21 a: Nat
+  9831:24 a: Nat
+  9835:26 self: u32
+  9835:36 r: u32
+  9836:26 bound: @(..)
+  9842:13 value: @(..)
+  9852:28 a: Nat
+  9852:36 b: Nat
+  9856:35 a: Nat
+  9856:43 b: Nat
+  9862:28 a: Nat
+  9862:36 b: Nat
+  9866:35 a: Nat
+  9866:43 b: Nat
+  9870:28 a: Nat
+  9870:36 b: Nat
+  9874:35 a: Nat
+  9874:43 b: Nat
+  9880:28 a: Nat
+  9880:36 b: Nat
+  9884:35 a: Nat
+  9884:43 b: Nat
+  9888:28 a: Nat
+  9888:36 b: Nat
+  9892:35 a: Nat
+  9892:43 b: Nat
+  9896:28 a: Nat
+  9896:36 b: Nat
+  9900:35 a: Nat
+  9900:43 b: Nat
+  9906:28 a: Nat
+  9906:36 b: Nat
+  9910:35 a: Nat
+  9910:43 b: Nat
+  9914:31 a: Nat
+  9914:39 b: Nat
+  9918:38 a: Nat
+  9918:46 b: Nat
+  9922:30 a: Nat
+  9922:38 b: Nat
+  9926:37 a: Nat
+  9926:45 b: Nat
+  9930:31 a: Nat
+  9930:39 b: Nat
+  9934:38 a: Nat
+  9934:46 b: Nat
+  9938:31 a: Nat
+  9948:20 self: u32
+  9948:26 x: u32
+  9949:14 sum: u32
+  9949:19 overflow: bool
+  9963:20 self: u32
+  9963:26 x: u32
+  9964:14 product: u32
+  9964:23 overflow: bool
+  10040:24 self: u64
+  10040:30 b: u64
+  10040:42 r: Option<u64>
+  10044:26 v: u64
+  10050:14 _wrapped: u64
+  10050:24 overflow: bool
+  10056:17 fits: @(..)
+  10061:27 n: Nat
+  10061:35 flag: bool
+  10061:47 e: @(..)
+  10061:80 no: @(..)
+  10064:13 big: @(..)
+  10065:13 small: @(..)
+  10066:14 h: @(..)
+  10067:21 impossible: @(..)
+  10130:25 self: u64
+  10130:35 r: u64
+  10134:24 self: u64
+  10134:34 r: Option<u64>
+  10138:26 v: u64
+  10151:28 self: u64
+  10151:38 r: u64
+  10151:46 o: bool
+  10157:27 self: u64
+  10157:37 r: u64
+  10187:24 self: u64
+  10187:30 n: u32
+  10187:42 r: Option<u64>
+  10191:26 v: u64
+  10200:28 self: u64
+  10200:34 n: u32
+  10200:46 r: u64
+  10200:54 o: bool
+  10325:24 x: <u8 as Model>::M
+  10334:24 x: <u16 as Model>::M
+  10343:24 x: <u32 as Model>::M
+  10352:24 x: <u64 as Model>::M
+  10361:24 x: <u128 as Model>::M
+  10370:24 x: <usize as Model>::M
+  10379:24 x: <i8 as Model>::M
+  10389:24 x: <i16 as Model>::M
+  10399:24 x: <i32 as Model>::M
+  10409:24 x: <i64 as Model>::M
+  10419:24 x: <i128 as Model>::M
+  10435:24 x: <isize as Model>::M
+  10449:21 self: u64, held by `&`
+  10449:27 other: u64, held by `&`
+  10461:13 self: u64, held by `&`
+  10461:19 other: u64, held by `&`
+  10461:37 r: Ordering
+  10492:21 a: Nat
+  10492:29 b: Nat
+  10505:28 a: Nat
+  10505:36 b: Nat
+  10509:38 self: u64, held by `&mut`
+  10509:44 rhs: u64
+  10510:26 bound: @(..)
+  10513:13 ok: @(..)
+  10514:13 op: @(..)
+  10524:21 a: Nat
+  10524:29 b: Nat
+  10537:28 a: Nat
+  10537:36 b: Nat
+  10541:38 self: u64, held by `&mut`
+  10541:44 rhs: u64
+  10542:26 bound: @(..)
+  10545:13 ok: @(..)
+  10546:13 op: @(..)
+  10556:21 a: Nat
+  10556:29 b: Nat
+  10569:28 a: Nat
+  10569:36 b: Nat
+  10573:38 self: u64, held by `&mut`
+  10573:44 rhs: u64
+  10574:26 bound: @(..)
+  10577:13 ok: @(..)
+  10578:13 op: @(..)
+  10588:21 a: Nat
+  10588:29 b: Nat
+  10601:28 a: Nat
+  10601:36 b: Nat
+  10605:38 self: u64, held by `&mut`
+  10605:44 rhs: u64
+  10606:26 bound: @(..)
+  10609:13 ok: @(..)
+  10610:13 op: @(..)
+  10620:21 a: Nat
+  10620:29 b: Nat
+  10633:28 a: Nat
+  10633:36 b: Nat
+  10637:38 self: u64, held by `&mut`
+  10637:44 rhs: u64
+  10638:26 bound: @(..)
+  10641:13 ok: @(..)
+  10642:13 op: @(..)
+  10652:21 a: Nat
+  10652:29 b: Nat
+  10665:28 a: Nat
+  10665:36 b: Nat
+  10669:38 self: u64, held by `&mut`
+  10669:44 rhs: u32
+  10670:26 bound: @(..)
+  10673:13 ok: @(..)
+  10674:13 op: @(..)
+  10684:21 a: Nat
+  10684:29 b: Nat
+  10688:26 self: u64
+  10688:32 rhs: u32
+  10688:46 r: u64
+  10689:26 bound: @(..)
+  10700:28 a: Nat
+  10700:36 b: Nat
+  10704:38 self: u64, held by `&mut`
+  10704:44 rhs: u32
+  10705:26 bound: @(..)
+  10718:24 a: Nat
+  10718:32 b: Nat
+  10722:29 self: u64
+  10722:35 rhs: u64
+  10722:49 r: u64
+  10723:26 bound: @(..)
+  10734:31 a: Nat
+  10734:39 b: Nat
+  10738:41 self: u64, held by `&mut`
+  10738:47 rhs: u64
+  10739:26 bound: @(..)
+  10754:23 a: Nat
+  10754:31 b: Nat
+  10758:28 self: u64
+  10758:34 rhs: u64
+  10758:48 r: u64
+  10759:26 bound: @(..)
+  10770:30 a: Nat
+  10770:38 b: Nat
+  10774:40 self: u64, held by `&mut`
+  10774:46 rhs: u64
+  10775:26 bound: @(..)
+  10790:24 a: Nat
+  10790:32 b: Nat
+  10794:29 self: u64
+  10794:35 rhs: u64
+  10794:49 r: u64
+  10795:26 bound: @(..)
+  10806:31 a: Nat
+  10806:39 b: Nat
+  10810:41 self: u64, held by `&mut`
+  10810:47 rhs: u64
+  10811:26 bound: @(..)
+  10826:21 a: Nat
+  10831:24 a: Nat
+  10835:26 self: u64
+  10835:36 r: u64
+  10836:26 bound: @(..)
+  10842:13 value: @(..)
+  10852:28 a: Nat
+  10852:36 b: Nat
+  10856:35 a: Nat
+  10856:43 b: Nat
+  10862:28 a: Nat
+  10862:36 b: Nat
+  10866:35 a: Nat
+  10866:43 b: Nat
+  10870:28 a: Nat
+  10870:36 b: Nat
+  10874:35 a: Nat
+  10874:43 b: Nat
+  10880:28 a: Nat
+  10880:36 b: Nat
+  10884:35 a: Nat
+  10884:43 b: Nat
+  10888:28 a: Nat
+  10888:36 b: Nat
+  10892:35 a: Nat
+  10892:43 b: Nat
+  10896:28 a: Nat
+  10896:36 b: Nat
+  10900:35 a: Nat
+  10900:43 b: Nat
+  10906:28 a: Nat
+  10906:36 b: Nat
+  10910:35 a: Nat
+  10910:43 b: Nat
+  10914:31 a: Nat
+  10914:39 b: Nat
+  10918:38 a: Nat
+  10918:46 b: Nat
+  10922:30 a: Nat
+  10922:38 b: Nat
+  10926:37 a: Nat
+  10926:45 b: Nat
+  10930:31 a: Nat
+  10930:39 b: Nat
+  10934:38 a: Nat
+  10934:46 b: Nat
+  10938:31 a: Nat
+  10948:20 self: u64
+  10948:26 x: u64
+  10949:14 sum: u64
+  10949:19 overflow: bool
+  10963:20 self: u64
+  10963:26 x: u64
+  10964:14 product: u64
+  10964:23 overflow: bool
+  11034:24 self: u8
+  11034:30 b: u8
+  11034:41 r: Option<u8>
+  11038:26 v: u8
+  11044:14 _wrapped: u8
+  11044:24 overflow: bool
+  11050:17 fits: @(..)
+  11055:27 n: Nat
+  11055:35 flag: bool
+  11055:47 e: @(..)
+  11055:79 no: @(..)
+  11058:13 big: @(..)
+  11059:13 small: @(..)
+  11060:14 h: @(..)
+  11061:21 impossible: @(..)
+  11119:25 self: u8
+  11119:35 r: u8
+  11123:24 self: u8
+  11123:34 r: Option<u8>
+  11127:26 v: u8
+  11140:28 self: u8
+  11140:38 r: u8
+  11140:45 o: bool
+  11146:27 self: u8
+  11146:37 r: u8
+  11176:24 self: u8
+  11176:30 n: u32
+  11176:42 r: Option<u8>
+  11180:26 v: u8
+  11189:28 self: u8
+  11189:34 n: u32
+  11189:46 r: u8
+  11189:53 o: bool
+  11306:24 x: <u8 as Model>::M
+  11315:24 x: <u16 as Model>::M
+  11324:24 x: <u32 as Model>::M
+  11333:24 x: <u64 as Model>::M
+  11342:24 x: <u128 as Model>::M
+  11351:24 x: <usize as Model>::M
+  11360:24 x: <i8 as Model>::M
+  11369:24 x: <i16 as Model>::M
+  11378:24 x: <i32 as Model>::M
+  11387:24 x: <i64 as Model>::M
+  11396:24 x: <i128 as Model>::M
+  11406:24 x: <isize as Model>::M
+  11419:21 self: u8, held by `&`
+  11419:27 other: u8, held by `&`
+  11431:13 self: u8, held by `&`
+  11431:19 other: u8, held by `&`
+  11431:37 r: Ordering
+  11462:21 a: Nat
+  11462:29 b: Nat
+  11475:28 a: Nat
+  11475:36 b: Nat
+  11479:38 self: u8, held by `&mut`
+  11479:44 rhs: u8
+  11480:26 bound: @(..)
+  11483:13 ok: @(..)
+  11484:13 op: @(..)
+  11494:21 a: Nat
+  11494:29 b: Nat
+  11507:28 a: Nat
+  11507:36 b: Nat
+  11511:38 self: u8, held by `&mut`
+  11511:44 rhs: u8
+  11512:26 bound: @(..)
+  11515:13 ok: @(..)
+  11516:13 op: @(..)
+  11526:21 a: Nat
+  11526:29 b: Nat
+  11539:28 a: Nat
+  11539:36 b: Nat
+  11543:38 self: u8, held by `&mut`
+  11543:44 rhs: u8
+  11544:26 bound: @(..)
+  11547:13 ok: @(..)
+  11548:13 op: @(..)
+  11558:21 a: Nat
+  11558:29 b: Nat
+  11571:28 a: Nat
+  11571:36 b: Nat
+  11575:38 self: u8, held by `&mut`
+  11575:44 rhs: u8
+  11576:26 bound: @(..)
+  11579:13 ok: @(..)
+  11580:13 op: @(..)
+  11590:21 a: Nat
+  11590:29 b: Nat
+  11603:28 a: Nat
+  11603:36 b: Nat
+  11607:38 self: u8, held by `&mut`
+  11607:44 rhs: u8
+  11608:26 bound: @(..)
+  11611:13 ok: @(..)
+  11612:13 op: @(..)
+  11622:21 a: Nat
+  11622:29 b: Nat
+  11635:28 a: Nat
+  11635:36 b: Nat
+  11639:38 self: u8, held by `&mut`
+  11639:44 rhs: u32
+  11640:26 bound: @(..)
+  11643:13 ok: @(..)
+  11644:13 op: @(..)
+  11654:21 a: Nat
+  11654:29 b: Nat
+  11658:26 self: u8
+  11658:32 rhs: u32
+  11658:46 r: u8
+  11659:26 bound: @(..)
+  11670:28 a: Nat
+  11670:36 b: Nat
+  11674:38 self: u8, held by `&mut`
+  11674:44 rhs: u32
+  11675:26 bound: @(..)
+  11688:24 a: Nat
+  11688:32 b: Nat
+  11692:29 self: u8
+  11692:35 rhs: u8
+  11692:48 r: u8
+  11693:26 bound: @(..)
+  11704:31 a: Nat
+  11704:39 b: Nat
+  11708:41 self: u8, held by `&mut`
+  11708:47 rhs: u8
+  11709:26 bound: @(..)
+  11724:23 a: Nat
+  11724:31 b: Nat
+  11728:28 self: u8
+  11728:34 rhs: u8
+  11728:47 r: u8
+  11729:26 bound: @(..)
+  11740:30 a: Nat
+  11740:38 b: Nat
+  11744:40 self: u8, held by `&mut`
+  11744:46 rhs: u8
+  11745:26 bound: @(..)
+  11760:24 a: Nat
+  11760:32 b: Nat
+  11764:29 self: u8
+  11764:35 rhs: u8
+  11764:48 r: u8
+  11765:26 bound: @(..)
+  11776:31 a: Nat
+  11776:39 b: Nat
+  11780:41 self: u8, held by `&mut`
+  11780:47 rhs: u8
+  11781:26 bound: @(..)
+  11796:21 a: Nat
+  11801:24 a: Nat
+  11805:26 self: u8
+  11805:36 r: u8
+  11806:26 bound: @(..)
+  11812:13 value: @(..)
+  11822:28 a: Nat
+  11822:36 b: Nat
+  11826:35 a: Nat
+  11826:43 b: Nat
+  11832:28 a: Nat
+  11832:36 b: Nat
+  11836:35 a: Nat
+  11836:43 b: Nat
+  11840:28 a: Nat
+  11840:36 b: Nat
+  11844:35 a: Nat
+  11844:43 b: Nat
+  11850:28 a: Nat
+  11850:36 b: Nat
+  11854:35 a: Nat
+  11854:43 b: Nat
+  11858:28 a: Nat
+  11858:36 b: Nat
+  11862:35 a: Nat
+  11862:43 b: Nat
+  11866:28 a: Nat
+  11866:36 b: Nat
+  11870:35 a: Nat
+  11870:43 b: Nat
+  11876:28 a: Nat
+  11876:36 b: Nat
+  11880:35 a: Nat
+  11880:43 b: Nat
+  11884:31 a: Nat
+  11884:39 b: Nat
+  11888:38 a: Nat
+  11888:46 b: Nat
+  11892:30 a: Nat
+  11892:38 b: Nat
+  11896:37 a: Nat
+  11896:45 b: Nat
+  11900:31 a: Nat
+  11900:39 b: Nat
+  11904:38 a: Nat
+  11904:46 b: Nat
+  11908:31 a: Nat
+  11918:20 self: u8
+  11918:26 x: u8
+  11919:14 sum: u8
+  11919:19 overflow: bool
+  11933:20 self: u8
+  11933:26 x: u8
+  11934:14 product: u8
+  11934:23 overflow: bool
+  12010:24 self: usize
+  12010:30 b: usize
+  12010:44 r: Option<usize>
+  12014:26 v: usize
+  12020:14 _wrapped: usize
+  12020:24 overflow: bool
+  12026:17 fits: @(..)
+  12031:27 n: Nat
+  12031:35 flag: bool
+  12031:47 e: @(..)
+  12031:80 no: @(..)
+  12034:13 big: @(..)
+  12035:13 small: @(..)
+  12036:14 h: @(..)
+  12037:21 impossible: @(..)
+  12100:25 self: usize
+  12100:35 r: usize
+  12104:24 self: usize
+  12104:34 r: Option<usize>
+  12108:26 v: usize
+  12121:28 self: usize
+  12121:38 r: usize
+  12121:48 o: bool
+  12127:27 self: usize
+  12127:37 r: usize
+  12157:24 self: usize
+  12157:30 n: u32
+  12157:42 r: Option<usize>
+  12161:26 v: usize
+  12170:28 self: usize
+  12170:34 n: u32
+  12170:46 r: usize
+  12170:56 o: bool
+  12295:24 x: <u8 as Model>::M
+  12304:24 x: <u16 as Model>::M
+  12313:24 x: <u32 as Model>::M
+  12322:24 x: <u64 as Model>::M
+  12331:24 x: <u128 as Model>::M
+  12340:24 x: <usize as Model>::M
+  12349:24 x: <i8 as Model>::M
+  12359:24 x: <i16 as Model>::M
+  12369:24 x: <i32 as Model>::M
+  12379:24 x: <i64 as Model>::M
+  12389:24 x: <i128 as Model>::M
+  12405:24 x: <isize as Model>::M
+  12419:21 self: usize, held by `&`
+  12419:27 other: usize, held by `&`
+  12431:13 self: usize, held by `&`
+  12431:19 other: usize, held by `&`
+  12431:37 r: Ordering
+  12462:21 a: Nat
+  12462:29 b: Nat
+  12475:28 a: Nat
+  12475:36 b: Nat
+  12479:38 self: usize, held by `&mut`
+  12479:44 rhs: usize
+  12480:26 bound: @(..)
+  12483:13 ok: @(..)
+  12484:13 op: @(..)
+  12495:21 a: Nat
+  12495:29 b: Nat
+  12508:28 a: Nat
+  12508:36 b: Nat
+  12512:38 self: usize, held by `&mut`
+  12512:44 rhs: usize
+  12513:26 bound: @(..)
+  12516:13 ok: @(..)
+  12517:13 op: @(..)
+  12528:21 a: Nat
+  12528:29 b: Nat
+  12541:28 a: Nat
+  12541:36 b: Nat
+  12545:38 self: usize, held by `&mut`
+  12545:44 rhs: usize
+  12546:26 bound: @(..)
+  12549:13 ok: @(..)
+  12550:13 op: @(..)
+  12561:21 a: Nat
+  12561:29 b: Nat
+  12574:28 a: Nat
+  12574:36 b: Nat
+  12578:38 self: usize, held by `&mut`
+  12578:44 rhs: usize
   12579:26 bound: @(..)
-  12590:31 a: Nat
-  12590:39 b: Nat
-  12594:41 self: usize, held by `&mut`
-  12594:47 rhs: usize
-  12595:26 bound: @(..)
-  12610:23 a: Nat
-  12610:31 b: Nat
-  12614:28 self: usize
-  12614:34 rhs: usize
-  12614:50 r: usize
-  12615:26 bound: @(..)
-  12626:30 a: Nat
-  12626:38 b: Nat
-  12630:40 self: usize, held by `&mut`
-  12630:46 rhs: usize
-  12631:26 bound: @(..)
-  12646:24 a: Nat
-  12646:32 b: Nat
-  12650:29 self: usize
-  12650:35 rhs: usize
-  12650:51 r: usize
-  12651:26 bound: @(..)
-  12662:31 a: Nat
-  12662:39 b: Nat
-  12666:41 self: usize, held by `&mut`
-  12666:47 rhs: usize
-  12667:26 bound: @(..)
-  12682:21 a: Nat
-  12687:24 a: Nat
-  12691:26 self: usize
-  12691:36 r: usize
-  12692:26 bound: @(..)
-  12698:13 value: @(..)
-  12708:28 a: Nat
-  12708:36 b: Nat
-  12712:35 a: Nat
-  12712:43 b: Nat
-  12718:28 a: Nat
-  12718:36 b: Nat
-  12722:35 a: Nat
-  12722:43 b: Nat
-  12726:28 a: Nat
-  12726:36 b: Nat
-  12730:35 a: Nat
-  12730:43 b: Nat
-  12736:28 a: Nat
-  12736:36 b: Nat
-  12740:35 a: Nat
-  12740:43 b: Nat
-  12744:28 a: Nat
-  12744:36 b: Nat
-  12748:35 a: Nat
-  12748:43 b: Nat
-  12752:28 a: Nat
-  12752:36 b: Nat
-  12756:35 a: Nat
-  12756:43 b: Nat
-  12762:28 a: Nat
-  12762:36 b: Nat
-  12766:35 a: Nat
-  12766:43 b: Nat
-  12770:31 a: Nat
-  12770:39 b: Nat
-  12774:38 a: Nat
-  12774:46 b: Nat
-  12778:30 a: Nat
-  12778:38 b: Nat
-  12782:37 a: Nat
-  12782:45 b: Nat
-  12786:31 a: Nat
-  12786:39 b: Nat
-  12790:38 a: Nat
-  12790:46 b: Nat
-  12794:31 a: Nat
-  12804:20 self: usize
-  12804:26 x: usize
-  12805:14 sum: usize
-  12805:19 overflow: bool
-  12819:20 self: usize
-  12819:26 x: usize
-  12820:14 product: usize
-  12820:23 overflow: bool
+  12582:13 ok: @(..)
+  12583:13 op: @(..)
+  12594:21 a: Nat
+  12594:29 b: Nat
+  12607:28 a: Nat
+  12607:36 b: Nat
+  12611:38 self: usize, held by `&mut`
+  12611:44 rhs: usize
+  12612:26 bound: @(..)
+  12615:13 ok: @(..)
+  12616:13 op: @(..)
+  12627:21 a: Nat
+  12627:29 b: Nat
+  12640:28 a: Nat
+  12640:36 b: Nat
+  12644:38 self: usize, held by `&mut`
+  12644:44 rhs: u32
+  12645:26 bound: @(..)
+  12648:13 ok: @(..)
+  12649:13 op: @(..)
+  12660:21 a: Nat
+  12660:29 b: Nat
+  12664:26 self: usize
+  12664:32 rhs: u32
+  12664:46 r: usize
+  12665:26 bound: @(..)
+  12676:28 a: Nat
+  12676:36 b: Nat
+  12680:38 self: usize, held by `&mut`
+  12680:44 rhs: u32
+  12681:26 bound: @(..)
+  12694:24 a: Nat
+  12694:32 b: Nat
+  12698:29 self: usize
+  12698:35 rhs: usize
+  12698:51 r: usize
+  12699:26 bound: @(..)
+  12710:31 a: Nat
+  12710:39 b: Nat
+  12714:41 self: usize, held by `&mut`
+  12714:47 rhs: usize
+  12715:26 bound: @(..)
+  12730:23 a: Nat
+  12730:31 b: Nat
+  12734:28 self: usize
+  12734:34 rhs: usize
+  12734:50 r: usize
+  12735:26 bound: @(..)
+  12746:30 a: Nat
+  12746:38 b: Nat
+  12750:40 self: usize, held by `&mut`
+  12750:46 rhs: usize
+  12751:26 bound: @(..)
+  12766:24 a: Nat
+  12766:32 b: Nat
+  12770:29 self: usize
+  12770:35 rhs: usize
+  12770:51 r: usize
+  12771:26 bound: @(..)
+  12782:31 a: Nat
+  12782:39 b: Nat
+  12786:41 self: usize, held by `&mut`
+  12786:47 rhs: usize
+  12787:26 bound: @(..)
+  12802:21 a: Nat
+  12807:24 a: Nat
+  12811:26 self: usize
+  12811:36 r: usize
+  12812:26 bound: @(..)
+  12818:13 value: @(..)
+  12828:28 a: Nat
+  12828:36 b: Nat
+  12832:35 a: Nat
+  12832:43 b: Nat
+  12838:28 a: Nat
+  12838:36 b: Nat
+  12842:35 a: Nat
+  12842:43 b: Nat
+  12846:28 a: Nat
+  12846:36 b: Nat
+  12850:35 a: Nat
+  12850:43 b: Nat
+  12856:28 a: Nat
+  12856:36 b: Nat
+  12860:35 a: Nat
+  12860:43 b: Nat
+  12864:28 a: Nat
+  12864:36 b: Nat
+  12868:35 a: Nat
+  12868:43 b: Nat
+  12872:28 a: Nat
+  12872:36 b: Nat
+  12876:35 a: Nat
+  12876:43 b: Nat
+  12882:28 a: Nat
+  12882:36 b: Nat
+  12886:35 a: Nat
+  12886:43 b: Nat
+  12890:31 a: Nat
+  12890:39 b: Nat
+  12894:38 a: Nat
+  12894:46 b: Nat
+  12898:30 a: Nat
+  12898:38 b: Nat
+  12902:37 a: Nat
+  12902:45 b: Nat
+  12906:31 a: Nat
+  12906:39 b: Nat
+  12910:38 a: Nat
+  12910:46 b: Nat
+  12914:31 a: Nat
+  12924:20 self: usize
+  12924:26 x: usize
+  12925:14 sum: usize
+  12925:19 overflow: bool
+  12939:20 self: usize
+  12939:26 x: usize
+  12940:14 product: usize
+  12940:23 overflow: bool
 std/cmp/cmp.prvb:
   24:12 self: Self, held by `&`
   24:18 other: Self, held by `&`
