@@ -243,3 +243,71 @@ fn via_loan<T>(s: &mut [T], i: usize, x: T)
     let report = proverb_testkit::litmus::report(&stale);
     assert!(report.all().any(|e| e.code == "P0312"));
 }
+
+#[test]
+fn single_slice_results_keep_distinct_descriptors() {
+    let text = r#"
+pub fn range<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (v: &[T])
+    needs(@(lo <= hi && hi <= s.len()))
+    gives(@(v === s[lo..hi]))
+{
+    s[lo..hi]
+}
+
+pub fn range_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (v: &mut [T])
+    needs(@(lo <= hi && hi <= s.len()))
+    gives(@(v === s[lo..hi]), @(final!(s) === s.splice(lo, hi, final!(v))))
+{
+    s[lo..hi]
+}
+
+fn main() -> u32 {
+    let mut a = [9u32, 20u32, 3u32, 8u32];
+    {
+        let z = &range(&a[..], 4, 4);
+        if z.len() != 0 {
+            return 6;
+        }
+        let x = &range(&a[..], 1, 2);
+        let y = &range(&a[..], 2, 4);
+        if x.len() != 1 {
+            return 1;
+        }
+        if y.len() != 2 {
+            return 1;
+        }
+        if x.len() == 0 {
+            return 1;
+        }
+        if y.len() == 0 {
+            return 1;
+        }
+        if x[0] != 20 || y[0] != 3 {
+            return 2;
+        }
+    }
+    {
+        let v = &mut range_mut(&mut a[..], 1, 3);
+        if v.len() != 2 {
+            return 3;
+        }
+        if v.len() < 2 {
+            return 3;
+        }
+        let w = &mut range_mut(&mut v, 1, 2);
+        if w.len() != 1 {
+            return 4;
+        }
+        if w.len() == 0 {
+            return 4;
+        }
+        w[0] = 22;
+    }
+    if a[0] != 9 || a[3] != 8 || a[1] != 20 || a[2] != 22 {
+        return 5;
+    }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}

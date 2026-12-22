@@ -2756,10 +2756,8 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     {
         return Some(Requirement::Concrete);
     }
-    // Split results carry slice descriptors by value. A shared adapter
-    // expects a tuple of pointers and cannot forward these results.
+    // A shared adapter expects pointers, not by-value slice descriptors.
     if let FnResult::Places { components } = &sig.ret
-        && components.len() > 1
         && components
             .iter()
             .any(|(_, t)| matches!(t, Ty::Slice { .. }))
