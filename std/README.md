@@ -198,3 +198,18 @@ Frontend checks are not verification of these generic implementations.
 Checked unbounded-arity tuple implementation generation and all generic
 conversion pairs still require the generic-core/RFC 0003 streams. These
 gaps remain open in the reconciliation task and std-library issue.
+
+## Unit tests
+
+Run `proverb test --std` from the checkout. To keep test sources out of
+the embedded library, declare a separate file from its parent module.
+
+```proverb
+#[cfg(test)]
+mod tests;
+```
+
+Put ordinary `#[test]` functions in that file. See
+[test/tests.prvb](test/tests.prvb). Only files selected from `lib.prvb`
+with tests disabled are embedded. Inline test text in a production
+file would still be part of that file.

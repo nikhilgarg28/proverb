@@ -39,7 +39,7 @@ usage: proverb <command>
                                      --types prints the type of each local
   elab [--core] [<path>..]             translate packages to the core and check it there
                                      --core prints the core program as JSON
-  test                              run manifest unit tests; use --help
+  test                              run package or --std tests; use --help
   features                          explain enabled package features; use --help
   add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
