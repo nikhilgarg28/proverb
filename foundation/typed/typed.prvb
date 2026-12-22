@@ -28,6 +28,19 @@ impl Loc {
         self.cell
     }
 
+    // A positive step changes the identity even at zero stride.
+    pub logic fn elem_other<T: ?Discard>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(a !== a.elem<T>(j)) {
+        let index: @(a.elem<T>(j).cell() === a.cell() + j) = {
+            rewrite a.elem<T>(j) => unfold!(a.elem<T>(j)) by prove!(a.elem<T>(j) === unfold!(a.elem<T>(j)));
+            _
+        };
+        |e: @(a === a.elem<T>(j))| {
+            let eq: @(a === a.elem<T>(j)) = e;
+            rewrite a.elem<T>(j) => a by sym(eq);
+            unreachable(_)
+        }
+    }
+
     // Element `i` of a run of `T` from `self` (`Loc.elem`): `i` sizes of
     // `T` further, and `i` cells further, so that zero-sized elements are
     // distinct.
@@ -89,6 +102,22 @@ pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k)
 pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).cell() === k) {
     rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
+}
+
+impl Loc {
+    // A carve starts at offset and cell zero regardless of the block size.
+    pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat)
+        -> @(cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j))
+    {
+        rewrite cell_at(i, n, 0).elem<T>(j) => unfold!(cell_at(i, n, 0).elem<T>(j))
+            by prove!(cell_at(i, n, 0).elem<T>(j) === unfold!(cell_at(i, n, 0).elem<T>(j)));
+        rewrite cell_at(i, n, 0) => unfold!(cell_at(i, n, 0))
+            by prove!(cell_at(i, n, 0) === unfold!(cell_at(i, n, 0)));
+        rewrite cell_at(i, layout_size<T>(), j) => unfold!(cell_at(i, layout_size<T>(), j))
+            by prove!(cell_at(i, layout_size<T>(), j) === unfold!(cell_at(i, layout_size<T>(), j)));
+        let zero = zero_mul(n);
+        loc_parts(i, 0 * n + j * layout_size<T>(), j * layout_size<T>(), 0 + j, j, _, _)
+    }
 }
 
 // Locations in different blocks are not the same.
