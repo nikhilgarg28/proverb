@@ -354,3 +354,37 @@ array reports P0300 during elaboration. A free generic accessor called on
 the same array reports P0200 during inference of the length. The caller
 should retain the same range identity and write-back proof as the direct
 expression, including for length zero.
+
+### Ordering, permutation and interval proofs
+
+The sort implementations prove length and preservation of every
+swap-invariant predicate on element snapshots. A call that overwrites
+a cell with a constant instead is rejected. The comparator can return
+any sequence of answers without compromising those guarantees.
+
+The comparison interface still needs a logical order. `PartialOrd::le`
+gives no fact about the models. The result of `Ord::cmp` constrains
+equality, leaving the direction unspecified. For example, the generic
+postcondition below reports P0300 at the comparison.
+
+```
+fn pair<T: PartialOrd>(s: &[T]) -> (ok: bool)
+    needs(@(2 <= s.len()))
+    gives(@(ok <==> s[0] <= s[1]))
+{
+    s[0] <= s[1]
+}
+```
+
+A proof of sortedness needs an order on the model and evidence linking
+each comparison result to it. To prove absence and insertion positions,
+the search also needs a sorted-input witness and transitivity across
+each discarded half. Stateful predicates and key extractors need their
+own correspondence to logical functions. No such laws are assumed by
+the current bounds or permutation proofs.
+
+Selection has a separate loan issue. Returning
+`(s[..i], s[i], s[i + 1..])` from an exclusive accessor under
+`i < s.len()` reports P0307. The disjointness check must relate the
+middle element and the lower bound of the right slice before the three
+mutable results can be returned together.

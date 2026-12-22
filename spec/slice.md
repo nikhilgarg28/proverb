@@ -276,6 +276,18 @@ pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
         @(final!(s)[j] === s[i]),
         @(!(i === j) ==> final!(s)[i] === s[j]),
         @(forall |k: Nat| k < s.len() ==> !(k === i) ==> !(k === j) ==> final!(s)[k] === s[k]),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === modify(
+                    modify(
+                        snapshots<T>(snap!(s)),
+                        i,
+                        |_x: Snap<T>| read_at(snapshots<T>(snap!(s)), j, hj),
+                    ),
+                    j,
+                    |_y: Snap<T>| read_at(snapshots<T>(snap!(s)), i, hi),
+                )
+        ),
     )
 ```
 
@@ -805,6 +817,155 @@ Each successful `next()` gives a distinct exclusive reference. Its
 `deref_mut()` accessor opens a place under the same lifetime capability.
 The reference value can pass through Option. The place cannot.
 
+## Ordering and search
+
+A search returns a pair. On success the second component is a valid
+index. On a miss it is an insertion position, possibly the length.
+On input sorted under the comparison, the search locates the end of
+the equal run and tests its predecessor. A successful natural search
+also proves equality at that index. The callback forms use the iterator
+library's `Mapper` with unit permission. A search comparator compares
+the visited element to the sought value.
+
+`partition_point` finds the first false position in a true prefix followed
+by a false suffix. The three sortedness checks test adjacent elements.
+The boolean comparator accepts pairs in order, including ties. The key
+variant computes one key per visited element. A slice shorter than two
+elements always passes.
+
+The contracts guarantee safe positions even on unpartitioned input or
+with inconsistent comparisons. To interpret the position as a boundary,
+use a consistent predicate or a consistent order on sorted input.
+`PartialOrd` does not yet expose a logical relation. Consequently the
+signatures below cannot certify sortedness, insertion order or absence
+on a miss.
+
+```
+pub fn partition_point<T, F: Predicate<T, Needs = ()>>(s: &[T], predicate: &mut F) -> (i: usize)
+    gives(@(i <= s.len()))
+
+pub fn is_sorted<T: PartialOrd>(s: &[T]) -> (ok: bool) gives(@(!ok ==> 1 < s.len()))
+
+pub fn is_sorted_by<T: Copy, F: Compare<T, Output = bool>>(s: &[T], compare: &mut F) -> (ok: bool)
+    gives(@(!ok ==> 1 < s.len()))
+
+pub fn is_sorted_by_key<T: Copy, K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &[T],
+    key: &mut F,
+) -> (ok: bool)
+    gives(@(!ok ==> 1 < s.len()))
+
+pub fn binary_search<T: Ord + PartialEq>(s: &[T], key: &T) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()), @(found ==> i < s.len() ==> s[i] == key))
+
+pub fn binary_search_by<T: Copy, F: Mapper<T, Output = Ordering, Needs = ()>>(
+    s: &[T],
+    compare: &mut F,
+) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()))
+
+pub fn binary_search_by_key<T: Copy, K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &[T],
+    key: &K,
+    extract: &mut F,
+) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()))
+```
+
+## In-place sorting
+
+The stable operations insert each element by exchanging adjacent inverted
+pairs. Equal keys stay in their original order. The unstable variants
+currently reuse the same algorithm and make no stability promise.
+All use constant auxiliary storage, linear comparisons on sorted input
+and quadratic work in the worst case. No allocator is required.
+
+The comparator takes two borrowed elements. A key extractor implements
+`Mapper` and receives a copy. The implementation can extract a key more
+than once. The sort contracts guarantee length and permutation even when
+the comparator is inconsistent. The ordering and stability behavior for
+consistent comparisons is tested against Rust.
+
+A permutation preserves every proposition on snapshot lists that holds
+initially and survives any exchange of two valid cells. This accounts
+for repeated values. The elimination lemma makes the proof usable by a
+client without opening the definition. Both declarations are implemented
+in std with checked proof terms.
+
+```proverb
+pub trait SliceOrder<T: ?Discard> {
+    fn compare(&mut self, a: &T, b: &T) -> Ordering;
+}
+
+pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop;
+
+pub logic fn preserve_permutation<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(permutation(orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+            )
+                ==> p(xs)
+);
+```
+
+```
+pub fn sort<T: Copy + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+
+pub fn sort_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+
+pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    key: F,
+)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+
+pub fn sort_unstable<T: Copy + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+
+pub fn sort_unstable_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+
+pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    key: F,
+)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+```
+
 ## Rust coverage and implementation order
 
 The comparison uses the Rust 1.100.1 [slice methods](https://doc.rust-lang.org/1.100.1/std/primitive.slice.html)
@@ -860,10 +1021,10 @@ derive selected output values directly from the public contracts.
 ### Parity inventory
 
 Of 96 stable safe general-purpose methods defined in Rust's core slice
-sources, 61 have equivalents under the conventions above. This includes
+sources, 71 have equivalents under the conventions above. This includes
 Copy-only swaps, fill, reverse and rotations. Eight return slices with
 exact lengths. Two more support whole-slice fixed widths through
-logical arguments. The other 25 are outstanding.
+logical arguments. The other 15 are outstanding.
 Count each method once, regardless of overloads or Proverb helpers.
 
 | Coverage or missing family | Count | Rust methods |
@@ -880,7 +1041,8 @@ Count each method once, regardless of overloads or Proverb helpers.
 | Ordering and search | 7 | `binary_search`, `binary_search_by`, `binary_search_by_key`, `is_sorted`, `is_sorted_by`, `is_sorted_by_key`, `partition_point` |
 | Verified bulk writes | 7 | `swap_with_slice`, `rotate_left`, `rotate_right`, `copy_within`, `reverse`, `fill`, `copy_from_slice` |
 | Remaining bulk writes | 2 | `fill_with`, `clone_from_slice` |
-| Sorting and selection | 6 | `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key`, `select_nth_unstable`, `select_nth_unstable_by`, `select_nth_unstable_by_key` |
+| Unstable sorting | 3 | `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key` |
+| Remaining selection | 3 | `select_nth_unstable`, `select_nth_unstable_by`, `select_nth_unstable_by_key` |
 | Rebinding a handle slot | 6 | `split_off`, `split_off_mut`, `split_off_first`, `split_off_first_mut`, `split_off_last`, `split_off_last_mut` |
 | Provenance and separation | 3 | `get_disjoint_mut`, `element_offset`, `subslice_range` |
 | Shape conversion | 2 | `as_flattened`, `as_flattened_mut` |
@@ -914,7 +1076,7 @@ The denominator excludes module functions such as `from_ref` and
 `from_mut`, raw pointer interfaces, element-specific methods and
 allocation-library methods. The latter include `sort`, `sort_by`,
 `sort_by_key`, `sort_by_cached_key`, `to_vec`, `into_vec`, `repeat`,
-`concat` and `join`. They remain outside this implementation.
+`concat` and `join`. The first three are implemented here and counted separately.
 
 ### Remaining families
 
@@ -924,9 +1086,9 @@ allocation-library methods. The latter include `sort`, `sort_by`,
 | P0 | Stronger iterator contracts | Relate yielded groups and the remaining view to the original contents. Express progress and restoration through the iterator interface. |
 | P1 | `from_ref`, `from_mut`, array views, fixed-size chunks and flattening | Borrow conversion, shape equality, stable returned descriptors and write-back for mutable views. |
 | P1 | Generated fill, clone | Track initialization and ownership of each replaced value. |
-| P1 | Sortedness, binary search, partition point | Prove order and comparator laws, then preserve the search interval. |
-| P1 | Unstable sort, selection, deduplication | Permutation and partition proofs plus mutable access. |
-| P2 | Stable sort, owned conversion, repeat, concatenation and join | Fallible allocation and initialized-prefix guarantees from the owning container. |
+| P1 | Ordering proofs | Connect comparisons to a logical order and certify sortedness and insertion points. |
+| P1 | Selection and deduplication | Partition proofs and disjoint mutable views. |
+| P2 | Cached-key sort, owned conversion, repeat, concatenation and join | Fallible allocation and initialized-prefix guarantees from the owning container. |
 | P2 | ASCII, UTF-8, float and SIMD specializations | Element-specific models, encoding and layout guarantees. |
 
 Raw pointer, uninitialized storage and unchecked operations have no
