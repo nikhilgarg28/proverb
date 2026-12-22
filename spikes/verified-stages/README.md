@@ -47,7 +47,7 @@ them.
   ([stage/brute.c](stage/brute.c)).
 
 **Checking time.** `proverb check` takes 21.3 s, and 20.8 s of it is Core
-checking the last function, `resolve`. Everything before it, 53 declarations,
+checking the last function, `resolve`. Everything before it, 54 declarations,
 takes 0.16 s. Most stack samples from that time are in the comparison of two
 propositions (`proof_kernel::Kernel::equal`), about half of them while each
 fact in scope is tried against a goal. The cause was not looked into further.
