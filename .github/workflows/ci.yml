@@ -90,6 +90,10 @@ jobs:
         run: >-
           cargo nextest run --workspace --profile ci --no-tests=fail
           -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
+      - name: Standard library unit tests
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
