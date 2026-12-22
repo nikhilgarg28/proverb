@@ -938,26 +938,34 @@ The reference value can pass through Option. The place cannot.
 
 ## Ordering and search
 
-A search returns a pair. On success the second component is a valid
-index. On a miss it is an insertion position, possibly the length.
-On input sorted under the comparison, the search locates the end of
-the equal run and tests its predecessor. A successful natural search
-also proves equality at that index. The callback forms use the iterator
-library's `Mapper` with unit permission. A search comparator compares
-the visited element to the sought value.
+Natural search requires proof that every earlier element is at most
+every later element in the model order. `check_sorted` decides precisely
+this proposition with a single pass over adjacent pairs. Its successful
+branch supplies the proof. A caller can also supply an existing proof and
+reuse it for many searches on an unchanged slice. The proof is erased.
 
-`partition_point` finds the first false position in a true prefix followed
-by a false suffix. The three sortedness checks test adjacent elements.
-The boolean comparator accepts pairs in order, including ties. The key
-variant computes one key per visited element. A slice shorter than two
-elements always passes.
+`binary_search` returns `(found, i)` in logarithmic time. It finds the
+first element greater than the key and tests the predecessor, if present.
+On a hit it proves equality at **the last matching position**. Every
+later element is strictly greater. Rust permits any matching position.
+On a miss, `i` is the insertion position, possibly the length. Every
+element before it is strictly smaller and every element from it onward
+is strictly greater. The contract rules out a tie by excluding one
+direction of the order on each side of the cut. An empty slice yields
+`(false, 0)`.
 
-The contracts guarantee safe positions even on unpartitioned input or
-with inconsistent comparisons. To interpret the position as a boundary,
-use a consistent predicate or a consistent order on sorted input.
-`PartialOrd` does not yet expose a logical relation. Consequently the
-signatures below cannot certify sortedness, insertion order or absence
-on a miss.
+The callback searches use the iterator library's `Mapper` with unit
+permission. A search comparator compares the visited element to the
+sought value. `partition_point` finds the first false position in a true
+prefix followed by a false suffix. These calls guarantee safe positions
+even on unpartitioned input. Interpreting a position as a boundary
+requires a consistent partition or comparison.
+
+The `is_sorted` family tests adjacent elements. The boolean comparator
+accepts pairs in order, including ties. The key variant computes one key
+per visited element. A slice shorter than two elements always passes.
+`PartialOrd` and callbacks do not yet expose a logical relation. Use
+`check_sorted` for a certificate under `Ord`.
 
 ```
 pub fn partition_point<T, F: Predicate<T, Needs = ()>>(s: &[T], predicate: &mut F) -> (i: usize)
@@ -974,8 +982,45 @@ pub fn is_sorted_by_key<T: Copy, K: PartialOrd, F: Mapper<T, Output = K, Needs =
 ) -> (ok: bool)
     gives(@(!ok ==> 1 < s.len()))
 
-pub fn binary_search<T: Ord + PartialEq>(s: &[T], key: &T) -> (found: bool, i: usize)
-    gives(@(i <= s.len()), @(found ==> i < s.len()), @(found ==> i < s.len() ==> s[i] == key))
+pub fn check_sorted<T: ?Discard + Model + Ord>(s: &[T]) -> (ok: bool)
+    gives(
+        @(
+            ok
+                <==> (
+                    forall |j: Nat|
+                        j < s.len()
+                            ==> forall |k: Nat|
+                                k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+                )
+        ),
+    )
+
+pub fn binary_search<T: ?Discard + Model + Ord>(s: &[T], key: &T) -> (found: bool, i: usize)
+    needs(
+        sorted: @(
+            forall |j: Nat|
+                j < s.len()
+                    ==> forall |k: Nat|
+                        k < j ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], s[j])
+        ),
+    )
+    gives(
+        @(i <= s.len()),
+        @(found ==> i < s.len()),
+        @(found ==> i < s.len() ==> s[i] == key),
+        @(forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(forall |k: Nat| i < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)),
+        @(
+            !found
+                ==> forall |k: Nat|
+                    k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(key, s[k])
+        ),
+        @(
+            !found
+                ==> forall |k: Nat|
+                    i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], key)
+        ),
+    )
 
 pub fn binary_search_by<T: Copy, F: Mapper<T, Output = Ordering, Needs = ()>>(
     s: &[T],

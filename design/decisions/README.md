@@ -199,6 +199,7 @@ when it is out of date.
 | [Scope: `lend` via trusted bodyless accessors; Core finds `Scope` by language item; smallest Core, then fewest trusted fns](scope-lend-via-trusted-accessors.md) | 2026-12-13 | ch32, Core | D77 |
 | [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) (superseded by [Explicit value cases](explicit-value-cases.md) (automatic splitting only)) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
+| [PROVISIONAL (agent): Require sortedness for natural slice search and return the last match among duplicates](sorted-slice-search.md) | 2026-12-22 | std::slice ordering and search | — |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
 | [An implementation's stake is bounded by the compiler-computed `stakes<C>`: the `C`-Shares a type owns, never counting a `Snap`, logical or proof field](stakes-bound-implementation.md) | 2026-12-18 20:39Z | `corp.trait`, `place.trait` | D166 |
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
