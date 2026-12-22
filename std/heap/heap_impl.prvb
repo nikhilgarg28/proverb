@@ -4967,3 +4967,28 @@ fn indexed_ptr<T: ?Discard, a: Loc, n: Nat, f: Frac>(p: Ptr<T>, g: &Grants<T, a,
     -> (q: Ptr<T>)
     needs(@(p.loc() === a), b: @(i < n))
     gives(@(q.loc() === a.elem<T>(i)));
+
+// Recovering the whole raw token excludes every record at this block,
+// including records at zero-width locations and in the frame.
+logic fn raw_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i, hborn(i, n, al))) {
+    let x = hborn(i, n, al);
+    corp::clean_on_return_of<Heap>(i, x, |v: View| |rest: HeapStake|
+        |h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(rest, x)))| {
+            let books: @(hbooks(v, hjoin(rest, x))) = {
+                rewrite <Heap as Corp>::books(v, <HeapStake as Charter>::join(rest, x))
+                    => hbooks(v, <HeapStake as Charter>::join(rest, x))
+                    by Heap::books_is(v, <HeapStake as Charter>::join(rest, x));
+                rewrite <HeapStake as Charter>::join(rest, x) => hjoin(rest, x) by HeapStake::join_is(rest, x);
+                h
+            };
+            let parts = hborn_parts(v, rest, i, n, al, books);
+            let clean: @(forall |l: Loc| l.addr().blk === i ==>
+                no_rec(v.recs, l) && (rest.cell)(l) === CellPart::Nothing) = _;
+            |l: Loc| |same: @(l.addr().blk === i)| {
+                let both = clean(l)(same);
+                let empty: @(no_rec(v.recs, l)) = _;
+                let unrolled: @(unfold!(no_rec(v.recs, l))) = empty;
+                unrolled
+            }
+        })
+}

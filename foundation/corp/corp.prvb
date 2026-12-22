@@ -588,3 +588,20 @@ pub logic fn within_frame<K: Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat,
             access(v)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before)
         })
 }
+
+// A release must rule out records throughout the block, even in the
+// presence of any remaining stake. Liveness alone does not imply this.
+pub logic fn clean_on_return<K: Corp>(i: Nat, x: <K as Corp>::Stake) -> Prop {
+    forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x)) ==>
+        forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === Option::None
+}
+
+pub logic fn clean_on_return_of<K: Corp>(i: Nat, x: <K as Corp>::Stake,
+    h: @(forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x)) ==>
+        forall |l: Loc| l.addr().blk === i ==> (v.recs)(l) === Option::None))
+    -> @(clean_on_return<K>(i, x))
+{
+    h
+}

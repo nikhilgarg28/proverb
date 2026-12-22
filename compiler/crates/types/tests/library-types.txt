@@ -399,6 +399,17 @@ foundation/corp/corp.prvb:
   580:10 h: @(..)
   581:17 before: @(..)
   582:21 prior: @(..)
+  594:39 i: Nat
+  594:47 x: <K as Corp>::Stake
+  595:13 v: View
+  595:30 rest: <K as Corp>::Stake
+  597:17 l: Loc
+  600:42 i: Nat
+  600:50 x: <K as Corp>::Stake
+  601:5 h: @(..)
+  601:18 v: View
+  601:35 rest: <K as Corp>::Stake
+  603:17 l: Loc
 foundation/logical/mod.prvb:
   27:20 a: Nat
   27:28 b: Nat
@@ -8919,6 +8930,22 @@ std/heap/heap_impl.prvb:
   4956:24 self: Snap<Grants<T, a, n, f>>
   4956:42 i: Nat
   4956:50 bound: @(..)
+  4973:20 i: Nat
+  4973:28 n: Nat
+  4973:36 al: Nat
+  4974:9 x: HeapStake
+  4975:43 v: View
+  4975:53 rest: HeapStake
+  4976:10 h: @(..)
+  4977:17 books: @(..)
+  4984:17 parts: @(..)
+  4985:17 clean: @(..)
+  4985:34 l: Loc
+  4987:14 l: Loc
+  4987:23 same: @(..)
+  4988:21 both: @(..)
+  4989:21 empty: @(..)
+  4990:21 unrolled: @(..)
 std/iter/body.prvb:
   5:12 x: A
   9:20 x: A
