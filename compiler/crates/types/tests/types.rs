@@ -2210,3 +2210,89 @@ fn integer_snapshot_projections_require_matching_signedness() {
         }
     }
 }
+
+#[test]
+fn mutable_access_requires_a_writable_place_at_the_actual_fraction() {
+    let source = r#"
+use foundation::mem::{Loc, FULL, HALF};
+use std::heap::{Grant, Slot};
+fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+{
+    let ready = Grant::ready_of(snap!(g), _);
+    p.via_mut(&mut g) = 42u32;
+}
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("a, FULL>", &format!("a, {fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0225") && msg.contains("PlaceMut"), "{msg}");
+            }
+        }
+    }
+}
+
+#[test]
+fn shorthand_self_must_match_the_impl_index() {
+    let source = r#"
+use foundation::mem::{Frac, FULL, HALF};
+struct Rights<f: Frac> {}
+impl Rights<FULL> {
+    fn use_whole(self) {}
+}
+fn attempt(r: Rights<HALF>) { r.use_whole(); }
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("Rights<HALF>", &format!("Rights<{fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        let msg = checked.render(&r);
+        if fraction == "FULL" {
+            assert_eq!(checked.errors(), 0, "{msg}");
+        } else {
+            assert_eq!(checked.errors(), 1, "{msg}");
+            assert!(
+                msg.contains("P0200") && msg.contains("Rights<FULL>"),
+                "{msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
+    for code in [
+        r#"fn retag<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, HALF>, old: Snap<u32>)
+             -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
+           { g.convert_at<u32, f32>(p, old) }"#,
+        r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
+           { p.via_at_mut(&mut g, 0) = 42u32; }"#,
+    ] {
+        let source = format!(
+            "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{Grant, Grants}}; {code} fn main() {{}}"
+        );
+        for fraction in ["FULL", "HALF"] {
+            let text = source.replace(", HALF>", &format!(", {fraction}>"));
+            let r = resolve(PackageSource::from_example(&text));
+            assert_eq!(r.errors(), 0, "{}", r.render());
+            let checked = check_with_locals(&r, 1);
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0200") && msg.contains("HALF>"), "{msg}");
+            }
+        }
+    }
+}

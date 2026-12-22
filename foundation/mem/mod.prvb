@@ -124,6 +124,11 @@ impl<T: ?Discard> Ptr<T> {
 // The whole of a cell. The design writes it as the literal `1`; until
 // `Frac` has numerals it is this logical constant (`const.logical`).
 pub const FULL: Frac = Frac { num: 1, den: 1 };
+// Either independently readable share produced by Heap.halves.
+pub const HALF: Frac = Frac { num: 1, den: 2 };
+
+// Test the fraction without exposing Heap’s private choice of side.
+pub logic fn is_full(f: Frac) -> bool { decide!(f.num === f.den) }
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
 pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }

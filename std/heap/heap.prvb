@@ -8,9 +8,10 @@
 
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, get, head_or, len, len_append, len_cons, len_nil, len_one, len_skip, len_take, every_is, one_list, set, skip, skip_start, advance_tail, take_skip};
-use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut, aligned, layout_align, layout_size};
+use foundation::mem::{FULL, HALF, is_full, Frac, Loc, Place, PlaceMut, aligned, layout_align, layout_size};
 use std::alloc::{AllocId, Allocator, Raw, System, is_pow2};
 use std::marker::Phantom;
+use std::mem::representation::{Encode, Decode};
 use std::perm::{Charter, Fungible};
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
 use foundation::corp;
@@ -226,6 +227,22 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
         needs(@(self.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
             @(layout_align<T>() === layout_align<U>()))
         gives(@(out.slot === Slot::Uninit));
+
+    // Retype one occupied cell in its original allocation. Only a full grant
+    // can remove the old record. The decoder must restore all destination
+    // proofs before the new record is installed.
+    pub fn convert_at<R: ?Discard, U: ?Discard + Decode<R>>(
+        self: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>
+    ) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
+    where T: Encode<R>
+        needs(
+            @(p.loc() === a),
+            at: @(self.slot === Slot::Init(old)),
+            valid: @(U::accepts(T::encoded(old))),
+            @(layout_size<T>() === layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()),
+        )
+        gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)));
 }
 
 // Puts `x` in an empty cell.
@@ -237,6 +254,7 @@ pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: G
 pub fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant<T, a, FULL>)
     needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
     gives(@(g.slot === Slot::Init(snap!(x))), @(h.slot === Slot::Uninit));
+
 
 // ---------------------------------------------------------------------
 // Bytes (`heap.bytes`)
@@ -538,3 +556,11 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
     pub logic fn replaced_slots(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
         -> @(Self::set_at(self, i, v, r).slots === set(self.slots, i, filled<T>(v)));
 }
+
+// Each half can read the cell. Reuniting equal slots restores exclusive access.
+pub fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>) -> (l: Grant<T, a, HALF>, r: Grant<T, a, HALF>)
+    gives(@(l.slot === g.slot), @(r.slot === g.slot));
+
+pub fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g: Grant<T, a, FULL>)
+    needs(same: @(l.slot === r.slot))
+    gives(@(g.slot === l.slot));

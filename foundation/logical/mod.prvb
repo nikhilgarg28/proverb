@@ -1489,3 +1489,26 @@ pub logic fn indexed_parts<A: Logical + Copy>(xs: List<A>, k: Nat, bound: @(k < 
     finish_split(xs, k, take(xs, k), skip(xs, k), get(xs, k) # (bound), skip(skip(xs, k), 1),
         len_take(xs, k, _), sym(take_skip(xs, k)), get_split(xs, k, bound))
 }
+
+pub logic fn head_cons<T: Logical + Copy>(x: T, tail: List<T>, d: T)
+    -> @(head_or(List::Cons(x, tail), d) === x)
+{
+    prove!(head_or(List::Cons(x, tail), d) === unfold!(head_or(List::Cons(x, tail), d)))
+}
+
+pub logic fn head_split<T: Logical + Copy>(xs: List<T>, d: T, h: @(0 < len(xs)))
+    -> @(xs === List::Cons(head_or(xs, d), skip(xs, 1)))
+{
+    match xs {
+        List::Nil => {
+            let zero = len_nil<T>();
+            unreachable(_)
+        }
+        List::Cons(x, tail) => {
+            rewrite head_or(List::Cons(x, tail), d) => x by head_cons(x, tail, d);
+            rewrite skip(List::Cons(x, tail), 1) => skip(tail, 0) by skip_cons_succ(x, tail, 0);
+            rewrite skip(tail, 0) => tail by skip_start(tail);
+            _
+        }
+    }
+}
