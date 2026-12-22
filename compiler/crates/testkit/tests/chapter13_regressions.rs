@@ -2073,6 +2073,36 @@ fn joins_keep_unchanged_fields_and_rebuilt_scrutinees() {
     );
 }
 
+// A short-circuit join states its guard after substituting both element
+// reads. The field projections must still have their record shapes.
+#[test]
+fn indexed_record_fields_survive_short_circuit_joins() {
+    for source in [
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel; 2]) -> u32 {
+             if a[0].value != 1 || a[1].value != 2 { return 0; }
+             42
+         }",
+        "struct Cell { value: u32 }
+         struct Row { cell: Cell }
+         fn f(a: &[Row]) -> u32 needs(@(2 <= a.len())) {
+             if a[0].cell.value == 1 && a[1].cell.value == 2 { return 42; }
+             0
+         }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    expect_source_error(
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel]) -> bool needs(@(1 <= a.len())) {
+             a[0].value == 1 && a[1].value == 2
+         }",
+        "P0312",
+    );
+}
+
 /// The place an accessor yields is a place: a field of it is borrowed and
 /// matched, and the accessor's hold lasts for the whole match, released
 /// before each exit from its arms (`elab.accessor-extent`, M1-203).

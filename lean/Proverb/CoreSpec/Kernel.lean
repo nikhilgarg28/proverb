@@ -2133,6 +2133,8 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     match s.drop i 0 with
     | .scalar (.shapeTy inner) => pure inner
     | s => pure s
+  -- An indexed record has the element shape carried by the checked read.
+  | .app (.app (.app (.app (.const "List.get" []) (.shapeTy s)) _) _) _ => pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
   -- a tuple's model, whose type is the snapshot type of its components'

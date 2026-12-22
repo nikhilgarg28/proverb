@@ -30,6 +30,22 @@ import Proverb.CoreSpec.Print
 import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- A projection can recover its field shape from a fully applied element
+-- read. An unapplied bound, unrelated function or missing field cannot.
+private def indexedRow (name : String) (args : List KTm) : KTm :=
+  let row := Shape.record "Row" (.ofList [("value", .scalar (intTy 32 false))])
+  apps (c name) ([.shapeTy row, .var "xs", .nat 0] ++ args)
+
+private def fieldKnown (row : KTm) (field : String) : Bool :=
+  match shapeOf [] [] (.field row field) with
+  | .ok s => s == Shape.scalar (intTy 32 false)
+  | .error _ => false
+
+#guard fieldKnown (indexedRow "List.get" [.var "h"]) "value"
+#guard !fieldKnown (indexedRow "List.get" []) "value"
+#guard !fieldKnown (indexedRow "List.get" [.var "h"]) "missing"
+#guard !fieldKnown (indexedRow "List.modify" [.var "h"]) "value"
+
 -- Float bit conversion has no proof parameter and never changes width.
 private def bitsOK (a b : Ty) : Bool :=
   intrinsicOk .floatBits (primSig .floatBits [a] b)
