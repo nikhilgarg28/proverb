@@ -4722,6 +4722,40 @@ impl Types<'_> {
                     terms.push((k::model_fn_name(&q.name), f.clone()));
                 }
             }
+            // Proof fields can depend on a bound's dictionary, e.g. the
+            // allocator that issued a receipt. Match by nominal identity,
+            // never by the layout or the model of the argument.
+            for (q, arg) in d.type_params.iter().zip(args) {
+                for bound in &q.bounds {
+                    if !bound.args.is_empty() || !bound.indices.is_empty() {
+                        continue;
+                    }
+                    let tr = &bound.r#trait;
+                    let witness = match arg {
+                        c::ShapeTree::Scalar { r#type } => {
+                            let c::TmTree::Var { x } = r#type.as_ref() else {
+                                continue;
+                            };
+                            c::TmTree::Var {
+                                x: k::dict_name(x, tr),
+                            }
+                        }
+                        c::ShapeTree::Record { name, .. } | c::ShapeTree::Enum { name, .. } => {
+                            let Some((w, _)) = self
+                                .env
+                                .field_witnesses
+                                .get(&k::dict_name(name, tr))
+                                .and_then(|path| self.env.witnesses.get(path))
+                            else {
+                                continue;
+                            };
+                            w.clone()
+                        }
+                        _ => continue,
+                    };
+                    terms.push((k::dict_name(&q.name, tr), witness));
+                }
+            }
             let given = indices.is_some_and(|is| is.len() == d.indices.len());
             if given {
                 terms.extend(

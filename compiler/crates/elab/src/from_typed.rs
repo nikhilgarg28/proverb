@@ -253,6 +253,10 @@ pub struct Env {
     law_calls: BTreeMap<String, (String, String, restate::Calls<c::TmTree>)>,
     #[serde(skip)]
     runtime_calls: BTreeMap<String, restate::Calls<restate::Input>>,
+    /// Argument-free implementations for nominal, unindexed types. A
+    /// snapshot names the receiver but has no call-site selection record.
+    #[serde(default)]
+    field_witnesses: LayeredMap<String, String>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -431,6 +435,7 @@ impl Env {
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
+        self.field_witnesses.freeze();
         self.witnesses.freeze();
         self.assoc_terms.freeze();
         self.fn_proofs.freeze();
@@ -889,6 +894,7 @@ impl Env {
             restated: BTreeSet::new(),
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
+            field_witnesses: LayeredMap::new(),
             witnesses: LayeredMap::new(),
             assoc_terms: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
@@ -1233,6 +1239,21 @@ impl Env {
             }
         }
         for &(d, i, tr) in &implementations {
+            if i.type_params.is_empty()
+                && tr.args.is_empty()
+                && let t::Ty::Adt {
+                    path,
+                    args,
+                    indices,
+                } = d.ty(i.self_ty)
+                && args.is_empty()
+                && indices.is_empty()
+            {
+                let key =
+                    c::kernel::dict_name(d.path_of(*path), &env.core_trait(d.path_of(tr.r#trait)));
+                env.field_witnesses
+                    .insert(key, d.path_of(d.path).to_string());
+            }
             if i.type_params.is_empty()
                 && let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait))
             {
