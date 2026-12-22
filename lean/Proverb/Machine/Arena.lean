@@ -215,6 +215,88 @@ example : Nat.gcd 8 (2 + 6) = 8 ∧ Nat.gcd (Nat.gcd 8 2) 6 = 2 := by decide
 
 end Interval
 
+/-- A book built from an empty arena can only contain complete loans with
+    serial numbers below its next issue. This also rules out a stranded
+    fragment of a ticket preventing release after the last return. -/
+def Coherent (b : Book r k) : Prop :=
+  ∀ i t, b.loans i = some t → Covers t.slice i ∧ Active b t ∧ t.serial < b.next
+
+theorem coherent_empty {b : Book r k} (h : Clear b) : Coherent b := by
+  intro i t e
+  rw [h] at e
+  cases e
+
+theorem Coherent.lend {b : Book r k} (ok : Coherent b)
+    {s : Interval r} (h : Free b s) : Coherent (issue b s h) := by
+  intro i t e
+  change mark b s (some ⟨s,b.next⟩) i = some t at e
+  unfold mark at e
+  split at e
+  · cases e
+    exact ⟨by assumption, issued h, Nat.lt_succ_self _⟩
+  · obtain ⟨inside, live, lt⟩ := ok i t e
+    exact ⟨inside, issue_preserves h live, Nat.lt_succ_of_lt lt⟩
+
+theorem Coherent.retire {b : Book r k} (ok : Coherent b)
+    {t : Ticket r k} (h : Active b t) : Coherent (giveBack b t h) := by
+  intro i u e
+  change mark b t.slice none i = some u at e
+  unfold mark at e
+  split at e
+  · cases e
+  · rename_i outside
+    obtain ⟨inside, live, lt⟩ := ok i u e
+    exact ⟨inside, preserves_other h live (by rintro rfl; exact outside inside), lt⟩
+
+theorem Coherent.clear_iff {b : Book r k} (ok : Coherent b) :
+    Clear b ↔ ∀ t, ¬ Active b t := by
+  refine ⟨fun clear _ live => cannot_release live clear, ?_⟩
+  intro noneLive i
+  cases h : b.loans i with
+  | none => rfl
+  | some t => exact (noneLive t (ok i t h).2.1).elim
+
+/-- All later books, including histories that repartition the old range. -/
+inductive Later (start : Book r k) : Book r k → Prop where
+  | now : Later start start
+  | lend {b : Book r k} (steps : Later start b) (s : Interval r) (free : Free b s) :
+      Later start (issue b s free)
+  | retire {b : Book r k} (steps : Later start b) (t : Ticket r k) (live : Active b t) :
+      Later start (giveBack b t live)
+
+theorem Later.coherent {b b' : Book r k} (steps : Later b b') (ok : Coherent b) : Coherent b' := by
+  induction steps with
+  | now => exact ok
+  | lend _ _ free ih => exact ih.lend free
+  | retire _ _ live ih => exact ih.retire live
+
+/-- Once a ticket is returned no future loan can reactivate it. It
+    suffices to follow the first byte, even across arbitrary splits. -/
+theorem never_reactivated {b b' : Book r k} (ok : Coherent b)
+    {t : Ticket r k} (h : Active b t) (steps : Later (giveBack b t h) b') :
+    ¬ Active b' t := by
+  have inside := first t.slice
+  have lt := (ok _ t (h _ inside)).2.2
+  have keep : t.serial < b'.next ∧ b'.loans t.slice.off ≠ some t := by
+    induction steps with
+    | now =>
+      exact ⟨lt, by rw [returned h _ inside]; simp⟩
+    | @lend current _ s free ih =>
+      refine ⟨Nat.lt_succ_of_lt ih.1, ?_⟩
+      change mark current s (some ⟨s,current.next⟩) t.slice.off ≠ some t
+      unfold mark
+      split
+      · intro eq
+        exact Nat.ne_of_gt ih.1 (congrArg Ticket.serial (Option.some.inj eq))
+      · exact ih.2
+    | retire _ _ _ ih =>
+      refine ⟨ih.1, ?_⟩
+      simp only [giveBack, mark]
+      split
+      · simp
+      · exact ih.2
+  exact fun later => keep.2 (later _ inside)
+
 /-- Closing returns the backing receipt. The empty loan book, whole
     backing stake and the Corp's record cleanup law are independent
     obligations. Only the backing receipt enters the direct ledger. -/
