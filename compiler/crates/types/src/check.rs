@@ -261,9 +261,12 @@ enum LoopKind {
     Loop,
     While,
     For,
+    /// a labeled block, which only a `break` with its label is of
+    Block,
 }
 
 struct LoopCx<'r> {
+    label: Option<&'r str>,
     kind: LoopKind,
     /// where the loop starts, for a value that a `break` takes out of it
     start: u32,
@@ -852,6 +855,7 @@ fn block_like(k: K) -> bool {
             | K::Block
             | K::UsingExpr
             | K::TryBlockExpr
+            | K::LabeledBlock
     )
 }
 
@@ -6301,6 +6305,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ForExpr => self.for_expr(n, exp),
             K::TryExpr => self.try_expr(n, exp),
             K::TryBlockExpr => self.try_block(n, exp),
+            K::LabeledBlock => self.labeled_block(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -6808,11 +6813,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ),
                     v => (v, None),
                 };
+                let target = match self.jump_target(n) {
+                    Ok(t) => t,
+                    Err(()) => return self.error_ty(),
+                };
+                if let Some(i) = target
+                    && self.loops[i].kind == LoopKind::Block
+                    && first_expr(n).is_some()
+                {
+                    self.report(Diagnostic::new(
+                        codes::OUTSIDE_LOOP,
+                        "a labeled block has no value, so its `break` takes none",
+                        n.span(),
+                        "the label of a block",
+                    ));
+                    return self.error_ty();
+                }
                 if let Some(w) = entries {
-                    let gives = self.loops.last().and_then(|l| l.gives);
+                    let gives = target.and_then(|i| self.loops[i].gives);
                     self.exit_entries(w, gives, "`break`");
                 }
-                match self.loops.last().map(|l| l.kind) {
+                match target {
                     None => {
                         self.report(Diagnostic::new(
                             codes::OUTSIDE_LOOP,
@@ -6824,9 +6845,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         // reported unreachable
                         return self.error_ty();
                     }
-                    Some(_) => {
-                        let prev = self.loops.last().and_then(|l| l.value.clone());
-                        let start = self.loops.last().map_or(0, |l| l.start);
+                    Some(i) => {
+                        let prev = self.loops[i].value.clone();
+                        let start = self.loops[i].start;
                         let ty = match (value, &prev) {
                             (Some(v), _) => {
                                 let ty = self.check(v, prev.as_ref());
@@ -6844,7 +6865,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             (None, None) => self.unit(),
                         };
                         let why = self.why(n.span(), Reason::FirstBreak);
-                        if let Some(l) = self.loops.last_mut() {
+                        if let Some(l) = self.loops.get_mut(i) {
                             l.breaks = true;
                             if l.value.is_none() {
                                 l.value = Some(Exp { ty, why });
@@ -6855,7 +6876,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.never()
             }
             K::ContinueExpr => {
-                if self.loops.is_empty() {
+                let Ok(target) = self.jump_target(n) else {
+                    return self.error_ty();
+                };
+                if target.is_some_and(|i| self.loops[i].kind == LoopKind::Block) {
+                    self.report(Diagnostic::new(
+                        codes::OUTSIDE_LOOP,
+                        "`continue` goes to the next pass of a loop, and this label is of a block",
+                        n.span(),
+                        "the label of a block",
+                    ));
+                    return self.error_ty();
+                }
+                if target.is_none() {
                     self.report(Diagnostic::new(
                         codes::OUTSIDE_LOOP,
                         "`continue` outside a loop",
@@ -6929,6 +6962,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::TryExpr => self.try_expr(n, None),
             K::TryBlockExpr => self.try_block(n, None),
+            K::LabeledBlock => self.labeled_block(n, None),
             K::WitnessExpr => self.build_proof(n),
             K::WithPerms => {
                 // the runtime part is the first expression; the rest is logic
@@ -6985,6 +7019,76 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.check(*end, Some(&exp));
         let args = self.tys.mk_list(&[item]);
         self.mk(Kind::Adt(range, args))
+    }
+
+    /// The loop a `break` or `continue` leaves: the innermost with its
+    /// label, or the innermost.
+    fn jump_target(&mut self, n: Node<'r>) -> Result<Option<usize>, ()> {
+        let Some(label) = n.child(K::LoopLabel) else {
+            return Ok(self.loops.iter().rposition(|l| l.kind != LoopKind::Block));
+        };
+        let name = label.text(self.text);
+        match self.loops.iter().rposition(|l| l.label == Some(name)) {
+            Some(i) => Ok(Some(i)),
+            None => {
+                self.report(Diagnostic::new(
+                    codes::OUTSIDE_LOOP,
+                    format!("nothing around this is labeled `{name}`"),
+                    label.span(),
+                    "not the label of a loop or block this is inside",
+                ));
+                Err(())
+            }
+        }
+    }
+
+    /// A loop or block has a label of its own (`ops.loop.label.distinct`).
+    fn distinct_label(&mut self, n: Node<'r>) {
+        let Some(l) = n.child(K::LoopLabel) else {
+            return;
+        };
+        let name = l.text(self.text);
+        if self.logic {
+            self.report(Diagnostic::new(
+                codes::OUTSIDE_LOOP,
+                "a label in logic, where nothing jumps",
+                l.span(),
+                "a label in a logic fn or a proof",
+            ));
+            return;
+        }
+        if self.loops.iter().any(|x| x.label == Some(name)) {
+            self.report(Diagnostic::new(
+                codes::OUTSIDE_LOOP,
+                format!("`{name}` is already a label around this one"),
+                l.span(),
+                "the label of something this is inside",
+            ));
+        }
+    }
+
+    /// `'a: { body }`: the body runs once, up to its end or a `break 'a`.
+    fn labeled_block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        self.distinct_label(n);
+        self.loops.push(LoopCx {
+            label: n.child(K::LoopLabel).map(|l| l.text(self.text)),
+            kind: LoopKind::Block,
+            start: n.span().start,
+            value: None,
+            breaks: false,
+            gives: None,
+        });
+        let unit = self.unit();
+        let t = match n.child(K::Block) {
+            Some(b) => self.block(b, Some(&Exp { ty: unit, why: None }), false),
+            None => unit,
+        };
+        let l = self.loops.pop().expect("pushed above");
+        if !l.breaks && matches!(self.kind(t), Kind::Never) {
+            return t;
+        }
+        self.expect(n, unit, exp);
+        unit
     }
 
     /// `while` (`ops.loop`, `ops.loop.named`).
@@ -7220,7 +7324,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.loop_gives(g);
         }
         let expected = exp.is_some();
+        self.distinct_label(n);
         self.loops.push(LoopCx {
+            label: n.child(K::LoopLabel).map(|l| l.text(self.text)),
             kind,
             start: n.span().start,
             value: exp.cloned(),

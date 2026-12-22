@@ -125,6 +125,7 @@ kinds! {
         Question "`?`",
         At "`@`",
         Hash "`#`",
+        LoopLabel "a loop label",
         // text the lexer could make nothing of; it has been reported
         Unknown "text that is not Proverb",
         Eof "the end of the file",
@@ -313,6 +314,7 @@ kinds! {
         ForExpr,
         UsingExpr,
         TryBlockExpr,
+        LabeledBlock,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,

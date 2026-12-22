@@ -666,7 +666,7 @@ struct Emit<'a> {
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
     /// Only written contracts can carry facts out of a loop (RFC 0040).
-    loop_gives_nodes: Vec<Option<Node<'a>>>,
+    loop_gives_nodes: Vec<(Option<&'a str>, Option<Node<'a>>)>,
     /// The labels of the try blocks around, innermost last: where a `?`
     /// that fails goes (`ops.try.control`).
     try_labels: Vec<String>,
@@ -4370,7 +4370,7 @@ impl<'a> Emit<'a> {
                         let body = self.loop_block(n, body)?;
                         let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::WhileLet {
-                            label: None,
+                            label: self.loop_label(n),
                             links,
                             body,
                             name,
@@ -4392,7 +4392,7 @@ impl<'a> Emit<'a> {
                         let body = self.loop_block(n, body)?;
                         let (els, else_entries) = self.loop_else(n, els)?;
                         t::ExprKind::While {
-                            label: None,
+                            label: self.loop_label(n),
                             cond: Box::new(cond),
                             body,
                             name,
@@ -4407,11 +4407,15 @@ impl<'a> Emit<'a> {
             K::UsingExpr => self.using_expr(n)?,
             K::TryExpr => self.try_expr(n)?,
             K::TryBlockExpr => self.try_block(n)?,
+            K::LabeledBlock => t::ExprKind::TryBlock {
+                label: self.loop_label(n).unwrap_or_default(),
+                body: self.block(n.child(K::Block).unwrap())?,
+            },
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
                 t::ExprKind::Loop {
-                    label: None,
+                    label: self.loop_label(n),
                     body: self.loop_block(n, body)?,
                     gives,
                 }
@@ -4424,7 +4428,13 @@ impl<'a> Emit<'a> {
                         let value = w.children().find(|c| {
                             !c.is_token() && !matches!(c.kind(), K::Args | K::NamedPerms)
                         });
-                        let gives = self.loop_gives_nodes.last().copied().flatten();
+                        let label = n.child(K::LoopLabel).map(|l| l.text(self.text));
+                        let gives = self
+                            .loop_gives_nodes
+                            .iter()
+                            .rev()
+                            .find(|(l, _)| label.is_none() || *l == label)
+                            .and_then(|(_, g)| *g);
                         (value, self.exit_entries(w, gives)?)
                     }
                     v => (v, vec![]),
@@ -4434,7 +4444,7 @@ impl<'a> Emit<'a> {
                     None => None,
                 };
                 t::ExprKind::Break {
-                    label: None,
+                    label: self.loop_label(n),
                     value,
                     entries,
                 }
@@ -4446,7 +4456,9 @@ impl<'a> Emit<'a> {
             }
             K::AbortExpr => t::ExprKind::Abort,
             K::AssertExpr => self.assert_form(n)?,
-            K::ContinueExpr => t::ExprKind::Continue { label: None },
+            K::ContinueExpr => t::ExprKind::Continue {
+                label: self.loop_label(n),
+            },
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
                     Some(v) => {
@@ -5318,7 +5330,7 @@ impl<'a> Emit<'a> {
             ForBody::Built(body) => (body, None, vec![]),
         };
         let kind = t::ExprKind::For {
-            label: None,
+            label: self.loop_label(n),
             head: Box::new(head),
             iter,
             item,
@@ -5393,9 +5405,14 @@ impl<'a> Emit<'a> {
         }
     }
 
+    fn loop_label(&self, n: Node<'a>) -> Option<String> {
+        n.child(K::LoopLabel).map(|l| l.text(self.text).to_string())
+    }
+
     /// A loop's body, where its `break`s pass the entries of its `gives`.
     fn loop_block(&mut self, n: Node<'a>, body: Node<'a>) -> R<t::Block> {
-        self.loop_gives_nodes.push(n.child(K::Gives));
+        let label = n.child(K::LoopLabel).map(|l| l.text(self.text));
+        self.loop_gives_nodes.push((label, n.child(K::Gives)));
         let b = self.block(body);
         self.loop_gives_nodes.pop();
         b

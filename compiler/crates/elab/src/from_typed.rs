@@ -6800,6 +6800,8 @@ struct Flow {
     /// For each kept binding, the locals written on this path since its
     /// current proof was bound (`logic.kept`).
     dirty: BTreeMap<t::LocalId, BTreeSet<String>>,
+    /// The locals this path writes since the head of the loop around it.
+    wrote: BTreeSet<String>,
 }
 
 /// The fields of an open place that are not whole; the others are.
@@ -6955,6 +6957,11 @@ struct LoopCx {
     /// unlabeled `break` or `continue` is of the loop around it
     /// (`ops.try.control`).
     try_block: bool,
+    /// Whether the code being elaborated is the loop's `else` block, which
+    /// is outside the loop.
+    in_else: bool,
+    /// A labeled block's: a `break` jumps to the join point `l`.
+    block: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -7354,6 +7361,7 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         whole,
         open,
         dirty,
+        wrote: arrivals.iter().flat_map(|a| a.wrote.iter().cloned()).collect(),
     }
 }
 
@@ -7860,6 +7868,7 @@ impl<'a> Body<'a> {
             scope: params.clone(),
             open: BTreeMap::new(),
             dirty: BTreeMap::new(),
+            wrote: BTreeSet::new(),
         };
         Ok(Body {
             split_result: tys.split_result(f),
@@ -8694,6 +8703,7 @@ impl<'a> Body<'a> {
         for h in self.kept.keys() {
             self.seg.flow.dirty.entry(*h).or_default().insert(x.clone());
         }
+        self.seg.flow.wrote.insert(x.clone());
         self.seg.written.insert(x);
     }
 
@@ -11340,6 +11350,13 @@ impl<'a> Body<'a> {
             ),
             // a try block: a loop its body leaves once, at its end or at a
             // `?` that fails (`ops.try.block`, `ops.try.control`)
+            K::TryBlock { label, body } if label.starts_with('\'') => {
+                self.labeled_block(label, body)?;
+                if !self.ended() {
+                    self.unit_into(dest);
+                }
+                Ok(())
+            }
             K::TryBlock { label, body } => {
                 let label = Some(label.clone());
                 self.loop_carrying(&label, dest, &[], Passes::Once, |fx, i| {
@@ -11392,6 +11409,9 @@ impl<'a> Body<'a> {
                 entries,
             } => {
                 let i = self.loop_of(e.node, label)?;
+                if self.loops[i].block {
+                    return self.leave_block(i);
+                }
                 let dest = self.loops[i].dest.clone();
                 if let Some(v) = value {
                     self.expr_into(v, dest)?;
@@ -11715,11 +11735,13 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
+            self.loops[i].in_else = true;
             let tail = self.statements(b, false)?;
             match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
+            self.loops[i].in_else = false;
             if self.ended() {
                 return Ok(());
             }
@@ -11791,9 +11813,75 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// To the end of the labeled block `i`.
+    fn leave_block(&mut self, i: usize) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        self.leave_scope(self.loops[i].level + 1)?;
+        let j = self.loops[i].l.clone();
+        if let Some(flow) = self.leave_arm(self.loops[i].depth, Exit::Jump(j))? {
+            self.loops[i].breaks.push(flow);
+        }
+        Ok(())
+    }
+
+    fn labeled_block(&mut self, label: &str, body: &t::Block) -> R<()> {
+        let end = self.fresh("j");
+        let base = self.seg.flow.clone();
+        let marks: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|l| (l.conts.len(), l.breaks.len()))
+            .collect();
+        let level = self.level;
+        let (rest, ends) = self.with_drops(&end, &base.scope, |fx| {
+            fx.loops.push(LoopCx {
+                label: Some(label.to_string()),
+                try_block: false,
+                in_else: false,
+                block: true,
+                l: end.clone(),
+                dest: Dest::Discard,
+                depth: base.scope.len(),
+                level,
+                conts: vec![],
+                breaks: vec![],
+                gives: vec![],
+                carry: vec![],
+                kept: vec![],
+                kept_written: BTreeSet::new(),
+                stale: Stale::new(),
+                stale_found: Stale::new(),
+            });
+            let i = fx.loops.len() - 1;
+            let mut start = fx.seg.flow.clone();
+            start.wrote.clear();
+            let r = fx.path_from(start, |fx| {
+                fx.block(body, Dest::Discard)?;
+                fx.leave_block(i)
+            });
+            let cx = fx.loops.pop().expect("pushed above");
+            Ok((r?.0, cx.breaks))
+        })?;
+        for (l, (c, b)) in self.loops.iter_mut().zip(&marks) {
+            for a in l.conts[*c..].iter_mut().chain(&mut l.breaks[*b..]) {
+                a.wrote.extend(base.wrote.iter().cloned());
+            }
+        }
+        if ends.is_empty() {
+            self.seg.tail = Some(rest);
+            return Ok(());
+        }
+        let written: BTreeSet<String> = ends.iter().flat_map(|a| a.wrote.iter().cloned()).collect();
+        self.join(end, &base.scope, &ends, &written, rest)?;
+        self.seg.flow.wrote.extend(base.wrote);
+        Ok(())
+    }
+
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
         let found = self.loops.iter().rposition(|cx| match label {
-            None => !cx.try_block,
+            None => !cx.try_block && !cx.in_else && !cx.block,
             Some(_) => cx.label == *label,
         });
         match found {
@@ -12238,18 +12326,30 @@ impl<'a> Body<'a> {
         }
         let base = self.seg.flow.clone();
         let mut head = base.clone();
+        head.wrote.clear();
         let fresh = self.fresh;
+        let marks: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|l| (l.conts.len(), l.breaks.len()))
+            .collect();
         // the proofs of the kept bindings on entry: the body is run again
         // with a parameter for each kept binding it is found to assign
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
         let mut stale = Stale::new();
-        let (stmt, cx, written, kept_params) = loop {
+        let (stmt, mut cx, written, kept_params) = loop {
+            for (l, (c, b)) in self.loops.iter_mut().zip(&marks) {
+                l.conts.truncate(*c);
+                l.breaks.truncate(*b);
+            }
             self.fresh = fresh;
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
                 try_block: once,
+                in_else: false,
+                block: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
@@ -12283,7 +12383,8 @@ impl<'a> Body<'a> {
             let (params, child) = r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
-            let next = agree(&base.scope, &seen);
+            let mut next = agree(&base.scope, &seen);
+            next.wrote.clear();
             let more: Vec<t::LocalId> = cx
                 .kept_written
                 .iter()
@@ -12320,6 +12421,19 @@ impl<'a> Body<'a> {
             }
         }
         self.seg.written.extend(written.iter().cloned());
+        // what a pass that comes back to the head writes; a path that
+        // leaves the loop changes nothing at its head
+        let mut back: BTreeSet<String> =
+            cx.conts.iter().flat_map(|a| a.wrote.iter().cloned()).collect();
+        back.extend(carried.iter().map(|cr| cr.local.clone()));
+        for b in &mut cx.breaks {
+            b.wrote.extend(back.iter().cloned());
+        }
+        for (l, (c, b)) in self.loops.iter_mut().zip(&marks) {
+            for a in l.conts[*c..].iter_mut().chain(&mut l.breaks[*b..]) {
+                a.wrote.extend(back.iter().chain(&base.wrote).cloned());
+            }
+        }
         // the carried iterator's value at the head has the name its
         // passes already use
         // As at a join, a named hold carries its updated snapshot into
@@ -12336,7 +12450,7 @@ impl<'a> Body<'a> {
             .scope
             .iter()
             .chain(holds)
-            .filter(|x| !once && head.whole.contains(*x) && written.contains(*x))
+            .filter(|x| head.whole.contains(*x) && back.contains(*x))
             .cloned()
             .collect();
         let listed: Vec<(String, String)> = changed
@@ -12346,7 +12460,10 @@ impl<'a> Body<'a> {
                 _ => (x.clone(), self.fresh("v")),
             })
             .collect();
-        let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written)?;
+        let left: BTreeSet<String> =
+            cx.breaks.iter().flat_map(|a| a.wrote.iter().cloned()).collect();
+        let (mut flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &left)?;
+        flow.wrote.extend(base.wrote.iter().cloned());
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));

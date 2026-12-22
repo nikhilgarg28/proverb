@@ -116,6 +116,7 @@ impl P<'_> {
             Return,
             Break,
             Continue,
+            LoopLabel,
             Move,
             Forall,
             Exists,
@@ -133,7 +134,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
+        self.at_any(&[If, Match, While, Loop, For, LoopLabel, LBrace, Using, Try])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -563,6 +564,21 @@ impl P<'_> {
             }
             Break => {
                 self.bump();
+                if self.at(LoopLabel) && self.nth(1) != Colon {
+                    self.label_name();
+                    self.bump();
+                }
+                if self.at(LoopLabel) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a labeled loop or block needs parentheses as the value of a `break`",
+                            p.tok(0).span(),
+                            "this label begins the value",
+                        )
+                        .help("write `break ('a: loop { .. })`")
+                    });
+                }
                 if self.at(Hash) && matches!(self.nth(1), LParen | LBrace) {
                     // `break # (p)`: the loop's `gives` entries alone
                     // (`ops.loop.gives`); `break v # (p)` reads as the
@@ -724,8 +740,39 @@ impl P<'_> {
         self.close(m, Lit);
     }
 
+    /// A label's name is neither a keyword nor `_` (`syntax.lex.label`).
+    fn label_name(&mut self) {
+        let name = self.text_of(0)[1..].to_string();
+        if name == "_" || crate::kind::Kind::keyword(&name).is_some() {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    format!("`'{name}` is not a label: `{name}` is not a name"),
+                    p.tok(0).span(),
+                    "a label is `'` and a name",
+                )
+            });
+        }
+    }
+
     fn atom(&mut self) -> Option<Closed> {
         let m = self.open();
+        let m_label = self.at(LoopLabel) && self.nth(1) == Colon;
+        if m_label {
+            self.label_name();
+            if self.nth(2) == If || self.nth(2) == Match || self.nth(2) == Using || self.nth(2) == Try {
+                self.report(|p| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        "only a loop or a block takes a label",
+                        p.tok(0).span(),
+                        "a label before another expression",
+                    )
+                    .help("put the expression in a block and label that, as in `'a: { if c { .. } }`")
+                });
+            }
+            self.bump_n(2);
+        }
         let kind = match self.nth(0) {
             Int | Float | Str | Char | True | False => {
                 self.bump();
@@ -827,6 +874,10 @@ impl P<'_> {
                 self.leave_brackets(no_struct);
                 kind
             }
+            LBrace if m_label => {
+                self.body("the labeled block");
+                LabeledBlock
+            }
             LBrace => {
                 self.abandon(m);
                 return Some(self.block());
@@ -918,6 +969,7 @@ impl P<'_> {
             }
             Continue => {
                 self.bump();
+                self.eat(LoopLabel);
                 ContinueExpr
             }
             Unfold => {

@@ -743,6 +743,25 @@ impl Lexer<'_> {
             .sum();
         if name_len > 0 && self.bytes.get(self.pos + name_len) != Some(&b'\'') {
             self.pos += name_len;
+            let after = self.text[self.pos..].trim_start();
+            let labels_loop = after.strip_prefix(':').is_some_and(|r| {
+                let r = r.trim_start();
+                r.starts_with('{')
+                    || ["loop", "while", "for", "if", "match", "using", "try"].iter().any(|k| {
+                        r.strip_prefix(k).is_some_and(|r| !r.starts_with(is_ident_part))
+                    })
+            });
+            if !bytes
+                && (labels_loop
+                    || self
+                        .out
+                        .toks
+                        .last()
+                        .is_some_and(|t| matches!(t.kind, Kind::Break | Kind::Continue)))
+            {
+                self.push(Kind::LoopLabel, start);
+                return;
+            }
             let span = Span::new(start as u32, self.pos as u32);
             let name = &self.text[quote + 1..self.pos];
             if !self.lifetime_reported {
