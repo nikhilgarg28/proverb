@@ -69,6 +69,23 @@ fn advance(i: usize, cap: usize, k: Nat, c: Nat,
     (n, spare)
 }
 
+// Pass the proofs unpacked from Vec directly. Only the grant is consumed.
+fn insert_cell<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, g: Grants<T, a, n, FULL>, i: usize, k: Nat, x: T,
+    at: @(p.loc() === a), counted: @(k === i), room: @(k < n),
+    live: @(all_init(logical::take(g.slots, k))),
+    free: @(every_is(skip(g.slots, k), snap!(Slot::Uninit))),
+) -> (out: Grants<T, a, n, FULL>)
+    gives(
+        @(all_init(logical::take(out.slots, k + 1))),
+        @(every_is(skip(out.slots, k + 1), snap!(Slot::Uninit))),
+        @(logical::take(out.slots, k + 1) === append(logical::take(g.slots, k),
+            List::Cons(filled<T>(snap!(x)), List::Nil))),
+    )
+{
+    init_next(p, g, i, k, x)
+}
+
 logic fn grown_bytes(c: Nat, cap: Nat, sz: Nat, size: Nat, n: Nat,
     eq: @(c === cap), product: @(size === cap * sz), allocated: @(n === size))
     -> @(c * sz === n)
@@ -471,7 +488,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ticket, from, .. } = self;
         let (len, spare) = advance(i, cap, k, c, old_counted, capped, room);
         let l: Nat = k + 1;
-        let cells = init_next(ptr, source, i, k, x);
+        let cells = insert_cell(ptr, source, i, k, x, at, old_counted, room, live, free);
         let next = Vec {
             ptr, a: me.a, at: me.at, len, cap, fits: _,
             l, counted: _, c: me.c, capped: me.capped, spare, split: _,
