@@ -4603,6 +4603,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "the held place has another type"
                 );
+                let own = RPlace::root(Root::Loc(x.clone()));
+                need!(
+                    if exclusive {
+                        self.can_write(&s, &own)
+                    } else {
+                        self.can_read(&s, &own)
+                    },
+                    Rule::CheckHold,
+                    "the place {x} entered is itself held"
+                );
                 need!(
                     fs.needs.is_empty(),
                     Rule::CheckEnter,
@@ -4673,7 +4683,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         h.entered = true;
                         h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
-                        h.own = exclusive.then(|| RPlace::root(Root::Loc(x.clone())));
+                        h.own = exclusive.then(|| own.clone());
                     }
                 }
                 Ok(Some((s1, rest)))

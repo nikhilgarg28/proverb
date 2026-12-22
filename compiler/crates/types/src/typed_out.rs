@@ -4200,8 +4200,8 @@ impl<'a> Emit<'a> {
     /// key `K` names, the pattern and the body. Only the outer parentheses
     /// of the head make a tuple of places, as the typer reads it.
     fn using_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
-        let mut values = n.children().filter(|c| is_expr(c.kind()));
-        let (Some(head), Some(body)) = (values.next(), values.next()) else {
+        let values = crate::check::exprs(n);
+        let [head, body, ..] = values[..] else {
             return unsupported(n, "a `using` block with no head or body");
         };
         let components = match head.kind() {
@@ -4265,7 +4265,7 @@ impl<'a> Emit<'a> {
         for &c in &components {
             // `&p` and `&mut p` enter the place `p` (`ops.using`)
             let place = match c.kind() {
-                K::RefExpr => match c.children().find(|e| is_expr(e.kind())) {
+                K::RefExpr => match crate::check::first_expr(c) {
                     Some(p) => p,
                     None => return unsupported(c, "a borrow of nothing"),
                 },

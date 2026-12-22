@@ -2361,6 +2361,23 @@ def exclusiveScopeCases : List TraitCase :=
     case_ "an exclusive scope entered again through a hold of the held place"
       (whole fun rest => .hold "inner" true (loc "held") [] (enter "again" "key2" "inner"
         (leave "again" "key2" "inner" "out2" .mut (.release "inner" [] rest)))) "core.check.apart",
+    case_ "an exclusive scope entered while an earlier hold of the held place is in force"
+      (.hold "held" true (loc "x") [] (.hold "inner" true (loc "held") [] (enter "tag" "key" "held"
+        (.release "inner" [] (leave "tag" "key" "held" "out" .mut (.release "held" [] done))))))
+      "core.check.hold",
+    case_ "two exclusive entries of one place, the inner hold taken before the outer entry"
+      (.hold "held" true (loc "x") [] (.hold "inner" true (loc "held") [] (enter "tag" "key" "held"
+        (enter "again" "key2" "inner" (leave "again" "key2" "inner" "out2" .mut (.release "inner" []
+          (leave "tag" "key" "held" "out" .mut (.release "held" [] done))))))))
+      "core.check.hold",
+    case_ "an exclusive scope entered while the held place is held by &"
+      (.hold "held" true (loc "x") [] (.hold "seen" false (loc "held") [] (enter "tag" "key" "held"
+        (.release "seen" [] (leave "tag" "key" "held" "out" .mut (.release "held" [] done))))))
+      "core.check.hold",
+    case_ "an exclusive scope entered after an earlier hold of the held place is released"
+      (.hold "held" true (loc "x") [] (.hold "inner" true (loc "held") [] (.release "inner" []
+        (enter "tag" "key" "held" (leave "tag" "key" "held" "out" .mut (.release "held" [] done))))))
+      "ok",
     case_ "the held place is read while an exclusive scope is entered"
       (whole fun rest => .var "seen" .bool (.assign (loc "seen") (.use (.copy (loc "held"))) rest))
       "core.check.hold",

@@ -8025,6 +8025,15 @@ fn an_exclusive_scope_is_entered_once_at_a_time() {
             "using (x.lend_mut(), y.lend()) as (mut a, b) { a.deref_mut() = b.get(); }",
             None,
         ),
+        // `&mut p` names the place `p`; `&p` never enters it exclusively
+        (
+            "let v = &mut x.lend_mut(); using &mut v as mut a { a.deref_mut() = 1u32; }",
+            None,
+        ),
+        (
+            "let v = &mut x.lend_mut(); using &v as _a { }",
+            Some("P0210"),
+        ),
     ];
     for (body, code) in cases {
         let w = Workspace::new();

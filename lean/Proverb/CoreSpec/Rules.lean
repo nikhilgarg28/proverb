@@ -1075,7 +1075,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope; `v` is the runtime result; the key and the facts are bound as for
   a call, and the place `pin` of the result, `v` or one of its fields, is
   pinned to the hold: held by `&` until the exit call moves it. A pinned
-  field leaves `v` open one level. An `enter` that takes `&mut` may write
+  field leaves `v` open one level. `x` is passed as an argument is, so a
+  hold of `x` taken before the entry and still in force excludes it. An `enter` that takes `&mut` may write
   the place, whose content is new after it, and the place is held by `&mut`
   until the exit (`core.check.enter.exclusive`). -/
   | enter {exclusive : Bool} {J S Sx S0 S1 S2 v f fs x key pin rq Tq cq facts target σ1 h l t self P R σ0 σx σ' w s} :
@@ -1085,6 +1086,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
       fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
+      (if exclusive then S.canWrite K { root := .loc x } else S.canRead K { root := .loc x }) →
       fs.needs = [] → fs.ret = .owned R → S.fresh w →
       Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
       σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
