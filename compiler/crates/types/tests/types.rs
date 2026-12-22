@@ -659,6 +659,44 @@ fn sibling_targets_share_library_signatures_and_own_their_client_rows() {
     assert_eq!(b.sigs.fns.iter().next_back().unwrap().name, "right");
 }
 
+#[test]
+fn folding_client_specs_keeps_the_library_shared() {
+    let (std, types) = prefix();
+    let client = proverb_resolve::organization::read_embedded_script(
+        "client",
+        "spec mod api {
+            pub struct Number { pub n: u32 }
+            impl Number { pub fn get(self) -> u32; }
+        }
+        impl mod api {
+            impl Number { fn get(self) -> u32 { self.n } }
+        }
+        fn read(x: api::Number) -> u32 { x.get() }",
+        &Default::default(),
+    )
+    .unwrap();
+    let resolved = proverb_resolve::resolve_organized_beside(
+        std,
+        vec![client.source],
+        client.parsed,
+        client.modules.into_iter().map(Some).collect(),
+        vec![Default::default()],
+        1,
+    );
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let a = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        false,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(a.errors(), 0, "{}", a.render(&resolved));
+    let (_, b) = after_prefix(PackageSource::from_example("fn other() {}"));
+    assert!(std::ptr::eq(&a.sigs.fns[0], &b.sigs.fns[0]));
+    assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
+}
+
 /// A program checked after the standard library's prefix (its resolution,
 /// identities and signatures found alone) is checked as it is with the
 /// library: every test package and litmus program.
