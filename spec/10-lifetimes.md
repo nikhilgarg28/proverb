@@ -163,14 +163,15 @@ impl<T: ?Discard> ScopeMut for LendingMut<T> {
 
 let mut n = 5u32;
 using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be touched
-    prove!(model!(r) === n);               // the fact entering gives
+    prove!(model!(r) === 5u32);            // from the fact entering gives; n cannot be named here
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```
 
 `Lend` and `LendMut` are derived traits
-([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two
-`enter` functions are trusted; they are the rule *Lend held*. Its condition
+([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut`, and
+`begin_shared` and `begin_mutable`, which the two `enter` functions call,
+are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
 `Alive(k)` at every exit from it: the core checks both, by
 [core.check.hold](13-core.md) and [core.check.enter.pinned](13-core.md),
@@ -194,7 +195,9 @@ a type are lent under one lifetime.
 
 r[life.lend.final]
 When a `LendingMut` scope exits, the value then in the place is the final
-value of the `RefMut` it lent.
+value of the `RefMut` it lent. The core gives the place a new content at
+the exit and no fact that relates it to `final!(r)`, so nothing about what
+the block wrote can be proved after it.
 
 ## Lookups
 

@@ -51,7 +51,7 @@ r[elab.table]
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using<K> HEAD as PAT { body }`, `<K>` and `as PAT` each optional | `hold x = & p` and `enter PAT := enter(&x)`, then `exit(&x; held)` and `release x` at the end of `body`; a tuple scope of known type may lower to its components' enters in order and exits in reverse, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using<K> HEAD as PAT { body }`, `<K>` and `as PAT` each optional | `hold x = & p` and `enter PAT := enter(&x)`, then `exit(&x; held)` and `release x` at the end of `body`, with `&mut` for `&` throughout where the scope is a `ScopeMut` ([ops.using.exclusive](06-operations.md)); a head that mixes the two holds each component, then enters each; a tuple scope of known type may lower to its components' enters in order and exits in reverse, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |

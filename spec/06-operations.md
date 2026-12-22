@@ -435,7 +435,11 @@ trait Scope {
 ```
 
 The fact names its scope and its value, so a block over a scope of
-unknown type knows `entered(s, x)` and nothing more. An implementation
+unknown type knows `entered(s, x)` and nothing more, with `s` the value of
+the place at the entry. Inside a `ScopeMut` block the place itself cannot
+be named, in logic either ([values.alias.exclusive](03-values-and-places.md)),
+so there the fact is of use only where it does not mention `s`, or together
+with a value recorded before the block. An implementation
 defines `entered` and may restate `enter`'s contract with it unfolded
 ([gen.trait.contract.restate](41-proposed-range-loops.md)); a block over a scope of known type
 then knows the unfolded fact, as `x === n` for a lend of `n`.
@@ -451,7 +455,9 @@ the place's value before the block does not hold after it.
 A type that implements only one of the two traits is entered through that
 one. For a type that implements both, a head written `&mut p` is entered
 through `ScopeMut`, and any other head through `Scope`. A head written
-`&p` is never entered through `ScopeMut`.
+`&p` is never entered through `ScopeMut`. A head written `&mut p` needs a
+place that may be borrowed by `&mut`, whichever trait it is entered
+through; where the type implements only `Scope`, the place is held shared.
 
 ```
 let v = &mut x.lend_mut();        // v: LendingMut<u32>, a ScopeMut
@@ -468,7 +474,8 @@ head is parenthesized: `using (x as T) ..`.
 r[ops.using.head]
 A parenthesized list of two or more expressions as the head of a `using`
 block is a tuple of places (`core.check.place-tuple`): each component is
-evaluated, left to right, to its place, the components must be apart, and
+evaluated, left to right, to its place, two components must be apart
+unless both are held shared, and
 each is held as [ops.using](#scopes) says for its own type, never moved.
 Each component's type implements `Scope` or `ScopeMut`, so one head may
 enter some places shared and others exclusively. Where every component
@@ -479,7 +486,9 @@ component is an ordinary tuple value. The pattern is matched against the
 tuple of the values the components' `enter` returns, with `_` binding
 nothing for its component. A pattern of another arity is rejected.
 `using () ..` and `using (e,) ..` are not tuple heads; `()` and a
-one-tuple are not scopes.
+one-tuple are not scopes. The key of a head of several places is the tuple
+of its components' keys, and what it holds is the tuple of what they hold,
+whether or not every component is a `Scope`.
 
 r[ops.using.only]
 `enter` and `exit` of `Scope` and `ScopeMut` are called only by `using`. A program cannot
@@ -488,7 +497,7 @@ call them, as it cannot call a destructor.
 r[ops.using.key]
 `using<K> HEAD ..` matches the irrefutable pattern of logical variables
 `K` against the key: `using<k>` for one scope, `using<(j, k)>` for a pair.
-`K` has the shape of the head's `Key` type and writes no types or bounds.
+`K` has the shape of the head's key and writes no types or bounds.
 The key is a logical variable local to the block: no value whose type
 mentions it outlives the block, whether by being returned, assigned or
 pushed to an outer place, or captured by a closure that outlives it.
@@ -497,14 +506,14 @@ Without `<K>` the key has no name in the source.
 r[ops.using.deed]
 The permission `enter` gives, `Held<k>`, is an ordinary permission in the block's
 context and may be lent to calls. Every inserted `exit` consumes it. A
-block in which it, or for a tuple scope any component of it, has been
+block in which it, or for a head of several places any component of it, has been
 moved away or consumed at any exit is rejected.
 
 r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in
-which they were entered and declared. The components of a tuple scope are
-entered left to right, all after the whole tuple is held, and exited right
-to left, before the hold is released.
+which they were entered and declared. The components of a head of several
+places are entered left to right, after every one of them is held, and
+exited right to left, each before its hold is released.
 
 *(informative)* The language knows the trait and nothing about what
 implements it. Lending a place for a lifetime is one implementation

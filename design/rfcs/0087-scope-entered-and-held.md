@@ -123,16 +123,24 @@ of such a scope by `&mut` and enters through that hold, so a second entry
 is an ordinary borrow conflict (`ops.using.exclusive`). The core rule is
 `core.check.enter.exclusive`: the entered hold is itself held until the
 exit, and the place's content is replaced at the entry and at the exit,
-so no fact about it survives the block.
+so no fact about it survives the block. The entry itself uses the hold as
+an argument of the same mode is used (`core.check.enter`), so an earlier
+hold of the place that is still in force excludes it.
+
+Inside the block the place cannot be named, in logic either. A generic
+block over `S: ScopeMut` therefore holds `S::entered(s, x)` but cannot
+write it (`litmus/ops-using/exclusive-names-entered-place.reject.prvb`).
 
 A head of several places enters each by its own trait, so
 `using (a.lend_mut(), b.lend()) as (mut x, y)` lends one exclusively and
-one shared (`ops.using.head`). The built-in tuple scope stays a `Scope`
+one shared (`ops.using.head`). All the places are held before the first is
+entered (`ops.using.order`). The built-in tuple scope stays a `Scope`
 of `Scope`s; no tuple is a `ScopeMut`. Generic code asks for `S: Scope`
 or `S: ScopeMut`.
 
 A type may implement both traits. A head written `&mut p` then picks
 `ScopeMut` and any other head picks `Scope` (S9, the agent's choice).
+`&mut p` always needs a place that may be borrowed by `&mut`.
 
 ### `Held<k>`
 
@@ -190,9 +198,9 @@ states two things that the build relies on:
 | Rule | Examples |
 |---|---|
 | `gen.assoc` | `litmus/gen-assoc/index-arguments-are-identity.accept.prvb`, `litmus/gen-assoc/index-arguments-are-identity.reject.prvb` |
-| `ops.using` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
-| `ops.using.exclusive` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-entered-twice.reject.prvb`, `litmus/ops-using/exclusive-of-shared-place.reject.prvb` |
-| `ops.using.head` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-same-place.reject.prvb` |
+| `ops.using` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/borrowed-heads.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb`, `litmus/ops-using/exclusive-names-entered-place.reject.prvb` |
+| `ops.using.exclusive` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/borrowed-heads.accept.prvb`, `litmus/ops-using/exclusive-again-after-block.accept.prvb`, `litmus/ops-using/exclusive-entered-twice.reject.prvb`, `litmus/ops-using/exclusive-of-shared-place.reject.prvb`, `litmus/ops-using/exclusive-of-shared-borrow.reject.prvb`, `litmus/ops-using/exclusive-names-entered-place.reject.prvb` |
+| `ops.using.head` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/shared-same-place.accept.prvb`, `litmus/ops-using/exclusive-same-place.reject.prvb` |
 | `core.check.enter.exclusive` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-entered-twice.reject.prvb` |
 | `gen.scope.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
 | `life.lend` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/life-lend/mut-starting-model.accept.prvb`, `litmus/life-lend/mut-lend-fact-after-block.reject.prvb` |
@@ -202,6 +210,13 @@ states two things that the build relies on:
 | `core.check.trait` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
 | `core.entry.held` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
 | `perm.tuple` | `litmus/ops-using/tuple-entered.accept.prvb` |
+
+A type that implements both traits has no example, because a program
+cannot implement either trait yet (*Unresolved questions*). A hold of the
+entered place that is taken before the entry has no source example, since
+`using` holds its place and enters it at once; the core corpus covers both
+orders. The source rejects for `core.check.enter.exclusive` fail at the
+second hold of the place, and the corpus isolates the rule itself.
 
 `core.check.enter.tuple` and `perm.tuple` have no new reject: a tuple
 whose components are not scopes is rejected before the core
@@ -213,7 +228,7 @@ rejected by `core.check.enter.pinned`, which is unchanged
 ## Reworded rules
 
 RFC 0030's meaning, moved into the chapters, or worded for `Held` and
-RFC 0080:
+RFC 0080, or for the `&mut` form of an entry:
 
 | Rule |
 |---|
@@ -225,8 +240,11 @@ RFC 0080:
 | `ops.for.lend` |
 | `life.lend.final` |
 | `life.lend.several` |
+| `core.check.call` |
 | `core.check.enter` |
 | `core.check.enter.pinned` |
+| `core.dyn.steps` |
+| `core.syntax.statements` |
 | `core.sound.trusted` |
 | `elab.hold` |
 | `elab.table` |
@@ -253,7 +271,7 @@ now cites `ops.using`.
 | Modules, compilation and caching | None |
 | C interoperability | None |
 | Diagnostics | No new codes |
-| Trust model and Lean model | `lend`, `lend_mut` and the `enter` functions stay trusted (`life.rules`). Their contracts now also give `entered` and `view.value === self`; the rule *Lend held* is widened to state the starting model of the `&mut` case, and `trusted.lifetimes` in `design/TRUST.md` says so. The core rules are modelled in Lean first, in `lean/Proverb/CoreSpec` |
+| Trust model and Lean model | `lend`, `lend_mut`, `begin_shared` and `begin_mutable` stay trusted (`life.rules`); the two `enter` functions call the last two. Their contracts now also give `entered` and `view.value === self`; the rule *Lend held* is widened to state the starting model of the `&mut` case, and `trusted.lifetimes` in `design/TRUST.md` says so. The core rules are modelled in Lean first, in `lean/Proverb/CoreSpec` |
 
 ## Alternatives
 
@@ -290,6 +308,16 @@ review. The build (#307) has these gaps:
   types, a struct's included, so it cannot model S7; the Lean/Rust
   comparison of types leaves a projection's index arguments out.
 - A key of a type that is not opaque cannot yet be named by `using<k>`.
+- A program cannot implement `Scope` or `ScopeMut` itself yet. Naming the
+  key as a result of `enter` outside `std` waits for RFC 0077, which is
+  still a draft. Until then only `std`'s lending implements them, and S9
+  cannot be tested.
+- A generic function that enters `S: Scope` or `S: ScopeMut` cannot yet be
+  called at a `Lending` or `LendingMut`.
+- A model of the scope recorded before an exclusive block
+  (`let s0 = model!(s);`) is not supported for a type parameter, so what a
+  generic exclusive block knows of the scope cannot be stated yet.
+- `?` leaving a `using` block waits for RFC 0002's build (#252).
 - The built-in tuple scope reaches generic code (`S: Scope` at a tuple)
   only in the type checker. Elaboration has no evidence for built-in
   implementations yet, and the core corpus has no tuple-scope program.
@@ -297,8 +325,16 @@ review. The build (#307) has these gaps:
 
 ## Review
 
-The `ScopeMut` text was added on 2026-12-22, after the review below, and
-has not been reviewed.
+A second fresh review agent read the `ScopeMut` text on 2026-12-22, and ran
+its probe programs on the build of #321. It found no way for a source
+program to hold two live exclusive references or a stale fact. It found
+that the core accepted an exclusive entry while an earlier `&mut` hold of
+the place was in force (now excluded by `core.check.enter`, in Lean and in
+Rust), a chapter 10 example that the rules reject, rules worded only for a
+tuple scope or only for `&`, that `&p` and `&mut p` heads were not built,
+that a build entered the first place of a head before holding the second,
+and missing gaps and examples. Each is fixed above or listed as a gap. The
+text written in answer to it has not been reviewed again.
 
 A fresh review agent read this RFC, its issue and the chapter diff on
 2026-12-19. It found a model claim that no contract carried (writes

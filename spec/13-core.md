@@ -157,7 +157,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
                                               hold the place an accessor call yields; y.. are its facts on entry
     | release x -> (z..); s                   end the hold x; z.. are the `final` facts of a `&mut` accessor
-    | enter v := f(&x) -> (y..); s            enter the scope of the held place x (core.check.enter)
+    | enter v := f(M x) -> (y..); s           enter the scope of the held place x; M is & or &mut (core.check.enter)
 
 r ::= o                                       a moved or copied value, or a constant
     | op(o..; t..)                            a primitive operation; t.. are its proof arguments
@@ -559,7 +559,7 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   parameters replaced by argument terms, each `final x` replaced by the
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
-- A function that implements `Scope::enter` or `Scope::exit` is not called
+- A function that implements `enter` or `exit` of `Scope` or `ScopeMut` is not called
   this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
@@ -716,7 +716,10 @@ implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`; for the trait `ScopeMut` it is
 written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)).
 `x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`,
-and the hold must not have been entered before. `v` is bound to
+and the hold must not have been entered before. `x` is used as an argument
+of that mode is: no hold in force may conflict with it
+([core.check.hold](#checking-statements)), so a hold of `x`, or of a place
+that overlaps it, taken before the entry must have been released. `v` is bound to
 the runtime result, and `ys` to the key and the share, as for a call. A
 function that implements `enter` of either trait is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
@@ -747,7 +750,9 @@ is checked as each component's `exit`, in reverse order, with the
 component of what is held. What a tuple scope holds is pinned to `x` as one permission
 (`core.check.enter.pinned`). When types are known, elaboration may emit
 the components' enters and exits directly, which this rule makes
-equivalent.
+equivalent. A `using` head that mixes `Scope` and `ScopeMut` is no tuple
+scope, and is always emitted that way: one hold for each component, then
+one entry through each hold.
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
@@ -1189,7 +1194,7 @@ The remaining forms step as follows.
 | A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
 | `hold x = M p` | Bind `x` to the address of `p` |
 | `hold x = f(..)` | Call the accessor; bind `x` to the address it returns |
-| `enter v := f(&x)` | A call |
+| `enter v := f(&x)`, `enter v := f(&mut x)` | A call |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
