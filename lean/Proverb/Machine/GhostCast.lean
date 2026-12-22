@@ -165,6 +165,52 @@ theorem whole_intro {slots : Nat → Option V.V} (lay : Layout b t n) (al : b.al
 def Accepts (V : Values) (s d : V.Ty) (x y : V.V) : Prop :=
   ∀ bs g, V.decode s bs g = some x → V.decode d bs g = some y
 
+/-- Borrowing keeps the source tag and reads the actual bytes, including
+    any padding the encoder would have normalized. -/
+def borrowed (m : Mem V) (d : V.Ty) (l : Loc) (y : V.V) : Prop :=
+  ∃ block, m.live l.addr.blk = some block ∧ fits block d l.addr.off ∧
+    ∃ r, block.find l.addr.off l.cell = some r ∧
+      V.decode d (block.read l.addr.off (V.size d)) r.g = some y
+
+theorem read_borrow {m : Mem V} {s d : V.Ty} {l : Loc} {x y : V.V}
+    (read : observe m s l = some x) (size : V.size d = V.size s)
+    (aligned : ∀ block, m.live l.addr.blk = some block → fits block d l.addr.off)
+    (valid : Accepts V s d x y) :
+    borrowed m d l y ∧ V.ghost y = V.ghost x := by
+  obtain ⟨block,live,h⟩ := Option.bind_eq_some_iff.mp read
+  obtain ⟨_,r,found,dec⟩ := observe_parts h
+  have dst := valid _ _ dec
+  exact ⟨⟨block,live,aligned block live,r,found,by rw [size]; exact dst⟩,
+    (V.decode_ghost _ _ _ _ dst).trans (V.decode_ghost _ _ _ _ dec).symm⟩
+
+/-- Every replacement must restore a legal source value, including its
+    dependent proofs. It must read back as the requested destination. -/
+def Writable {A : Type} (V : Values) (s d : V.Ty) (repr : A → V.V) : Prop :=
+  ∀ y, V.hasTy y d → ∃ x, Cast V s d (repr x) y ∧ Accepts V s d (repr x) y
+
+/-- Consume the incoming holdings and return the old holdings while
+    preserving the frame, without Copy assumptions on either value. -/
+theorem replace_borrow {c : Nat} {s d : S.Vs.Ty} {l : Loc} {A P : Type}
+    {w : World S} (inv : Inv S w) (I : TypedPlaceMut S c s l A P)
+    (p : P) (ready : I.read.ready p) (old y : S.Vs.V)
+    (size : S.Vs.size d = S.Vs.size s)
+    (aligned : ∀ block, w.mem.live l.addr.blk = some block → fits block d l.addr.off)
+    (valid : Accepts S.Vs s d (I.read.value p ready) old)
+    (safe : Writable S.Vs s d I.repr) (ty : S.Vs.hasTy y d) (frame : Holding S.F)
+    (own : w.own = join (I.read.stakes p) (join (S.gst (S.Vs.ghost y)) frame)) :
+    borrowed w.mem d l old ∧ ∃ x m,
+      Replace w.mem s l (I.repr x) (I.read.value p ready) m ∧
+      Inv S ⟨m, join (I.read.stakes (I.set p x)) (join (S.gst (S.Vs.ghost old)) frame)⟩ ∧
+      observe m s l = some (I.repr x) ∧ Cast S.Vs s d (I.repr x) y ∧
+      Accepts S.Vs s d (I.repr x) y := by
+  obtain ⟨view,g⟩ := read_borrow (via_read inv I.read ready own) size aligned valid
+  obtain ⟨x,cast,back⟩ := safe y ty
+  rw [S.Vs.decode_ghost _ _ _ _ cast.target] at own
+  obtain ⟨⟨m,st⟩,post⟩ := via_write_typed inv I p x ready frame own
+  obtain ⟨_,ok,obs⟩ := post _ _ st
+  rw [g]
+  exact ⟨view,x,m,st,ok,obs,cast,back⟩
+
 theorem retype {s d : V.Ty} {src dst : Nat → Option V.V} {frame : Piece V}
     (old : Accept i (join frame (whole s n a src)) (some b))
     (size : V.size d = V.size s) (align : V.align d ∣ a)
@@ -199,6 +245,30 @@ theorem retype {s d : V.Ty} {src dst : Nat → Option V.V} {frame : Piece V}
 
 variable {G : Type}
 
+theorem accepts_word (w : UInt32) (g : G) :
+    Accepts (words G) Kind.u32 Kind.f32 (Word.mk .u32 w g) (Word.mk .f32 w g) := by
+  intro bs extra h
+  obtain ⟨_,hw,he⟩ := Option.map_eq_some_iff.mp h
+  cases he
+  exact Option.map_eq_some_iff.mpr ⟨_,hw,rfl⟩
+
+theorem writable_word (G : Type) :
+    Writable (words G) Kind.u32 Kind.f32
+      (fun x : UInt32 × G => Word.mk .u32 x.1 x.2) := by
+  rintro ⟨k,w,g⟩ (h : k = Kind.f32)
+  subst k
+  exact ⟨(w,g),word_cast w g,accepts_word w g⟩
+
+/-- Reading a nonzero word as bits is safe. Writing arbitrary bits back
+    through that view would let zero violate the original refinement. -/
+theorem reject_nonzero_write (g : G) :
+    ¬ Writable (words G) Kind.u32 Kind.f32
+      (fun x : {w : UInt32 // w ≠ 0} × G => Word.mk .u32 x.1.val x.2) := by
+  intro safe
+  obtain ⟨x,h,_⟩ := safe (Word.mk .f32 0 g) rfl
+  have e : pack 0 = pack x.1.val := h.exactBytes
+  exact x.1.property (by simpa only [unpack_pack,Option.some.injEq] using congrArg unpack e.symm)
+
 /-- One constructor for both owners. A Box is a single initialized cell.
     A Vec holds an initialized prefix and an arbitrary number of holes. -/
 def slots (k : Kind) (xs : List (UInt32 × G)) (j : Nat) : Option (Word G) :=
@@ -218,13 +288,7 @@ theorem vec {b : Block (words G)} {frame : Piece (words G)}
     simp only [slots]
     cases xs[j]? with
     | none => exact .none
-    | some p =>
-      apply Option.Rel.some
-      intro bs g h
-      obtain ⟨w,hw,he⟩ := Option.map_eq_some_iff.mp h
-      cases p
-      cases he
-      exact Option.map_eq_some_iff.mpr ⟨_,hw,rfl⟩
+    | some p => exact .some (accepts_word p.1 p.2)
 
 theorem box {b : Block (words G)} {frame : Piece (words G)}
     (x : UInt32 × G)
