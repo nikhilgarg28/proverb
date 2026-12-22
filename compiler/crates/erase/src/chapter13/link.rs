@@ -481,7 +481,17 @@ impl<'a, 'p> Types<'a, 'p> {
                             }
                         }
                         (m, RTy::Tuple(es)) => {
-                            for e in es {
+                            // Match Fx::param for indirect calls too. A unit
+                            // inside a tuple is itself a component.
+                            let mut pending: Vec<_> = es.iter().rev().collect();
+                            while let Some(e) = pending.pop() {
+                                if *m == Mode::Shared
+                                    && let RTy::Tuple(children) = e
+                                    && !children.is_empty()
+                                {
+                                    pending.extend(children.iter().rev());
+                                    continue;
+                                }
                                 if let Some(id) = self.id(e)? {
                                     params.push((*m, id));
                                 }

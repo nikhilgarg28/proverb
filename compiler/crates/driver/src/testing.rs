@@ -46,6 +46,15 @@ pub struct ReportWrapper {
     span: Span,
 }
 
+impl ReportWrapper {
+    // Callback expansion can move both the test and its generated bridge.
+    pub(crate) fn remap(&mut self, indices: &[u32], translate: &dyn Fn(u32) -> u32) {
+        self.declaration = indices[self.declaration as usize];
+        self.report_start = translate(self.report_start);
+        self.span = Span::new(translate(self.span.start), translate(self.span.end));
+    }
+}
+
 /// The wrappers of each file of the package being compiled, in order.
 pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
 

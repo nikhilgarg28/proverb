@@ -18,6 +18,7 @@ mod founded;
 pub mod identity;
 pub mod items;
 pub mod keys;
+mod lending;
 pub mod logical_access;
 mod members;
 mod projection;
@@ -26,6 +27,7 @@ pub mod record;
 mod recursive;
 pub mod replay;
 mod specs;
+pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
@@ -418,6 +420,14 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+/// Recover a single body omitted by prefix checking for a provisional
+/// source transformation. The expanded program still requires a full check.
+pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
+    let foreign = foreign::Values::new(&checked.sigs);
+    let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
+    check::check_fn(&cx, id).body
+}
+
 fn body_context<'r>(
     reader: Reader<'r>,
     sigs: &'r Sigs,
@@ -425,17 +435,12 @@ fn body_context<'r>(
     locals: bool,
 ) -> check::Cx<'r> {
     let resolved = reader.resolved();
-    let reference = |name| {
-        let id = resolved.world.lang_item(name)?;
-        let key = sigs.adts.get(&id)?.generics.first()?.opaque_index?;
-        Some((id, key))
-    };
+    let protocols = ["lend", "lend_mut"].map(|name| lending::protocol(resolved, sigs, name));
     check::Cx {
         foreign,
         reader,
         sigs,
-        shared_reference: reference("ref"),
-        mutable_reference: reference("ref_mut"),
+        protocols,
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
@@ -1469,17 +1474,16 @@ pub(crate) fn snap_of<S: ty::Store>(
 
 /// Whether values of a type may be used by value any number of times.
 /// `None`: not known here.
-fn copy(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
-    let i = &sigs.interner;
-    match i.global_kind(t) {
+pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+    match i.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
         Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
         Kind::Tuple(l) => i
-            .global_list(l)
+            .list(l)
             .iter()
-            .map(|t| copy(sigs, generics, *t))
+            .map(|t| is_copy(i, sigs, generics, *t))
             .try_fold(true, |all, c| c.map(|c| all && c)),
-        Kind::Array(e, _) => copy(sigs, generics, e),
+        Kind::Array(e, _) => is_copy(i, sigs, generics, e),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.copy),
         Kind::Param(p) => generics.get(p as usize).map(|g| g.copy),
         _ => None,
@@ -1695,7 +1699,16 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for (name, span, ty, logical) in &parts {
                 let bad = if *logical {
                     Some("holds a non-copyable logical value or permission".to_string())
-                } else if copy(sigs, &adt.generics, *ty) == Some(false) {
+                } else if is_copy(
+                    View {
+                        global: &sigs.interner,
+                        local: &sigs.interner,
+                    },
+                    sigs,
+                    &adt.generics,
+                    *ty,
+                ) == Some(false)
+                {
                     Some(format!("is `{}`, which is not `Copy`", shown(*ty)))
                 } else {
                     None

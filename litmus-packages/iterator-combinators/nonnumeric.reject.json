@@ -1,0 +1,16 @@
+{
+  "question": "Does a mapped bool automatically support checked_sum?",
+  "spec": [
+    "std.iter.sum"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test() -> Option<bool> { (0u32..4u32).map(|x| true).checked_sum() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "SumItem"
+  }
+}

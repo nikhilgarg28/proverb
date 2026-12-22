@@ -25,6 +25,7 @@ when it is out of date.
 | [A catch-all arm of a logical `match` on a variable knows the variable missed the earlier patterns (`!matches!` facts, nameable), and search reduces a `match` on that variable whose earlier arms are excluded; enum law proofs need `n` arms plus one catch-all](catch-all-arm-excludes-earlier-patterns.md) | 2026-12-19 03:29Z | `logic.match.rest`, `logic.match.refine` (RFC 0084, E4) | — |
 | [PROVISIONAL (agent): seven Chapter 13 acceptances that legacy rejected stay accepted: 0d1d08/1cdf3e/aa1480 (a snapshot carries its type's range), c8811d (legacy implementation limit), 30f34a (`_` arm does not read a moved place), 9b83fb (a Copy payload is copied through `&`), 471c47 (constructed receiver is not a cycle)](chapter13-acceptances-kept.md) | 2026-12-17 19:13Z | ch03 `values.match.move`, ch05, ch17 | D125 |
 | [Charter/Asset/Deed/Stake vocabulary; `perm X(..)`; a perm is always logical](charter-asset-deed-stake-vocabulary.md) | 2026-12-08 | ch08 | D7 |
+| [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [The compiler knows nothing about Corps: no language item `corp`, no compiler-filled tag, no Corp-specific checks; a Corp's tag is `typeid<Self>()` (`Corp: Typed`), and its claims are library code](compiler-knows-no-corp.md) | 2026-12-20 07:13Z | `corp.trait` | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
@@ -52,6 +53,7 @@ when it is out of date.
 | [Derived model relations opaque, like handwritten ones (drop `structural_comparison`)](derived-relations-opaque.md) (superseded by [D83](derived-relations-see-through.md)) | 2026-12-15 19:05Z | derive, search | D82 |
 | [**Derived relations stay see-through**; `structural_comparison` kept, keyed by `expansion.written`](derived-relations-see-through.md) | 2026-12-15 20:47Z | derive, search | D83 |
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
+| [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) | 2026-12-09 | Core | D21 |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
 | [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) | 2026-12-09 20:10Z | ch40 | D35 |
@@ -72,6 +74,7 @@ when it is out of date.
 | [`rewrite` keeps needing `===` or `<==>`; std adds `std::logical::exact(h)` to turn `h: @(a == b)` at an exact type into `@(a === b)`](exact-equiv-rewrite-unchanged.md) | 2026-12-19 02:02Z | `gen.std.exact-equiv.helper`, `logic.rewrite` (RFC 0084, D4) | — |
 | [Proof search gets four built-in reading rules from the equivalence laws: at exact types a fact `a == b` gives `a === b` and `!(a === b)` gives `!(a == b)`; at `Equiv` types a goal `a == b` follows from `a === b` and a fact `!(a == b)` gives `!(a === b)`; each applied once](exact-equiv-search-rules.md) | 2026-12-19 02:01Z | `logic.hole.laws` (RFC 0084, D3) | — |
 | [std implements `ExactEquiv` for `Nat`, `Int`, `bool`, `()`, tuples up to 12, `List<T>`, the `Option`/`Result` models and the integer and `char` models, all in the first build; never for `f32`/`f64`; `Total<F>` when floats are built](exact-equiv-std-impls.md) | 2026-12-19 02:03Z | `gen.std.exact-equiv` (RFC 0084, D5) | — |
+| [Require explicit lending blocks and iterator loop heads](explicit-lending.md) | 2026-12-20 | ops.receiver.lend, ops.receiver.only, elab.receiver.order, elab.receiver.extent, elab.receiver.exit, ops.for.consume, ops.for.lend | — |
 | [Decision 8: explicit model relation for handwritten and derived `PartialEq`](explicit-model-relation-for-partial-eq.md) | 2026-12-15 | ch07 | D92 |
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
@@ -109,6 +112,7 @@ when it is out of date.
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
+| [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [Both proof kernels assume function extensionality (`funext`: functions equal at every argument are equal), as Lean proves it from quotients, so a function-shaped stake such as the Heap's can meet Charter's laws](kernel-funext.md) | 2026-12-20 01:42Z | kernel prelude, `assumed.logic` | — |
@@ -163,6 +167,7 @@ when it is out of date.
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
+| [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [`rewrite .. using p;` reports the existing P0017 (a spelling Proverb no longer has), not a new code P0024](rewrite-old-spelling-is-p0017.md) | 2026-12-19 16:27Z | `logic.rewrite.by` (RFC 0086), diagnostics P0017 | — |

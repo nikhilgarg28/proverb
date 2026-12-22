@@ -390,14 +390,20 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
 /// The bound `b` with the type parameters of `s` replaced in its arguments,
 /// each normalized as [`Cx::close`] does.
 pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
+    bound_at_in(cx, b, s, &[])
+}
+
+/// Resolve associated arguments fixed by the caller's bounds before
+/// selecting a dictionary, just as for value types under close_in.
+fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close(t, s)))
+            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
             .collect(),
     }
 }

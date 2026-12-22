@@ -35,8 +35,11 @@ pub mod fmt;
 #[path = "hash/hash.prvb"]
 pub mod hash;
 
-#[path = "iter/iter.prvb"]
-pub mod iter;
+#[path = "iter/api.prvb"]
+pub spec mod iter;
+
+#[path = "iter/body.prvb"]
+impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
