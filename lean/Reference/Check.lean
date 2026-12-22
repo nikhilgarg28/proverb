@@ -4087,6 +4087,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let result := Ty.int "usize"
     expect n result exp
     return result
+  if let .snap (.int width) := ← shallow rt then
+    if name == (if signed width then "as_int" else "as_nat") then
+      checkBuiltinArgs n
+      args n #[]
+      let result := if signed width then Ty.logicInt else Ty.nat
+      expect n result exp
+      return result
   if name == "to_bits" then
     if let .float w := ← shallow rt then
       checkBuiltinArgs n

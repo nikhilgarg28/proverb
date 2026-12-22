@@ -2168,3 +2168,28 @@ fn snapshot_dot_requires_a_logical_snapshot_receiver() {
     ));
     assert!(checked.render(&resolved).contains("P0203"));
 }
+
+#[test]
+fn integer_snapshot_projections_require_matching_signedness() {
+    let source = r#"
+        logic fn word(x: Snap<u32>) -> Nat { x.as_nat() }
+        logic fn offset(x: Snap<isize>) -> Int { x.as_int() }
+        fn main() {}
+    "#;
+    for (text, accepted) in [
+        (source.to_owned(), true),
+        (source.replace("as_nat", "as_int"), false),
+        (source.replace("as_int", "as_nat"), false),
+        (source.replace("Snap<u32>", "Snap<bool>"), false),
+    ] {
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        if accepted {
+            assert_eq!(checked.errors(), 0, "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0203"), "{diagnostics}");
+        }
+    }
+}

@@ -4118,6 +4118,17 @@ impl<'a> Emit<'a> {
             },
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
+            K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::SnapshotValue, _))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             K::CallExpr | K::MethodCall if matches!(self.body.builtins.get(&n.index()), Some((op, _)) if *op != crate::BuiltinOp::Length) =>
             {
                 let operand = self.node(self.body.builtins[&n.index()].1);

@@ -687,6 +687,18 @@ impl<'a> Emit<'a> {
             {
                 return self.read(n);
             }
+            K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::SnapshotValue, _))
+                ) =>
+            {
+                let recv = self.node(self.body.builtins[&n.index()].1);
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::SnapshotValue,
+                    args: vec![self.term(recv)?],
+                }
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {

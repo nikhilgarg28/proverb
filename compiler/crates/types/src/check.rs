@@ -313,6 +313,7 @@ pub enum BuiltinOp {
     CharFrom,
     FloatFromBits,
     FloatToBits,
+    SnapshotValue,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -9717,6 +9718,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        // Bounded integers project to mathematical integers in proofs
+        // (types.logical.snapshot.int). Require the matching signedness.
+        if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
+            && let Kind::Int(i) = self.kind(self.tys.at(args_of_snap, 0))
+            && name == if i.signed() { "as_int" } else { "as_nat" }
+        {
+            self.builtin_call(n, recv, BuiltinOp::SnapshotValue);
+            self.payload_args(n, &args, &[], &format!("`{name}`"), None);
+            return self.mk(if i.signed() {
+                Kind::LogicInt
+            } else {
+                Kind::Nat
+            });
+        }
         // A snapshot may call a logical method explicitly declared on
         // Snap<Self>. Use the underlying nominal type only for lookup.
         // Check the actual receiver as a snapshot, never as the owner.

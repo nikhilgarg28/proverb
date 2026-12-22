@@ -8053,6 +8053,22 @@ impl Types<'_> {
             }
         }
         Ok(match op {
+            O::SnapshotValue => {
+                let [arg] = args else {
+                    return unsupported(node, "a malformed snapshot projection");
+                };
+                let t::Ty::Snap(inner) = self.d.ty(arg.ty) else {
+                    return unsupported(node, "a projection on a non-snapshot");
+                };
+                let t::Ty::Int(i) = self.d.ty(*inner) else {
+                    return unsupported(node, "a projection on a non-integer snapshot");
+                };
+                let (width, signed) = self.int(*i);
+                if result != (if signed { Sort::Int } else { Sort::Nat }) {
+                    return unsupported(node, "a snapshot projection with the wrong signedness");
+                }
+                t_::int_model_of(width, signed, self.term(arg, s)?)
+            }
             O::PointerWidth => {
                 if !args.is_empty() || result != Sort::Nat {
                     return unsupported(node, "a malformed pointer width");
