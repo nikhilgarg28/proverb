@@ -211,6 +211,32 @@ private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
     IRRun.stuck "inconsistent synthetic pointer"
   IRRun.writeImage a (← IRRun.readImage b bytes)
 
+-- Rounding is internal to System. The client gets exactly nine bytes
+-- and authority to return one live allocation at its base.
+private def systemCycle (word trial : Nat) : IRRun.M Unit := do
+  let ir : Erase.IProgram := {word, statics := [], structs := [], enums := [], functions := []}
+  let request (n : Nat) : IRRun.M Run.Loc := do
+    let op := Erase.IValue.tryAlloc (.integer word false n) (.integer word false 64)
+    let img ← IRRun.value ir ⟨#[], #[]⟩ (.ptr (.int 8 false)) op
+    IRRun.asLoc (← IRRun.scalarOf img)
+  let absent ← request (2 ^ word - 1)
+  unless (← get).emptyBlock == some absent.block do IRRun.stuck "expected null"
+  let p ← request 9
+  let _ ← IRRun.readImage p 9
+  match trial with
+  | 0 => IRRun.systemFree p
+  | 1 => discard (IRRun.readImage p 10)
+  | 2 => IRRun.systemFree (IRRun.offsetBy p 1)
+  | 3 => IRRun.systemFree absent
+  | _ => IRRun.systemFree p *> IRRun.systemFree p
+
+private def systemChecks (word : Nat) : Bool :=
+  let mem : IRRun.Mem := {fuel := 100}
+  (systemCycle word 0 mem matches .ok _) &&
+  (systemCycle word 1 mem matches .error (.stuck "a read outside its block")) &&
+  [2, 3, 4].all fun i =>
+    systemCycle word i mem matches .error (.stuck "free without a live System allocation")
+
 private def emptyChecks (word : Nat) : Bool :=
   let mem : IRRun.Mem := {fuel := 100}
   (emptyTransfer word 0 mem matches .ok _) &&
@@ -222,6 +248,9 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  unless systemChecks 32 && systemChecks 64 do
+    IO.println "FAIL fallible System allocation or retirement"
+    bad := bad + 1
   unless emptyChecks 32 && emptyChecks 64 do
     IO.println "FAIL synthetic zero-byte region"
     bad := bad + 1

@@ -749,6 +749,8 @@ fn eligible_body(
                     _ => return None,
                 }
             }
+            // System calls require the AOT runtime.
+            Stmt::Free(_) => return None,
             Stmt::SlotRelease(o) => {
                 uses_slots = true;
                 operand(o)?;

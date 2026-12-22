@@ -1211,6 +1211,42 @@ impl Lower<'_, '_> {
                     value: self.b.ins().iadd(base, at),
                 }
             }
+            proverb_erase::Value::IsNull(o) => {
+                let p = self.operand(o).value;
+                Value {
+                    ty: expected,
+                    value: self.b.ins().icmp_imm_s(IntCC::Equal, p, 0),
+                }
+            }
+            proverb_erase::Value::TryAlloc(size, align) => {
+                let imports = self
+                    .shared
+                    .imports
+                    .ok_or("system allocation requires the AOT runtime")?;
+                let size = self.operand(size).value;
+                let align = self.operand(align).value;
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(align, word);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
+                let sum = self.b.ins().iadd(size, mask);
+                let keep = self.b.ins().bnot(mask);
+                let n = self.b.ins().band(sum, keep);
+                // Rounding a positive byte count past usize::MAX gives zero.
+                let fits = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
+                let alloc = self.b.create_block();
+                let done = self.b.create_block();
+                let ptr = self.b.append_block_param(done, types::I64);
+                let null = self.b.ins().iconst(types::I64, 0);
+                self.b.ins().brif(fits, alloc, &[], done, &[null.into()]);
+                self.b.switch_to_block(alloc);
+                let p = self.raw_call(&imports.aligned_alloc, &[align, n])[0];
+                self.b.ins().jump(done, &[p.into()]);
+                self.b.switch_to_block(done);
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
             proverb_erase::Value::EmptyPtr => Value {
                 ty: expected,
                 value: self.b.ins().iconst(types::I64, 0),
@@ -1236,6 +1272,14 @@ impl Lower<'_, '_> {
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::Free(o) => {
+                let imports = self
+                    .shared
+                    .imports
+                    .ok_or("system free requires the AOT runtime")?;
+                let p = self.operand(o).value;
+                self.raw_call(&imports.free, &[p]);
+            }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let (_, top) = self.slot_stack();

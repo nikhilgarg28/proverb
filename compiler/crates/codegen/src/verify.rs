@@ -763,11 +763,15 @@ impl Verify<'_> {
                 }
                 Ok(*to)
             }
-            Value::Slot(size, align) => {
+            Value::IsNull(o) => {
+                self.pointer(o)?;
+                self.ty(Type::Bool)
+            }
+            Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
-                    return Err("a slot assigned to a non-pointer".into());
+                    return Err("storage assigned to a non-pointer".into());
                 }
                 Ok(expected)
             }
@@ -954,6 +958,9 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
+                    Stmt::Free(o) => {
+                        self.pointer(o)?;
+                    }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;

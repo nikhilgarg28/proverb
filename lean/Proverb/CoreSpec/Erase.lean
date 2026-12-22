@@ -291,6 +291,8 @@ inductive IValue where
   /-- The slot stack's top, a `u64`. -/
   | slotMark
   | emptyPtr
+  | tryAlloc (size align : IOperand)
+  | isNull (ptr : IOperand)
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
   deriving Inhabited
@@ -318,6 +320,7 @@ inductive IStmt where
   | setBytes (dst b n : IOperand)
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
+  | free (ptr : IOperand)
   deriving Inhabited
 
 structure IFunction where
@@ -3727,6 +3730,8 @@ def IValue.json : IValue → Json
   | .slot a b => tagged "slot" (arr [a.json, b.json])
   | .slotMark => "slotMark"
   | .emptyPtr => "emptyPtr"
+  | .tryAlloc n a => tagged "tryAlloc" (arr [n.json, a.json])
+  | .isNull p => tagged "isNull" p.json
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 
 partial def IStmt.json : IStmt → Json
@@ -3746,6 +3751,7 @@ partial def IStmt.json : IStmt → Json
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
   | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
+  | .free o => tagged "free" o.json
   | .slotRelease o => tagged "slotRelease" o.json
 
 def IProgram.json (p : IProgram) : Json :=

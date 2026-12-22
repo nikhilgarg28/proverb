@@ -411,6 +411,11 @@ pub enum Value {
     /// Runtime representation of a synthetic zero-byte region. All identity
     /// is logical. No byte may be accessed through this pointer.
     EmptyPtr,
+    /// System allocation of a positive byte count at power-of-two alignment
+    /// (both usize). Rounding overflow and allocation failure return null.
+    TryAlloc(Operand, Operand),
+    /// Test the raw result before constructing the success variant.
+    IsNull(Operand),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Arm {
@@ -457,6 +462,8 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    /// Return a whole allocation to System, at its original address.
+    Free(Operand),
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -517,12 +524,12 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -555,7 +562,7 @@ macro_rules! globals {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
                     operand(o, &mut visit)?;
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
@@ -594,8 +601,12 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
+                | Value::IsNull(o)
                 | Value::ArrayRepeat(o) => visit(o),
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                Value::Prim(_, _, a, b)
+                | Value::Offset(a, b)
+                | Value::Slot(a, b)
+                | Value::TryAlloc(a, b) => {
                     visit(a);
                     visit(b);
                 }
@@ -624,7 +635,7 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)

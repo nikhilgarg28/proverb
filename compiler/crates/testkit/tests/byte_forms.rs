@@ -269,3 +269,45 @@ fn a_static_table_of_function_addresses() {
         assert_eq!(run_ir_native(&p, optimized, true).unwrap(), "returns 15");
     }
 }
+
+/// Exercise System independently of the model binding that aborts on
+/// allocation failure. Rounding usize::MAX up to 64 must fail without
+/// calling C. A subsequent successful allocation can be written and freed.
+#[test]
+fn fallible_system_allocation() {
+    let mut p = program();
+    let f = &mut p.functions[0];
+    f.locals.push(Local {
+        name: "missing".into(),
+        ty: TypeId(7),
+    });
+    let local = |i| Place::local(LocalId(i));
+    let read = |i| Operand::Read(local(i));
+    let word = |value| Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: IntegerValue::Unsigned(value),
+    };
+    f.statements = vec![
+        Stmt::Assign(local(4), Value::TryAlloc(word(u64::MAX.into()), word(64))),
+        Stmt::Assign(local(8), Value::IsNull(read(4))),
+        Stmt::Assert(read(8)),
+        Stmt::Assign(local(4), Value::TryAlloc(word(9), word(64))),
+        Stmt::Assign(local(8), Value::IsNull(read(4))),
+        Stmt::Assign(local(8), Value::Not(read(8))),
+        Stmt::Assert(read(8)),
+        Stmt::Assign(local(4).deref(), Value::Use(word(37))),
+        Stmt::Assign(local(5), Value::Use(Operand::Read(local(4).deref()))),
+        Stmt::Free(read(4)),
+        Stmt::Return(read(5)),
+    ];
+    let body = StmtId(f.statements.len());
+    f.statements
+        .push(Stmt::Block((0..body.0).map(StmtId).collect()));
+    f.body = Some(body);
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, false).unwrap(), "returns 37");
+        assert_eq!(run_ir_native(&p, optimized, false).unwrap(), "returns 37");
+        assert_eq!(run_ir_native(&p, optimized, true).unwrap(), "returns 37");
+    }
+}
