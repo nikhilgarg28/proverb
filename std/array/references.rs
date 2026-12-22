@@ -16,8 +16,13 @@ fn main() {
             if let Some(x) = first {
                 *x = 25;
             }
+            assert!(a.get(hi..5).is_none());
+            let Some(selected) = a.get(lo..hi) else {
+                return;
+            };
+            let total: u32 = selected.iter().sum();
             let [p, q, r, s] = a;
-            println!("{lo} {hi} {p} {q} {r} {s}");
+            println!("{lo} {hi} {p} {q} {r} {s} {total}");
         }
     }
 }

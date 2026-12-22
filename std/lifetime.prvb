@@ -927,6 +927,9 @@ use std::logical::{
     snapshots,
     read_at,
     project_read,
+    take_list,
+    drop_list,
+    project_view,
     subst,
 };
 
@@ -1012,19 +1015,58 @@ impl<k: Lifetime, T: ?Discard> Model for RefMut<k, T> {
 }
 
 // A projected range keeps the data address and length together.
-pub fn project_range<k: Lifetime, T: ?Discard>(
-    parent: Ref<k, [T]>,
-    start: usize,
-    end: usize,
-) -> Option<Ref<k, [T]>>
+pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
+    out: Option<Ref<k, [T]>>,
+)
     needs(&Alive<k>, @(start <= end))
+    gives(
+        @(
+            match out {
+                None => length(parent) < end,
+                Some(value) => end <= length(parent)
+                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+            }
+        ),
+    )
 {
     let s = &parent.deref();
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let values: List<ModelOf<T>> = project(xs, |v: Snap<T>| <T as Model>::model(v));
+    let captured: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(parent));
+    let link: @(values === captured) = _;
+    let size = project_length(xs, |v: Snap<T>| <T as Model>::model(v));
+    let same: @(length(values) === length(captured)) = congr(link, |z: List<ModelOf<T>>| length(z));
+    let exact: @(s.len() === length(captured)) = trans(sym(size), same);
     if end > s.len() {
-        return None;
+        let bad: @(s.len() < end) = _;
+        let oob: @(length(captured) < end) = subst(exact, |n: Nat| n < model!(end), bad);
+        return None # (oob);
     }
+    let fits: @(end <= s.len()) = _;
+    let bound: @(end <= length(captured)) = subst(exact, |n: Nat| model!(end) <= n, fits);
+    let projected: @(
+        project(drop_list(start, take_list(end, xs)), |v: Snap<T>| <T as Model>::model(v))
+            === drop_list(start, take_list(end, values))
+    ) =
+        project_view(xs, |v: Snap<T>| <T as Model>::model(v), model!(start), model!(end), _, _);
+    let next: @(
+        drop_list(start, take_list(end, values)) === drop_list(start, take_list(end, captured))
+    ) =
+        congr(link, |ys: List<ModelOf<T>>| drop_list(model!(start), take_list(model!(end), ys)));
     using s[start..end].lend() as r {
-        Some(Ref { pointer: r.pointer, captured: r.captured })
+        let eq: @(r === s[start..end]) = _;
+        let selected: @(
+            project(drop_list(start, take_list(end, xs)), |v: Snap<T>| <T as Model>::model(v))
+                === drop_list(start, take_list(end, captured))
+        ) =
+            trans(projected, next);
+        let result: @(model!(r) === drop_list(start, take_list(end, captured))) =
+            trans(eq, selected);
+        let reverse: @(drop_list(start, take_list(end, captured)) === model!(r)) = sym(result);
+        let found: @(
+            end <= length(captured) && drop_list(start, take_list(end, captured)) === model!(r)
+        ) = _;
+        return (Some(Ref { pointer: r.pointer, captured: r.captured })) # (found)
     }
 }
 

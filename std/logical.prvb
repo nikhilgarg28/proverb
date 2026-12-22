@@ -887,6 +887,82 @@ pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     }
 }
 
+// Mapping commutes with a bounded view, even for models that forget data.
+logic fn project_take<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M, n: Nat) -> @(
+    project(take_list(n, xs), f) === take_list(n, project(xs, f))
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| project(take_list(i, List::Cons(x, rest)), f)
+                === take_list(i, project(List::Cons(x, rest), f)),
+            n,
+            _,
+            |k| {
+                let h: @(project(take_list(k, rest), f) === take_list(k, project(rest, f))) =
+                    project_take(rest, f, k);
+                congr(h, |ys: List<M>| List::Cons(f(x), ys))
+            },
+        ),
+    }
+}
+
+logic fn project_drop<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M, n: Nat) -> @(
+    n <= length(xs) ==> project(drop_list(n, xs), f) === drop_list(n, project(xs, f))
+) {
+    match xs {
+        List::Nil => {
+            let z: @(length(xs) === 0) = _;
+            index_cases(
+                |i: Nat| i <= length(xs)
+                    ==> project(drop_list(i, xs), f) === drop_list(i, project(xs, f)),
+                n,
+                |_h| _,
+                |_k, _h| unreachable(_),
+            )
+        },
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| i <= length(List::Cons(x, rest))
+                ==> project(drop_list(i, List::Cons(x, rest)), f)
+                    === drop_list(i, project(List::Cons(x, rest), f)),
+            n,
+            |_h| _,
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k <= length(rest)) = _;
+                project_drop(rest, f, k)(lower)
+            },
+        ),
+    }
+}
+
+pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
+    xs: List<T>,
+    f: T -> M,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+) -> @(
+    project(drop_list(lo, take_list(hi, xs)), f) === drop_list(lo, take_list(hi, project(xs, f)))
+) {
+    let size: @(length(take_list(hi, xs)) === hi) = take_length(xs, hi)(bound);
+    let fits: @(lo <= length(take_list(hi, xs))) = _;
+    let first: @(
+        project(drop_list(lo, take_list(hi, xs)), f)
+            === drop_list(lo, project(take_list(hi, xs), f))
+    ) =
+        project_drop(take_list(hi, xs), f, lo)(fits);
+    let part: @(project(take_list(hi, xs), f) === take_list(hi, project(xs, f))) =
+        project_take(xs, f, hi);
+    let second: @(
+        drop_list(lo, project(take_list(hi, xs), f))
+            === drop_list(lo, take_list(hi, project(xs, f)))
+    ) =
+        congr(part, |ys: List<M>| drop_list(lo, ys));
+    trans(first, second)
+}
+
 pub logic fn view_length<T: Logical + Copy>(
     xs: List<T>,
     lo: Nat,

@@ -43,7 +43,7 @@ logical = (ROOT / "std/logical.prvb").read_text()
 laws = logical.split("// Direct views of the prelude operations", 1)[1]
 declarations = re.findall(r"^pub logic fn .*?(?= \{\n)", laws, re.M | re.S)
 signatures = re.findall(r"^pub logic fn .*?(?=;)", index_spec, re.M | re.S)
-if len(signatures) != 21 or "".join(declarations).split() != "".join(signatures).split():
+if len(signatures) != 22 or "".join(declarations).split() != "".join(signatures).split():
     sys.exit("spec/index.md and std::logical snapshot signatures differ")
 
 IMPORT = "use std::slice::{" + ", ".join(re.findall(r"^pub fn (\w+)", source, re.M)) + "};"

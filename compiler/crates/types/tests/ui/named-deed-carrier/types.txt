@@ -275,161 +275,198 @@ std/logical.prvb:
   878:21 lower: @(..)
   879:21 step: @(..)
   881:21 part: @(..)
-  891:5 xs: List<T>
-  892:5 lo: Nat
-  893:5 hi: Nat
-  894:5 ordered: @(..)
-  895:5 bound: @(..)
-  897:9 first: @(..)
-  898:9 fits: @(..)
-  904:39 xs: List<X>
-  907:20 _x: X
-  907:24 _s: List<X>
-  911:44 xs: List<X>
-  911:57 i: Nat
-  912:13 k: Nat
-  913:17 h: @(..)
-  914:21 b: @(..)
-  917:23 _k: _
-  917:27 _h: _
-  917:31 _b: _
-  918:17 z: @(..)
-  919:17 no: @(..)
-  922:20 x: X
-  922:23 rest: List<X>
-  923:14 j: Nat
-  923:30 k: Nat
-  924:25 h: @(..)
-  925:29 b: @(..)
-  929:14 _k: _
-  929:18 _h: _
-  929:22 _b: _
-  930:21 z: @(..)
-  931:21 no: @(..)
-  934:14 j: Nat
-  934:17 k: Nat
-  935:18 m: Nat
-  935:34 h: @(..)
-  936:29 b: @(..)
-  940:18 _h: _
-  940:22 _b: _
-  941:18 m: Nat
-  941:21 _h: _
-  941:25 _b: _
-  942:25 l: @(..)
-  943:25 r: @(..)
-  946:25 small: @(..)
-  947:25 fits: @(..)
-  955:44 xs: List<X>
-  955:57 i: Nat
-  956:13 k: Nat
-  957:17 h: @(..)
-  958:21 b: @(..)
-  962:23 _k: _
-  962:27 _h: _
-  962:31 _b: _
-  963:17 z: @(..)
-  964:17 no: @(..)
-  967:20 x: X
-  967:23 rest: List<X>
-  968:14 j: Nat
-  968:30 k: Nat
-  969:25 h: @(..)
-  970:29 b: @(..)
-  974:14 _k: _
-  974:18 _h: _
-  974:22 _b: _
-  975:14 j: Nat
-  975:22 k: Nat
-  975:30 h: _
-  975:33 _b: _
-  976:21 l: @(..)
-  977:21 fits: @(..)
-  984:41 a: List<X>
-  984:53 x: X
-  984:59 b: List<X>
-  987:20 y: X
-  987:23 tail: List<X>
-  991:39 x: X
-  991:45 rest: List<X>
-  1000:5 x: X
-  1001:5 front: List<X>
-  1002:5 y: X
-  1003:5 back: List<X>
-  1004:5 rest: List<X>
-  1005:5 eq: @(..)
-  1009:16 tail: List<X>
-  1013:41 xs: List<X>
-  1013:54 i: Nat
-  1014:13 h: @(..)
-  1018:23 _h: _
-  1019:17 z: @(..)
-  1020:17 no: @(..)
-  1023:20 x: X
-  1023:23 rest: List<X>
-  1024:14 j: Nat
-  1024:30 h: @(..)
-  1032:14 _h: _
-  1033:14 k: Nat
-  1033:17 _h: _
-  1034:21 l: @(..)
-  1035:21 lower: @(..)
-  1036:21 ih: @(..)
-  1054:44 xs: List<X>
-  1057:20 y: X
-  1057:23 rest: List<X>
-  1058:17 h: @(..)
-  1059:23 l: List<X>
-  1064:39 xs: List<X>
-  1064:52 i: Nat
-  1064:60 h: @(..)
-  1072:5 xs: List<X>
-  1073:5 i: Nat
-  1074:5 n: Nat
-  1075:5 h: @(..)
-  1076:5 size: @(..)
-  1108:17 a: Nat
-  1108:25 b: Nat
-  1112:27 a: Nat
-  1112:35 b: Nat
-  1123:22 a: Nat
-  1128:23 a: Nat
-  1128:31 b: Nat
-  1141:9 a: Nat
-  1142:9 b: Nat
-  1143:9 c: Nat
-  1144:9 ab: @(..)
-  1145:9 bc: @(..)
-  1154:9 a: Nat
-  1155:9 b: Nat
-  1156:9 ab: @(..)
-  1157:9 ba: @(..)
-  1164:26 a: Nat
-  1164:34 b: Nat
-  1164:42 eq: @(..)
-  1174:17 a: Int
-  1174:25 b: Int
-  1178:27 a: Int
-  1178:35 b: Int
-  1189:22 a: Int
-  1194:23 a: Int
-  1194:31 b: Int
-  1207:9 a: Int
-  1208:9 b: Int
-  1209:9 c: Int
-  1210:9 ab: @(..)
-  1211:9 bc: @(..)
-  1220:9 a: Int
-  1221:9 b: Int
-  1222:9 ab: @(..)
-  1223:9 ba: @(..)
-  1230:26 a: Int
-  1230:34 b: Int
-  1230:42 eq: @(..)
-  1242:27 a: Nat
-  1242:35 b: Nat
-  1249:27 a: Int
-  1249:35 b: Int
+  891:61 xs: List<T>
+  891:74 f: T -> M
+  891:85 n: Nat
+  896:20 x: T
+  896:23 rest: List<T>
+  897:14 i: Nat
+  901:14 k: Nat
+  902:21 h: @(..)
+  904:27 ys: List<M>
+  910:61 xs: List<T>
+  910:74 f: T -> M
+  910:85 n: Nat
+  915:17 z: @(..)
+  917:18 i: Nat
+  920:18 _h: _
+  921:18 _k: _
+  921:22 _h: _
+  924:20 x: T
+  924:23 rest: List<T>
+  925:14 i: Nat
+  929:14 _h: _
+  930:14 k: Nat
+  930:17 _h: _
+  931:21 l: @(..)
+  932:21 lower: @(..)
+  940:5 xs: List<T>
+  941:5 f: T -> M
+  942:5 lo: Nat
+  943:5 hi: Nat
+  944:5 ordered: @(..)
+  945:5 bound: @(..)
+  949:9 size: @(..)
+  950:9 fits: @(..)
+  951:9 first: @(..)
+  956:9 part: @(..)
+  958:9 second: @(..)
+  962:22 ys: List<M>
+  967:5 xs: List<T>
+  968:5 lo: Nat
+  969:5 hi: Nat
+  970:5 ordered: @(..)
+  971:5 bound: @(..)
+  973:9 first: @(..)
+  974:9 fits: @(..)
+  980:39 xs: List<X>
+  983:20 _x: X
+  983:24 _s: List<X>
+  987:44 xs: List<X>
+  987:57 i: Nat
+  988:13 k: Nat
+  989:17 h: @(..)
+  990:21 b: @(..)
+  993:23 _k: _
+  993:27 _h: _
+  993:31 _b: _
+  994:17 z: @(..)
+  995:17 no: @(..)
+  998:20 x: X
+  998:23 rest: List<X>
+  999:14 j: Nat
+  999:30 k: Nat
+  1000:25 h: @(..)
+  1001:29 b: @(..)
+  1005:14 _k: _
+  1005:18 _h: _
+  1005:22 _b: _
+  1006:21 z: @(..)
+  1007:21 no: @(..)
+  1010:14 j: Nat
+  1010:17 k: Nat
+  1011:18 m: Nat
+  1011:34 h: @(..)
+  1012:29 b: @(..)
+  1016:18 _h: _
+  1016:22 _b: _
+  1017:18 m: Nat
+  1017:21 _h: _
+  1017:25 _b: _
+  1018:25 l: @(..)
+  1019:25 r: @(..)
+  1022:25 small: @(..)
+  1023:25 fits: @(..)
+  1031:44 xs: List<X>
+  1031:57 i: Nat
+  1032:13 k: Nat
+  1033:17 h: @(..)
+  1034:21 b: @(..)
+  1038:23 _k: _
+  1038:27 _h: _
+  1038:31 _b: _
+  1039:17 z: @(..)
+  1040:17 no: @(..)
+  1043:20 x: X
+  1043:23 rest: List<X>
+  1044:14 j: Nat
+  1044:30 k: Nat
+  1045:25 h: @(..)
+  1046:29 b: @(..)
+  1050:14 _k: _
+  1050:18 _h: _
+  1050:22 _b: _
+  1051:14 j: Nat
+  1051:22 k: Nat
+  1051:30 h: _
+  1051:33 _b: _
+  1052:21 l: @(..)
+  1053:21 fits: @(..)
+  1060:41 a: List<X>
+  1060:53 x: X
+  1060:59 b: List<X>
+  1063:20 y: X
+  1063:23 tail: List<X>
+  1067:39 x: X
+  1067:45 rest: List<X>
+  1076:5 x: X
+  1077:5 front: List<X>
+  1078:5 y: X
+  1079:5 back: List<X>
+  1080:5 rest: List<X>
+  1081:5 eq: @(..)
+  1085:16 tail: List<X>
+  1089:41 xs: List<X>
+  1089:54 i: Nat
+  1090:13 h: @(..)
+  1094:23 _h: _
+  1095:17 z: @(..)
+  1096:17 no: @(..)
+  1099:20 x: X
+  1099:23 rest: List<X>
+  1100:14 j: Nat
+  1100:30 h: @(..)
+  1108:14 _h: _
+  1109:14 k: Nat
+  1109:17 _h: _
+  1110:21 l: @(..)
+  1111:21 lower: @(..)
+  1112:21 ih: @(..)
+  1130:44 xs: List<X>
+  1133:20 y: X
+  1133:23 rest: List<X>
+  1134:17 h: @(..)
+  1135:23 l: List<X>
+  1140:39 xs: List<X>
+  1140:52 i: Nat
+  1140:60 h: @(..)
+  1148:5 xs: List<X>
+  1149:5 i: Nat
+  1150:5 n: Nat
+  1151:5 h: @(..)
+  1152:5 size: @(..)
+  1184:17 a: Nat
+  1184:25 b: Nat
+  1188:27 a: Nat
+  1188:35 b: Nat
+  1199:22 a: Nat
+  1204:23 a: Nat
+  1204:31 b: Nat
+  1217:9 a: Nat
+  1218:9 b: Nat
+  1219:9 c: Nat
+  1220:9 ab: @(..)
+  1221:9 bc: @(..)
+  1230:9 a: Nat
+  1231:9 b: Nat
+  1232:9 ab: @(..)
+  1233:9 ba: @(..)
+  1240:26 a: Nat
+  1240:34 b: Nat
+  1240:42 eq: @(..)
+  1250:17 a: Int
+  1250:25 b: Int
+  1254:27 a: Int
+  1254:35 b: Int
+  1265:22 a: Int
+  1270:23 a: Int
+  1270:31 b: Int
+  1283:9 a: Int
+  1284:9 b: Int
+  1285:9 c: Int
+  1286:9 ab: @(..)
+  1287:9 bc: @(..)
+  1296:9 a: Int
+  1297:9 b: Int
+  1298:9 ab: @(..)
+  1299:9 ba: @(..)
+  1306:26 a: Int
+  1306:34 b: Int
+  1306:42 eq: @(..)
+  1318:27 a: Nat
+  1318:35 b: Nat
+  1325:27 a: Int
+  1325:35 b: Int
 std/prim.prvb:
   348:24 self: i128
   348:30 n: u32
@@ -4853,62 +4890,91 @@ std/lifetime.prvb:
   903:7 e: State
   903:17 ended: Share<State, asset, a tuple component>
   904:9 ended: Share<State, asset, State::Ended>
-  935:56 parent: Ref<k, [T]>
-  935:77 i: usize
-  936:5 out: Option<Ref<k, T>>
-  942:22 value: Ref<k, T>
-  943:33 h: @(..)
-  949:9 s: [T], held by `&`
-  950:9 xs: List<Snap<T>>
-  951:9 values: List<<T as Model>::M>
-  951:49 v: Snap<T>
-  952:9 captured: List<<T as Model>::M>
-  953:9 link: @(..)
-  954:9 size: @(..)
-  954:36 v: Snap<T>
-  955:9 same: @(..)
-  955:69 z: List<<T as Model>::M>
-  956:9 exact: @(..)
-  958:13 bad: @(..)
-  959:13 oob: @(..)
-  959:59 n: Nat
-  962:9 b: @(..)
-  963:9 h: @(..)
-  963:52 n: Nat
-  964:9 projected: @(..)
-  964:30 a: @(..)
-  965:10 a: _
-  965:35 x: Snap<T>
-  966:9 result: @(..)
-  966:27 a: @(..)
-  969:14 ys: List<<T as Model>::M>
-  969:44 a: @(..)
-  973:26 r: Ref<the scope's lifetime, T>
-  974:13 eq: @(..)
-  975:13 selected: @(..)
-  975:33 a: @(..)
-  976:14 a: _
-  977:13 found: @(..)
-  979:29 a: @(..)
-  987:58 parent: RefMut<k, [T]>
-  992:9 s: [T], held by `&mut`
-  996:10 x: T, held by `&mut`
-  996:13 xs: [T], held by `&mut`
-  997:27 a: RefMut<the scope's lifetime, T>
-  998:32 b: RefMut<the scope's lifetime, [T]>
-  1009:20 s: Snap<RefMut<k, T>>
-  1016:5 parent: Ref<k, [T]>
-  1017:5 start: usize
-  1018:5 end: usize
-  1022:9 s: [T], held by `&`
-  1026:35 r: Ref<the scope's lifetime, [T]>
-  1033:55 parent: RefMut<k, [T]>
-  1033:79 mid: usize
-  1038:9 s: [T], held by `&mut`
-  1042:10 x: [T], held by `&mut`
-  1042:13 xs: [T], held by `&mut`
-  1043:27 a: RefMut<the scope's lifetime, [T]>
-  1044:32 b: RefMut<the scope's lifetime, [T]>
+  938:56 parent: Ref<k, [T]>
+  938:77 i: usize
+  939:5 out: Option<Ref<k, T>>
+  945:22 value: Ref<k, T>
+  946:33 h: @(..)
+  952:9 s: [T], held by `&`
+  953:9 xs: List<Snap<T>>
+  954:9 values: List<<T as Model>::M>
+  954:49 v: Snap<T>
+  955:9 captured: List<<T as Model>::M>
+  956:9 link: @(..)
+  957:9 size: @(..)
+  957:36 v: Snap<T>
+  958:9 same: @(..)
+  958:69 z: List<<T as Model>::M>
+  959:9 exact: @(..)
+  961:13 bad: @(..)
+  962:13 oob: @(..)
+  962:59 n: Nat
+  965:9 b: @(..)
+  966:9 h: @(..)
+  966:52 n: Nat
+  967:9 projected: @(..)
+  967:30 a: @(..)
+  968:10 a: _
+  968:35 x: Snap<T>
+  969:9 result: @(..)
+  969:27 a: @(..)
+  972:14 ys: List<<T as Model>::M>
+  972:44 a: @(..)
+  976:26 r: Ref<the scope's lifetime, T>
+  977:13 eq: @(..)
+  978:13 selected: @(..)
+  978:33 a: @(..)
+  979:14 a: _
+  980:13 found: @(..)
+  982:29 a: @(..)
+  990:58 parent: RefMut<k, [T]>
+  995:9 s: [T], held by `&mut`
+  999:10 x: T, held by `&mut`
+  999:13 xs: [T], held by `&mut`
+  1000:27 a: RefMut<the scope's lifetime, T>
+  1001:32 b: RefMut<the scope's lifetime, [T]>
+  1012:20 s: Snap<RefMut<k, T>>
+  1018:48 parent: Ref<k, [T]>
+  1018:69 start: usize
+  1018:83 end: usize
+  1019:5 out: Option<Ref<k, [T]>>
+  1026:22 value: Ref<k, [T]>
+  1032:9 s: [T], held by `&`
+  1033:9 xs: List<Snap<T>>
+  1034:9 values: List<<T as Model>::M>
+  1034:49 v: Snap<T>
+  1035:9 captured: List<<T as Model>::M>
+  1036:9 link: @(..)
+  1037:9 size: @(..)
+  1037:36 v: Snap<T>
+  1038:9 same: @(..)
+  1038:69 z: List<<T as Model>::M>
+  1039:9 exact: @(..)
+  1041:13 bad: @(..)
+  1042:13 oob: @(..)
+  1042:60 n: Nat
+  1045:9 fits: @(..)
+  1046:9 bound: @(..)
+  1046:59 n: Nat
+  1047:9 projected: @(..)
+  1048:56 v: Snap<T>
+  1051:27 v: Snap<T>
+  1052:9 next: @(..)
+  1055:22 ys: List<<T as Model>::M>
+  1056:35 r: Ref<the scope's lifetime, [T]>
+  1057:13 eq: @(..)
+  1058:13 selected: @(..)
+  1059:60 v: Snap<T>
+  1063:13 result: @(..)
+  1065:13 reverse: @(..)
+  1066:13 found: @(..)
+  1075:55 parent: RefMut<k, [T]>
+  1075:79 mid: usize
+  1080:9 s: [T], held by `&mut`
+  1084:10 x: [T], held by `&mut`
+  1084:13 xs: [T], held by `&mut`
+  1085:27 a: RefMut<the scope's lifetime, [T]>
+  1086:32 b: RefMut<the scope's lifetime, [T]>
 std/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

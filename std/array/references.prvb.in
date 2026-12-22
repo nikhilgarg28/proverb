@@ -1,7 +1,7 @@
 use std::lifetime::{Lifetime, Ref, RefMut, Alive};
 
-use std::lifetime::project_index;
-use std::logical::{Model, ModelOf, length, read_at};
+use std::lifetime::{project_index, project_range};
+use std::logical::{Model, ModelOf, length, read_at, take_list, drop_list};
 
 use std::array::{Refs, Scoped};
 use std::iter::{Iterator, Iter, Generate};
@@ -110,6 +110,23 @@ fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     true
 }
 
+fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
+    out: Option<Ref<k, [T]>>,
+)
+    needs(&Alive<k>, @(start <= end))
+    gives(
+        @(
+            match out {
+                None => length(parent) < end,
+                Some(value) => end <= length(parent)
+                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+            }
+        ),
+    )
+{
+    project_range(parent, start, end)
+}
+
 fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> bool needs(&Alive<k>) {
     let mut past = r.iter();
     past.source.pos = 5;
@@ -198,7 +215,7 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> boo
     }
 }
 
-fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32) -> bool {
+fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32, total: u32) -> bool {
     if lo > hi {
         return false;
     }
@@ -217,6 +234,25 @@ fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32) -> bool {
     }
     let s = &a[..];
     using s.lend() as r {
+        match checked_range(r, hi, 5) {
+            None => {},
+            Some(_) => return false,
+        }
+        match checked_range(r, lo, hi) {
+            None => return false,
+            Some(part) => {
+                let expected = [p, q, b, c];
+                let mut i = lo;
+                let mut sum = 0u32;
+                for x in part.iter() {
+                    if i >= 4 { return false; }
+                    if x.get() != expected[i] { return false; }
+                    sum = sum.wrapping_add(x.get());
+                    i += 1;
+                }
+                if i != hi || sum != total { return false; }
+            },
+        }
         inspect(r, p, q, b, c)
     }
 }
