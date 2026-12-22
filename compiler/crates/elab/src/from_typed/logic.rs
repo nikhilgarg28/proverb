@@ -7541,6 +7541,9 @@ impl Types<'_> {
             }
             _ => self.logical_type(node, f.ret)?,
         };
+        // Snapshot proof fields can refer to an index in the result type
+        // just as they do in a parameter type.
+        let ret = self.bind_logical_generics(f, &locals, ret, 0);
         let path = self.d.path_of(self.d.path);
         if with_body && let Some((imp, tr, calls)) = self.env.law_calls.get(path) {
             let inst = self.law_instance(node, imp, tr)?;
@@ -7692,6 +7695,9 @@ impl Types<'_> {
                     Some(_) => s.under(None, lower_body),
                     None => lower_body(s),
                 })?;
+                // Record literals and typed lets also carry snapshot shapes.
+                // A recursive body's extra binder is inside the parameters.
+                body = self.bind_logical_generics(f, &locals, body, u32::from(measure.is_some()));
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
                 if self.sort(node, f.ret).ok() == Some(Sort::Int)

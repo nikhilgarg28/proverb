@@ -1442,6 +1442,21 @@ fn inspect(x: u8) {
     }
 
     #[test]
+    fn indexed_snapshot_result_and_literal_bind_the_same_length() {
+        let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
+logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
+    let size = x;
+    Packet { size, counted }
+}"#;
+        check_example(source).unwrap();
+        // The argument proof cannot be reused at an unrelated index.
+        let bad = source
+            .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
+            .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
+        assert!(check_example(&bad).is_err());
+    }
+
+    #[test]
     fn snapshot_of_proof_keeps_its_proposition() {
         check_example("logic fn keep(p: Prop, h: Snap<Snap<@p>>) -> @p { h }").unwrap();
     }
