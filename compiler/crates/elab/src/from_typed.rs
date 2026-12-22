@@ -30,8 +30,8 @@ use proverb_typed as t;
 
 mod arrays;
 mod binding;
-pub mod place_frame;
 mod common;
+pub mod place_frame;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
