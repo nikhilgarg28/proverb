@@ -862,8 +862,17 @@ def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M 
           else match (← lookup name tok (ty := ty || segs.size > 1)) with
             | some d => pure d
             | none => do
-              notFound name tok
-              pure Def.unresolved
+              -- Organized library files can qualify a path by its package
+              -- without a leading ::. Preserve local names and never let a
+              -- library reach into a client package through this fallback.
+              let c ← read
+              let pi := c.w.package name
+              if segs.size > 1 && c.w.isLibrary c.w.files[c.fi]!.pkg &&
+                  pi.any (c.w.isLibrary ·) then
+                pure (.module c.w.roots[pi.get!]!)
+              else
+                notFound name tok
+                pure Def.unresolved
       else memberOf prev name tok (ty || k + 1 < segs.size)
     use tok d
     prev := d
