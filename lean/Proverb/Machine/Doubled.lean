@@ -69,6 +69,17 @@ theorem whole (x : R) (b c : Bool) (excl : ¬ valid (join x x))
   · have : c = !b := by cases b <;> cases c <;> simp_all
     rw [this, halves]
 
+/-- The actual exchange needs only the equality of the slots (so both
+    stakes are x). Validity follows inside the exchange, without exposing
+    a validity oracle to the caller. -/
+theorem recombine (C : Corp Vs F t) (v : View Vs) (x : F.S t)
+    (b c : Bool) (excl : ¬ valid (join x x)) (rest : Bool → F.S t)
+    (h : (lift C).books v (join (join (half x b) (half x c)) rest)) :
+    (lift C).books v (join (both x) rest) := by
+  have hv := (lift C).books_valid v _ h
+  have eq := whole x b c excl (valid_part _ rest hv)
+  exact Eq.mp (congrArg (fun z : Bool → F.S t => (lift C).books v (join z rest)) eq) h
+
 /-- A single memory transition must preserve both books. The same
     frame-preserving rule applies separately to each side. -/
 theorem update (C : Corp Vs F t) (v w : View Vs) (x y : F.S t)
