@@ -611,6 +611,25 @@ fn decision_4_litmus_migrations_check_with_a_logical_bound() {
     }
 }
 
+/// Exercise proof-only inference independently of std::logical::exact.
+#[test]
+fn nested_proofs_determine_type_and_value_parameters() {
+    let source = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, h: @(x === y)) -> @(x === y) { keep(keep<Nat>(h)) }
+logic fn g(x: (Nat, bool), y: (Nat, bool), h: @(x === y)) -> @(x === y) { keep(h) }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let conflict = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, z: Nat, h: @(x === z)) -> @(x === y) { keep<Nat, x, y>(h) }
+"#;
+    let report = litmus::report(conflict);
+    assert_eq!(report.all().next().unwrap().code, "P0312");
+}
+
 /// af1aec used a logical default. A partial explicit argument list must
 /// use the default and the declaration must check its class. Without the
 /// default, a logic call's list may stop early: the argument's type fixes

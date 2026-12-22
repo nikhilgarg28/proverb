@@ -37,6 +37,7 @@ gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/float-not-exact.reject.prvb: P0225
 gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
@@ -149,6 +150,7 @@ ops-reachable/after-return.reject.prvb: P0255
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
 ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
+ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200

@@ -1,0 +1,16 @@
+{
+  "question": "May a callback with [&k] be stored?",
+  "spec": [
+    "fn.capture.storage"
+  ],
+  "rfc": "0091",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Step { fn apply(&self, x: u32) -> u32; }\nstruct Stage<F> { f: F }\nfn store<F: Step>(f: F) -> Stage<F> { Stage { f } }\nfn test(k: u32) { let s = store([&k] |x| x.wrapping_add(k)); }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "borrowed capture"
+  }
+}

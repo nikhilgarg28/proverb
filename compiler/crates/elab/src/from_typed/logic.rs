@@ -1949,9 +1949,135 @@ impl Types<'_> {
         Ok(self.member_at(node, m, iface, callee, interface)?.0)
     }
 
-    /// The model of the value `at`, of `ty` (`logic.model`).
-    pub(super) fn model_at(&self, node: t::NodeId, ty: t::TyId, at: c::TmTree) -> R<c::TmTree> {
-        self.model_of(node, ty, at)
+    /// A structural conversion can usually be left to Core's model term.
+    /// A type parameter can later be instantiated with a type whose own
+    /// model is not recoverable from its snapshot. Preserve its conversion
+    /// function in the contract before substituting the argument.
+    fn needs_conversion(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Param(_) | t::Ty::Assoc { .. } => true,
+            t::Ty::Adt { path, args, .. } => {
+                self.env.own_models.contains_key(self.d.path_of(*path))
+                    || args.iter().any(|&a| self.needs_conversion(a))
+            }
+            _ => false,
+        }
+    }
+
+    fn structural_model(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        args: &[t::TyId],
+        at: c::TmTree,
+    ) -> R<c::TmTree> {
+        let model = self.model_type(node, ty)?;
+        if !args.iter().any(|&a| self.needs_conversion(a)) {
+            return Ok(c::TmTree::Model {
+                t: Box::new(at),
+                r: Box::new(model),
+            });
+        }
+        let shape = self.snapshot_shape(node, ty, &mut vec![])?;
+        let Some((name, _, models)) = super::search::spine(&model) else {
+            return unsupported(node, "a structural model without a constructor");
+        };
+        // Keep the formal positions distinct even when two parameters
+        // have identical snapshots and model types.
+        let vars: Vec<_> = args
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("$arg{i}"))
+            .collect();
+        let formal = t_::apps(t_::c(name, &[]), vars.iter().map(|x| t_::var(x)));
+        let sub: Vec<_> = vars.into_iter().zip(models.into_iter().cloned()).collect();
+        self.aggregate_model(node, &shape, &formal, at, (args, &sub))
+    }
+
+    fn aggregate_model(
+        &self,
+        node: t::NodeId,
+        shape: &c::ShapeTree,
+        formal: &c::TmTree,
+        at: c::TmTree,
+        bindings: (&[t::TyId], &[(String, c::TmTree)]),
+    ) -> R<c::TmTree> {
+        use c::{ShapeTree as S, TmTree as T};
+        let (actual, replacements) = bindings;
+        if let T::Var { x } = formal
+            && let Some(i) = replacements.iter().position(|(a, _)| a == x)
+        {
+            return self.model_of(node, actual[i], at);
+        }
+        let model = formal.subst(replacements);
+        let structural = || T::Model {
+            t: Box::new(at.clone()),
+            r: Box::new(model.clone()),
+        };
+        let name = match shape {
+            S::Record { name, .. } | S::Enum { name, .. } => name,
+            _ => return Ok(structural()),
+        };
+        let Some(adt) = self.env.models.get(name) else {
+            return Ok(structural());
+        };
+        let Some((target, _, args)) = super::search::spine(formal) else {
+            return Ok(structural());
+        };
+        if target != adt.name || args.len() != adt.params.len() {
+            return Ok(structural());
+        }
+        let sub: Vec<_> = adt
+            .params
+            .iter()
+            .cloned()
+            .zip(args.iter().copied().cloned())
+            .collect();
+        let construct = |i: usize, fields: &[(String, S)], variant: bool| {
+            let Some((ctor, types)) = adt.ctors.get(i).filter(|(_, ts)| ts.len() == fields.len())
+            else {
+                return unsupported(node, "a model whose fields differ from the snapshot");
+            };
+            let mut values: Vec<_> = args.iter().map(|t| t.subst(replacements)).collect();
+            for (j, ((field, s), (_, ty))) in fields.iter().zip(types).enumerate() {
+                let value = if variant {
+                    T::Bound {
+                        i: (fields.len() - j - 1) as u32,
+                    }
+                } else {
+                    T::Field {
+                        t: Box::new(at.clone()),
+                        f: field.clone(),
+                    }
+                };
+                values.push(self.aggregate_model(node, s, &ty.subst(&sub), value, bindings)?);
+            }
+            Ok(t_::apps(t_::c(&format!("{target}.{ctor}"), &[]), values))
+        };
+        match shape {
+            S::Record { fields, .. } => construct(0, fields, false),
+            S::Enum { variants, .. } => {
+                let mut arms = vec![];
+                for (i, (_, payload)) in variants.iter().enumerate() {
+                    let S::Record { fields, .. } = payload else {
+                        return unsupported(node, "a non-record variant payload");
+                    };
+                    let mut arm = construct(i, fields, true)?;
+                    for (_, s) in fields.iter().rev() {
+                        arm = c::tree::lam(shape_type(s.clone()), arm);
+                    }
+                    arms.push(arm);
+                }
+                Ok(T::Cases {
+                    s: shape.clone(),
+                    t: Box::new(at),
+                    r: Box::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
+                    u: 1,
+                    arms,
+                })
+            }
+            _ => unreachable!(),
+        }
     }
 
     /// The function a call of the logical member `m` names
@@ -3808,6 +3934,21 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
+            // A projected runtime type has the same three variables as
+            // a type parameter. Here we need its snapshot, not its model.
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if self.d.path_of(*r#trait) != super::MODEL => {
+                let Some(t::Ty::Param(a)) = args.first().map(|a| self.d.ty(*a)) else {
+                    return unsupported(node, "the snapshot of this associated type");
+                };
+                let tr = self.d.path_of(*r#trait);
+                let slot = k::slot_trait(tr, self.bound_index(node, a, tr, &args[1..])?);
+                Ok(t_::var(&k::assoc_name(a, &slot, name)))
+            }
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
@@ -4141,11 +4282,10 @@ impl Types<'_> {
                 xs.push(at);
                 t_::apps(t_::c(&own.r#fn, &[]), xs)
             }
-            t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
-                c::TmTree::Model {
-                    t: Box::new(at),
-                    r: Box::new(self.model_type(node, ty)?),
-                }
+            t::Ty::Adt { path, args, .. }
+                if self.env.models.contains_key(self.d.path_of(*path)) =>
+            {
+                self.structural_model(node, ty, args, at)?
             }
             // `<a as I>::N`: like a type parameter, the model function Core
             // gives the bound `a: I` for it (`Kernel.modelFn`)

@@ -1036,7 +1036,7 @@ struct CheckedBody {
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
-    lends: Vec<(u32, u32, Mode)>,
+    lends: Vec<(u32, u32, Mode, ItemId)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
     unwritten: Vec<u32>,
@@ -1155,6 +1155,9 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
         .map(|(&index, call)| {
+            if !call.callback_inputs.is_empty() {
+                return None;
+            }
             let impls = match &call.impls {
                 Some(impls) => Some(
                     impls
@@ -1190,10 +1193,6 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&call, &(op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
-    let lends = sorted(&body.lends)
-        .into_iter()
-        .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
-        .collect::<Option<_>>()?;
     let summaries = checked
         .locals
         .iter()
@@ -1219,6 +1218,17 @@ pub(crate) fn encode_body(
             .name(identities.of(f.file, f.node))
             .map(FnId)
     };
+    let lends = sorted(&body.lends)
+        .into_iter()
+        .map(|(&index, lending)| {
+            Some((
+                node(index)?,
+                node(lending.place)?,
+                lending.mode,
+                item(lending.token)?,
+            ))
+        })
+        .collect::<Option<_>>()?;
     let impl_name = |id: ImplId| {
         let d = sigs.impls.get(id.0 as usize)?;
         naming
@@ -1226,7 +1236,7 @@ pub(crate) fn encode_body(
             .name(identities.of(d.file, d.node))
             .map(ImplId)
     };
-    arena.map_items(&mut |id, token| {
+    arena.map_items(node, &mut |id, token| {
         if let Some(token) = token {
             *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
         }
@@ -1331,7 +1341,12 @@ pub(crate) fn decode_body(
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
     let fn_of = |id: FnId| current.function_at(place(id.0)?);
     let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
-    arena.map_items(&mut |id, token| {
+    let node = |relative| {
+        decl.index()
+            .checked_add(relative)
+            .filter(|&index| index < decl.end_index())
+    };
+    arena.map_items(node, &mut |id, token| {
         let current = item(id)?;
         if let Some(token) = token {
             *token = token.checked_add(world.items[current.0 as usize].node)?;
@@ -1348,11 +1363,6 @@ pub(crate) fn decode_body(
     };
     let mut into = Types::new(&sigs.interner);
     let mut memo = FastMap::default();
-    let node = |relative| {
-        decl.index()
-            .checked_add(relative)
-            .filter(|&index| index < decl.end_index())
-    };
     let mut ty = |value| {
         arena
             .contains(value)
@@ -1421,6 +1431,8 @@ pub(crate) fn decode_body(
                 Some((
                     node(index)?,
                     BodyCall {
+                        // Only unexpanded literals have provisional context.
+                        callback_inputs: vec![],
                         function,
                         arguments,
                         contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
@@ -1449,10 +1461,11 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let lends = lends
         .into_iter()
-        .map(|(index, place, mode)| {
+        .map(|(index, place, mode, token)| {
             Some((
                 node(index)?,
                 Lending {
+                    token: item(token)?,
                     place: node(place)?,
                     mode,
                 },

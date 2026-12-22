@@ -1928,3 +1928,61 @@ and 1,921 ms for the typed proof relay. The other median stages were
 901 to 971 ms for Core checking and preparation, and 1,949 to 2,262 ms
 for development dictionary lowering and erasure. The relay timings
 include the standard lifetime Resource proofs and varied between runs.
+
+### 2026-12-20, explicit lending and iterator loops
+
+The compiler follows the standard lending accessor's result to a
+`Scope<k>` implementation. The index lives on the trait while the
+indexed associated type spelling in chapter 10 remains unsupported in
+this path. This implements the two derived loans. General scope entry
+and exit methods still require separate work.
+
+A loop over a generic iterator works with a borrowed source, as checked
+by `generic_loop_consumes_a_borrowing_iterator`. Directly specializing
+the loop to a cursor containing a shared handle can still fail. For
+example, inside `using x.lend() as r`, the loop
+`for n in once(r) { visit(n.get()); }` fails with P0200 at the loop.
+Core rejects the generated initial model binding for the iterator.
+Check structural models containing a field with its own model before
+extending this path. The compiler must retain the loop's proof obligations.
+
+Exclusive exit records a write to the parent for loop and branch joins.
+The explicit write followed by a break runs in both profiles. The
+`mutable-scopes-restore-referent` example now reaches its final
+`x + 2u32`. The helper's signature supplies no upper bound for that
+addition, so the checker still reports P0312. The older `*r += 1`
+example still requires lowering a compound assignment through a dereference.
+
+### 2026-12-20, independent review of explicit lending
+
+A specialized loop over `once(r)` lost the nested model conversion twice.
+The proof of the initial iterator model used the runtime fields of the
+handle. The proof returned by `next` also lost the conversion under
+`Option<Self::Item>`. Elaboration now retains the conversions of
+parameters and projections in structural contracts. Lean and Rust compose
+a model function for nested named type arguments with their own models.
+The same constructor applications and case splits are checked as
+ordinary proof terms. No new assumptions are required.
+
+The [iterator tests](../examples/iterators/tests/lending.prvb) run
+both `once(r)` and `once(r).copied()` directly in a written scope, then
+mutate the owner. A separate two-field item with a Boolean model exercises
+the same path. A generic relay preserves the model of an option. Replacing
+the argument with `None` fails the caller's guarantee with P0312.
+
+An omitted binding and `as _` both retain the capability until cleanup.
+Tests reject writes to the owner in either case. The accessor protocol
+now checks the implementation head and lifetime argument as well as the
+associated types. Direct calls to the scope trait's entry and exit
+report P0229, including under an import alias.
+
+The [remaining rule and fixture questions](explicit-loan-holds.md)
+need a design decision. The tests for a mutable view and an early
+return exercise restoration without assuming a postcondition absent
+from a helper's signature.
+
+The in-place loop rule applies to projections too. For a head such
+as `&mut pair.0`, bind the mutable place once and carry its snapshot
+like the snapshot of a named hold at a join. A break releases the
+cursor with its updated position. Writing `pair.1` during iteration
+succeeds, and replacing `pair.0` during iteration reports P0307.

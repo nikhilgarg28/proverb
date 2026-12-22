@@ -21,7 +21,7 @@ mod toolchain;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
-use proverb_syntax::{Source, parse, parse_module, render_json, render_text};
+use proverb_syntax::{Source, parse, parse_direct_captures, render_json, render_text};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -232,7 +232,7 @@ fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize
     let parsed = if loose {
         parse(&text)
     } else {
-        parse_module(&text)
+        parse_direct_captures(&text)
     };
     let mut out = String::new();
     if tree {

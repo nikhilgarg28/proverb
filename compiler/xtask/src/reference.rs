@@ -182,7 +182,7 @@ fn package_json(
         .map(|(path, text)| {
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
-            // of the stage under comparison. The common std input is raw.
+            // of the stage under comparison.
             let selected = world.and_then(|w| {
                 w.files.iter().enumerate().find_map(|(i, f)| {
                     let module = w.module(f.module);
@@ -273,8 +273,15 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         usize::BITS
     });
     let standard32 = standard_for(32);
-    let std = package_json(&standard, &mut kinds, None);
-    let std32 = package_json(&standard32, &mut kinds, None);
+    // Standard-library closure parameters expand before resolution too.
+    // Serialize the selected syntax once per target, as for client files.
+    let mut library_json = |library: &PackageSource| {
+        let selected =
+            proverb_resolve::resolve(vec![proverb_resolve::foundation(), library.clone()]);
+        package_json(library, &mut kinds, Some(&selected.world))
+    };
+    let std = library_json(&standard);
+    let std32 = library_json(&standard32);
     // the crate below it (RFC 0082), the same for every target
     let shipped_foundation = proverb_resolve::foundation();
     let foundation = package_json(&shipped_foundation, &mut kinds, None);
@@ -676,19 +683,16 @@ fn covered(v: &Value) -> BTreeSet<String> {
 }
 
 /// A token of a case, for a message: its text and its line.
-fn token_text(case: &Case, key: &(String, String), at: u32) -> String {
-    let libraries = [proverb_resolve::foundation(), proverb_resolve::standard()];
-    let file = case
-        .packages
+fn token_text(world: &World, key: &(String, String), at: u32) -> String {
+    let Some(file) = world
+        .files
         .iter()
-        .chain(&libraries)
-        .filter(|p| p.name == key.0)
-        .flat_map(|p| &p.files)
-        .find(|(path, _)| *path == key.1);
-    let Some((path, text)) = file else {
+        .enumerate()
+        .find_map(|(i, file)| (file_key(world, FileId(i as u32)) == *key).then_some(file))
+    else {
         return String::new();
     };
-    let parsed = proverb_syntax::parse(text);
+    let (parsed, path, text) = (&file.parsed, &file.path, &file.text);
     if at as usize >= parsed.tree.len() {
         return String::new();
     }
@@ -879,7 +883,7 @@ fn compare_target(
                 Stage::Types => types_of(r, alone, case.pointer_bits),
             }
         });
-        for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
+        for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
             for f in ours.files.values_mut() {
                 f.errors.retain(|(code, _), _| codes.contains(code));
             }
@@ -922,7 +926,7 @@ fn compare_target(
                             "  {}/{} token {at}{}: compiler {}, reference {}",
                             key.0,
                             key.1,
-                            token_text(case, key, *at),
+                            token_text(&resolved_case.world, key, *at),
                             x.map_or("nothing", |s| s.as_str()),
                             y.map_or("nothing", |s| s.as_str())
                         ));
@@ -1019,6 +1023,28 @@ mod tests {
                 file.parsed.tree.len() * 4
             );
             assert_eq!(tree["text"], file.text);
+
+            // The shared std tree is serialized separately from each
+            // client. Closure bounds add tokens before later declarations.
+            let (index, expanded) = r
+                .world
+                .files
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.text.contains("$Closure"))
+                .expect("the standard library has a closure parameter");
+            let (_, path) = file_key(&r.world, FileId(index as u32));
+            let shared = input["std"]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["path"] == path)
+                .unwrap();
+            assert_eq!(shared["text"], expanded.text);
+            assert_eq!(
+                shared["elems"].as_array().unwrap().len(),
+                expanded.parsed.tree.len() * 4
+            );
         }
     }
 

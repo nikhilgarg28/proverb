@@ -1,0 +1,242 @@
+use std::IntoIterator;
+use std::logical::ModelOf;
+
+// Each attempted pull spends one unit. The step contract guarantees
+// only the result at zero budget. The tests check the pull behavior.
+pub struct Take<I> {
+    source: I,
+    pub remaining: usize,
+}
+
+pub fn take<I: Iterator>(source: I, remaining: usize) -> Take<I> {
+    Take { source, remaining }
+}
+
+impl<I: Iterator> Iterator for Take<I> {
+    type Item = I::Item;
+
+    type Needs = I::Needs;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<I::Item>>, a: ModelOf<Self>) -> Prop {
+        b.remaining === 0 ==> item === None
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<I::Item>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<I::Item>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: self.remaining == 0usize {
+            None
+        } else {
+            let v = self.source.next();
+            self.remaining = self.remaining - 1usize;
+            v
+        }
+    }
+}
+
+// A named, shared mapper for u32 values. This example needs no extra
+// permission to call the mapper. Map forwards the source requirements.
+pub trait Mapper {
+    fn apply(&self, x: u32) -> u32;
+}
+
+pub struct Map<I, F> {
+    source: I,
+    pub mapper: F,
+}
+
+pub fn map<I: Iterator<Item = u32>, F: Mapper>(source: I, mapper: F) -> Map<I, F> {
+    Map { source, mapper }
+}
+
+impl<I: Iterator<Item = u32>, F: Mapper> Iterator for Map<I, F> {
+    type Item = u32;
+
+    type Needs = I::Needs;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
+        b.mapper === a.mapper
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<u32>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<u32>)
+        needs(&I::Needs)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        match self.source.next() {
+            None => None,
+            Some(x) => Some(self.mapper.apply(x)),
+        }
+    }
+}
+
+impl<I: Iterator<Item = u32>> Take<I> {
+    pub fn map<F: Mapper>(self, f: F) -> Map<Self, F> {
+        map(self, f)
+    }
+}
+
+impl<I: Iterator<Item = u32>, F: Mapper> Map<I, F> {
+    pub fn wrapping_sum(self) -> u32 needs(&I::Needs) {
+        wrapping_sum(self)
+    }
+}
+
+pub fn convert<I: IntoIterator>(source: I) -> I::IntoIter {
+    source.into_iter()
+}
+
+// Explicit wrapping arithmetic, including on overflow.
+pub fn wrapping_sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs) {
+    let mut total = 0u32;
+    for x in source {
+        total = total.wrapping_add(x);
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{convert, map, Mapper, take, wrapping_sum};
+    use std::test::{TestResult, expect};
+
+    #[test]
+    fn empty_range() -> TestResult {
+        match (5u8..5u8).checked_count() {
+            Some(n) => expect(n == 0usize),
+            None => expect(false),
+        }
+    }
+
+    #[test]
+    fn count_with_abort() needs(Abort) {
+        assert((2u32..7u32).count() == 5usize);
+    }
+
+    #[test]
+    fn conversion_preserves_progress() -> TestResult {
+        let mut it = 2u32..6u32;
+        let _ = it.next();
+        match convert(it).checked_count() {
+            Some(n) => expect(n == 3usize),
+            None => expect(false),
+        }
+    }
+
+    #[test]
+    fn sum_of_suffix() -> TestResult {
+        let mut it = 1u32..5u32;
+        let _ = it.next();
+        expect(wrapping_sum(it) == 9u32)
+    }
+
+    #[test]
+    fn take_limits_sum() -> TestResult {
+        expect(wrapping_sum(take(1u32..8u32, 3usize)) == 6u32)
+    }
+
+    #[test]
+    fn nested_take_stops_at_the_inner_limit() -> TestResult {
+        let inner = take(0u32..10u32, 2usize);
+        match take(inner, 5usize).checked_count() {
+            Some(n) => expect(n == 2usize),
+            None => expect(false),
+        }
+    }
+
+    #[test]
+    fn zero_budget_leaves_source_untouched() -> TestResult {
+        let mut it = take(7u32..9u32, 0usize);
+        match it.next() {
+            Some(_) => expect(false),
+            None => match it.source.next() {
+                Some(x) => expect(x == 7u32),
+                None => expect(false),
+            },
+        }
+    }
+
+    struct Scale {
+        factor: u32,
+    }
+
+    impl Mapper for Scale {
+        fn apply(&self, x: u32) -> u32 {
+            x.wrapping_mul(self.factor)
+        }
+    }
+
+    #[test]
+    fn map_take_sum() -> TestResult {
+        let scaled = map(1u32..8u32, Scale { factor: 2u32 });
+        expect(wrapping_sum(take(scaled, 3usize)) == 12u32)
+    }
+
+    #[test]
+    fn take_map_sum_methods() -> TestResult {
+        let result = take(2u32..9u32, 3usize).map(Scale { factor: 3u32 }).wrapping_sum();
+        expect(result == 27u32)
+    }
+
+    #[test]
+    fn map_consumes_one_source_item_per_pull() -> TestResult {
+        let mut it = map(2u32..6u32, Scale { factor: 4u32 });
+        match it.next() {
+            Some(8u32) => match it.source.checked_count() {
+                Some(n) => expect(n == 3usize),
+                None => expect(false),
+            },
+            _ => expect(false),
+        }
+    }
+
+    #[test]
+    fn exhausted_source_ends_the_sum() -> TestResult {
+        let scaled = map(8u32..8u32, Scale { factor: 4u32 });
+        expect(wrapping_sum(take(scaled, 3usize)) == 0u32)
+    }
+
+    #[test]
+    fn sum_wraps_at_u32_width() -> TestResult {
+        // The two items are 2^32 - 3 and 2^32 - 2.
+        expect(wrapping_sum(4294967293u32..4294967295u32) == 4294967291u32)
+    }
+}

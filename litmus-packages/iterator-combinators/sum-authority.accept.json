@@ -1,0 +1,12 @@
+{
+  "question": "May sum run with Abort?",
+  "spec": [
+    "std.iter.sum"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nuse std::perm::Abort;\nfn test() -> u32 needs(&Abort) { (0u32..8u32).sum() }\n"
+  }
+}

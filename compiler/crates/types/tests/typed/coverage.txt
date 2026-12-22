@@ -1,4 +1,4 @@
-trees: 5387
+trees: 5390
 37: this type
 13: a call whose implementations the compiler could not find
 10: a bound with a logical argument
@@ -6,7 +6,6 @@ trees: 5387
 5: a call the compiler could not resolve to a function
 5: a permission the compiler could not type
 5: an index that is not a parameter in scope
-4: a `lend_mut` scope
 4: a declaration with a logical or const parameter
 4: an operator on a type that is not primitive
 3: a value whose model the compiler does not compute
@@ -18,5 +17,6 @@ trees: 5387
 1: a call with a different number of arguments
 1: a permission argument other than a local
 1: a permission field without checked indices
+1: an assignment to something that is not a local or field
 1: this expression (ClosureExpr)
 1: this pattern for a proof
