@@ -1983,7 +1983,20 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                // The foundation also defines `first`. Query the fixture's
+                // declaration even when another package uses the same name.
+                let scope = sigs
+                    .fns
+                    .iter()
+                    .find(|f| {
+                        f.name == name
+                            && resolved
+                                .world
+                                .module(resolved.world.file(f.file).module)
+                                .path
+                                == ["query"]
+                    })
+                    .unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =
