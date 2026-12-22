@@ -138,6 +138,19 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "fn premature(s: &mut [u32]) { using s.lend_mut() as r { let it = r.iter_mut(); "
+        "let wrong: @(model!(it).source.done === true) = _; } }",
+        """use std::lifetime::{Lifetime, Alive};
+use std::iter::{Generate, Iterator, Iter};
+use std::array::Scoped;
+fn unchanged<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(model!(final!(it)).source === model!(it).source))
+{
+    it.next()
+}""",
         """use std::lifetime::{Lifetime, Alive};
 use std::iter::{Generate, Iterator, Iter};
 use std::array::Scoped;

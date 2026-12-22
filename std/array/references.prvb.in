@@ -6,12 +6,24 @@ use std::logical::{Model, ModelOf, length, read_at};
 use std::array::{Refs, Scoped};
 use std::iter::{Iterator, Iter, Generate};
 
+logic fn exhausted_loop<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    o: ModelOf<Scoped<k, A, F>>,
+    n: ModelOf<Scoped<k, A, F>>,
+    w: @(<Scoped<k, A, F> as Iterator>::within(o, n)),
+    done: @(o.done === true),
+) -> @(n === o) {
+    let _law = Scoped<k, A, F>::explain_within(o, n, w);
+    let same: @((o.done === true) ==> (n === o)) = _;
+    same(done)
+}
+
 fn checked_scoped_step<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
     it: &mut Iter<Scoped<k, A, F>, A>,
 ) -> (x: Option<A>)
     needs(&Alive<k>)
     gives(@(
         ((model!(it).source.done === true) ==> (model!(final!(it)).source.done === true))
+        && ((model!(it).source.done === true) ==> (model!(final!(it)).source === model!(it).source))
         && match x {
             None => model!(final!(it)).source.done === true,
             Some(_) => model!(it).source.done === false && model!(final!(it)).source.done === false,
@@ -69,6 +81,7 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(
 
 fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     let mut it = r.iter_mut();
+    let _fresh: @(model!(it).source.done === false) = _;
     let first = checked_scoped_step(&mut it);
     let second = checked_scoped_step(&mut it);
     for mut x in &mut it {
