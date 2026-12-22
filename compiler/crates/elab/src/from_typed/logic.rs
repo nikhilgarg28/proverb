@@ -5934,10 +5934,22 @@ impl Types<'_> {
     // to a small universe binder. Re-check the specialized lambda at its
     // specialized signature, retaining every value and proof application.
     pub(super) fn specialize_large(&self, term: &mut c::TmTree, fuel: usize) {
+        // Closed signatures have nowhere to put proof requests. Only
+        // calls with a caller scope can allocate them or fail doing so.
+        self.specialize_scoped(term, fuel, &mut None)
+            .expect("closed specialization allocates no proof slots");
+    }
+
+    fn specialize_scoped(
+        &self,
+        term: &mut c::TmTree,
+        fuel: usize,
+        site: &mut Option<(t::NodeId, &mut Scope)>,
+    ) -> R<()> {
         use super::opening::spine;
         use c::TmTree as T;
         if fuel == 0 {
-            return;
+            return Ok(());
         }
         if let Some((name, _, args)) = spine(term) {
             if let Some(base) = name.strip_suffix(".interface.rec")
@@ -5962,7 +5974,7 @@ impl Types<'_> {
                     let mut arm = args[n + 1];
                     for _ in &iface.members {
                         let T::Lam { body, .. } = arm else {
-                            return;
+                            return Ok(());
                         };
                         arm = body;
                     }
@@ -5973,8 +5985,7 @@ impl Types<'_> {
                             fields[fields.len() - 1 - *i as usize].clone(),
                             args[n + 3..].iter().copied().cloned(),
                         );
-                        self.specialize_large(term, fuel - 1);
-                        return;
+                        return self.specialize_scoped(term, fuel - 1, site);
                     }
                 }
             }
@@ -5989,18 +6000,25 @@ impl Types<'_> {
                     && !def.opaque
                     && !def.recursive
                     && def.fuel.is_none()
-                    && def.holes.is_empty()
+                    && (def.holes.is_empty() || site.is_some())
                 {
-                    let Some(f) = Self::specialized_lambda(
-                        def.ty.clone(),
-                        def.value.clone(),
-                        args[..n].iter().copied(),
-                    ) else {
-                        return;
+                    // Opening a wrapper can expose another helper whose
+                    // generic carrier was small at its definition. Rebind
+                    // its proof requests in the same caller as the wrapper.
+                    let (ty, value) = if !def.holes.is_empty()
+                        && let Some((node, scope)) = site
+                    {
+                        let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
+                        (def.ty.fill(&fresh), def.value.fill(&fresh))
+                    } else {
+                        (def.ty.clone(), def.value.clone())
+                    };
+                    let Some(f) = Self::specialized_lambda(ty, value, args[..n].iter().copied())
+                    else {
+                        return Ok(());
                     };
                     *term = t_::apps(f, args[n..].iter().copied().cloned());
-                    self.specialize_large(term, fuel - 1);
-                    return;
+                    return self.specialize_scoped(term, fuel - 1, site);
                 }
             }
         }
@@ -6019,16 +6037,17 @@ impl Types<'_> {
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
-                self.specialize_large(f, fuel);
-                self.specialize_large(a, fuel);
+                self.specialize_scoped(f, fuel, site)?;
+                self.specialize_scoped(a, fuel, site)?;
             }
             T::LetE { ty, value, body } => {
-                self.specialize_large(ty, fuel);
-                self.specialize_large(value, fuel);
-                self.specialize_large(body, fuel);
+                self.specialize_scoped(ty, fuel, site)?;
+                self.specialize_scoped(value, fuel, site)?;
+                self.specialize_scoped(body, fuel, site)?;
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn logical_constant(&self, path: &str) -> c::TmTree {
@@ -6242,7 +6261,7 @@ impl Types<'_> {
                 Self::call_at(f, args, result)
             };
             if large {
-                self.specialize_large(&mut call, 16);
+                self.specialize_scoped(&mut call, 16, &mut Some((e.node, s)))?;
             }
             return Ok(call);
         }
@@ -8795,6 +8814,61 @@ mod model_tests {
 mod specialization_tests {
     use super::super::holes;
     use super::*;
+
+    #[test]
+    fn a_wrapper_specializes_its_nested_proof_at_the_larger_carrier() {
+        use super::super::{Env, LogicDef, tests::logical_adt};
+        use c::tree::{app, bound, c, lam, pi, var};
+        let d = logical_adt(false);
+        let mut env = Env::empty(64);
+        env.large_types.insert("Stake".into());
+        let request = holes::request(0, None);
+        for name in ["inner", "wrapper"] {
+            env.logic_generics
+                .insert(name.into(), vec![("T".into(), vec![])]);
+            let (body, requests) = if name == "inner" {
+                (
+                    c::TmTree::Hole { id: request },
+                    vec![holes::Hole {
+                        id: request,
+                        node: t::NodeId(1),
+                        callee: name.into(),
+                    }],
+                )
+            } else {
+                (app(c("inner", &[]), bound(0)), vec![])
+            };
+            env.logic_fns.insert(
+                name.into(),
+                LogicDef {
+                    ty: pi(var("type"), var("proposition")),
+                    value: lam(var("type"), body),
+                    holes: requests,
+                    proof_sites: None,
+                    adapter: None,
+                    fuel: None,
+                    elided: false,
+                    opaque: false,
+                    constant: false,
+                    arity: 1,
+                    recursive: false,
+                    level: 1,
+                },
+            );
+        }
+        let tys = Types::new(&env, &d);
+        let mut scope = Scope::new(&[], &[], &[]);
+        scope.holes = Some(vec![]);
+        for i in 0..2 {
+            let node = t::NodeId(20 + i);
+            let mut call = app(c("wrapper", &[]), c("Stake", &[]));
+            tys.specialize_scoped(&mut call, 16, &mut Some((node, &mut scope)))
+                .unwrap();
+            let slot = &scope.holes.as_ref().unwrap()[i as usize];
+            assert_eq!((slot.id, slot.node), (holes::request(i, None), node));
+            assert!(!holes::constants(&call).contains("inner"));
+        }
+    }
 
     #[test]
     fn opening_twice_separates_requests_and_preserves_proof_modes() {

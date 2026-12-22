@@ -3034,7 +3034,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
 /// None, Some(A) }` when `generic`.
-fn logical_adt(generic: bool) -> t::TypedDecl {
+pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
     let mut b = B::default();
     let (path, kind) = if generic {
         let a = b.ty(t::Ty::Param("A".into()));
