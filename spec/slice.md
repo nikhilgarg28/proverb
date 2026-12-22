@@ -665,11 +665,19 @@ pub fn strip_circumfix<T: PartialEq>(
 
 ### Bulk writes
 
-Both operations preserve length and accept empty slices. The proof for
-each loop covers every element before the cursor. A write extends that
-prefix by one and leaves every earlier position unchanged. `fill` copies
+All four operations preserve length and accept empty slices. The copy,
+clone and constant fill proofs cover every element before the cursor.
+A write extends that prefix by one and leaves earlier positions unchanged. `fill` copies
 one value into each cell. `copy_from_slice` requires equal lengths and
 copies each source element to the same index in the destination.
+
+`clone_from_slice` calls `Clone::clone` on each source element in order.
+The destination receives the same logical models. Snapshots can differ.
+`fill_with` calls `Produce::produce` once per destination element in order,
+borrowing the producer and its required permission. An empty slice causes
+no calls. `Produce` specifies no relation on returned models, so the
+postcondition guarantees length only. The replaced values in both
+operations must be discardable.
 
 ```
 pub fn fill<T: Copy + Model>(s: &mut [T], value: T)
@@ -684,6 +692,17 @@ pub fn copy_from_slice<T: Copy + Model>(s: &mut [T], src: &[T])
         @(final!(s).len() === s.len()),
         @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
     )
+
+pub fn clone_from_slice<T: Clone>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+
+pub fn fill_with<T, F: Produce<Output = T>>(s: &mut [T], f: &mut F)
+    needs(&F::Needs)
+    gives(@(final!(s).len() === s.len()))
 ```
 
 ## Using the element indexing traits
@@ -1400,6 +1419,10 @@ four mutable chunk operations and compares all five cells after release.
 The proof tests check length and restoration at a generic call site and
 reject a claim that an exclusive prefix cannot change its parent.
 
+The non-Copy reference clones and generates values in each of the 21
+subranges of five elements. It checks the source, every destination cell
+after both operations and the producer call count.
+
 The permutation reference checks 21 exchanges between slices and 112
 rotations of copyable elements. For non-Copy records it checks six
 exchanges between slices, nine pairs of indices, eight rotations, a
@@ -1412,11 +1435,11 @@ derive selected output values directly from the public contracts.
 ### Parity inventory
 
 Of 96 stable safe general-purpose methods defined in Rust's core slice
-sources, 74 have equivalents under the conventions above. Swaps, reversal
-and rotations accept non-Copy elements. Filling still requires `Copy`.
+sources, 76 have equivalents under the conventions above. Swaps, reversal
+and rotations accept non-Copy elements. Constant `fill` requires `Copy`.
 Eight return slices with exact lengths. Two more support whole-slice fixed
 widths through logical arguments.
-The other 12 are outstanding.
+The other 10 are outstanding.
 Count each method once, regardless of overloads or Proverb helpers.
 
 | Coverage or missing family | Count | Rust methods |
@@ -1432,7 +1455,7 @@ Count each method once, regardless of overloads or Proverb helpers.
 | Equality scans with witnesses | 8 | `contains`, `starts_with`, `ends_with`, `strip_prefix`, `strip_suffix`, `strip_circumfix`, `trim_prefix`, `trim_suffix` |
 | Ordering and search | 7 | `binary_search`, `binary_search_by`, `binary_search_by_key`, `is_sorted`, `is_sorted_by`, `is_sorted_by_key`, `partition_point` |
 | Verified bulk writes | 7 | `swap_with_slice`, `rotate_left`, `rotate_right`, `copy_within`, `reverse`, `fill`, `copy_from_slice` |
-| Remaining bulk writes | 2 | `fill_with`, `clone_from_slice` |
+| Generated and cloned writes | 2 | `fill_with`, `clone_from_slice` |
 | Unstable sorting | 3 | `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key` |
 | Selection | 3 | `select_nth_unstable`, `select_nth_unstable_by`, `select_nth_unstable_by_key` |
 | Rebinding a handle slot | 6 | `split_off`, `split_off_mut`, `split_off_first`, `split_off_first_mut`, `split_off_last`, `split_off_last_mut` |
@@ -1477,7 +1500,6 @@ allocation-library methods. The latter include `sort`, `sort_by`,
 | P0 | Arbitrary disjoint mutable selections | Generalize the checked pairs and triples to a collection of arbitrary length with pairwise separation and restoration. |
 | P0 | Stronger iterator contracts | Relate yielded groups and the remaining view to the original contents. Express progress and restoration through the iterator interface. |
 | P1 | `from_ref`, `from_mut`, array views, fixed-size chunks and flattening | Borrow conversion, shape equality, stable returned descriptors and write-back for mutable views. |
-| P1 | Generated fill, clone | Track initialization and ownership of each replaced value. |
 | P1 | Ordering proofs | Relate user callbacks to logical ordering laws for comparison and key variants. |
 | P1 | Selection performance | Replace the full sort with linear-time partitioning while preserving the contracts. |
 | P2 | Cached-key sort, owned conversion, repeat, concatenation and join | Fallible allocation and initialized-prefix guarantees from the owning container. |
