@@ -103,6 +103,83 @@ fn insert_cell<T: ?Discard, a: Loc, n: Nat>(
     init_next(p, g, i, k, x)
 }
 
+// Growing keeps the old live prefix and creates at least one spare cell.
+logic fn growth_bounds(k: Nat, len: Nat, c: Nat, old: Nat, m: Nat, cap: Nat,
+    counted: @(k === len), fits: @(len <= old), capped: @(c === old),
+    grown: @(old < cap), capacity: @(m === cap))
+    -> @(k <= c && k < m && len <= cap)
+{
+    _
+}
+
+fn room_after_growth(k: Nat, len: usize, c: Nat, old: usize, m: Nat, cap: usize,
+    counted: @(k === len), fits: @(len <= old), capped: @(c === old),
+    grown: @(old < cap), capacity: @(m === cap))
+    -> (same: usize, spare: Nat)
+    gives(@(k <= c), @(k < m), @(same <= cap), @(k === same), @(m === k + spare))
+{
+    let bounds = growth_bounds(k, len, c, old, m, cap, counted, fits, capped, grown, capacity);
+    let live: @(k <= c) = _;
+    let room: @(k < m) = _;
+    let bound: @(len <= cap) = _;
+    let spare: Nat = logical::to_nat(m - k);
+    let split: @(m === k + spare) = _;
+    (len, spare)
+}
+
+logic fn moved_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>,
+    before: List<Snap<Slot<T>>>, after: List<Snap<Slot<T>>>, k: Nat,
+    src: @(xs === before), dst: @(after === ys),
+    moved: @(logical::take(ys, k) === logical::take(xs, k)))
+    -> @(logical::take(after, k) === logical::take(before, k))
+{
+    rewrite after => ys by dst;
+    rewrite before => xs by logical::sym(src);
+    moved
+}
+
+fn move_run<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
+    src: Ptr<T>, dst: Ptr<T>, count: usize, run: LiveRun<T, a, n, k>,
+    fresh: Grants<T, b, m, FULL>, source_at: @(src.loc() === a), dest_at: @(dst.loc() === b),
+    counted: @(k === count), fits: @(k <= n), room: @(k < m),
+    free: @(every_is(fresh.slots, snap!(Slot::Uninit))))
+    -> (old: Grants<T, a, n, FULL>, out: LiveRun<T, b, m, k>)
+    gives(@(every_is(old.slots, snap!(Slot::Uninit))),
+        @(LiveRun::elems(snap!(out)) === LiveRun::elems(snap!(run))))
+{
+    let before = snap!(run);
+    let source = unpack_run(run);
+    let prior = snap!(source);
+    let src_eq: @(prior.slots === before.cells.slots) = _;
+    let (old, cells) = relocate(src, dst, count, k, source, fresh);
+    let after = snap!(cells);
+    let moved: @(logical::take(after.slots, k) === logical::take(prior.slots, k)) = _;
+    let full = same_live<T>(logical::take(after.slots, k), logical::take(prior.slots, k), moved, _);
+    let result = pack_run(cells, k, full, _);
+    let packed = snap!(result);
+    let kept = moved_prefix<T>(prior.slots, after.slots, before.cells.slots,
+        packed.cells.slots, k, src_eq, _, moved);
+    let contents = same_values<T>(logical::take(packed.cells.slots, k),
+        logical::take(before.cells.slots, k), kept);
+    (old, result)
+}
+
+logic fn aligned_for(align: Nat, required: Nat, got: Nat,
+    measured: @(align === required), allocated: @(got >= align))
+    -> @(required <= got)
+{
+    rewrite required => align by logical::sym(measured);
+    allocated
+}
+
+logic fn measured_bytes(cap: Nat, width: Nat, sz: Nat, size: Nat,
+    measured: @(width === sz), product: @(size === cap * width))
+    -> @(size === cap * sz)
+{
+    rewrite sz => width by logical::sym(measured);
+    product
+}
+
 logic fn grown_bytes(c: Nat, cap: Nat, sz: Nat, size: Nat, n: Nat,
     eq: @(c === cap), product: @(size === cap * sz), allocated: @(n === size))
     -> @(c * sz === n)
@@ -358,13 +435,6 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         LiveRun::length(v.run, v.spare, v.split)
     }
 
-    logic fn same_elements(x: Snap<Self>, y: Snap<Self>,
-        same: @(logical::take(x.run.cells.slots, x.l) === logical::take(y.run.cells.slots, y.l)))
-        -> @(Self::elems(x) === Self::elems(y))
-    {
-        same_values<T>(logical::take(x.run.cells.slots, x.l), logical::take(y.run.cells.slots, y.l), same)
-    }
-
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
         if size_of<T>() == 0 {
             let max = usize::MAX;
@@ -445,6 +515,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let capped: @(me.c === self.cap) = carry(me.capped);
         let ok = below_capacity(self.len, self.cap, me.l, me.c, counted, capped);
         if ok {
+            let unchanged = same_prefix(Self::elems(me));
             return ok;
         }
         self.grow()
@@ -552,10 +623,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
         let me = snap!(self);
         let zero = zero_length(Self::elems(me), me.l, Self::elems_len(me), _);
-        let free = empty_slots(me.run.cells.slots, me.l, snap!(Slot::Uninit), zero, me.run.empty);
-        let Vec { ptr, a: _a, at, cap, c: _c, capped, run, n: _n,
+        let Vec { ptr, a: _a, at, cap, l, c: _c, capped, run, n: _n,
             sized, rest, carved, ticket, from, .. } = self;
-        let LiveRun { cells, .. } = run;
+        let LiveRun { cells, empty, .. } = run;
+        let free = empty_slots(cells.slots, l, snap!(Slot::Uninit), _, empty);
         Self::give_back(ptr, at, cap, cells, rest, ticket, capped, sized, from, carved, free)
     }
 
@@ -586,27 +657,51 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
         )
     {
-        let (size, product): (size: usize, product: @(size === cap * layout_size<T>())) =
-            match cap.checked_mul(size_of<T>()) {
-            Some(s) => (s, _),
-            None => return false,
-        };
+        let width = size_of<T>();
+        let measured: @(width === layout_size<T>()) = _;
+        match cap.checked_mul(width) {
+            Some(size) => {
+                let product = measured_bytes(cap, width, layout_size<T>(), size, measured, _);
+                self.reserve_bytes(cap, size)
+            }
+            None => false,
+        }
+    }
+
+    fn reserve_bytes(&mut self, cap: usize, size: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A, @(self.cap < cap), @(size === cap * layout_size<T>()))
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
+        )
+    {
         // Synthetic zero-byte buffers never go through Allocator::alloc.
-        // In particular a full zero-sized Vec has no larger capacity.
         if size == 0 {
             return false;
         }
         let align = align_of<T>();
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
-        let (a, n, block, h): (
-            a: Loc,
-            n: Nat,
-            block: Raw<a, n>,
-            h: @(n === size && block.ticket.issuer() === A::id() && block.bytes.align() >= align),
-        ) = match alloc.alloc(size, align) {
-            Some((a, n, block, h)) => (a, n, block, _),
-            None => return false,
-        };
+        match alloc.alloc(size, align) {
+            Some((a, n, block, h)) => {
+                let allocation = snap!(block);
+                let enough = aligned_for(align, layout_align<T>(), Bytes::align(allocation.bytes), _, _);
+                self.move_into(cap, size, a, n, block);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // From here on there is no failure path. Keep the whole allocation
+    // together until its existential indices are in scope.
+    fn move_into(&mut self, cap: usize, size: usize, a: Loc, n: Nat, block: Raw<a, n>)
+        needs(alloc: &mut A, @(self.cap < cap), product: @(size === cap * layout_size<T>()),
+            @(n === size), @(layout_align<T>() <= block.bytes.align()), @(block.ticket.issuer() === A::id()))
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(snap!(final!(self)).l < snap!(final!(self)).c),
+        )
+    {
         let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
         let ptr: Ptr<T> = raw.cast();
         let capacity: Nat = as_count(cap);
@@ -614,26 +709,23 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let bytes_fit = grown_bytes(capacity, cap, layout_size<T>(), size, n, capped, product, _);
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
-        let me = snap!(self);
-        let len = self.len;
-        let spare: Nat = logical::to_nat(capacity - me.l);
-        let source = unpack_run(self.run);
-        let (old, cells) = relocate(self.ptr, ptr, len, me.l, source, fresh);
-        let same: @(logical::take(cells.slots, me.l) === logical::take(me.run.cells.slots, me.l)) = _;
-        let full = same_live<T>(logical::take(cells.slots, me.l), logical::take(me.run.cells.slots, me.l), same, me.run.full);
-        Self::give_back(self.ptr, me.at, self.cap, old, self.rest, self.ticket, me.capped, me.sized, me.from, me.carved, _);
+        let owned = self;
+        let Vec { ptr: src, a: _old_addr, at: prior_at, len, cap: old_cap, fits: old_fits,
+            l, counted, c, capped: old_capped, run: prior, n: _old_n, sized: old_size,
+            rest: old_rest, carved: old_carved, ticket: old_ticket, from: old_from, .. } = owned;
+        let (len, spare) = room_after_growth(l, len, c, old_cap, capacity, cap,
+            counted, old_fits, old_capped, _, capped);
+        let counted: @(l === len) = _;
+        let (old, run) = move_run(src, ptr, len, prior, fresh, prior_at, at, counted, _, _, _);
+        Self::give_back(src, prior_at, old_cap, old, old_rest, old_ticket, old_capped, old_size, old_from, old_carved, _);
         let sized = logical::sym(bytes_fit);
-        let run = pack_run(cells, me.l, full, _);
-        let v = Vec {
+        self = Vec {
             ptr, a, at, len, cap, fits: _,
-            l: me.l, counted: me.counted, c: capacity, capped,
+            l, counted, c: capacity, capped,
             spare, split: _,
             run, n, sized,
             rest, carved: _, ticket, from: _,
         };
-        let kept = Self::same_elements(snap!(v), me, same);
-        self = v;
-        true
     }
 
     // Gives back a block whose `cap` cells are all empty: to the allocator,
