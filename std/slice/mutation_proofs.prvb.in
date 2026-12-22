@@ -4,7 +4,7 @@ logic fn flip_bound(n: Nat, i: Nat, m: Nat, e: @(n === m), b: @(i < m)) -> @(i <
     b
 }
 
-fn swapped<T: Copy + Model>(a: &mut [T], b: &mut [T])
+fn swapped<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
     needs(@(a.len() === b.len()))
     gives(
         @(final!(a).len() === a.len()),
@@ -143,4 +143,17 @@ fn gap_lengths<T: ?Discard>(s: &mut [T], a: usize, b: usize, c: usize, d: usize)
     let (right, left) = &mut get_two_ranges_mut(&mut s, c, d, a, b);
     let _first: @(right.len() + c === d) = _;
     let _second: @(left.len() + a === b) = _;
+}
+
+fn replace_owned<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
+    needs(@(i < s.len()))
+    gives(
+        @(old === s[i]),
+        @(final!(s) === s.update(i, x)),
+        @(final!(s).len() === s.len()),
+        @(final!(s)[i] === x),
+        @(forall |j: Nat| j < s.len() ==> !(j === i) ==> final!(s)[j] === s[j]),
+    )
+{
+    replace(&mut s, i, x)
 }

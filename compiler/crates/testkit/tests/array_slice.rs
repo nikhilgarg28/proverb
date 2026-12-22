@@ -768,3 +768,21 @@ fn prefix<T: ?Discard>(s: &[T], i: usize)
         assert!(litmus::report(&bad).all().any(|e| e.code == "P0312"));
     }
 }
+
+#[test]
+fn reading_an_array_after_moving_a_record_out_of_a_slice() {
+    // Searching for the bounds of the second read also sees the equation
+    // for the old record. Reducing its fields used to overflow the stack.
+    let source = r#"
+use std::slice::replace;
+struct Parcel { value: u32 }
+fn check() -> bool {
+    let mut a = [Parcel { value: 1 }, Parcel { value: 2 }];
+    let old = replace(&mut a[..], 1, Parcel { value: 39 });
+    old.value == 2 && a[0].value == 1 && a[1].value == 39
+}
+"#;
+    let report = proverb_testkit::litmus::report(source);
+    let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

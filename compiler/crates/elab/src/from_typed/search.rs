@@ -4572,7 +4572,7 @@ impl<'p> CtorValue<'p> {
     }
 }
 
-/// `t` with its head reduced (no unfolding) and its arguments in turn:
+/// Reduce application children before their head (no unfolding):
 /// a field of a value read back from its encoding (`PSigma.fst (..)`).
 fn reduced(
     k: &c::kernel::Kernel<'_>,
@@ -4580,11 +4580,14 @@ fn reduced(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> c::TmTree {
-    let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
-    match t {
-        c::TmTree::App { f, a } => c::tree::app(reduced(k, st, l, &f), reduced(k, st, l, &a)),
-        t => t,
-    }
+    // Recurse on the original syntax only. Reducing an open arithmetic
+    // expression may expose one successor per unit of a machine bound.
+    // Descending into the new argument would materialize the whole chain.
+    let c::TmTree::App { f, a } = t else {
+        return reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
+    };
+    let app = c::tree::app(reduced(k, st, l, f), reduced(k, st, l, a));
+    reduce_head(k, st, l, &app).unwrap_or(app)
 }
 
 /// Whether `t` names a variable bound outside it.

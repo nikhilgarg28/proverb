@@ -23,4 +23,15 @@ fn main() {
             }
         }
     }
+    struct Parcel(u32);
+    for lo in 0..=2 {
+        for hi in lo..=2 {
+            let mut a = [Parcel(3), Parcel(5)];
+            let mut b = [Parcel(7), Parcel(11)];
+            a[lo..hi].swap_with_slice(&mut b[lo..hi]);
+            let [Parcel(p), Parcel(q)] = a;
+            let [Parcel(r), Parcel(s)] = b;
+            println!("owned_swap {lo} {hi} {p} {q} {r} {s}");
+        }
+    }
 }

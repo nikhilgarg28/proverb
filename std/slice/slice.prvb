@@ -505,7 +505,7 @@ pub fn try_set<T>(s: &mut [T], i: usize, x: T) -> (ok: bool)
     false
 }
 
-pub fn replace<T: Copy>(s: &mut [T], i: usize, x: T) -> (old: T)
+pub fn replace<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
     needs(@(i < s.len()))
     gives(
         @(old === s[i]),
@@ -515,8 +515,8 @@ pub fn replace<T: Copy>(s: &mut [T], i: usize, x: T) -> (old: T)
         @(forall |j: Nat| j < s.len() ==> !(j === i) ==> final!(s)[j] === s[j]),
     )
 {
-    let old = s[i];
     let cell = &mut at_mut(&mut s, i);
+    let old = cell;
     cell = x;
     old
 }
@@ -2595,7 +2595,7 @@ logic fn exchange_result<T: Logical + Copy, M: Logical + Copy>(
     |k, b| congr(filled(k, _, _, b), f)
 }
 
-pub fn swap_with_slice<T: Copy + Model>(a: &mut [T], b: &mut [T])
+pub fn swap_with_slice<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
     needs(@(a.len() === b.len()))
     gives(
         @(final!(a).len() === a.len()),
@@ -2649,22 +2649,22 @@ pub fn swap_with_slice<T: Copy + Model>(a: &mut [T], b: &mut [T])
         let a_before: List<Snap<T>> = snapshots<T>(snap!(a));
         let a_bound: @(i < length(a_before)) =
             flip_bound(length(a_before), model!(i), model!(n), al, live);
-        let a_cell = a[i];
-        let a_value: Snap<T> = snap!(a_cell);
-        let a_read: @(a_value === read_at(a_before, i, a_bound)) = _;
+        let a_value = read_at(a_before, model!(i), a_bound);
         let a_old: @(i < length(a0)) = flip_bound(length(a0), model!(i), model!(n), _, live);
-        let a_source: @(a_value === read_at(a0, i, a_old)) =
-            trans(a_read, a_rest(model!(i), _, a_bound, a_old));
+        let a_source: @(a_value === read_at(a0, i, a_old)) = a_rest(model!(i), _, a_bound, a_old);
         let b_before: List<Snap<T>> = snapshots<T>(snap!(b));
         let b_bound: @(i < length(b_before)) =
             flip_bound(length(b_before), model!(i), model!(n), bl, live);
-        let b_cell = b[i];
-        let b_value: Snap<T> = snap!(b_cell);
-        let b_read: @(b_value === read_at(b_before, i, b_bound)) = _;
+        let b_value = read_at(b_before, model!(i), b_bound);
         let b_old: @(i < length(b0)) = flip_bound(length(b0), model!(i), model!(n), _, live);
-        let b_source: @(b_value === read_at(b0, i, b_old)) =
-            trans(b_read, b_rest(model!(i), _, b_bound, b_old));
-        a[i] = b_cell;
+        let b_source: @(b_value === read_at(b0, i, b_old)) = b_rest(model!(i), _, b_bound, b_old);
+        {
+            let ax = &mut a[i];
+            let bx = &mut b[i];
+            let tmp = ax;
+            ax = bx;
+            bx = tmp;
+        }
         a_size = _;
         let a_next: @(
             forall |k: Nat|
@@ -2682,7 +2682,6 @@ pub fn swap_with_slice<T: Copy + Model>(a: &mut [T], b: &mut [T])
                             read_at(snapshots<T>(snap!(a)), k, u) === read_at(a0, k, v)
         ) =
             untouched_suffix(a_before, a0, model!(i), b_value, _, a_rest);
-        b[i] = a_cell;
         b_size = _;
         let b_next: @(
             forall |k: Nat|

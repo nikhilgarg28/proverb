@@ -80,4 +80,11 @@ fn main() {
             }
         }
     }
+    struct Parcel(u32);
+    for i in 0..3 {
+        let mut data = [Parcel(11), Parcel(22), Parcel(33)];
+        let old = std::mem::replace(&mut data[i], Parcel(67));
+        let [Parcel(a), Parcel(b), Parcel(c)] = data;
+        println!("{i} {} {a} {b} {c}", old.0);
+    }
 }

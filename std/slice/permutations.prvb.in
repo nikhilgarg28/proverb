@@ -65,3 +65,24 @@ fn rotation_case(
     }
     a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
 }
+
+struct Parcel {
+    value: u32,
+}
+
+fn owned_swap(lo: usize, hi: usize, p: u32, q: u32, r: u32, s: u32) -> bool {
+    let mut a = [Parcel { value: 3 }, Parcel { value: 5 }];
+    let mut b = [Parcel { value: 7 }, Parcel { value: 11 }];
+    if lo > hi || hi > 2 {
+        return false;
+    }
+    {
+        let first = &mut a[lo..hi];
+        let second = &mut b[lo..hi];
+        if first.len() != second.len() {
+            return false;
+        }
+        swap_with_slice(&mut first, &mut second);
+    }
+    a[0].value == p && a[1].value == q && b[0].value == r && b[1].value == s
+}

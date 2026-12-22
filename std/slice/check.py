@@ -293,6 +293,8 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 """
 
 REJECT = [
+    "fn bad<T: ?Discard>(s: &mut [T], x: T) -> T { replace(&mut s, 0, x) }",
+    "fn bad<T: ?Discard>(s: &mut [T], x: T) -> T needs(@(0 < s.len())) gives(@(final!(s) === s)) { replace(&mut s, 0, x) }",
     "fn bad(s: &mut [u32]) needs(@(0 < s.len())) { let (x,y) = &mut get_two_mut(&mut s,0,0); x = y; }",
     "fn bad(s: &mut [u32]) needs(@(2 <= s.len())) { let (x,y,z) = &mut get_three_mut(&mut s,0,1,0); x = z; }",
     "fn bad(s: &mut [u32]) needs(@(3 <= s.len())) { let (a,b) = &mut get_two_ranges_mut(&mut s,0,2,1,3); }",
@@ -439,8 +441,8 @@ def parity(tmp, stem="reference"):
                     "-o", oracle], check=True)
     rows = subprocess.check_output([oracle], text=True).splitlines()
     expected_rows = {
-        "reference": 30, "mutable": 51, "views": 40, "search": 76,
-        "updates": 42, "traversal": 45, "permutations": 133,
+        "reference": 30, "mutable": 54, "views": 40, "search": 76,
+        "updates": 42, "traversal": 45, "permutations": 139,
         "overlap": 91, "fixed": 21, "ordering": 102, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:
@@ -464,7 +466,7 @@ def parity(tmp, stem="reference"):
         program += "\nfn main() -> u32 {\n"
         calls = (
             ["endpoints("] + ["indexed("] * 5
-            + ["exchange("] * 9 + ["watched("] * 6 + ["run_cut("] * 30
+            + ["exchange("] * 9 + ["watched("] * 6 + ["run_cut("] * 30 + ["owned("] * 3
         )
     else:
         program = (ROOT / "std/slice/parity.prvb.in").read_text()
