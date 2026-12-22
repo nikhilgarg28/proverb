@@ -55,8 +55,23 @@ impl ReportWrapper {
     }
 }
 
-/// The wrappers of each file of the package being compiled, in order.
-pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
+/// Checked test bridges belong to the selected crate, which can be std
+/// itself when the only client is the process harness.
+#[derive(Default)]
+pub struct ReportWrappers {
+    standard: bool,
+    pub files: Vec<Vec<ReportWrapper>>,
+}
+
+impl ReportWrappers {
+    fn package(&self, world: &proverb_resolve::World) -> proverb_resolve::PackageId {
+        if self.standard {
+            world.std.expect("test --std loaded the standard library")
+        } else {
+            world.root_package()
+        }
+    }
+}
 
 /// The wrappers of the world's file `file`: none unless it is a file of
 /// the package being compiled, whose files follow the standard library's.
@@ -65,13 +80,13 @@ fn wrappers_of<'a>(
     world: &proverb_resolve::World,
     file: usize,
 ) -> &'a [ReportWrapper] {
-    let root = world.root_package();
+    let root = wrappers.package(world);
     let in_root = |f: &proverb_resolve::File| world.module(f.module).package == root;
     let Some(first) = world.files.iter().position(in_root) else {
         return &[];
     };
     match world.files.get(file) {
-        Some(f) if in_root(f) => wrappers.get(file - first).map_or(&[], Vec::as_slice),
+        Some(f) if in_root(f) => wrappers.files.get(file - first).map_or(&[], Vec::as_slice),
         _ => &[],
     }
 }
@@ -164,7 +179,10 @@ pub fn add_report_wrappers(
         }
         wrappers.push(module_wrappers);
     }
-    Ok(wrappers)
+    Ok(ReportWrappers {
+        standard: input.source.standard,
+        files: wrappers,
+    })
 }
 
 pub fn wrapper_failure(
@@ -235,7 +253,7 @@ pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32]
     let mut key = blake3::Hasher::new();
     let world = &resolved.world;
     for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != world.root_package() {
+        if world.module(file.module).package != wrappers.package(world) {
             continue;
         }
         for item in file
@@ -276,7 +294,7 @@ pub fn discover(
         .files
         .iter()
         .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == world.root_package())
+        .filter(|(_, f)| world.module(f.module).package == wrappers.package(world))
     {
         let wrappers = wrappers_of(wrappers, world, file_id);
         for node in file
@@ -402,7 +420,7 @@ impl HarnessOptions {
         wrappers: &ReportWrappers,
         world: &proverb_resolve::World,
     ) -> Vec<(proverb_resolve::FileId, u32)> {
-        if self.filters.is_empty() || wrappers.is_empty() || self.no_run {
+        if self.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
             return vec![];
         }
         let mut roots = Vec::new();
@@ -410,8 +428,8 @@ impl HarnessOptions {
             .files
             .iter()
             .enumerate()
-            .filter(|(_, f)| world.module(f.module).package == world.root_package());
-        for ((i, file), wrappers) in files.zip(wrappers) {
+            .filter(|(_, f)| world.module(f.module).package == wrappers.package(world));
+        for ((i, file), wrappers) in files.zip(&wrappers.files) {
             let module = world.module(file.module);
             let file_id = proverb_resolve::FileId(i as u32);
             for wrapper in wrappers {
@@ -466,6 +484,7 @@ impl HarnessOptions {
 
 const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS OPTIONS]
 \
+  --std                         test the checkout’s std/lib.prvb
   -p NAME | --workspace         select packages
 \
   --lib | --bin NAME | --test NAME
@@ -491,6 +510,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     let mut flags = HarnessOptions::default();
     let mut build = Vec::new();
     let mut integration = None;
+    let mut standard = false;
     let args: Vec<_> = args
         .iter()
         .flat_map(|arg| {
@@ -506,6 +526,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--" => break,
+            "--std" => standard = true,
             "--no-run" => flags.no_run = true,
             "--session" => {
                 flags.session = true;
@@ -603,6 +624,30 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     if integration.is_some() && (options.lib || options.bin.is_some()) {
         return Err("select one target with --lib, --bin or --test".into());
     }
+    if standard {
+        if flags.session
+            || integration.is_some()
+            || options.lib
+            || options.bin.is_some()
+            || options.manifest.is_some()
+            || options.workspace
+            || !options.packages.is_empty()
+            || !options.cfg.is_empty()
+            || !options.features.is_empty()
+            || !options.default_features
+        {
+            return Err("--std selects the standard library alone and cannot take package, feature, cfg or session options".into());
+        }
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let root = cwd
+            .ancestors()
+            .map(|dir| dir.join("std"))
+            .find(|dir| dir.join("lib.prvb").is_file())
+            .ok_or("test --std needs a checkout containing std/lib.prvb")?;
+        options.standard = Some(root);
+        options.lib = true;
+        options.test_build = true;
+    }
     options.integration = integration;
     Ok((options, flags))
 }
@@ -654,6 +699,20 @@ fn run(
     mut live: Option<&mut session::Session<'_>>,
 ) -> Result<bool> {
     let mut inputs = Vec::new();
+    if let Some(directory) = &options.standard {
+        let loaded = pipeline::load(options, timings, &mut inputs, None)?;
+        return run_loaded(
+            vec![(
+                loaded,
+                options.clone(),
+                directory.parent().unwrap().to_owned(),
+            )],
+            flags,
+            timings,
+            None,
+            None,
+        );
+    }
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
             903,
@@ -735,6 +794,17 @@ fn run(
             pending.push((loaded, config, directory));
         }
     }
+    drop(growth);
+    run_loaded(pending, flags, timings, live, library)
+}
+
+fn run_loaded(
+    mut pending: Vec<(pipeline::Loaded, Options, PathBuf)>,
+    flags: &HarnessOptions,
+    timings: &mut Timings,
+    mut live: Option<&mut session::Session<'_>>,
+    library: Option<std::cell::OnceCell<LibraryInstances>>,
+) -> Result<bool> {
     let mut plans = Vec::with_capacity(pending.len());
     for (loaded, config, directory) in &mut pending {
         let checked = check(
@@ -748,7 +818,6 @@ fn run(
         )?;
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
-    drop(growth);
     drop(library);
     let count = plans
         .iter()

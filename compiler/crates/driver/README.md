@@ -648,3 +648,15 @@ untouched and return 1 if changes are needed. Success returns 0. Errors
 return 2 and leave the affected file alone. Other files can still be formatted.
 
 See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
+
+## Standard library tests
+
+From the checkout or any subdirectory, `proverb test --std` loads
+`std/lib.prvb` from the nearest checkout with `cfg(test)` enabled.
+The compiler provides foundation. No package manifest is needed.
+Use `proverb test --std -- --list` to discover names and
+`proverb test --std FILTER -- --require-match` to run a selection.
+The command uses the usual test harness and accepts `--release`.
+Package selection, custom configuration, features and live sessions
+are unavailable for this target. Build and check retain `--std DIR`
+for selecting a replacement library.

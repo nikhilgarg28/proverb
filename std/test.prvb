@@ -68,3 +68,6 @@ pub fn expect(condition: bool) -> TestResult {
         Err(TestFailure { code: 1u32 })
     }
 }
+
+#[cfg(test)]
+mod tests;
