@@ -294,6 +294,57 @@ fn the_printer_agrees_with_the_model_on_every_program() {
     );
 }
 
+/// Float bits preserve the bounded word itself. A signed, size-dependent
+/// or differently sized operand cannot obtain that equality.
+#[test]
+fn float_bits_preserve_only_the_matching_word() {
+    use super::check::prim_value;
+    use super::kernel::Kernel;
+    use super::{Intrinsic, Ty};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    for width in [32, 64] {
+        let f = Ty::Float { width };
+        let bits = Ty::Int {
+            width,
+            signed: false,
+            size: false,
+        };
+        for (src, dst) in [(&bits, &f), (&f, &bits)] {
+            let l = [("x".to_string(), k.snap(&mut st, src))];
+            let snap = k.snap(&mut st, dst);
+            let v =
+                prim_value(&mut st, Intrinsic::FloatBits, &[], &[("x", src)], dst, &[]).unwrap();
+            assert_eq!(v, super::tree::id(&mut st, &super::tree::var("x")));
+            assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()));
+        }
+        for wrong in [
+            Ty::Int {
+                width,
+                signed: true,
+                size: false,
+            },
+            Ty::Int {
+                width,
+                signed: false,
+                size: true,
+            },
+            Ty::Int {
+                width: 96 - width,
+                signed: false,
+                size: false,
+            },
+        ] {
+            for (src, dst) in [(&wrong, &f), (&f, &wrong)] {
+                assert!(
+                    prim_value(&mut st, Intrinsic::FloatBits, &[], &[("x", src)], dst, &[])
+                        .is_none()
+                );
+            }
+        }
+    }
+}
+
 /// The snapshot a proved unsigned operation gives for its result is well
 /// typed: its fit follows from the proof parameter, at every width.
 #[test]

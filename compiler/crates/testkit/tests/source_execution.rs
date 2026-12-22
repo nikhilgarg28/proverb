@@ -18,6 +18,11 @@ fn moving_a_logical_predicate_and_restoring_a_proof_keeps_the_word() {
 }
 
 #[test]
+fn float_bits_carry_ghost_predicates_and_preserve_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/float-ghost-cast.prvb"));
+}
+
+#[test]
 fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }

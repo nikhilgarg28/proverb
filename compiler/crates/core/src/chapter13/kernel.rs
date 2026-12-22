@@ -3147,6 +3147,11 @@ impl<'p> Kernel<'p> {
     fn shape_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
         let scalar = |st: &mut Store, t: Tm| Some(mk::scalar(st, t));
         match t {
+            // Bit equality observes all payloads, including signed zero.
+            Ty::Float { width } => {
+                let bits = int_ty(st, *width, false);
+                scalar(st, bits)
+            }
             Ty::Bool => {
                 let b = bool_ty(st);
                 scalar(st, b)
@@ -3322,6 +3327,7 @@ impl<'p> Kernel<'p> {
     fn model_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
+            Ty::Float { width } => Some(int_ty(st, *width, false)),
             Ty::Bool => Some(bool_ty(st)),
             Ty::Tuple { elems, .. } if elems.is_empty() => Some(unit_ty(st)),
             Ty::Int { signed, .. } => Some(c(st, if *signed { "Int" } else { "Nat" }, &[])),

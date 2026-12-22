@@ -790,6 +790,10 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     else
       some (snap w false align (apps (c "Nat.le_trans") [align, .nat (2 ^ (w - 1)), .nat (cap w false),
         apps (c "And.right") [sizeFits, alignFits, fits], decided (2 ^ (w - 1)) (cap w false)]))
+  -- The signature checker restricts this to matching unsigned widths.
+  | .floatBits, [(a, .float w)], .int v false false
+  | .floatBits, [(a, .int v false false)], .float w =>
+    if w == v && (w == 32 || w == 64) then some (.var a) else none
   | .charFrom, [(a, .int 32 false false)], .char => do
     let [pf] := proofs | none
     some (charSnap (intModel 32 false a) (.var pf))
@@ -1941,6 +1945,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .char => some (.scalar charTy)
   | _, .tuple [] .. => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
+  -- A float snapshot observes its exact bits, including NaN payloads.
+  | _, .float w => some (.scalar (intTy w false))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .param a => some (.scalar (.var a))
   -- a pointer names its target's model type, its snapshot type where it
@@ -2008,6 +2014,7 @@ and model type. A type
 parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .char => some (c "Nat")
+  | _, .float w => some (intTy w false)
   | _, .bool => some boolTy
   | _, .tuple [] .. => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))

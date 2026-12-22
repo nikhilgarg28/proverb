@@ -674,6 +674,19 @@ impl<'a> Emit<'a> {
                 }
                 kind
             }
+            // These operations preserve the snapshot. As for a field,
+            // project the result's model only after reading the bits.
+            K::CallExpr | K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((
+                        crate::BuiltinOp::FloatFromBits | crate::BuiltinOp::FloatToBits,
+                        _
+                    ))
+                ) =>
+            {
+                return self.read(n);
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -1292,6 +1305,7 @@ impl<'a> Emit<'a> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Float(w) => t::Ty::Float { width: w as u32 },
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
             Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {

@@ -8989,6 +8989,26 @@ fn restore<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S,
     Live { bits, permission, lease, history, valid }
 }
 
+#[derive(!Discard)]
+struct LiveWord<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
+    word: f32,
+    permission: Holding<S, K, x>,
+    lease: Holding<U, L, y>,
+    history: S -> U -> Prop,
+    valid: @(word.to_bits() !== 0),
+}
+
+fn restore_word<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    input: Ticket<S, K, U, L, x, y>
+) -> (out: LiveWord<S, K, U, L, x, y>)
+    needs(valid: @(input.bits !== 0))
+    gives(@(out.word.to_bits() === input.bits), @(out.history === input.history))
+{
+    let Ticket { bits, permission, lease, history } = input;
+    let word = f32::from_bits(bits);
+    LiveWord { word, permission, lease, history, valid: _ }
+}
+
 fn main() {}
 "#;
     w.write("main.prvb", source);
@@ -8999,6 +9019,29 @@ fn main() {}
         "--loose",
         "main.prvb",
     ]));
+}
+
+#[test]
+fn reinterpreting_bits_does_not_supply_a_missing_destination_proof() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("empty")).unwrap();
+    w.write("empty/lib.prvb", "");
+    let source = include_str!("../../testkit/tests/source-runs/float-ghost-cast.prvb")
+        .replace("bits: 0x7fc01234u32", "bits: 0u32");
+    w.write("main.prvb", &source);
+    let rejected = w.run(&[
+        "check",
+        "--std",
+        w.0.join("empty").to_str().unwrap(),
+        "--loose",
+        "main.prvb",
+    ]);
+    assert!(!rejected.status.success());
+    let error = text(&rejected);
+    assert!(
+        error.contains("P0312") && error.contains("restore(input)"),
+        "{error}"
+    );
 }
 
 #[test]

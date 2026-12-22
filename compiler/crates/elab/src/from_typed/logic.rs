@@ -4505,6 +4505,7 @@ impl Types<'_> {
                 Ok(t_::int_ty(width, signed))
             }
             t::Ty::Bool => Ok(t_::bool_ty()),
+            t::Ty::Float { width } => Ok(t_::int_ty(*width, false)),
             // A character snapshot includes evidence of Unicode scalar validity.
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
@@ -4883,6 +4884,7 @@ impl Types<'_> {
             c::Ty::Bool => scalar(t_::bool_ty()),
             c::Ty::Tuple { elems, .. } if elems.is_empty() => scalar(t_::unit_ty()),
             c::Ty::Int { width, signed, .. } => scalar(t_::int_ty(*width, *signed)),
+            c::Ty::Float { width } => scalar(t_::int_ty(*width, false)),
             c::Ty::Param { name } => match sub.iter().find(|(p, _)| p == name) {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
@@ -5024,7 +5026,7 @@ impl Types<'_> {
             {
                 at
             }
-            t::Ty::Bool => at,
+            t::Ty::Bool | t::Ty::Float { .. } => at,
             // a pointer has no model: proofs see it by its snapshot
             // (`Kernel::model_of_ty`, `mach.model`)
             t::Ty::Ptr(_) => at,
@@ -5302,6 +5304,17 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            K::Cast { value, proof: None }
+                if matches!(
+                    (self.d.ty(value.ty), self.d.ty(e.ty)),
+                    (t::Ty::Float { width: 32 }, t::Ty::Int(t::IntTy::U32))
+                        | (t::Ty::Int(t::IntTy::U32), t::Ty::Float { width: 32 })
+                        | (t::Ty::Float { width: 64 }, t::Ty::Int(t::IntTy::U64))
+                        | (t::Ty::Int(t::IntTy::U64), t::Ty::Float { width: 64 })
+                ) =>
+            {
+                self.snapshot(value, s)
+            }
             K::Final(x) => self.final_snapshot(e, *x, s).map(|(_, at)| at),
             // a tuple's earlier component, bound where its later ones stand
             K::Local(x) if s.is_component(*x) => Ok(s.local_at(*x).expect("bound")),
@@ -8532,6 +8545,7 @@ impl Types<'_> {
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
             t::Ty::Bool => Ok(t_::c("Bool", &[])),
             t::Ty::Char => Ok(t_::c("Nat", &[])),
+            t::Ty::Float { width } => Ok(t_::int_ty(*width, false)),
             // as Core models it (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             // the list of the elements' models (`Kernel::model_of_ty`)
