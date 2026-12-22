@@ -1,6 +1,6 @@
 # 94. Proposed optimization hints
 
-[Proposed RFC 0094](../design/rfcs/0094-optimization-hints.md) proposes six
+[Proposed RFC 0094](../design/rfcs/0094-optimization-hints.md) proposes seven
 functions in `std::hint` and three declaration attributes. All examples
 in this chapter describe the proposal.
 
@@ -33,18 +33,21 @@ a proof obligation, a permission or the set of allowed observable behaviors.
 ## Ordinary calls
 
 r[hint.condition]
-`std::hint::likely` and `std::hint::unlikely` each take one `bool` by value
-and return it unchanged. They request a bias toward true and false
-respectively. Each evaluates its argument once. For a direct call resolved
-to either item, the facts available on the true and false paths are exactly
+The functions `likely`, `unlikely` and `unpredictable` in `std::hint` each
+take one `bool` by value, evaluate the argument once and return it unchanged.
+The first two request a bias toward true and false respectively. The third
+signals difficulty predicting the outcome without assigning a probability.
+All three can annotate an `if` condition or the first argument of `select`.
+An `if` still evaluates only its taken arm. For a direct call to any of
+these items, the facts available on the true and false paths are exactly
 those of the wrapped condition, including short-circuit consequences.
 Neither outcome is a fact before the branch. This transparency does not
 extend the scope of names or the lifetime of an access.
 
 r[hint.value]
-`std::hint::select_unpredictable<T: Copy>(c: bool, a: T, b: T) -> T`
-returns `a` when `c` is true and `b` otherwise. It requests selection
-suitable for a hard-to-predict condition. Both candidates are ordinary
+`std::hint::select<T: Copy>(c: bool, a: T, b: T) -> T`
+returns `a` when `c` is true and `b` otherwise. It requests value selection
+without a prediction. Both candidates are ordinary
 by-value arguments. All argument evaluations follow the normal call
 order and abort rules. `std::hint::black_box<T: Copy>(x: T) -> T`
 returns `x` and requests that optimization treat its input as consumed
@@ -63,14 +66,14 @@ argument evaluation or its checks.
 
 ## Public contracts
 
-All six functions require an import or qualification. Their public
+All seven functions require an import or qualification. Their public
 declarations have no needs block. The following gives blocks are part
 of the signatures. Here `r` names the result and `x` the sole input.
 
 | Function | Postcondition |
 |---|---|
-| likely, unlikely, black_box | `gives(@(r === x))` |
-| select_unpredictable | `gives(@((c ==> r === a) && (!c ==> r === b)))` |
+| likely, unlikely, unpredictable, black_box | `gives(@(r === x))` |
+| select | `gives(@((c ==> r === a) && (!c ==> r === b)))` |
 | prefetch_read | No gives block |
 | prefetch_write | `gives(@(final!(x) === x))` |
 

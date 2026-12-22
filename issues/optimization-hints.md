@@ -7,7 +7,7 @@
 
 ## Question
 
-Should [RFC 0094](../design/rfcs/0094-optimization-hints.md) add six ordinary
+Should [RFC 0094](../design/rfcs/0094-optimization-hints.md) add seven ordinary
 functions and Cold, Inline and Optimize to the closed attribute table?
 
 Recommend the full advisory set. Prefer biases the inliner, Always requests
@@ -28,3 +28,9 @@ examples. It leaves instruction guarantees and loop directives out of scope.
 
 Opened to collect the owner's decision on the combined proposal, including
 the intermediate Prefer mode.
+
+### 2026-12-21, API revision
+
+The owner requested separate `select` and `unpredictable` functions.
+This lets a lazy branch carry the prediction and an eager selection
+use any prediction or none. The full RFC remains open for decision.

@@ -25,7 +25,7 @@ to inline the lookup when profitable. The test still has to establish the
 bound. An unexpected index still calls the fallback.
 
 Accepting [chapter 94](../../spec/94-proposed-optimization-hints.md)
-adds six ordinary functions to `std::hint` and three entries to the
+adds seven ordinary functions to `std::hint` and three entries to the
 closed declaration attribute table. This preserves [D8](../decisions/std-items-marked-by-language-attribute.md)
 and `mod.signature`. No existing decision is reversed. The examples
 describe proposed source. This design change implements no hint.
@@ -44,11 +44,11 @@ optimizer to remove the call after checking.
 ### The controls
 
 ```
-use std::hint::{black_box, prefetch_read, prefetch_write, select_unpredictable};
+use std::hint::{black_box, prefetch_read, prefetch_write, select, unpredictable};
 
 #[attr(Inline { mode: Always })]
 fn choose(c: bool, a: u32, b: u32) -> u32 {
-    select_unpredictable(c, a, b)
+    select(unpredictable(c), a, b)
 }
 
 fn sample(a: &u32, b: &mut u32, c: bool) {
@@ -58,10 +58,19 @@ fn sample(a: &u32, b: &mut u32, c: bool) {
 }
 ```
 
-Use `unlikely(error)` to bias a condition toward false. Use
-`select_unpredictable(c, a, b)` when prediction is difficult and both
-values are safe to evaluate. A balanced but alternating branch may be
-easy to predict. Use `if` when only one computation should run.
+Choose evaluation and prediction independently.
+
+| Expression | Evaluation | Prediction |
+|---|---|---|
+| `if unpredictable(c) { f() } else { g() }` | Only the chosen arm runs. | Hard to predict |
+| `select(c, f(), g())` | Ordinary eager call | No preference |
+| `select(unpredictable(c), a, b)` | Ordinary eager call | Hard to predict |
+| `select(likely(c), a, b)` | Ordinary eager call | Usually true |
+
+Use `unlikely(error)` to bias a condition toward false. An alternating
+branch can be balanced and easy to predict. An unpredictable condition
+supplies no numerical probability. A hint on a condition never permits
+speculative evaluation of an observable effect in an untaken arm.
 
 | Inline mode | Intent at a direct call |
 |---|---|
@@ -87,7 +96,8 @@ row specifies the full value result or frame needed by callers.
 |---|---|---|
 | `likely` | `hint.likely` | Return the input boolean unchanged. |
 | `unlikely` | `hint.unlikely` | Return the input boolean unchanged. |
-| `select_unpredictable` | `hint.select_unpredictable` | Return the first candidate if true, the second otherwise. |
+| `unpredictable` | `hint.unpredictable` | Return the input boolean unchanged. |
+| `select` | `hint.select` | Return the first candidate if true, the second otherwise. |
 | `black_box` | `hint.black_box` | Return the input unchanged. |
 | `prefetch_read` | `hint.prefetch_read` | Empty body, ordinary shared loan. |
 | `prefetch_write` | `hint.prefetch_write` | Empty body, `@(final!(x) === x)`. |
@@ -124,7 +134,7 @@ checking even when it blocks constant propagation in generated code.
 ### Compiler and toolchain
 
 1. Parse and format ordinary `#[attr(..)]` forms. Check the closed choices
-   after configuration. Resolve the six functions normally through std.
+   after configuration. Resolve the seven functions normally through std.
    Keep the semantic checker and interpreter able to run ordinary bodies.
 2. Carry validated preferences keyed by definition and call identity into
    erasure as optional code generation information. Keep reference bodies
@@ -154,12 +164,21 @@ checking even when it blocks constant propagation in generated code.
 | Request | LLVM release mapping | Portable fallback |
 |---|---|---|
 | likely / unlikely | `llvm.expect.i1` or branch weights on the consuming branch | Original boolean |
-| select_unpredictable | `select` with `!unpredictable` where legal, otherwise a branch with that metadata | Ordinary conditional on evaluated arguments |
+| unpredictable | `!unpredictable` on a consuming conditional branch or select | Original boolean |
+| select | LLVM `select` where legal, otherwise equivalent control flow | Ordinary conditional on evaluated arguments |
 | prefetch_read / write | `llvm.prefetch` on the actual storage address, read/write 0/1, locality 3, data cache 1 | Evaluate the place, omit the request |
 | black_box | Target-supported opaque value barrier, preserving the exact input | Identity with barrier support reported as unavailable |
 | Cold | `cold` | Ordinary definition |
 | Inline Prefer / Always / Never | `inlinehint` / `alwaysinline` / `noinline` | Normal compilation |
 | Optimize Size | `optsize` | Profile default |
+
+Preserve a direct condition hint until the consuming operation is known.
+For `select(unpredictable(c), a, b)`, attach metadata to the choice
+between the already evaluated candidates. Plain `select` adds no metadata.
+For `if unpredictable(c)`, annotate the branch while preserving conditional
+execution. Carry hints per use so other uses of `c` remain unaffected.
+When nested predictions disagree, prefer the outermost direct wrapper.
+If the consumer disappears or no safe mapping exists, drop the preference.
 
 Prefer measured branch profiles over conflicting predictions. Never use
 `llvm.assume`, unreachable edges or alias promises for these requests.
@@ -189,8 +208,8 @@ best-effort benchmark aid with no timing or security guarantee.
 | Rule | Examples |
 |---|---|
 | `hint.function` | `litmus/optimization-hints/function.accept.prvb`, `litmus/optimization-hints/function.reject.prvb` |
-| `hint.condition` | `litmus/optimization-hints/condition.accept.prvb`, `litmus/optimization-hints/condition.reject.prvb`, `litmus/optimization-hints/pointer.reject.prvb` |
-| `hint.value` | `litmus/optimization-hints/value.accept.prvb`, `litmus/optimization-hints/value.reject.prvb` |
+| `hint.condition` | `litmus/optimization-hints/condition.accept.prvb`, `litmus/optimization-hints/condition.reject.prvb`, `litmus/optimization-hints/pointer.reject.prvb`, `litmus/optimization-hints/composition.accept.prvb`, `litmus/optimization-hints/composition.reject.prvb` |
+| `hint.value` | `litmus/optimization-hints/value.accept.prvb`, `litmus/optimization-hints/value.reject.prvb`, `litmus/optimization-hints/composition.accept.prvb`, `litmus/optimization-hints/composition.reject.prvb` |
 | `hint.prefetch` | `litmus/optimization-hints/prefetch.accept.prvb`, `litmus/optimization-hints/prefetch.reject.prvb` |
 
 ## Interactions
@@ -208,10 +227,14 @@ best-effort benchmark aid with no timing or security guarantee.
 
 ## Alternatives
 
+A combined selection-and-prediction function cannot annotate a lazy
+branch or express eager selection without a prediction. Two independent
+functions also compose with existing likelihood preferences.
+
 Pure source rewriting cannot communicate workload distributions. A hard
 inlining requirement would depend on the backend and the availability of
 other bodies. A generic user-controlled lowering attribute could bypass
-checked effects. Restricting the mechanism to six validated std items
+checked effects. Restricting the mechanism to seven validated std items
 keeps its audit surface small. Loop controls, Hot, explicit code alignment,
 streaming stores and exact instruction requirements remain independent
 future decisions.
@@ -242,7 +265,8 @@ until the owner decides. After acceptance, use separate build changes in this or
    Verify hint-only edits invalidate relevant artifacts.
 3. Compare Lean, C, Cranelift and LLVM at development and release settings,
    with preferences enabled and disabled. Include a wrongly predicted
-   branch, an abort in the unselected argument, a side effect computing a
+   branch, a skipped abort in an untaken `if` arm,
+   an abort in the unselected argument of `select`, a side effect computing a
    prefetch index and a zero-sized place. Require equal observable results.
 4. Inspect preoptimization IR for all mappings, then optimized artifacts
    for representative supported targets. Test a recursive Always call,

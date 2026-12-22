@@ -1,0 +1,12 @@
+//~ question: Does a predicted index check guard an eager candidate?
+//~ spec: hint.condition, hint.value
+//~ rfc: 0094
+
+use std::hint::{select, unpredictable};
+
+fn get(xs: &[u32; 4], i: usize) -> u32 {
+    select(unpredictable(i < 4), xs[i], 0u32) //~ error[P0312]: cannot prove that i is below 4
+}
+//~ if-run: Index 4 would read past the array before selection.
+
+fn main() {}

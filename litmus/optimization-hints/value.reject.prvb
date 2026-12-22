@@ -2,10 +2,10 @@
 //~ spec: hint.value
 //~ rfc: 0094
 
-use std::hint::{black_box, select_unpredictable};
+use std::hint::{black_box, select};
 
 fn pick() -> u32 {
-    select_unpredictable(true, black_box(7u32), false) //~ error[P0200]: expected u32
+    select(true, black_box(7u32), false) //~ error[P0200]: expected u32
 }
 //~ if-run: The true condition would conceal the mismatched candidate.
 
