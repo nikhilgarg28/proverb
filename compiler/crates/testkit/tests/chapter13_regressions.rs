@@ -2871,3 +2871,29 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
         ));
     }
 }
+
+#[test]
+fn logical_law_and_caller_share_the_models_equivalence() {
+    let source = r#"
+        use std::logical::{Equiv, PartialEquiv, ModelOf};
+        trait Relation: Equiv where ModelOf<Self>: PartialEquiv {
+            logic fn related(a: Self, b: Self) -> Prop;
+            logic fn sound(a: Self, b: Self, h: @(Self::related(a,b))) -> @(a == b);
+        }
+        impl Relation for Nat {
+            logic fn related(a: Nat, b: Nat) -> Prop { a === b }
+            logic fn sound(a: Nat, b: Nat, h: @(<Nat as Relation>::related(a,b))) -> @(a == b) {
+                rewrite <Nat as Relation>::related(a,b) => unfold!(<Nat as Relation>::related(a,b));
+                _
+            }
+        }
+        logic fn use_law<T: Relation + Copy>(a: T, b: T, h: @(T::related(a,b))) -> @(a == b) {
+            T::sound(a,b,h)
+        }
+    "#;
+    expect_accepted(source);
+    let false_law = source.replace("{ a === b }", "{ a === a }");
+    let report = litmus::report(&false_law);
+    let error = report.all().next().expect("accepted a false law");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}

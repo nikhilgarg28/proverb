@@ -2210,8 +2210,18 @@ impl Types<'_> {
         let Some(iface) = self.env.interfaces.get(tr) else {
             return unsupported(node, "a bound whose trait has no interface");
         };
-        if !self.direct_bound(node, ty, tr)?
+        // A logical parameter is its own model. A law referring to a
+        // supertrait through a ModelOf<Self> clause uses the dictionary
+        // stored in that field. Use the same projection at the call site:
+        // an independent direct dictionary need not be definitionally equal.
+        // Keep associated types and their direct dictionaries together.
+        let direct = self.direct_bound(node, ty, tr)?;
+        let logical = iface.assocs.is_empty()
+            && matches!(self.d.ty(ty), t::Ty::Param(a)
+                if self.scope_params().iter().any(|q| q.name == *a && q.logical));
+        if (!direct || logical)
             && let Some((a, i, k, vals)) = self.where_source(node, ty, tr, &by.args)?
+            && (!direct || self.bound_param(ty) == Some(a.as_str()))
         {
             let owner = &self.env.interfaces[&i];
             let w = &owner.wheres[k];
