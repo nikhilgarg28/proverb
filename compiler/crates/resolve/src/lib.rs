@@ -19,6 +19,7 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+mod source;
 mod specs;
 
 pub use package::{
@@ -411,8 +412,13 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect();
         proverb_std::specialize(&mut files, target);
-        organization::read_embedded_standard("std", "std".into(), files, &Default::default())
-            .expect("the compiler embeds a complete standard module tree")
+        organization::read_embedded_standard(
+            "std",
+            "std".into(),
+            files,
+            &organization::standard_configuration(false),
+        )
+        .expect("the compiler embeds a complete standard module tree")
     })
 }
 
@@ -422,12 +428,21 @@ pub fn organized_standard_at(
     directory: &std::path::Path,
     target: proverb_target::Target,
 ) -> std::io::Result<organization::OrganizedCrate> {
+    configured_standard_at(directory, target, false)
+}
+
+/// Select the checkout's std module graph for a normal build or its unit tests.
+pub fn configured_standard_at(
+    directory: &std::path::Path,
+    target: proverb_target::Target,
+    test: bool,
+) -> std::io::Result<organization::OrganizedCrate> {
     let directory = directory.canonicalize()?;
     let mut library = organization::read_crate(
         &directory,
         std::path::Path::new("lib.prvb"),
         "std",
-        &Default::default(),
+        &organization::standard_configuration(test),
     )?;
     library.source.standard = true;
     // Specialize only the exact shipped declarations selected by this root.

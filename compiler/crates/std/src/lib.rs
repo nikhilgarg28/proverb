@@ -92,29 +92,15 @@ fn embedded_sources_match_the_current_checkout() {
         ("../../../foundation", FOUNDATION_FILES),
     ] {
         let root = Path::new(root);
-        let mut dirs = vec![root.to_owned()];
-        let mut files = BTreeMap::from_iter(embedded.iter().copied());
+        let files = BTreeMap::from_iter(embedded.iter().copied());
         assert_eq!(files.len(), embedded.len(), "duplicate embedded path");
-        while let Some(dir) = dirs.pop() {
-            for entry in fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    dirs.push(path);
-                } else if path.extension().is_some_and(|e| e == "prvb") {
-                    let name = path
-                        .strip_prefix(root)
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .replace('\\', "/");
-                    let source = fs::read_to_string(&path).unwrap();
-                    assert!(
-                        files.remove(name.as_str()) == Some(source.as_str()),
-                        "missing or stale {name}"
-                    );
-                }
-            }
+        assert!(files.contains_key("lib.prvb"));
+        for (name, source) in files {
+            assert_eq!(
+                fs::read_to_string(root.join(name)).unwrap(),
+                source,
+                "stale {name}"
+            );
         }
-        assert!(files.is_empty(), "stale embedded paths: {:?}", files.keys());
     }
 }

@@ -604,3 +604,35 @@ fn an_example_header_is_not_a_file() {
         .collect();
     assert_eq!(paths, ["main.prvb", "a.prvb"]);
 }
+
+#[test]
+fn only_production_modules_are_embedded() {
+    use std::collections::BTreeSet;
+    let root = here().join("../../../std").canonicalize().unwrap();
+    let loaded = |test| {
+        proverb_resolve::configured_standard_at(&root, proverb_target::Target::host(), test)
+            .unwrap()
+            .modules
+            .into_iter()
+            .map(|m| {
+                m.physical_path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/")
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    let production = loaded(false);
+    let tests = loaded(true);
+    assert!(tests.contains("test/tests.prvb"));
+    assert!(!production.contains("test/tests.prvb"));
+    assert_eq!(
+        production,
+        proverb_std::FILES
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
+    );
+}
