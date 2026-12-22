@@ -56,6 +56,11 @@ fn generated_case(
     i: u32,
     j: u32,
     calls: u32,
+    k: u32,
+    l: u32,
+    m: u32,
+    n: u32,
+    o: u32,
 ) -> bool
     needs(@(lo <= hi), @(hi <= 5))
 {
@@ -92,5 +97,9 @@ fn generated_case(
     if producer.calls != calls {
         return false;
     }
-    check5(&data, f, g, h, i, j)
+    if !check5(&data, f, g, h, i, j) {
+        return false;
+    }
+    fill_clone(&mut data[lo..hi], Parcel { value: 42 });
+    check5(&data, k, l, m, n, o)
 }

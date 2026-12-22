@@ -1261,28 +1261,30 @@ logic fn extend_fill<T: Logical + Copy, M: Logical + Copy>(
     i: Nat,
     x: T,
     f: T -> M,
+    value: M,
+    same: @(f(x) === value),
     hi: @(i < length(xs)),
     k: Nat,
     le: @(k < i + 1),
     end: @(k < length(modify(xs, i, |_t: T| x))),
-    prev: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| f(read_at(xs, j, b)) === f(x)),
-) -> @(f(read_at(modify(xs, i, |_t: T| x), k, end)) === f(x)) {
+    prev: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| f(read_at(xs, j, b)) === value),
+) -> @(f(read_at(modify(xs, i, |_t: T| x), k, end)) === value) {
     let all: @(
         forall |j: Nat|
             j < i + 1
                 ==> forall |b: @(j < length(modify(xs, i, |_t: T| x)))|
-                    f(read_at(modify(xs, i, |_t: T| x), j, b)) === f(x)
+                    f(read_at(modify(xs, i, |_t: T| x), j, b)) === value
     ) =
         |j, _h| if decide!(j < i) {
             |c| trans(congr(other_cell(xs, i, x, j, _, _, c), f), prev(j, _, _))
         } else {
             transfer_index(
                 |k: Nat| forall |b: @(k < length(modify(xs, i, |_t: T| x)))|
-                    f(read_at(modify(xs, i, |_t: T| x), k, b)) === f(x),
+                    f(read_at(modify(xs, i, |_t: T| x), k, b)) === value,
                 i,
                 j,
                 _,
-                |b| congr(same_cell(xs, i, x, hi, b), f),
+                |b| trans(congr(same_cell(xs, i, x, hi, b), f), same),
             )
         };
     all(k, le, end)
@@ -1307,7 +1309,62 @@ pub fn fill<T: Copy + Model>(s: &mut [T], value: T)
         s[i] = value;
         size = _;
         let extended: @(forall |j: Nat| j < i + 1 ==> j < s.len() ==> s[j] === value) =
-            |k, h, b| extend_fill(old, model!(i), x, |v: Snap<T>| T::model(v), hi, k, h, b, filled);
+            |k, h, b| extend_fill(
+                old,
+                model!(i),
+                x,
+                |v: Snap<T>| T::model(v),
+                model!(value),
+                _,
+                hi,
+                k,
+                h,
+                b,
+                filled,
+            );
+        i += 1;
+        bound = _;
+        filled = extended;
+    }
+    let _all: @(forall |j: Nat| j < s.len() ==> s[j] === value) = |j, b| filled(j, _, b);
+}
+
+use std::clone::Clone;
+
+pub fn fill_clone<T: Clone>(s: &mut [T], value: T)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === value),
+    )
+{
+    let n = s.len();
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut bound: @(i <= n) = _;
+    let mut filled: @(forall |j: Nat| j < i ==> j < s.len() ==> s[j] === value) =
+        |_j, _h, _b| unreachable(_);
+    while i < n {
+        let old: List<Snap<T>> = snapshots<T>(snap!(s));
+        let item = value.clone();
+        let x: Snap<T> = snap!(item);
+        let same: @(item === value) = _;
+        let hi: @(i < s.len()) = _;
+        s[i] = item;
+        size = _;
+        let extended: @(forall |j: Nat| j < i + 1 ==> j < s.len() ==> s[j] === value) =
+            |k, h, b| extend_fill(
+                old,
+                model!(i),
+                x,
+                |v: Snap<T>| T::model(v),
+                model!(value),
+                same,
+                hi,
+                k,
+                h,
+                b,
+                filled,
+            );
         i += 1;
         bound = _;
         filled = extended;
@@ -1404,8 +1461,6 @@ pub fn copy_from_slice<T: Copy + Model>(s: &mut [T], src: &[T])
     }
     let _all: @(forall |j: Nat| j < src.len() ==> s[j] === src[j]) = |j, b| filled(j, _, b, _);
 }
-
-use std::clone::Clone;
 
 pub fn clone_from_slice<T: Clone>(s: &mut [T], src: &[T])
     needs(@(s.len() === src.len()))

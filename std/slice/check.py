@@ -302,6 +302,12 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 
 REJECT = [
     """use std::clone::Clone;
+    fn arbitrary<T: Clone>(s: &mut [T], value: T, other: T)
+        gives(@(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === other))
+    {
+        fill_clone(&mut s, value);
+    }""",
+    """use std::clone::Clone;
     fn shorter<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
         clone_from_slice(&mut s, &src);
     }""",
