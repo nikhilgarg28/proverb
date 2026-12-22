@@ -460,12 +460,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
         let structural = reader.resolved().world.is_model_relation(*interface)
-            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args)
-            if Some(tr) == sigs.model_trait && store.len(args) == 1
-            && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
-                if sigs.adts.get(&id).is_some_and(|a| !a.logical))
-            && !crate::projection::replaced_model(sigs, store, store.at(args, 0))
-            && !names_associated(store, store.at(args, 0)));
+            && crate::projection::structural_source(sigs, store, imp.self_ty)
+                .is_some_and(|carrier| !names_associated(store, carrier));
         if (!structural && names_associated(store, imp.self_ty))
             || arguments.iter().any(|t| names_associated(store, *t))
         {

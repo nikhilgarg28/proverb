@@ -2931,3 +2931,24 @@ fn tuple_order_requires_evidence_for_the_reverse_direction() {
     let error = report.all().next().expect("reversed an arbitrary order");
     assert_eq!(error.code, "P0312", "{}", error.rendered);
 }
+
+#[test]
+fn structural_order_has_a_nominal_receiver_and_checked_laws() {
+    let source = include_str!("../../elab/tests/structural-order.prvb");
+    expect_accepted(source);
+    // The original proof no longer has the direction this relation requires.
+    expect_source_error(
+        &source.replace("::le(a.value, b.value)", "::le(b.value, a.value)"),
+        "P0312",
+    );
+    // Sharing the declaration of Tagged does not give the runtime
+    // constructor access to the structural model's member bodies.
+    let carrier = r#"
+impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
+    logic fn trespass(a: ModelOf<Tagged<T>>) -> Prop {
+        unfold!(<ModelOf<Tagged<T>> as TotalOrder>::le(a, a))
+    }
+}
+"#;
+    expect_source_error(&format!("{source}{carrier}"), "P0250");
+}

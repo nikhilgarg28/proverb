@@ -903,6 +903,7 @@ use std::logical::ModelOf as LogicalModel;
 
 // Total order up to logical equivalence (gen.std.logical). The explicit
 // model bound supplies the same equivalence operation inside each law.
+#[attr(Lang { item: "logic.total_order" })]
 pub trait TotalOrder: Equiv where LogicalModel<Self>: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
 

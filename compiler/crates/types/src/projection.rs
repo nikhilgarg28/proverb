@@ -390,6 +390,11 @@ fn structural_model(
             Some(store.mk(Kind::Adt(list, l)))
         }
         Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
+        // A nominal structural model is already logical (RFC 0044 T6).
+        // Do not collapse an arbitrary projection or a replacement model.
+        Kind::Associated(_, m, _) if m == member && structural_source(sigs, store, t).is_some() => {
+            Some(t)
+        }
         k if k.logical() => Some(t),
         _ => None,
     }
@@ -414,6 +419,23 @@ fn model_of(
     // a part whose model is not known here, as a parameter's, is its
     // projection: `Option<T>`'s model is `Option<<T as Model>::M>`
     Some(structural_model(sigs, store, own, depth, member, t).unwrap_or(projection))
+}
+
+/// The runtime carrier of a nominal structural model (RFC 0044 T6).
+/// Its parameters determine the model and can be recovered from it.
+/// A user-supplied replacement is an ordinary, opaque projection.
+pub(crate) fn structural_source(sigs: &Sigs, store: &impl Store, t: Ty) -> Option<Ty> {
+    let Kind::Associated(tr, _, args) = store.kind(t) else {
+        return None;
+    };
+    if Some(tr) != sigs.model_trait || store.len(args) != 1 {
+        return None;
+    }
+    let carrier = store.at(args, 0);
+    let Kind::Adt(id, _) = store.kind(carrier) else {
+        return None;
+    };
+    (!sigs.adts.get(&id)?.logical && !replaced_model(sigs, store, carrier)).then_some(carrier)
 }
 
 /// Whether some implementation of `Model` is written for the type's head:

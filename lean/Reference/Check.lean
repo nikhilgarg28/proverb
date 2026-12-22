@@ -308,6 +308,7 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
+  | .assoc .. => if (structuralSource w t).isSome then some t else none
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => some t
   | _ => none
 
@@ -4775,8 +4776,8 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | ty => isToken ty
 
 /-- A type's outermost constructor, as `logic.unfold.context` compares
-them: none for a parameter or a projection. -/
-def unfoldHead : Ty → Option String
+them: structural models have their own head, distinct from the carrier. -/
+def unfoldHead (w : World) : Ty → Option String
   | .adt k _ => some ("adt " ++ k)
   | .tuple ts => some s!"tuple {ts.length}"
   | .array .. => some "array"
@@ -4784,7 +4785,10 @@ def unfoldHead : Ty → Option String
   | .ptr _ => some "ptr"
   | .snap _ => some "snap"
   | .fnPtr _ _ ext => some s!"fn {ext}"
-  | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
+  | t@(.assoc ..) => match structuralSource w t with
+    | some (.adt k _) => some ("model " ++ k)
+    | _ => none
+  | .param _ | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
   | t => some t.text
 
 /-- Whether file `here` is in the module of file `ancestor` or a module
@@ -4811,11 +4815,11 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
       let receiver ← match callee.bounds[0]? with
         | some b => some <$> zonk (b.receiver.subst args)
         | none => pure none
-      match receiver.bind unfoldHead with
+      match receiver.bind (unfoldHead w) with
       | none => report "P0250" c; pure none
       | some head =>
         match w.instances.find? (fun i => i.application.key == tr &&
-            unfoldHead i.application.receiver == some head) with
+            unfoldHead w i.application.receiver == some head) with
         | none => pure none
         | some inst =>
           let src := w.files[inst.file]!.src
@@ -4825,9 +4829,9 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
             | none => false
           if !supplied then report "P0250" c; pure none
           else pure (some (some head, inst.file))
-    | none, some t => pure (some (unfoldHead t, callee.file))
+    | none, some t => pure (some (unfoldHead w t, callee.file))
   let some (head, file) := impl? | return
-  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
+  let mine := if s.traitOwner.isNone then s.owner.bind (unfoldHead w) else none
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
@@ -5670,7 +5674,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let head := i.application.receiver :: i.application.arguments.toList
     -- A structural comparison is implemented on the nominal model.
     -- The carrier and every trait argument still have to be projection-free.
-    let relation := ["logic.partial_equiv", "logic.equiv"].any fun key =>
+    let relation := ["logic.partial_equiv", "logic.equiv", "logic.total_order"].any fun key =>
       w.lang.get? key == some i.application.key
     let receiver := i.application.receiver
     let carrier := if relation then (structuralSource w receiver).getD receiver else receiver

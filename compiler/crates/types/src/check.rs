@@ -3034,7 +3034,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// parameter or a projection.
     fn head_of(&mut self, t: Ty) -> Option<crate::logical_access::Constructor> {
         let t = self.shallow(t);
-        crate::logical_access::Constructor::of(self.tys.kind(t), |l| self.tys.len(l))
+        crate::logical_access::Constructor::of(self.cx.sigs, &self.tys, t)
     }
 
     /// Check logical code.
@@ -4269,7 +4269,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // them in place; an implementation's head keeps them apart,
             // outside selection, and they fix its index parameters
             let (types, indices) = split_logical(sigs, goal);
-            if !self.unify(receiver, goal.receiver) || head.arguments.len() != types.len() {
+            // RFC 0044 T6 gives a structural model a nominal head.
+            // Recover the parameters of this selected implementation
+            // without inverting arbitrary associated types in unify.
+            let matched = if self
+                .cx
+                .reader
+                .resolved()
+                .world
+                .is_model_relation(goal.interface)
+                && let Some(lhs) = crate::projection::structural_source(sigs, &self.tys, receiver)
+                && let Some(rhs) =
+                    crate::projection::structural_source(sigs, &self.tys, goal.receiver)
+            {
+                self.unify(lhs, rhs)
+            } else {
+                self.unify(receiver, goal.receiver)
+            };
+            if !matched || head.arguments.len() != types.len() {
                 return None;
             }
             for (a, b) in head.arguments.iter().zip(&types) {
