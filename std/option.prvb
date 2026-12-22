@@ -115,8 +115,15 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )

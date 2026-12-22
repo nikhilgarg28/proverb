@@ -3018,3 +3018,20 @@ logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
 "#;
     expect_source_error(&format!("{source}{reverse}"), "P0312");
 }
+
+#[test]
+fn comparison_direction_distinguishes_strict_order_and_ties() {
+    let source = include_str!("../../elab/tests/comparison-direction.prvb");
+    expect_accepted(source);
+    for claim in [
+        source.replace("Ordering::Greater => false", "Ordering::Greater => true"),
+        source.replace("Ordering::Equal => false", "Ordering::Equal => true"),
+        source.replace(
+            "!<ModelOf<T> as TotalOrder>::le(y, x)",
+            "!<ModelOf<T> as TotalOrder>::le(x, y)",
+        ),
+    ] {
+        assert_ne!(claim, source);
+        expect_source_error(&claim, "P0312");
+    }
+}

@@ -8,7 +8,18 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
+use std::logical::{
+    TotalOrder,
+    pow,
+    pow_int,
+    pow2,
+    shl,
+    shr,
+    count_finite,
+    widen,
+    integer_bits,
+    ModelOf,
+};
 use std::ops::{
     Assurance,
     Truncate,
@@ -341,8 +352,14 @@ impl PartialOrd for {T} {
 
 impl Ord for {T} {
     fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+        gives(@(match r {
+            Ordering::Less => <{M} as TotalOrder>::le(self,other) && !<{M} as TotalOrder>::le(other,self) && !(self == other),
+            Ordering::Equal => self == other && <{M} as TotalOrder>::le(self,other) && <{M} as TotalOrder>::le(other,self),
+            Ordering::Greater => <{M} as TotalOrder>::le(other,self) && !<{M} as TotalOrder>::le(self,other) && !(self == other),
+        }))
     {
+        let _dir = {M}::order_le(self, other);
+        let _rev = {M}::order_le(other, self);
         if self < other { Ordering::Less }
         else if self == other { Ordering::Equal }
         else { Ordering::Greater }

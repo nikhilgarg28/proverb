@@ -39,6 +39,9 @@ pub fn combined_primitives(template: &str, little_endian: bool, pointer_width: u
         out.push_str("\nimpl ");
         out.push_str(implementation);
     }
+    // The Boolean implementations share the integer imports on every target.
+    out.push('\n');
+    out.push_str(include_str!("../../../../std/prim-bool.template"));
     out
 }
 

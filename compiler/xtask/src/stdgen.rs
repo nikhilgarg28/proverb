@@ -84,7 +84,7 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv, TotalOrder};\n\
+         use std::logical::{PartialEquiv, Equiv, TotalOrder, ModelOf};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -122,7 +122,78 @@ fn tuples(root: &Path) -> Result<String, String> {
                 .replace("{c}", &pair("c.")),
         );
     }
+    let path = root.join("std/tuple/compare.template");
+    let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (laws, rest) = template
+        .split_once("//#prefix")
+        .ok_or("missing prefix template")?;
+    let (prefix, compare) = rest
+        .split_once("//#compare")
+        .ok_or("missing comparison template")?;
+    out.push_str(laws);
+    for n in 2..=TUPLE_ARITY {
+        if n < TUPLE_ARITY {
+            out.push_str(&instantiate_comparison(prefix, n));
+        }
+        out.push_str(&instantiate_comparison(compare, n));
+    }
     Ok(out)
+}
+
+fn fields(n: usize, f: impl Fn(usize) -> String) -> String {
+    (0..n).map(f).collect::<Vec<_>>().join(", ")
+}
+
+fn compare_call(n: usize) -> String {
+    if n == 1 {
+        return "a0.cmp(&b0)".into();
+    }
+    format!("compare_{n}({})", fields(n, |i| format!("&a{i}, &b{i}")))
+}
+
+// One step compares the prefix and, only on a tie, the last component.
+// Pass each component by loan. Never form a tuple of references.
+fn instantiate_comparison(template: &str, n: usize) -> String {
+    let last = n - 1;
+    let prefix = |name: &str, x: &str, y: &str| {
+        if last == 1 {
+            let member = if name == "le" {
+                "TotalOrder"
+            } else {
+                "PartialEquiv"
+            };
+            return format!("<ModelOf<A0> as {member}>::{name}({x}0, {y}0)");
+        }
+        let types = fields(last, |i| format!("A{i}"));
+        let args = fields(last, |i| format!("{x}{i}, {y}{i}"));
+        format!("prefix_{name}_{last}<{types}>({args})")
+    };
+    template
+        .replace("{n}", &n.to_string())
+        .replace("{last}", &last.to_string())
+        .replace("{bounds}", &fields(n, |i| format!("A{i}: ?Discard + Ord")))
+        .replace(
+            "{params}",
+            &fields(n, |i| format!("a{i}: &A{i}, b{i}: &A{i}")),
+        )
+        .replace(
+            "{values}",
+            &fields(n, |i| format!("a{i}: ModelOf<A{i}>, b{i}: ModelOf<A{i}>")),
+        )
+        .replace("{models}", &fields(n, |i| format!("ModelOf<A{i}>")))
+        .replace("{a}", &fields(n, |i| format!("a{i}")))
+        .replace("{b}", &fields(n, |i| format!("b{i}")))
+        .replace(
+            "{eq}",
+            &(0..n)
+                .map(|i| format!("a{i} == b{i}"))
+                .collect::<Vec<_>>()
+                .join(" && "),
+        )
+        .replace("{compare}", &compare_call(last))
+        .replace("{forward}", &prefix("le", "a", "b"))
+        .replace("{reverse}", &prefix("le", "b", "a"))
+        .replace("{same}", &prefix("equiv", "a", "b"))
 }
 
 fn tuple_impls(n: usize) -> String {
@@ -218,7 +289,12 @@ fn tuple_impls(n: usize) -> String {
         format!("        {}\n", terms.join("\n            && "))
     };
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
-    let total = lex("cmp", "Ordering::Equal");
+    let total = if n == 0 {
+        vec!["Ordering::Equal".into()]
+    } else {
+        vec![compare_call(n)]
+    };
+    let model = tuple(&(0..n).map(|i| format!("ModelOf<A{i}>")).collect::<Vec<_>>());
     format!(
         "{relation_head}\n\
          \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
@@ -241,7 +317,11 @@ fn tuple_impls(n: usize) -> String {
          \n\
          {o_head}\n\
          \x20   fn cmp(&self, other: &Self) -> (r: Ordering)\n\
-         \x20       gives(@(match r {{ Ordering::Equal => self == other, _ => !(self == other) }}))\n\
+         \x20       gives(@(match r {{
+            Ordering::Less => <{model} as TotalOrder>::le(self,other) && !<{model} as TotalOrder>::le(other,self) && !(self == other),
+            Ordering::Equal => self == other && <{model} as TotalOrder>::le(self,other) && <{model} as TotalOrder>::le(other,self),
+            Ordering::Greater => <{model} as TotalOrder>::le(other,self) && !<{model} as TotalOrder>::le(self,other) && !(self == other),
+        }}))\n\
          \x20   {{\n{o_body}    }}\n\
          }}\n",
         relation_head = head("PartialEquiv", "PartialEquiv"),
@@ -385,6 +465,8 @@ fn formatted_integer_modules_mix_with_target_specializations() {
         proverb_std::specialize(&mut files, Target::new(PointerWidth::W32, endian));
         let (_, combined) = files.iter().find(|(p, _)| p == "prim.prvb").unwrap();
         assert!(combined.contains("4294967295usize"));
+        assert_eq!(combined.matches("impl Ord for bool").count(), 1);
+        assert_eq!(combined.matches("impl TotalOrder for bool").count(), 1);
         assert!(proverb_syntax::parse_module(combined).diags.is_empty());
     }
 }

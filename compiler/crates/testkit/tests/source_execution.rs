@@ -392,3 +392,46 @@ fn tuple_lexicographic_order_matches_rust() {
     program.push_str("42 }");
     assert_source_returns_42(&program);
 }
+
+#[test]
+fn comparison_direction_matches_rust_through_twelve_fields() {
+    let mut program = String::from(include_str!("../../elab/tests/comparison-direction.prvb"));
+    program.push_str("\nfn main() -> u32 {\n");
+    let examples = [
+        [0_u8; 12],
+        [1; 12],
+        [2; 12],
+        {
+            let mut last = [1; 12];
+            last[11] = 2;
+            last
+        },
+        {
+            let mut first = [0; 12];
+            first[0] = 2;
+            first
+        },
+    ];
+    for (i, values) in examples.iter().enumerate() {
+        let fields = values
+            .iter()
+            .map(|v| format!("{v}u8"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        program.push_str(&format!("let v{i} = ({fields});\n"));
+    }
+    let examples =
+        examples.map(|[a, b, c, d, e, f, g, h, i, j, k, l]| (a, b, c, d, e, f, g, h, i, j, k, l));
+    for (i, left) in examples.iter().enumerate() {
+        for (j, right) in examples.iter().enumerate() {
+            program.push_str(&format!(
+                "if ordered(&v{i}, &v{j}) != {} {{ return 0; }}\n\
+                 if strict(&v{i}, &v{j}) != {} {{ return 0; }}\n",
+                left <= right,
+                left < right,
+            ));
+        }
+    }
+    program.push_str("42\n}\n");
+    assert_source_returns_42(&program);
+}

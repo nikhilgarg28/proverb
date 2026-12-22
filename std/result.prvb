@@ -116,8 +116,15 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )

@@ -651,6 +651,14 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     match goal.receiver with
     | .param _ => !goal.arguments.isEmpty || !declared.contains goal
     | _ => true
+  -- Model is total on type parameters. For an unconstrained class
+  -- query this projection is well formed directly, without importing
+  -- every implementation of Model into the source query. The caller
+  -- still checks the selected implementation's trait prerequisites.
+  if pending.isEmpty && !arguments.isEmpty && arguments.all (fun
+      | (.assoc key "M" [.param i], false, false) =>
+        w.lang.get? "model" == some key && scope.generics[i]?.any (·.kind == .type)
+      | _ => false) then return none
   checkRequirements w scope declared arguments pending
 
 /-- Class requirements of an implementation already selected by the

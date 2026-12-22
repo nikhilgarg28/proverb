@@ -1,0 +1,98 @@
+
+// The prefix comparisons are p and q, and the last comparisons r and s,
+// in forward and reverse order respectively. The two equivalences are
+// x and y. Prove each branch once on arbitrary propositions. Applying
+// the proof requires the actual cmp result for each comparison made.
+logic fn lex_less(
+    p: Prop, q: Prop, r: Prop, s: Prop, x: Prop, y: Prop, a: @(p && !q && !x)
+) -> @((p && (q ==> r)) && !(q && (p ==> s)) && !(x && y)) {
+    _
+}
+
+logic fn lex_greater(
+    p: Prop, q: Prop, r: Prop, s: Prop, x: Prop, y: Prop, a: @(q && !p && !x)
+) -> @((q && (p ==> s)) && !(p && (q ==> r)) && !(x && y)) {
+    _
+}
+
+logic fn lex_last_less(
+    p: Prop, q: Prop, r: Prop, s: Prop, x: Prop, y: Prop,
+    a: @(x && p && q), b: @(r && !s && !y)
+) -> @((p && (q ==> r)) && !(q && (p ==> s)) && !(x && y)) {
+    _
+}
+
+logic fn lex_last_equal(
+    p: Prop, q: Prop, r: Prop, s: Prop, x: Prop, y: Prop,
+    a: @(x && p && q), b: @(y && r && s)
+) -> @((x && y) && (p && (q ==> r)) && (q && (p ==> s))) {
+    _
+}
+
+logic fn lex_last_greater(
+    p: Prop, q: Prop, r: Prop, s: Prop, x: Prop, y: Prop,
+    a: @(x && p && q), b: @(s && !r && !y)
+) -> @((q && (p ==> s)) && !(p && (q ==> r)) && !(x && y)) {
+    _
+}
+
+//#prefix
+logic fn prefix_le_{n}<{bounds}>({values}) -> Prop {
+    <({models}) as TotalOrder>::le(({a}), ({b}))
+}
+
+logic fn prefix_equiv_{n}<{bounds}>({values}) -> Prop {
+    {eq}
+}
+
+//#compare
+fn compare_{n}<{bounds}>({params}) -> (r: Ordering)
+    gives(@(match r {
+        Ordering::Less => <({models}) as TotalOrder>::le(({a}), ({b}))
+            && !<({models}) as TotalOrder>::le(({b}), ({a})) && !({eq}),
+        Ordering::Equal => ({eq}) && <({models}) as TotalOrder>::le(({a}), ({b}))
+            && <({models}) as TotalOrder>::le(({b}), ({a})),
+        Ordering::Greater => <({models}) as TotalOrder>::le(({b}), ({a}))
+            && !<({models}) as TotalOrder>::le(({a}), ({b})) && !({eq}),
+    }))
+{
+    match {compare} {
+        Ordering::Less => {
+            let _case = lex_less({forward}, {reverse},
+                <ModelOf<A{last}> as TotalOrder>::le(a{last}, b{last}),
+                <ModelOf<A{last}> as TotalOrder>::le(b{last}, a{last}),
+                {same}, <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), _);
+            Ordering::Less
+        },
+        Ordering::Greater => {
+            let _case = lex_greater({forward}, {reverse},
+                <ModelOf<A{last}> as TotalOrder>::le(a{last}, b{last}),
+                <ModelOf<A{last}> as TotalOrder>::le(b{last}, a{last}),
+                {same}, <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), _);
+            Ordering::Greater
+        },
+        Ordering::Equal => match a{last}.cmp(&b{last}) {
+            Ordering::Less => {
+                let _case = lex_last_less({forward}, {reverse},
+                    <ModelOf<A{last}> as TotalOrder>::le(a{last}, b{last}),
+                    <ModelOf<A{last}> as TotalOrder>::le(b{last}, a{last}),
+                    {same}, <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), _, _);
+                Ordering::Less
+            },
+            Ordering::Equal => {
+                let _case = lex_last_equal({forward}, {reverse},
+                    <ModelOf<A{last}> as TotalOrder>::le(a{last}, b{last}),
+                    <ModelOf<A{last}> as TotalOrder>::le(b{last}, a{last}),
+                    {same}, <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), _, _);
+                Ordering::Equal
+            },
+            Ordering::Greater => {
+                let _case = lex_last_greater({forward}, {reverse},
+                    <ModelOf<A{last}> as TotalOrder>::le(a{last}, b{last}),
+                    <ModelOf<A{last}> as TotalOrder>::le(b{last}, a{last}),
+                    {same}, <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}), _, _);
+                Ordering::Greater
+            },
+        },
+    }
+}

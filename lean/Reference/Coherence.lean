@@ -78,7 +78,7 @@ partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
 
-def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
+partial def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
   -- Qualified calls group the receiver and ordinary arguments into a
   -- tuple. Keep nominal model identity when comparing these heads too.
   let pattern := fun (t : Ty) => match t with
@@ -86,7 +86,18 @@ def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
     | _ => implementationReceiver w t
   match pattern head, pattern actual with
   | some h, some a => overlap [h] [rigidReceiver a]
-  | _, _ => true
+  | _, _ =>
+    -- A projection can hide one component without hiding the outer
+    -- tuple or its arity. Keep the full overlap check above whenever
+    -- possible so repeated parameters still share one substitution.
+    match head, actual with
+    | .tuple hs, .tuple ts =>
+      hs.length == ts.length && (hs.zip ts).all fun (h,t) => receiverMayMatch w h t
+    | _, .tuple _ =>
+      match implementationReceiver w head with
+      | some (.node _ _) => false
+      | _ => true
+    | _, _ => true
 
 structure ImplHead where
   file : Nat

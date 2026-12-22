@@ -570,6 +570,17 @@ def run : IO Unit := do
   let hidden := typesCase #[] #[] emptyFoundation std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
   assertThat "explicit non-standalone case excludes standard output"
     ((hidden >>= fun j => (j.getObjVal? "files" >>= Json.getArr?).map Array.isEmpty).toOption == some true)
+  let w := build #[]
+  let projected := Ty.assoc "trait" "Item" [.param 0]
+  let actual := Ty.tuple [.tuple [projected, .nat]]
+  assertThat "a projected component preserves the tuple arity"
+    (!receiverMayMatch w (.tuple [.tuple [.param 0]]) actual)
+  assertThat "a tuple of projections cannot be a scalar"
+    (!receiverMayMatch w (.tuple [.nat]) actual)
+  assertThat "an unknown projection still allows a matching tuple"
+    (receiverMayMatch w (.tuple [.tuple [.param 0, .nat]]) actual)
+  assertThat "a concrete sibling still constrains the tuple"
+    (!receiverMayMatch w (.tuple [.tuple [.param 0, .bool]]) actual)
   IO.println "RFC 0005 reference regressions passed"
 
 #eval run
