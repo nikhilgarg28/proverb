@@ -165,6 +165,44 @@ theorem whole_intro {slots : Nat → Option V.V} (lay : Layout b t n) (al : b.al
 def Accepts (V : Values) (s d : V.Ty) (x y : V.V) : Prop :=
   ∀ bs g, V.decode s bs g = some x → V.decode d bs g = some y
 
+/-- Chaining conversions reuses the original ghost. In particular a
+    restored proof on the intermediate value cannot supply a new right. -/
+theorem Cast.trans {s d u : V.Ty} {x y z : V.V}
+    (h : Cast V s d x y) (k : Cast V d u y z) : Cast V s u x z := by
+  have dz := k.target
+  rw [h.exactBytes,V.decode_ghost _ _ _ _ h.target] at dz
+  exact ⟨h.source,dz,k.exactBytes.trans h.exactBytes⟩
+
+theorem Cast.symm {s d : V.Ty} {x y : V.V} (h : Cast V s d x y) : Cast V d s y x := by
+  refine ⟨V.decode_ty _ _ _ _ h.target,?_,h.exactBytes.symm⟩
+  rw [h.exactBytes,V.decode_ghost _ _ _ _ h.target]
+  exact V.roundtrip _ _ h.source
+
+/-- Installing the converted value in the new carve produces exactly the
+    block obtained by installing the original and retagging the carve.
+    This compares complete writes, including provenance and ghost records.
+    It does not assume an arbitrary old block has canonical padding. -/
+theorem retag_put {s d : V.Ty} {x y : V.V} (h : Cast V s d x y) (j : Nat) :
+    retag (put b s j x) d = put (retag b d) d j y := by
+  have size : V.size d = V.size s := by
+    rw [← V.encode_len _ _ (V.decode_ty _ _ _ _ h.target),
+        ← V.encode_len _ _ h.source,h.exactBytes]
+  simp only [retag,put,List.map_cons,size,h.exactBytes,V.decode_ghost _ _ _ _ h.target]
+  rfl
+
+theorem Accepts.trans {s d u : V.Ty} {x y z : V.V}
+    (h : Accepts V s d x y) (k : Accepts V d u y z) : Accepts V s u x z :=
+  fun bs g read => k bs g (h bs g read)
+
+/-- A cast suffices for an actual-byte view when the source decoder
+    admits just one representation of this value. -/
+theorem Cast.accepts {s d : V.Ty} {x y : V.V} (h : Cast V s d x y)
+    (unique : ∀ bs g, V.decode s bs g = some x → bs = V.encode x) :
+    Accepts V s d x y := by
+  intro bs g read
+  rw [unique bs g read,← V.decode_ghost _ _ _ _ read]
+  exact h.target
+
 /-- Borrowing keeps the source tag and reads the actual bytes, including
     any padding the encoder would have normalized. -/
 def borrowed (m : Mem V) (d : V.Ty) (l : Loc) (y : V.V) : Prop :=
