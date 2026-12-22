@@ -33,16 +33,19 @@ Direct borrowed steps take the remaining slice as their input.
 slice and return the rest. Pass the rest to the next step. The caller
 proves that a front step has an element and that a back step names the
 last position. The mutable forms restore the element and the rest when
-their loans end. `advance` can skip all remaining elements.
+their loans end. Each step proves that exactly one element was removed.
+Both `advance` and `advance_mut` prove that exactly `n` elements were
+skipped. Skipping the entire input gives an empty rest. A mutable
+skip restores the resulting suffix while preserving the skipped prefix.
 
 ```
 pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
     needs(@(0 < a.len()))
-    gives(@(x === a[0]), @(rest === a[1..]))
+    gives(@(x === a[0]), @(rest === a[1..]), @(rest.len() + 1 === a.len()))
 
 pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
     needs(@(i < a.len()), @(i + 1 === a.len()))
-    gives(@(x === a[i]), @(rest === a[..i]))
+    gives(@(x === a[i]), @(rest === a[..i]), @(rest.len() + 1 === a.len()))
 
 pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
     needs(@(0 < a.len()))
@@ -50,6 +53,7 @@ pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
         @(x === a[0]),
         @(rest === a[1..]),
         @(final!(a) === a.update(0, final!(x)).splice(1, a.len(), final!(rest))),
+        @(rest.len() + 1 === a.len()),
     )
 
 pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
@@ -58,13 +62,22 @@ pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &m
         @(x === a[i]),
         @(rest === a[..i]),
         @(final!(a) === a.update(i, final!(x)).splice(0, i, final!(rest))),
+        @(rest.len() + 1 === a.len()),
     )
 
 pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len()))
 
 pub fn advance<T: ?Discard>(it: &[T], n: usize) -> (rest: &[T])
     needs(@(n <= it.len()))
-    gives(@(rest === it[n..]))
+    gives(@(rest === it[n..]), @(rest.len() + n === it.len()))
+
+pub fn advance_mut<T: ?Discard>(it: &mut [T], n: usize) -> (rest: &mut [T])
+    needs(@(n <= it.len()))
+    gives(
+        @(rest === it[n..]),
+        @(final!(it) === it.splice(n, it.len(), final!(rest))),
+        @(rest.len() + n === it.len()),
+    )
 ```
 
 The [implementation](../std/array/array.prvb) uses the disjoint return

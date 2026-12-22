@@ -132,11 +132,16 @@ as well. Use `has_range(&s, 0, mid)` before splitting at an external cut.
 ```
 pub fn split_first<T: ?Discard>(s: &[T]) -> (e: &T, rest: &[T])
     needs(@(0 < s.len()))
-    gives(@(e === s[0]), @(rest === s[1..]))
+    gives(@(e === s[0]), @(rest === s[1..]), @(rest.len() + 1 === s.len()))
 
 pub fn split_at<T: ?Discard>(s: &[T], mid: usize) -> (left: &[T], right: &[T])
     needs(@(mid <= s.len()))
-    gives(@(left === s[..mid]), @(right === s[mid..]))
+    gives(
+        @(left === s[..mid]),
+        @(right === s[mid..]),
+        @(left.len() === mid),
+        @(right.len() + mid === s.len()),
+    )
 
 pub fn split_around<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (a: &[T], b: &[T], c: &[T])
     needs(@(lo <= hi && hi <= s.len()))
@@ -152,7 +157,7 @@ pub fn last<T: ?Discard>(s: &[T], i: usize) -> (e: &T)
 
 pub fn split_last<T: ?Discard>(s: &[T], i: usize) -> (e: &T, rest: &[T])
     needs(@(i < s.len()), @(i + 1 === s.len()))
-    gives(@(e === s[i]), @(rest === s[..i]))
+    gives(@(e === s[i]), @(rest === s[..i]), @(rest.len() + 1 === s.len()))
 ```
 
 ## Exclusive loans and writes
@@ -226,6 +231,8 @@ pub fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &m
         @(a === s[..mid]),
         @(b === s[mid..]),
         @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))),
+        @(a.len() === mid),
+        @(b.len() + mid === s.len()),
     )
 
 pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
@@ -234,6 +241,7 @@ pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
         @(a === s[0]),
         @(b === s[1..]),
         @(final!(s) === s.update(0, final!(a)).splice(1, s.len(), final!(b))),
+        @(b.len() + 1 === s.len()),
     )
 
 pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut [T])
@@ -242,6 +250,7 @@ pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut
         @(a === s[i]),
         @(b === s[..i]),
         @(final!(s) === s.update(i, final!(a)).splice(0, i, final!(b))),
+        @(b.len() + 1 === s.len()),
     )
 
 pub fn split_element_mut<T: ?Discard>(s: &mut [T], i: usize) -> (
