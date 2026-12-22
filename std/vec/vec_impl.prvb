@@ -8,7 +8,7 @@ use foundation::corp;
 use foundation::typed::copyable;
 use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
-use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
+use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
 use std::heap::{cons_init, Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init_next, take_last, relocate, nothing, filled, filled_is};
 use std::ops::{abort, unreachable};
@@ -22,6 +22,19 @@ logic fn as_count(n: Nat) -> Nat { n }
 logic fn count_eq(i: Nat) -> @(as_count(i) === i) {
     rewrite as_count(i) => unfold!(as_count(i));
     _
+}
+
+logic fn retyped_align(required: Nat, old: Nat, actual: Nat,
+    weaker: @(required <= old), aligned: @(old <= actual)) -> @(required <= actual)
+{
+    _
+}
+
+logic fn retyped_size(n: Nat, count: Nat, old: Nat, next: Nat,
+    sized: @(n === count * old), width: @(old === next)) -> @(n === count * next)
+{
+    rewrite next => old by logical::sym(width);
+    sized
 }
 
 logic fn zero_bytes(cap: Nat, size: Nat, zero: @(size === 0))
@@ -282,6 +295,7 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     sized: @(n === c * layout_size<T>()),
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === c),
+    aligned: @(layout_align<T>() <= rest.align()),
     ticket: Receipt<a, n>,
     from: @(ticket.issuer() === A::id()),
 }
@@ -466,12 +480,13 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let empty: @(every_is(skip(cells.slots, 0), snap!(Slot::Uninit))) = _;
         let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
         let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
+        let aligned: @(layout_align<T>() <= rest.align()) = _;
         let from: @(ticket.issuer() === A::id()) = _;
         let run = pack_run(cells, 0, full, empty);
         let v = Vec {
             ptr, a, at, len: 0, cap, l: 0, counted: _, fits: _,
             c: capacity, capped, spare: capacity, split,
-            run, n: 0, sized, rest, carved, ticket, from,
+            run, n: 0, sized, rest, carved, aligned, ticket, from,
         };
         let length = Self::elems_len(snap!(v));
         let empty = logical::len_zero(Self::elems(snap!(v)), _);
@@ -551,7 +566,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         gives(@(Self::elems(snap!(out)) === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))))
     {
         let Vec { ptr, a, at, len: i, cap, l: k, counted: old_counted, c, capped,
-            run, n, sized, rest, carved,
+            run, n, sized, rest, carved, aligned,
             ticket, from, .. } = self;
         let (len, spare) = advance(i, cap, k, c, old_counted, capped, room);
         let l: Nat = k + 1;
@@ -563,7 +578,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ptr, a, at, len, cap, fits,
             l, counted, c, capped, spare, split,
             run, n, sized,
-            rest, carved, ticket, from,
+            rest, carved, aligned, ticket, from,
         };
         next
     }
@@ -588,7 +603,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         }
         let owned = self;
         let Vec { ptr, a, at, len: i, cap, l: k, counted: was, c, capped,
-            run, n, sized, rest, carved, ticket, from, spare: free, split: was_split, .. } = owned;
+            run, n, sized, rest, carved, aligned, ticket, from, spare: free, split: was_split, .. } = owned;
         let (len, l, spare) = retreat(i, cap, k, c, free, was, capped, was_split, _);
         let fits: @(len <= cap) = _;
         let counted: @(l === len) = _;
@@ -596,7 +611,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (x, run) = pop_run(ptr, run, len, l, at, counted, _, _);
         self = Vec {
             ptr, a, at, len, cap, fits, l, counted, c, capped, spare, split,
-            run, n, sized, rest, carved, ticket, from,
+            run, n, sized, rest, carved, aligned, ticket, from,
         };
         Some(x)
     }
@@ -618,6 +633,61 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     {
         let me = snap!(self);
         run_at_mut<T, {me.a}, {me.c}, {me.l}>(self.ptr, &mut self.run, i, me.spare) # (me.at, me.split, bound)
+    }
+
+    // Reuse an empty buffer without touching the allocator. Equal widths
+    // preserve capacity, including the synthetic zero-sized allocation.
+    fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+        needs(
+            @(Self::elems(snap!(self)) === List::Nil),
+            width: @(layout_size<T>() === layout_size<U>()),
+            weaker: @(layout_align<U>() <= layout_align<T>()),
+        )
+        gives(@(Vec::elems(snap!(v)) === List::Nil))
+    {
+        let me = snap!(self);
+        let zero = zero_length(Self::elems(me), me.l, Self::elems_len(me), _);
+        let Vec { ptr: old, a, at: before, cap, l, c, capped, run, n,
+            sized, rest, carved, aligned, ticket, from, .. } = self;
+        let LiveRun { cells, empty, .. } = run;
+        let free = empty_slots(cells.slots, l, snap!(Slot::Uninit), _, empty);
+        let size = retyped_size(n, c, layout_size<T>(), layout_size<U>(), sized, width);
+        let enough = retyped_align(layout_align<U>(), layout_align<T>(), Spent::align(snap!(rest)), weaker, aligned);
+        let ptr: Ptr<U> = old.cast();
+        let at = same_loc(ptr.loc(), old.loc(), a, _, before);
+        Self::reissue_buffer(a, n, c, ptr, at, cap, capped, cells, rest, carved, free, size, enough, ticket, from)
+    }
+
+    // The old live prefix is gone. Only this helper sees the empty run
+    // and the receipt together while changing the element type.
+    fn reissue_buffer<U: ?Discard>(a: Loc, n: Nat, c: Nat,
+        ptr: Ptr<U>, at: @(ptr.loc() === a), cap: usize, capped: @(c === cap),
+        old: Grants<T, a, c, FULL>, prev: Spent<a, n>,
+        carved: @(prev.size() === layout_size<T>() && prev.count() === c),
+        free: @(every_is(old.slots, snap!(Slot::Uninit))),
+        size: @(n === c * layout_size<U>()), enough: @(layout_align<U>() <= prev.align()),
+        ticket: Receipt<a, n>, from: @(ticket.issuer() === A::id()),
+    ) -> (v: Vec<U, A>)
+        gives(@(Vec::elems(snap!(v)) === List::Nil))
+    {
+        let bytes_fit = logical::sym(size);
+        let bytes = Bytes::from_grants(old, prev) # (carved, free);
+        let (cells, rest) = bytes.into_grants<U>(c);
+        let init = empty_prefix<U>(cells.slots, _);
+        let split: @(c === 0 + c) = _;
+        let full: @(all_init(logical::take(cells.slots, 0))) = _;
+        let empty: @(every_is(skip(cells.slots, 0), snap!(Slot::Uninit))) = _;
+        let carved: @(rest.size() === layout_size<U>() && rest.count() === c) = _;
+        let aligned: @(layout_align<U>() <= rest.align()) = _;
+        let run = pack_run(cells, 0, full, empty);
+        let v: Vec<U, A> = Vec {
+            ptr, a, at, len: 0, cap, l: 0, counted: _, fits: _,
+            c, capped, spare: c, split, run, n, sized: size,
+            rest, carved, aligned, ticket, from,
+        };
+        let length = Vec::elems_len(snap!(v));
+        let empty = logical::len_zero(Vec::elems(snap!(v)), _);
+        v
     }
 
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {
@@ -709,6 +779,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let bytes_fit = grown_bytes(capacity, cap, layout_size<T>(), size, n, capped, product, _);
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
+        let aligned: @(layout_align<T>() <= rest.align()) = _;
         let owned = self;
         let Vec { ptr: src, a: _old_addr, at: prior_at, len, cap: old_cap, fits: old_fits,
             l, counted, c, capped: old_capped, run: prior, n: _old_n, sized: old_size,
@@ -724,7 +795,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             l, counted, c: capacity, capped,
             spare, split: _,
             run, n, sized,
-            rest, carved: _, ticket, from: _,
+            rest, carved: _, aligned, ticket, from: _,
         };
     }
 

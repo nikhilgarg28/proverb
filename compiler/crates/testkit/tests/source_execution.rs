@@ -13,6 +13,11 @@ fn checked_capacity_products_reject_overflow() {
 }
 
 #[test]
+fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/reuse-vec.prvb"));
+}
+
+#[test]
 fn a_whole_empty_run_can_change_stride_and_count() {
     proverb_testkit::checked::with_program(
         include_str!("recarve-run.prvb"),
@@ -20,6 +25,24 @@ fn a_whole_empty_run_can_change_stride_and_count() {
         |_, _| (),
     )
     .unwrap();
+}
+
+#[test]
+fn a_live_vec_cannot_be_retyped_as_empty() {
+    let text = r#"
+use std::perm::{Heap, Abort};
+
+fn main() needs(Heap, Abort) {
+    let mut v: Vec<u32> = Vec::new();
+    v.push(42);
+    let floats = v.retype_empty<f32>();
+    floats.deinit();
+}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
 }
 
 #[test]

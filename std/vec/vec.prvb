@@ -8,6 +8,7 @@
 // elements needs none. A zero-sized `T` takes no memory.
 
 use foundation::logical::{List, Nat, Snap, append, get, len, set};
+use foundation::mem::{layout_align, layout_size};
 use std::alloc::{Allocator, Global};
 use std::perm::{Abort, Heap};
 
@@ -70,6 +71,16 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
             @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
         );
+
+    // Reuse an empty buffer without touching the allocator. Equal widths
+    // preserve capacity, including the synthetic zero-sized allocation.
+    pub fn retype_empty<U: ?Discard>(self) -> (v: Vec<U, A>)
+        needs(
+            @(Self::elems(snap!(self)) === List::Nil),
+            width: @(layout_size<T>() === layout_size<U>()),
+            weaker: @(layout_align<U>() <= layout_align<T>()),
+        )
+        gives(@(Vec::elems(snap!(v)) === List::Nil));
 
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
