@@ -1,0 +1,49 @@
+# Slice projections under an existing key
+
+The following operations implement Project and Split in
+[`life.rules`](10-lifetimes.md#trusted-rules) using the existing lifetime
+operations in [std::lifetime](../std/lifetime.prvb).
+The shared operations return None outside the slice. Otherwise the
+reference carries the selected element or range's captured model.
+A range requires ordered endpoints and may be empty. The exclusive
+operations consume their input.
+The first-element operation returns None for an empty slice. The cut
+operation returns None if the cut exceeds the length. On success each
+returns two disjoint references. All four operations
+borrow the same live capability as the input.
+
+```
+pub fn project_index<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+
+pub fn project_range<k: Lifetime, T: ?Discard>(
+    parent: Ref<k, [T]>,
+    start: usize,
+    end: usize,
+) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>, @(start <= end))
+
+pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
+    (RefMut<k, T>, RefMut<k, [T]>),
+>
+    needs(&Alive<k>)
+
+pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
+    (RefMut<k, [T]>, RefMut<k, [T]>),
+>
+    needs(&Alive<k>)
+```
+
+The private reference constructor may preserve an input key only for
+a projection of the place opened from that input. A shared result must
+take both its pointer and its captured model from the same subloan.
+An exclusive partition consumes its source and uses simultaneous
+mutable results of a single accessor borrowing that source. The accessor may
+also take a copied by-value `usize` parameter for the cut. Each result
+must come from a distinct part. Neither address equality nor model
+equality establishes this relationship.
+
+A mutable handle's pointer snapshot identifies the referenced storage.
+It supplies neither a proof of the current contents nor a live capability.
+For slice references the runtime stores the data and length together so
+the reference never depends on the temporary descriptor of a subrange.

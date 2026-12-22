@@ -1,0 +1,345 @@
+# Array traversal
+
+Lend the full view `a[..]` or a subrange to iterate by reference.
+For positions use `0usize..a.len()`. The ordinary `Range<usize>`
+iterator supports reverse traversal and reports the exact remaining length.
+In a range loop over a slice or array length, the
+step and loop contracts prove that the current index is in bounds.
+Use `for (i, x) in r.iter().enumerate()` for both position and element.
+
+Direct borrowed steps take the remaining slice as their input.
+`next` and `next_back` split one element from that
+slice and return the rest. Pass the rest to the next step. The caller
+proves that a front step has an element and that a back step names the
+last position. The mutable forms restore the element and the rest when
+their loans end. `advance` can skip all remaining elements.
+
+```
+pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
+    needs(@(0 < a.len()))
+    gives(@(x === a[0]), @(rest === a[1..]))
+
+pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
+    needs(@(i < a.len()), @(i + 1 === a.len()))
+    gives(@(x === a[i]), @(rest === a[..i]))
+
+pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
+    needs(@(0 < a.len()))
+    gives(
+        @(x === a[0]),
+        @(rest === a[1..]),
+        @(final!(a) === a.update(0, final!(x)).splice(1, a.len(), final!(rest))),
+    )
+
+pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
+    needs(@(i < a.len()), @(i + 1 === a.len()))
+    gives(
+        @(x === a[i]),
+        @(rest === a[..i]),
+        @(final!(a) === a.update(i, final!(x)).splice(0, i, final!(rest))),
+    )
+
+pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len()))
+
+pub fn advance<T: ?Discard>(it: &[T], n: usize) -> (rest: &[T])
+    needs(@(n <= it.len()))
+    gives(@(rest === it[n..]))
+```
+
+The [implementation](../std/array/array.prvb) uses the disjoint return
+contracts of [slice](slice.md). The [test](../std/array/check.py) compares
+both ends, remaining length and the sum of elements with Rust.
+
+## Const lengths in implementation heads
+
+For `impl<T, const N: usize> Trait for [T; N]`, the receiver determines
+both `T` and `N`. The same implementation can run at different lengths,
+including zero. Its head overlaps an otherwise matching implementation
+at any fixed length. Fixed lengths remain distinct. Two different
+parameter declarations retain distinct identities even when the element
+types are equal.
+
+A method on this receiver has a length binder carrying the snapshot of
+a target `usize`. The array snapshot pairs its element snapshots with a
+proof that their count equals the model of that binder. A concrete
+invocation instantiates the binder with the checked length, and the
+runtime instance includes the concrete array type in its identity.
+The length may be read from a whole readable place. The full range
+of an array uses that same length for its upper endpoint.
+
+In [Core](13-core.md), an array's length comes from its type
+(`core.check.len`). A literal must fit the target word. A receiver
+length carries its range proof with the word. Erasure uses the same
+concrete length for the layout and the result of the length operation.
+
+## Reference iterators
+
+Lend a full array view or subrange once. Within the scope, `r.iter()`
+yields shared reference values, and `r.iter_mut()` consumes its input and
+yields move-only exclusive reference values. Both use the iterator
+protocol with `Alive<k>` as the permission. Multiple yielded values may
+coexist until the enclosing scope ends. Neither a cursor nor its yielded
+reference may escape the scope.
+
+```
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn iter(self) -> Iter<Scoped<k, Ref<k, T>, Refs<k, Ref<k, [T]>>>, Ref<k, T>>
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn iter_mut(self) -> Iter<
+        Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, T>,
+    >
+}
+```
+
+Both generators use [checked slice projections](lifetime-projections.md).
+The shared generator advances its position only within bounds. The
+exclusive generator removes the remaining handle before splitting it.
+A successful step leaves only the suffix in the cursor. An empty suffix
+ends the iteration, and subsequent calls continue to return None.
+The `Scoped<k, A, F>` adapter implements `Iterator<Item = A, Needs = Alive<k>>`
+for a generator with the same output and permission. Like `from_fn`, its
+general step and loop contracts give no element or progress facts.
+A loop consumes the iterator in `for x in r.iter()` or
+`for mut x in r.iter_mut()`. Use `for mut x in &mut it` to resume an
+iterator in place. The handle itself has no cursor position.
+Use accessor steps for direct place loans without storing a reference value.
+
+## Shared windows and chunks
+
+Each method requires a positive width. Windows overlap, advancing one
+element at a time. Chunks partition from the front or, for `rchunks`,
+from the back. Each group keeps the original element order. Exact
+iterators leave a short group for the remainder. Other chunk iterators
+include a final short group. Empty input yields no groups.
+
+Exclusive iteration moves the remaining handle out of the cursor and
+partitions it using a checked mutable split. Only the unyielded side
+can be put back into the cursor. Earlier groups remain usable, including
+after exhaustion. Overlapping windows are shared only.
+
+```
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn windows(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn chunks(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn rchunks(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn chunks_exact(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn rchunks_exact(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn chunks_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn rchunks_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn chunks_exact_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+
+    pub fn rchunks_exact_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+}
+```
+
+## Predicate splits
+
+The predicate receives a borrowed element and needs only the unit
+permission. The existing `Predicate<T>` trait requires discardable
+elements. A true result separates two groups. Ordinary splits omit
+separators and preserve empty groups, including those at both ends.
+Reverse splits search from the back. Inclusive splits keep a separator
+at the end of the preceding group and omit the final empty group.
+On empty input an ordinary split yields one empty group and an inclusive
+split yields none.
+
+A count of zero yields no groups. A count of one yields the remaining
+slice without testing it. Larger counts limit the number of groups,
+including the unsplit remainder. Mutable groups are disjoint. Writing
+a group never writes an excluded separator.
+
+```
+impl<k: Lifetime, T> Ref<k, [T]> {
+    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+
+    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+
+    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+
+    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+
+    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+}
+
+impl<k: Lifetime, T> RefMut<k, [T]> {
+    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+
+    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+
+    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+
+    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+
+    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+}
+```
+
+## Taking from either end
+
+Keep the remaining view in a mutable `Option` initialized to `Some(r)`.
+The slot makes it possible to move out an exclusive handle before
+partitioning it. A successful operation returns the requested handle
+and replaces the slot with the other side, even when that side is empty.
+For `prefix = true` take `[..mid]`. For `false` take `[mid..]`.
+A missing handle, an out-of-range cut or a request for an element of an
+empty view returns `None` and leaves the slot unchanged.
+
+```
+pub fn split_off<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<Ref<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>)
+
+pub fn split_off_mut<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<RefMut<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<RefMut<k, [T]>>
+    needs(&Alive<k>)
+
+pub fn split_off_first<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<
+    Ref<k, T>,
+>
+    needs(&Alive<k>)
+
+pub fn split_off_first_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+
+pub fn split_off_last<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+
+pub fn split_off_last_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+```
+
+## Adjacent groups
+
+An adjacent predicate takes two borrowed elements. A false result
+starts the next group at the second element. Groups are nonempty.
+The exclusive version compares before separating the next group.
+Neither version requires element copies.
+
+```
+pub trait Adjacent<T: ?Discard> {
+    fn test_pair(&mut self, left: &T, right: &T) -> bool;
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    >
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    >
+}
+```
+
+## Exact remainders
+
+For exact chunk iterators the remainder is the short suffix or, for
+reverse chunks, the short prefix. This includes an empty slice when
+the width divides the length. It is independent of how many full groups
+have been yielded. Shared access can be repeated. Exclusive access
+consumes the cursor. These methods return `None` on other cursor modes.
+
+```
+impl<k: Lifetime, T: ?Discard> Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>> {
+    pub fn remainder(&self) -> Option<Ref<k, [T]>> needs(&Alive<k>)
+}
+
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, [T]>,
+> {
+    pub fn into_remainder(self) -> Option<RefMut<k, [T]>> needs(&Alive<k>)
+}
+```

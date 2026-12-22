@@ -1,0 +1,18 @@
+//~ question: Can a generic caller preserve a valid index through an element loan?
+//~ spec: ops.index
+//~ rfc: 0089
+
+use std::ops::{Index, IndexMut};
+use std::logical::ModelOf;
+fn watch<I, T: IndexMut<I>>(v: &mut T, i: I) -> (r: &mut <T as Index<I>>::Output)
+    needs(&<T as Index<I>>::Needs, &(), valid: @(T::in_bounds(v,i)))
+    gives(
+        @(forall |j: ModelOf<I>|
+            T::in_bounds(v, j) ==> !(j === i) ==> T::in_bounds(final!(v), j)),
+        @(forall |j: ModelOf<I>|
+            !(j === i) ==>
+            forall |before: @(T::in_bounds(v, j))|
+            forall |after: @(T::in_bounds(final!(v), j))|
+                T::index_value(final!(v), j, after) === T::index_value(v, j, before)),
+    )
+{ v.index_mut(i) }

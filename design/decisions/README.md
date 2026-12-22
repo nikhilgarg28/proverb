@@ -8,12 +8,15 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
+| [A const usize length in an array receiver is fixed by the array type](array-trait-lengths.md) | 2026-12-21 | gen.impl.coherence, ops.index, core.check.trait | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
+| [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |
 | [C `const T *` is written as a `const` mark on a pointer type in import blocks only (`buf: const Ptr<u8>`, nestable), changing only the C spelling the header check compares; no new type](c-const-pointer-mark.md) | 2026-12-17 19:13Z | ch11 `trust.import.types` | D126 |
@@ -25,6 +28,7 @@ when it is out of date.
 | [A catch-all arm of a logical `match` on a variable knows the variable missed the earlier patterns (`!matches!` facts, nameable), and search reduces a `match` on that variable whose earlier arms are excluded; enum law proofs need `n` arms plus one catch-all](catch-all-arm-excludes-earlier-patterns.md) | 2026-12-19 03:29Z | `logic.match.rest`, `logic.match.refine` (RFC 0084, E4) | — |
 | [PROVISIONAL (agent): seven Chapter 13 acceptances that legacy rejected stay accepted: 0d1d08/1cdf3e/aa1480 (a snapshot carries its type's range), c8811d (legacy implementation limit), 30f34a (`_` arm does not read a moved place), 9b83fb (a Copy payload is copied through `&`), 471c47 (constructed receiver is not a cycle)](chapter13-acceptances-kept.md) | 2026-12-17 19:13Z | ch03 `values.match.move`, ch05, ch17 | D125 |
 | [Charter/Asset/Deed/Stake vocabulary; `perm X(..)`; a perm is always logical](charter-asset-deed-stake-vocabulary.md) | 2026-12-08 | ch08 | D7 |
+| [Slice accessors prove their observations from a checked element projection](checked-element-projection.md) | 2026-12-21 | ops.index, types.slice | — |
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
@@ -107,6 +111,7 @@ when it is out of date.
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
+| [IndexMut must prove preservation of every other valid element](index-mut-preserves-elements.md) | 2026-12-21 | ops.index | — |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
