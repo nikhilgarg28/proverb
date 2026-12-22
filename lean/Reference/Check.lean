@@ -3592,10 +3592,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let ordinary (args : Array Ty) :=
       (parameters.zip args).toList.filterMap fun (param, arg) =>
         if param.kind == .logical then none else some arg
+    -- Keep the written projection for declared evidence. For concrete
+    -- selection use the type it denotes in the current implementation.
+    let actual ← resolvedType receiver
     let candidates := w.instances.filter fun inst =>
       inst.application.key == key && receiverMayMatch w
         (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
-        (.tuple (receiver :: ordinary arguments))
+        (.tuple (actual :: ordinary arguments))
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
     let inherited := !explicit && candidates.size != 1 &&
       (candidates.size > 1 || !(← bounds).isEmpty) &&

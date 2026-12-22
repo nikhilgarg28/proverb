@@ -422,6 +422,8 @@ structure World where
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig
+  /-- Implementation struct to its open declaration (RFC 0051). -/
+  structSpecs : Std.HashMap (Nat × Nat) (Nat × Nat) := {}
   traitMembers : Std.HashMap String (Array Nat) := {}
   instances : Array TraitInstance := #[]
   /-- All raw implementation heads in file order, including heads whose
@@ -712,6 +714,7 @@ def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
 
 /-- Class markers and logical bounds follow resolved declaration identity. -/
 def hasClass (w : World) (fi n : Nat) (name : String) : Bool :=
+  let (fi,n) := w.structSpecs.getD (fi,n) (fi,n)
   let tf := w.files[fi]!
   let f := tf.src
   (name == "Logical" && f.isPermRecord n) ||
@@ -1169,6 +1172,8 @@ where
         if isType (f.kind a) then
           match f.kind a, (segments f a).1.back? with
           | "PathType", some t => match tf.names[t]? with
+            | some (.item key) =>
+              if w.kinds[key]? == some "ConstItem" then .unknown else readTy w sc a busy
             | some (.loc d "generic") =>
               if (sc.generics.find? (·.decl == d)).map (·.kind) == some .const then .unknown
               else readTy w sc a busy
@@ -1481,7 +1486,14 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
       if f.kind fl != "Field" then continue
       let some tok := f.child fl "Ident" | continue
       let some t := (f.nodes fl).find? (fun c => isType (f.kind c)) | continue
-      fields := fields.push { vis := visibility f fl, name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
+      let specVis : Option Nat := do
+        let (si,d) ← w.structSpecs[(fi,n)]?
+        let spec := w.files[si]!.src
+        let list ← spec.child d "FieldList"
+        let field ← (spec.nodes list).find? fun j =>
+          spec.kind j == "Field" && (spec.child j "Ident").map spec.text == some (f.text tok)
+        return visibility spec field
+      fields := fields.push { vis := specVis.getD (visibility f fl), name := f.text tok, ty := readTy w sc t, logical := logicalTy w fi t }
   if let some l := f.child n "TupleFieldList" then
     for fl in f.nodes l do
       if f.kind fl != "TupleField" then continue
@@ -1772,6 +1784,22 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     for n in tf.src.nodes 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+  -- An open struct has its public fields and classes in the spec.
+  for fi in [:files.size] do
+    let tf := files[fi]!
+    if tf.src.block != some "impl" then continue
+    for si in [:files.size] do
+      let spec := files[si]!
+      if spec.src.block != some "spec" || spec.pkg != tf.pkg || spec.src.dirs != tf.src.dirs then continue
+      for d in spec.src.nodes 0 do
+        if spec.src.kind d != "StructItem" then continue
+        let some l := spec.src.child d "FieldList" | continue
+        if !spec.src.has l "Elided" then continue
+        let some tok := spec.src.child d "Ident" | continue
+        for n in tf.src.nodes 0 do
+          if tf.src.kind n == "StructItem" &&
+              (tf.src.child n "Ident").map tf.src.text == some (spec.src.text tok) then
+            w := {w with structSpecs := w.structSpecs.insert (fi,n) (si,d)}
   -- the structs, enums and unions, with placeholders so that types refer
   -- to one another
   for fi in [0:files.size] do
