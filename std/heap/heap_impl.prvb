@@ -1502,7 +1502,8 @@ fn init_next<T: ?Discard, a: Loc, n: Nat>(
     let cell = snap!(one);
     let put: @(cell.slot === Slot::Init(v)) = _;
     let out = close_cell(left, one, right, n);
-    let shape = cuts_of(l.slots, cell.slot, r.slots, out.slots, k, _, _);
+    let kept_left: @(logical::take(out.slots, k) === l.slots) = _;
+    let shape = cuts_of(l.slots, cell.slot, r.slots, out.slots, k, sym(kept_left), _);
     let after = cuts_after(l.slots, cell.slot, r.slots, out.slots, k, run_count(l), shape);
     let full = push_live<T>(l.slots, cell.slot, live, is_filled<T>(cell.slot, v, put));
     let kept = live_as_prefix<T>(logical::take(out.slots, k + 1),

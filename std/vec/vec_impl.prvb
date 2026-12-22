@@ -264,6 +264,22 @@ logic fn values_len<T: ?Discard>(l: List<Snap<Slot<T>>>, h: @(all_init(l)))
     }
 }
 
+// Keep the list reasoning independent of the full Vec snapshot.
+logic fn same_values<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, h: @(xs === ys))
+    -> @(values(xs) === values(ys))
+{
+    rewrite xs => ys by h;
+    _
+}
+
+logic fn appended_values<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>, x: Snap<T>,
+    step: @(xs === append(ys, List::Cons(filled<T>(x), List::Nil))), full: @(all_init(ys)))
+    -> @(values(xs) === append(values(ys), List::Cons(x, List::Nil)))
+{
+    rewrite xs => append(ys, List::Cons(filled<T>(x), List::Nil)) by step;
+    values_snoc<T>(ys, filled<T>(x), x, filled_is<T>(x), full)
+}
+
 // Keep arithmetic on the run independent of the allocator and receipt.
 logic fn prefix_len<T: ?Discard>(slots: List<Snap<Slot<T>>>, l: Nat, c: Nat, spare: Nat,
     count: @(len(slots) === c), split: @(c === l + spare),
@@ -292,8 +308,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     {
         rewrite Self::elems(x) => unfold!(Self::elems(x));
         rewrite Self::elems(y) => unfold!(Self::elems(y));
-        rewrite logical::take(x.cells.slots, x.l) => logical::take(y.cells.slots, y.l) by same;
-        _
+        same_values<T>(logical::take(x.cells.slots, x.l), logical::take(y.cells.slots, y.l), same)
     }
 
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
@@ -369,9 +384,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     {
         rewrite Self::elems(after) => unfold!(Self::elems(after));
         rewrite Self::elems(before) => unfold!(Self::elems(before));
-        rewrite logical::take(after.cells.slots, after.l)
-            => append(logical::take(before.cells.slots, before.l), List::Cons(filled<T>(x), List::Nil)) by step;
-        values_snoc<T>(logical::take(before.cells.slots, before.l), filled<T>(x), x, filled_is<T>(x), before.full)
+        appended_values<T>(logical::take(after.cells.slots, after.l),
+            logical::take(before.cells.slots, before.l), x, step, before.full)
     }
 
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
