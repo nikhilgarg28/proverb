@@ -456,3 +456,23 @@ element models do not establish equality of snapshots in general.
 The six accessors have a fixed number of results. A dynamically
 sized collection of separate loans still needs a representation with
 its own release contract.
+
+### Moving an element through a loan
+
+`replace` uses the move and reinitialization rule from RFC 0067.
+The old value leaves the cell once. The new value fills it before the
+exclusive loan ends. The public contract still gives the old element,
+the full update, the preserved length, the written cell and every
+unaffected cell.
+
+A caller reading a record field after replacement exposed a separate
+problem in proof search. When comparing constructors, reducing the
+head of an open sum can expose a successor with a smaller sum beneath
+it. Recursing on those new terms made the depth depend on the value
+of a machine bound. Reducing application children first limits the
+traversal to the input expression. The kernel checks the same proofs.
+
+The exchange loop in `swap_with_slice` takes snapshots of both old
+values for the proof. It moves the values through two exclusive element
+loans, releases both loans, then reuses the prefix and suffix proofs.
+Neither element needs to implement `Copy` or `Discard`.

@@ -178,7 +178,10 @@ in proofs and do not copy or allocate storage at runtime.
 The underlying overwrite stops at the end of either the input or the
 destination range. A short input leaves the remaining positions unchanged.
 `try_set` consumes its argument even on failure and leaves the slice
-unchanged in that case. `replace` and `swap` currently require `Copy`.
+unchanged in that case. `replace` moves the old element out of an
+exclusive loan and restores it with the supplied value before release.
+The old element is returned to the caller, including for a linear type.
+`swap` currently requires `Copy`.
 `set` and `replace` preserve length, establish the new value at the
 written index and preserve every other element. Both indices of
 `swap` refer to the entry slice and may be equal.
@@ -356,7 +359,7 @@ pub fn try_set<T>(s: &mut [T], i: usize, x: T) -> (ok: bool)
         ),
     )
 
-pub fn replace<T: Copy>(s: &mut [T], i: usize, x: T) -> (old: T)
+pub fn replace<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
     needs(@(i < s.len()))
     gives(
         @(old === s[i]),
@@ -815,10 +818,12 @@ For `copy_within`, `src` and `count` specify the half-open source range.
 Both ranges must fit. The source in the contract is the entry snapshot,
 including when the destination overlaps it. Higher destinations copy
 backward, lower or equal destinations copy forward. All four operations
-use constant auxiliary storage and require copyable elements.
+use constant auxiliary storage. The exchange moves each pair through
+two exclusive loans. Rotations and copying still require copyable
+elements.
 
 ```
-pub fn swap_with_slice<T: Copy + Model>(a: &mut [T], b: &mut [T])
+pub fn swap_with_slice<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
     needs(@(a.len() === b.len()))
     gives(
         @(final!(a).len() === a.len()),
@@ -1096,7 +1101,7 @@ capability.
 | `get_mut`, `first_mut`, `last_mut` | Use a bounds guard and borrow with `at_mut`, `first_mut` or `last_mut`. |
 | `split_first_mut`, `split_last_mut` | Borrow the endpoint and remainder together. Supply the last index for the latter. |
 | `get_disjoint_mut` (fixed arities) | `get_two_mut` and `get_three_mut` take pairwise distinct indices. `get_two_ranges_mut` takes separated ranges in either order. `get_element_range_mut` pairs one index with a range excluding it. |
-| `swap`, `mem::replace` | Use `swap` and `replace` with bounds proofs and copyable elements. |
+| `swap`, `mem::replace` | Both require bounds proofs. Only `swap` requires copyable elements. |
 | `split_at_mut_checked` | Guard the cut and use `split_at_mut`. Both parts share the parent hold. |
 | `fill`, `copy_from_slice` | Copyable elements. Supply an equal-length proof for the copy. |
 | `get(lo..hi)` | Guard with `has_range` and call `range` or `range_mut`. |
