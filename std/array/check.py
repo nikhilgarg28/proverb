@@ -40,6 +40,14 @@ if len(contract) != 1 or "".join(contract).split() != "".join(library).split():
     sys.exit("CheckIndex signature differs from spec/index.md")
 
 
+# The keyed element projection is implemented in the lifetime module.
+projection = re.compile(r"^pub fn project_index<.*?(?=\n(?:\n|\{))", re.M | re.S)
+expected = projection.findall((ROOT / "spec/lifetime-projections.md").read_text())
+actual = projection.findall((ROOT / "std/lifetime.prvb").read_text())
+if len(expected) != 1 or len(actual) != 1 or expected[0].split() != actual[0].split():
+    sys.exit("project_index signature differs from spec/lifetime-projections.md")
+
+
 def group_cases(oracle):
     subprocess.run(["rustc", "--edition=2024", HERE / "groups.rs", "-o", oracle], check=True)
     rows = {}
@@ -120,6 +128,14 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "use std::lifetime::{Ref, Alive, Lifetime, project_index}; "
+        "fn no_miss<k: Lifetime>(s: Ref<k, [u32]>, i: usize) -> (x: Option<Ref<k, u32>>) "
+        "needs(&Alive<k>) gives(@(match x { Some(_) => true, None => false, })) "
+        "{ project_index(s, i) }",
+        "use std::lifetime::{Ref, Alive, Lifetime, project_index}; "
+        "fn wrong_value<k: Lifetime>(s: Ref<k, [u32]>, i: usize, other: Ref<k, u32>) -> (x: Option<Ref<k, u32>>) "
+        "needs(&Alive<k>) gives(@(match x { Some(v) => v === other, None => true, })) "
+        "{ project_index(s, i) }",
         "fn past_end(s: &mut [u32]) { let _rest = &mut advance_mut(&mut s, 1); }",
         "fn exhausted(s: &[u32]) { let end = &advance(&s, s.len()); "
         "let (_x, _tail) = &next(&end); }",

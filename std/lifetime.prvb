@@ -1,7 +1,7 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::marker::{Copy, Logical, Phantom};
-use std::logical::{False, Model, ModelOf, Snap};
+use std::logical::{False, Model, ModelOf, Snap, sym};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Share, Fungible};
 
@@ -917,17 +917,68 @@ fn certify_death<asset: Asset<State>, e: State>(
 use std::slice::split_first_mut;
 use std::option::Option;
 
-// Project a shared subloan. Both pointer and captured model must
-// originate in the same element of the opened parent.
-pub fn project_index<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<k, T>>
+use std::logical::{
+    List,
+    project,
+    congr,
+    trans,
+    length,
+    project_length,
+    snapshots,
+    read_at,
+    project_read,
+    subst,
+};
+
+// The captured model is the same list as the projection of the
+// opened slice's snapshots. Transport the bound and the read together.
+pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
+    out: Option<Ref<k, T>>,
+)
     needs(&Alive<k>)
+    gives(
+        @(
+            match out {
+                Some(value) => i < length(parent)
+                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+                None => length(parent) <= i,
+            }
+        ),
+    )
 {
     let s = &parent.deref();
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let values: List<ModelOf<T>> = project(xs, |v: Snap<T>| T::model(v));
+    let captured: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(parent));
+    let link: @(values === captured) = _;
+    let size = project_length(xs, |v: Snap<T>| T::model(v));
+    let same: @(length(values) === length(captured)) = congr(link, |z: List<ModelOf<T>>| length(z));
+    let exact: @(s.len() === length(captured)) = trans(sym(size), same);
     if i >= s.len() {
-        return None;
+        let bad: @(s.len() <= i) = _;
+        let oob: @(length(captured) <= i) = subst(exact, |n: Nat| n <= model!(i), bad);
+        return None # (oob);
     }
+    let b: @(i < s.len()) = _;
+    let h: @(i < length(captured)) = subst(exact, |n: Nat| model!(i) < n, b);
+    let projected: @(forall |a: @(i < length(values))| s[i] === read_at(values, i, a)) =
+        |a| sym(project_read(xs, |x: Snap<T>| T::model(x), model!(i))(b, a));
+    let result: @(forall |a: @(i < length(captured))| s[i] === read_at(captured, i, a)) =
+        subst(
+            link,
+            |ys: List<ModelOf<T>>| forall |a: @(model!(i) < length(ys))|
+                T::model(read_at(xs, model!(i), b)) === read_at(ys, model!(i), a),
+            projected,
+        );
     using s[i].lend() as r {
-        Some(Ref { pointer: r.pointer, captured: r.captured })
+        let eq: @(r === s[i]) = _;
+        let selected: @(forall |a: @(i < length(captured))| r === read_at(captured, i, a)) =
+            |a| trans(eq, result(a));
+        let found: @(
+            i < length(captured)
+                && (forall |a: @(i < length(captured))| r === read_at(captured, i, a))
+        ) = _;
+        return (Some(Ref { pointer: r.pointer, captured: r.captured })) # (found)
     }
 }
 

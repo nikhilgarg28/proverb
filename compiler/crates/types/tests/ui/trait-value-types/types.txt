@@ -4853,29 +4853,62 @@ std/lifetime.prvb:
   903:7 e: State
   903:17 ended: Share<State, asset, a tuple component>
   904:9 ended: Share<State, asset, State::Ended>
-  922:48 parent: Ref<k, [T]>
-  922:69 i: usize
-  925:9 s: [T], held by `&`
-  929:26 r: Ref<the scope's lifetime, T>
-  936:58 parent: RefMut<k, [T]>
-  941:9 s: [T], held by `&mut`
-  945:10 x: T, held by `&mut`
-  945:13 xs: [T], held by `&mut`
-  946:27 a: RefMut<the scope's lifetime, T>
-  947:32 b: RefMut<the scope's lifetime, [T]>
-  958:20 s: Snap<RefMut<k, T>>
-  965:5 parent: Ref<k, [T]>
-  966:5 start: usize
-  967:5 end: usize
-  971:9 s: [T], held by `&`
-  975:35 r: Ref<the scope's lifetime, [T]>
-  982:55 parent: RefMut<k, [T]>
-  982:79 mid: usize
-  987:9 s: [T], held by `&mut`
-  991:10 x: [T], held by `&mut`
-  991:13 xs: [T], held by `&mut`
-  992:27 a: RefMut<the scope's lifetime, [T]>
-  993:32 b: RefMut<the scope's lifetime, [T]>
+  935:56 parent: Ref<k, [T]>
+  935:77 i: usize
+  936:5 out: Option<Ref<k, T>>
+  942:22 value: Ref<k, T>
+  943:33 h: @(..)
+  949:9 s: [T], held by `&`
+  950:9 xs: List<Snap<T>>
+  951:9 values: List<<T as Model>::M>
+  951:49 v: Snap<T>
+  952:9 captured: List<<T as Model>::M>
+  953:9 link: @(..)
+  954:9 size: @(..)
+  954:36 v: Snap<T>
+  955:9 same: @(..)
+  955:69 z: List<<T as Model>::M>
+  956:9 exact: @(..)
+  958:13 bad: @(..)
+  959:13 oob: @(..)
+  959:59 n: Nat
+  962:9 b: @(..)
+  963:9 h: @(..)
+  963:52 n: Nat
+  964:9 projected: @(..)
+  964:30 a: @(..)
+  965:10 a: _
+  965:35 x: Snap<T>
+  966:9 result: @(..)
+  966:27 a: @(..)
+  969:14 ys: List<<T as Model>::M>
+  969:44 a: @(..)
+  973:26 r: Ref<the scope's lifetime, T>
+  974:13 eq: @(..)
+  975:13 selected: @(..)
+  975:33 a: @(..)
+  976:14 a: _
+  977:13 found: @(..)
+  979:29 a: @(..)
+  987:58 parent: RefMut<k, [T]>
+  992:9 s: [T], held by `&mut`
+  996:10 x: T, held by `&mut`
+  996:13 xs: [T], held by `&mut`
+  997:27 a: RefMut<the scope's lifetime, T>
+  998:32 b: RefMut<the scope's lifetime, [T]>
+  1009:20 s: Snap<RefMut<k, T>>
+  1016:5 parent: Ref<k, [T]>
+  1017:5 start: usize
+  1018:5 end: usize
+  1022:9 s: [T], held by `&`
+  1026:35 r: Ref<the scope's lifetime, [T]>
+  1033:55 parent: RefMut<k, [T]>
+  1033:79 mid: usize
+  1038:9 s: [T], held by `&mut`
+  1042:10 x: [T], held by `&mut`
+  1042:13 xs: [T], held by `&mut`
+  1043:27 a: RefMut<the scope's lifetime, [T]>
+  1044:32 b: RefMut<the scope's lifetime, [T]>
 std/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

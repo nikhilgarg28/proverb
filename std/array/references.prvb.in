@@ -1,5 +1,26 @@
 use std::lifetime::{Lifetime, Ref, RefMut, Alive};
 
+use std::lifetime::project_index;
+use std::logical::{Model, length, read_at};
+
+fn checked_index<k: Lifetime, T: ?Discard + Model>(
+    parent: Ref<k, [T]>,
+    i: usize,
+) -> (out: Option<Ref<k, T>>)
+    needs(&Alive<k>)
+    gives(
+        @(
+            match out {
+                Some(value) => i < length(parent)
+                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+                None => length(parent) <= i,
+            }
+        ),
+    )
+{
+    project_index(parent, i)
+}
+
 fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     let mut it = r.iter_mut();
     let first = it.next();
@@ -47,10 +68,20 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> boo
             return false;
         }
         let expected = [p, q, b, c];
+        match checked_index(r, seen) {
+            Some(item) => if item.get() != expected[seen] {
+                return false;
+            },
+            None => return false,
+        }
         if x.get() != expected[seen] {
             return false;
         }
         seen += 1;
+    }
+    match checked_index(r, seen) {
+        None => {},
+        Some(_) => return false,
     }
     if seen != 4 {
         return false;
