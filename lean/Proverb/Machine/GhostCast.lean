@@ -203,6 +203,40 @@ theorem Cast.accepts {s d : V.Ty} {x y : V.V} (h : Cast V s d x y)
   rw [unique bs g read,← V.decode_ghost _ _ _ _ read]
   exact h.target
 
+/-- A two-byte layout where only the source (false) treats the final
+    byte as padding. Its encoder happens to zero that byte. -/
+private def padded : Values where
+  Ty := Bool
+  V := Bool
+  G := Unit
+  size _ := 2
+  align _ := 1
+  hasTy := Eq
+  encode _ := [.data 1, .data 0]
+  ghost _ := ()
+  decode t bs _ :=
+    if bs = [.data 1, .data 0] ∨ (t = false ∧ bs = [.data 1, .uninit])
+    then some t else none
+  copyable _ := True
+  plain _ := some ()
+  plain_copyable _ _ _ := trivial
+  align_pos _ := by decide
+  align_dvd_size _ := Nat.one_dvd _
+  encode_len _ _ _ := rfl
+  roundtrip _ _ h := by subst_vars; simp
+  decode_ty _ _ _ _ h := by split at h <;> cases h; rfl
+  decode_ghost _ _ _ _ _ := Subsingleton.elim _ _
+
+/-- Even an exact by-value round trip cannot authorize reading padding
+    from an existing allocation as initialized data. -/
+theorem padding_counterexample :
+    ∃ W : Values.{0}, ∃ s d x y, Cast W s d x y ∧ ¬ Accepts W s d x y := by
+  refine ⟨padded,false,true,false,true,⟨rfl,rfl,rfl⟩,?_⟩
+  intro accepts
+  have bad := accepts [.data 1, .uninit] () rfl
+  change (none : Option Bool) = some true at bad
+  cases bad
+
 /-- Borrowing keeps the source tag and reads the actual bytes, including
     any padding the encoder would have normalized. -/
 def borrowed (m : Mem V) (d : V.Ty) (l : Loc) (y : V.V) : Prop :=
