@@ -1,0 +1,19 @@
+use std::logical::{TotalOrder, ModelOf};
+
+logic fn option_refl<T: ?Discard + Ord>(a: ModelOf<Option<T>>) -> @(
+    <ModelOf<Option<T>> as TotalOrder>::le(a, a)
+) {
+    <ModelOf<Option<T>> as TotalOrder>::le_refl(a)
+}
+
+logic fn result_refl<T: ?Discard + Ord, E: ?Discard + Ord>(a: ModelOf<Result<T, E>>) -> @(
+    <ModelOf<Result<T, E>> as TotalOrder>::le(a, a)
+) {
+    <ModelOf<Result<T, E>> as TotalOrder>::le_refl(a)
+}
+
+logic fn composite(a: ModelOf<Option<Result<u8, i32>>>) -> @(
+    <ModelOf<Option<Result<u8, i32>>> as TotalOrder>::le(a, a)
+) {
+    option_refl<Result<u8, i32>>(a)
+}

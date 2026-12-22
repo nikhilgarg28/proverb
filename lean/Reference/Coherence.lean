@@ -79,7 +79,12 @@ partial def rigidReceiver : Pattern → Pattern
   | .node k xs => .node k (xs.map rigidReceiver)
 
 def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
-  match headPattern w head, headPattern w actual with
+  -- Qualified calls group the receiver and ordinary arguments into a
+  -- tuple. Keep nominal model identity when comparing these heads too.
+  let pattern := fun (t : Ty) => match t with
+    | .tuple parts => (parts.mapM (implementationReceiver w)).map (.node "tuple")
+    | _ => implementationReceiver w t
+  match pattern head, pattern actual with
   | some h, some a => overlap [h] [rigidReceiver a]
   | _, _ => true
 

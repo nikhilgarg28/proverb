@@ -4606,6 +4606,50 @@ std/option.prvb:
   114:37 r: Ordering
   129:18 a: T, held by `&`
   131:22 b: T, held by `&`
+  139:17 a: <Option<T> as Model>::M
+  139:26 b: <Option<T> as Model>::M
+  142:18 x: <T as Model>::M
+  144:22 y: <T as Model>::M
+  149:22 a: <Option<T> as Model>::M
+  152:21 proof: @(..)
+  155:18 x: <T as Model>::M
+  159:27 a: <Option<T> as Model>::M
+  159:36 b: <Option<T> as Model>::M
+  164:21 proof: @(..)
+  167:18 x: <T as Model>::M
+  169:25 deny: @(..)
+  169:53 bad: @(..)
+  170:25 proof: @(..)
+  173:22 y: <T as Model>::M
+  178:23 a: <Option<T> as Model>::M
+  178:32 b: <Option<T> as Model>::M
+  184:25 proof: @(..)
+  188:25 proof: @(..)
+  192:18 x: <T as Model>::M
+  194:25 proof: @(..)
+  197:22 y: <T as Model>::M
+  203:9 a: <Option<T> as Model>::M
+  204:9 b: <Option<T> as Model>::M
+  205:9 ab: @(..)
+  206:9 ba: @(..)
+  211:25 proof: @(..)
+  216:18 x: <T as Model>::M
+  218:22 y: <T as Model>::M
+  223:26 a: <Option<T> as Model>::M
+  223:35 b: <Option<T> as Model>::M
+  223:44 eq: @(..)
+  229:25 proof: @(..)
+  234:18 x: <T as Model>::M
+  236:22 y: <T as Model>::M
+  242:9 a: <Option<T> as Model>::M
+  243:9 b: <Option<T> as Model>::M
+  244:9 c: <Option<T> as Model>::M
+  245:9 ab: @(..)
+  246:9 bc: @(..)
+  250:21 proof: @(..)
+  253:18 x: <T as Model>::M
+  255:22 y: <T as Model>::M
+  257:26 z: <T as Model>::M
 std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
@@ -4654,6 +4698,61 @@ std/result.prvb:
   127:20 b: T, held by `&`
   130:17 a: E, held by `&`
   132:21 b: E, held by `&`
+  140:17 a: <Result<T, E> as Model>::M
+  140:26 b: <Result<T, E> as Model>::M
+  142:17 x: <E as Model>::M
+  143:21 y: <E as Model>::M
+  146:16 x: <T as Model>::M
+  148:20 y: <T as Model>::M
+  153:22 a: <Result<T, E> as Model>::M
+  155:17 x: <E as Model>::M
+  156:16 x: <T as Model>::M
+  160:27 a: <Result<T, E> as Model>::M
+  160:36 b: <Result<T, E> as Model>::M
+  164:17 x: <E as Model>::M
+  165:21 y: <E as Model>::M
+  167:25 deny: @(..)
+  167:53 bad: @(..)
+  168:25 proof: @(..)
+  172:16 x: <T as Model>::M
+  174:25 proof: @(..)
+  177:20 y: <T as Model>::M
+  182:23 a: <Result<T, E> as Model>::M
+  182:32 b: <Result<T, E> as Model>::M
+  186:17 x: <E as Model>::M
+  187:21 y: <E as Model>::M
+  189:25 proof: @(..)
+  193:16 x: <T as Model>::M
+  195:25 proof: @(..)
+  198:20 y: <T as Model>::M
+  204:9 a: <Result<T, E> as Model>::M
+  205:9 b: <Result<T, E> as Model>::M
+  206:9 ab: @(..)
+  207:9 ba: @(..)
+  210:17 x: <E as Model>::M
+  211:21 y: <E as Model>::M
+  214:16 x: <T as Model>::M
+  216:20 y: <T as Model>::M
+  221:26 a: <Result<T, E> as Model>::M
+  221:35 b: <Result<T, E> as Model>::M
+  221:44 eq: @(..)
+  225:17 x: <E as Model>::M
+  226:21 y: <E as Model>::M
+  229:16 x: <T as Model>::M
+  231:20 y: <T as Model>::M
+  237:9 a: <Result<T, E> as Model>::M
+  238:9 b: <Result<T, E> as Model>::M
+  239:9 c: <Result<T, E> as Model>::M
+  240:9 ab: @(..)
+  241:9 bc: @(..)
+  244:17 x: <E as Model>::M
+  245:21 y: <E as Model>::M
+  246:25 z: <E as Model>::M
+  251:16 x: <T as Model>::M
+  254:29 proof: @(..)
+  259:20 y: <T as Model>::M
+  261:29 proof: @(..)
+  264:24 z: <T as Model>::M
 std/array/array.prvb:
   9:22 self: [T; N], held by `&`
   9:32 s: [T]

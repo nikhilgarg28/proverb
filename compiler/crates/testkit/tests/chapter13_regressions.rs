@@ -3006,3 +3006,15 @@ fn inherited_comparison_uses_the_declared_model_evidence() {
     // Both directions are needed even when the relation is inherited.
     expect_source_error(&source.replace(", ab, ba)", ", ab, ab)"), "P0312");
 }
+
+#[test]
+fn sum_models_order_the_payload_but_do_not_reverse_inequalities() {
+    let source = include_str!("../../elab/tests/sum-logical-order.prvb");
+    expect_accepted(source);
+    let reverse = r#"
+logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
+    ab: @(<ModelOf<Option<u8>> as TotalOrder>::le(a, b)))
+    -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
+"#;
+    expect_source_error(&format!("{source}{reverse}"), "P0312");
+}

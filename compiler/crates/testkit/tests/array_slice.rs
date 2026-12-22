@@ -933,3 +933,61 @@ fn stale(n: usize) {
     let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
     assert!(codes.contains(&"P0312"), "{codes:?}");
 }
+
+#[test]
+fn binary_search_on_options_and_results_agrees_with_rust() {
+    use std::fmt::Write;
+
+    let mut program = String::from(
+        r#"
+use std::slice::binary_search;
+
+fn main() -> u32 {
+    let options: [Option<u8>; 3] = [None, Some(2), Some(4)];
+    let results: [Result<u8, u8>; 4] = [Ok(2), Ok(4), Err(1), Err(3)];
+"#,
+    );
+    let mut case = 0;
+    let mut check = |name: &str, ty: &str, key: String, expected: Result<usize, usize>| {
+        case += 1;
+        let found = expected.is_ok();
+        let index = expected.unwrap_or_else(|i| i);
+        writeln!(
+            program,
+            "    let key{case}: {ty} = {key};
+    let (hit{case}, i{case}) = binary_search(&{name}[..], &key{case});
+    if hit{case} != {found} || i{case} != {index} {{ return {case}; }}"
+        )
+        .unwrap();
+    };
+    let options = [None, Some(2u8), Some(4)];
+    for key in [None, Some(0), Some(2), Some(3), Some(4), Some(5)] {
+        check(
+            "options",
+            "Option<u8>",
+            format!("{key:?}"),
+            options.binary_search(&key),
+        );
+    }
+    let results = [Ok(2u8), Ok(4), Err(1u8), Err(3)];
+    for key in [
+        Ok(0),
+        Ok(2),
+        Ok(4),
+        Ok(5),
+        Err(0),
+        Err(1),
+        Err(2),
+        Err(3),
+        Err(4),
+    ] {
+        check(
+            "results",
+            "Result<u8, u8>",
+            format!("{key:?}"),
+            results.binary_search(&key),
+        );
+    }
+    program.push_str("    42\n}\n");
+    source::compare(&program, "returns 42", false);
+}

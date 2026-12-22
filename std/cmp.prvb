@@ -2,7 +2,7 @@
 // so that library code relies on it by proof (`gen.std.logical`). In a
 // contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
-use std::logical::{ModelOf, PartialEquiv, Equiv};
+use std::logical::{ModelOf, PartialEquiv, Equiv, TotalOrder};
 
 pub enum Ordering {
     Less,
@@ -64,7 +64,7 @@ pub trait PartialOrd: PartialEq {
 }
 
 #[attr(Lang { item: "cmp.ord" })]
-pub trait Ord: Eq {
+pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
