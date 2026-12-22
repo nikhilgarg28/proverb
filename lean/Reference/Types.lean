@@ -1759,7 +1759,10 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
-           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
+           logic := f.has n "Logic", owner, traitContext,
+           -- Closure lowering can put a where bound on an associated
+           -- output. A binder's boundNodes alone cannot represent it.
+           bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=

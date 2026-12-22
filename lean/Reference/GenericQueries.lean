@@ -18,6 +18,7 @@ inductive Dependency where
   | data (key : String)
   | tuple (arity : Nat)
   | atom (name : String)
+  | arrow
   deriving BEq, Inhabited
 
 structure BuildState where
@@ -40,6 +41,9 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
   | .logicInt => require (.atom "Int"); return .named (atomName "Int")
   | .prop => require (.atom "Prop"); return .named (atomName "Prop")
+  | .arrow a b =>
+    require .arrow
+    return .apply "source arrow" [← encode traitScope a, ← encode traitScope b] []
   | .bool => return .bool
   | .tuple [] => return .unit
   | .tuple ts =>
@@ -338,6 +342,12 @@ private partial def finish (w : World) : Build Unit := do
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+    | .arrow =>
+      -- Logical functions retain the domain and codomain for matching.
+      -- Their representation has no runtime fields or class requirements.
+      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := ps,definition := {name := "source arrow",fields := [],copy := true}}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -428,6 +438,9 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
   | .array u n => return .array (← decode traitScope u) (some n)
   | .apply n args [] =>
     let args ← args.mapM (decode traitScope)
+    if n == "source arrow" then
+      let [a,b] := args | throw "wrong source arrow arity"
+      return .arrow a b
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
     if n.startsWith "source tuple " then
       let some arity := (n.drop "source tuple ".length).toString.toNat? | throw "unknown source tuple"
@@ -648,7 +661,14 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
   -- into the query. Still check the actual types and their class constraints.
   let pending := required.filter fun goal =>
     match goal.receiver with
-    | .param _ => !goal.arguments.isEmpty || !declared.contains goal
+    | .param _ =>
+      -- An exact declared application also supplies evidence when its
+      -- arguments are caller parameters or primitives. Never match a
+      -- placeholder for an index or an unresolved argument by equality.
+      let rigid := goal.arguments.all fun
+        | .param _ | .int _ | .float _ | .char | .bool => true
+        | _ => false
+      !rigid || !declared.contains goal
     | _ => true
   checkRequirements w scope declared arguments pending
 
@@ -704,5 +724,8 @@ def nominalRequirements (w : World) (scope : TyScope) (declared : Array TraitApp
 #guard (decode false (.named (atomName "u64"))).toOption == some (.int "u64")
 #guard (decode true (.param "p0")).toOption == some (.param 1)
 #guard (decode true (.param "Self")).toOption == some (.param 0)
+
+#guard (decode false (.apply "source arrow" [.bool, .unit] [])).toOption ==
+  some (.arrow .bool (.tuple []))
 
 end Reference.Types.Queries

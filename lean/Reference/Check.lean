@@ -1232,9 +1232,10 @@ def checkArms (n : Nat) (subject : Ty) (arms : Array Nat) : B Unit := do
 
 /-- Whether a declaration says `!Discard` (`types.class.discard`). -/
 def adtNotDiscard (w : World) (a : Adt) : Bool :=
-  let tf := w.files[a.file]!
+  let (fi,n) := w.structSpecs.getD (a.file,a.node) (a.file,a.node)
+  let tf := w.files[fi]!
   let f := tf.src
-  (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
+  (((f.child n "Bounds").map f.nodes).getD #[]).any fun b =>
     f.kind b == "Bound" && f.has b "Bang" &&
       ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
         match tf.names[tok]? with
@@ -2737,7 +2738,10 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
         (cx.w.files[cx.fi]!.src.child cx.sig.node "WhereClause").isSome then
       return .error reason
     let .ok _ := (Queries.encode false receiver).run {} | return .error reason
-    return .ok (cx.project available key member receiver)
+    -- Source lookup can establish a positive witness. A missing witness
+    -- cannot turn an unsupported query into a negative verdict.
+    let some t := cx.project available key member receiver | return .error reason
+    return .ok (some t)
 
 /-- Give each number in `t` that nothing has fixed its default: `i32`, or
 `f64` (`types.primitive`). -/
@@ -6317,6 +6321,22 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   w := impliedEqualities w tb
   w := {w with implEqualities := w.instances.any fun j =>
     !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
+  -- An alias expands when referenced. Check hidden binders at the
+  -- declaration, keeping an unused malformed alias out of use diagnostics.
+  let mut aliases : Std.HashSet String := {}
+  for tf in files do
+    if !alone && tf.standard then continue
+    for (_,d) in tf.names do
+      if let .item key := d then
+        if w.kinds[key]? == some "TypeItem" then aliases := aliases.insert key
+  for key in aliases do
+    let some (fi,n) := w.locate key | continue
+    if !alone && files[fi]!.standard then continue
+    let f := files[fi]!.src
+    let some body := (f.nodes n).find? (fun c => isType (f.kind c)) | continue
+    let sc : TyScope := {file := fi, generics := genericsOf w fi n, selfTy := none}
+    let errs := (typeErrors w fi body (some sc)).map fun (c,tok) => (c, f.line tok)
+    out := out.modify fi fun r => {r with errors := r.errors ++ errs}
   -- the errors of the types a struct's fields, or an enum's payloads, write
   for (_, a) in w.adts.toList do
     if !alone && w.files[a.file]!.standard then continue
