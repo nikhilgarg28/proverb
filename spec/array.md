@@ -163,7 +163,36 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
     pub fn iter_mut(self) -> (
         it: Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>,
     )
-        gives(@(model!(it).source.done === false))
+        gives(
+            @(model!(it).source.done === false),
+            @(
+                Iter<
+                    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+                    RefMut<k, T>,
+                >::remaining_handle(snap!(it))
+                    === snap!(self)
+            ),
+        )
+}
+```
+
+Consuming a mutable iterator with `into_slice` transfers exactly its
+remaining exclusive handle. Before any step this is the original handle.
+After exhaustion it is a handle to an empty slice. A previously yielded
+element may remain live while the caller uses the suffix. The snapshot
+equality identifies the handle, without granting access or describing
+the current contents of mutable storage.
+
+```
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, T>,
+> {
+    pub logic fn remaining_handle(s: Snap<Self>) -> Snap<RefMut<k, [T]>>
+
+    pub fn into_slice(self) -> (out: RefMut<k, [T]>)
+        needs(&Alive<k>)
+        gives(@(snap!(out) === Self::remaining_handle(snap!(self))))
 }
 ```
 

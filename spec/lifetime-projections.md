@@ -9,8 +9,11 @@ A range requires ordered endpoints and may be empty. The exclusive
 operations consume their input.
 The first-element operation returns None for an empty slice. The cut
 operation returns None if the cut exceeds the length. On success each
-returns two disjoint references. All four operations
-borrow the same live capability as the input.
+returns two disjoint references. The retaining variant
+`split_first_or_empty_ref_mut` returns `Ok((head, tail))` on success and
+`Err(empty)` on empty input. The empty branch ends its borrow before
+moving the input back to the caller. All operations borrow the same
+live capability as the input.
 
 For a shared index the captured model is a list of element models.
 A successful projection proves that the index is in bounds and the
@@ -54,6 +57,12 @@ pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize
             }
         ),
     )
+
+pub fn split_first_or_empty_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Result<
+    (RefMut<k, T>, RefMut<k, [T]>),
+    RefMut<k, [T]>,
+>
+    needs(&Alive<k>)
 
 pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
     (RefMut<k, T>, RefMut<k, [T]>),
