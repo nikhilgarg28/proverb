@@ -52,3 +52,15 @@ pub mod test;
 pub mod text;
 
 pub mod vec;
+
+#[path = "ascii/api.prvb"]
+pub spec mod ascii;
+
+#[path = "ascii/body.prvb"]
+impl mod ascii;
+
+#[path = "num/api.prvb"]
+pub spec mod num;
+
+#[path = "num/body.prvb"]
+impl mod num;

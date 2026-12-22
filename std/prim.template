@@ -1,6 +1,6 @@
 //# The methods of every integer type, made into one file per type by
 //# `cargo xtask std`. Placeholders and the `#signed` / `#unsigned` / `#end`
-//# lines are explained in `compiler/xtask/src/stdgen.rs`.
+//# lines (#u8 for bytes only) are explained in `compiler/xtask/src/stdgen.rs`.
 //#
 //# In a contract an unsigned integer is read as its model, a `Nat`, and a
 //# signed one as an `Int` (`ops.int.variants`). A contract left out is one
@@ -8,6 +8,9 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
+use std::ascii;
+use std::num;
+use std::num::IntErrorKind;
 use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
 use std::ops::{
     Assurance,
@@ -989,4 +992,157 @@ impl ProductItem for {T} {
         let (product, overflow) = self.overflowing_mul(x);
         if overflow { None } else { Some(product) }
     }
+}
+#u8
+impl u8 {
+    pub fn is_ascii(self) -> (r: bool) gives(@(r <==> ((0 <= self && self <= 127)))) {
+        ascii::is_ascii(self)
+    }
+
+    pub fn is_ascii_uppercase(self) -> (r: bool) gives(@(r <==> ((65 <= self && self <= 90)))) {
+        ascii::is_ascii_uppercase(self)
+    }
+
+    pub fn is_ascii_lowercase(self) -> (r: bool) gives(@(r <==> ((97 <= self && self <= 122)))) {
+        ascii::is_ascii_lowercase(self)
+    }
+
+    pub fn is_ascii_alphabetic(self) -> (r: bool)
+        gives(@(r <==> ((65 <= self && self <= 90) || (97 <= self && self <= 122))))
+    {
+        ascii::is_ascii_alphabetic(self)
+    }
+
+    pub fn is_ascii_digit(self) -> (r: bool) gives(@(r <==> ((48 <= self && self <= 57)))) {
+        ascii::is_ascii_digit(self)
+    }
+
+    pub fn is_ascii_alphanumeric(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (48 <= self && self <= 57) || (65 <= self && self <= 90)
+                            || (97 <= self && self <= 122)
+                    )
+            ),
+        )
+    {
+        ascii::is_ascii_alphanumeric(self)
+    }
+
+    pub fn is_ascii_hexdigit(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (48 <= self && self <= 57) || (65 <= self && self <= 70)
+                            || (97 <= self && self <= 102)
+                    )
+            ),
+        )
+    {
+        ascii::is_ascii_hexdigit(self)
+    }
+
+    pub fn is_ascii_whitespace(self) -> (r: bool)
+        gives(@(r <==> ((9 <= self && self <= 10) || (12 <= self && self <= 13) || self === 32)))
+    {
+        ascii::is_ascii_whitespace(self)
+    }
+
+    pub fn is_ascii_control(self) -> (r: bool)
+        gives(@(r <==> ((0 <= self && self <= 31) || self === 127)))
+    {
+        ascii::is_ascii_control(self)
+    }
+
+    pub fn is_ascii_graphic(self) -> (r: bool) gives(@(r <==> ((33 <= self && self <= 126)))) {
+        ascii::is_ascii_graphic(self)
+    }
+
+    pub fn is_ascii_punctuation(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (33 <= self && self <= 47) || (58 <= self && self <= 64)
+                            || (91 <= self && self <= 96)
+                            || (123 <= self && self <= 126)
+                    )
+            ),
+        )
+    {
+        ascii::is_ascii_punctuation(self)
+    }
+
+    pub fn to_ascii_lowercase(self) -> (r: u8)
+        gives(
+            @(
+                ((65 <= self && self <= 90) ==> r === self + 32)
+                    && (!(65 <= self && self <= 90) ==> r === self)
+            ),
+        )
+    {
+        ascii::to_ascii_lowercase(self)
+    }
+
+    pub fn to_ascii_uppercase(self) -> (r: u8)
+        gives(
+            @(
+                ((97 <= self && self <= 122) ==> r === self - 32)
+                    && (!(97 <= self && self <= 122) ==> r === self)
+            ),
+        )
+    {
+        ascii::to_ascii_uppercase(self)
+    }
+
+    pub fn eq_ignore_ascii_case(self, other: u8) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        self === other || (65 <= self && self <= 90 && self + 32 === other)
+                            || (65 <= other && other <= 90 && other + 32 === self)
+                    )
+            ),
+        )
+    {
+        ascii::eq_ignore_ascii_case(self, other)
+    }
+
+    pub fn make_ascii_uppercase(&mut self)
+        gives(
+            @(
+                ((97 <= self && self <= 122) ==> final!(self) === self - 32)
+                    && (!(97 <= self && self <= 122) ==> final!(self) === self)
+            ),
+        )
+    {
+        self = self.to_ascii_uppercase();
+    }
+
+    pub fn make_ascii_lowercase(&mut self)
+        gives(
+            @(
+                ((65 <= self && self <= 90) ==> final!(self) === self + 32)
+                    && (!(65 <= self && self <= 90) ==> final!(self) === self)
+            ),
+        )
+    {
+        self = self.to_ascii_lowercase();
+    }
+}
+#end
+
+impl {T} {
+    // A byte slice need not be UTF-8. Reject invalid radices before reading it.
+    pub fn from_ascii(input: &[u8]) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r { Ok(_) => 0 < input.len(), Err(_) => true }))
+    { {T}::from_ascii_radix(&input, 10u8) }
+
+    pub fn from_ascii_radix(input: &[u8], radix: u8) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r { Ok(_) => 0 < input.len(), Err(_) => true }), @(match r { Ok(_) => 2 <= radix && radix <= 36, Err(_) => true }))
+    { num::parse_{T}(&input, radix) }
 }

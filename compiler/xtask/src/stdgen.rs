@@ -7,18 +7,20 @@
 //! | | |
 //! |---|---|
 //! | `{T}` | the type |
+//! | `{Name}` | the capitalized type suffix, such as U8 or Isize |
 //! | `{W}`, `{W1}` | its width in bits, and one less |
 //! | `{BYTES}` | its width in bytes |
 //! | `{U}`, `{S}` | the unsigned and the signed type of its width |
 //! | `{MIN}`, `{MAX}` | its least and greatest values |
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
-//! A line `#signed` or `#unsigned` starts lines for one kind of type only,
+//! A line `#signed`, `#unsigned` or `#u8` selects the corresponding types,
 //! and `#end` ends them. A line `#truncate` stands for the impls of
 //! `Truncate<S>` for the type from every integer type `S`, which differ by
 //! the widths of both. A line that starts with `//#` is a note in the
 //! template and is not copied.
 //!
+//! The two `std/num` templates use the same `//#each` convention as ranges.
 //! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
 //! integer type, with the same placeholders.
@@ -56,6 +58,9 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
     generated.push(each_integer(root, "std/range")?);
+    for part in ["std/num/api", "std/num/body"] {
+        generated.push(each_integer(root, part)?);
+    }
     generated.push((root.join("std/tuple.prvb"), tuples()));
     // Format only finished files, after all template substitutions. The
     // compiler's target-specific expansion stays independent of the printer.
@@ -259,7 +264,7 @@ pub fn write(root: &Path) -> bool {
                 }
             }
             println!(
-                "std: {} files from integer and range templates, iterator specs and tuple arities",
+                "std: {} files from integer and range templates, module specs and tuple arities",
                 files.len()
             );
             true

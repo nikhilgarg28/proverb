@@ -1,0 +1,129 @@
+use std::iter::{Generate, FromFn, Iter, from_fn};
+
+// ASCII values carry a proof of their seven-bit range.
+#[derive(Copy)]
+pub struct Char {
+    byte: u8,
+    valid: @(byte < 128),
+}
+
+impl Char {
+    pub fn from_byte(byte: u8) -> Option<Self>;
+
+    pub fn from_ascii(byte: u8) -> (c: Self) needs(@(byte < 128)) gives(@(c.byte === byte));
+
+    pub fn as_byte(self) -> (r: u8) gives(@(r === self.byte), @(r < 128));
+}
+
+// Byte classification follows Rust. ASCII whitespace excludes vertical tab.
+
+pub fn is_ascii(byte: u8) -> (r: bool) gives(@(r <==> ((0 <= byte && byte <= 127))));
+
+pub fn is_ascii_uppercase(byte: u8) -> (r: bool) gives(@(r <==> ((65 <= byte && byte <= 90))));
+
+pub fn is_ascii_lowercase(byte: u8) -> (r: bool) gives(@(r <==> ((97 <= byte && byte <= 122))));
+
+pub fn is_ascii_alphabetic(byte: u8) -> (r: bool)
+    gives(@(r <==> ((65 <= byte && byte <= 90) || (97 <= byte && byte <= 122))));
+
+pub fn is_ascii_digit(byte: u8) -> (r: bool) gives(@(r <==> ((48 <= byte && byte <= 57))));
+
+pub fn is_ascii_alphanumeric(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 90)
+                        || (97 <= byte && byte <= 122)
+                )
+        ),
+    );
+
+pub fn is_ascii_hexdigit(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 70)
+                        || (97 <= byte && byte <= 102)
+                )
+        ),
+    );
+
+pub fn is_ascii_whitespace(byte: u8) -> (r: bool)
+    gives(@(r <==> ((9 <= byte && byte <= 10) || (12 <= byte && byte <= 13) || byte === 32)));
+
+pub fn is_ascii_control(byte: u8) -> (r: bool)
+    gives(@(r <==> ((0 <= byte && byte <= 31) || byte === 127)));
+
+pub fn is_ascii_graphic(byte: u8) -> (r: bool) gives(@(r <==> ((33 <= byte && byte <= 126))));
+
+pub fn is_ascii_punctuation(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (33 <= byte && byte <= 47) || (58 <= byte && byte <= 64)
+                        || (91 <= byte && byte <= 96)
+                        || (123 <= byte && byte <= 126)
+                )
+        ),
+    );
+
+pub fn to_ascii_lowercase(byte: u8) -> (r: u8)
+    gives(
+        @(
+            ((65 <= byte && byte <= 90) ==> r === byte + 32)
+                && (!(65 <= byte && byte <= 90) ==> r === byte)
+        ),
+    );
+
+pub fn to_ascii_uppercase(byte: u8) -> (r: u8)
+    gives(
+        @(
+            ((97 <= byte && byte <= 122) ==> r === byte - 32)
+                && (!(97 <= byte && byte <= 122) ==> r === byte)
+        ),
+    );
+
+pub fn eq_ignore_ascii_case(byte: u8, other: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    byte === other || (65 <= byte && byte <= 90 && byte + 32 === other)
+                        || (65 <= other && other <= 90 && other + 32 === byte)
+                )
+        ),
+    );
+
+// Short escapes, printable bytes or a lowercase hexadecimal escape.
+pub struct EscapeDefault {
+    byte: u8,
+    index: u8,
+}
+
+fn hex(n: u8) -> (r: u8) gives(@(r < 128));
+
+pub fn escape_default(byte: u8) -> Iter<FromFn<u8, EscapeDefault>, u8>;
+
+impl Generate for EscapeDefault {
+    type Output = u8;
+
+    type Needs = ();
+
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs);
+}
+
+pub fn is_ascii_slice(s: &[u8]) -> (r: bool) gives(@(s.len() === 0 ==> r));
+
+pub fn eq_ignore_ascii_case_slice(a: &[u8], b: &[u8]) -> (r: bool)
+    gives(@(r ==> a.len() === b.len()));
+
+pub fn trim_ascii_bounds(s: &[u8]) -> (lo: usize, hi: usize) gives(@(lo <= hi), @(hi <= s.len()));
+
+pub fn trim_ascii(s: &[u8]) -> (v: &[u8]);
+
+pub fn trim_ascii_start(s: &[u8]) -> (v: &[u8]);
+
+pub fn trim_ascii_end(s: &[u8]) -> (v: &[u8]);

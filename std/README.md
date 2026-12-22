@@ -8,8 +8,9 @@ names need no import is the table of `mod.prelude`.
 
 Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
 in `std/<module>.prvb`. The generator keeps `prim.template` and
-`range.template` beside their generated files. The two blocks of
-`std::iter` share a directory and have explicit paths in the crate root.
+`range.template` beside their generated files. Each of `iter`, `ascii`
+and `num` keeps its spec and implementation together in a directory.
+The crate root gives both paths explicitly.
 
 ## What is here
 
@@ -22,6 +23,8 @@ in `std/<module>.prvb`. The generator keeps `prim.template` and
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
+| [`ascii`](ascii/api.prvb) | Byte classification, case conversion, escaping and trimming borrowed byte slices |
+| [`num`](num/README.md) | Integer parsing and nonzero values |
 | `prim` | Integer methods generated from `prim.template` |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |

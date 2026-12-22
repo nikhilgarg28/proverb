@@ -1,0 +1,61 @@
+use std::ascii::{Char, escape_default};
+use std::num::digit;
+use std::ops::Truncate;
+
+fn flag(h: u32, value: bool) -> u32 {
+    h.wrapping_mul(16777619u32) ^ (if value { 1u32 } else { 0u32 })
+}
+
+fn feed(h: u32, b: u8) -> u32 {
+    h.wrapping_mul(16777619u32) ^ <u32 as Truncate<u8>>::truncate(b)
+}
+
+fn main() -> u32 {
+    let mut b = 0u8;
+    let mut h = 0u32;
+    loop {
+        h = flag(h, b.is_ascii());
+        h = flag(h, b.is_ascii_uppercase());
+        h = flag(h, b.is_ascii_lowercase());
+        h = flag(h, b.is_ascii_alphabetic());
+        h = flag(h, b.is_ascii_digit());
+        h = flag(h, b.is_ascii_alphanumeric());
+        h = flag(h, b.is_ascii_hexdigit());
+        h = flag(h, b.is_ascii_whitespace());
+        h = flag(h, b.is_ascii_control());
+        h = flag(h, b.is_ascii_graphic());
+        h = flag(h, b.is_ascii_punctuation());
+        let mut lo = b;
+        lo.make_ascii_lowercase();
+        let mut hi = b;
+        hi.make_ascii_uppercase();
+        if lo != b.to_ascii_lowercase() || hi != b.to_ascii_uppercase() { return 2u32; }
+        h = feed(h, lo);
+        h = feed(h, hi);
+        h = feed(h, digit(b));
+        match Char::from_byte(b) {
+            Some(c) => {
+                let byte = c.as_byte();
+                prove(byte < 128);
+                if byte != b { return 3u32; }
+            },
+            None => if b.is_ascii() { return 4u32; },
+        }
+        let mut escaped = escape_default(b);
+        loop {
+            match escaped.next() {
+                Some(byte) => h = feed(h, byte),
+                None => break,
+            }
+        }
+        let mut other = 0u8;
+        loop {
+            h = flag(h, b.eq_ignore_ascii_case(other));
+            other = other.wrapping_add(1u8);
+            if other == 0u8 { break; }
+        }
+        b = b.wrapping_add(1u8);
+        if b == 0u8 { break; }
+    }
+    if h == EXPECTEDu32 { 0u32 } else { 1u32 }
+}

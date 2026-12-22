@@ -1,0 +1,365 @@
+impl Char {
+    fn from_byte(byte: u8) -> Option<Self> {
+        if byte < 128u8 {
+            Some(Self { byte, valid: _ })
+        } else {
+            None
+        }
+    }
+
+    fn from_ascii(byte: u8) -> (c: Self) needs(@(byte < 128)) gives(@(c.byte === byte)) {
+        Self { byte, valid: _ }
+    }
+
+    fn as_byte(self) -> (r: u8) gives(@(r === self.byte), @(r < 128)) {
+        let _range = self.valid;
+        self.byte
+    }
+}
+
+fn is_ascii(byte: u8) -> (r: bool) gives(@(r <==> ((0 <= byte && byte <= 127)))) {
+    byte <= 127u8
+}
+
+fn is_ascii_uppercase(byte: u8) -> (r: bool) gives(@(r <==> ((65 <= byte && byte <= 90)))) {
+    (byte >= 65u8 && byte <= 90u8)
+}
+
+fn is_ascii_lowercase(byte: u8) -> (r: bool) gives(@(r <==> ((97 <= byte && byte <= 122)))) {
+    (byte >= 97u8 && byte <= 122u8)
+}
+
+fn is_ascii_alphabetic(byte: u8) -> (r: bool)
+    gives(@(r <==> ((65 <= byte && byte <= 90) || (97 <= byte && byte <= 122))))
+{
+    if byte < 65u8 {
+        false
+    } else if byte <= 90u8 {
+        true
+    } else if byte < 97u8 {
+        false
+    } else if byte <= 122u8 {
+        true
+    } else {
+        false
+    }
+}
+
+fn is_ascii_digit(byte: u8) -> (r: bool) gives(@(r <==> ((48 <= byte && byte <= 57)))) {
+    (byte >= 48u8 && byte <= 57u8)
+}
+
+fn is_ascii_alphanumeric(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 90)
+                        || (97 <= byte && byte <= 122)
+                )
+        ),
+    )
+{
+    if byte < 48u8 {
+        false
+    } else if byte <= 57u8 {
+        true
+    } else if byte < 65u8 {
+        false
+    } else if byte <= 90u8 {
+        true
+    } else if byte < 97u8 {
+        false
+    } else if byte <= 122u8 {
+        true
+    } else {
+        false
+    }
+}
+
+fn is_ascii_hexdigit(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (48 <= byte && byte <= 57) || (65 <= byte && byte <= 70)
+                        || (97 <= byte && byte <= 102)
+                )
+        ),
+    )
+{
+    if byte < 48u8 {
+        false
+    } else if byte <= 57u8 {
+        true
+    } else if byte < 65u8 {
+        false
+    } else if byte <= 70u8 {
+        true
+    } else if byte < 97u8 {
+        false
+    } else if byte <= 102u8 {
+        true
+    } else {
+        false
+    }
+}
+
+fn is_ascii_whitespace(byte: u8) -> (r: bool)
+    gives(@(r <==> ((9 <= byte && byte <= 10) || (12 <= byte && byte <= 13) || byte === 32)))
+{
+    if byte < 9u8 {
+        false
+    } else if byte <= 10u8 {
+        true
+    } else if byte < 12u8 {
+        false
+    } else if byte <= 13u8 {
+        true
+    } else if byte < 32u8 {
+        false
+    } else if byte <= 32u8 {
+        true
+    } else {
+        false
+    }
+}
+
+fn is_ascii_control(byte: u8) -> (r: bool)
+    gives(@(r <==> ((0 <= byte && byte <= 31) || byte === 127)))
+{
+    if byte <= 31u8 {
+        true
+    } else {
+        byte == 127u8
+    }
+}
+
+fn is_ascii_graphic(byte: u8) -> (r: bool) gives(@(r <==> ((33 <= byte && byte <= 126)))) {
+    (byte >= 33u8 && byte <= 126u8)
+}
+
+fn is_ascii_punctuation(byte: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    (33 <= byte && byte <= 47) || (58 <= byte && byte <= 64)
+                        || (91 <= byte && byte <= 96)
+                        || (123 <= byte && byte <= 126)
+                )
+        ),
+    )
+{
+    if byte < 33u8 {
+        false
+    } else if byte <= 47u8 {
+        true
+    } else if byte < 58u8 {
+        false
+    } else if byte <= 64u8 {
+        true
+    } else if byte < 91u8 {
+        false
+    } else if byte <= 96u8 {
+        true
+    } else if byte < 123u8 {
+        false
+    } else if byte <= 126u8 {
+        true
+    } else {
+        false
+    }
+}
+
+fn to_ascii_lowercase(byte: u8) -> (r: u8)
+    gives(
+        @(
+            ((65 <= byte && byte <= 90) ==> r === byte + 32)
+                && (!(65 <= byte && byte <= 90) ==> r === byte)
+        ),
+    )
+{
+    if byte.is_ascii_uppercase() {
+        byte + 32u8
+    } else {
+        byte
+    }
+}
+
+fn to_ascii_uppercase(byte: u8) -> (r: u8)
+    gives(
+        @(
+            ((97 <= byte && byte <= 122) ==> r === byte - 32)
+                && (!(97 <= byte && byte <= 122) ==> r === byte)
+        ),
+    )
+{
+    if byte.is_ascii_lowercase() {
+        byte - 32u8
+    } else {
+        byte
+    }
+}
+
+fn eq_ignore_ascii_case(byte: u8, other: u8) -> (r: bool)
+    gives(
+        @(
+            r
+                <==> (
+                    byte === other || (65 <= byte && byte <= 90 && byte + 32 === other)
+                        || (65 <= other && other <= 90 && other + 32 === byte)
+                )
+        ),
+    )
+{
+    if byte == other {
+        true
+    } else if byte.is_ascii_uppercase() {
+        byte + 32u8 == other
+    } else if other.is_ascii_uppercase() {
+        other + 32u8 == byte
+    } else {
+        false
+    }
+}
+
+fn hex(n: u8) -> (r: u8) gives(@(r < 128)) {
+    let d = n % 16u8;
+    if d <= 9u8 {
+        48u8 + d
+    } else {
+        87u8 + d
+    }
+}
+
+fn escape_default(byte: u8) -> Iter<FromFn<u8, EscapeDefault>, u8> {
+    from_fn(EscapeDefault { byte, index: 0u8 })
+}
+
+impl Generate for EscapeDefault {
+
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs) {
+        let b = self.byte;
+        let i = self.index;
+        if i >= 4u8 {
+            return None;
+        }
+        self.index = i + 1u8;
+        if b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 39u8 || b == 92u8 {
+            if i == 0u8 {
+                return Some(92u8);
+            }
+            if i > 1u8 {
+                return None;
+            }
+            if b == 9u8 {
+                return Some(116u8);
+            }
+            if b == 10u8 {
+                return Some(110u8);
+            }
+            if b == 13u8 {
+                return Some(114u8);
+            }
+            return Some(b);
+        }
+        if b >= 32u8 && b <= 126u8 {
+            if i == 0u8 {
+                return Some(b);
+            }
+            return None;
+        }
+        if i == 0u8 {
+            return Some(92u8);
+        }
+        if i == 1u8 {
+            return Some(120u8);
+        }
+        if i == 2u8 {
+            return Some(hex(b.wrapping_shr(4u32)));
+        }
+        Some(hex(b))
+    }
+}
+
+fn is_ascii_slice(s: &[u8]) -> (r: bool) gives(@(s.len() === 0 ==> r)) {
+    let mut i = 0usize;
+    while i < s.len() {
+        if !s[i].is_ascii() {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    true
+}
+
+fn eq_ignore_ascii_case_slice(a: &[u8], b: &[u8]) -> (r: bool) gives(@(r ==> a.len() === b.len())) {
+    if !(a.len() == b.len()) {
+        return false;
+    }
+    let _same: @(a.len() === b.len()) = _;
+    let mut i = 0usize;
+    while i < a.len() {
+        if !a[i].eq_ignore_ascii_case(b[i]) {
+            return false;
+        }
+        i = i + 1usize;
+    }
+    true
+}
+
+fn trim_ascii_bounds(s: &[u8]) -> (lo: usize, hi: usize) gives(@(lo <= hi), @(hi <= s.len())) {
+
+    let mut start = 0usize;
+    let mut end = s.len();
+    let mut le: @(end <= s.len()) = _;
+    let mut order: @(start <= end) = _;
+    while start < end {
+        if !s[start].is_ascii_whitespace() {
+            break;
+        }
+        start = start + 1usize;
+        order = _;
+    }
+    while start < end {
+        if !s[end - 1usize].is_ascii_whitespace() {
+            break;
+        }
+        end = end - 1usize;
+        le = _;
+        order = _;
+    }
+    (start, end)
+}
+
+fn trim_ascii(s: &[u8]) -> (v: &[u8]) {
+    let (lo, hi) = trim_ascii_bounds(&s);
+    s[lo..hi]
+}
+
+fn trim_ascii_start(s: &[u8]) -> (v: &[u8]) {
+    let mut i = 0usize;
+    let mut le: @(i <= s.len()) = _;
+    while i < s.len() {
+        if !s[i].is_ascii_whitespace() {
+            break;
+        }
+        i = i + 1usize;
+        le = _;
+    }
+    s[i..]
+}
+
+fn trim_ascii_end(s: &[u8]) -> (v: &[u8]) {
+    let mut end = s.len();
+    let mut le: @(end <= s.len()) = _;
+    while 0usize < end {
+        if !s[end - 1usize].is_ascii_whitespace() {
+            break;
+        }
+        end = end - 1usize;
+        le = _;
+    }
+    s[..end]
+}

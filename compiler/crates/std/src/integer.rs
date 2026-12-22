@@ -104,6 +104,7 @@ pub fn integer_for_target(
         match line.trim() {
             "#signed" => keep = signed,
             "#unsigned" => keep = !signed,
+            "#u8" => keep = name == "u8",
             "#end" => keep = true,
             "#truncate" if keep => {
                 out.push_str(&truncate_impls(name, width, signed, pointer_width))
@@ -136,6 +137,10 @@ pub fn integer_for_target(
                         },
                     )
                     .replace("{M}", if signed { "Int" } else { "Nat" })
+                    .replace(
+                        "{Name}",
+                        &format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]),
+                    )
                     .replace("{T}", name)
                     .replace("{W1}", &(width - 1).to_string())
                     .replace("{W}", &width.to_string())

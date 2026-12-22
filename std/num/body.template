@@ -1,0 +1,83 @@
+fn digit(b: u8) -> (d: u8)
+    gives(
+        @((48 <= b && b <= 57) ==> d + 48 === b),
+        @((65 <= b && b <= 90) ==> d + 55 === b),
+        @((97 <= b && b <= 122) ==> d + 87 === b),
+        @(d < 36 || d === 255),
+        @(d < 36 ==> ((48 <= b && b <= 57) || (65 <= b && b <= 90) || (97 <= b && b <= 122))),
+    )
+{
+    if b < 48u8 {
+        255u8
+    } else if b <= 57u8 {
+        b - 48u8
+    } else if b < 65u8 {
+        255u8
+    } else if b <= 90u8 {
+        b - 55u8
+    } else if b < 97u8 {
+        255u8
+    } else if b <= 122u8 {
+        b - 87u8
+    } else {
+        255u8
+    }
+}
+
+//#each
+impl NonZero{Name} {
+    fn new(value: {T}) -> Option<Self> {
+        if value != 0{T} { Some(Self { value, valid: _ }) } else { None }
+    }
+
+    fn from_nonzero(value: {T}) -> (r: Self)
+        needs(@(!(value === 0)))
+        gives(@(r.value === value))
+    {
+        Self { value, valid: _ }
+    }
+
+    fn get(self) -> (r: {T}) gives(@(r === self.value), @(!(r === 0))) {
+        let _nonzero = self.valid;
+        self.value
+    }
+}
+
+fn parse_{T}(input: &[u8], radix: u8) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r { Ok(_) => 0 < input.len(), Err(_) => true }), @(match r { Ok(_) => 2 <= radix && radix <= 36, Err(_) => true }))
+{
+    if radix < 2u8 { return Err(IntErrorKind::InvalidRadix); }
+    if radix > 36u8 { return Err(IntErrorKind::InvalidRadix); }
+    if input.len() == 0usize { return Err(IntErrorKind::Empty); }
+    let first = input[0usize];
+#signed
+    // Accumulate below zero for a minus sign so MIN never needs a positive magnitude.
+    let negative = first == 45u8;
+#unsigned
+    let negative = false;
+#end
+    let mut i = if first == 43u8 || negative {1usize} else {0usize};
+    if i == input.len() {return Err(IntErrorKind::InvalidDigit);}
+    let base = <{T} as Truncate<u8>>::truncate(radix);
+    let mut acc = 0{T};
+    while i < input.len() {
+        let d = digit(input[i]);
+        if d >= radix {return Err(IntErrorKind::InvalidDigit);}
+        let v = <{T} as Truncate<u8>>::truncate(d);
+        let (product, over) = acc.overflowing_mul(base);
+#unsigned
+        let (value, carry) = product.overflowing_add(v);
+#signed
+        let (value, carry) = if negative {product.overflowing_sub(v)} else {product.overflowing_add(v)};
+#end
+        if over || carry {
+#signed
+            if negative {return Err(IntErrorKind::NegOverflow);}
+#end
+            return Err(IntErrorKind::PosOverflow);
+        }
+        acc = value;
+        i = i + 1usize;
+    }
+    Ok(acc)
+}
