@@ -8,6 +8,77 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/refill-box.prvb"));
+}
+
+#[test]
+fn refilling_a_box_moves_both_holdings_and_restores_the_destination_proof() {
+    let text = concat!(
+        include_str!("two-holdings.prvb"),
+        r#"
+use foundation::logical;
+use foundation::mem::{layout_size, layout_align};
+use std::boxed::Box;
+
+fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    b: Box<Ticket<S, K, U, L, x, y>>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    needs(
+        valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
+        @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),
+        @(layout_align<Ticket<S, K, U, L, x, y>>() === layout_align<LiveWord<S, K, U, L, x, y>>()),
+    )
+    gives(@(Box::value(snap!(r)).history === Box::value(snap!(b)).history))
+{
+    let old = snap!(b);
+    let (input, storage) = b.into_parts();
+    let before: @(snap!(input) === Box::value(old)) = _;
+    let ok: @(input.bits !== 0) = logical::subst(logical::sym(before),
+        |t: Snap<Ticket<S, K, U, L, x, y>>| t.bits.as_nat() !== 0, valid);
+
+    // Keep the snapshots before the moves. Neither holding is copied.
+    let src = snap!(input);
+    let left: @(src.history === Box::value(old).history) =
+        logical::congr(before, |t: Snap<Ticket<S, K, U, L, x, y>>| t.history);
+    let output = restore_word(input) # (ok);
+    let prior = snap!(output);
+    let mid: @(prior.history === src.history) = _;
+    let b = storage.fill(output);
+    let same: @(Box::value(snap!(b)) === prior) = _;
+    let right: @(Box::value(snap!(b)).history === prior.history) =
+        logical::congr(same, |t: Snap<LiveWord<S, K, U, L, x, y>>| t.history);
+    let first: @(prior.history === Box::value(old).history) = logical::trans(mid, left);
+    let done: @(Box::value(snap!(b)).history === Box::value(old).history) = logical::trans(right, first);
+    b
+}
+
+fn main() {}
+"#,
+    );
+    proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+        .unwrap();
+}
+
+#[test]
+fn a_wider_value_cannot_refill_a_smaller_box() {
+    let text = r#"
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (old, storage) = Box::new(42u32).into_parts();
+    let wider = storage.fill(42u64);
+    let _new = wider.into_inner();
+    old
+}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
 fn moving_nested_boxes_through_vec_growth_preserves_the_first_value() {
     assert_source_returns_42(include_str!("source-runs/nested-vec-growth.prvb"));
 }
