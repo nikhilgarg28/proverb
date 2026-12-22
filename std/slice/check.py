@@ -27,6 +27,11 @@ if not ordering or not order_trait or len(laws) != 4 or (
 ).split() != ordering[1].split():
     sys.exit("spec/slice.md and std::slice ordering contracts differ")
 
+selection = re.search(r"^```proverb\n(pub logic fn selection_write.*?)^```", spec, re.M | re.S)
+write = re.search(r"^pub logic fn selection_write.*?(?= \{\n)", source, re.M | re.S)
+if not selection or not write or (write[0] + ";").split() != selection[1].split():
+    sys.exit("spec/slice.md and std::slice selection model differ")
+
 index_spec = (ROOT / "spec/index.md").read_text()
 index_source = (ROOT / "std/ops.prvb").read_text()
 index_traits = re.compile(r"^pub trait (?:Index|IndexMut)<I>.*?^}", re.M | re.S)
@@ -38,7 +43,7 @@ logical = (ROOT / "std/logical.prvb").read_text()
 laws = logical.split("// Direct views of the prelude operations", 1)[1]
 declarations = re.findall(r"^pub logic fn .*?(?= \{\n)", laws, re.M | re.S)
 signatures = re.findall(r"^pub logic fn .*?(?=;)", index_spec, re.M | re.S)
-if len(signatures) != 16 or "".join(declarations).split() != "".join(signatures).split():
+if len(signatures) != 21 or "".join(declarations).split() != "".join(signatures).split():
     sys.exit("spec/index.md and std::logical snapshot signatures differ")
 
 IMPORT = "use std::slice::{" + ", ".join(re.findall(r"^pub fn (\w+)", source, re.M)) + "};"
@@ -296,6 +301,18 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 """
 
 REJECT = [
+    """fn out_of_range(s: &mut [u32], i: usize) needs(@(i <= s.len())) {
+        let (a,x,b) = &mut select_nth_unstable(&mut s, i);
+    }""",
+    """use std::logical::TotalOrder;
+    fn reversed<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) needs(@(i < s.len())) {
+        let (a,x,b) = &mut select_nth_unstable(&mut s,i);
+        let wrong: @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(x,a[k])) = _;
+    }""",
+    """fn unchanged(s: &mut [u32], i: usize) needs(@(i < s.len())) gives(@(final!(s) === s)) {
+        let (a,x,b) = &mut select_nth_unstable(&mut s,i);
+        x = 42;
+    }""",
     """fn arbitrary_replacement(s: &mut [u32], cut: usize) -> (x: &mut [u32])
         needs(@(cut <= s.len()))
         gives(@(take_list(cut, snapshots<u32>(snap!(final!(s)))) === snapshots<u32>(snap!(final!(x)))))
@@ -507,11 +524,11 @@ def parity(tmp, stem="reference"):
     expected_rows = {
         "reference": 30, "mutable": 54, "views": 40, "search": 76,
         "updates": 42, "traversal": 49, "permutations": 159,
-        "overlap": 91, "fixed": 21, "ordering": 102, "disjoint": 111,
+        "overlap": 91, "fixed": 21, "ordering": 102, "selection": 90, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:
         sys.exit(f"incomplete Rust matrix for {stem}")
-    if stem in ("search", "permutations", "overlap", "fixed", "ordering", "disjoint"):
+    if stem in ("search", "permutations", "overlap", "fixed", "ordering", "selection", "disjoint"):
         program = (ROOT / f"std/slice/{stem}.prvb.in").read_text()
         program += "\nfn main() -> u32 {\n"
         cases = [row.split(maxsplit=1) for row in rows]
@@ -546,6 +563,7 @@ with tempfile.TemporaryDirectory() as tmp:
     case = Path(tmp) / "client.prvb"
     for name, program in [
         ("Disjoint mutable access", IMPORT + "\n" + parity(tmp, "disjoint")),
+        ("Mutable selection", IMPORT + "\n" + parity(tmp, "selection")),
         ("Ordering and search", IMPORT + "\n" + parity(tmp, "ordering")),
         ("Fixed widths", IMPORT + "\n" + parity(tmp, "fixed")),
         ("Swaps and rotations", IMPORT + "\n" + parity(tmp, "permutations")),

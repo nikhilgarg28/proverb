@@ -173,3 +173,40 @@ fn sort_owned<T: Ord + Model>(s: &mut [T]) {
     sort(&mut s);
     sort_unstable(&mut s);
 }
+
+use std::logical::{join_at, to_nat, TotalOrder};
+use std::slice::{permutation, selection_write};
+
+fn forward_selection<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
+        @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+{
+    select_nth_unstable(&mut s, i)
+}

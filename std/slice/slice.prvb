@@ -2636,7 +2636,7 @@ pub fn next_back_ref_mut<T: ?Discard>(it: &mut Range<usize>, i: usize, s: &mut [
     s[i]
 }
 
-use std::logical::{view_length, take_length, take_list, drop_list};
+use std::logical::{view_length, take_length, take_list, drop_list, take_whole};
 
 pub fn first_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T])
     needs(@(cut <= s.len()))
@@ -2664,16 +2664,6 @@ logic fn overwrite_under_head<X: Logical + Copy>(xs: List<X>, x: X, s: List<X>, 
     match xs {
         List::Nil => _,
         List::Cons(y, rest) => overwrite_under_head(rest, x, modify(s, i, |_y: X| y), i + 1),
-    }
-}
-
-logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
-    match xs {
-        List::Nil => _,
-        List::Cons(y, rest) => {
-            let h: @(take_list(length(rest), rest) === rest) = take_whole(rest);
-            congr(h, |l: List<X>| List::Cons(y, l))
-        },
     }
 }
 
@@ -5646,4 +5636,349 @@ pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Ne
     )
 {
     sort_by_key(&mut s, key)
+}
+
+use std::logical::{take_index, drop_index, join_at, join_at_split};
+
+logic fn left_of_pivot<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    i: Nat,
+    hi: @(i < length(xs)),
+    size: @(length(take_list(i, xs)) === i),
+    order: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(xs))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(xs))|
+                            le((read_at(xs, k, hk), read_at(xs, j, hj)))
+    ),
+) -> @(
+    forall |k: Nat|
+        forall |hk: @(k < length(take_list(i, xs)))|
+            le((read_at(take_list(i, xs), k, hk), read_at(xs, i, hi)))
+) {
+    |k, hk| {
+        let lt: @(k < i) = _;
+        let fits: @(k < length(xs)) = _;
+        let eq: @(read_at(take_list(i, xs), k, hk) === read_at(xs, k, fits)) =
+            take_index(xs, i)(k, hk, fits);
+        subst(sym(eq), |y: X| le((y, read_at(xs, i, hi))), order(i, hi, k, lt, fits))
+    }
+}
+
+logic fn right_of_pivot<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    i: Nat,
+    n: Nat,
+    hi: @(i < length(xs)),
+    size: @(length(xs) === n),
+    right: @(length(drop_list(i + 1, take_list(n, xs))) + (i + 1) === n),
+    order: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(xs))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(xs))|
+                            le((read_at(xs, k, hk), read_at(xs, j, hj)))
+    ),
+) -> @(
+    forall |k: Nat|
+        forall |hk: @(k < length(drop_list(i + 1, take_list(n, xs))))|
+            le((read_at(xs, i, hi), read_at(drop_list(i + 1, take_list(n, xs)), k, hk)))
+) {
+    |k: Nat, hk| {
+        let lt: @(i < k + (i + 1)) = _;
+        let fits: @(k + (i + 1) < length(xs)) = _;
+        let lim: @(n <= length(xs)) = _;
+        let full: @(length(take_list(n, xs)) === n) = take_length(xs, n)(lim);
+        let h: @(k + (i + 1) < length(take_list(n, xs))) = _;
+        let e: @(
+            read_at(drop_list(i + 1, take_list(n, xs)), k, hk)
+                === read_at(take_list(n, xs), k + (i + 1), h)
+        ) =
+            drop_index(take_list(n, xs), i + 1)(k, hk, h);
+        let f: @(read_at(take_list(n, xs), k + (i + 1), h) === read_at(xs, k + (i + 1), fits)) =
+            take_index(xs, n)(k + (i + 1), h, fits);
+        subst(
+            sym(trans(e, f)),
+            |y: X| le((read_at(xs, i, hi), y)),
+            order(k + (i + 1), fits, i, lt, hi),
+        )
+    }
+}
+
+pub logic fn selection_write<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    count: Nat,
+    a: List<X>,
+    x: X,
+    b: List<X>,
+) -> List<X> {
+    unfold!(
+        overwrite_from(
+            take_list(count, b),
+            modify(unfold!(overwrite_from(take_list(i, a), xs, 0)), i, |_old: X| x),
+            i + 1,
+        )
+    )
+}
+
+// Replacing the three disjoint pieces starts from the permuted snapshots.
+// The computed suffix count supplies the natural subtraction in Core's splice.
+logic fn restore_three<X: Logical + Copy>(
+    n: Nat,
+    ys: List<X>,
+    zs: List<X>,
+    same: @(zs === ys),
+    i: Nat,
+    m: Nat,
+    pos: @(0 <= n - (i + 1)),
+    eq: @(m === (to_nat(n - (i + 1)) # (pos))),
+    a: List<X>,
+    x: X,
+    b: List<X>,
+) -> @(
+    unfold!(
+        overwrite_from(
+            take_list(m, b),
+            modify(unfold!(overwrite_from(take_list(i, a), ys, 0)), i, |_old: X| x),
+            i + 1,
+        )
+    )
+        === selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b)
+) {
+    rewrite selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b)
+        => unfold!(selection_write(zs, i, (to_nat(n - (i + 1)) # (pos)), a, x, b));
+    rewrite zs => ys by same;
+    rewrite m => (to_nat(n - (i + 1)) # (pos)) by eq;
+    _
+}
+
+pub fn select_nth_unstable<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
+        @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+{
+    let n = s.len();
+    let bound: @(i < n) = _;
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    sort_unstable(&mut s);
+    let sorted: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(s.len() === n) = _;
+    let len: @(length(sorted) === n) = _;
+    let h: @(i < length(sorted)) = _;
+    let perm: @(permutation(old, sorted)) = _;
+    let left_len: @(length(take_list(i, sorted)) === i) = take_length(sorted, model!(i))(_);
+    let fit: @(i + 1 <= n) = _;
+    let fits: @(n <= length(sorted)) = _;
+    let right_len = view_length(sorted, model!(i) + 1, model!(n), fit, fits);
+    let _apart = prove!(i <= i + 1 || n <= 0);
+    let eq: @(
+        join_at(take_list(i, sorted), read_at(sorted, i, h), drop_list(i + 1, take_list(n, sorted)))
+            === sorted
+    ) =
+        join_at_split(sorted, model!(i), model!(n), h, len);
+    let order: @(
+        forall |j: Nat|
+            forall |hj: @(j < length(sorted))|
+                forall |k: Nat|
+                    k < j
+                        ==> forall |hk: @(k < length(sorted))|
+                            <ModelOf<T> as TotalOrder>::le(
+                                T::model(read_at(sorted, k, hk)),
+                                T::model(read_at(sorted, j, hj)),
+                            )
+    ) = _;
+    let count = n - (i + 1);
+    let pos: @(0 <= n - (i + 1)) = _;
+    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
+    (s[..i], s[i], s[i + 1..n])
+        # (
+            _,
+            _,
+            subst(sym(eq), |ys: List<Snap<T>>| permutation(old, ys), perm),
+            left_of_pivot(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                sorted,
+                model!(i),
+                h,
+                left_len,
+                order,
+            ),
+            right_of_pivot(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                sorted,
+                model!(i),
+                model!(n),
+                h,
+                len,
+                right_len,
+                order,
+            ),
+            _,
+            |a: Snap<[T]>, x: Snap<T>, b: Snap<[T]>| restore_three(
+                model!(n),
+                sorted,
+                join_at(
+                    take_list(i, sorted),
+                    read_at(sorted, i, h),
+                    drop_list(i + 1, take_list(n, sorted)),
+                ),
+                eq,
+                model!(i),
+                model!(count),
+                pos,
+                diff,
+                snapshots<T>(a),
+                x,
+                snapshots<T>(b),
+            ),
+        )
+}
+
+pub fn select_nth_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(
+    s: &mut [T],
+    i: usize,
+    cmp: F,
+) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+{
+    let n = s.len();
+    let bound: @(i < n) = _;
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let mut compare = cmp;
+    sort_unstable_by(&mut s, &mut compare);
+    let sorted: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(s.len() === n) = _;
+    let len: @(length(sorted) === n) = _;
+    let h: @(i < length(sorted)) = _;
+    let perm: @(permutation(old, sorted)) = _;
+    let left_len: @(length(take_list(i, sorted)) === i) = take_length(sorted, model!(i))(_);
+    let fit: @(i + 1 <= n) = _;
+    let fits: @(n <= length(sorted)) = _;
+    let right_len = view_length(sorted, model!(i) + 1, model!(n), fit, fits);
+    let _apart = prove!(i <= i + 1 || n <= 0);
+    let eq: @(
+        join_at(take_list(i, sorted), read_at(sorted, i, h), drop_list(i + 1, take_list(n, sorted)))
+            === sorted
+    ) =
+        join_at_split(sorted, model!(i), model!(n), h, len);
+    let count = n - (i + 1);
+    let pos: @(0 <= n - (i + 1)) = _;
+    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
+    (s[..i], s[i], s[i + 1..n])
+        # (
+            _,
+            _,
+            subst(sym(eq), |ys: List<Snap<T>>| permutation(old, ys), perm),
+            _,
+            |a: Snap<[T]>, x: Snap<T>, b: Snap<[T]>| restore_three(
+                model!(n),
+                sorted,
+                join_at(
+                    take_list(i, sorted),
+                    read_at(sorted, i, h),
+                    drop_list(i + 1, take_list(n, sorted)),
+                ),
+                eq,
+                model!(i),
+                model!(count),
+                pos,
+                diff,
+                snapshots<T>(a),
+                x,
+                snapshots<T>(b),
+            ),
+        )
+}
+
+pub fn select_nth_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    i: usize,
+    key: F,
+) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+{
+    let order: ByKey<T, K, F> = ByKey { extract: key };
+    select_nth_unstable_by(&mut s, i, order)
 }

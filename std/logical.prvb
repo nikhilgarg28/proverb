@@ -899,6 +899,186 @@ pub logic fn view_length<T: Logical + Copy>(
     trans(drop_length(take_list(hi, xs), lo)(fits), first)
 }
 
+use std::logical::False as Impossible;
+
+logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _s) => _,
+    }
+}
+
+pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(take_list(i, xs)))|
+            forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
+) {
+    match xs {
+        List::Nil => |_k, _h, _b| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |k: Nat|
+                forall |h: @(k < length(take_list(j, List::Cons(x, rest))))|
+                    forall |b: @(k < length(List::Cons(x, rest)))|
+                        read_at(take_list(j, List::Cons(x, rest)), k, h)
+                            === read_at(List::Cons(x, rest), k, b),
+            i,
+            |_k, _h, _b| {
+                let z: @(length(take_list(0, List::Cons(x, rest))) === 0) = _;
+                let no: @(Impossible) = _;
+                _
+            },
+            |j, k| index_cases(
+                |m: Nat| forall |h: @(m < length(List::Cons(x, take_list(j, rest))))|
+                    forall |b: @(m < length(List::Cons(x, rest)))|
+                        read_at(List::Cons(x, take_list(j, rest)), m, h)
+                            === read_at(List::Cons(x, rest), m, b),
+                k,
+                |_h, _b| _,
+                |m, _h, _b| {
+                    let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                    let r: @(
+                        length(List::Cons(x, take_list(j, rest))) === length(take_list(j, rest)) + 1
+                    ) = _;
+                    let small: @(m < length(take_list(j, rest))) = _;
+                    let fits: @(m < length(rest)) = _;
+                    take_index(rest, j)(m, small, fits)
+                },
+            ),
+        ),
+    }
+}
+
+pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(drop_list(i, xs)))|
+            forall |b: @(k + i < length(xs))|
+                read_at(drop_list(i, xs), k, h) === read_at(xs, k + i, b)
+) {
+    match xs {
+        List::Nil => |_k, _h, _b| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |k: Nat|
+                forall |h: @(k < length(drop_list(j, List::Cons(x, rest))))|
+                    forall |b: @(k + j < length(List::Cons(x, rest)))|
+                        read_at(drop_list(j, List::Cons(x, rest)), k, h)
+                            === read_at(List::Cons(x, rest), k + j, b),
+            i,
+            |_k, _h, _b| _,
+            |j: Nat, k: Nat, h, _b| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let fits: @(k + j < length(rest)) = _;
+                drop_index(rest, j)(k, h, fits)
+            },
+        ),
+    }
+}
+
+pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X> {
+    match a {
+        List::Nil => List::Cons(x, b),
+        List::Cons(y, tail) => List::Cons(y, join_at(tail, x, b)),
+    }
+}
+
+logic fn join_zero<X: Logical + Copy>(x: X, rest: List<X>) -> @(
+    join_at(List::Nil, x, drop_list(0, rest)) === List::Cons(x, rest)
+) {
+    rewrite drop_list(0, rest) => rest by drop_zero(rest);
+    rewrite join_at(List::Nil, x, rest) => unfold!(join_at(List::Nil, x, rest));
+    _
+}
+
+logic fn join_next<X: Logical + Copy>(
+    x: X,
+    front: List<X>,
+    y: X,
+    back: List<X>,
+    rest: List<X>,
+    eq: @(join_at(front, y, back) === rest),
+) -> @(join_at(List::Cons(x, front), y, back) === List::Cons(x, rest)) {
+    rewrite join_at(List::Cons(x, front), y, back)
+        => unfold!(join_at(List::Cons(x, front), y, back));
+    congr(eq, |tail: List<X>| List::Cons(x, tail))
+}
+
+// Split at zero or reduce the cut by one and keep the leading element.
+logic fn reconstruct<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, xs)) === xs
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                join_at(
+                    take_list(j, List::Cons(x, rest)),
+                    read_at(List::Cons(x, rest), j, h),
+                    drop_list(j + 1, List::Cons(x, rest)),
+                )
+                    === List::Cons(x, rest),
+            i,
+            |_h| join_zero(x, rest),
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                let ih: @(
+                    join_at(take_list(k, rest), read_at(rest, k, lower), drop_list(k + 1, rest))
+                        === rest
+                ) =
+                    reconstruct(rest, k)(lower);
+                join_next(
+                    x,
+                    take_list(k, rest),
+                    read_at(rest, k, lower),
+                    drop_list(k + 1, rest),
+                    rest,
+                    ih,
+                )
+            },
+        ),
+    }
+}
+
+pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
+    match xs {
+        List::Nil => _,
+        List::Cons(y, rest) => {
+            let h: @(take_list(length(rest), rest) === rest) = take_whole(rest);
+            congr(h, |l: List<X>| List::Cons(y, l))
+        },
+    }
+}
+
+logic fn roundtrip<X: Logical + Copy>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
+    join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(length(xs), xs))) === xs
+) {
+    rewrite take_list(length(xs), xs) => xs by take_whole(xs);
+    reconstruct(xs, i)(h)
+}
+
+pub logic fn join_at_split<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    n: Nat,
+    h: @(i < length(xs)),
+    size: @(length(xs) === n),
+) -> @(join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(n, xs))) === xs) {
+    rewrite n => length(xs) by sym(size);
+    roundtrip(xs, i, h)
+}
+
 use std::logical::ModelOf as LogicalModel;
 
 // Total order up to logical equivalence (gen.std.logical). The explicit
