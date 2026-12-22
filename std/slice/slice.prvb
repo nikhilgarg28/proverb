@@ -4670,8 +4670,405 @@ logic fn cross_inversion<X: Logical + Copy>(
     )
 }
 
+// All pairs except those ending at the moving element.
+logic fn rows_except<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    hole: Nat,
+) -> Prop {
+    forall |r: Nat|
+        r < end
+            ==> !(r === hole)
+                ==> forall |br: @(r < length(xs))|
+                    forall |l: Nat|
+                        l < r
+                            ==> forall |bl: @(l < length(xs))|
+                                le((read_at(xs, l, bl), read_at(xs, r, br)))
+}
+
+logic fn relabel<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    a: X,
+    b: X,
+    x: X,
+    y: X,
+    h: @(le((a, b))),
+    u: @(x === a),
+    v: @(y === b),
+) -> @(le((x, y))) {
+    rewrite x => a by u;
+    rewrite y => b by v;
+    h
+}
+
+logic fn read_match<X: Logical + Copy>(
+    xs: List<X>,
+    x: X,
+    j: Nat,
+    k: Nat,
+    h: @(k === j),
+    b: @(j < length(xs)),
+    a: @(k < length(xs)),
+    known: @(read_at(xs, j, b) === x),
+) -> @(read_at(xs, k, a) === x) {
+    let base: @(forall |f: @(j < length(xs))| read_at(xs, j, f) === x) = |_f| known;
+    let at_k: @(forall |f: @(k < length(xs))| read_at(xs, k, f) === x) =
+        subst(sym(h), |t: Nat| forall |f: @(t < length(xs))| read_at(xs, t, f) === x, base);
+    at_k(a)
+}
+
+// Pull a pair of positions back through the exchange. The old moving
+// position can only occur on the left, except for the exchanged pair
+// itself, whose order is supplied by the comparison.
+logic fn shifted<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    end: Nat,
+    j: Nat,
+    p: Nat,
+    adj: @(p + 1 === j),
+    inside: @(j < end),
+    a: @(j < length(xs)),
+    b: @(p < length(xs)),
+    c: @(j < length(ys)),
+    d: @(p < length(ys)),
+    after_p: @(read_at(ys, p, d) === read_at(xs, j, a)),
+    after_j: @(read_at(ys, j, c) === read_at(xs, p, b)),
+    size: @(length(ys) === length(xs)),
+    frame: @(
+        forall |k: Nat|
+            forall |u: @(k < length(ys))|
+                forall |v: @(k < length(xs))|
+                    !(k === j) ==> !(k === p) ==> read_at(ys, k, u) === read_at(xs, k, v)
+    ),
+    pair: @(le((read_at(xs, j, a), read_at(xs, p, b)))),
+    prior: @(rows_except(le, xs, end, j)),
+) -> @(rows_except(le, ys, end, p)) {
+    let before: @(
+        forall |r: Nat|
+            r < end
+                ==> !(r === j)
+                    ==> forall |br: @(r < length(xs))|
+                        forall |l: Nat|
+                            l < r
+                                ==> forall |bl: @(l < length(xs))|
+                                    le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(
+            prove!(rows_except(le, xs, end, j) === unfold!(rows_except(le, xs, end, j))),
+            |q: Prop| q,
+            prior,
+        );
+    rewrite rows_except(le, ys, end, p) => unfold!(rows_except(le, ys, end, p));
+    |r, reach, not_p, br, l, lt, bl| if decide!(r === j) {
+        let y = read_match(ys, read_at(xs, p, b), j, r, _, c, br, after_j);
+        if decide!(l === p) {
+            let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
+            relabel(
+                le,
+                read_at(xs, j, a),
+                read_at(xs, p, b),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                pair,
+                x,
+                y,
+            )
+        } else {
+            let u: @(l < length(xs)) = _;
+            let x = frame(l, bl, u, _, _);
+            let h = before(p, _, _, b, l, _, u);
+            relabel(
+                le,
+                read_at(xs, l, u),
+                read_at(xs, p, b),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                h,
+                x,
+                y,
+            )
+        }
+    } else {
+        let v: @(r < length(xs)) = _;
+        let y = frame(r, br, v, _, not_p);
+        if decide!(l === p) {
+            let x = read_match(ys, read_at(xs, j, a), p, l, _, d, bl, after_p);
+            let h = before(r, reach, _, v, j, _, a);
+            relabel(
+                le,
+                read_at(xs, j, a),
+                read_at(xs, r, v),
+                read_at(ys, l, bl),
+                read_at(ys, r, br),
+                h,
+                x,
+                y,
+            )
+        } else {
+            if decide!(l === j) {
+                let x = read_match(ys, read_at(xs, p, b), j, l, _, c, bl, after_j);
+                let h = before(r, reach, _, v, p, _, b);
+                relabel(
+                    le,
+                    read_at(xs, p, b),
+                    read_at(xs, r, v),
+                    read_at(ys, l, bl),
+                    read_at(ys, r, br),
+                    h,
+                    x,
+                    y,
+                )
+            } else {
+                let u: @(l < length(xs)) = _;
+                let x = frame(l, bl, u, _, _);
+                let h = before(r, reach, _, v, l, lt, u);
+                relabel(
+                    le,
+                    read_at(xs, l, u),
+                    read_at(xs, r, v),
+                    read_at(ys, l, bl),
+                    read_at(ys, r, br),
+                    h,
+                    x,
+                    y,
+                )
+            }
+        }
+    }
+}
+
+// Convert the remaining exception into a complete row by transitivity
+// when the predecessor belongs before the moving value.
+logic fn closing<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    p: Nat,
+    adj: @(p + 1 === j),
+    inside: @(j < end),
+    a: @(j < length(xs)),
+    b: @(p < length(xs)),
+    step: @(le((read_at(xs, p, b), read_at(xs, j, a)))),
+    transitive: @(forall |x: X, y: X, z: X| le((x, y)) ==> le((y, z)) ==> le((x, z))),
+    prior: @(rows_except(le, xs, end, j)),
+) -> @(rows_except(le, xs, end, 0)) {
+    let before: @(
+        forall |r: Nat|
+            r < end
+                ==> !(r === j)
+                    ==> forall |br: @(r < length(xs))|
+                        forall |l: Nat|
+                            l < r
+                                ==> forall |bl: @(l < length(xs))|
+                                    le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(
+            prove!(rows_except(le, xs, end, j) === unfold!(rows_except(le, xs, end, j))),
+            |q: Prop| q,
+            prior,
+        );
+    rewrite rows_except(le, xs, end, 0) => unfold!(rows_except(le, xs, end, 0));
+    |r, reach, _not_end, br, l, lt, bl| if decide!(r === j) {
+        let y = read_match(xs, read_at(xs, j, a), j, r, _, a, br, _);
+        if decide!(l === p) {
+            let x = read_match(xs, read_at(xs, p, b), p, l, _, b, bl, _);
+            relabel(
+                le,
+                read_at(xs, p, b),
+                read_at(xs, j, a),
+                read_at(xs, l, bl),
+                read_at(xs, r, br),
+                step,
+                x,
+                y,
+            )
+        } else {
+            let h = before(p, _, _, b, l, _, bl);
+            let u = transitive(read_at(xs, l, bl), read_at(xs, p, b), read_at(xs, j, a), h, step);
+            relabel(
+                le,
+                read_at(xs, l, bl),
+                read_at(xs, j, a),
+                read_at(xs, l, bl),
+                read_at(xs, r, br),
+                u,
+                _,
+                y,
+            )
+        }
+    } else {
+        before(r, reach, _, br, l, lt, bl)
+    }
+}
+
+logic fn start_row<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    i: Nat,
+    prior: @(rows_except(le, xs, i, i)),
+) -> @(rows_except(le, xs, i + 1, i)) {
+    let before: @(
+        forall |r: Nat|
+            r < i
+                ==> !(r === i)
+                    ==> forall |br: @(r < length(xs))|
+                        forall |l: Nat|
+                            l < r
+                                ==> forall |bl: @(l < length(xs))|
+                                    le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(
+            prove!(rows_except(le, xs, i, i) === unfold!(rows_except(le, xs, i, i))),
+            |q: Prop| q,
+            prior,
+        );
+    rewrite rows_except(le, xs, i + 1, i) => unfold!(rows_except(le, xs, i + 1, i));
+    |r, _reach, diff, br, l, lt, bl| before(r, _, diff, br, l, lt, bl)
+}
+
+logic fn front_done<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    end: Nat,
+    j: Nat,
+    z: @(j === 0),
+    prior: @(rows_except(le, xs, end, j)),
+) -> @(rows_except(le, xs, end, end)) {
+    let before: @(
+        forall |r: Nat|
+            r < end
+                ==> !(r === j)
+                    ==> forall |br: @(r < length(xs))|
+                        forall |l: Nat|
+                            l < r
+                                ==> forall |bl: @(l < length(xs))|
+                                    le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(
+            prove!(rows_except(le, xs, end, j) === unfold!(rows_except(le, xs, end, j))),
+            |q: Prop| q,
+            prior,
+        );
+    rewrite rows_except(le, xs, end, end) => unfold!(rows_except(le, xs, end, end));
+    |r, reach, _diff, br, l, lt, bl| before(r, reach, _, br, l, lt, bl)
+}
+
+// Connect the ordered pairs to the exact two updates proved by swap.
+logic fn shift_by_swap<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    ys: List<X>,
+    end: Nat,
+    j: Nat,
+    p: Nat,
+    adj: @(p + 1 === j),
+    inside: @(j < end),
+    a: @(j < length(xs)),
+    b: @(p < length(xs)),
+    size: @(length(ys) === length(xs)),
+    exact: @(ys === modify(modify(xs, j, |_q: X| read_at(xs, p, b)), p, |_q: X| read_at(xs, j, a))),
+    pair: @(le((read_at(xs, j, a), read_at(xs, p, b)))),
+    prior: @(rows_except(le, xs, end, j)),
+) -> @(rows_except(le, ys, end, p)) {
+    let x = read_at(xs, j, a);
+    let y = read_at(xs, p, b);
+    let mid = modify(xs, j, |_q: X| y);
+    let result = modify(mid, p, |_q: X| x);
+    let mb = lift_bound(xs, j, y, p, b);
+    let last = lift_bound(mid, p, x, p, mb);
+    let c = flip_bound(length(ys), j, length(xs), size, a);
+    let d = flip_bound(length(ys), p, length(xs), size, b);
+    let from_j =
+        trans(read_same_list(ys, result, p, exact, d, last), same_cell(mid, p, x, mb, last));
+    let other: @(!(j === p) ==> read_at(ys, j, c) === y) =
+        swapped_index(xs, ys, j, p, x, y, a, size, exact, |v: X| v);
+    let apart: @(!(j === p)) =
+        |_h| {
+            let _bad: @(j < j) = _;
+            _
+        };
+    let keep: @(
+        forall |k: Nat|
+            forall |v: @(k < length(xs))|
+                !(k === j)
+                    ==> !(k === p)
+                        ==> read_at(ys, k, flip_bound(length(ys), k, length(xs), size, v))
+                            === read_at(xs, k, v)
+    ) =
+        swapped_frame(xs, ys, j, p, x, y, size, exact, |q: X| q);
+    shifted(
+        le,
+        xs,
+        ys,
+        end,
+        j,
+        p,
+        adj,
+        inside,
+        a,
+        b,
+        c,
+        d,
+        from_j,
+        other(apart),
+        size,
+        |k, _u, v, dj, dp| keep(k, v, dj, dp),
+        pair,
+        prior,
+    )
+}
+
+logic fn start_empty<X: Logical + Copy>(le: (X, X) -> Prop, xs: List<X>) -> @(
+    rows_except(le, xs, 0, 0)
+) {
+    rewrite rows_except(le, xs, 0, 0) => unfold!(rows_except(le, xs, 0, 0));
+    |r, h, _d, br, l, _lt, bl| exclude_interval(
+        le((read_at(xs, l, bl), read_at(xs, r, br))),
+        r,
+        0,
+        h,
+        _,
+    )
+}
+
+logic fn finish_rows<X: Logical + Copy>(
+    le: (X, X) -> Prop,
+    xs: List<X>,
+    i: Nat,
+    full: @(length(xs) <= i),
+    done: @(rows_except(le, xs, i, i)),
+) -> @(
+    forall |r: Nat|
+        forall |br: @(r < length(xs))|
+            forall |l: Nat|
+                l < r
+                    ==> forall |bl: @(l < length(xs))| le((read_at(xs, l, bl), read_at(xs, r, br)))
+) {
+    let before: @(
+        forall |r: Nat|
+            r < i
+                ==> !(r === i)
+                    ==> forall |br: @(r < length(xs))|
+                        forall |l: Nat|
+                            l < r
+                                ==> forall |bl: @(l < length(xs))|
+                                    le((read_at(xs, l, bl), read_at(xs, r, br)))
+    ) =
+        subst(
+            prove!(rows_except(le, xs, i, i) === unfold!(rows_except(le, xs, i, i))),
+            |q: Prop| q,
+            done,
+        );
+    |r, br, l, lt, bl| before(r, _, _, br, l, lt, bl)
+}
+
 fn inverted<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
     gives(
+        @(r ==> <ModelOf<T> as TotalOrder>::le(y, x)),
         @(r ==> !<ModelOf<T> as TotalOrder>::le(x, y)),
         @(!r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
     )
@@ -4683,14 +5080,28 @@ fn inverted<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
     }
 }
 
-// The starting list is a logical argument. On both exits, the caller
-// gets the permutation and stability proofs for the released slice.
-fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>>(s: &mut [T], j: usize) -> (
-    moved_one: bool,
-)
+// Only the moving position may lack its comparisons with earlier cells.
+// A swap moves it one step left. An ordered predecessor closes its row
+// by transitivity, so zero then signals that insertion is complete.
+fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
+    s: &mut [T],
+    j: usize,
+) -> (next: usize)
     needs(
         @(0 < j),
         @(j < s.len()),
+        @(j < i + 1),
+        pending: @(
+            rows_except(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                i + 1,
+                j,
+            )
+        ),
         perm: @(permutation(original, snapshots<T>(snap!(s)))),
         stable: @(
             stable_reordering(
@@ -4704,6 +5115,18 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>>(s: &mut [T], 
         ),
     )
     gives(
+        @(next < j),
+        @(
+            rows_except(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(final!(s))),
+                i + 1,
+                next,
+            )
+        ),
         @(final!(s).len() === s.len()),
         @(permutation(original, snapshots<T>(snap!(final!(s))))),
         @(
@@ -4731,6 +5154,13 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>>(s: &mut [T], 
             )
         ) = _;
         let adjacent: @(prev + 1 === j) = _;
+        let pair: @(
+            <ModelOf<T> as TotalOrder>::le(
+                T::model(read_at(before, j, a)),
+                T::model(read_at(before, prev, b)),
+            )
+        ) = _;
+        let inside: @(j < i + 1) = _;
         let moved =
             cross_inversion(
                 |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
@@ -4772,13 +5202,70 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>>(s: &mut [T], 
                 ),
                 moved,
             );
-        return true;
+        let _row =
+            shift_by_swap(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                before,
+                after,
+                i + 1,
+                model!(j),
+                model!(prev),
+                adjacent,
+                inside,
+                a,
+                b,
+                _,
+                exact,
+                pair,
+                pending,
+            );
+        return prev;
     }
-    false
+    let aa: @(j < s.len()) = _;
+    let bb: @(prev < s.len()) = _;
+    let next_pair: @(<ModelOf<T> as TotalOrder>::le(s[prev], s[j])) = _;
+    let adjacent: @(prev + 1 === j) = _;
+    let inside: @(j < i + 1) = _;
+    let _done =
+        closing(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            snapshots<T>(snap!(s)),
+            i + 1,
+            model!(j),
+            model!(prev),
+            adjacent,
+            inside,
+            aa,
+            bb,
+            next_pair,
+            |x, y, z, h, k| <ModelOf<T> as TotalOrder>::le_trans(
+                T::model(x),
+                T::model(y),
+                T::model(z),
+                h,
+                k,
+            ),
+            pending,
+        );
+    0
 }
 
 pub fn sort<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+        ),
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
         @(
@@ -4813,26 +5300,87 @@ pub fn sort<T: ?Discard + Model + Ord>(s: &mut [T])
             original,
         );
     let n = s.len();
-    let mut i = 1usize;
+    let mut i = 0usize;
     let mut size: @(s.len() === n) = _;
+    let mut done: @(
+        rows_except(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            snapshots<T>(snap!(s)),
+            i,
+            i,
+        )
+    ) =
+        start_empty(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            original,
+        );
     while i < n {
         let mut j = i;
         let mut valid: @(j < n) = _;
+        let mut inside: @(j < i + 1) = _;
+        let mut pending: @(
+            rows_except(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                i + 1,
+                j,
+            )
+        ) =
+            start_row(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                model!(i),
+                done,
+            );
         while j > 0 {
-            let prev = j - 1;
-            let step = insert_step<T, original>(&mut s, j);
+            let next = insert_step<T, original, i>(&mut s, j);
             perm = _;
             stable = _;
             size = _;
-            if step {
-                j = prev;
-                valid = _;
-            } else {
-                break;
-            }
+            j = next;
+            valid = _;
+            inside = _;
+            pending = _;
         }
+        let complete =
+            front_done(
+                |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                    T::model(pair.0),
+                    T::model(pair.1),
+                ),
+                snapshots<T>(snap!(s)),
+                model!(i) + 1,
+                model!(j),
+                _,
+                pending,
+            );
         i += 1;
+        done = complete;
     }
+    let full: @(s.len() <= i) = _;
+    let _sorted =
+        finish_rows(
+            |pair: (Snap<T>, Snap<T>)| <ModelOf<T> as TotalOrder>::le(
+                T::model(pair.0),
+                T::model(pair.1),
+            ),
+            snapshots<T>(snap!(s)),
+            model!(i),
+            full,
+            done,
+        );
 }
 
 // Insert by adjacent exchanges. Equal keys never cross.
@@ -4910,6 +5458,14 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
 
 pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
+        @(
+            forall |j: Nat|
+                j < final!(s).len()
+                    ==> forall |k: Nat|
+                        k < j
+                            ==> k < final!(s).len()
+                                ==> <ModelOf<T> as TotalOrder>::le(final!(s)[k], final!(s)[j])
+        ),
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )

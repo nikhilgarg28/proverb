@@ -63,6 +63,7 @@ fn order_case(
     sorted: bool,
     by: bool,
     by_key: bool,
+    expected_last: usize,
     a: u32,
     b: u32,
     c: u32,
@@ -103,7 +104,14 @@ fn order_case(
     }
     let mut rev = Numbers {};
     let mut aa = data;
-    sort(&mut aa[..n]);
+    {
+        let prefix = &mut aa[..n];
+        sort(&mut prefix);
+        let (found, last) = binary_search(&prefix, &a);
+        if found != (n > 0) || last != expected_last {
+            return false;
+        }
+    }
     if !same5(&aa, u, v, w, x, y) {
         return false;
     }
@@ -222,4 +230,12 @@ fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
         ) = _;
     }
     let (_hit, _j) = binary_search(&s, &y);
+}
+
+// Both natural operations supply the certificate directly to a search.
+fn search_after_sort<T: ?Discard + Model + Ord>(s: &mut [T], x: &T) {
+    sort(&mut s);
+    let (_hit, _i) = binary_search(&s, &x);
+    sort_unstable(&mut s);
+    let (_also, _j) = binary_search(&s, &x);
 }

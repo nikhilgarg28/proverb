@@ -19,7 +19,10 @@ fn main() {
             asc[..n].sort();
             desc[..n].sort_by(|a, b| b.cmp(a));
             keys[..n].sort_by_key(|x| x / 10);
-            print!("order_case {n} {sorted} {by} {by_key}");
+            // Proverb promises the last duplicate. Rust binary_search may
+            // choose any equal entry, so check that extra guarantee directly.
+            let last = asc[..n].iter().rposition(|v| *v == a[0]).unwrap_or(0);
+            print!("order_case {n} {sorted} {by} {by_key} {last}");
             for v in [a, asc, desc, keys].into_iter().flatten() {
                 print!(" {v}");
             }

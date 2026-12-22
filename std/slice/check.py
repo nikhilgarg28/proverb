@@ -445,6 +445,13 @@ fn bad<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     {
         sort_unstable(&mut s)
     }""",
+    """use std::logical::TotalOrder;
+    fn bad<T: ?Discard + Model + Ord>(s: &mut [T]) gives(
+        @(forall |j: Nat| j < final!(s).len() ==> forall |k: Nat|
+            k < j ==> k < final!(s).len() ==> <ModelOf<T> as TotalOrder>::le(final!(s)[j], final!(s)[k]))
+    ) {
+        sort(&mut s)
+    }""",
     "fn bad(s: &mut [u32]) gives(@(final!(s) === s)) { sort(&mut s); }",
     """use std::slice::permutation;
     fn bad(s: &mut [u32]) needs(@(0 < s.len()))
