@@ -47,6 +47,7 @@ inductive Ty where
   | snap (of : Ty)
   /-- the generic parameter at this position among those in scope -/
   | param (i : Nat)
+  | indexConst (key : String)
   | never
   | var (i : Nat)
   | unknown
@@ -142,7 +143,7 @@ partial def Ty.text : Ty → String
   | .snap t => s!"Snap<{t.text}>"
   | .param i => s!"param {i}"
   | .never => "!"
-  | .var _ => "_"
+  | .var _ | .indexConst _ => "_"
   | .unknown => "unknown"
   | .error => "error"
   | .nat => "Nat"
@@ -479,8 +480,11 @@ world; module/package identity comes from their source metadata. -/
 def visibleFrom (w : World) (vis declFile useFile : Nat) : Bool :=
   let source := w.files[declFile]!
   let here := w.files[useFile]!
+  -- The spec and its implementation are one organized module. Its
+  -- private members are visible from that module and its descendants.
   vis == 3 || declFile == useFile ||
-    (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs)))
+    (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs) ||
+      (source.src.block.isSome && source.src.dirs.isPrefixOf here.src.dirs)))
 
 /-- Compare resolved identities, including imports under an alias. -/
 def comparisonTraitName (w : World) (d : RDef) : Option String := do
@@ -809,6 +813,35 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
         ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" "Closed")).getD false
     { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type,
                    closed }
+
+/-- Whether a field's type is logical: a proof, a permission, a logical
+type of `std`, or a type of the program declared `Logical`. -/
+partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  let n := ungroupType f n
+  match f.kind n with
+  | "ProofType" => true
+  | "PathType" =>
+    match (segments f n).1.back? with
+    | some last => match tf.names[last]?.getD .unresolved with
+      | .builtin "logical" _ => true
+      | .builtin "marker" _ => true
+      -- a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
+      | .planned "logical" "ModelOf" => true
+      | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
+        (w.locate key).any (fun (file,decl) =>
+          ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
+          hasClass w file decl "Logical")
+      | d => logicalStdDef d
+    | none => false
+  | _ => false
+
+def logicalConstant (w : World) (key : String) : Bool := Id.run do
+  if w.kinds[key]? != some "ConstItem" then return false
+  let some (fi,n) := w.locate key | return false
+  let f := w.files[fi]!.src
+  return ((f.nodes n).find? (fun i => isType (f.kind i))).any (logicalTy w fi)
 
 /-- Candidate identity comes from the source scope, never from the desired output. -/
 private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
@@ -1172,8 +1205,6 @@ where
         if isType (f.kind a) then
           match f.kind a, (segments f a).1.back? with
           | "PathType", some t => match tf.names[t]? with
-            | some (.item key) =>
-              if w.kinds[key]? == some "ConstItem" then .unknown else readTy w sc a busy
             | some (.loc d "generic") =>
               if (sc.generics.find? (·.decl == d)).map (·.kind) == some .const then .unknown
               else readTy w sc a busy
@@ -1181,7 +1212,16 @@ where
           | _, _ => readTy w sc a busy
         else .unknown
       let args : List Ty := match gargs with
-        | some g => (f.nodes g).toList.map arg
+        | some g =>
+          let params := (tf.names[last]?.bind fun
+            | .item key => w.adts[key]?.map (·.generics)
+            | _ => none).getD #[]
+          (f.nodes g).toList.mapIdx fun i node =>
+            if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
+              match (segments f node).1.back?.bind (tf.names[·]?) with
+              | some (.item k) => if logicalConstant w k then .indexConst k else arg node
+              | _ => arg node
+            else arg node
         | none => []
       -- as many arguments as the declaration has parameters
       let fit (k : Nat) : List Ty := (args.take k) ++ List.replicate (k - args.length) .unknown
@@ -1287,6 +1327,16 @@ partial def notTypes (w : World) (fi : Nat) (n : Nat) : Array Nat := Id.run do
            w.kinds[key]? != some "PropItem" then out := out.push last
       | some (.variant _ _) => out := out.push last
       | _ => pure ()
+  if f.kind n == "PathSeg" then
+    if let some tok := f.child n "Ident" then
+      if let some (.item key) := tf.names[tok]? then
+        if let some a := w.adts[key]? then
+          for (node,i) in (argNodes f (f.child n "GenericArgs")).toList.zipIdx do
+            if a.generics[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
+              if let some (.item k) := (segments f node).1.back?.bind (tf.names[·]?) then
+                if logicalConstant w k then continue
+            if isType (f.kind node) then out := out ++ notTypes w fi node
+          return out
   for c in f.nodes n do
     if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
       out := out ++ notTypes w fi c
@@ -1442,29 +1492,6 @@ def adtKinds : List String := ["StructItem", "EnumItem", "UnionItem"]
 
 /-- Whether a declaration's class list says `Copy`. -/
 def declaresCopy (w : World) (fi n : Nat) : Bool := hasClass w fi n "Copy"
-
-/-- Whether a field's type is logical: a proof, a permission, a logical
-type of `std`, or a type of the program declared `Logical`. -/
-partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
-  let tf := w.files[fi]!
-  let f := tf.src
-  let n := ungroupType f n
-  match f.kind n with
-  | "ProofType" => true
-  | "PathType" =>
-    match (segments f n).1.back? with
-    | some last => match tf.names[last]?.getD .unresolved with
-      | .builtin "logical" _ => true
-      | .builtin "marker" _ => true
-      -- a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
-      | .planned "logical" "ModelOf" => true
-      | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
-        (w.locate key).any (fun (file,decl) =>
-          ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
-          hasClass w file decl "Logical")
-      | d => logicalStdDef d
-    | none => false
-  | _ => false
 
 def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let tf := w.files[fi]!
@@ -1809,7 +1836,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         -- Implementation heads already read omitted arguments. Default
         -- nodes are relative to this declaration's file.
         let a : Adt := { (default : Adt) with
-          key := keyOf tf n, file := fi, node := n, generics := genericsIn tf.src n }
+          key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
   -- All implementation heads precede type/signature reading. In particular,
   -- `S::Out` is not affected by whether its implementation occurs later.

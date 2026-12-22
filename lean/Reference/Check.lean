@@ -436,6 +436,7 @@ partial def unify (a b : Ty) : B Bool := do
   -- a proposition is outside a proof type's identity
   | .proof, .proof => return true
   | .arrow a b, .arrow c d => return (← unify a c) && (← unify b d)
+  | .indexConst i, .indexConst j => return i == j
   | .param i, .param j => return i == j
   -- trait value types: binders by position, bounds in their order
   | .any xs a, .any ys b => return (← unifyLists xs ys) && (← unify a b)
@@ -3093,7 +3094,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
-  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
+  | .indexConst _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
@@ -5385,6 +5386,35 @@ def namedFields (f : SFile) (decl : Nat) : Array (Nat × Nat) :=
       let ty ← (f.nodes fl).find? (fun c => isType (f.kind c))
       return (name, ty)
 
+/-- The declared type of a logical generic parameter, `asset: Asset<C>`, read
+in its declaration's scope. -/
+def logicalParamTy (w : World) (sc : TyScope) (g : Generic) : Option Ty := do
+  guard (g.kind == .logical)
+  let f := w.files[sc.file]!.src
+  let path ← g.boundNodes.findSome? (f.child · "PathType")
+  return readTy w sc path
+
+/-- A braced index on a nominal type is a logical expression. Instantiate
+    its declared type at the arguments of this application. -/
+partial def fieldIndexBlocks (w : World) (sc : TyScope) (n : Nat) : Array (Nat × Ty) := Id.run do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let mut out := #[]
+  if f.kind n == "PathType" then
+    let (segs,gargs) := segments f n
+    if let some (.item key) := segs.back?.bind (tf.names[·]?) then
+      if let some a := w.adts[key]? then
+        let args := argNodes f gargs
+        let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+        for (g,arg) in a.generics.zip args do
+          if f.kind arg != "Block" then continue
+          if let some t := logicalParamTy w scope g then
+            out := out.push (arg, t.subst (args.map (readTy w sc ·)))
+  for c in f.nodes n do
+    if isType (f.kind c) || ["PathSeg","GenericArgs"].contains (f.kind c) then
+      out := out ++ fieldIndexBlocks w sc c
+  return out
+
 /-- The logical code of a struct's field types, `small: @(n < 100)`:
 checked in the struct's scope, each field a value of its type
 (`types.struct.fields`). -/
@@ -5397,9 +5427,10 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
     if f.kind t == "ProofType" || valueIndexed f names t || (indexTerms f names t).isSome then
       #[t]
     else propositionsIn f names t
-  if props.isEmpty then none
-  let some first := a.fields[0]? | none
   let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+  let blocks := fields.flatMap fun (_, t) => fieldIndexBlocks w sc t
+  if props.isEmpty && blocks.isEmpty then none
+  let some first := a.fields[0]? | none
   let s : FnSig := {
     vis := 0, visFile := a.file, name := a.name, file := a.file, node := a.node,
     generics := a.generics, receiver := none, params := #[], ret := first.ty,
@@ -5409,6 +5440,8 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
       modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false } }
     for ((name, _), fl) in fields.zip a.fields do
       modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
+    for (arg,t) in blocks do
+      logical do let _ ← expr arg (some t)
     for p in props do proposition p
     finishChecks w tb s sc
   let ((), st) := (run { w, fi := a.file, sig := s, sc }).run {}
@@ -6107,14 +6140,6 @@ private partial def checkWrittenApplications (w : World) (sc : TyScope)
   if args.isEmpty || (← get).contains t then return false
   modify (t :: ·)
   return (Queries.nominalRequirements w sc declared a args.toArray) matches .ok (some _)
-
-/-- The declared type of a logical generic parameter, `asset: Asset<C>`, read
-in its declaration's scope. -/
-def logicalParamTy (w : World) (sc : TyScope) (g : Generic) : Option Ty := do
-  guard (g.kind == .logical)
-  let f := w.files[sc.file]!.src
-  let path ← g.boundNodes.findSome? (f.child · "PathType")
-  return readTy w sc path
 
 /-- Each logical argument of a struct or enum type written in `n` has the
 type its parameter declares, at the type's other arguments
