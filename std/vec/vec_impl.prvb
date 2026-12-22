@@ -488,12 +488,17 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ticket, from, .. } = self;
         let (len, spare) = advance(i, cap, k, c, old_counted, capped, room);
         let l: Nat = k + 1;
+        let fits: @(len <= cap) = _;
+        let counted: @(l === len) = _;
+        let split: @(c === l + spare) = _;
         let cells = insert_cell(ptr, source, i, k, x, at, old_counted, room, live, free);
+        let full: @(all_init(logical::take(cells.slots, l))) = _;
+        let empty: @(every_is(skip(cells.slots, l), snap!(Slot::Uninit))) = _;
         let next = Vec {
-            ptr, a: me.a, at: me.at, len, cap, fits: _,
-            l, counted: _, c: me.c, capped: me.capped, spare, split: _,
-            cells, full: _, empty: _, n: me.n, sized: me.sized,
-            rest, carved: me.carved, ticket, from: me.from,
+            ptr, a: me.a, at, len, cap, fits,
+            l, counted, c: me.c, capped, spare, split,
+            cells, full, empty, n: me.n, sized,
+            rest, carved, ticket, from,
         };
         let added = Self::appended(snap!(next), me, v, _);
         next
