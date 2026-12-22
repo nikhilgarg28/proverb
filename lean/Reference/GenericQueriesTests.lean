@@ -73,6 +73,16 @@ def run : IO Unit := do
   let mw := {mw with lang := mw.lang.insert "model" mk}
   let proj := Ty.assoc mk "M" [.adt sample [.param 0, .bool]]
   assertThat "uniform replacement at a nested type argument" (directProjection mw default 16 proj == .bool)
+  -- A default Discard bound is already implied by an ordinary parameter
+  -- of the receiver. It would narrow a declaration accepting linear T.
+  let ordinary := {mw with instances := mw.instances.map fun inst =>
+    {inst with generics := inst.generics.modify 1 fun g => {g with boundNodes := #[]}}}
+  assertThat "matching implicit Discard" (directProjection ordinary default 16 proj == .bool)
+  let a := ordinary.adts[sample]!
+  let linear := {a with generics := a.generics.modify 1 fun g => {g with maybeLinear := true}}
+  let relaxedHead := {ordinary with adts := ordinary.adts.insert sample linear}
+  assertThat "extra Discard requirement remains abstract"
+    (directProjection relaxedHead default 16 proj == proj)
   let ambiguous := {mw with instances := mw.instances ++ mw.instances}
   assertThat "ambiguous model remains abstract" (directProjection ambiguous default 16 proj == proj)
   -- The associated type can be selected only if all implementations

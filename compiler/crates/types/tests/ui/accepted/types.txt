@@ -5472,186 +5472,198 @@ std/array/array.prvb:
   272:18 parent: RefMut<k, [T]>
   274:23 x: RefMut<k, T>
   274:26 tail: RefMut<k, [T]>
-  293:19 b: <Scoped<k, A, F> as Model>::M
-  293:37 item: <Option<A> as Model>::M
-  293:63 a: <Scoped<k, A, F> as Model>::M
-  297:21 o: <Scoped<k, A, F> as Model>::M
-  297:39 n: <Scoped<k, A, F> as Model>::M
-  301:27 o: <Scoped<k, A, F> as Model>::M
-  306:9 o: <Scoped<k, A, F> as Model>::M
-  307:9 b: <Scoped<k, A, F> as Model>::M
-  308:9 item: <Option<A> as Model>::M
-  309:9 a: <Scoped<k, A, F> as Model>::M
-  310:9 w: @(..)
-  311:9 s: @(..)
-  316:18 self: Scoped<k, A, F>, held by `&mut`
-  316:28 item: Option<A>
-  337:20 self: Ref<k, [T]>
-  337:26 width: usize
-  343:13 cursor: Views<k, Ref<k, [T]>>
-  354:19 self: Ref<k, [T]>
-  354:25 width: usize
-  360:13 cursor: Views<k, Ref<k, [T]>>
-  371:20 self: Ref<k, [T]>
-  371:26 width: usize
-  377:13 cursor: Views<k, Ref<k, [T]>>
-  388:25 self: Ref<k, [T]>
-  388:31 width: usize
-  394:13 cursor: Views<k, Ref<k, [T]>>
-  405:26 self: Ref<k, [T]>
-  405:32 width: usize
-  411:13 cursor: Views<k, Ref<k, [T]>>
-  428:22 self: Views<k, Ref<k, [T]>>, held by `&mut`
-  429:13 s: [T], held by `&`
-  430:13 n: usize
-  431:13 pos: usize
-  435:13 left: usize
-  436:13 width: usize
-  474:23 self: RefMut<k, [T]>
-  474:29 width: usize
-  480:13 cursor: ViewsMut<k, RefMut<k, [T]>>
-  489:24 self: RefMut<k, [T]>
-  489:30 width: usize
-  495:13 cursor: ViewsMut<k, RefMut<k, [T]>>
-  504:29 self: RefMut<k, [T]>
-  504:35 width: usize
-  510:13 cursor: ViewsMut<k, RefMut<k, [T]>>
-  519:30 self: RefMut<k, [T]>
-  519:36 width: usize
-  525:13 cursor: ViewsMut<k, RefMut<k, [T]>>
-  535:39 parent: RefMut<k, [T]>, held by `&mut`
-  536:9 s: [T], held by `&mut`
-  545:22 self: ViewsMut<k, RefMut<k, [T]>>, held by `&mut`
-  548:22 parent: RefMut<k, [T]>
-  549:21 n: usize
-  554:21 width: usize
-  562:21 cut: usize
-  569:27 left: RefMut<k, [T]>
-  569:33 right: RefMut<k, [T]>
-  596:46 s: [T], held by `&`
-  596:55 predicate: F, held by `&mut`
-  596:74 reverse: bool
-  600:17 end: usize
-  611:13 i: usize
-  622:47 self: Ref<k, [T]>
-  622:53 predicate: F
-  626:13 cursor: Groups<k, Ref<k, [T]>, F>
-  637:48 self: Ref<k, [T]>
-  637:54 predicate: F
-  641:13 cursor: Groups<k, Ref<k, [T]>, F>
-  652:57 self: Ref<k, [T]>
-  652:63 predicate: F
-  656:13 cursor: Groups<k, Ref<k, [T]>, F>
-  667:48 self: Ref<k, [T]>
-  667:54 count: usize
-  667:68 predicate: F
-  671:13 cursor: Groups<k, Ref<k, [T]>, F>
-  682:49 self: Ref<k, [T]>
-  682:55 count: usize
-  682:69 predicate: F
-  686:13 cursor: Groups<k, Ref<k, [T]>, F>
-  703:22 self: Groups<k, Ref<k, [T]>, F>, held by `&mut`
-  704:13 rest: Option<Ref<k, [T]>>
-  716:18 parent: Ref<k, [T]>
-  717:21 s: [T], held by `&`
-  718:21 n: usize
-  724:26 i: usize
-  745:51 self: RefMut<k, [T]>
-  745:57 predicate: F
-  749:13 cursor: Groups<k, RefMut<k, [T]>, F>
-  760:52 self: RefMut<k, [T]>
-  760:58 predicate: F
-  764:13 cursor: Groups<k, RefMut<k, [T]>, F>
-  775:61 self: RefMut<k, [T]>
-  775:67 predicate: F
-  779:13 cursor: Groups<k, RefMut<k, [T]>, F>
-  790:52 self: RefMut<k, [T]>
-  790:58 count: usize
-  790:72 predicate: F
-  794:13 cursor: Groups<k, RefMut<k, [T]>, F>
-  805:53 self: RefMut<k, [T]>
-  805:59 count: usize
-  805:73 predicate: F
-  809:13 cursor: Groups<k, RefMut<k, [T]>, F>
-  826:22 self: Groups<k, RefMut<k, [T]>, F>, held by `&mut`
-  827:13 rest: Option<RefMut<k, [T]>>
-  839:22 parent: RefMut<k, [T]>
-  840:22 n: usize
-  840:25 found: Option<usize>
-  841:25 s: [T], held by `&mut`
-  849:26 i: usize
-  853:29 cut: usize
-  860:35 left: RefMut<k, [T]>
-  860:41 right: RefMut<k, [T]>
-  867:43 _delimiter: RefMut<k, T>
-  867:55 tail: RefMut<k, [T]>
-  889:5 slot: Option<Ref<k, [T]>>, held by `&mut`
-  890:5 mid: usize
-  891:5 prefix: bool
-  897:14 parent: Ref<k, [T]>
-  898:17 s: [T], held by `&`
-  899:17 n: usize
-  904:17 left: Option<Ref<k, [T]>>
-  905:17 right: Option<Ref<k, [T]>>
-  917:5 slot: Option<RefMut<k, [T]>>, held by `&mut`
-  918:5 mid: usize
-  919:5 prefix: bool
-  925:18 parent: RefMut<k, [T]>
-  932:23 left: RefMut<k, [T]>
-  932:29 right: RefMut<k, [T]>
-  945:50 slot: Option<Ref<k, [T]>>, held by `&mut`
-  952:14 head: Ref<k, [T]>
-  956:54 slot: Option<RefMut<k, [T]>>, held by `&mut`
-  963:14 head: RefMut<k, [T]>
-  965:19 x: RefMut<k, T>
-  965:22 _empty: RefMut<k, [T]>
-  970:49 slot: Option<Ref<k, [T]>>, held by `&mut`
-  975:14 parent: Ref<k, [T]>
-  976:17 s: [T], held by `&`
-  977:17 n: usize
-  988:53 slot: Option<RefMut<k, [T]>>, held by `&mut`
-  995:18 parent: RefMut<k, [T]>
-  996:17 n: usize
-  1003:23 rest: RefMut<k, [T]>
-  1003:29 last: RefMut<k, [T]>
-  1007:31 x: RefMut<k, T>
-  1007:34 _empty: RefMut<k, [T]>
-  1025:41 s: [T], held by `&`
-  1025:50 predicate: F, held by `&mut`
-  1026:13 i: usize
-  1028:13 next: usize
-  1041:37 self: Ref<k, [T]>
-  1041:43 predicate: F
-  1045:13 cursor: Runs<k, Ref<k, [T]>, F>
-  1051:41 self: RefMut<k, [T]>
-  1051:47 predicate: F
-  1055:13 cursor: Runs<k, RefMut<k, [T]>, F>
-  1065:22 self: Runs<k, Ref<k, [T]>, F>, held by `&mut`
-  1068:18 parent: Ref<k, [T]>
-  1069:21 s: [T], held by `&`
-  1070:21 end: usize
-  1089:22 self: Runs<k, RefMut<k, [T]>, F>, held by `&mut`
-  1092:22 parent: RefMut<k, [T]>
-  1093:21 end: usize
-  1094:25 s: [T], held by `&mut`
-  1102:27 left: RefMut<k, [T]>
-  1102:33 right: RefMut<k, [T]>
-  1114:23 self: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>, held by `&`
-  1115:13 cursor: Views<k, Ref<k, [T]>>, held by `&`
-  1119:13 width: usize
-  1123:13 s: [T], held by `&`
-  1124:13 n: usize
-  1125:13 left: usize
-  1141:27 self: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>
-  1142:17 owned: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>
-  1143:13 cursor: ViewsMut<k, RefMut<k, [T]>>, held by `&mut`
-  1147:13 width: usize
-  1153:22 parent: RefMut<k, [T]>
-  1154:21 n: usize
-  1155:21 left: usize
-  1159:21 cut: usize
-  1166:27 front: RefMut<k, [T]>
-  1166:34 back: RefMut<k, [T]>
+  299:20 s: Snap<Scoped<k, A, F>>
+  309:19 b: <Scoped<k, A, F> as Model>::M
+  309:37 item: <Option<A> as Model>::M
+  309:63 a: <Scoped<k, A, F> as Model>::M
+  317:21 o: <Scoped<k, A, F> as Model>::M
+  317:39 n: <Scoped<k, A, F> as Model>::M
+  321:27 o: <Scoped<k, A, F> as Model>::M
+  326:9 o: <Scoped<k, A, F> as Model>::M
+  327:9 b: <Scoped<k, A, F> as Model>::M
+  328:9 item: <Option<A> as Model>::M
+  329:9 a: <Scoped<k, A, F> as Model>::M
+  330:9 w: @(..)
+  331:9 s: @(..)
+  333:13 prior: @(..)
+  334:13 carry: @(..)
+  335:13 both: @(..)
+  335:65 h: _
+  339:18 self: Scoped<k, A, F>, held by `&mut`
+  339:28 item: Option<A>
+  351:22 x: A
+  359:9 b: <Scoped<k, A, F> as Model>::M
+  360:9 item: <Option<A> as Model>::M
+  361:9 a: <Scoped<k, A, F> as Model>::M
+  362:9 step: @(..)
+  370:13 law: @(..)
+  373:21 p: Prop
+  392:20 self: Ref<k, [T]>
+  392:26 width: usize
+  398:13 cursor: Views<k, Ref<k, [T]>>
+  409:19 self: Ref<k, [T]>
+  409:25 width: usize
+  415:13 cursor: Views<k, Ref<k, [T]>>
+  426:20 self: Ref<k, [T]>
+  426:26 width: usize
+  432:13 cursor: Views<k, Ref<k, [T]>>
+  443:25 self: Ref<k, [T]>
+  443:31 width: usize
+  449:13 cursor: Views<k, Ref<k, [T]>>
+  460:26 self: Ref<k, [T]>
+  460:32 width: usize
+  466:13 cursor: Views<k, Ref<k, [T]>>
+  483:22 self: Views<k, Ref<k, [T]>>, held by `&mut`
+  484:13 s: [T], held by `&`
+  485:13 n: usize
+  486:13 pos: usize
+  490:13 left: usize
+  491:13 width: usize
+  529:23 self: RefMut<k, [T]>
+  529:29 width: usize
+  535:13 cursor: ViewsMut<k, RefMut<k, [T]>>
+  544:24 self: RefMut<k, [T]>
+  544:30 width: usize
+  550:13 cursor: ViewsMut<k, RefMut<k, [T]>>
+  559:29 self: RefMut<k, [T]>
+  559:35 width: usize
+  565:13 cursor: ViewsMut<k, RefMut<k, [T]>>
+  574:30 self: RefMut<k, [T]>
+  574:36 width: usize
+  580:13 cursor: ViewsMut<k, RefMut<k, [T]>>
+  590:39 parent: RefMut<k, [T]>, held by `&mut`
+  591:9 s: [T], held by `&mut`
+  600:22 self: ViewsMut<k, RefMut<k, [T]>>, held by `&mut`
+  603:22 parent: RefMut<k, [T]>
+  604:21 n: usize
+  609:21 width: usize
+  617:21 cut: usize
+  624:27 left: RefMut<k, [T]>
+  624:33 right: RefMut<k, [T]>
+  651:46 s: [T], held by `&`
+  651:55 predicate: F, held by `&mut`
+  651:74 reverse: bool
+  655:17 end: usize
+  666:13 i: usize
+  677:47 self: Ref<k, [T]>
+  677:53 predicate: F
+  681:13 cursor: Groups<k, Ref<k, [T]>, F>
+  692:48 self: Ref<k, [T]>
+  692:54 predicate: F
+  696:13 cursor: Groups<k, Ref<k, [T]>, F>
+  707:57 self: Ref<k, [T]>
+  707:63 predicate: F
+  711:13 cursor: Groups<k, Ref<k, [T]>, F>
+  722:48 self: Ref<k, [T]>
+  722:54 count: usize
+  722:68 predicate: F
+  726:13 cursor: Groups<k, Ref<k, [T]>, F>
+  737:49 self: Ref<k, [T]>
+  737:55 count: usize
+  737:69 predicate: F
+  741:13 cursor: Groups<k, Ref<k, [T]>, F>
+  758:22 self: Groups<k, Ref<k, [T]>, F>, held by `&mut`
+  759:13 rest: Option<Ref<k, [T]>>
+  771:18 parent: Ref<k, [T]>
+  772:21 s: [T], held by `&`
+  773:21 n: usize
+  779:26 i: usize
+  800:51 self: RefMut<k, [T]>
+  800:57 predicate: F
+  804:13 cursor: Groups<k, RefMut<k, [T]>, F>
+  815:52 self: RefMut<k, [T]>
+  815:58 predicate: F
+  819:13 cursor: Groups<k, RefMut<k, [T]>, F>
+  830:61 self: RefMut<k, [T]>
+  830:67 predicate: F
+  834:13 cursor: Groups<k, RefMut<k, [T]>, F>
+  845:52 self: RefMut<k, [T]>
+  845:58 count: usize
+  845:72 predicate: F
+  849:13 cursor: Groups<k, RefMut<k, [T]>, F>
+  860:53 self: RefMut<k, [T]>
+  860:59 count: usize
+  860:73 predicate: F
+  864:13 cursor: Groups<k, RefMut<k, [T]>, F>
+  881:22 self: Groups<k, RefMut<k, [T]>, F>, held by `&mut`
+  882:13 rest: Option<RefMut<k, [T]>>
+  894:22 parent: RefMut<k, [T]>
+  895:22 n: usize
+  895:25 found: Option<usize>
+  896:25 s: [T], held by `&mut`
+  904:26 i: usize
+  908:29 cut: usize
+  915:35 left: RefMut<k, [T]>
+  915:41 right: RefMut<k, [T]>
+  922:43 _delimiter: RefMut<k, T>
+  922:55 tail: RefMut<k, [T]>
+  944:5 slot: Option<Ref<k, [T]>>, held by `&mut`
+  945:5 mid: usize
+  946:5 prefix: bool
+  952:14 parent: Ref<k, [T]>
+  953:17 s: [T], held by `&`
+  954:17 n: usize
+  959:17 left: Option<Ref<k, [T]>>
+  960:17 right: Option<Ref<k, [T]>>
+  972:5 slot: Option<RefMut<k, [T]>>, held by `&mut`
+  973:5 mid: usize
+  974:5 prefix: bool
+  980:18 parent: RefMut<k, [T]>
+  987:23 left: RefMut<k, [T]>
+  987:29 right: RefMut<k, [T]>
+  1000:50 slot: Option<Ref<k, [T]>>, held by `&mut`
+  1007:14 head: Ref<k, [T]>
+  1011:54 slot: Option<RefMut<k, [T]>>, held by `&mut`
+  1018:14 head: RefMut<k, [T]>
+  1020:19 x: RefMut<k, T>
+  1020:22 _empty: RefMut<k, [T]>
+  1025:49 slot: Option<Ref<k, [T]>>, held by `&mut`
+  1030:14 parent: Ref<k, [T]>
+  1031:17 s: [T], held by `&`
+  1032:17 n: usize
+  1043:53 slot: Option<RefMut<k, [T]>>, held by `&mut`
+  1050:18 parent: RefMut<k, [T]>
+  1051:17 n: usize
+  1058:23 rest: RefMut<k, [T]>
+  1058:29 last: RefMut<k, [T]>
+  1062:31 x: RefMut<k, T>
+  1062:34 _empty: RefMut<k, [T]>
+  1080:41 s: [T], held by `&`
+  1080:50 predicate: F, held by `&mut`
+  1081:13 i: usize
+  1083:13 next: usize
+  1096:37 self: Ref<k, [T]>
+  1096:43 predicate: F
+  1100:13 cursor: Runs<k, Ref<k, [T]>, F>
+  1106:41 self: RefMut<k, [T]>
+  1106:47 predicate: F
+  1110:13 cursor: Runs<k, RefMut<k, [T]>, F>
+  1120:22 self: Runs<k, Ref<k, [T]>, F>, held by `&mut`
+  1123:18 parent: Ref<k, [T]>
+  1124:21 s: [T], held by `&`
+  1125:21 end: usize
+  1144:22 self: Runs<k, RefMut<k, [T]>, F>, held by `&mut`
+  1147:22 parent: RefMut<k, [T]>
+  1148:21 end: usize
+  1149:25 s: [T], held by `&mut`
+  1157:27 left: RefMut<k, [T]>
+  1157:33 right: RefMut<k, [T]>
+  1169:23 self: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>, held by `&`
+  1170:13 cursor: Views<k, Ref<k, [T]>>, held by `&`
+  1174:13 width: usize
+  1178:13 s: [T], held by `&`
+  1179:13 n: usize
+  1180:13 left: usize
+  1196:27 self: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>
+  1197:17 owned: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>
+  1198:13 cursor: ViewsMut<k, RefMut<k, [T]>>, held by `&mut`
+  1202:13 width: usize
+  1208:22 parent: RefMut<k, [T]>
+  1209:21 n: usize
+  1210:21 left: usize
+  1214:21 cut: usize
+  1221:27 front: RefMut<k, [T]>
+  1221:34 back: RefMut<k, [T]>
 std/slice/slice.prvb:
   3:30 s: [T], held by `&`
   3:43 empty: bool

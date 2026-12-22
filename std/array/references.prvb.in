@@ -1,10 +1,29 @@
 use std::lifetime::{Lifetime, Ref, RefMut, Alive};
 
 use std::lifetime::project_index;
-use std::logical::{Model, length, read_at};
+use std::logical::{Model, ModelOf, length, read_at};
 
-use std::array::Refs;
-use std::iter::{Iterator, Iter};
+use std::array::{Refs, Scoped};
+use std::iter::{Iterator, Iter, Generate};
+
+fn checked_scoped_step<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(
+        ((model!(it).source.done === true) ==> (model!(final!(it)).source.done === true))
+        && match x {
+            None => model!(final!(it)).source.done === true,
+            Some(_) => model!(it).source.done === false && model!(final!(it)).source.done === false,
+        }
+    ))
+{
+    let old: ModelOf<Scoped<k, A, F>> = <Scoped<k, A, F> as Model>::model(snap!(it.source));
+    let x = it.next();
+    let law: @(<Scoped<k, A, F> as Iterator>::step(old, x, it.source)) = _;
+    let result = Scoped<k, A, F>::explain_step(old, model!(x), model!(it.source), law);
+    x # (result)
+}
 
 fn step_checked<k: Lifetime, T: ?Discard + Model>(
     it: &mut Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>,
@@ -50,16 +69,16 @@ fn checked_index<k: Lifetime, T: ?Discard + Model>(
 
 fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
     let mut it = r.iter_mut();
-    let first = it.next();
-    let second = it.next();
+    let first = checked_scoped_step(&mut it);
+    let second = checked_scoped_step(&mut it);
     for mut x in &mut it {
         x.deref_mut() = 13;
     }
-    match it.next() {
+    match checked_scoped_step(&mut it) {
         Some(_) => return false,
         None => {},
     }
-    match it.next() {
+    match checked_scoped_step(&mut it) {
         Some(_) => return false,
         None => {},
     }

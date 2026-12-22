@@ -138,6 +138,17 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        """use std::lifetime::{Lifetime, Alive};
+use std::iter::{Generate, Iterator, Iter};
+use std::array::Scoped;
+fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(model!(final!(it)).source.done === false))
+{
+    it.next()
+}""",
         "use std::lifetime::{Ref, Alive, Lifetime, project_index}; "
         "fn no_miss<k: Lifetime>(s: Ref<k, [u32]>, i: usize) -> (x: Option<Ref<k, u32>>) "
         "needs(&Alive<k>) gives(@(match x { Some(_) => true, None => false, })) "

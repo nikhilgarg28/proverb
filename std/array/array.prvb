@@ -256,7 +256,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
         RefMut<k, T>,
     > {
         let cursor: RefsMut<k, RefMut<k, [T]>> = RefsMut { source: Some(self) };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -280,9 +280,25 @@ impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
     }
 }
 
-// Both generators borrow exactly the lifetime of the original view.
+// A scoped iterator never calls its generator again after the first None.
+// The proof retains the complete generator snapshot behind the private field.
+#[derive(Logical)]
+pub struct ScopedState<A> {
+    pub done: ModelOf<bool>,
+    generator: A,
+}
+
 pub struct Scoped<k: Lifetime, A, F> {
     generator: F,
+    done: bool,
+}
+
+impl<k: Lifetime, A, F> Model for Scoped<k, A, F> {
+    type M = ScopedState<Snap<F>>;
+
+    logic fn model(s: Snap<Self>) -> ScopedState<Snap<F>> {
+        ScopedState { done: s.done, generator: s.generator }
+    }
 }
 
 impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Iterator for Scoped<k, A, F> {
@@ -291,11 +307,15 @@ impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Iterator for Sco
     type Needs = Alive<k>;
 
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
-        true
+        ((b.done === true) ==> (a.done === true))
+            && match item {
+                None => (a.done === true),
+                Some(_) => (b.done === false) && (a.done === false),
+            }
     }
 
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
-        true
+        (o.done === true) ==> (n.done === true)
     }
 
     logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
@@ -310,16 +330,51 @@ impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Iterator for Sco
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        let prior: @((o.done === true) ==> (b.done === true)) = w;
+        let carry: @((b.done === true) ==> (a.done === true)) = _;
+        let both: @((o.done === true) ==> (a.done === true)) = |h| carry(prior(h));
+        both
     }
 
     fn next(&mut self) -> (item: Option<A>)
         needs(&Alive<k>)
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
-        self.generator.generate()
+        if self.done {
+            None
+        } else {
+            match self.generator.generate() {
+                None => {
+                    self.done = true;
+                    None
+                },
+                Some(x) => Some(x),
+            }
+        }
     }
 }
+
+impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> {
+    pub logic fn explain_step(
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        step: @(<Self as Iterator>::step(b, item, a)),
+    ) -> @(
+        ((b.done === true) ==> (a.done === true))
+            && match item {
+                None => (a.done === true),
+                Some(_) => (b.done === false) && (a.done === false),
+            }
+    ) {
+        let law = prove!(
+            <Self as Iterator>::step(b, item, a) === unfold!(<Self as Iterator>::step(b, item, a))
+        );
+        subst(law, |p: Prop| p, step)
+    }
+}
+
+impl<k: Lifetime, A, F> FusedIterator for Scoped<k, A, F> {}
 
 use std::lifetime::project_range;
 
@@ -348,7 +403,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
             reverse: false,
             overlap: true,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn chunks(self, width: usize) -> Iter<
@@ -365,7 +420,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
             reverse: false,
             overlap: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rchunks(self, width: usize) -> Iter<
@@ -382,7 +437,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
             reverse: true,
             overlap: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn chunks_exact(self, width: usize) -> Iter<
@@ -399,7 +454,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
             reverse: false,
             overlap: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rchunks_exact(self, width: usize) -> Iter<
@@ -416,7 +471,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
             reverse: true,
             overlap: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -483,7 +538,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
             exact: false,
             reverse: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rchunks_mut(self, width: usize) -> Iter<
@@ -498,7 +553,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
             exact: false,
             reverse: true,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn chunks_exact_mut(self, width: usize) -> Iter<
@@ -513,7 +568,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
             exact: true,
             reverse: false,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rchunks_exact_mut(self, width: usize) -> Iter<
@@ -528,7 +583,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
             exact: true,
             reverse: true,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -631,7 +686,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
@@ -646,7 +701,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
@@ -661,7 +716,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
@@ -676,7 +731,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
             limited: true,
             limit: count,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
@@ -691,7 +746,7 @@ impl<k: Lifetime, T> Ref<k, [T]> {
             limited: true,
             limit: count,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -754,7 +809,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
@@ -769,7 +824,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
@@ -784,7 +839,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
             limited: false,
             limit: 0usize,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
@@ -799,7 +854,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
             limited: true,
             limit: count,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 
     pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
@@ -814,7 +869,7 @@ impl<k: Lifetime, T> RefMut<k, [T]> {
             limited: true,
             limit: count,
         };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -1043,7 +1098,7 @@ impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
         Ref<k, [T]>,
     > {
         let cursor: Runs<k, Ref<k, [T]>, F> = Runs { source: Some(self), predicate: predicate };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 
@@ -1053,7 +1108,7 @@ impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
         RefMut<k, [T]>,
     > {
         let cursor: Runs<k, RefMut<k, [T]>, F> = Runs { source: Some(self), predicate: predicate };
-        Iter { source: Scoped { generator: cursor } }
+        Iter { source: Scoped { generator: cursor, done: false } }
     }
 }
 

@@ -243,10 +243,20 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- Whether a type parameter is bounded `?Discard`. -/
+def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
+  let f := tf.src
+  g.maybeLinear || g.boundNodes.any fun b =>
+    f.has b "Question" &&
+      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
+        | _ => false
+
 /-- A uniform replacement model can be read directly, even when its
 receiver carries logical indices the ordinary trait query cannot encode.
 Require a unique head, every binder in declaration order, no where clause
-and no class or trait prerequisites on its type parameters. -/
+and no extra class or trait prerequisites on its type parameters. -/
 private def uniformModel (w : World) (goal : TraitApplication) (member : String) : Option Ty := do
   guard (w.lang.get? "model" == some goal.key && goal.arguments.isEmpty)
   let .adt key args := goal.receiver | none
@@ -260,6 +270,11 @@ private def uniformModel (w : World) (goal : TraitApplication) (member : String)
   for g in i.generics, formal in a.generics do
     guard (g.kind == formal.kind)
     if g.kind == .logical then continue
+    if g.boundNodes.isEmpty then
+      -- An ordinary parameter requires Discard. The declaration must
+      -- already guarantee it for this replacement to apply uniformly.
+      guard (!genericMaybeLinear w.files[a.file]! formal)
+      continue
     let #[b] := g.boundNodes | none
     let path ← f.child b "PathType"
     let tok ← (segments f path).1.back?
@@ -1280,16 +1295,6 @@ def adtNotDiscard (w : World) (a : Adt) : Bool :=
   let f := tf.src
   (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
     f.kind b == "Bound" && f.has b "Bang" &&
-      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
-        match tf.names[tok]? with
-        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
-        | _ => false
-
-/-- Whether a type parameter is bounded `?Discard`. -/
-def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
-  let f := tf.src
-  g.maybeLinear || g.boundNodes.any fun b =>
-    f.has b "Question" &&
       ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
         match tf.names[tok]? with
         | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
