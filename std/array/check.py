@@ -118,6 +118,8 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "fn wrong(a: &mut [u32; 2]) -> (s: &mut [u32]) "
+        "gives(@(final!(a) === a)) { a.as_mut_slice() }",
         "fn bad(s: &[u32]) { for i in 0usize..s.len() { let _x = s[s.len()]; } }",
         "fn bad(s: &[u32], n: usize) { for i in 0usize..n { let _x = s[i]; } }",
         *[f"fn bad(s: &[u32]) {{ using s.lend() as r {{ let _it = r.{method}(0); }} }}"

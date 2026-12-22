@@ -2599,9 +2599,12 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .unrepresented "the length of text"
   lenOf := lenTm
   indexLen := fun
-    | .var x => some (.param x)
-    | .nat n => if n < 2^64 then some (.lit n) else none
-    | _ => none
+    | .param _, .var x => some (.param x)
+    | .param _, .nat n => if n < 2^64 then some (.lit n) else none
+    | .word _ w, .var x => some (.word x w)
+    | .word _ w, .app (.app (.app (.app (.const "PSigma.mk" _) _) _) (.nat n)) _ =>
+        if (w == 32 || w == 64) && n < 2^w then some (.lit n) else none
+    | _, _ => none
   elem T t i h :=
     match seqParts P T with
     | some (E, R, _, n) =>

@@ -4382,7 +4382,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                         .push((implementation, (f, owner)));
                 } else {
                     out.primitive_methods
-                        .entry(head)
+                        .entry(head.method_key())
                         .or_default()
                         .entry(name)
                         .or_default()

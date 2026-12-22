@@ -4031,11 +4031,10 @@ impl Types<'_> {
                 elem: Box::new(self.ty_in(st, node, *elem, s)?),
                 len: match len {
                     t::LenKey::Lit(n) => c::Len::Lit { n: *n },
-                    t::LenKey::Word(x) => c::Len::Word {
+                    t::LenKey::Word(x) | t::LenKey::Param(x) => c::Len::Word {
                         name: x.clone(),
                         width: self.env.pointer_width,
                     },
-                    t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
                 },
             },
             t::Ty::Slice(e) => c::Ty::Slice {
@@ -10309,7 +10308,7 @@ impl<'a> Body<'a> {
                         None,
                         t::Ty::Slice(_)
                         | t::Ty::Array {
-                            len: t::LenKey::Word(_),
+                            len: t::LenKey::Word(_) | t::LenKey::Param(_),
                             ..
                         },
                     ) => {

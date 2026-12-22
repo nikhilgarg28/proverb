@@ -547,16 +547,17 @@ impl Fx<'_, '_> {
             // signature determines their order, independently of how many
             // proof arguments the caller also supplies.
             for ((name, _), &index) in sig.generic.iter().zip(&f.indices) {
-                let Some(elem) = sig.params.iter().find_map(|(_, (_, t))| match t {
+                let Some((elem, size)) = sig.params.iter().find_map(|(_, (_, t))| match t {
                     Ty::Array {
                         elem,
-                        len: c::Len::Param { name: x },
-                    } if x == name => Some(elem),
+                        len: size @ (c::Len::Param { name: x } | c::Len::Word { name: x, .. }),
+                    } if x == name => Some((elem, size)),
                     _ => None,
                 }) else {
                     continue;
                 };
-                let len = c::Len::from_index(self.cx.st, index)
+                let len = size
+                    .at_index(self.cx.st, index)
                     .ok_or_else(|| unsupported("a computed array length"))?;
                 let subst = bind(
                     &sig.type_params,

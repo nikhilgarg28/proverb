@@ -36,8 +36,38 @@ pub struct Inst {
 }
 
 impl Len {
-    /// Array lengths can represent a natural literal or a caller's binder.
-    pub fn from_index(st: &Store, t: Tm) -> Option<Self> {
+    /// Decode a checked array index. A word literal is a bounded
+    /// natural, the value field of a PSigma constructor.
+    pub fn at_index(&self, st: &Store, t: Tm) -> Option<Self> {
+        if let Self::Word { width, .. } = self {
+            if let Some(x) = mk::as_var(st, t) {
+                return Some(Self::Word {
+                    name: x.to_owned(),
+                    width: *width,
+                });
+            }
+            let View::App { f, .. } = st.tm_view(t) else {
+                return None;
+            };
+            let View::App { f, a } = st.tm_view(f) else {
+                return None;
+            };
+            let View::App { f, .. } = st.tm_view(f) else {
+                return None;
+            };
+            let View::App { f, .. } = st.tm_view(f) else {
+                return None;
+            };
+            if mk::as_const(st, f)? != "PSigma.mk" {
+                return None;
+            }
+            let View::Nat { n } = st.tm_view(a) else {
+                return None;
+            };
+            let n: u64 = st.name(n).parse().ok()?;
+            return (*width == 64 || (*width == 32 && u32::try_from(n).is_ok()))
+                .then_some(Self::Lit { n });
+        }
         match st.tm_view(t) {
             View::Nat { n } => Some(Self::Lit {
                 n: st.name(n).parse().ok()?,
@@ -3868,11 +3898,11 @@ impl<'p> Kernel<'p> {
         let terms = self.terms_of(st, s);
         let mut out = t.subst(st, &s.types, &terms);
         if let Ty::Array {
-            len: Len::Param { name },
+            len: size @ (Len::Param { name } | Len::Word { name, .. }),
             ..
         } = t
             && let Some(&arg) = lookup(&s.terms, name.as_str())
-            && let Some(size) = Len::from_index(st, arg)
+            && let Some(size) = size.at_index(st, arg)
             && let Ty::Array { len, .. } = &mut out
         {
             *len = size;

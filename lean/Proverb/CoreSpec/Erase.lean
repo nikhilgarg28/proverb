@@ -1760,14 +1760,12 @@ def target (f : Target KTm KTy) :
   let mut keys := types
   if let .fn _ := f.callee then
     for ((x, _), idx) in sig.generic.zip f.indices do
-      let some elem := sig.params.findSome? (fun (_, _, t) => match t with
-        | .array e (.param y) => if x == y then some e else none
+      let some (elem, size) := sig.params.findSome? (fun (_, _, t) => match t with
+        | .array e l@(.param y) | .array e l@(.word y _) => if x == y then some (e, l) else none
         | _ => none) | continue
       let s ← liftE (bindTypes' sig.typeParams types)
-      let len ← match idx with
-        | .nat n => pure (Len.lit n)
-        | .var y => pure (Len.param y)
-        | _ => liftE (.error (unsupported "a computed array length"))
+      let some len := (Kernel.logic P).indexLen size idx
+        | liftE (.error (unsupported "a computed array length"))
       let key ← liftM (closeTy P (.array (elem.subst s id id) len))
       keys := keys ++ [key]
   let types := keys

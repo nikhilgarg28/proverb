@@ -2907,6 +2907,13 @@ impl Types<'_> {
                 // does not wrap such a read.
                 self.model(e, s)
             }
+            K::Model(inner)
+                if let t::Ty::Snap(word) = self.d.ty(inner.ty)
+                    && matches!(self.d.ty(*word), t::Ty::Int(t::IntTy::Usize))
+                    && matches!(self.d.ty(e.ty), t::Ty::Nat) =>
+            {
+                self.model_of(e.node, *word, self.term(inner, s)?)
+            }
             K::Model(inner) => self.model(inner, s),
             // Array snapshots are dependent pairs. Both projections
             // are ordinary terms checked by the proof kernel.
@@ -4219,12 +4226,20 @@ impl Types<'_> {
                 K::Final(id) => self.final_snapshot(e, *id, s)?,
                 _ => return unsupported(e.node, "a write without a slice snapshot"),
             };
-            let t::Ty::Slice(elem) = self.d.ty(ty) else {
-                return unsupported(e.node, "a write to a non-slice");
+            let width = self.env.pointer_width;
+            return match self.d.ty(ty) {
+                t::Ty::Slice(elem) => {
+                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let xs = t_::slice_list(width, ty.clone(), at);
+                    Ok((*elem, xs.clone(), t_::list_len(ty, xs)))
+                }
+                t::Ty::Array { elem, len } => {
+                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let n = len_tm(len, width);
+                    Ok((*elem, t_::array_list(ty, n.clone(), at), n))
+                }
+                _ => unsupported(e.node, "a write to a non-sequence"),
             };
-            let ty = self.snapshot_type(e.node, *elem)?;
-            let xs = t_::slice_list(self.env.pointer_width, ty.clone(), at);
-            return Ok((*elem, xs.clone(), t_::list_len(ty, xs)));
         };
         let (elem, xs, n) = self.updated_list(base, s)?;
         let ty = self.snapshot_type(e.node, elem)?;
@@ -7120,8 +7135,7 @@ impl Types<'_> {
 pub(super) fn len_tm(len: &t::LenKey, width: u32) -> c::TmTree {
     match len {
         t::LenKey::Lit(n) => t_::nat(u128::from(*n)),
-        t::LenKey::Word(x) => t_::int_model(width, false, x),
-        t::LenKey::Param(x) => c::TmTree::Var { x: x.clone() },
+        t::LenKey::Word(x) | t::LenKey::Param(x) => t_::int_model(width, false, x),
     }
 }
 

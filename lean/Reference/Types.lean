@@ -460,6 +460,7 @@ structure World where
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
@@ -1908,6 +1909,14 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
             else
               w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
+          if !iface then
+            let sequence := match selfTy with
+              | .array .. => some true
+              | .slice _ => some false
+              | _ => none
+            if let some array := sequence then
+              let k := (array, sig.name)
+              w := { w with sequenceMethods := w.sequenceMethods.insert k ((w.sequenceMethods[k]?.getD #[]).push id) }
           if let .int name := selfTy then
             if iface then
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }

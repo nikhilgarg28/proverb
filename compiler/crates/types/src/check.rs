@@ -7572,7 +7572,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     .cx
                                     .sigs
                                     .primitive_methods
-                                    .get(&kind)
+                                    .get(&kind.method_key())
                                     .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
@@ -8394,7 +8394,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.infer_array_length(&mut targs[i], rty);
             }
             let formal = self.tys.subst(formal, &targs);
-            if f.written_receiver.is_some() {
+            if f.written_receiver.is_some()
+                || matches!(self.kind(formal), Kind::Array(..) | Kind::Slice(_))
+            {
                 let why = f.receiver.map(|(_, tok)| Why {
                     file: f.file,
                     span: self.cx.reader.node(f.file, tok).span(),
@@ -9369,7 +9371,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .cx
             .sigs
             .primitive_methods
-            .get(&kind)
+            .get(&kind.method_key())
             .and_then(|m| m.get(name));
         let Some(methods) = methods else {
             // RFC 0003 conversions and universal place/static accessors are
@@ -9700,16 +9702,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let args = self.tys.mk_list(&[snap]);
                 self.mk(Kind::Adt(list, args))
             }
-            Kind::Slice(elem) if self.logic && name == "update" => {
+            Kind::Slice(elem) | Kind::Array(elem, _) if self.logic && name == "update" => {
                 self.builtin_call(n, recv, BuiltinOp::SequenceUpdate);
                 let index = self.mk(Kind::Nat);
                 self.payload_args(n, &args, &[index, elem], "`update`", None);
                 rty
             }
-            Kind::Slice(_) if self.logic && name == "splice" => {
+            Kind::Slice(elem) | Kind::Array(elem, _) if self.logic && name == "splice" => {
                 self.builtin_call(n, recv, BuiltinOp::SequenceSplice);
                 let index = self.mk(Kind::Nat);
-                self.payload_args(n, &args, &[index, index, rty], "`splice`", None);
+                let part = self.mk(Kind::Slice(elem));
+                self.payload_args(n, &args, &[index, index, part], "`splice`", None);
                 rty
             }
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
@@ -9721,7 +9724,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.payload_args(n, &args, &[], "`to_bits`", None);
                 self.mk(Kind::Int(if w == 32 { IntTy::U32 } else { IntTy::U64 }))
             }
-            kind @ (Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Tuple(_)) => {
+            kind @ (Kind::Array(..) | Kind::Slice(_))
+                if !self
+                    .cx
+                    .sigs
+                    .primitive_methods
+                    .get(&kind.method_key())
+                    .is_some_and(|m| m.contains_key(&name)) =>
+            {
+                self.absorb(rty);
+                self.unchecked_args(&args)
+            }
+            kind @ (Kind::Int(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Float(_)
+            | Kind::Tuple(_)
+            | Kind::Array(..)
+            | Kind::Slice(_)) => {
                 let shown = self.show(rty);
                 let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
                     Method::Fn(fid, owner) => (fid, owner),

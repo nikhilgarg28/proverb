@@ -1317,13 +1317,11 @@ impl<'a> Emit<'a> {
         })
     }
 
-    fn length_type(&mut self, g: &crate::items::Generic) -> t::TyId {
-        if self.is_receiver_length(g) {
-            let word = self.intern(t::Ty::Int(t::IntTy::Usize));
-            self.intern(t::Ty::Snap(word))
-        } else {
-            self.intern(t::Ty::Nat)
-        }
+    // A const usize carries the same bound through a free call as
+    // through an array method. Logic reads its natural model.
+    fn length_type(&mut self) -> t::TyId {
+        let word = self.intern(t::Ty::Int(t::IntTy::Usize));
+        self.intern(t::Ty::Snap(word))
     }
 
     fn check_length_binder(&self, decl: Node<'_>, g: &crate::items::Generic) -> R<()> {
@@ -1367,7 +1365,7 @@ impl<'a> Emit<'a> {
                     return unsupported(decl, "this const parameter");
                 }
                 self.check_length_binder(decl, g)?;
-                let ty = self.length_type(g);
+                let ty = self.length_type();
                 let local = self.declare(tree.node(g.decl), &g.name, ty, false);
                 generic.push((local, None));
                 continue;
@@ -1969,7 +1967,7 @@ impl<'a> Emit<'a> {
         for (i, g) in generics.iter().enumerate() {
             if g.kind == GenericKind::Const && decl.kind() == K::ImplItem {
                 self.check_length_binder(decl, g)?;
-                let ty = self.length_type(g);
+                let ty = self.length_type();
                 self.declare(self.node(g.decl), &g.name, ty, false);
                 out.push(t::LogicalParam {
                     name: g.name.clone(),
@@ -2249,9 +2247,21 @@ impl<'a> Emit<'a> {
         let mut logical_at_generic = Vec::new();
         let free = self.free_generics(sig);
         for (i, g) in sig.generics.iter().enumerate() {
-            if g.kind == GenericKind::Const && i >= sig.inherited_generics {
+            if g.kind == GenericKind::Const {
+                let receiver_length = sig.receiver.is_some()
+                    && sig.trait_owner.is_none()
+                    && sig.self_ty.is_some_and(|ty| {
+                        matches!(self.view.kind(ty), Kind::Array(_, Some(crate::ArrayLen::Param(k))) if k as usize == i)
+                    });
+                if i < sig.inherited_generics && !receiver_length {
+                    continue;
+                }
+                let mut index = self.index_expr(n, call.arguments[i])?;
+                if matches!(self.view.kind(call.arguments[i]), Kind::Numeral(_)) {
+                    index.ty = self.length_type();
+                }
                 logical_at_generic.push(i);
-                logical.push(self.index_expr(n, call.arguments[i])?);
+                logical.push(index);
                 continue;
             }
             if g.kind != GenericKind::Logical || free.contains(&i) {

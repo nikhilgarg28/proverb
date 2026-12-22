@@ -388,7 +388,7 @@ structure Logic (Tm LT : Type) where
   /-- The length an array type gives. -/
   lenOf : Len → Tm
   /-- The part of a checked index representable by an array length. -/
-  indexLen : Tm → Option Len := fun _ => none
+  indexLen : Len → Tm → Option Len := fun _ _ => none
   /-- The content of the element at the index model `i` of an array or a
   slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
@@ -459,8 +459,8 @@ variable (K : Logic Tm LT)
 def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
   let ty := T.subst σ.types (K.substTm σ) (K.subst σ)
   match T, ty with
-  | .array _ (.param x), .array elem len =>
-      .array elem (((σ.terms.lookup x).bind K.indexLen).getD len)
+  | .array _ (.param x), .array elem len | .array _ (.word x _), .array elem len =>
+      .array elem (((σ.terms.lookup x).bind (K.indexLen len)).getD len)
   | _, _ => ty
 
 /-- A bound under an instantiation: its arguments and its logical indices,

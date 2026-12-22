@@ -3,6 +3,34 @@
 use std::option::Option;
 use std::slice::{split_first, split_last, split_first_mut, split_last_mut};
 
+use std::logical::{List, length, take_list, take_length};
+
+impl<T: ?Discard, const N: usize> [T; N] {
+    pub fn as_slice(&self) -> (s: &[T]) gives(@(s === self[..]), @(s.len() === self.len())) {
+        let n = self.len();
+        let xs: List<Snap<T>> = self.element_snapshots();
+        let size: @(length(xs) === self.len()) = self.snapshot_size();
+        let bound: @(n <= length(xs)) = _;
+        let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(bound);
+        self[..]
+    }
+
+    pub fn as_mut_slice(&mut self) -> (s: &mut [T])
+        gives(
+            @(s === self[..]),
+            @(final!(self) === self.splice(0, self.len(), final!(s))),
+            @(s.len() === self.len()),
+        )
+    {
+        let n = self.len();
+        let xs: List<Snap<T>> = self.element_snapshots();
+        let size: @(length(xs) === self.len()) = self.snapshot_size();
+        let bound: @(n <= length(xs)) = _;
+        let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(bound);
+        self[..]
+    }
+}
+
 pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
     needs(@(0 < a.len()))
     gives(@(x === a[0]), @(rest === a[1..]))

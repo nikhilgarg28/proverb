@@ -1296,11 +1296,18 @@ impl<'a> Emit<'a> {
     /// runtime one as its model (`logic.capture`).
     fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
         if let Some(id) = self.const_local(n) {
-            return Ok(t::Expr {
-                node: t::NodeId(n.index()),
+            let node = t::NodeId(n.index());
+            let word = t::Expr {
+                node,
                 ty: self.locals[id.0 as usize].ty,
                 role: t::Role::Term,
                 kind: t::ExprKind::Local(id),
+            };
+            return Ok(t::Expr {
+                node,
+                ty: self.intern(t::Ty::Nat),
+                role: t::Role::Term,
+                kind: t::ExprKind::Model(Box::new(word)),
             });
         }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {

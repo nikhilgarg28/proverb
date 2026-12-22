@@ -4016,6 +4016,8 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
   let vs ← callTypes n sig
+  let ls ← writtenLengths n sig
+  let ls := inferLength ls (sig.owner.getD .unknown) rt
   if let some j := choice.2 then
     let inst := w.instances[j]!
     let is ← instantiate inst.generics
@@ -4024,13 +4026,15 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     for (v,t) in vs.toList.zip (app.receiver :: app.arguments.toList) do
       let _ ← unify v (t.subst is)
   else if let some selfTy := sig.owner then
-    let _ ← unify (selfTy.subst vs) rt
+    match selfTy with
+    | .array .. | .slice _ => expect recv rt (some ((applyLengths ls selfTy).subst vs))
+    | _ => let _ ← unify (selfTy.subst vs) rt
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
-  args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+  let ls ← lengthArgs n (sig.params.map fun p => (p.mode,p.ty.subst vs)) (some ls)
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
-  let result := sig.ret.subst vs
+  let result := (applyLengths ls sig.ret).subst vs
   expect n result exp
   return result
 
@@ -4045,10 +4049,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     | .array .. | .slice _ | .str => true
     | _ => false
   if (← get).logic && (name == "update" || name == "splice") then
-    if let .slice elem ← shallow rt then
+    let element := match ← shallow rt with
+      | .slice e | .array e _ => some e
+      | _ => none
+    if let some elem := element then
       checkBuiltinArgs n
       if name == "update" then args n #[(.val, .nat), (.val, elem)]
-      else args n #[(.val, .nat), (.val, .nat), (.val, rt)]
+      else args n #[(.val, .nat), (.val, .nat), (.val, .slice elem)]
       expect n rt exp
       return rt
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
@@ -4094,6 +4101,17 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let result := sig.ret.subst vs
     expect n result exp
     return result
+  let sequence := match ← shallow rt with
+    | .array .. => some true
+    | .slice _ => some false
+    | _ => none
+  if let some array := sequence then
+    if let some candidates := w.sequenceMethods[(array, name)]? then
+      if candidates.size != 1 then
+        report "P0219" ((f.child n "Ident").getD n)
+        unknownArgs n
+        return .error
+      return ← concreteCall n recv rt (candidates[0]!, none) exp
   let primitive := match ← shallow rt with
     | .int _ | .bool | .char | .float _ | .tuple _ => true
     | _ => false

@@ -8,17 +8,18 @@ fn forward<const M: usize>(a: &[u32; M]) -> &[u32; M] {
 }
 
 fn main() {
-    let empty: [u32; 0] = [];
-    assert_eq!(same(&empty).iter().next(), None);
+    let mut empty: [u32; 0] = [];
+    assert!(empty.as_mut_slice().is_empty());
+    assert_eq!(same(&empty).as_slice().iter().next(), None);
     let pair = forward(&[5, 6]);
     let triple = same::<u32, 3>(&[7, 8, 9]);
     println!("{} {}", pair[1], triple[2]);
     let mut a = [5u32, 1, 4];
-    let mut iter = a.iter_mut();
+    let mut iter = a.as_mut_slice().iter_mut();
     *iter.next().unwrap() = 40;
     *iter.next_back().unwrap() = 2;
     assert_eq!(iter.len(), 1);
-    let mut iter = a.iter();
+    let mut iter = a.as_slice().iter();
     let front = iter.next().unwrap();
     let back = iter.next_back().unwrap();
     println!(

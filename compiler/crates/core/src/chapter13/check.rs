@@ -853,7 +853,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // could accidentally refer to an unrelated binder of the caller.
         for (_, (_, ty)) in &fs.params {
             if let Ty::Array {
-                len: super::Len::Param { name },
+                len: size @ (super::Len::Param { name } | super::Len::Word { name, .. }),
                 ..
             } = ty
             {
@@ -861,8 +861,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fs.generic
                         .iter()
                         .zip(&f.indices)
-                        .any(|((x, _), t)| x == name
-                            && super::Len::from_index(self.st, *t).is_some()),
+                        .any(|((x, _), t)| x == name && size.at_index(self.st, *t).is_some()),
                     Rule::CheckCall,
                     "the length for {name} is not a literal or a parameter"
                 );

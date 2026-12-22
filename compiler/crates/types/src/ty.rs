@@ -298,6 +298,16 @@ pub const HIDDEN_COPY: u8 = 2;
 pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
+    // Index sequence methods by constructor. The actual element and
+    // length are checked against the selected signature at the call.
+    pub(crate) fn method_key(self) -> Self {
+        match self {
+            Self::Array(..) => Self::Array(Ty(0), None),
+            Self::Slice(_) => Self::Slice(Ty(0)),
+            _ => self,
+        }
+    }
+
     /// A type with no runtime values: the logical numbers, propositions,
     /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
