@@ -1931,3 +1931,33 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
         }
     }
 }
+
+#[test]
+fn moving_a_trait_remaps_the_supertrait_dictionary() {
+    use super::ids::Moved;
+    use super::terms::mk;
+    let mut from = super::new_store();
+    let mut into = super::new_store();
+    let mut decl: super::TraitDecl = from_json(
+        &mut from,
+        serde_json::json!({
+            "name": "PlaceMut", "interface": var_json("iface"),
+            "superDicts": [{"trait": "Place", "args": [], "indices": [var_json("location")],
+                "bindings": [["Snapshot", {"logical":{"ty":{"ty":{"type":var_json("receiver")}}}}]]}]
+        }),
+    );
+    for name in ["other", "not_location", "not_receiver"] {
+        mk::var(&mut into, name);
+    }
+    decl.ids(&mut Moved::new(&from, &mut into));
+    let bound = &decl.super_dicts[0];
+    assert_eq!(bound.indices, [mk::var(&mut into, "location")]);
+    assert_eq!(
+        bound.bindings[0].1,
+        super::Ty::Logical {
+            ty: super::LogicalTy::Ty {
+                r#type: mk::var(&mut into, "receiver")
+            }
+        }
+    );
+}
