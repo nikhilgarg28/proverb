@@ -43,7 +43,7 @@ if len(signatures) != 16 or "".join(declarations).split() != "".join(signatures)
 
 IMPORT = "use std::slice::{" + ", ".join(re.findall(r"^pub fn (\w+)", source, re.M)) + "};"
 IMPORT += """
-use std::logical::{List, ModelOf, kept, length, modify, read_at, snapshots, sym, written};
+use std::logical::{List, ModelOf, kept, length, modify, read_at, snapshots, sym, take_list, written};
 use std::ops::{Assurance, Index, IndexMut};
 """
 SNAPSHOT_WRITE = """
@@ -286,13 +286,22 @@ fn checked_prefix<T: ?Discard>(s: &[T], cut: usize) -> (x: &[T])
 }
 fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
     needs(@(cut <= s.len()))
-    gives(@(final!(s) === s.splice(0, cut, final!(x))), @(x.len() === cut))
+    gives(@(final!(s) === s.splice(0, cut, final!(x))), @(x.len() === cut),
+          @(final!(s).len() === s.len()),
+          @(final!(x).len() === cut ==>
+              take_list(cut, snapshots<T>(snap!(final!(s)))) === snapshots<T>(snap!(final!(x)))))
 {
     first_chunk_mut(&mut s, cut)
 }
 """
 
 REJECT = [
+    """fn arbitrary_replacement(s: &mut [u32], cut: usize) -> (x: &mut [u32])
+        needs(@(cut <= s.len()))
+        gives(@(take_list(cut, snapshots<u32>(snap!(final!(s)))) === snapshots<u32>(snap!(final!(x)))))
+    {
+        first_chunk_mut(&mut s, cut)
+    }""",
     """struct Parcel { value: u32 }
 fn bad(s: &mut [Parcel], i: usize, j: usize) needs(@(i < s.len())) {
     swap(&mut s, i, j);

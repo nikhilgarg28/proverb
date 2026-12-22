@@ -2648,18 +2648,172 @@ pub fn first_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T])
     s[..cut]
 }
 
+// Mirror the list recursion of splice. Opening this definition lets Core
+// compare the proof to the actual release term by computation.
+logic fn overwrite_from<X: Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
+    match xs {
+        List::Nil => s,
+        List::Cons(x, rest) => overwrite_from(rest, modify(s, i, |_y: X| x), i + 1),
+    }
+}
+
+logic fn overwrite_under_head<X: Logical + Copy>(xs: List<X>, x: X, s: List<X>, i: Nat) -> @(
+    unfold!(overwrite_from(xs, List::Cons(x, s), i + 1))
+        === List::Cons(x, unfold!(overwrite_from(xs, s, i)))
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(y, rest) => overwrite_under_head(rest, x, modify(s, i, |_y: X| y), i + 1),
+    }
+}
+
+logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
+    match xs {
+        List::Nil => _,
+        List::Cons(y, rest) => {
+            let h: @(take_list(length(rest), rest) === rest) = take_whole(rest);
+            congr(h, |l: List<X>| List::Cons(y, l))
+        },
+    }
+}
+
+logic fn zero_take<X: Logical + Copy>(s: List<X>) -> @(take_list(0, s) === List::Nil) {
+    match s {
+        List::Nil => _,
+        List::Cons(_x, _l) => _,
+    }
+}
+
+logic fn take_written_head<X: Logical + Copy>(
+    tail: List<X>,
+    y: X,
+    rest: List<X>,
+    kept: @(take_list(length(rest), unfold!(overwrite_from(rest, tail, 0))) === rest),
+) -> @(
+    take_list(length(List::Cons(y, rest)), unfold!(overwrite_from(rest, List::Cons(y, tail), 1)))
+        === List::Cons(y, rest)
+) {
+    let eq: @(
+        unfold!(overwrite_from(rest, List::Cons(y, tail), 1))
+            === List::Cons(y, unfold!(overwrite_from(rest, tail, 0)))
+    ) =
+        overwrite_under_head(rest, y, tail, 0);
+    let head: @(
+        take_list(length(rest) + 1, unfold!(overwrite_from(rest, List::Cons(y, tail), 1)))
+            === List::Cons(y, take_list(length(rest), unfold!(overwrite_from(rest, tail, 0))))
+    ) =
+        congr(eq, |l: List<X>| take_list(length(rest) + 1, l));
+    let tail_eq: @(
+        List::Cons(y, take_list(length(rest), unfold!(overwrite_from(rest, tail, 0))))
+            === List::Cons(y, rest)
+    ) =
+        congr(kept, |l: List<X>| List::Cons(y, l));
+    trans(head, tail_eq)
+}
+
+logic fn write_head<X: Logical + Copy>(
+    s: List<X>,
+    y: X,
+    rest: List<X>,
+    ih: @(
+        forall |t: List<X>|
+            length(rest) <= length(t)
+                ==> take_list(length(rest), unfold!(overwrite_from(rest, t, 0))) === rest
+    ),
+) -> @(
+    length(List::Cons(y, rest)) <= length(s)
+        ==> take_list(
+            length(List::Cons(y, rest)),
+            unfold!(overwrite_from(rest, modify(s, 0, |_v: X| y), 1)),
+        )
+            === List::Cons(y, rest)
+) {
+    match s {
+        List::Nil => |_h| {
+            let z: @(length(s) === 0) = _;
+            let n: @(length(List::Cons(y, rest)) === length(rest) + 1) = _;
+            let lower: @(length(rest) + 1 <= 0) = _;
+            let no: @(False) = _;
+            _
+        },
+        List::Cons(_x, tail) => |_h| {
+            let prior: @(
+                length(rest) <= length(tail)
+                    ==> take_list(length(rest), unfold!(overwrite_from(rest, tail, 0))) === rest
+            ) =
+                ih(tail);
+            let n: @(length(List::Cons(y, rest)) === length(rest) + 1) = _;
+            let m: @(length(List::Cons(_x, tail)) === length(tail) + 1) = _;
+            let kept: @(take_list(length(rest), unfold!(overwrite_from(rest, tail, 0))) === rest) =
+                prior(_);
+            take_written_head(tail, y, rest, kept)
+        },
+    }
+}
+
+// Induct on the replacement, keeping the destination arbitrary. Each
+// write consumes one head and shifts the remaining writes past it.
+logic fn read_overwrite<X: Logical + Copy>(xs: List<X>, s: List<X>) -> @(
+    length(xs) <= length(s) ==> take_list(length(xs), unfold!(overwrite_from(xs, s, 0))) === xs
+) {
+    match xs {
+        List::Nil => |_h| zero_take(s),
+        List::Cons(y, rest) => write_head(s, y, rest, |t| read_overwrite(rest, t)),
+    }
+}
+
+logic fn read_prefix<X: Logical + Copy>(
+    old: List<X>,
+    xs: List<X>,
+    n: Nat,
+    bound: @(n <= length(old)),
+    full: @(n === length(xs)),
+) -> @(take_list(n, unfold!(overwrite_from(take_list(n, xs), old, 0))) === xs) {
+    rewrite n => length(xs) by full;
+    rewrite take_list(length(xs), xs) => xs by take_whole(xs);
+    let h: @(
+        length(xs) <= length(old)
+            ==> take_list(length(xs), unfold!(overwrite_from(xs, old, 0))) === xs
+    ) =
+        read_overwrite(xs, old);
+    h(_)
+}
+
+logic fn release_prefix<X: Logical + Copy>(old: List<X>, n: Nat, b: @(n <= length(old))) -> @(
+    forall |xs: List<X>|
+        length(xs) === n ==> take_list(n, unfold!(overwrite_from(take_list(n, xs), old, 0))) === xs
+) {
+    |xs, h| {
+        let size: @(length(xs) === n) = h;
+        read_prefix(old, xs, n, b, sym(size))
+    }
+}
+
 pub fn first_chunk_mut<T: ?Discard>(s: &mut [T], cut: usize) -> (chunk: &mut [T])
     needs(@(cut <= s.len()))
     gives(
         @(chunk === s[..cut]),
         @(final!(s) === s.splice(0, cut, final!(chunk))),
         @(chunk.len() === cut),
+        @(final!(s).len() === s.len()),
+        @(
+            final!(chunk).len() === cut
+                ==> take_list(cut, snapshots<T>(snap!(final!(s))))
+                    === snapshots<T>(snap!(final!(chunk)))
+        ),
     )
 {
-    let h: @(cut <= s.len()) = _;
-    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
-    let left: @(length(take_list(cut, xs)) === cut) = take_length(xs, model!(cut))(h);
+    let old: List<Snap<T>> = snapshots<T>(snap!(s));
+    let b: @(cut <= length(old)) = _;
+    let l: @(length(take_list(cut, old)) === cut) = take_length(old, model!(cut))(b);
     s[..cut]
+        # (
+            _,
+            _,
+            _,
+            _,
+            |future: Snap<[T]>| release_prefix(old, model!(cut), b)(snapshots<T>(future)),
+        )
 }
 
 pub fn split_first_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T], rest: &[T])
