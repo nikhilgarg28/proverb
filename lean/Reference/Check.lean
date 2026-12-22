@@ -4039,7 +4039,10 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     for (v,t) in vs.toList.zip (app.receiver :: app.arguments.toList) do
       let _ ← unify v (t.subst is)
   else if let some selfTy := sig.owner then
-    let _ ← unify (selfTy.subst vs) rt
+    let owner := match rt, sig.writtenReceiver with
+      | .snap t, some (.snap _) => t
+      | _, _ => rt
+    let _ ← unify (selfTy.subst vs) owner
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
@@ -4056,6 +4059,21 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let rt ← expr recv none
   let rt ← resolvedType rt
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
+  -- A snapshot can select an inherent logical member whose explicit
+  -- receiver is itself a snapshot. Never unwrap it as a runtime owner.
+  if (← get).logic then
+    if let .snap owner := rt then
+      if let .adt key _ := owner then
+        let own := (w.methods[key]?).getD #[]
+        let choices ← concreteMembers owner name own #[]
+        if let #[(i,none)] := choices then
+          let sig := w.fns[i]!
+          if sig.logic && sig.receiver.isSome then
+            if let some (.snap _) := sig.writtenReceiver then
+              return ← concreteCall n recv rt (i,none) exp
+        unknownArgs n
+        report (if choices.size > 1 then "P0219" else "P0203") ((f.child n "Ident").getD n)
+        return .error
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false

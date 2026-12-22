@@ -2149,3 +2149,22 @@ fn layout_queries_in_proofs_use_the_logical_language_items() {
     ));
     assert!(checked.render(&resolved).contains("P0230"));
 }
+
+#[test]
+fn snapshot_dot_requires_a_logical_snapshot_receiver() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag {
+             logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop { self.on == other.on }
+         }
+         logic fn compare(a: Snap<Flag>, b: Snap<Flag>) -> Prop { a.same(b) }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag { fn consume(self) -> bool { self.on } }
+         logic fn forged(a: Snap<Flag>) -> bool { a.consume() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0203"));
+}

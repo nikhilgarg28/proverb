@@ -9719,6 +9719,44 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        // A snapshot may call a logical method explicitly declared on
+        // Snap<Self>. Use the underlying nominal type only for lookup.
+        // Check the actual receiver as a snapshot, never as the owner.
+        if self.logic
+            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
+            && let target = self.tys.at(args_of_snap, 0)
+            && let Kind::Adt(id, _) = self.kind(target)
+            && self.find_method_quiet(id, &name)
+        {
+            match self.find_method(id, &name, name_tok, false, Some(target)) {
+                Method::Fn(fid, None)
+                    if {
+                        let sig = &self.cx.sigs.fns[fid.0 as usize];
+                        sig.logic
+                            && sig.receiver.is_some()
+                            && sig.written_receiver.is_some_and(|t| {
+                                matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
+                            })
+                    } =>
+                {
+                    self.spec_closed_member(name_tok, fid, None);
+                    return self.call_selected_on(
+                        n,
+                        fid,
+                        None,
+                        name_tok,
+                        &args,
+                        Some((rty, recv)),
+                        Some(target),
+                    );
+                }
+                Method::Missing => {
+                    self.unchecked_args(&args);
+                    return self.error_ty();
+                }
+                _ => {}
+            }
+        }
         match self.kind(rty) {
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
                 self.builtin_call(n, recv, BuiltinOp::Length);
