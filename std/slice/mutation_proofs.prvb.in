@@ -65,7 +65,7 @@ fn copied_overlapping<T: Copy + Model>(s: &mut [T])
         )
 }
 
-fn left_once<T: Copy + Model>(s: &mut [T])
+fn left_once<T: ?Discard + Model>(s: &mut [T])
     needs(@(3 === s.len()))
     gives(@(final!(s).len() === s.len()), @(final!(s)[0] === s[1]), @(final!(s)[2] === s[0]))
 {
@@ -88,7 +88,7 @@ fn left_once<T: Copy + Model>(s: &mut [T])
     () # (size, matched(0, _, 1, _, _), matched(2, _, 0, _, _))
 }
 
-fn right_once<T: Copy + Model>(s: &mut [T])
+fn right_once<T: ?Discard + Model>(s: &mut [T])
     needs(@(3 === s.len()))
     gives(@(final!(s).len() === s.len()), @(final!(s)[0] === s[2]), @(final!(s)[1] === s[0]))
 {
@@ -156,4 +156,20 @@ fn replace_owned<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
     )
 {
     replace(&mut s, i, x)
+}
+
+fn swap_owned<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(final!(s)[j] === s[i]),
+        @(final!(s) === s.update(i, s[j]).update(j, s[i])),
+    )
+{
+    swap(&mut s, i, j);
+}
+
+fn sort_owned<T: Ord + Model>(s: &mut [T]) {
+    sort(&mut s);
+    sort_unstable(&mut s);
 }

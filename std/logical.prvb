@@ -631,6 +631,35 @@ pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) 
     }
 }
 
+// Writing an entry back at its own index preserves the entire list.
+pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let zero: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |h: @(n < length(List::Cons(x, rest)))|
+                List::Cons(x, rest)
+                    === modify(List::Cons(x, rest), n, |_q: X| read_at(List::Cons(x, rest), n, h)),
+            i,
+            |_h| _,
+            |n, _h| {
+                let size: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let low: @(n < length(rest)) = _;
+                let ih: @(
+                    forall |h: @(n < length(rest))|
+                        rest === modify(rest, n, |_q: X| read_at(rest, n, h))
+                ) =
+                    restore_at(rest, n);
+                congr(ih(low), |ys: List<X>| List::Cons(x, ys))
+            },
+        ),
+    }
+}
+
 // At the written index, reading applies the update to the original value.
 pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
     forall |b: @(i < length(xs))|

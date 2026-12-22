@@ -66,7 +66,7 @@ fn rotation_case(
     a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
 }
 
-struct Parcel {
+pub struct Parcel {
     value: u32,
 }
 
@@ -85,4 +85,52 @@ fn owned_swap(lo: usize, hi: usize, p: u32, q: u32, r: u32, s: u32) -> bool {
         swap_with_slice(&mut first, &mut second);
     }
     a[0].value == p && a[1].value == q && b[0].value == r && b[1].value == s
+}
+
+use std::cmp::Ordering;
+use std::slice::SliceOrder;
+
+struct ByValue {}
+
+impl SliceOrder<Parcel> for ByValue {
+    fn compare(&mut self, x: &Parcel, y: &Parcel) -> Ordering {
+        x.value.cmp(&y.value)
+    }
+}
+
+fn move_case(op: usize, i: usize, j: usize, p: u32, q: u32, r: u32) -> bool {
+    let mut a = [
+        Parcel { value: 7 },
+        Parcel { value: 3 },
+        Parcel { value: 5 },
+    ];
+    {
+        let s = &mut a[..];
+        if op == 0 {
+            if i >= s.len() || j >= s.len() {
+                return false;
+            }
+            swap(&mut s, i, j);
+        } else if op == 1 {
+            if i > s.len() {
+                return false;
+            }
+            rotate_left(&mut s, i);
+        } else if op == 2 {
+            if i > s.len() {
+                return false;
+            }
+            rotate_right(&mut s, i);
+        } else if op == 3 {
+            reverse(&mut s);
+        } else {
+            let mut order = ByValue {};
+            if op == 4 {
+                sort_by(&mut s, &mut order);
+            } else {
+                sort_unstable_by(&mut s, &mut order);
+            }
+        }
+    }
+    a[0].value == p && a[1].value == q && a[2].value == r
 }

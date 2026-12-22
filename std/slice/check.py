@@ -38,7 +38,7 @@ logical = (ROOT / "std/logical.prvb").read_text()
 laws = logical.split("// Direct views of the prelude operations", 1)[1]
 declarations = re.findall(r"^pub logic fn .*?(?= \{\n)", laws, re.M | re.S)
 signatures = re.findall(r"^pub logic fn .*?(?=;)", index_spec, re.M | re.S)
-if len(signatures) != 15 or "".join(declarations).split() != "".join(signatures).split():
+if len(signatures) != 16 or "".join(declarations).split() != "".join(signatures).split():
     sys.exit("spec/index.md and std::logical snapshot signatures differ")
 
 IMPORT = "use std::slice::{" + ", ".join(re.findall(r"^pub fn (\w+)", source, re.M)) + "};"
@@ -293,6 +293,17 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 """
 
 REJECT = [
+    """struct Parcel { value: u32 }
+fn bad(s: &mut [Parcel], i: usize, j: usize) needs(@(i < s.len())) {
+    swap(&mut s, i, j);
+}""",
+    """use std::logical::Model;
+fn bad<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
+    needs(@(i < s.len()), @(j < s.len()))
+    gives(@(final!(s) === s))
+{
+    swap(&mut s, i, j);
+}""",
     "fn bad<T: ?Discard>(s: &mut [T], x: T) -> T { replace(&mut s, 0, x) }",
     "fn bad<T: ?Discard>(s: &mut [T], x: T) -> T needs(@(0 < s.len())) gives(@(final!(s) === s)) { replace(&mut s, 0, x) }",
     "fn bad(s: &mut [u32]) needs(@(0 < s.len())) { let (x,y) = &mut get_two_mut(&mut s,0,0); x = y; }",
@@ -442,7 +453,7 @@ def parity(tmp, stem="reference"):
     rows = subprocess.check_output([oracle], text=True).splitlines()
     expected_rows = {
         "reference": 30, "mutable": 54, "views": 40, "search": 76,
-        "updates": 42, "traversal": 49, "permutations": 139,
+        "updates": 42, "traversal": 49, "permutations": 159,
         "overlap": 91, "fixed": 21, "ordering": 102, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:

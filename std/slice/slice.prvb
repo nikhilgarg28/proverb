@@ -397,11 +397,22 @@ pub fn split_around_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (
 }
 
 pub fn get_two_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
-    needs(@(i < s.len()), @(j < s.len()), @(!(i === j)))
+    needs(hi: @(i < s.len()), hj: @(j < s.len()), @(!(i === j)))
     gives(
         @(a === s[i]),
         @(b === s[j]),
+        @(final!(s).len() === s.len()),
         @(final!(s) === s.update(i, final!(a)).update(j, final!(b))),
+        @(snap!(a) === read_at(snapshots<T>(snap!(s)), i, hi)),
+        @(snap!(b) === read_at(snapshots<T>(snap!(s)), j, hj)),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === modify(
+                    modify(snapshots<T>(snap!(s)), i, |_x: Snap<T>| snap!(final!(a))),
+                    j,
+                    |_x: Snap<T>| snap!(final!(b)),
+                )
+        ),
     )
 {
     (s[i], s[j])
@@ -598,7 +609,173 @@ logic fn swapped_others<T: Logical + Copy, M: Logical + Copy>(
     )
 }
 
-pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
+use std::logical::restore_at;
+
+logic fn restore_twice<X: Logical + Copy>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
+    xs === modify(modify(xs, i, |_q: X| read_at(xs, i, h)), i, |_q: X| read_at(xs, i, h))
+) {
+    let law: @(forall |b: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, b))) =
+        restore_at(xs, i);
+    let first: @(xs === modify(xs, i, |_q: X| read_at(xs, i, h))) = law(h);
+    trans(first, congr(first, |ys: List<X>| modify(ys, i, |_q: X| read_at(xs, i, h))))
+}
+
+logic fn restore_equal<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    h: @(i < length(xs)),
+    b: @(j < length(xs)),
+    e: @(j === i),
+) -> @(xs === modify(modify(xs, i, |_q: X| read_at(xs, j, b)), j, |_q: X| read_at(xs, i, h))) {
+    let law: @(
+        forall |v: @(i < length(xs))|
+            xs === modify(modify(xs, i, |_q: X| read_at(xs, i, v)), i, |_q: X| read_at(xs, i, h))
+    ) =
+        |_v| restore_twice(xs, i, h);
+    let at_j: @(
+        forall |v: @(j < length(xs))|
+            xs === modify(modify(xs, i, |_q: X| read_at(xs, j, v)), j, |_q: X| read_at(xs, i, h))
+    ) =
+        transfer_index(
+            |n: Nat| forall |v: @(n < length(xs))|
+                xs
+                    === modify(
+                        modify(xs, i, |_q: X| read_at(xs, n, v)),
+                        n,
+                        |_q: X| read_at(xs, i, h),
+                    ),
+            i,
+            j,
+            e,
+            law,
+        );
+    at_j(b)
+}
+
+// Equal indices leave the original list intact. In the distinct case,
+// rewrite the released cells with the entry snapshots of their partners.
+fn swap_snapshots<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
+    needs(hi: @(i < s.len()), hj: @(j < s.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === modify(
+                    modify(
+                        snapshots<T>(snap!(s)),
+                        i,
+                        |_x: Snap<T>| read_at(snapshots<T>(snap!(s)), j, hj),
+                    ),
+                    j,
+                    |_x: Snap<T>| read_at(snapshots<T>(snap!(s)), i, hi),
+                )
+        ),
+    )
+{
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    if i == j {
+        let equal: @(j === i) = _;
+        return () # (_, restore_equal(xs, model!(i), model!(j), hi, hj, equal));
+    }
+    let (a, b) = &mut get_two_mut(&mut s, i, j);
+    let fa: @(snap!(a) === read_at(xs, i, hi)) = _;
+    let fb: @(snap!(b) === read_at(xs, j, hj)) = _;
+    let tmp = a;
+    a = b;
+    b = tmp;
+    rewrite snap!(a) => read_at(xs, j, hj) by fb;
+    rewrite snap!(b) => read_at(xs, i, hi) by fa;
+}
+
+logic fn read_same_list<T: Logical + Copy>(
+    xs: List<T>,
+    ys: List<T>,
+    i: Nat,
+    eq: @(xs === ys),
+    a: @(i < length(xs)),
+    b: @(i < length(ys)),
+) -> @(read_at(xs, i, a) === read_at(ys, i, b)) {
+    let base: @(forall |h: @(i < length(ys))| read_at(ys, i, h) === read_at(ys, i, b)) = |_h| _;
+    let law: @(forall |h: @(i < length(xs))| read_at(xs, i, h) === read_at(ys, i, b)) =
+        subst(
+            sym(eq),
+            |l: List<T>| forall |h: @(i < length(l))| read_at(l, i, h) === read_at(ys, i, b),
+            base,
+        );
+    law(a)
+}
+
+logic fn swapped_index<X: Logical + Copy, M: Logical + Copy>(
+    old: List<X>,
+    now: List<X>,
+    i: Nat,
+    j: Nat,
+    x: X,
+    y: X,
+    hi: @(i < length(old)),
+    size: @(length(now) === length(old)),
+    exact: @(now === modify(modify(old, i, |_q: X| y), j, |_q: X| x)),
+    f: X -> M,
+) -> @(
+    !(i === j) ==> f(read_at(now, i, flip_bound(length(now), i, length(old), size, hi))) === f(y)
+) {
+    let mid = modify(old, i, |_q: X| y);
+    let result = modify(mid, j, |_q: X| x);
+
+    let r: @(
+        read_at(now, i, flip_bound(length(now), i, length(old), size, hi))
+            === read_at(result, i, lift_bound(mid, j, x, i, lift_bound(old, i, y, i, hi)))
+    ) =
+        read_same_list(
+            now,
+            result,
+            i,
+            exact,
+            flip_bound(length(now), i, length(old), size, hi),
+            lift_bound(mid, j, x, i, lift_bound(old, i, y, i, hi)),
+        );
+    |neq| trans(congr(r, f), swapped_first(old, i, y, j, x, hi, f)(neq))
+}
+
+logic fn swapped_frame<X: Logical + Copy, M: Logical + Copy>(
+    old: List<X>,
+    now: List<X>,
+    i: Nat,
+    j: Nat,
+    x: X,
+    y: X,
+    size: @(length(now) === length(old)),
+    exact: @(now === modify(modify(old, i, |_q: X| y), j, |_q: X| x)),
+    f: X -> M,
+) -> @(
+    forall |k: Nat|
+        forall |b: @(k < length(old))|
+            !(k === i)
+                ==> !(k === j)
+                    ==> f(read_at(now, k, flip_bound(length(now), k, length(old), size, b)))
+                        === f(read_at(old, k, b))
+) {
+    let mid = modify(old, i, |_q: X| y);
+    let result = modify(mid, j, |_q: X| x);
+
+    |k, b, di, dj| trans(
+        congr(
+            read_same_list(
+                now,
+                result,
+                k,
+                exact,
+                flip_bound(length(now), k, length(old), size, b),
+                lift_bound(mid, j, x, k, lift_bound(old, i, y, k, b)),
+            ),
+            f,
+        ),
+        swapped_others(old, i, y, j, x, f)(k, b, di, dj),
+    )
+}
+
+pub fn swap<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     needs(hi: @(i < s.len()), hj: @(j < s.len()))
     gives(
         @(final!(s) === s.update(i, s[j]).update(j, s[i])),
@@ -620,24 +797,60 @@ pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
         ),
     )
 {
-    let x = s[i];
-    let y = s[j];
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
-    let vx: Snap<T> = snap!(x);
-    let vy: Snap<T> = snap!(y);
-    s[i] = y;
-    let mid: List<Snap<T>> = snapshots<T>(snap!(s));
-    let mj: @(j < s.len()) = _;
-    s[j] = x;
-    let last: @(j < s.len()) = _;
+    let vx = read_at(old, i, hi);
+    let vy = read_at(old, j, hj);
+    swap_snapshots(&mut s, i, j);
+    let mid = modify(old, i, |_q: Snap<T>| vy);
+    let mj: @(j < length(mid)) = lift_bound(old, model!(i), vy, model!(j), hj);
+    let last: @(j < length(modify(mid, j, |_q: Snap<T>| vx))) =
+        lift_bound(mid, model!(j), vx, model!(j), mj);
+    let exact: @(snapshots<T>(snap!(s)) === modify(mid, j, |_q: Snap<T>| vx)) = _;
+    let output = congr(exact, |ys: List<Snap<T>>| project(ys, |v: Snap<T>| T::model(v)));
+    let now: List<Snap<T>> = snapshots<T>(snap!(s));
+    let result = modify(mid, j, |_q: Snap<T>| vx);
+    let size: @(length(now) === length(old)) = _;
+    let jread: @(
+        read_at(now, j, flip_bound(length(now), model!(j), length(old), size, hj))
+            === read_at(result, j, last)
+    ) =
+        read_same_list(
+            now,
+            result,
+            model!(j),
+            exact,
+            flip_bound(length(now), model!(j), length(old), size, hj),
+            last,
+        );
     ()
         # (
-            _,
-            _,
-            congr(same_cell(mid, model!(j), vx, mj, last), |v: Snap<T>| T::model(v)),
-            swapped_first(old, model!(i), vy, model!(j), vx, hi, |v: Snap<T>| T::model(v)),
-            swapped_others(old, model!(i), vy, model!(j), vx, |v: Snap<T>| T::model(v)),
-            _,
+            output,
+            size,
+            congr(trans(jread, same_cell(mid, model!(j), vx, mj, last)), |v: Snap<T>| T::model(v)),
+            swapped_index(
+                old,
+                now,
+                model!(i),
+                model!(j),
+                vx,
+                vy,
+                hi,
+                size,
+                exact,
+                |v: Snap<T>| T::model(v),
+            ),
+            swapped_frame(
+                old,
+                now,
+                model!(i),
+                model!(j),
+                vx,
+                vy,
+                size,
+                exact,
+                |v: Snap<T>| T::model(v),
+            ),
+            exact,
         )
 }
 
@@ -2083,7 +2296,7 @@ logic fn finish_flip<T: Logical + Copy, M: Logical + Copy>(
     }
 }
 
-fn reverse_range<T: Copy + Model>(s: &mut [T], start: usize, end: usize)
+fn reverse_range<T: ?Discard + Model>(s: &mut [T], start: usize, end: usize)
     needs(@(start <= end), @(end <= s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -2146,15 +2359,17 @@ fn reverse_range<T: Copy + Model>(s: &mut [T], start: usize, end: usize)
         let live: @(lo < hi) = _;
         let bi: @(lo < length(prev)) = _;
         let br: @(r < length(prev)) = _;
-        let x = s[lo];
-        let y = s[r];
-        let vx: Snap<T> = snap!(x);
-        let vy: Snap<T> = snap!(y);
+        let vx = read_at(prev, lo, bi);
+        let vy = read_at(prev, r, br);
         let xi: @(vx === read_at(prev, lo, bi)) = _;
         let yr: @(vy === read_at(prev, r, br)) = _;
-        s[lo] = y;
-        s[r] = x;
+        swap_snapshots(&mut s, lo, r);
         size = _;
+        let after: List<Snap<T>> = snapshots<T>(snap!(s));
+        let expected = modify(modify(prev, lo, |_v: Snap<T>| vy), r, |_v: Snap<T>| vx);
+        let exact: @(after === expected) = _;
+        let lengths: @(length(expected) === length(after)) =
+            congr(sym(exact), |ys: List<Snap<T>>| length(ys));
         let middle: @(
             forall |k: Nat|
                 lo + 1 <= k
@@ -2164,23 +2379,36 @@ fn reverse_range<T: Copy + Model>(s: &mut [T], start: usize, end: usize)
                                 T::model(read_at(snapshots<T>(snap!(s)), k, a))
                                     === T::model(read_at(orig, k, b))
         ) =
-            |k, l, h, a, b| inner_flip(
-                orig,
-                prev,
-                model!(lo),
-                model!(r),
-                model!(hi),
-                cut,
-                vx,
-                vy,
-                |v: Snap<T>| T::model(v),
-                k,
-                l,
-                h,
-                a,
-                b,
-                _,
-                center,
+            |k, l, h, a, b| trans(
+                congr(
+                    read_same_list(
+                        after,
+                        expected,
+                        k,
+                        exact,
+                        a,
+                        flip_bound(length(expected), k, length(after), lengths, a),
+                    ),
+                    |v: Snap<T>| T::model(v),
+                ),
+                inner_flip(
+                    orig,
+                    prev,
+                    model!(lo),
+                    model!(r),
+                    model!(hi),
+                    cut,
+                    vx,
+                    vy,
+                    |v: Snap<T>| T::model(v),
+                    k,
+                    l,
+                    h,
+                    flip_bound(length(expected), k, length(after), lengths, a),
+                    b,
+                    _,
+                    center,
+                ),
             );
         let outer: @(
             forall |k: Nat|
@@ -2194,35 +2422,48 @@ fn reverse_range<T: Copy + Model>(s: &mut [T], start: usize, end: usize)
                                             T::model(read_at(snapshots<T>(snap!(s)), k, a))
                                                 === T::model(read_at(orig, j, b))
         ) =
-            |k, j, l, h, o, m, a, b| outer_flip(
-                orig,
-                prev,
-                model!(lo),
-                model!(r),
-                model!(hi),
-                cut,
-                plen,
-                model!(start),
-                model!(end),
-                balance,
-                live,
-                bi,
-                br,
-                vx,
-                vy,
-                xi,
-                yr,
-                |v: Snap<T>| T::model(v),
-                k,
-                j,
-                l,
-                h,
-                o,
-                m,
-                a,
-                b,
-                center,
-                ends,
+            |k, j, l, h, o, m, a, b| trans(
+                congr(
+                    read_same_list(
+                        after,
+                        expected,
+                        k,
+                        exact,
+                        a,
+                        flip_bound(length(expected), k, length(after), lengths, a),
+                    ),
+                    |v: Snap<T>| T::model(v),
+                ),
+                outer_flip(
+                    orig,
+                    prev,
+                    model!(lo),
+                    model!(r),
+                    model!(hi),
+                    cut,
+                    plen,
+                    model!(start),
+                    model!(end),
+                    balance,
+                    live,
+                    bi,
+                    br,
+                    vx,
+                    vy,
+                    xi,
+                    yr,
+                    |v: Snap<T>| T::model(v),
+                    k,
+                    j,
+                    l,
+                    h,
+                    o,
+                    m,
+                    flip_bound(length(expected), k, length(after), lengths, a),
+                    b,
+                    center,
+                    ends,
+                ),
             );
         let unchanged: @(
             forall |k: Nat|
@@ -2232,14 +2473,27 @@ fn reverse_range<T: Copy + Model>(s: &mut [T], start: usize, end: usize)
                             T::model(read_at(snapshots<T>(snap!(s)), k, a))
                                 === T::model(read_at(orig, k, b))
         ) =
-            |k, g, _a, b| trans(
-                swapped_others(prev, model!(lo), vy, model!(r), vx, |v: Snap<T>| T::model(v))(
-                    k,
-                    flip_bound(length(prev), k, length(orig), plen, b),
-                    _,
-                    _,
+            |k, g, a, b| trans(
+                congr(
+                    read_same_list(
+                        after,
+                        expected,
+                        k,
+                        exact,
+                        a,
+                        flip_bound(length(expected), k, length(after), lengths, a),
+                    ),
+                    |v: Snap<T>| T::model(v),
                 ),
-                keep(k, g, flip_bound(length(prev), k, length(orig), plen, b), b),
+                trans(
+                    swapped_others(prev, model!(lo), vy, model!(r), vx, |v: Snap<T>| T::model(v))(
+                        k,
+                        flip_bound(length(prev), k, length(orig), plen, b),
+                        _,
+                        _,
+                    ),
+                    keep(k, g, flip_bound(length(prev), k, length(orig), plen, b), b),
+                ),
             );
         keep = unchanged;
         lo += 1;
@@ -2286,7 +2540,7 @@ logic fn nonnegative(i: Nat) -> @(0 <= i) {
     _
 }
 
-pub fn reverse<T: Copy + Model>(s: &mut [T])
+pub fn reverse<T: ?Discard + Model>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(
@@ -2841,7 +3095,7 @@ logic fn rotation<T: Logical + Copy, M: Logical + Copy>(
     }
 }
 
-fn rotate_parts<T: Copy + Model>(s: &mut [T], left: usize, right: usize)
+fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
     needs(@(left + right === s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -3011,7 +3265,7 @@ fn rotate_parts<T: Copy + Model>(s: &mut [T], left: usize, right: usize)
     () # (size, proof, right_proof)
 }
 
-pub fn rotate_left<T: Copy + Model>(s: &mut [T], left: usize)
+pub fn rotate_left<T: ?Discard + Model>(s: &mut [T], left: usize)
     needs(@(left <= s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -3029,7 +3283,7 @@ pub fn rotate_left<T: Copy + Model>(s: &mut [T], left: usize)
     rotate_parts(&mut s, left, right);
 }
 
-pub fn rotate_right<T: Copy + Model>(s: &mut [T], right: usize)
+pub fn rotate_right<T: ?Discard + Model>(s: &mut [T], right: usize)
     needs(@(right <= s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -3931,7 +4185,7 @@ impl<T: Ord> SliceOrder<T> for Natural<T> {
     }
 }
 
-pub fn sort<T: Copy + Model + Ord>(s: &mut [T])
+pub fn sort<T: Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -3942,7 +4196,7 @@ pub fn sort<T: Copy + Model + Ord>(s: &mut [T])
 }
 
 // Insert by adjacent exchanges. Equal keys never cross.
-pub fn sort_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+pub fn sort_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -4014,7 +4268,7 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
     sort_by(&mut s, &mut order)
 }
 
-pub fn sort_unstable<T: Copy + Model + Ord>(s: &mut [T])
+pub fn sort_unstable<T: Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -4023,7 +4277,7 @@ pub fn sort_unstable<T: Copy + Model + Ord>(s: &mut [T])
     sort(&mut s)
 }
 
-pub fn sort_unstable_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+pub fn sort_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
