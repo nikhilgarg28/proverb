@@ -420,6 +420,15 @@ impl Env {
         self.drop_fns.freeze();
         self.logical_adts.freeze();
         self.models.freeze();
+        // These diagnostics refer to the defining file's syntax and
+        // are skipped by serde. Discard them only after admission, so
+        // a fresh library exposes exactly the same view as a cached one.
+        // Avoid copying the shared layer when freezing it a second time.
+        if self.logic_fns.values().any(|d| d.proof_sites.is_some()) {
+            for def in self.logic_fns.values_mut() {
+                def.proof_sites = None;
+            }
+        }
         self.logic_fns.freeze();
         self.logic_types.freeze();
         self.gives.freeze();
