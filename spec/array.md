@@ -7,6 +7,27 @@ In a range loop over a slice or array length, the
 step and loop contracts prove that the current index is in bounds.
 Use `for (i, x) in r.iter().enumerate()` for both position and element.
 
+The named views borrow the same elements as `a[..]`, including when
+`N` is zero. Both views prove their length equals the array length.
+The shared view permits reads. After a mutable loan ends,
+the array contains the elements written through that view. The
+[slice splice model](slice.md) describes the write back to the original
+array. Neither operation copies the elements or requires allocation.
+
+```
+impl<T: ?Discard, const N: usize> [T; N] {
+    pub fn as_slice(&self) -> (s: &[T])
+        gives(@(s === self[..]), @(s.len() === self.len()))
+
+    pub fn as_mut_slice(&mut self) -> (s: &mut [T])
+        gives(
+            @(s === self[..]),
+            @(final!(self) === self.splice(0, self.len(), final!(s))),
+            @(s.len() === self.len()),
+        )
+}
+```
+
 Direct borrowed steps take the remaining slice as their input.
 `next` and `next_back` split one element from that
 slice and return the rest. Pass the rest to the next step. The caller

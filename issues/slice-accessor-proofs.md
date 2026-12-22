@@ -388,3 +388,50 @@ Selection has a separate loan issue. Returning
 `i < s.len()` reports P0307. The disjointness check must relate the
 middle element and the lower bound of the right slice before the three
 mutable results can be returned together.
+
+### Direct array lengths at function calls
+
+A free function can now infer a length from a direct array argument,
+check later arguments against it and return an array place with that
+length. A caller may also name the length explicitly or forward its own
+const parameter. The callee's binder position and the caller's binder
+position can differ.
+
+```
+fn same<T: ?Discard, const N: usize>(a: &[T; N]) -> &[T; N] { a }
+
+fn forward<const M: usize>(a: &[u32; M]) -> &[u32; M] { same(&a) }
+```
+
+Core checks the logical argument and substitutes its literal or variable
+when checking the parameter and result types. Erasure includes each
+distinct length used by a direct array parameter in the instance key.
+This applies even when the function has no type parameter.
+
+The initial free-function implementation used a natural in Core.
+Reading it as a runtime range endpoint failed `core.check.len` because
+the bound on `usize` was missing. The named views below carry the
+same checked word through both kinds of calls. Nested array inference
+and arithmetic on const arguments remain separate work.
+
+### Named full-array loans
+
+Method lookup now considers inherent array and slice methods. A direct
+array receiver carries its checked word length, so both methods use the
+ordinary full-range expression. The mutable method states restoration as
+`final!(self) === self.splice(0, self.len(), final!(s))`. This is the
+same range write that Core performs on release. The shared and mutable
+caller proofs in `std/array/client.prvb.in` check the contracts again
+outside the defining module. Returning a mutable view while promising
+the array is unchanged fails with P0312.
+
+The two operations return slices. Going in the other direction, from a
+slice of proved length to an array place, still needs layout-preserving
+projection support.
+
+A free length and a receiver length both elaborate to a checked
+`usize` snapshot. A mention of `N` in a proposition reads its natural
+model. A forwarded call passes the snapshot, retaining the width proof.
+The array snapshot size and `take_length` prove that each view has the
+original length. The generic callers exercise these guarantees without
+asserting a length at the call site.
