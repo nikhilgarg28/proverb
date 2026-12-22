@@ -200,6 +200,10 @@ pub struct Env {
     /// types alone, which do not depend on them (`core.check.trait`), so
     /// these logic fns do not take them.
     pub member_indices: LayeredMap<String, Vec<String>>,
+    /// Type parameters whose snapshots occur in the implementation's
+    /// interface in addition to their models. The witness and its
+    /// logical members take these in declaration order.
+    pub witness_snapshots: LayeredMap<String, Vec<String>>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
@@ -306,6 +310,7 @@ impl Env {
         self.logic_decls.freeze();
         self.impl_members.freeze();
         self.member_indices.freeze();
+        self.witness_snapshots.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
@@ -659,6 +664,7 @@ impl Env {
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             member_indices: LayeredMap::new(),
+            witness_snapshots: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
@@ -702,6 +708,7 @@ impl Env {
         // after their header has been recorded.
         let mut aggregates = Vec::new();
         let mut implementations = Vec::new();
+        let mut inherent = Vec::new();
         let mut traits = Vec::new();
         let mut contracts = Vec::new();
         for d in decls {
@@ -782,6 +789,8 @@ impl Env {
                 t::DeclKind::Impl(i) => {
                     if let Some(tr) = &i.r#trait {
                         implementations.push((d, i, tr));
+                    } else if !i.type_params.is_empty() {
+                        inherent.push((d, i));
                     }
                     let path = path.to_string();
                     let members: BTreeMap<String, String> = i
@@ -990,6 +999,11 @@ impl Env {
         // meeting its trait's `where` bounds: built in rounds.
         let mut pending = implementations;
         let mut collect_witnesses = |env: &mut Env| {
+            // Retry this analysis with the witness when a local
+            // aggregate's layout is not available in the first pass.
+            for &(d, i, _) in &pending {
+                env.record_witness_snapshots(d, i);
+            }
             while !pending.is_empty() {
                 let mut found = vec![];
                 pending.retain(|&(d, i, tr)| {
@@ -1151,6 +1165,16 @@ impl Env {
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
+        // Inherent proof methods on the same receiver need the same
+        // snapshot parameters when they open a trait implementation.
+        for (d, i) in inherent {
+            if i.members
+                .iter()
+                .any(|(_, f)| env.logic_decls.contains(d.path_of(*f)))
+            {
+                env.record_witness_snapshots(d, i);
+            }
+        }
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -1208,6 +1232,41 @@ impl Env {
             traits: &self.copy_assocs,
             scope,
             norm: &|t: &c::Ty| t.clone(),
+        }
+    }
+
+    fn record_witness_snapshots(&mut self, d: &t::TypedDecl, i: &t::ImplDecl) {
+        // A replacement model may mention Snap<T>, even when
+        // the trait member only mentions ModelOf<Self::Item>.
+        if i.type_params.is_empty()
+            || i.r#trait
+                .as_ref()
+                .is_some_and(|tr| d.path_of(tr.r#trait) == MODEL)
+        {
+            return;
+        }
+        let tys = Types::new(self, d);
+        let images: Vec<_> = std::iter::once(i.self_ty)
+            .chain(i.r#trait.iter().flat_map(|tr| tr.args.iter().copied()))
+            .chain(i.assoc_tys.iter().map(|(_, ty)| *ty))
+            .filter_map(|ty| tys.image(d.node, ty).ok())
+            .collect();
+        let params: Vec<_> = i
+            .type_params
+            .iter()
+            .filter(|p| images.iter().any(|t| t.any_var(&|x| x == p.name)))
+            .map(|p| p.name.clone())
+            .collect();
+        if !params.is_empty() {
+            self.witness_snapshots
+                .insert(d.path_of(d.path).to_string(), params.clone());
+            for (_, m) in &i.members {
+                let path = d.path_of(*m);
+                if self.logic_decls.contains(path) {
+                    self.witness_snapshots
+                        .insert(path.to_string(), params.clone());
+                }
+            }
         }
     }
 

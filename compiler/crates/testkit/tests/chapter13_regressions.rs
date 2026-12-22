@@ -3120,3 +3120,56 @@ logic fn forward<k: Lifetime, T: ?Discard + Model>(
     let error = report.all().next().expect("proved an arbitrary position");
     assert_eq!(error.code, "P0312", "{}", error.rendered);
 }
+
+#[test]
+fn associated_model_keeps_the_snapshot_separate_from_the_receivers_model() {
+    // The same T occurs as Snap<T> in the associated type and as
+    // ModelOf<T> in the receiver. Instantiating at Small separates them.
+    let source = r#"
+        use std::logical::{Model, ModelOf};
+        pub struct Wrapper<T> { t: T }
+        impl<T> Model for Wrapper<T> {
+            type M = Snap<T>;
+            logic fn model(s: Snap<Self>) -> Snap<T> { s.t }
+        }
+        pub trait Produce {
+            type Item;
+            logic fn first(x: ModelOf<Self::Item>, y: ModelOf<Self>) -> ModelOf<Self::Item>;
+        }
+        pub struct Token<T> { value: T }
+        impl<T> Produce for Token<T> {
+            type Item = Wrapper<T>;
+            logic fn first(x: ModelOf<Wrapper<T>>, y: ModelOf<Self>) -> ModelOf<Wrapper<T>> { x }
+        }
+        pub struct Small { n: u32 }
+        impl Model for Small {
+            type M = bool;
+            logic fn model(s: Snap<Self>) -> bool { true }
+        }
+        impl<T> Wrapper<T> {
+            pub logic fn identity(x: ModelOf<Self>) -> ModelOf<Self> { x }
+        }
+        fn selected_member(x: &Wrapper<Small>) {
+            let v: ModelOf<Wrapper<Small>> = Wrapper<Small>::identity(model!(x));
+        }
+        fn require<A: Produce>(x: &A) {}
+        fn concrete(y: &Token<Small>) { require<Token<Small>>(&y); }
+        logic fn observe<A: Produce>(x: ModelOf<A>) -> ModelOf<A> { x }
+        logic fn selected(y: ModelOf<Token<Small>>) -> ModelOf<Token<Small>> {
+            observe<Token<Small>>(y)
+        }
+    "#;
+    let valid = litmus::report(source);
+    assert_eq!(valid.all().next().map(|e| &e.rendered), None);
+    for (rhs, code) in [("Small", "P0200"), ("Wrapper<Small>", "P0312")] {
+        let bad = format!(
+            "{source} logic fn bad(x: ModelOf<Wrapper<Small>>, y: ModelOf<{rhs}>) -> @(x === y) {{ _ }}"
+        );
+        let report = litmus::report(&bad);
+        let error = report
+            .all()
+            .next()
+            .expect("unrelated snapshots compared equal");
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}

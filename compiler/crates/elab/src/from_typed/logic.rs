@@ -2629,6 +2629,9 @@ impl Types<'_> {
         for (a, _) in generics {
             out.push(k::model_name(a));
         }
+        if let Some(params) = self.env.witness_snapshots.get(path) {
+            out.extend(params.iter().cloned());
+        }
         for (a, bounds) in generics {
             for (pos, (tr, fixed)) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|(i, _)| i == tr).count();
@@ -3919,6 +3922,16 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Ptr(t) => Ok(t_::app(t_::c("Ptr", &[]), self.snapshot_type(node, *t)?)),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
+            t::Ty::Param(a)
+                if self.logic_generic(a)
+                    && self
+                        .env
+                        .witness_snapshots
+                        .get(self.d.path_of(self.d.path))
+                        .is_some_and(|names| names.contains(a)) =>
+            {
+                Ok(t_::var(&format!("{a}::snapshot")))
+            }
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
             // A projected runtime type has the same three variables as
             // a type parameter. Here we need its snapshot, not its model.
@@ -5543,6 +5556,13 @@ impl Types<'_> {
                 _ => self.image(node, *u),
             })
             .collect::<R<Vec<_>>>()?;
+        if let Some(params) = self.env.witness_snapshots.get(path) {
+            for ((name, _), ty) in generics.iter().zip(&callee.types) {
+                if params.contains(name) {
+                    out.push(self.snapshot_type(node, *ty)?);
+                }
+            }
+        }
         let mut impls = callee.impls.iter();
         for (_, bounds) in generics {
             for (tr, fixed) in bounds {
@@ -5626,6 +5646,13 @@ impl Types<'_> {
             .iter()
             .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
             .collect();
+        if let Some(names) = self.env.witness_snapshots.get(self.d.path_of(self.d.path)) {
+            out.extend(
+                names
+                    .iter()
+                    .map(|n| (format!("{n}::snapshot"), c::TmTree::Sort { u: 1 })),
+            );
+        }
         for q in params {
             for (pos, b) in q.bounds.iter().enumerate() {
                 let index = q.bounds[..pos]
@@ -7256,7 +7283,10 @@ impl Types<'_> {
         };
         let mut sigma = vec![];
         for (q, a) in d.type_params.iter().zip(args) {
-            let [snapshot, model, _] = self.type_arg_terms(node, *a)?;
+            let snapshot = self.snapshot_type(node, *a)?;
+            let model = self
+                .model_type(node, *a)
+                .unwrap_or_else(|_| snapshot.clone());
             sigma.push((q.name.clone(), snapshot));
             sigma.push((k::model_name(&q.name), model));
         }
