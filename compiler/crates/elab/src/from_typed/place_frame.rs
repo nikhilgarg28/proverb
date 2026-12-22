@@ -208,17 +208,13 @@ impl Env {
             return None;
         };
         let address = *address;
-        let ops = self.stake_ops(k, st, issuer)?;
-        let project = |st: &mut Store, x| {
-            let p = self.place_projection(k, st, issuer, &imp.ty, x)?;
-            ops.stakes(k, st, &p)
-        };
+        let before = self.place_stakes(k, st, issuer, &imp.ty, owner)?;
         let (reader, replacement) = match (imp.r#trait.as_str(), incoming) {
             (READ, None) => (imp.witness, None),
             (WRITE, Some(incoming)) => {
                 let writer = Dictionary::new(st, self.interfaces.get(WRITE)?, imp.witness, "")?;
                 let updated = mk::apps(st, writer.member("set")?, [address, owner, incoming]);
-                let after = project(st, updated)?;
+                let after = self.place_stakes(k, st, issuer, &imp.ty, updated)?;
                 (
                     writer.parent(READ)?,
                     Some(Replacement {
@@ -235,7 +231,7 @@ impl Env {
             address,
             ready: mk::apps(st, reader.member("ready")?, [address, owner]),
             value: mk::apps(st, reader.member("value")?, [address, owner, proof]),
-            before: project(st, owner)?,
+            before,
             replacement,
         })
     }
@@ -290,8 +286,21 @@ impl Env {
         ty: &Ty,
         value: Tm,
     ) -> Option<Tm> {
+        let ops = self.stake_ops(k, st, issuer)?;
+        if matches!(st.tm_view(value), View::App { .. }) {
+            // The kernel reads the shape of a field from its receiver.
+            // Keep the setter result in a typed let, so even a dependent
+            // projection retains that shape after lowering.
+            let shape = k.shape_of_ty(st, ty)?;
+            let domain = mk::shape_ty(st, shape);
+            let root = mk::bound(st, 0);
+            let lifted = ty.map_free(st, 0, &mut |st, j, depth| mk::bound(st, depth + j + 1));
+            let projection = self.place_projection(k, st, issuer, &lifted, root)?;
+            let body = ops.under(st, 1).stakes(k, st, &projection)?;
+            return Some(mk::let_e(st, domain, value, body));
+        }
         let projection = self.place_projection(k, st, issuer, ty, value)?;
-        self.stake_ops(k, st, issuer)?.stakes(k, st, &projection)
+        ops.stakes(k, st, &projection)
     }
 }
 
@@ -379,12 +388,39 @@ impl Env {
         ty: &Ty,
         values: [Tm; 2],
     ) -> bool {
+        let mut locals = l.to_vec();
+        let mut values = values;
+        for v in &mut values {
+            if matches!(st.tm_view(*v), View::App { .. }) {
+                let Some(shape) = k.shape_of_ty(st, ty) else {
+                    return false;
+                };
+                let domain = c::LogicalTy::Ty {
+                    r#type: mk::shape_ty(st, shape),
+                };
+                if !k.has_type(st, &locals, v, &domain) {
+                    return false;
+                }
+                let mut name = "$place".to_owned();
+                while locals.iter().any(|(x, _)| x == &name) {
+                    name.push('$');
+                }
+                locals.push((
+                    name.clone(),
+                    c::LogicalTy::Defined {
+                        r#type: domain.into(),
+                        value: *v,
+                    },
+                ));
+                *v = mk::var(st, &name);
+            }
+        }
         let [Some(before), Some(after)] =
             values.map(|v| self.place_projection(k, st, issuer, ty, v))
         else {
             return false;
         };
-        before.same_frame(&after, k, st, l)
+        before.same_frame(&after, k, st, &locals)
     }
 }
 
@@ -539,6 +575,33 @@ mod tests {
         let mut env = Env::empty(64);
         env.memory_bound = Some(("book".into(), "index".into(), "ledger::Ticket".into()));
         env
+    }
+
+    #[test]
+    fn frame_uses_the_typed_setter_result_without_capturing_a_local() {
+        let mut st = c::new_store();
+        let k = Kernel::new(&mut st, c::prelude());
+        let ty = Ty::Tuple {
+            elems: vec![Ty::Bool],
+            proofs: vec![],
+        };
+        let shape = k.shape_of_ty(&mut st, &ty).unwrap();
+        let domain = mk::shape_ty(&mut st, shape);
+        let l = [("$place".to_string(), LogicalTy::Ty { r#type: domain })];
+        let original = mk::var(&mut st, "$place");
+        let issuer = named("issuer", vec![]);
+        let bound = mk::bound(&mut st, 0);
+        let same = mk::lam(&mut st, domain, bound);
+        let yes = mk::c(&mut st, "Bool.true", &[]);
+        let replacement = mk::record(&mut st, shape, &[yes]);
+        let changed = mk::lam(&mut st, domain, replacement);
+        for (setter, expected) in [(same, true), (changed, false)] {
+            let applied = mk::app(&mut st, setter, original);
+            assert_eq!(
+                env().place_frame_converts(&k, &mut st, &l, &issuer, &ty, [original, applied]),
+                expected
+            );
+        }
     }
 
     #[test]
