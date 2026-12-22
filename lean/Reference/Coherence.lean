@@ -94,7 +94,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
     for n in f.nodes 0 do
       if f.kind n != "ImplItem" then continue
       let tys := (f.nodes n).filter (fun c => isType (f.kind c))
-      if tys.size != 2 then continue
+      if tys.size != 2 || (w.restatedImpl fi n).isSome then continue
       let some tok := (segments f tys[0]!).1.back? | continue
       let some (.item key) := tf.names[tok]? |
         skipped := skipped.push (fi,n)

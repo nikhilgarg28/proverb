@@ -1735,6 +1735,26 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
+/-- A module implementation may complete a declared impl. Match the written
+    trait, receiver, generics and where clause in the same module (RFC 0051).
+    Keep both signatures for body checking but index the declaration once. -/
+def World.restatedImpl (w : World) (fi n : Nat) : Option (SFile × Nat) := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  if f.block != some "impl" then return none
+  let header (src : SFile) (node : Nat) :=
+    ((src.nodes node).filter fun i => isType (src.kind i) ||
+      ["Generics", "WhereClause"].contains (src.kind i)).map fun i =>
+        ((src.text i).split Char.isWhitespace).filter (!·.isEmpty) |>.toList.map (·.toString)
+  let head := header f n
+  for other in w.files do
+    let spec := other.src
+    if spec.block != some "spec" || other.pkg != tf.pkg || spec.dirs != f.dirs then continue
+    for d in spec.nodes 0 do
+      if spec.kind d == "ImplItem" && spec.has d "For" == f.has n "For" && header spec d == head then
+        return some (spec,d)
+  return none
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
@@ -1774,6 +1794,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       let some traitPath := ts[0]? | continue
       let some tok := (segments f traitPath).1.back? | continue
       let some (.item key) := tf.names[tok]? | continue
+      if (w.restatedImpl fi n).isSome then continue
       let sites := (w.implSites.getD key #[]).push (fi,n)
       w := {w with implSites := w.implSites.insert key sites}
       let some selfNode := ts[1]? | continue
@@ -1873,6 +1894,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
+        let declared := w.restatedImpl fi n
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m == "ConstItem" && !iface && gens.isEmpty then
@@ -1894,6 +1916,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                   if let some (ifi, inode) := w.locate k then
                     sig := { sig with vis := visibility w.files[ifi]!.src inode, visFile := ifi }
           w := { w with fns := w.fns.push sig }
+          if let some (spec,d) := declared then
+            if let some items := spec.child d "ItemList" then
+              if (spec.nodes items).any (fun j => spec.kind j == "FnItem" &&
+                  (spec.child j "Ident").map spec.text == some sig.name) then continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
