@@ -87,4 +87,90 @@ theorem update (C : Corp Vs F t) (v w : View Vs) (x y : F.S t)
     (rest : Bool → F.S t) (h : (lift C).books v (join (both x) rest)) :
     (lift C).books w (join (both y) rest) := fun b => step (rest b) (h b)
 
+/-- Index each half independently. Joining adjacent ranges may put a
+    right half after a left half. The index is a cell number, so zero
+    byte cells sharing an address can still choose different sides. -/
+def run (xs : List Nat) (cell : Nat → R) (side : Nat → Bool) :=
+  big xs (fun i => half (cell i) (side i))
+
+theorem run_split (xs : List Nat) (cell : Nat → R) (side : Nat → Bool) (n : Nat) :
+    run xs cell side = join (run (xs.take n) cell side) (run (xs.drop n) cell side) := by
+  unfold run
+  rw [← big_append, List.take_append_drop]
+
+theorem run_join (xs ys : List Nat) (cell : Nat → R) (a b : Nat → Bool)
+    (apart : ∀ i ∈ ys, i ∉ xs) :
+    join (run xs cell a) (run ys cell b) =
+      run (xs ++ ys) cell (fun i => if i ∈ xs then a i else b i) := by
+  unfold run
+  rw [big_append]
+  congr 1
+  · exact big_congr _ _ _ (fun i h => by simp [h])
+  · exact big_congr _ _ _ (fun i h => by simp [apart i h])
+
+theorem full_run (xs : List Nat) (cell : Nat → R) :
+    big xs (fun i => both (cell i)) = both (big xs cell) := by
+  induction xs with
+  | nil => rfl
+  | cons i xs ih => rw [big_cons, big_cons, ih]; rfl
+
+theorem run_halves (xs : List Nat) (cell : Nat → R) (a : Nat → Bool) :
+    join (run xs cell a) (run xs cell (fun i => !(a i))) = both (big xs cell) := by
+  unfold run
+  rw [← big_join, ← full_run]
+  exact big_congr _ _ _ (fun i _ => halves _ _)
+
+theorem run_read (C : Corp Vs F t) (v : View Vs) (xs : List Nat) (cell : Nat → F.S t)
+    (side : Nat → Bool) (rest : Bool → F.S t) (nd : xs.Nodup)
+    (h : (lift C).books v (join (run xs cell side) rest)) (i : Nat) (hi : i ∈ xs) :
+    ∃ frame, C.books v (join (cell i) frame) := by
+  unfold run at h
+  rw [big_erase _ _ i hi nd] at h
+  let tail := run (xs.erase i) cell side
+  have eq := assoc (half (cell i) (side i)) tail rest
+  have framed := Eq.mp (congrArg (fun z : Bool → F.S t => (lift C).books v z) eq) h
+  exact ⟨_, read C v (cell i) (side i) _ framed⟩
+
+/-- The two ranges agree on every slot. Their private side choices
+    need not be supplied to the exchange as a complementarity proof. -/
+theorem run_whole (xs : List Nat) (cell : Nat → R) (a b : Nat → Bool)
+    (excl : ∀ i ∈ xs, ¬ valid (join (cell i) (cell i)))
+    (h : valid (join (run xs cell a) (run xs cell b))) :
+    join (run xs cell a) (run xs cell b) = both (big xs cell) := by
+  unfold run at *
+  rw [← big_join] at h ⊢
+  rw [← full_run]
+  apply big_congr
+  intro i hi
+  apply whole _ _ _ (excl i hi)
+  clear excl
+  induction xs with
+  | nil => simp at hi
+  | cons j xs ih =>
+    rw [big_cons] at h
+    rcases List.mem_cons.mp hi with e | rest
+    · subst j; exact valid_part _ _ h
+    · exact ih (valid_right _ _ h) rest
+
+theorem run_recombine (C : Corp Vs F t) (v : View Vs) (xs : List Nat)
+    (cell : Nat → F.S t) (a b : Nat → Bool) (rest : Bool → F.S t)
+    (excl : ∀ i ∈ xs, ¬ valid (join (cell i) (cell i)))
+    (h : (lift C).books v (join (join (run xs cell a) (run xs cell b)) rest)) :
+    (lift C).books v (join (both (big xs cell)) rest) := by
+  have eq := run_whole xs cell a b excl (valid_part _ _ ((lift C).books_valid v _ h))
+  exact Eq.mp (congrArg (fun z : Bool → F.S t => (lift C).books v (join z rest)) eq) h
+
+/-- An outstanding read fraction rules out a full write or retag
+    of even one cell in the range. -/
+theorem no_full_cell (xs : List Nat) (cell : Nat → R) (side : Nat → Bool)
+    (nd : xs.Nodup) (i : Nat) (hi : i ∈ xs)
+    (proposed : R) (excl : ¬ valid (join proposed (cell i))) (rest : Bool → R) :
+    ¬ valid (join (both proposed) (join (run xs cell side) rest)) := by
+  unfold run
+  rw [big_erase _ _ i hi nd, assoc, ← assoc (both proposed)]
+  intro h
+  have bad := valid_part _ _ h (side i)
+  change valid (join proposed (half (cell i) (side i) (side i))) at bad
+  exact excl (by simpa [half] using bad)
+
 end Proverb.Machine.Doubled
