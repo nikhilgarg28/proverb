@@ -1231,6 +1231,24 @@ logic fn get_split<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < len(xs)))
     first_split(skip(xs, i), room_after(xs, i, h))
 }
 
+// Read an in-bounds element from a known suffix.
+pub logic fn get_from_suffix<X: Logical + Copy>(xs: List<X>, i: Nat, x: X, rest: List<X>,
+    h: @(i < len(xs)), suffix: @(skip(xs, i) === List::Cons(x, rest)))
+    -> @(get(xs, i) # (h) === x)
+{
+    let y = get(xs, i) # (h);
+    let tail = skip(skip(xs, i), 1);
+    let picked: @(head_or(skip(xs, i), x) === y) = {
+        rewrite skip(xs, i) => List::Cons(y, tail) by get_split(xs, i, h);
+        prove!(head_or(List::Cons(y, tail), x) === unfold!(head_or(List::Cons(y, tail), x)))
+    };
+    let actual: @(head_or(skip(xs, i), x) === x) = {
+        rewrite skip(xs, i) => List::Cons(x, rest) by suffix;
+        prove!(head_or(List::Cons(x, rest), x) === unfold!(head_or(List::Cons(x, rest), x)))
+    };
+    trans(sym(picked), actual)
+}
+
 // Lengths add along `append`.
 pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(len(append(a, b)) === len(a) + len(b)) {
     match a {

@@ -1223,6 +1223,46 @@ logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>)
     }
 }
 
+// A bounded replacement keeps the length and reads back the incoming
+// value. The two cuts witness the unchanged prefix and suffix.
+logic fn suffix_of_parts<X: Logical + Copy>(xs: List<X>, i: Nat, left: List<X>, x: X, right: List<X>,
+    parts: @(xs === append(left, List::Cons(x, right))), length: @(len(left) === i))
+    -> @(skip(xs, i) === List::Cons(x, right))
+{
+    rewrite xs => append(left, List::Cons(x, right)) by parts;
+    rewrite i => len(left) by sym(length);
+    let cuts = cut_append(left, List::Cons(x, right));
+    _
+}
+
+logic fn replaced_len<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs)))
+    -> @(len(set(xs, i, v)) === len(xs))
+{
+    let left = logical::take(xs, i);
+    let right = skip(xs, i + 1);
+    let shape = logical::indexed_parts(xs, i, bound);
+    let update = set_parts(xs, i, get(xs, i) # (bound), v, left, right, shape, len_take(xs, i, _));
+    let length = len_take(xs, i, _);
+    let suffix = len_skip(xs, i + 1, _);
+    rewrite set(xs, i, v) => append(left, List::Cons(v, right)) by update;
+    rewrite len(append(left, List::Cons(v, right))) => len(left) + len(List::Cons(v, right))
+        by len_append(left, List::Cons(v, right));
+    rewrite len(List::Cons(v, right)) => len(right) + 1 by len_cons(v, right);
+    _
+}
+
+logic fn replaced_value<X: Logical + Copy>(xs: List<X>, i: Nat, v: X, bound: @(i < len(xs)),
+    after: @(i < len(set(xs, i, v)))) -> @(get(set(xs, i, v), i) # (after) === v)
+{
+    let left = logical::take(xs, i);
+    let right = skip(xs, i + 1);
+    let shape = logical::indexed_parts(xs, i, bound);
+    let update = set_parts(xs, i, get(xs, i) # (bound), v, left, right, shape, len_take(xs, i, _));
+    let ys = set(xs, i, v);
+    let suffix = suffix_of_parts(ys, i, left, v, right, update, len_take(xs, i, _));
+    logical::get_from_suffix(ys, i, v, right, after, suffix)
+}
+
 logic fn free_append<X: Logical + Copy>(xs: List<X>, ys: List<X>, v: X,
     left: @(every_is(xs, v)), right: @(every_is(ys, v)))
     -> @(every_is(append(xs, ys), v))
