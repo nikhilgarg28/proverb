@@ -878,16 +878,21 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             // A declaration can itself introduce a large prerequisite.
-            // Reuse its validation, including unsupported metadata, even
-            // if earlier declarations prevent sharing its storage.
+            // A closed base can include data already encountered through
+            // another field. Replay the small local prefix against that
+            // base, so shared declarations occur exactly once. This can
+            // happen at most once per builder, before the base is set.
             if share
                 && let Dependency::Trait(id) = d
                 && self.large(id)
             {
                 let base = self.shared(id)?;
-                if self.program.base.is_none()
-                    && self.seen.iter().all(|d| !base.closure.contains(d))
-                {
+                if self.program.base.is_none() {
+                    if self.seen.iter().any(|d| base.closure.contains(d)) {
+                        self.program = model::Declarations::default();
+                        self.pending.extend(self.seen.drain(..).rev());
+                        visited.clear();
+                    }
                     self.program.base = Some(base);
                     self.seen.push(d);
                     continue;
@@ -2044,6 +2049,51 @@ mod tests {
                 .all(|v| matches!(v,Err(e) if e.contains("overlap")))
         );
     }
+    #[test]
+    fn late_trait_base_keeps_local_declarations_and_shares_its_receiver() {
+        let mut text = String::from("trait Family {} struct Local {} ");
+        for i in 0..SHARE_AT {
+            text.push_str(&format!("struct R{i} {{}} impl Family for R{i} {{}} "));
+        }
+        let resolved = resolve(vec![PackageSource {
+            name: "query".into(),
+            standard: false,
+            shown_under: "query".into(),
+            files: vec![("main.prvb".into(), text)],
+        }]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let sigs = crate::items::collect(&resolved, 1);
+        let reader = Reader::new(&resolved);
+        let types = Types::new(&sigs.interner);
+        let id = |name: &str| {
+            ItemId(
+                resolved
+                    .world
+                    .items
+                    .iter()
+                    .position(|i| i.name == name)
+                    .unwrap() as u32,
+            )
+        };
+        let receiver = Dependency::Data(id("R0"));
+        let local = Dependency::Data(id("Local"));
+        let ask = || {
+            let mut b = Builder::new(&reader, &sigs, &types);
+            b.require(local.clone());
+            b.require(receiver.clone());
+            b.finish().unwrap();
+            assert!(b.program.base.is_none());
+            b.require(Dependency::Trait(id("Family")));
+            b.finish().unwrap();
+            let base = b.program.base.as_ref().unwrap();
+            assert!(base.closure.contains(&receiver));
+            assert!(!b.seen.contains(&receiver));
+            assert!(b.seen.contains(&local));
+            assert_eq!(b.program.structs.len(), 1);
+        };
+        assert_eq!(crate::record::scoped(ask), crate::record::scoped(ask));
+    }
+
     #[test]
     fn indirect_trait_validation_preserves_mixed_receiver_heads() {
         let mut source = String::from("trait Family { type Out; } ");
