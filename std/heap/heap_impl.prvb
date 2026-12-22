@@ -781,6 +781,100 @@ logic fn free_head<A: Logical + Copy>(xs: List<A>, x: A, rest: List<A>, v: A,
     logical::every_cons(x, rest, v, h)
 }
 
+// The two cuts used to put an initialized prefix back over fresh spare
+// capacity. The suffix remains uninitialized at every capacity.
+logic fn cut_append<X: Logical + Copy>(xs: List<X>, ys: List<X>)
+    -> @(logical::take(append(xs, ys), len(xs)) === xs && skip(append(xs, ys), len(xs)) === ys)
+{
+    match xs {
+        List::Nil => {
+            rewrite len<X>(List::Nil) => 0 by len_nil<X>();
+            rewrite append(List::Nil, ys) => ys by append_nil(ys);
+            let a: @(logical::take(ys, 0) === List::Nil) = take_start(ys);
+            let b: @(skip(ys, 0) === ys) = skip_start(ys);
+            _
+        },
+        List::Cons(x, rest) => {
+            let ih: @(logical::take(append(rest, ys), len(rest)) === rest
+                && skip(append(rest, ys), len(rest)) === ys) = cut_append(rest, ys);
+            let front: @(logical::take(append(rest, ys), len(rest)) === rest) = _;
+            rewrite len(List::Cons(x, rest)) => len(rest) + 1 by len_cons(x, rest);
+            rewrite append(List::Cons(x, rest), ys) => List::Cons(x, append(rest, ys))
+                by append_cons(x, rest, ys);
+            rewrite logical::take(List::Cons(x, append(rest, ys)), len(rest) + 1)
+                => List::Cons(x, logical::take(append(rest, ys), len(rest)))
+                by logical::take_cons_succ(x, append(rest, ys), len(rest));
+            rewrite skip(List::Cons(x, append(rest, ys)), len(rest) + 1)
+                => skip(append(rest, ys), len(rest))
+                by logical::skip_cons_succ(x, append(rest, ys), len(rest));
+            rewrite logical::take(append(rest, ys), len(rest)) => rest by front;
+            _
+        }
+    }
+}
+
+logic fn free_append<X: Logical + Copy>(xs: List<X>, ys: List<X>, v: X,
+    left: @(every_is(xs, v)), right: @(every_is(ys, v)))
+    -> @(every_is(append(xs, ys), v))
+{
+    match xs {
+        List::Nil => {
+            rewrite append(List::Nil, ys) => ys by append_nil(ys);
+            right
+        },
+        List::Cons(x, rest) => {
+            let head: @(x === v && every_is(rest, v)) = logical::every_cons(x, rest, v, left);
+            let ih: @(every_is(append(rest, ys), v)) = free_append(rest, ys, v, _, right);
+            rewrite append(List::Cons(x, rest), ys) => List::Cons(x, append(rest, ys))
+                by append_cons(x, rest, ys);
+            rewrite x => v by prove!(x === v);
+            logical::every_prepend(v, append(rest, ys), ih)
+        }
+    }
+}
+
+logic fn free_parts<X: Logical + Copy>(xs: List<X>, ys: List<X>, v: X,
+    free: @(every_is(append(xs, ys), v)))
+    -> @(every_is(xs, v) && every_is(ys, v))
+{
+    match xs {
+        List::Nil => {
+            let right: @(every_is(ys, v)) = {
+                rewrite ys => append(List::Nil, ys) by sym(append_nil(ys));
+                free
+            };
+            let left: @(every_is(List::Nil, v)) = logical::every_nil(v);
+            _
+        },
+        List::Cons(x, rest) => {
+            let step: @(every_is(List::Cons(x, append(rest, ys)), v)) = {
+                rewrite List::Cons(x, append(rest, ys)) => append(List::Cons(x, rest), ys)
+                    by sym(append_cons(x, rest, ys));
+                free
+            };
+            let head: @(x === v && every_is(append(rest, ys), v)) =
+                logical::every_cons(x, append(rest, ys), v, step);
+            let ih: @(every_is(rest, v) && every_is(ys, v)) = free_parts(rest, ys, v, _);
+            let left: @(every_is(List::Cons(v, rest), v)) = logical::every_prepend(v, rest, _);
+            rewrite x => v by prove!(x === v);
+            _
+        }
+    }
+}
+
+logic fn free_split<X: Logical + Copy>(all: List<X>, front: List<X>, back: List<X>, k: Nat, v: X,
+    left: @(front === logical::take(all, k)), right: @(back === skip(all, k)), free: @(every_is(all, v)))
+    -> @(every_is(front, v) && every_is(back, v))
+{
+    let joined: @(every_is(append(front, back), v)) = {
+        rewrite front => logical::take(all, k) by left;
+        rewrite back => skip(all, k) by right;
+        rewrite append(logical::take(all, k), skip(all, k)) => all by take_skip(all, k);
+        free
+    };
+    free_parts(front, back, v, joined)
+}
+
 // Advancing a cut after transferring one element preserves both the
 // prefix order and the exact remainder. Both sides may contain resources.
 logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>)
@@ -1195,6 +1289,103 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     let complete: @(every_is(source.slots, snap!(Slot::Uninit)) && target.slots === original.slots) =
         move_end(source.slots, target.slots, i, snap!(Slot::Uninit), original.slots, _, _, _, _);
     (source, target)
+}
+
+logic fn moved_prefix<T: ?Discard>(source: List<Snap<Slot<T>>>, result: List<Snap<Slot<T>>>, k: Nat,
+    prefix: List<Snap<Slot<T>>>, back: List<Snap<Slot<T>>>,
+    size: @(len(prefix) === k), same: @(prefix === logical::take(source, k)),
+    spare: @(every_is(back, snap!(Slot::Uninit))), joined: @(result === append(prefix, back)))
+    -> @(logical::take(result, k) === logical::take(source, k)
+        && every_is(skip(result, k), snap!(Slot::Uninit)))
+{
+    let cuts: @(logical::take(append(prefix, back), len(prefix)) === prefix
+        && skip(append(prefix, back), len(prefix)) === back) = cut_append(prefix, back);
+    let front: @(logical::take(append(prefix, back), k) === prefix) = {
+        rewrite k => len(prefix) by sym(size);
+        _
+    };
+    let tail: @(skip(append(prefix, back), k) === back) = {
+        rewrite k => len(prefix) by sym(size);
+        _
+    };
+    rewrite result => append(prefix, back) by joined;
+    rewrite logical::take(append(prefix, back), k) => prefix by front;
+    rewrite skip(append(prefix, back), k) => back by tail;
+    _
+}
+
+logic fn join_empty<X: Logical + Copy>(xs: List<X>, ys: List<X>, all: List<X>, v: X,
+    left: @(every_is(xs, v)), right: @(every_is(ys, v)), joined: @(all === append(xs, ys)))
+    -> @(every_is(all, v))
+{
+    rewrite all => append(xs, ys) by joined;
+    free_append(xs, ys, v, left, right)
+}
+
+logic fn free_as<X: Logical + Copy>(xs: List<X>, ys: List<X>, v: X,
+    same: @(xs === ys), free: @(every_is(ys, v))) -> @(every_is(xs, v))
+{
+    rewrite xs => ys by same;
+    free
+}
+
+logic fn live_as_prefix<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>,
+    same: @(xs === ys), live: @(all_init(ys))) -> @(all_init(xs))
+{
+    rewrite xs => ys by same;
+    live
+}
+
+// Move only the initialized prefix, preserving both allocation counts.
+fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
+    src: Ptr<T>, dst: Ptr<T>, count: usize, k: Nat,
+    from: Grants<T, a, n, FULL>, to: Grants<T, b, m, FULL>,
+) -> (empty: Grants<T, a, n, FULL>, filled: Grants<T, b, m, FULL>)
+    needs(
+        @(src.loc() === a && dst.loc() === b && count === k),
+        @(k <= n && k <= m),
+        @(all_init(logical::take(from.slots, k))),
+        @(every_is(skip(from.slots, k), snap!(Slot::Uninit))),
+        @(every_is(to.slots, snap!(Slot::Uninit))),
+    )
+    gives(
+        @(every_is(empty.slots, snap!(Slot::Uninit))),
+        @(logical::take(filled.slots, k) === logical::take(from.slots, k)),
+        @(every_is(skip(filled.slots, k), snap!(Slot::Uninit))),
+    )
+{
+    let original = snap!(from);
+    let fresh = snap!(to);
+    let (_src, _remaining, old, spare) = split_at(from, k);
+    let (_dst, _extra, new, more) = split_at(to, k);
+    let prev = snap!(old);
+    let s = snap!(spare);
+    let t = snap!(more);
+    let live = live_as_prefix<T>(prev.slots, logical::take(original.slots, k), _, _);
+    let free = free_as(s.slots, skip(original.slots, k), snap!(Slot::Uninit), _, _);
+    let blank = free_split(fresh.slots, new.slots, t.slots, k, snap!(Slot::Uninit), _, _, _);
+    let (old, new) = move_cells(src, dst, count, old, new);
+    let gone = snap!(old);
+    let moved = snap!(new);
+    let same: @(moved.slots === prev.slots) = _;
+    let before: @(prev.slots === logical::take(original.slots, k)) = _;
+    let order = logical::trans(same, before);
+    let length = run_count(moved);
+    let (l, left) = join(old, spare);
+    let (r, right) = join(new, more);
+    let old_count: @(l === n) = _;
+    let new_count: @(r === m) = _;
+    let x = snap!(left);
+    let y = snap!(right);
+    let clear = join_empty(gone.slots, s.slots, x.slots, snap!(Slot::Uninit), _, free, _);
+    let empty = recount(left, n);
+    let filled = recount(right, m);
+    let erased = free_as(empty.slots, x.slots, snap!(Slot::Uninit), _, clear);
+    let joined: @(y.slots === append(moved.slots, t.slots)) = _;
+    let equal: @(filled.slots === y.slots) = _;
+    let kept = moved_prefix<T>(original.slots, filled.slots, k, moved.slots, t.slots,
+        length, order, _, logical::trans(equal, joined));
+    (empty, filled)
 }
 
 impl<T: ?Discard> Ptr<T> {

@@ -386,6 +386,24 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     )
     gives(@(every_is(emptied.slots, snap!(Slot::Uninit)) && filled.slots === from.slots));
 
+// Move only the initialized prefix, preserving both allocation counts.
+pub fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
+    src: Ptr<T>, dst: Ptr<T>, count: usize, k: Nat,
+    from: Grants<T, a, n, FULL>, to: Grants<T, b, m, FULL>,
+) -> (empty: Grants<T, a, n, FULL>, filled: Grants<T, b, m, FULL>)
+    needs(
+        @(src.loc() === a && dst.loc() === b && count === k),
+        @(k <= n && k <= m),
+        @(all_init(logical::take(from.slots, k))),
+        @(every_is(skip(from.slots, k), snap!(Slot::Uninit))),
+        @(every_is(to.slots, snap!(Slot::Uninit))),
+    )
+    gives(
+        @(every_is(empty.slots, snap!(Slot::Uninit))),
+        @(logical::take(filled.slots, k) === logical::take(from.slots, k)),
+        @(every_is(skip(filled.slots, k), snap!(Slot::Uninit))),
+    );
+
 // Cell `i` of a run, read or written in place without splitting the run
 // (RFC 0090 `heap.grants`).
 impl<T: ?Discard> Ptr<T> {
