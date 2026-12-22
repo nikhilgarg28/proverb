@@ -4169,7 +4169,7 @@ def viaOk (P : Program) (sig : FnSig KTm KTy) (mutating : Bool) : Option Unit :=
     let (head, xs) := spine term []
     let dict := fun tr => KTm.var (perm.name ++ "::" ++ tr)
     let params := [KTm.var (modelName perm.name), .var (modelName t.name),
-      .var (modelName (perm.name ++ "::" ++ iface ++ "::$receiver_snapshot")), cell] ++
+      permission, cell] ++
       (if iface == write then [dict read] else [])
     guard (head == c (iface ++ ".interface.rec") [1] && xs.take params.length == params)
     let _ :: arm :: ys := xs.drop params.length | none

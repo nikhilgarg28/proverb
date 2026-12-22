@@ -661,10 +661,7 @@ pub fn via_ok(st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig, write: bool) -
         let mut params = vec![
             mk::var(st, &format!("{}::model", perm.name)),
             ptr_model,
-            mk::var(
-                st,
-                &format!("{}::{interface}::$receiver_snapshot::model", perm.name),
-            ),
+            permission,
             cell,
         ];
         if interface == WRITE {

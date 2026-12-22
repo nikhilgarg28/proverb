@@ -2233,6 +2233,22 @@ impl Get for S {
                 .unwrap();
             let write = op == c::MemOp::ViaMut;
             assert!(c::place_laws::via_ok(&mut st, &k, sig, write));
+            // The bound fixes the receiver to P. A fresh projection
+            // with a plausible name cannot stand in for that snapshot.
+            let mut stale = sig.clone();
+            let c::LogicalTy::Ty { r#type } = &mut stale.needs[1].ty else {
+                panic!()
+            };
+            let (head, mut args) = mk::spine(&st, *r#type);
+            args[2] = mk::var(
+                &mut st,
+                &format!(
+                    "{}::foundation::mem::Place::$receiver_snapshot::model",
+                    sig.type_params[1].name
+                ),
+            );
+            *r#type = mk::apps(&mut st, head, args);
+            assert!(!c::place_laws::via_ok(&mut st, &k, &stale, write));
             let mut bad = sig.clone();
             bad.needs[1].ty = bad.needs[0].ty.clone();
             assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
