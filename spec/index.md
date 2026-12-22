@@ -184,6 +184,10 @@ pub trait CheckIndex: Index<usize> {
 The prelude defines take and drop recursively. These two wrappers use
 the same definitions as range projection. The three length laws follow
 by induction and composition under the stated bounds.
+`project_view` shows that mapping elements to their models before
+taking a bounded range gives the same list as mapping afterward.
+Its proof distributes the map over take and then drop. The bound on
+the drop follows from the length of the prefix.
 
 ```
 pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T>;
@@ -196,6 +200,17 @@ pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
 
 pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(drop_list(n, xs)) + n === length(xs)
+);
+
+pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
+    xs: List<T>,
+    f: T -> M,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+) -> @(
+    project(drop_list(lo, take_list(hi, xs)), f) === drop_list(lo, take_list(hi, project(xs, f)))
 );
 
 pub logic fn view_length<T: Logical + Copy>(

@@ -20,6 +20,12 @@ that the index is at or beyond the captured length. Neither case
 requires a copy of an element. Access to the referent still requires
 the live capability for the original key.
 
+For an ordered range, failure proves that the end exceeds the captured
+length. Success proves that the end is in bounds and identifies the
+entire result with the parent model from `start` up to but excluding
+`end`. Thus an empty range at the end succeeds. The proof uses
+[`project_view`](index.md) and requires no additional element bound.
+
 ```
 pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
     out: Option<Ref<k, T>>,
@@ -35,12 +41,19 @@ pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: u
         ),
     )
 
-pub fn project_range<k: Lifetime, T: ?Discard>(
-    parent: Ref<k, [T]>,
-    start: usize,
-    end: usize,
-) -> Option<Ref<k, [T]>>
+pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
+    out: Option<Ref<k, [T]>>,
+)
     needs(&Alive<k>, @(start <= end))
+    gives(
+        @(
+            match out {
+                None => length(parent) < end,
+                Some(value) => end <= length(parent)
+                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+            }
+        ),
+    )
 
 pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
     (RefMut<k, T>, RefMut<k, [T]>),
