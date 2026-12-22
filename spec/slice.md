@@ -680,6 +680,13 @@ A write extends that prefix by one and leaves earlier positions unchanged. `fill
 one value into each cell. `copy_from_slice` requires equal lengths and
 copies each source element to the same index in the destination.
 
+`fill_clone` takes a discardable value with a `Clone` implementation.
+It calls `clone` once per destination element, including the last, and
+discards the original. An empty destination makes no calls. Each cell
+receives the same model as the original. Rust's `fill` may reuse the
+original value in the last cell. The parity comparison covers the resulting
+element values.
+
 `clone_from_slice` calls `Clone::clone` on each source element in order.
 The destination receives the same logical models. Snapshots can differ.
 `fill_with` calls `Produce::produce` once per destination element in order,
@@ -690,6 +697,12 @@ operations must be discardable.
 
 ```
 pub fn fill<T: Copy + Model>(s: &mut [T], value: T)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === value),
+    )
+
+pub fn fill_clone<T: Clone>(s: &mut [T], value: T)
     gives(
         @(final!(s).len() === s.len()),
         @(forall |j: Nat| j < final!(s).len() ==> final!(s)[j] === value),
@@ -1445,7 +1458,7 @@ derive selected output values directly from the public contracts.
 
 Of 96 stable safe general-purpose methods defined in Rust's core slice
 sources, 76 have equivalents under the conventions above. Swaps, reversal
-and rotations accept non-Copy elements. Constant `fill` requires `Copy`.
+and rotations accept non-Copy elements. Use `fill` with `Copy` and `fill_clone` with `Clone`.
 Eight return slices with exact lengths. Two more support whole-slice fixed
 widths through logical arguments.
 The other 10 are outstanding.
