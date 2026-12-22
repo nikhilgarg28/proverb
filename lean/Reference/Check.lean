@@ -3632,6 +3632,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .loc d "nested" =>
       if let some i := w.localFns[keyOf w.files[(← read).fi]! d]? then return ← callSig n w.fns[i]! false exp
     | .item key =>
+      -- A proof uses the logical query from the runtime layout
+      -- operation's contract. Resolve aliases by declaration identity.
+      if (← get).logic then
+        for (runtime, logical) in [("mem.size_of", "layout.size"), ("mem.align_of", "layout.align")] do
+          if w.lang.get? runtime == some key then
+            if let some query := w.lang.get? logical then
+              if let some i := w.fnOf[query]? then return ← callSig n w.fns[i]! false exp
       if let some i := w.fnOf[key]? then return ← callSig n w.fns[i]! false exp
       if let some a := (w.adts[key]?).filter (·.tuple) then
         -- `Name(e, ..)`: a tuple struct built by position (`types.struct.tuple.literal`)
