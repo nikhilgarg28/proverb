@@ -5,7 +5,7 @@
 use super::{Env, Store, c};
 use c::context::RProj;
 use c::kernel::Kernel;
-use c::terms::{Terms, View, mk};
+use c::terms::{ShapeView, Terms, View, mk};
 use c::{Tm, Ty};
 
 /// The stake expression and frame components share the same traversal.
@@ -34,6 +34,172 @@ pub struct Arm {
     pub variant: String,
     pub binders: usize,
     pub fields: Vec<Projection>,
+}
+
+/// Operations specialized to the selected issuer's Charter. The carrier
+/// may live above the snapshot universe (e.g. HeapStake). These terms
+/// come from the implementation dictionary, never from a place method.
+#[derive(Clone, Copy)]
+struct StakeOps {
+    carrier: Tm,
+    level: u32,
+    empty: Tm,
+    join: Tm,
+}
+
+impl StakeOps {
+    fn under(self, st: &mut Store, n: u32) -> Self {
+        Self {
+            carrier: c::terms::shift(st, self.carrier, n),
+            empty: c::terms::shift(st, self.empty, n),
+            join: c::terms::shift(st, self.join, n),
+            level: self.level,
+        }
+    }
+
+    /// Fold in declaration order. Skip structurally empty fields so
+    /// wrappers with one grant inherit its law by conversion alone.
+    fn fold(
+        self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        parts: &mut dyn Iterator<Item = &Projection>,
+    ) -> Option<Option<Tm>> {
+        let mut result = None;
+        for part in parts {
+            let x = match part {
+                Projection::Keep(..) | Projection::Erased => continue,
+                Projection::Claim(stake) => *stake,
+                Projection::Record { fields, .. } => {
+                    let Some(x) = self.fold(k, st, &mut fields.iter().map(|(_, p)| p))? else {
+                        continue;
+                    };
+                    x
+                }
+                Projection::Case { ty, value, arms } => {
+                    if let View::Variant { v, .. } = st.tm_view(*value) {
+                        let [arm] = arms.as_slice() else { return None };
+                        if arm.binders != 0 || st.name(v) != arm.variant {
+                            return None;
+                        }
+                        let Some(x) = self.fold(k, st, &mut arm.fields.iter())? else {
+                            continue;
+                        };
+                        x
+                    } else {
+                        let shape = k.shape_of_ty(st, ty)?;
+                        let ShapeView::Enum { variants, .. } = st.shape_view(shape) else {
+                            return None;
+                        };
+                        let layouts = mk::parts_named(st, variants);
+                        if layouts.len() != arms.len() {
+                            return None;
+                        }
+                        let mut branches = Vec::new();
+                        let mut live = false;
+                        for ((name, payload), arm) in layouts.into_iter().zip(arms) {
+                            let ShapeView::Record { fields, .. } = st.shape_view(payload) else {
+                                return None;
+                            };
+                            let domains = mk::parts_named(st, fields);
+                            if name != arm.variant || domains.len() != arm.binders {
+                                return None;
+                            }
+                            let inner = self.under(st, u32::try_from(arm.binders).ok()?);
+                            let branch = inner.fold(k, st, &mut arm.fields.iter())?;
+                            live |= branch.is_some();
+                            let mut body = branch.unwrap_or(inner.empty);
+                            for (_, domain) in domains.into_iter().rev() {
+                                let ty = mk::shape_ty(st, domain);
+                                body = mk::lam(st, ty, body);
+                            }
+                            branches.push(body);
+                        }
+                        if !live {
+                            continue;
+                        }
+                        let domain = mk::shape_ty(st, shape);
+                        let codomain = c::terms::shift(st, self.carrier, 1);
+                        let family = mk::lam(st, domain, codomain);
+                        mk::cases(st, shape, *value, family, self.level, &branches)
+                    }
+                }
+            };
+            result = Some(match result {
+                None => x,
+                Some(y) => mk::apps(st, self.join, [y, x]),
+            });
+        }
+        Some(result)
+    }
+
+    fn stakes(self, k: &Kernel<'_>, st: &mut Store, projection: &Projection) -> Option<Tm> {
+        Some(
+            self.fold(k, st, &mut std::iter::once(projection))?
+                .unwrap_or(self.empty),
+        )
+    }
+}
+
+impl Env {
+    /// Obtain the Charter from the very same issuer implementation as
+    /// memory operations. Only closed dictionaries can be used directly.
+    fn stake_ops(&self, k: &Kernel<'_>, st: &mut Store, issuer: &Ty) -> Option<StakeOps> {
+        let (interface, associated, _) = self.memory_bound.as_ref()?;
+        let (imp, prefix, level) = match k.impl_of(st, issuer, interface, &[]) {
+            Some(i) => (i, "", 1),
+            None => (
+                k.impl_of(st, issuer, &format!("$semantic.{interface}"), &[])?,
+                "$semantic.",
+                2,
+            ),
+        };
+        if imp.ty != *issuer || !imp.type_params.is_empty() || !imp.indices.is_empty() {
+            return None;
+        }
+        let (_, stake) = imp.assoc_tys.iter().find(|(name, _)| name == associated)?;
+        let tr = format!("{prefix}Charter");
+        let charter = k.impl_of(st, stake, &tr, &[])?;
+        if charter.ty != *stake || !charter.type_params.is_empty() || !charter.indices.is_empty() {
+            return None;
+        }
+        let (path, _) = self
+            .bound
+            .iter()
+            .find(|(_, name)| name.as_str() == "Charter")?;
+        let iface = self.interfaces.get(path)?;
+        let (head, args) = mk::spine(st, charter.witness);
+        if mk::as_const(st, head)? != format!("{tr}.interface.mk")
+            || iface.params.len() != 1
+            || args.len() != 1 + iface.members.len()
+        {
+            return None;
+        }
+        let member = |name: &str| {
+            let i = iface.members.iter().position(|(n, _)| n == name)?;
+            args.get(i + 1).copied()
+        };
+        Some(StakeOps {
+            carrier: args[0],
+            level,
+            empty: member("empty")?,
+            join: member("join")?,
+        })
+    }
+
+    /// The statement of an access law must use this projection for each
+    /// snapshot, including the result of the actual mutable setter.
+    pub fn place_stakes(
+        &self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        issuer: &Ty,
+        ty: &Ty,
+        value: Tm,
+    ) -> Option<Tm> {
+        let projection = self.place_projection(k, st, issuer, ty, value)?;
+        self.stake_ops(k, st, issuer)?.stakes(k, st, &projection)
+    }
 }
 
 impl Projection {
@@ -412,10 +578,35 @@ mod tests {
     #[test]
     fn alternatives_never_contribute_together() {
         let mut st = c::new_store();
-        let mut p = Program::default();
+        let mut p = c::prelude().clone();
         let issuer = named("owner", vec![]);
-        let x = mk::var(&mut st, "x");
+        let x = mk::bound(&mut st, 0);
+        let stake = mk::nat(&mut st, 7);
         let ty = named("choice", vec![]);
+        p.structs.push(StructDecl {
+            name: "ledger::Ticket".into(),
+            c_abi: false,
+            type_params: ["S", "C"]
+                .map(|name| c::TyParam {
+                    name: name.into(),
+                    bounds: vec![],
+                    maybe_linear: false,
+                    copy: false,
+                    phantom: false,
+                })
+                .into(),
+            indices: vec!["stake".into()],
+            fields: vec![],
+            proofs: vec![],
+            plain: false,
+            linear: true,
+            copy: false,
+            drop: None,
+            model: None,
+            own: None,
+            phantom: true,
+            sealed: Some("private".into()),
+        });
         p.enums.push(c::EnumDecl {
             name: "choice".into(),
             type_params: vec![],
@@ -428,7 +619,7 @@ mod tests {
             phantom: false,
             variants: vec![
                 ("none".into(), vec![]),
-                ("some".into(), vec![claim("ledger::Ticket", &issuer, x)]),
+                ("some".into(), vec![claim("ledger::Ticket", &issuer, stake)]),
             ],
         });
         let k = Kernel::new(&mut st, &p);
@@ -438,11 +629,26 @@ mod tests {
         else {
             panic!()
         };
+        let ops = StakeOps {
+            carrier: mk::c(&mut st, "Nat", &[]),
+            level: 1,
+            empty: mk::nat(&mut st, 0),
+            join: mk::c(&mut st, "Nat.add", &[]),
+        };
         assert_eq!(arms.len(), 2);
         assert!(arms[0].fields.is_empty());
-        assert_eq!(arms[1].fields, [Projection::Claim(x)]);
+        assert_eq!(arms[1].fields, [Projection::Claim(stake)]);
         assert_eq!(arms[1].binders, 1);
-        let s = mk::enum_shape(&mut st, "choice", &[]);
+        let symbolic = e.place_projection(&k, &mut st, &issuer, &ty, x).unwrap();
+        let term = ops.stakes(&k, &mut st, &symbolic).unwrap();
+        let View::Cases { t, arms, .. } = st.tm_view(term) else {
+            panic!()
+        };
+        assert_eq!(t, x);
+        let branches = st.tms_items(arms);
+        assert_eq!(branches[0], ops.empty);
+        assert!(matches!(st.tm_view(branches[1]), View::Lam { body, .. } if body == stake));
+        let s = k.shape_of_ty(&mut st, &ty).unwrap();
         let none = mk::variant(&mut st, s, "none", &[]);
         let Projection::Case { arms, .. } =
             e.place_projection(&k, &mut st, &issuer, &ty, none).unwrap()
@@ -452,5 +658,18 @@ mod tests {
         assert_eq!(arms.len(), 1);
         assert_eq!(arms[0].variant, "none");
         assert!(arms[0].fields.is_empty());
+        let ticket = claim("ledger::Ticket", &issuer, stake);
+        let value = k.struct_(&mut st, &ticket, &[]);
+        let some = mk::variant(&mut st, s, "some", &[value]);
+        for (case, expected) in [(none, ops.empty), (some, stake)] {
+            let applied = c::terms::instantiate(&mut st, term, case);
+            let carrier = LogicalTy::Ty {
+                r#type: ops.carrier,
+            };
+            assert!(k.has_type(&mut st, &[], &applied, &carrier));
+            assert!(k.same(&mut st, &[], &applied, &expected));
+        }
+        let absent = e.place_projection(&k, &mut st, &issuer, &ty, none).unwrap();
+        assert_eq!(ops.stakes(&k, &mut st, &absent), Some(ops.empty));
     }
 }

@@ -1877,7 +1877,17 @@ impl Get for S {
         let std = std_trees(&resolved, &checked).unwrap();
         let mut st = c::new_store();
         let env = Env::of(&mut st, 64, &std);
+        let mut impls = vec![];
+        for d in &std {
+            if matches!(d.kind, proverb_typed::DeclKind::Impl(_))
+                && let Ok(crate::from_typed::Elaborated::Impl(imp)) =
+                    crate::from_typed::elaborate(&mut st, &env, d)
+            {
+                impls.push(imp);
+            }
+        }
         let p = c::Program {
+            impls: impls.into(),
             structs: env.adts.0.clone(),
             enums: env.adts.1.clone(),
             ..Default::default()
@@ -1892,6 +1902,35 @@ impl Get for S {
         let addr = mk::var(&mut st, "address");
         let frac = mk::var(&mut st, "fraction");
         let count = mk::var(&mut st, "count");
+        // The empty and binary cases must take their operations from
+        // HeapStake's Charter, not from an arbitrary logical helper.
+        let empty = env
+            .place_stakes(&k, &mut st, &heap, &c::Ty::Bool, root)
+            .unwrap();
+        assert!(mk::as_const(&st, empty).unwrap().ends_with("::empty"));
+        let grant = c::Ty::Named {
+            name: "std::heap::Grant".into(),
+            args: vec![c::Ty::Bool],
+            indices: vec![addr, frac],
+        };
+        let pair = c::Ty::Tuple {
+            elems: vec![grant.clone(), c::Ty::Bool, grant.clone()],
+            proofs: vec![],
+        };
+        let both = env.place_stakes(&k, &mut st, &heap, &pair, root).unwrap();
+        let (join, parts) = mk::spine(&st, both);
+        assert!(mk::as_const(&st, join).unwrap().ends_with("::join"));
+        let expected = ["0", "2"].map(|field| {
+            let nested = mk::field(&mut st, root, field);
+            env.place_stakes(&k, &mut st, &heap, &grant, nested)
+                .unwrap()
+        });
+        assert_eq!(parts, expected);
+        assert_ne!(parts[0], parts[1]);
+        assert!(
+            env.place_stakes(&k, &mut st, &c::Ty::Bool, &grant, root)
+                .is_none()
+        );
         for (name, indices, slot, operation) in [
             ("std::heap::Grant", vec![addr, frac], "slot", "cell_of"),
             (
@@ -1932,6 +1971,7 @@ impl Get for S {
                     .iter()
                     .all(|(_, p)| *p == Projection::Erased)
             );
+            assert_eq!(env.place_stakes(&k, &mut st, &heap, &ty, root), Some(stake));
             let tree = c::tree::tree(&st, stake);
             let c::TmTree::App { f, a } = tree else {
                 panic!()
