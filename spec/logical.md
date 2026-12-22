@@ -11,6 +11,8 @@ use std::logical::{Equiv, PartialEquiv, ModelOf};
 pub trait TotalOrder: Equiv where ModelOf<Self>: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
 
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
     logic fn le_refl(a: Self) -> @(Self::le(a, a));
 
     logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
@@ -53,3 +55,35 @@ impl Int {
     pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b);
 }
 ```
+
+## Tuple order
+
+The [tuple implementations](../std/tuple.prvb) cover the arities
+of [RFC 0064](../design/rfcs/0064-tuple-comparison-arity.md). All have
+the signatures above at the indicated `Self`. For each arity from 3
+through 12 every component has the same bound as the two shown here.
+
+```
+impl TotalOrder for ()
+impl<A: ?Discard + TotalOrder> TotalOrder for (A,)
+impl<A: ?Discard + TotalOrder, B: ?Discard + TotalOrder> TotalOrder for (A, B)
+```
+
+Unit compares equal to itself. A singleton uses its element's order.
+For a pair, `le(a, b)` is
+
+```
+A::le(a.0, b.0) && (A::le(b.0, a.0) ==> B::le(a.1, b.1))
+```
+
+The second comparison matters precisely when the first components
+are equivalent. A longer tuple uses the same rule with its prefix as
+the first component and its last element as the second. This grouping
+preserves the conjunction used for tuple equivalence.
+
+The proposed `le_decidable` law gives a proof by cases for this
+particular order. For example, `le_total(a, b)` gives at least one
+direction. Even given the forward direction, the proof needs to
+distinguish a tie from a strict comparison to determine whether the
+second component matters. Implementations prove the cases. This law
+provides no runtime value. Its [placement is open](../issues/logical-order-cases.md).
