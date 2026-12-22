@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn checked_capacity_products_reject_overflow() {
+    assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
+}
+
+#[test]
 fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
     assert_source_returns_42(include_str!("source-runs/refill-box.prvb"));
 }

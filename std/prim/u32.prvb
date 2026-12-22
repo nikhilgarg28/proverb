@@ -109,7 +109,27 @@ impl u32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 32)), no: @(!flag)) -> @(
+        n < pow(2, 32)
+    ) {
+        let big: @(n >= pow(2, 32) ==> flag) = _;
+        let small: @(!(n >= pow(2, 32))) =
+            |h: @(n >= pow(2, 32))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u32" })]

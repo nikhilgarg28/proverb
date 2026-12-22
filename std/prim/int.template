@@ -74,7 +74,28 @@ impl {T} {
         gives(@(r === (self * b) % pow(2, {W})));
     pub fn checked_mul(self, b: {T}) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self * b, None => self * b >= pow(2, {W}) }))
-    { .. }
+    {
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, {W})), no: @(!flag))
+        -> @(n < pow(2, {W}))
+    {
+        let big: @(n >= pow(2, {W}) ==> flag) = _;
+        let small: @(!(n >= pow(2, {W}))) = |h: @(n >= pow(2, {W}))| {
+            let impossible = big(h);
+            _
+        };
+        _
+    }
     #[attr(Lang { item: "intrinsic.mul.overflowing.{T}" })]
     pub fn overflowing_mul(self, b: {T}) -> (r: {T}, o: bool)
         gives(@(r === (self * b) % pow(2, {W}) && (o <==> self * b >= pow(2, {W}))));

@@ -7019,7 +7019,27 @@ impl u128 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 128)), no: @(!flag)) -> @(
+        n < pow(2, 128)
+    ) {
+        let big: @(n >= pow(2, 128) ==> flag) = _;
+        let small: @(!(n >= pow(2, 128))) =
+            |h: @(n >= pow(2, 128))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u128" })]
@@ -8047,7 +8067,27 @@ impl u16 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 16)), no: @(!flag)) -> @(
+        n < pow(2, 16)
+    ) {
+        let big: @(n >= pow(2, 16) ==> flag) = _;
+        let small: @(!(n >= pow(2, 16))) =
+            |h: @(n >= pow(2, 16))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u16" })]
@@ -9016,7 +9056,27 @@ impl u32 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 32)), no: @(!flag)) -> @(
+        n < pow(2, 32)
+    ) {
+        let big: @(n >= pow(2, 32) ==> flag) = _;
+        let small: @(!(n >= pow(2, 32))) =
+            |h: @(n >= pow(2, 32))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u32" })]
@@ -9987,7 +10047,27 @@ impl u64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 64)), no: @(!flag)) -> @(
+        n < pow(2, 64)
+    ) {
+        let big: @(n >= pow(2, 64) ==> flag) = _;
+        let small: @(!(n >= pow(2, 64))) =
+            |h: @(n >= pow(2, 64))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u64" })]
@@ -10961,7 +11041,27 @@ impl u8 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 8)), no: @(!flag)) -> @(
+        n < pow(2, 8)
+    ) {
+        let big: @(n >= pow(2, 8) ==> flag) = _;
+        let small: @(!(n >= pow(2, 8))) =
+            |h: @(n >= pow(2, 8))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u8" })]
@@ -11917,7 +12017,27 @@ impl usize {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_mul(b);
+        if overflow {
+            None
+        } else {
+            // Use the ordinary product only after proving it fits. Its
+            // contract is exact, while the wrapped result is modulo 2^W.
+            let fits = Self::product_fits(self * b, overflow, _, _);
+            Some(self * b)
+        }
+    }
+
+    logic fn product_fits(n: Nat, flag: bool, e: @(flag <==> n >= pow(2, 64)), no: @(!flag)) -> @(
+        n < pow(2, 64)
+    ) {
+        let big: @(n >= pow(2, 64) ==> flag) = _;
+        let small: @(!(n >= pow(2, 64))) =
+            |h: @(n >= pow(2, 64))| {
+                let impossible = big(h);
+                _
+            };
+        _
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.usize" })]
