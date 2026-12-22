@@ -963,6 +963,7 @@ foundation/mem/mod.prvb:
   47:13 all: @(..)
   47:28 j: Nat
   48:13 d: @(..)
+  84:23 self: Ptr<T>
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
@@ -5693,41 +5694,41 @@ std/test/test.prvb:
   59:24 failure: TestFailure
   64:15 condition: bool
 std/alloc/alloc_impl.prvb:
-  8:19 a: Snap<System>
-  8:34 b: Snap<System>
-  18:19 self: System, held by `&mut`
-  18:25 size: usize
-  18:38 align: usize
-  19:9 a: Loc
-  20:9 n: Nat
-  21:9 raw: Raw<a, n>
-  22:9 h: @(..)
-  29:34 self: System, held by `&mut`
-  29:40 raw: Raw<a, n>
-  35:19 a: Snap<Global>
-  35:34 b: Snap<Global>
-  47:19 self: Global, held by `&mut`
-  47:25 size: usize
-  47:38 align: usize
-  48:9 a: Loc
-  49:9 n: Nat
-  50:9 raw: Raw<a, n>
-  51:9 h: @(..)
-  55:17 sys: System
-  57:19 a: Loc
-  57:22 n: Nat
-  57:25 raw: Raw<a, n>
-  57:30 h: @(..)
-  59:21 h: @(..)
-  60:25 e: @(..)
-  64:21 got: (Loc, Nat, Raw<a tuple component, a tuple component>, @(..))
-  65:21 a: Loc
-  66:21 n: Nat
-  67:21 raw: Raw<a, n>
-  68:21 h: @(..)
-  76:34 self: Global, held by `&mut`
-  76:40 raw: Raw<a, n>
-  77:17 sys: System
+  10:19 a: Snap<System>
+  10:34 b: Snap<System>
+  20:19 self: System, held by `&mut`
+  20:25 size: usize
+  20:38 align: usize
+  21:9 a: Loc
+  22:9 n: Nat
+  23:9 raw: Raw<a, n>
+  24:9 h: @(..)
+  31:34 self: System, held by `&mut`
+  31:40 raw: Raw<a, n>
+  37:19 a: Snap<Global>
+  37:34 b: Snap<Global>
+  49:19 self: Global, held by `&mut`
+  49:25 size: usize
+  49:38 align: usize
+  50:9 a: Loc
+  51:9 n: Nat
+  52:9 raw: Raw<a, n>
+  53:9 h: @(..)
+  57:17 sys: System
+  59:19 a: Loc
+  59:22 n: Nat
+  59:25 raw: Raw<a, n>
+  59:30 h: @(..)
+  61:21 h: @(..)
+  62:25 e: @(..)
+  66:21 got: (Loc, Nat, Raw<a tuple component, a tuple component>, @(..))
+  67:21 a: Loc
+  68:21 n: Nat
+  69:21 raw: Raw<a, n>
+  70:21 h: @(..)
+  78:34 self: Global, held by `&mut`
+  78:40 raw: Raw<a, n>
+  79:17 sys: System
 std/boxed/boxed_impl.prvb:
   17:37 ptr: Ptr<T>
   17:50 g: Grant<T, a, FULL>, held by `&`

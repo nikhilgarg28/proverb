@@ -10,7 +10,7 @@ use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init_next, take_last, relocate, nothing, filled, filled_is};
+use std::heap::{cons_init, Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init_next, take_last, relocate, nothing, filled, filled_is};
 use std::ops::{abort, unreachable};
 
 // Project a proof without moving fields out of the owning record.
@@ -769,7 +769,7 @@ logic fn update_known<T: ?Discard>(old: Snap<Slot<T>>, x: Snap<T>, rest: List<Sn
         rewrite set(List::Cons(x, values(rest)), i, v) => List::Cons(v, values(rest))
             by logical::set_head(x, values(rest), i, v, _);
         let taken = filled_is<T>(v);
-        let live = std::heap::cons_init<T>(filled<T>(v), _, rest, full);
+        let live = cons_init<T>(filled<T>(v), _, rest, full);
         let view = values_cons<T>(filled<T>(v), v, rest, taken);
         _
     } else {
@@ -782,7 +782,7 @@ logic fn update_known<T: ?Discard>(old: Snap<Slot<T>>, x: Snap<T>, rest: List<Sn
             by logical::set_tail(x, values(rest), i, v, _);
         rewrite values(List::Cons(old, after)) => List::Cons(x, values(after)) by values_cons<T>(old, x, after, ok);
         rewrite values(after) => set(values(rest), logical::pred(i), v) by view;
-        let live: @(all_init(List::Cons(old, after))) = std::heap::cons_init<T>(old, _, after, _);
+        let live: @(all_init(List::Cons(old, after))) = cons_init<T>(old, _, after, _);
         _
     }
 }

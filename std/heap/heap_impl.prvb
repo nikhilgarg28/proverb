@@ -5112,7 +5112,7 @@ fn system_alloc(size: usize, align: usize) -> Option<(
         Some((a, n, al, ptr, fresh, h)) => {
             let at: @(same(cell_at(a.addr().blk, n, 0), a) === true) = _;
             let (born, claim) = adopt_system(a, n, al, fresh);
-            let origin = System::id();
+            let origin = <System as Allocator>::id();
             let bytes: Bytes<a, n> = Bytes { al, born, from: origin, at, claim };
             let facts = Bytes::parts(snap!(bytes));
             let ticket: Receipt<a, n> = Receipt { owner: origin, backing: 1 };

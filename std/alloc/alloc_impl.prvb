@@ -1,5 +1,7 @@
 // Allocation: the implementation of alloc.prvb.
 
+use std::heap::{system_alloc, system_free};
+
 struct AllocId {
     key: Nat,
 }
@@ -23,11 +25,11 @@ impl Allocator for System {
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)))
     {
-        std::heap::system_alloc(size, align)
+        system_alloc(size, align)
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id())) {
-        std::heap::system_free(raw)
+        system_free(raw)
     }
 }
 
