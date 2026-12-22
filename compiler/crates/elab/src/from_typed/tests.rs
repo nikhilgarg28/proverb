@@ -4113,3 +4113,26 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
         );
     }
 }
+
+#[test]
+fn semantic_equality_specializes_only_the_carrier_level() {
+    use c::tree::{app, c};
+    let d = logical_adt(false);
+    let mut env = Env::empty(64);
+    env.large_types.insert("Stake".into());
+    let tys = Types::new(&env, &d);
+    for (name, levels, raised) in [
+        ("Eq", vec![1], vec![2]),
+        ("Eq.refl", vec![1], vec![2]),
+        ("Eq.rec", vec![0, 1], vec![0, 2]),
+        ("Eq.rec", vec![1, 1], vec![1, 2]),
+        ("Other", vec![1], vec![1]),
+    ] {
+        for carrier in ["Stake", "Nat"] {
+            let mut term = app(c(name, &levels), c(carrier, &[]));
+            tys.specialize_large(&mut term, 16);
+            let expected = if carrier == "Stake" { &raised } else { &levels };
+            assert_eq!(term, app(c(name, expected), c(carrier, &[])));
+        }
+    }
+}

@@ -5187,35 +5187,7 @@ impl Types<'_> {
         // at its own proposition, which the body states where it stands
         // (`holes::written`): the search meets them under the same
         // binders, and the kernel checks what it finds (`elab.hole`).
-        let mut renamed = vec![];
-        for h in holes {
-            let procedure = super::holes::procedure(h.id);
-            let id = match &mut s.holes {
-                Some(here) => {
-                    if here.len() >= super::holes::LIMIT as usize {
-                        return unsupported(call.node, "too many proof slots in one declaration");
-                    }
-                    let id = super::holes::request(here.len() as u32, procedure);
-                    here.push(super::holes::Hole {
-                        id,
-                        node: call.node,
-                        callee: h.callee.clone(),
-                    });
-                    id
-                }
-                None => {
-                    let Some(n) = s.next_id else {
-                        return unsupported(
-                            call.node,
-                            "`unfold!` of a logic fn whose body has proofs to find",
-                        );
-                    };
-                    s.next_id = Some(n + 1);
-                    super::holes::request(n, procedure)
-                }
-            };
-            renamed.push((h.id, c::TmTree::Hole { id }));
-        }
+        let renamed = Self::fresh_proof_slots(call.node, s, holes)?;
         let filled;
         let value = if renamed.is_empty() {
             value
@@ -5887,6 +5859,67 @@ impl Types<'_> {
         witness.specialize(path, generic.iter()).map(Some)
     }
 
+    // Each opening gets its own requests in the caller. Reusing callee
+    // IDs can identify unrelated proofs at two different instantiations.
+    fn fresh_proof_slots(
+        node: t::NodeId,
+        s: &mut Scope,
+        holes: &[super::holes::Hole],
+    ) -> R<Vec<(u32, c::TmTree)>> {
+        let mut renamed = vec![];
+        for h in holes {
+            let index = match (&s.holes, s.next_id) {
+                (Some(here), _) => here.len(),
+                (None, Some(n)) => n as usize,
+                (None, None) => {
+                    return unsupported(
+                        node,
+                        "a logic fn whose proofs have no enclosing proof scope",
+                    );
+                }
+            };
+            if index >= super::holes::LIMIT as usize {
+                return unsupported(node, "too many proof slots in one declaration");
+            }
+            let id = if super::holes::is_written(h.id) {
+                super::holes::written_proof(index as u32)
+            } else {
+                super::holes::request(index as u32, super::holes::procedure(h.id))
+            };
+            if let Some(here) = &mut s.holes {
+                here.push(super::holes::Hole {
+                    id,
+                    node,
+                    callee: h.callee.clone(),
+                });
+            } else {
+                s.next_id = Some(index as u32 + 1);
+            }
+            renamed.push((h.id, c::TmTree::Hole { id }));
+        }
+        Ok(renamed)
+    }
+
+    fn specialized_lambda<'b>(
+        mut ty: c::TmTree,
+        mut value: c::TmTree,
+        args: impl IntoIterator<Item = &'b c::TmTree>,
+    ) -> Option<c::TmTree> {
+        use c::TmTree as T;
+        for arg in args {
+            let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
+                return None;
+            };
+            ty = super::holes::instantiate(&cod, arg);
+            value = super::holes::instantiate(&body, arg);
+        }
+        Some(T::LetE {
+            ty: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(T::Bound { i: 0 }),
+        })
+    }
+
     // Specialize the generic prefix only. A semantic record cannot be passed
     // to a small universe binder. Re-check the specialized lambda at its
     // specialized signature, retaining every value and proof application.
@@ -5948,25 +5981,31 @@ impl Types<'_> {
                     && def.fuel.is_none()
                     && def.holes.is_empty()
                 {
-                    let mut ty = def.ty.clone();
-                    let mut value = def.value.clone();
-                    for arg in &args[..n] {
-                        let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
-                            return;
-                        };
-                        ty = super::holes::instantiate(&cod, arg);
-                        value = super::holes::instantiate(&body, arg);
-                    }
-                    let f = T::LetE {
-                        ty: Box::new(ty),
-                        value: Box::new(value),
-                        body: Box::new(T::Bound { i: 0 }),
+                    let Some(f) = Self::specialized_lambda(
+                        def.ty.clone(),
+                        def.value.clone(),
+                        args[..n].iter().copied(),
+                    ) else {
+                        return;
                     };
                     *term = t_::apps(f, args[n..].iter().copied().cloned());
                     self.specialize_large(term, fuel - 1);
                     return;
                 }
             }
+        }
+        // The generic body was lowered with a small carrier. When it
+        // becomes a semantic record, equality and its eliminator must
+        // use the carrier's new universe. Leave the motive level alone.
+        if let T::App { f, a } = term
+            && let T::Const { name, levels } = &mut **f
+            && matches!(
+                (name.as_str(), levels.as_slice()),
+                ("Eq" | "Eq.refl", [1]) | ("Eq.rec", [_, 1])
+            )
+            && self.env.large(a)
+        {
+            *levels.last_mut().unwrap() = 2;
         }
         match term {
             T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
@@ -6156,11 +6195,43 @@ impl Types<'_> {
             ));
         }
         if needs.is_empty() {
-            let mut call = Self::call_at(f, args, result);
-            if generic.iter().any(|a| self.env.large(a)) {
-                if self.definition(path).is_none() {
+            let large = generic.iter().any(|a| self.env.large(a));
+            let mut call = if large {
+                let Some(def) = self.definition(path) else {
                     return unsupported(e.node, "a semantic specialization before its definition");
+                };
+                if !def.holes.is_empty()
+                    && !def.elided
+                    && !def.opaque
+                    && !def.recursive
+                    && def.fuel.is_none()
+                {
+                    // Only a call site has a scope in which to register the
+                    // callee's proof obligations. Keep the complete body and
+                    // signature for the kernel, including every proof argument.
+                    let n = self.own_generic_vars(path).len();
+                    if n == 0 || n > args.len() {
+                        return unsupported(e.node, "an incomplete semantic generic prefix");
+                    }
+                    let renamed = Self::fresh_proof_slots(e.node, s, &def.holes)?;
+                    let Some(lambda) = Self::specialized_lambda(
+                        def.ty.fill(&renamed),
+                        def.value.fill(&renamed),
+                        &args[..n],
+                    ) else {
+                        return unsupported(
+                            e.node,
+                            "a semantic helper without its generic binders",
+                        );
+                    };
+                    Self::call_at(lambda, args.into_iter().skip(n).collect(), result)
+                } else {
+                    Self::call_at(f, args, result)
                 }
+            } else {
+                Self::call_at(f, args, result)
+            };
+            if large {
                 self.specialize_large(&mut call, 16);
             }
             return Ok(call);
@@ -8701,5 +8772,55 @@ mod model_tests {
             let actual = finite_models(&models.iter().collect::<Vec<_>>());
             assert_eq!(actual, expected, "edges: {mask:09b}");
         }
+    }
+}
+
+#[cfg(test)]
+mod specialization_tests {
+    use super::super::holes;
+    use super::*;
+
+    #[test]
+    fn opening_twice_separates_requests_and_preserves_proof_modes() {
+        let mut scope = Scope::new(&[], &[], &[]);
+        scope.holes = Some(vec![]);
+        let linear = |i| holes::request(i, Some(t::Procedure::Linear));
+        let requests = [linear(0), holes::written_proof(1)].map(|id| holes::Hole {
+            id,
+            node: t::NodeId(1),
+            callee: "helper".into(),
+        });
+        for offset in [0, 2] {
+            let node = t::NodeId(10 + offset);
+            let slots = Types::fresh_proof_slots(node, &mut scope, &requests).unwrap();
+            for (i, id) in [linear(offset), holes::written_proof(offset + 1)]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(slots[i], (requests[i].id, c::TmTree::Hole { id }));
+                let h = &scope.holes.as_ref().unwrap()[offset as usize + i];
+                assert_eq!((h.id, h.node), (id, node));
+            }
+        }
+        let mut body = Scope::in_body(&[], &[], holes::LIMIT);
+        assert!(Types::fresh_proof_slots(t::NodeId(2), &mut body, &requests).is_err());
+    }
+
+    #[test]
+    fn specialization_keeps_the_signature_and_open_proof_under_the_value_binder() {
+        use c::tree::{bound, lam, pi, var};
+        let ty = pi(var("type"), pi(bound(0), bound(1)));
+        let hole = c::TmTree::Hole { id: 17 };
+        let value = lam(var("type"), lam(bound(0), hole.clone()));
+        let arg = var("stake");
+        assert_eq!(
+            Types::specialized_lambda(ty.clone(), value.clone(), [&arg]),
+            Some(c::TmTree::LetE {
+                ty: Box::new(pi(arg.clone(), arg.clone())),
+                value: Box::new(lam(arg.clone(), hole)),
+                body: Box::new(bound(0)),
+            })
+        );
+        assert!(Types::specialized_lambda(ty, value, [&arg, &arg, &arg]).is_none());
     }
 }
