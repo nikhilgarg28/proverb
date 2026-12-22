@@ -206,3 +206,40 @@ pub logic fn view_length<T: Logical + Copy>(
     bound: @(hi <= length(xs)),
 ) -> @(length(drop_list(lo, take_list(hi, xs))) + lo === hi);
 ```
+
+## Reading and rejoining a split
+
+Taking a prefix keeps the original indices. Dropping a prefix shifts an
+index by the cut. Both laws take the read proofs explicitly. Taking a
+list's full length is the identity.
+
+`join_at(a, x, b)` concatenates the left snapshots, one pivot and the
+right snapshots, in that order. The split law recovers the input at
+any valid pivot. Its explicit upper bound can be a saved length.
+
+```
+pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(take_list(i, xs)))|
+            forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
+);
+
+pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(drop_list(i, xs)))|
+            forall |b: @(k + i < length(xs))|
+                read_at(drop_list(i, xs), k, h) === read_at(xs, k + i, b)
+);
+
+pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X>;
+
+pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs);
+
+pub logic fn join_at_split<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    n: Nat,
+    h: @(i < length(xs)),
+    size: @(length(xs) === n),
+) -> @(join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(n, xs))) === xs);
+```

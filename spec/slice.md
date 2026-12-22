@@ -1210,6 +1210,136 @@ pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Ne
     )
 ```
 
+## Selection
+
+The caller proves the zero-based rank is in bounds. All three accessors
+return exclusive loans of the prefix, pivot and suffix. Their snapshots
+in that order form a permutation of the input. Natural selection proves
+that each element on the left is at most the pivot and each element on
+the right is at least the pivot. Equal elements may occur on either side.
+The contract leaves the order within each side unspecified.
+
+A comparator is consumed by value so the result borrows only the slice.
+The key variant uses the same unit-permission mapper as sorting and
+requires copyable elements. Neither callback interface certifies an
+ordering relation. These two variants guarantee the partition sizes,
+permutation and restoration even for inconsistent callbacks.
+
+On release, `selection_write` starts with the permuted snapshots. It
+overwrites the first `i` positions from `a`, writes `x` at `i` and
+overwrites the next `count` positions from `b`. As with splice, each
+overwrite takes at most the requested number of supplied elements and
+preserves the parent length.
+
+```proverb
+pub logic fn selection_write<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    count: Nat,
+    a: List<X>,
+    x: X,
+    b: List<X>,
+) -> List<X>;
+```
+
+The implementation currently sorts in place before splitting. It uses
+constant auxiliary storage and takes quadratic time in the worst case.
+Rust's linear selection bound remains a performance gap. The Rust oracle
+checks all 90 valid ranks across prefixes of six arrays for each of the
+three variants. It compares keys for tied payloads, normalizes the order
+within partitions and exercises writes through all three loans.
+
+```
+pub fn select_nth_unstable<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(a[k], x)),
+        @(forall |k: Nat| k < b.len() ==> <ModelOf<T> as TotalOrder>::le(x, b[k])),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+
+pub fn select_nth_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(
+    s: &mut [T],
+    i: usize,
+    cmp: F,
+) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+
+pub fn select_nth_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    i: usize,
+    key: F,
+) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    needs(@(i < s.len()))
+    gives(
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+        @(
+            permutation(
+                snapshots<T>(snap!(s)),
+                join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+            )
+        ),
+        @(final!(s).len() === s.len()),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === selection_write(
+                    join_at(snapshots<T>(snap!(a)), snap!(x), snapshots<T>(snap!(b))),
+                    i,
+                    to_nat(s.len() - (i + 1)),
+                    snapshots<T>(snap!(final!(a))),
+                    snap!(final!(x)),
+                    snapshots<T>(snap!(final!(b))),
+                )
+        ),
+    )
+```
+
 ## Rust coverage and implementation order
 
 The split accessors `split_element_mut` and `split_around_mut` yield
@@ -1282,11 +1412,11 @@ derive selected output values directly from the public contracts.
 ### Parity inventory
 
 Of 96 stable safe general-purpose methods defined in Rust's core slice
-sources, 71 have equivalents under the conventions above. Swaps, reversal
+sources, 74 have equivalents under the conventions above. Swaps, reversal
 and rotations accept non-Copy elements. Filling still requires `Copy`.
 Eight return slices with exact lengths. Two more support whole-slice fixed
 widths through logical arguments.
-The other 15 are outstanding.
+The other 12 are outstanding.
 Count each method once, regardless of overloads or Proverb helpers.
 
 | Coverage or missing family | Count | Rust methods |
@@ -1304,7 +1434,7 @@ Count each method once, regardless of overloads or Proverb helpers.
 | Verified bulk writes | 7 | `swap_with_slice`, `rotate_left`, `rotate_right`, `copy_within`, `reverse`, `fill`, `copy_from_slice` |
 | Remaining bulk writes | 2 | `fill_with`, `clone_from_slice` |
 | Unstable sorting | 3 | `sort_unstable`, `sort_unstable_by`, `sort_unstable_by_key` |
-| Remaining selection | 3 | `select_nth_unstable`, `select_nth_unstable_by`, `select_nth_unstable_by_key` |
+| Selection | 3 | `select_nth_unstable`, `select_nth_unstable_by`, `select_nth_unstable_by_key` |
 | Rebinding a handle slot | 6 | `split_off`, `split_off_mut`, `split_off_first`, `split_off_first_mut`, `split_off_last`, `split_off_last_mut` |
 | Provenance and separation | 3 | `get_disjoint_mut`, `element_offset`, `subslice_range` |
 | Shape conversion | 2 | `as_flattened`, `as_flattened_mut` |
@@ -1348,8 +1478,8 @@ allocation-library methods. The latter include `sort`, `sort_by`,
 | P0 | Stronger iterator contracts | Relate yielded groups and the remaining view to the original contents. Express progress and restoration through the iterator interface. |
 | P1 | `from_ref`, `from_mut`, array views, fixed-size chunks and flattening | Borrow conversion, shape equality, stable returned descriptors and write-back for mutable views. |
 | P1 | Generated fill, clone | Track initialization and ownership of each replaced value. |
-| P1 | Ordering proofs | Connect comparisons to a logical order and certify sortedness and insertion points. |
-| P1 | Selection and deduplication | Partition proofs and disjoint mutable views. |
+| P1 | Ordering proofs | Relate user callbacks to logical ordering laws for comparison and key variants. |
+| P1 | Selection performance | Replace the full sort with linear-time partitioning while preserving the contracts. |
 | P2 | Cached-key sort, owned conversion, repeat, concatenation and join | Fallible allocation and initialized-prefix guarantees from the owning container. |
 | P2 | ASCII, UTF-8, float and SIMD specializations | Element-specific models, encoding and layout guarantees. |
 
