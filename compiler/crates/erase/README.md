@@ -22,6 +22,12 @@ never become pointer fields. General accessor bodies, arbitrary trusted
 accessor implementations, projected references beyond the represented
 place forms, and generic source elaboration remain unsupported.
 
+Shared tuple parameters receive one address per runtime leaf, in field
+order. A nested group keeps the original addresses, including repeated
+ones. A top-level unit takes no arguments, while a unit component keeps
+its slot. Calls, member thunks and function pointer types must all follow
+this convention. Exclusive tuples still split only at the outer level.
+
 Permission state and proof-field invariants are checked before erasure.
 Unit, empty structs, all-erased structs and arrays of zero-sized elements
 have no payload. The typed IR retains their logical component positions;

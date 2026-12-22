@@ -480,6 +480,12 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let l ← alloc cs
     pure (.at l T none)
   | .shr p | .mut p => place P fr p
+  | .group ps shape => do
+    let join := fun (bs : List Binding) => Binding.parts bs (.tuple (bs.map fun
+      | .at _ t _ | .parts _ t => t))
+    let some b := groupPlaces join shape (← ps.mapM (place P fr))
+      | stuck "invalid shared tuple shape"
+    pure b
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 

@@ -2510,6 +2510,16 @@ fn along(
         for _ in 0..eqs.len() {
             let mut again = false;
             for e in eqs {
+                // A generic contract can map an enum's payloads with
+                // explicit cases. At a concrete call this may be the
+                // caller's structural model by kernel conversion.
+                if let c::TmTree::App { a, .. } = &mut cur
+                    && matches!(&**a, c::TmTree::Cases { .. })
+                    && matches!(e.call, c::TmTree::Model { .. })
+                    && same(k, st, l, a, &e.call)
+                {
+                    **a = e.call.clone();
+                }
                 let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
                     continue;
                 };
@@ -3717,7 +3727,9 @@ fn case_value_of(
 /// about a value the program matched on states (a call's `gives`).
 fn model_of_var(t: &c::TmTree, x: &str) -> bool {
     match t {
-        c::TmTree::Model { t, .. } => matches!(&**t, c::TmTree::Var { x: y } if y == x),
+        c::TmTree::Model { t, .. } | c::TmTree::Cases { t, .. } => {
+            matches!(&**t, c::TmTree::Var { x: y } if y == x)
+        }
         c::TmTree::App { f, a } => model_of_var(f, x) || model_of_var(a, x),
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             model_of_var(domain, x) || model_of_var(body, x)
@@ -4998,7 +5010,7 @@ fn known_case(
 ) -> Option<c::TmTree> {
     let x = match scrutinee {
         c::TmTree::Var { x } => x,
-        c::TmTree::Model { t, .. } => match &**t {
+        c::TmTree::Model { t, .. } | c::TmTree::Cases { t, .. } => match &**t {
             c::TmTree::Var { x } => x,
             _ => return None,
         },
@@ -5651,7 +5663,9 @@ fn returned_match(
         let Some((rec, [1], args)) = spine(fact) else {
             continue;
         };
-        let Some(model @ T::Model { t, .. }) = args.last().copied() else {
+        // A generic enum maps its payloads with explicit cases. The
+        // resulting certificate is checked against the original goal.
+        let Some(model @ (T::Model { t, .. } | T::Cases { t, .. })) = args.last().copied() else {
             continue;
         };
         if !rec.ends_with(".rec") {
@@ -5672,10 +5686,10 @@ fn returned_match(
                 continue;
             };
             let new = beta_head(left.clone());
-            let T::Model { t: result, .. } = &new else {
+            let (T::Model { t: result, .. } | T::Cases { t: result, .. }) = &new else {
                 continue;
             };
-            if beta_head(right.clone()) != *model || new == *model {
+            if !same(k, st, l, &beta_head(right.clone()), model) || new == *model {
                 continue;
             }
             let pred = abstract_term(fact, model, 0)?;
