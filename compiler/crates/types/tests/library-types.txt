@@ -8690,321 +8690,329 @@ std/vec/vec_impl.prvb:
   40:26 y: Nat
   40:34 e: @(..)
   40:49 h: @(..)
-  45:22 c: Nat
-  45:30 cap: Nat
-  45:40 sz: Nat
-  45:49 size: Nat
-  45:60 n: Nat
-  46:5 eq: @(..)
-  46:23 product: @(..)
-  46:54 allocated: @(..)
-  54:33 xs: List<Snap<Slot<T>>>
-  54:58 ys: List<Snap<Slot<T>>>
-  55:5 same: @(..)
-  55:25 live: @(..)
-  61:25 c: Nat
-  61:33 sz: Nat
-  61:42 n: Nat
-  61:50 cap: @(..)
-  61:66 size: @(..)
-  62:5 area: @(..)
-  64:9 fits: @(..)
-  65:9 one: @(..)
-  66:9 zero: @(..)
-  70:22 c: Nat
-  70:30 sz: Nat
-  70:39 n: Nat
-  70:47 cap: @(..)
-  70:64 area: @(..)
-  78:20 c: Nat
-  78:28 sz: Nat
-  78:37 n: Nat
-  78:45 size: @(..)
-  78:64 area: @(..)
-  85:19 x: Loc
-  85:27 y: Loc
-  85:35 a: Loc
-  85:43 cast: @(..)
-  85:61 at: @(..)
-  92:41 xs: List<X>
-  92:54 n: Nat
-  93:5 size: @(..)
-  93:29 empty: @(..)
-  100:39 xs: List<X>
-  103:20 x: X
-  103:23 rest: List<X>
-  107:39 xs: List<X>
-  107:52 ys: List<X>
-  107:65 v: X
-  108:5 same: @(..)
-  108:25 free: @(..)
-  114:41 xs: List<X>
-  114:54 n: Nat
-  114:62 hole: X
-  115:5 zero: @(..)
-  115:23 empty: @(..)
-  117:9 whole: @(..)
-  154:30 l: List<Snap<Slot<T>>>
-  157:20 s: Snap<Slot<T>>
-  157:23 more: List<Snap<Slot<T>>>
-  158:24 v: Snap<T>
-  164:40 x: X
-  164:46 after: List<X>
-  164:62 before: List<X>
-  164:79 v: X
-  165:5 eq: @(..)
-  172:42 xs: List<X>
-  172:55 ys: List<X>
-  172:68 after: List<X>
-  172:84 before: List<X>
-  172:101 v: X
-  173:5 a: @(..)
-  173:25 b: @(..)
-  173:46 step: @(..)
-  181:38 s: Snap<Slot<T>>
-  181:56 after: List<Snap<Slot<T>>>
-  182:5 before: List<Snap<Slot<T>>>
-  182:34 v: Snap<T>
-  183:5 h: @(..)
-  184:5 eq: @(..)
-  189:20 x: Snap<T>
-  190:17 slot: Snap<Slot<T>>
-  191:17 same: @(..)
-  192:17 a: @(..)
-  193:17 b: @(..)
-  194:17 step: @(..)
-  204:35 xs: List<Snap<Slot<T>>>
-  204:60 last: Snap<Slot<T>>
-  204:81 v: Snap<T>
-  205:5 slot: @(..)
-  205:38 live: @(..)
-  219:20 s: Snap<Slot<T>>
-  219:23 rest: List<Snap<Slot<T>>>
-  220:17 ok: @(..)
-  221:17 ih: @(..)
-  231:35 s: Snap<Slot<T>>
-  231:53 rest: List<Snap<Slot<T>>>
-  232:5 h: @(..)
-  237:20 x: Snap<T>
-  238:17 slot: Snap<Slot<T>>
-  239:17 step: @(..)
-  240:17 size: @(..)
-  248:34 l: List<Snap<Slot<T>>>
-  248:58 h: @(..)
-  253:17 a: @(..)
-  254:17 b: @(..)
-  257:20 s: Snap<Slot<T>>
-  257:23 rest: List<Snap<Slot<T>>>
-  258:17 ok: @(..)
-  259:17 ih: @(..)
-  260:17 size: @(..)
-  261:17 step: @(..)
-  268:35 xs: List<Snap<Slot<T>>>
-  268:60 ys: List<Snap<Slot<T>>>
-  268:85 h: @(..)
-  275:39 xs: List<Snap<Slot<T>>>
-  275:64 ys: List<Snap<Slot<T>>>
-  275:89 x: Snap<T>
-  276:5 step: @(..)
-  276:70 full: @(..)
-  284:34 slots: List<Snap<Slot<T>>>
-  284:62 l: Nat
-  284:70 c: Nat
-  284:78 spare: Nat
-  285:5 count: @(..)
-  285:33 split: @(..)
-  286:5 full: @(..)
-  289:9 prefix: @(..)
-  290:9 live: @(..)
-  296:20 self: Snap<Vec<T, A>>
-  300:24 v: Snap<Vec<T, A>>
-  305:28 x: Snap<Vec<T, A>>
-  305:43 y: Snap<Vec<T, A>>
-  306:9 same: @(..)
-  314:18 v: Vec<T, A>
-  316:17 max: usize
-  317:17 zero: @(..)
-  320:17 zero: @(..)
-  325:28 cap: usize
-  325:44 v: Vec<T, A>
-  329:13 align: usize
-  330:13 pow2: @(..)
-  331:14 a: Loc
-  331:17 p: Ptr<u8>
-  331:20 bytes: Bytes<a, 0>
-  331:27 ticket: Receipt<a, 0>
-  332:13 capacity: Nat
-  333:13 capped: @(..)
-  334:13 size: @(..)
-  336:14 cells: Grants<T, a, capacity, FULL>
-  336:21 rest: Spent<a, 0>
-  337:13 init: @(..)
-  338:13 ptr: Ptr<T>
-  339:13 at: @(..)
-  340:13 split: @(..)
-  341:13 full: @(..)
-  342:13 empty: @(..)
-  343:13 sized: @(..)
-  344:13 carved: @(..)
-  345:13 from: @(..)
-  346:13 v: Vec<T, A>
-  351:13 length: @(..)
-  352:13 empty: @(..)
-  356:24 v: Snap<Vec<T, A>>
-  356:39 n: Nat
-  356:47 counted: @(..)
-  361:28 v: Snap<Vec<T, A>>
-  361:43 n: Nat
-  361:51 cap: Nat
-  361:61 counted: @(..)
-  361:84 fits: @(..)
-  368:13 self: Vec<T, A>, held by `&`
-  368:23 n: usize
-  369:13 me: Snap<Vec<T, A>>
-  370:13 length: @(..)
-  374:18 self: Vec<T, A>, held by `&`
-  374:28 n: usize
-  375:13 me: Snap<Vec<T, A>>
-  376:13 fits: @(..)
-  380:23 after: Snap<Vec<T, A>>
-  380:42 before: Snap<Vec<T, A>>
-  380:62 x: Snap<T>
-  381:9 step: @(..)
-  392:25 self: Vec<T, A>, held by `&mut`
-  392:35 ok: bool
-  393:22 alloc: A, held by `&mut`
-  402:13 me: Snap<Vec<T, A>>
-  403:13 fits: @(..)
-  404:13 counted: @(..)
-  405:13 capped: @(..)
-  406:13 room: @(..)
-  410:22 self: Vec<T, A>, held by `&mut`
-  410:28 x: T
-  410:38 r: Result<(), T>
-  411:22 alloc: A, held by `&mut`
-  417:25 y: Snap<T>
-  426:13 me: Snap<Vec<T, A>>
-  427:13 v: Snap<T>
-  428:13 i: usize
-  429:13 room: @(..)
-  430:13 counted: @(..)
-  431:13 capped: @(..)
-  432:13 fits: @(..)
-  433:13 len: usize
-  434:13 l: Nat
-  435:13 c: Nat
-  436:13 cells: Grants<T, self.a, self.c, FULL>
-  437:13 next: Vec<T, A>
-  443:13 added: @(..)
-  448:17 self: Vec<T, A>, held by `&mut`
-  448:27 r: Option<T>
-  452:26 x: Snap<T>
-  460:13 me: Snap<Vec<T, A>>
-  462:17 length: @(..)
-  463:17 empty: @(..)
-  466:13 len: usize
-  467:13 l: Nat
-  468:13 counted: @(..)
-  469:13 c: Nat
-  470:14 x: T
-  470:17 cells: Grants<T, self.a, self.c, FULL>
-  471:13 next: Vec<T, A>
-  477:13 removed: @(..)
-  482:12 self: Vec<T, A>, held by `&`
-  482:18 i: usize
-  482:32 e: T
-  489:20 self: Vec<T, A>, held by `&mut`
-  489:26 i: usize
-  489:40 e: T
-  499:15 self: Vec<T, A>
-  499:27 alloc: A, held by `&mut`
-  500:13 me: Snap<Vec<T, A>>
-  501:13 zero: @(..)
-  502:13 free: @(..)
-  503:19 ptr: Ptr<T>
-  503:27 _a: Loc
-  503:31 at: @(..)
-  503:35 cap: usize
-  503:43 _c: Nat
-  503:47 capped: @(..)
-  503:55 cells: Grants<T, _a, _c, FULL>
-  503:65 _n: Nat
-  504:13 sized: @(..)
-  504:20 rest: Spent<_a, _n>
-  504:26 carved: @(..)
-  504:34 ticket: Receipt<_a, _n>
-  504:42 from: @(..)
-  511:18 self: Vec<T, A>, held by `&mut`
-  511:28 ok: bool
-  512:22 alloc: A, held by `&mut`
-  522:22 c: usize
-  528:21 self: Vec<T, A>, held by `&mut`
-  528:27 cap: usize
-  528:43 ok: bool
-  529:22 alloc: A, held by `&mut`
-  535:14 size: usize
-  535:20 product: @(..)
-  535:31 size: usize
-  535:44 product: @(..)
-  537:18 s: usize
-  545:13 align: usize
-  546:13 pow2: @(..)
-  547:14 a: Loc
-  547:17 n: Nat
-  547:20 block: Raw<a, n>
-  547:27 h: @(..)
-  548:13 a: Loc
-  549:13 n: Nat
-  550:13 block: Raw<a, n>
-  551:13 h: @(..)
-  553:19 a: Loc
-  553:22 n: Nat
-  553:25 block: Raw<a, n>
-  553:32 h: @(..)
-  556:24 raw: Ptr<u8>
-  556:33 raw_at: @(..)
-  556:41 bytes: Bytes<a, n>
-  556:48 ticket: Receipt<a, n>
-  557:13 ptr: Ptr<T>
-  558:13 capacity: Nat
-  559:13 capped: @(..)
-  560:13 bytes_fit: @(..)
-  561:13 at: @(..)
-  562:14 fresh: Grants<T, a, capacity, FULL>
-  562:21 rest: Spent<a, n>
-  563:13 me: Snap<Vec<T, A>>
-  564:13 len: usize
-  565:13 l: Nat
-  566:13 spare: Nat
-  567:14 old: Grants<T, self.a, self.c, FULL>
-  567:19 cells: Grants<T, a, capacity, FULL>
-  568:13 same: @(..)
-  569:13 full: @(..)
-  571:13 sized: @(..)
-  572:13 v: Vec<T, A>
-  579:13 kept: @(..)
-  586:42 ptr: Ptr<T>
-  586:55 at: @(..)
-  586:79 cap: usize
-  586:91 cells: Grants<T, a, c, FULL>
-  586:121 rest: Spent<a, n>
-  586:140 ticket: Receipt<a, n>
-  587:9 capped: @(..)
-  587:31 sized: @(..)
-  587:69 from: @(..)
-  588:9 carved: @(..)
-  589:9 empty: @(..)
-  590:13 alloc: A, held by `&mut`
-  592:13 bytes: Bytes<a, n>
-  594:17 empty: @(..)
-  597:17 empty: @(..)
-  600:17 positive: @(..)
-  601:17 raw: Ptr<u8>
-  602:17 raw_at: @(..)
-  609:18 self: Vec<T, Global>, held by `&mut`
-  609:24 x: T
-  610:30 alloc: Global, held by `&mut`
-  626:19 self: Vec<T, A>, held by `&mut`
-  630:13 me: Snap<Vec<T, A>>
-  631:13 length: @(..)
-  632:13 empty: @(..)
+  45:21 l: Nat
+  45:29 c: Nat
+  45:37 i: Nat
+  45:45 cap: Nat
+  46:5 counted: @(..)
+  46:26 capped: @(..)
+  46:48 room: @(..)
+  53:12 i: usize
+  53:22 cap: usize
+  53:34 room: @(..)
+  53:56 n: usize
+  59:22 c: Nat
+  59:30 cap: Nat
+  59:40 sz: Nat
+  59:49 size: Nat
+  59:60 n: Nat
+  60:5 eq: @(..)
+  60:23 product: @(..)
+  60:54 allocated: @(..)
+  68:33 xs: List<Snap<Slot<T>>>
+  68:58 ys: List<Snap<Slot<T>>>
+  69:5 same: @(..)
+  69:25 live: @(..)
+  75:25 c: Nat
+  75:33 sz: Nat
+  75:42 n: Nat
+  75:50 cap: @(..)
+  75:66 size: @(..)
+  76:5 area: @(..)
+  78:9 fits: @(..)
+  79:9 one: @(..)
+  80:9 zero: @(..)
+  84:22 c: Nat
+  84:30 sz: Nat
+  84:39 n: Nat
+  84:47 cap: @(..)
+  84:64 area: @(..)
+  92:20 c: Nat
+  92:28 sz: Nat
+  92:37 n: Nat
+  92:45 size: @(..)
+  92:64 area: @(..)
+  99:19 x: Loc
+  99:27 y: Loc
+  99:35 a: Loc
+  99:43 cast: @(..)
+  99:61 at: @(..)
+  106:41 xs: List<X>
+  106:54 n: Nat
+  107:5 size: @(..)
+  107:29 empty: @(..)
+  114:39 xs: List<X>
+  117:20 x: X
+  117:23 rest: List<X>
+  121:39 xs: List<X>
+  121:52 ys: List<X>
+  121:65 v: X
+  122:5 same: @(..)
+  122:25 free: @(..)
+  128:41 xs: List<X>
+  128:54 n: Nat
+  128:62 hole: X
+  129:5 zero: @(..)
+  129:23 empty: @(..)
+  131:9 whole: @(..)
+  168:30 l: List<Snap<Slot<T>>>
+  171:20 s: Snap<Slot<T>>
+  171:23 more: List<Snap<Slot<T>>>
+  172:24 v: Snap<T>
+  178:40 x: X
+  178:46 after: List<X>
+  178:62 before: List<X>
+  178:79 v: X
+  179:5 eq: @(..)
+  186:42 xs: List<X>
+  186:55 ys: List<X>
+  186:68 after: List<X>
+  186:84 before: List<X>
+  186:101 v: X
+  187:5 a: @(..)
+  187:25 b: @(..)
+  187:46 step: @(..)
+  195:38 s: Snap<Slot<T>>
+  195:56 after: List<Snap<Slot<T>>>
+  196:5 before: List<Snap<Slot<T>>>
+  196:34 v: Snap<T>
+  197:5 h: @(..)
+  198:5 eq: @(..)
+  203:20 x: Snap<T>
+  204:17 slot: Snap<Slot<T>>
+  205:17 same: @(..)
+  206:17 a: @(..)
+  207:17 b: @(..)
+  208:17 step: @(..)
+  218:35 xs: List<Snap<Slot<T>>>
+  218:60 last: Snap<Slot<T>>
+  218:81 v: Snap<T>
+  219:5 slot: @(..)
+  219:38 live: @(..)
+  233:20 s: Snap<Slot<T>>
+  233:23 rest: List<Snap<Slot<T>>>
+  234:17 ok: @(..)
+  235:17 ih: @(..)
+  245:35 s: Snap<Slot<T>>
+  245:53 rest: List<Snap<Slot<T>>>
+  246:5 h: @(..)
+  251:20 x: Snap<T>
+  252:17 slot: Snap<Slot<T>>
+  253:17 step: @(..)
+  254:17 size: @(..)
+  262:34 l: List<Snap<Slot<T>>>
+  262:58 h: @(..)
+  267:17 a: @(..)
+  268:17 b: @(..)
+  271:20 s: Snap<Slot<T>>
+  271:23 rest: List<Snap<Slot<T>>>
+  272:17 ok: @(..)
+  273:17 ih: @(..)
+  274:17 size: @(..)
+  275:17 step: @(..)
+  282:35 xs: List<Snap<Slot<T>>>
+  282:60 ys: List<Snap<Slot<T>>>
+  282:85 h: @(..)
+  289:39 xs: List<Snap<Slot<T>>>
+  289:64 ys: List<Snap<Slot<T>>>
+  289:89 x: Snap<T>
+  290:5 step: @(..)
+  290:70 full: @(..)
+  298:34 slots: List<Snap<Slot<T>>>
+  298:62 l: Nat
+  298:70 c: Nat
+  298:78 spare: Nat
+  299:5 count: @(..)
+  299:33 split: @(..)
+  300:5 full: @(..)
+  303:9 prefix: @(..)
+  304:9 live: @(..)
+  310:20 self: Snap<Vec<T, A>>
+  314:24 v: Snap<Vec<T, A>>
+  319:28 x: Snap<Vec<T, A>>
+  319:43 y: Snap<Vec<T, A>>
+  320:9 same: @(..)
+  328:18 v: Vec<T, A>
+  330:17 max: usize
+  331:17 zero: @(..)
+  334:17 zero: @(..)
+  339:28 cap: usize
+  339:44 v: Vec<T, A>
+  343:13 align: usize
+  344:13 pow2: @(..)
+  345:14 a: Loc
+  345:17 p: Ptr<u8>
+  345:20 bytes: Bytes<a, 0>
+  345:27 ticket: Receipt<a, 0>
+  346:13 capacity: Nat
+  347:13 capped: @(..)
+  348:13 size: @(..)
+  350:14 cells: Grants<T, a, capacity, FULL>
+  350:21 rest: Spent<a, 0>
+  351:13 init: @(..)
+  352:13 ptr: Ptr<T>
+  353:13 at: @(..)
+  354:13 split: @(..)
+  355:13 full: @(..)
+  356:13 empty: @(..)
+  357:13 sized: @(..)
+  358:13 carved: @(..)
+  359:13 from: @(..)
+  360:13 v: Vec<T, A>
+  365:13 length: @(..)
+  366:13 empty: @(..)
+  370:24 v: Snap<Vec<T, A>>
+  370:39 n: Nat
+  370:47 counted: @(..)
+  375:28 v: Snap<Vec<T, A>>
+  375:43 n: Nat
+  375:51 cap: Nat
+  375:61 counted: @(..)
+  375:84 fits: @(..)
+  382:13 self: Vec<T, A>, held by `&`
+  382:23 n: usize
+  383:13 me: Snap<Vec<T, A>>
+  384:13 length: @(..)
+  388:18 self: Vec<T, A>, held by `&`
+  388:28 n: usize
+  389:13 me: Snap<Vec<T, A>>
+  390:13 fits: @(..)
+  394:23 after: Snap<Vec<T, A>>
+  394:42 before: Snap<Vec<T, A>>
+  394:62 x: Snap<T>
+  395:9 step: @(..)
+  406:25 self: Vec<T, A>, held by `&mut`
+  406:35 ok: bool
+  407:22 alloc: A, held by `&mut`
+  416:13 me: Snap<Vec<T, A>>
+  417:13 fits: @(..)
+  418:13 counted: @(..)
+  419:13 capped: @(..)
+  420:13 room: @(..)
+  424:22 self: Vec<T, A>, held by `&mut`
+  424:28 x: T
+  424:38 r: Result<(), T>
+  425:22 alloc: A, held by `&mut`
+  431:25 y: Snap<T>
+  440:13 me: Snap<Vec<T, A>>
+  441:13 v: Snap<T>
+  442:13 i: usize
+  443:13 room: @(..)
+  444:13 counted: @(..)
+  445:13 capped: @(..)
+  446:13 fits: @(..)
+  447:13 len: usize
+  448:13 l: Nat
+  449:13 cells: Grants<T, self.a, self.c, FULL>
+  450:13 next: Vec<T, A>
+  456:13 added: @(..)
+  461:17 self: Vec<T, A>, held by `&mut`
+  461:27 r: Option<T>
+  465:26 x: Snap<T>
+  473:13 me: Snap<Vec<T, A>>
+  475:17 length: @(..)
+  476:17 empty: @(..)
+  479:13 len: usize
+  480:13 l: Nat
+  481:13 counted: @(..)
+  482:14 x: T
+  482:17 cells: Grants<T, self.a, self.c, FULL>
+  483:13 next: Vec<T, A>
+  489:13 removed: @(..)
+  494:12 self: Vec<T, A>, held by `&`
+  494:18 i: usize
+  494:32 e: T
+  501:20 self: Vec<T, A>, held by `&mut`
+  501:26 i: usize
+  501:40 e: T
+  511:15 self: Vec<T, A>
+  511:27 alloc: A, held by `&mut`
+  512:13 me: Snap<Vec<T, A>>
+  513:13 zero: @(..)
+  514:13 free: @(..)
+  515:19 ptr: Ptr<T>
+  515:27 _a: Loc
+  515:31 at: @(..)
+  515:35 cap: usize
+  515:43 _c: Nat
+  515:47 capped: @(..)
+  515:55 cells: Grants<T, _a, _c, FULL>
+  515:65 _n: Nat
+  516:13 sized: @(..)
+  516:20 rest: Spent<_a, _n>
+  516:26 carved: @(..)
+  516:34 ticket: Receipt<_a, _n>
+  516:42 from: @(..)
+  523:18 self: Vec<T, A>, held by `&mut`
+  523:28 ok: bool
+  524:22 alloc: A, held by `&mut`
+  534:22 c: usize
+  540:21 self: Vec<T, A>, held by `&mut`
+  540:27 cap: usize
+  540:43 ok: bool
+  541:22 alloc: A, held by `&mut`
+  547:14 size: usize
+  547:20 product: @(..)
+  547:31 size: usize
+  547:44 product: @(..)
+  549:18 s: usize
+  557:13 align: usize
+  558:13 pow2: @(..)
+  559:14 a: Loc
+  559:17 n: Nat
+  559:20 block: Raw<a, n>
+  559:27 h: @(..)
+  560:13 a: Loc
+  561:13 n: Nat
+  562:13 block: Raw<a, n>
+  563:13 h: @(..)
+  565:19 a: Loc
+  565:22 n: Nat
+  565:25 block: Raw<a, n>
+  565:32 h: @(..)
+  568:24 raw: Ptr<u8>
+  568:33 raw_at: @(..)
+  568:41 bytes: Bytes<a, n>
+  568:48 ticket: Receipt<a, n>
+  569:13 ptr: Ptr<T>
+  570:13 capacity: Nat
+  571:13 capped: @(..)
+  572:13 bytes_fit: @(..)
+  573:13 at: @(..)
+  574:14 fresh: Grants<T, a, capacity, FULL>
+  574:21 rest: Spent<a, n>
+  575:13 me: Snap<Vec<T, A>>
+  576:13 len: usize
+  577:13 spare: Nat
+  578:14 old: Grants<T, self.a, self.c, FULL>
+  578:19 cells: Grants<T, a, capacity, FULL>
+  579:13 same: @(..)
+  580:13 full: @(..)
+  582:13 sized: @(..)
+  583:13 v: Vec<T, A>
+  590:13 kept: @(..)
+  597:42 ptr: Ptr<T>
+  597:55 at: @(..)
+  597:79 cap: usize
+  597:91 cells: Grants<T, a, c, FULL>
+  597:121 rest: Spent<a, n>
+  597:140 ticket: Receipt<a, n>
+  598:9 capped: @(..)
+  598:31 sized: @(..)
+  598:69 from: @(..)
+  599:9 carved: @(..)
+  600:9 empty: @(..)
+  601:13 alloc: A, held by `&mut`
+  603:13 bytes: Bytes<a, n>
+  605:17 empty: @(..)
+  608:17 empty: @(..)
+  611:17 positive: @(..)
+  612:17 raw: Ptr<u8>
+  613:17 raw_at: @(..)
+  620:18 self: Vec<T, Global>, held by `&mut`
+  620:24 x: T
+  621:30 alloc: Global, held by `&mut`
+  637:19 self: Vec<T, A>, held by `&mut`
+  641:13 me: Snap<Vec<T, A>>
+  642:13 length: @(..)
+  643:13 empty: @(..)

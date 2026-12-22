@@ -42,6 +42,20 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     h
 }
 
+logic fn spare_room(l: Nat, c: Nat, i: Nat, cap: Nat,
+    counted: @(l === i), capped: @(c === cap), room: @(l < c)) -> @(i < cap)
+{
+    rewrite i => l by logical::sym(counted);
+    rewrite cap => c by logical::sym(capped);
+    room
+}
+
+fn advance(i: usize, cap: usize, room: @(i < cap)) -> (n: usize)
+    gives(@(n === i + 1), @(n <= cap))
+{
+    i + 1
+}
+
 logic fn grown_bytes(c: Nat, cap: Nat, sz: Nat, size: Nat, n: Nat,
     eq: @(c === cap), product: @(size === cap * sz), allocated: @(n === size))
     -> @(c * sz === n)
@@ -429,14 +443,13 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let room: @(me.l < me.c) = _;
         let counted: @(me.l === i) = carry(me.counted);
         let capped: @(me.c === self.cap) = carry(me.capped);
-        let fits: @(i < self.cap) = _;
-        let len = i + 1;
+        let fits = spare_room(me.l, me.c, i, self.cap, counted, capped, room);
+        let len = advance(i, self.cap, fits);
         let l: Nat = me.l + 1;
-        let c: Nat = self.c;
         let cells = init_next(self.ptr, self.cells, i, me.l, x);
         let next = Vec {
             ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
-            l, counted: _, c, capped: me.capped, spare: logical::to_nat(c - l), split: _,
+            l, counted: _, c: me.c, capped: me.capped, spare: logical::to_nat(me.c - l), split: _,
             cells, full: _, empty: _, n: me.n, sized: me.sized,
             rest: self.rest, carved: me.carved, ticket: self.ticket, from: me.from,
         };
@@ -466,11 +479,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let len = self.len - 1;
         let l: Nat = as_count(len);
         let counted = count_eq(len);
-        let c: Nat = self.c;
         let (x, cells) = take_last(self.ptr, self.cells, len, l);
         let next = Vec {
             ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
-            l, counted, c, capped: me.capped, spare: logical::to_nat(c - l), split: _,
+            l, counted, c: me.c, capped: me.capped, spare: logical::to_nat(me.c - l), split: _,
             cells, full: _, empty: _, n: me.n, sized: me.sized,
             rest: self.rest, carved: me.carved, ticket: self.ticket, from: me.from,
         };
@@ -562,16 +574,15 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (fresh, rest) = bytes.into_grants<T>(capacity);
         let me = snap!(self);
         let len = self.len;
-        let l: Nat = self.l;
-        let spare: Nat = logical::to_nat(capacity - l);
-        let (old, cells) = relocate(self.ptr, ptr, len, l, self.cells, fresh);
-        let same: @(logical::take(cells.slots, l) === logical::take(me.cells.slots, l)) = _;
-        let full = same_live<T>(logical::take(cells.slots, l), logical::take(me.cells.slots, l), same, me.full);
+        let spare: Nat = logical::to_nat(capacity - me.l);
+        let (old, cells) = relocate(self.ptr, ptr, len, me.l, self.cells, fresh);
+        let same: @(logical::take(cells.slots, me.l) === logical::take(me.cells.slots, me.l)) = _;
+        let full = same_live<T>(logical::take(cells.slots, me.l), logical::take(me.cells.slots, me.l), same, me.full);
         Self::give_back(self.ptr, me.at, self.cap, old, self.rest, self.ticket, me.capped, me.sized, me.from, me.carved, _);
         let sized = logical::sym(bytes_fit);
         let v = Vec {
             ptr, a, at, len, cap, fits: _,
-            l, counted: me.counted, c: capacity, capped,
+            l: me.l, counted: me.counted, c: capacity, capped,
             spare, split: _,
             cells, full, empty: _, n, sized,
             rest, carved: _, ticket, from: _,
