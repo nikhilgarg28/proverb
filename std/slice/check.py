@@ -12,10 +12,20 @@ DRIVER = ROOT / "compiler/target/debug/proverb"
 # Ignore whitespace and the formatting of the opening brace only.
 spec = (ROOT / "spec/slice.md").read_text()
 source = (ROOT / "std/slice/slice.prvb").read_text()
-declared = "\n".join(re.findall(r"^```\n(.*?)^```", spec, re.M | re.S))
+blocks = re.findall(r"^```(\w*)\n(.*?)^```", spec, re.M | re.S)
+declared = "\n".join(body for language, body in blocks if not language)
 implemented = "\n".join(re.findall(r"^pub fn .*?(?=\s*\{\n    \S)", source, re.M | re.S))
 if not declared or declared.split() != implemented.split():
     sys.exit("spec/slice.md and std::slice signatures differ")
+
+# The sorting predicate and its proof interface use a separate code fence.
+ordering = re.search(r"^```proverb\n(pub trait SliceOrder.*?)^```", spec, re.M | re.S)
+order_trait = re.search(r"^pub trait SliceOrder.*?^}", source, re.M | re.S)
+laws = re.findall(r"^pub logic fn (?:permutation|preserve_permutation)<.*?(?= \{\n)", source, re.M | re.S)
+if not ordering or not order_trait or len(laws) != 2 or (
+    order_trait[0] + " " + " ".join(law + ";" for law in laws)
+).split() != ordering[1].split():
+    sys.exit("spec/slice.md and std::slice ordering contracts differ")
 
 index_spec = (ROOT / "spec/index.md").read_text()
 index_source = (ROOT / "std/ops.prvb").read_text()
@@ -377,6 +387,14 @@ REJECT = [
         }
         0
     }""",
+    "fn bad(s: &[u32], k: &u32) -> u32 { let (_ok,i) = binary_search(&s,&k); s[i] }",
+    "fn bad(s: &mut [u32]) gives(@(final!(s) === s)) { sort(&mut s); }",
+    """use std::slice::permutation;
+    fn bad(s: &mut [u32]) needs(@(0 < s.len()))
+        gives(@(permutation(snapshots<u32>(snap!(s)), snapshots<u32>(snap!(final!(s))))))
+    {
+        set(&mut s, 0, 12);
+    }""",
     "fn bad(s: &[u32], k: &u32) -> u32 { let (ok,i) = contains(&s,&k); s[i] }",
     "fn bad(s: &[u32], k: &u32) -> (i: usize) gives(@(i < s.len())) { position(&s,&k) }",
     "fn bad(s: &[u32], i: usize) -> usize { match_len_at(&s,&s,i) }",
@@ -416,11 +434,11 @@ def parity(tmp, stem="reference"):
     expected_rows = {
         "reference": 30, "mutable": 51, "views": 40, "search": 76,
         "updates": 42, "traversal": 45, "permutations": 133,
-        "overlap": 91, "fixed": 21,
+        "overlap": 91, "fixed": 21, "ordering": 102,
     }
     if len(rows) != expected_rows[stem]:
         sys.exit(f"incomplete Rust matrix for {stem}")
-    if stem in ("search", "permutations", "overlap", "fixed"):
+    if stem in ("search", "permutations", "overlap", "fixed", "ordering"):
         program = (ROOT / f"std/slice/{stem}.prvb.in").read_text()
         program += "\nfn main() -> u32 {\n"
         cases = [row.split(maxsplit=1) for row in rows]
@@ -454,6 +472,7 @@ def parity(tmp, stem="reference"):
 with tempfile.TemporaryDirectory() as tmp:
     case = Path(tmp) / "client.prvb"
     for name, program in [
+        ("Ordering and search", IMPORT + "\n" + parity(tmp, "ordering")),
         ("Fixed widths", IMPORT + "\n" + parity(tmp, "fixed")),
         ("Swaps and rotations", IMPORT + "\n" + parity(tmp, "permutations")),
         ("Overlapping copies", IMPORT + "\n" + parity(tmp, "overlap")),

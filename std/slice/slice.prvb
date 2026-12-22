@@ -476,6 +476,18 @@ pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
         @(final!(s)[j] === s[i]),
         @(!(i === j) ==> final!(s)[i] === s[j]),
         @(forall |k: Nat| k < s.len() ==> !(k === i) ==> !(k === j) ==> final!(s)[k] === s[k]),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === modify(
+                    modify(
+                        snapshots<T>(snap!(s)),
+                        i,
+                        |_x: Snap<T>| read_at(snapshots<T>(snap!(s)), j, hj),
+                    ),
+                    j,
+                    |_y: Snap<T>| read_at(snapshots<T>(snap!(s)), i, hi),
+                )
+        ),
     )
 {
     let x = s[i];
@@ -495,6 +507,7 @@ pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
             congr(same_cell(mid, model!(j), vx, mj, last), |v: Snap<T>| T::model(v)),
             swapped_first(old, model!(i), vy, model!(j), vx, hi, |v: Snap<T>| T::model(v)),
             swapped_others(old, model!(i), vy, model!(j), vx, |v: Snap<T>| T::model(v)),
+            _,
         )
 }
 
@@ -3444,4 +3457,460 @@ pub fn fixed_view_mut<T: ?Discard, n: Nat>(s: &mut [T], start: usize, end: usize
         view_length(xs, model!(start), model!(end), _, _);
     let exact: @(length(drop_list(start, take_list(end, xs))) === n) = _;
     s[start..end]
+}
+
+// Sorting preserves every predicate closed under exchanging two valid
+// positions. The predicates range over snapshots, including duplicates.
+pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+            )
+                ==> p(xs)
+}
+
+// Expose the elimination rule without opening the body at a call site.
+pub logic fn preserve_permutation<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    prior: @(permutation(orig, xs)),
+) -> @(
+    forall |p: List<X> -> Prop|
+        p(orig)
+            ==> (
+                forall |zs: List<X>, u: Nat, v: Nat|
+                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                        p(zs)
+                            ==> p(
+                                modify(
+                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                    v,
+                                    |_y: X| read_at(zs, u, hu),
+                                ),
+                            )
+            )
+                ==> p(xs)
+) {
+    subst(prove!(permutation(orig, xs) === unfold!(permutation(orig, xs))), |q: Prop| q, prior)
+}
+
+logic fn conclude_permutation<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    h: @(
+        forall |p: List<X> -> Prop|
+            p(orig)
+                ==> (
+                    forall |zs: List<X>, u: Nat, v: Nat|
+                        forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                            p(zs)
+                                ==> p(
+                                    modify(
+                                        modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                        v,
+                                        |_y: X| read_at(zs, u, hu),
+                                    ),
+                                )
+                )
+                    ==> p(xs)
+    ),
+) -> @(permutation(orig, xs)) {
+    subst(sym(prove!(permutation(orig, xs) === unfold!(permutation(orig, xs)))), |q: Prop| q, h)
+}
+
+logic fn unchanged<X: Logical + Copy>(xs: List<X>) -> @(permutation(xs, xs)) {
+    rewrite permutation(xs, xs)
+        => unfold!(permutation(xs, xs))
+        by prove!(permutation(xs, xs) === unfold!(permutation(xs, xs)));
+    |_p, h, _step| h
+}
+
+logic fn apply_invariant<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    p: List<X> -> Prop,
+    h: @(p(xs)),
+    step: @(
+        forall |zs: List<X>, u: Nat, v: Nat|
+            forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                p(zs)
+                    ==> p(
+                        modify(
+                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                            v,
+                            |_y: X| read_at(zs, u, hu),
+                        ),
+                    )
+    ),
+) -> @(p(modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a)))) {
+    step(xs, i, j, a, b, h)
+}
+
+logic fn apply_swap<X: Logical + Copy>(
+    orig: List<X>,
+    xs: List<X>,
+    i: Nat,
+    j: Nat,
+    a: @(i < length(xs)),
+    b: @(j < length(xs)),
+    prior: @(permutation(orig, xs)),
+) -> @(
+    permutation(
+        orig,
+        modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a)),
+    )
+) {
+    let result = modify(modify(xs, i, |_x: X| read_at(xs, j, b)), j, |_y: X| read_at(xs, i, a));
+    let expanded: @(
+        forall |p: List<X> -> Prop|
+            p(orig)
+                ==> (
+                    forall |zs: List<X>, u: Nat, v: Nat|
+                        forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
+                            p(zs)
+                                ==> p(
+                                    modify(
+                                        modify(zs, u, |_x: X| read_at(zs, v, hv)),
+                                        v,
+                                        |_y: X| read_at(zs, u, hu),
+                                    ),
+                                )
+                )
+                    ==> p(xs)
+    ) =
+        preserve_permutation(orig, xs, prior);
+    conclude_permutation(
+        orig,
+        result,
+        |p, h, step| apply_invariant(xs, i, j, a, b, p, expanded(p, h, step), step),
+    )
+}
+
+use std::iter::{Predicate, Compare, Mapper};
+use std::cmp::Ordering;
+
+// Check the offset before adding it. This gives both endpoint bounds
+// even without a lemma about the quotient of unsigned division.
+fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m), @(m < hi)) {
+    let half = (hi - lo) / 2usize;
+    if half < hi - lo {
+        return lo + half;
+    }
+    lo
+}
+
+pub fn partition_point<T, F: Predicate<T, Needs = ()>>(s: &[T], predicate: &mut F) -> (i: usize)
+    gives(@(i <= s.len()))
+{
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    let mut left: @(lo <= s.len()) = _;
+    let mut right: @(hi <= s.len()) = _;
+    while lo < hi {
+        let m = middle(lo, hi);
+        if predicate.test(&s[m]) {
+            lo = m + 1;
+            left = _;
+        } else {
+            hi = m;
+            right = _;
+        }
+    }
+    lo
+}
+
+pub fn is_sorted<T: PartialOrd>(s: &[T]) -> (ok: bool) gives(@(!ok ==> 1 < s.len())) {
+    let mut i = 1usize;
+    let mut pos: @(0 < i) = _;
+    while i < s.len() {
+        if !(s[i - 1] <= s[i]) {
+            return false;
+        }
+        i += 1;
+        pos = _;
+    }
+    true
+}
+
+pub fn is_sorted_by<T: Copy, F: Compare<T, Output = bool>>(s: &[T], compare: &mut F) -> (ok: bool)
+    gives(@(!ok ==> 1 < s.len()))
+{
+    let mut i = 1usize;
+    let mut pos: @(0 < i) = _;
+    while i < s.len() {
+        if !compare.before(s[i - 1], s[i]) {
+            return false;
+        }
+        i += 1;
+        pos = _;
+    }
+    true
+}
+
+pub fn is_sorted_by_key<T: Copy, K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &[T],
+    key: &mut F,
+) -> (ok: bool)
+    gives(@(!ok ==> 1 < s.len()))
+{
+    if s.len() == 0 {
+        return true;
+    }
+    let mut a = key.apply(s[0]);
+    let mut i = 1usize;
+    let mut pos: @(0 < i) = _;
+    while i < s.len() {
+        let b = key.apply(s[i]);
+        if !a.le(&b) {
+            return false;
+        }
+        a = b;
+        i += 1;
+        pos = _;
+    }
+    true
+}
+
+// Seek the first greater element. Its predecessor is the last possible
+// match. Check equality separately to give callers a usable witness.
+pub fn binary_search<T: Ord + PartialEq>(s: &[T], key: &T) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()), @(found ==> i < s.len() ==> s[i] == key))
+{
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    let mut left: @(lo <= s.len()) = _;
+    let mut right: @(hi <= s.len()) = _;
+    while lo < hi {
+        let m = middle(lo, hi);
+        let greater = match key.cmp(&s[m]) {
+            Ordering::Less => true,
+            _ => false,
+        };
+        if greater {
+            hi = m;
+            right = _;
+        } else {
+            lo = m + 1;
+            left = _;
+        }
+    }
+    if 0 < lo {
+        let i = lo - 1;
+        let same = s[i] == key;
+        if same {
+            return (true, i);
+        }
+    }
+    (false, lo)
+}
+
+pub fn binary_search_by<T: Copy, F: Mapper<T, Output = Ordering, Needs = ()>>(
+    s: &[T],
+    compare: &mut F,
+) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()))
+{
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    let mut left: @(lo <= s.len()) = _;
+    let mut right: @(hi <= s.len()) = _;
+    while lo < hi {
+        let m = middle(lo, hi);
+        let greater = match compare.apply(s[m]) {
+            Ordering::Greater => true,
+            _ => false,
+        };
+        if greater {
+            hi = m;
+            right = _;
+        } else {
+            lo = m + 1;
+            left = _;
+        }
+    }
+    if 0 < lo {
+        let i = lo - 1;
+        let same = match compare.apply(s[i]) {
+            Ordering::Equal => true,
+            _ => false,
+        };
+        if same {
+            return (true, i);
+        }
+    }
+    (false, lo)
+}
+
+pub fn binary_search_by_key<T: Copy, K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &[T],
+    key: &K,
+    extract: &mut F,
+) -> (found: bool, i: usize)
+    gives(@(i <= s.len()), @(found ==> i < s.len()))
+{
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    let mut left: @(lo <= s.len()) = _;
+    let mut right: @(hi <= s.len()) = _;
+    while lo < hi {
+        let m = middle(lo, hi);
+        let value = extract.apply(s[m]);
+        let greater = match key.cmp(&value) {
+            Ordering::Less => true,
+            _ => false,
+        };
+        if greater {
+            hi = m;
+            right = _;
+        } else {
+            lo = m + 1;
+            left = _;
+        }
+    }
+    if 0 < lo {
+        let i = lo - 1;
+        let value = extract.apply(s[i]);
+        if value == key {
+            return (true, i);
+        }
+    }
+    (false, lo)
+}
+
+pub trait SliceOrder<T: ?Discard> {
+    fn compare(&mut self, a: &T, b: &T) -> Ordering;
+}
+
+struct Natural<T> {}
+
+impl<T: Ord> SliceOrder<T> for Natural<T> {
+    fn compare(&mut self, x: &T, y: &T) -> Ordering {
+        x.cmp(&y)
+    }
+}
+
+pub fn sort<T: Copy + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    let mut natural: Natural<T> = Natural {};
+    sort_by(&mut s, &mut natural)
+}
+
+// Insert by adjacent exchanges. Equal keys never cross.
+pub fn sort_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    let original: List<Snap<T>> = snapshots<T>(snap!(s));
+    let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = unchanged(original);
+    let n = s.len();
+    let mut i = 1usize;
+    let mut size: @(s.len() === n) = _;
+    while i < n {
+        let mut j = i;
+        let mut valid: @(j < n) = _;
+        while j > 0 {
+            let prev = j - 1;
+            let less = match compare.compare(&s[j], &s[prev]) {
+                Ordering::Less => true,
+                _ => false,
+            };
+            if less {
+                let before: List<Snap<T>> = snapshots<T>(snap!(s));
+                let a: @(j < s.len()) = _;
+                let b: @(prev < s.len()) = _;
+                swap(&mut s, j, prev);
+                let after: List<Snap<T>> = snapshots<T>(snap!(s));
+                let changed = apply_swap(original, before, model!(j), model!(prev), a, b, perm);
+                let exact: @(
+                    after
+                        === modify(
+                            modify(before, j, |_x: Snap<T>| read_at(before, prev, b)),
+                            prev,
+                            |_y: Snap<T>| read_at(before, j, a),
+                        )
+                ) = _;
+                perm = subst(sym(exact), |l: List<Snap<T>>| permutation(original, l), changed);
+                size = _;
+                j = prev;
+                valid = _;
+            } else {
+                break;
+            }
+        }
+        i += 1;
+    }
+}
+
+struct ByKey<T, K, F> {
+    extract: F,
+}
+
+impl<T: Copy, K: Ord, F: Mapper<T, Output = K, Needs = ()>> SliceOrder<T> for ByKey<T, K, F> {
+    fn compare(&mut self, x: &T, y: &T) -> Ordering {
+        let a = self.extract.apply(x);
+        let b = self.extract.apply(y);
+        a.cmp(&b)
+    }
+}
+
+pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    key: F,
+)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    let mut order: ByKey<T, K, F> = ByKey { extract: key };
+    sort_by(&mut s, &mut order)
+}
+
+pub fn sort_unstable<T: Copy + Model + Ord>(s: &mut [T])
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    sort(&mut s)
+}
+
+pub fn sort_unstable_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    sort_by(&mut s, &mut compare)
+}
+
+pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    s: &mut [T],
+    key: F,
+)
+    gives(
+        @(final!(s).len() === s.len()),
+        @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
+    )
+{
+    sort_by_key(&mut s, key)
 }

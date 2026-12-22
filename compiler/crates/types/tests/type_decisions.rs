@@ -79,7 +79,9 @@ fn operators_retain_only_their_selected_dictionaries() {
             .sigs
             .fns
             .iter()
-            .position(|f| f.name == function)
+            .position(|f| {
+                f.name == function && resolved.world.file(f.file).path == "example/main.prvb"
+            })
             .unwrap();
         typed.bodies[index].as_ref().unwrap()
     };
