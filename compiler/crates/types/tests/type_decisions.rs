@@ -354,6 +354,14 @@ fn comparison_uses_the_actual_library_impl_bounds() {
     // the equality trait and `Option` are declared in `foundation`
     // (RFC 0085); an empty `std` stands beside it
     let library = PackageSource {
+        layout: proverb_resolve::package::Layout::Fixture(
+            [
+                ("marker/mod.prvb".into(), vec!["marker".into()]),
+                ("cmp/cmp.prvb".into(), vec!["cmp".into()]),
+                ("option/option.prvb".into(), vec!["option".into()]),
+            ]
+            .into(),
+        ),
         name: "foundation".into(),
         standard: true,
         shown_under: String::new(),
@@ -384,6 +392,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
     for (payload, allowed) in [("Token", true), ("bool", false)] {
         let mut sources = vec![
             PackageSource {
+                layout: Default::default(),
                 name: "std".into(),
                 standard: true,
                 shown_under: String::new(),

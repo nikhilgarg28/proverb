@@ -4,23 +4,30 @@ The crate `std` (`mod.std`), in Proverb. Its design is
 [design/standard-library.md](../design/standard-library.md); which of its
 names need no import is the table of `mod.prelude`.
 
+## Source layout
+
+Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
+in `std/<module>.prvb`. The generator keeps `prim.template` and
+`range.template` beside their generated files. The two blocks of
+`std::iter` share a directory and have explicit paths in the crate root.
+
 ## What is here
 
 | Module | Holds |
 |---|---|
 | `option`, `result` | `Option` and `Result`, with the methods the specification uses |
-| `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
+| `marker` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
-| `prim` | The methods of the integer types, one file per type |
+| `prim` | Integer methods generated from `prim.template` |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
-| [`mem`](mem/mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
-| [`heap`](heap/heap.prvb), [`alloc`](alloc/alloc.prvb) | Typed cells and runs, allocation, carving and return |
-| [`boxed`](boxed/boxed.prvb), [`vec`](vec/vec.prvb) | Linear containers, mutable access and storage reuse |
+| [`mem`](mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
+| [`heap`](heap/heap.prvb), [`alloc`](alloc.prvb) | Typed cells and runs, allocation, carving and return |
+| [`boxed`](boxed.prvb), [`vec`](vec.prvb) | Linear containers, mutable access and storage reuse |
 | `text`, `hash`, `fmt` | Planned modules |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
@@ -33,7 +40,7 @@ programs import them from where they will be.
 
 ## Converting values and reusing storage
 
-[`std::mem::representation`](mem/representation.prvb) supplies
+[`std::mem::representation`](representation.prvb) supplies
 `convert<R, T, U>(x)`. The caller proves
 `U::accepts(T::encoded(snap!(x)))`. A type can expose a lemma or a
 constructor that discharges this from a simpler precondition. The
@@ -150,13 +157,13 @@ and requires its own guarantee on each component.
   specification states no contract yet, the declaration has none, and the
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
-- **Generated files.** `cargo xtask std` generates the `prim.prvb` module and
-  the per-integer files used by loose-source tools from `prim/int.template`.
+- **Generated files.** `cargo xtask std` generates the `prim.prvb` module
+  from `prim.template`.
   Edit the template; `cargo xtask check` checks the generated files.
 - **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
   follow its module declarations. The primitive inherent implementations
   share the `std::prim` module. `proverb typecheck --std std` checks
-  the on-disk library through the loose-source compatibility path.
+  the on-disk library using the same declarations.
 - **Checked.** `cargo test -p proverb-types` parses, resolves and type
   checks the package, and fails on any error; `cargo test -p
   proverb-resolve` fails if a name of the prelude is missing.
@@ -265,3 +272,18 @@ Frontend checks are not verification of these generic implementations.
 Checked unbounded-arity tuple implementation generation and all generic
 conversion pairs still require the generic-core/RFC 0003 streams. These
 gaps remain open in the reconciliation task and std-library issue.
+
+## Unit tests
+
+Run `proverb test --std` from the checkout. To keep test sources out of
+the embedded library, declare a separate file from its parent module.
+
+```proverb
+#[cfg(test)]
+mod tests;
+```
+
+Put ordinary `#[test]` functions in that file. See
+[test/tests.prvb](test/tests.prvb). Only files selected from `lib.prvb`
+with tests disabled are embedded. Inline test text in a production
+file would still be part of that file.

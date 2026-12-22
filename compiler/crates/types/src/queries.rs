@@ -1978,6 +1978,7 @@ mod tests {
     }
     fn queries(text: &str, names: &[&str], verify_shared: bool) -> Vec<Result<Kind>> {
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
@@ -2058,6 +2059,7 @@ mod tests {
             text.push_str(&format!("struct R{i} {{}} impl Family for R{i} {{}} "));
         }
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
@@ -2207,6 +2209,7 @@ mod tests {
         // value indices on a type that takes none are refused where they
         // are written, before any candidate is resolved
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),

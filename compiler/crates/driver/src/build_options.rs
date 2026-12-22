@@ -22,7 +22,6 @@ Over it, the least recently used results are removed.
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
-  --loose                     read explicitly selected legacy source directories
   --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
@@ -115,7 +114,6 @@ pub struct Options {
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
     pub default_source_path: bool,
-    pub loose: bool,
     pub manifest: Option<PathBuf>,
     pub locked: bool,
     pub offline: bool,
@@ -170,7 +168,6 @@ impl Options {
             target_given: false,
             paths: vec![],
             default_source_path: false,
-            loose: false,
             manifest: None,
             locked: false,
             offline: false,
@@ -307,7 +304,6 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
-                "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
@@ -332,11 +328,11 @@ impl Options {
         if result.workspace && !result.packages.is_empty() {
             return Err("select packages with --workspace or --package".into());
         }
-        if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
-            return Err("--manifest-path cannot be combined with loose source paths".into());
+        if result.manifest.is_some() && !result.paths.is_empty() {
+            return Err("--manifest-path cannot be combined with source paths".into());
         }
         if result.toolchain.is_some() {
-            if mode == Mode::Check || result.core || result.loose || result.standard.is_some() {
+            if mode == Mode::Check || result.core || result.standard.is_some() {
                 return Err("--toolchain requires a manifest build or run with the built-in standard library".into());
             }
             if backend.is_some_and(|backend| backend != Backend::C)
@@ -347,8 +343,7 @@ impl Options {
             backend = Some(Backend::C);
         }
         if result.core
-            && (result.loose
-                || result.manifest.is_some()
+            && (result.manifest.is_some()
                 || result.locked
                 || result.offline
                 || result.workspace

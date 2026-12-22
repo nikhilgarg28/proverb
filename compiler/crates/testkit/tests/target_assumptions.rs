@@ -81,21 +81,17 @@ fn selected_width_controls_literals_and_concrete_lowering() {
 #[test]
 fn generated_size_constants_and_byte_array_lengths_match_target() {
     let p = with_std_for_target(vec![], target(32)).pop().unwrap();
-    let usize = &p
+    let prim = &p
         .files
         .iter()
-        .find(|(p, _)| p == "prim/usize.prvb")
+        .find(|(p, _)| p == "std/prim.prvb")
         .unwrap()
         .1;
+    let usize = prim.split_once("impl usize {").unwrap().1;
     assert!(usize.contains("MAX: usize = 4294967295usize"));
     assert!(usize.contains("[u8; 4]"));
     assert!(!usize.contains("18446744073709551615"));
-    let isize = &p
-        .files
-        .iter()
-        .find(|(p, _)| p == "prim/isize.prvb")
-        .unwrap()
-        .1;
+    let isize = prim.split_once("impl isize {").unwrap().1;
     assert!(isize.contains("MIN: isize = -2147483648isize"));
 }
 #[test]

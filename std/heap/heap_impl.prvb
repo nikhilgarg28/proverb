@@ -1051,7 +1051,7 @@ logic fn elem_eq<T: ?Discard>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(a.elem
 }
 
 // Split the indexed claim using the run decomposition proved above.
-logic fn suffix_count(x: Nat, k: Nat, n: Nat, m: Nat, left: @(x + k === n), right: @(m + k === n))
+logic fn suffix_count(x: Nat, k: Nat, n: Nat, m: Nat, y: Nat, left: @(x + k === y), eq: @(y === n), right: @(m + k === n))
     -> @(x === m)
 {
     _
@@ -1086,13 +1086,13 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     let left_marks = logical::take(sides, k);
     let right_marks = skip(sides, k);
     let left_count = len_take(sides, k, side_bound);
-    let right_len = len_skip(sides, k, side_bound);
-    let right_count = suffix_count(len(right_marks), k, n, m, logical::trans(right_len, side_count), total);
+    let right_len: @(len(right_marks) + k === len(sides)) = len_skip(sides, k, side_bound);
+    let right_count = suffix_count(len(right_marks), k, n, m, len(sides), right_len, side_count, total);
     let x = run_part<T>(a, logical::take(slots, k), left_marks, f);
     let y = run_part<T>(b, skip(slots, k), right_marks, f);
     let whole: @(run_part<T>(a, slots, sides, f) === <HeapStake as Charter>::join(x, y)) = {
         rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
-        marked_split<T>(a, slots, sides, f, k, h, logical::trans(side_count, sym(count)))
+        marked_split<T>(a, slots, sides, f, k, h, _)
     };
     let (lh, rh) = Holding::split(x, y, claim);
     (b, m, Grants { slots: logical::take(slots, k), count: lc, sides: left_marks, side_count: left_count, claim: lh },
@@ -1118,17 +1118,15 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
     let y = run_part<T>(b, rs, rm, f);
     let marks = append(lm, rm);
     let z = run_part<T>(a, append(ls, rs), marks, f);
+    let step: @(a.elem<T>(len(ls)) === a.elem<T>(n)) = elem_eq<T>(a, len(ls), n, lc);
+    let at: @(b === a.elem<T>(len(ls))) = logical::trans(bn, sym(step));
     let whole: @(j === <HeapStake as Charter>::join(z, hempty())) = {
         rewrite <HeapStake as Charter>::join(z, hempty()) => hjoin(z, hempty()) by HeapStake::join_is(z, hempty());
         rewrite hjoin(z, hempty()) => z by hunit(z);
         rewrite j => <HeapStake as Charter>::join(x, y) by jt;
         rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
-        let at: @(b === a.elem<T>(len(ls))) = {
-            rewrite len(ls) => n by lc;
-            bn
-        };
         rewrite b => a.elem<T>(len(ls)) by at;
-        stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, logical::trans(ln, sym(lc))))
+        stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, _))
     };
     let (g, _none) = Holding::split(z, hempty(), both);
     let k: Nat = n + m;

@@ -3,7 +3,7 @@
   "paths": [
     "methods::Counter"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 1,
   "tys": [
@@ -40,7 +40,7 @@
     "methods::Size",
     "methods::Size::size"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 136,
   "tys": [],
@@ -68,7 +68,7 @@
     "methods::Counter::bump",
     "methods::Counter::into_inner"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 14,
   "tys": [
@@ -116,7 +116,7 @@
     "methods::Counter",
     "methods::impl#d5f54fd5b3b6e8a0d74485c2a001a0fc0d8eef348b6b1e2b1ebcdf7c318531f2::size"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 157,
   "tys": [
@@ -153,7 +153,7 @@
     "methods::Size::size",
     "methods::Size"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 141,
   "tys": [
@@ -217,7 +217,7 @@
     "methods::Counter::new",
     "methods::Counter"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 21,
   "tys": [
@@ -288,7 +288,7 @@
     "methods::Counter::get",
     "methods::Counter"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 47,
   "tys": [
@@ -375,7 +375,7 @@
     "methods::Counter::bump",
     "methods::Counter"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 71,
   "tys": [
@@ -537,7 +537,7 @@
     "methods::Counter::into_inner",
     "methods::Counter"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 112,
   "tys": [
@@ -625,7 +625,7 @@
     "methods::Counter",
     "methods::Counter::get"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 168,
   "tys": [
@@ -725,7 +725,7 @@
     "methods::impl#d5f54fd5b3b6e8a0d74485c2a001a0fc0d8eef348b6b1e2b1ebcdf7c318531f2",
     "methods::Counter::into_inner"
   ],
-  "file": 43,
+  "file": 44,
   "module": "methods",
   "node": 196,
   "tys": [

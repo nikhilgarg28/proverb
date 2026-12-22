@@ -1,6 +1,8 @@
 //! Name resolution against packages written for it, against the litmus
 //! programs, and against damaged programs.
 
+#[path = "common/fixture.rs"]
+mod fixture;
 use proverb_resolve::{PackageSource, codes, resolve};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,7 +49,7 @@ fn packages_resolve_as_recorded() {
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
-                let mut source = PackageSource::read(&dir).unwrap();
+                let mut source = fixture::read(&dir).unwrap();
                 // as the packages would be named from where they are kept
                 source.shown_under = source.name.clone();
                 source
@@ -162,6 +164,7 @@ fn damaged_programs_are_resolved() {
                 .iter()
                 .enumerate()
                 .map(|(i, text)| PackageSource {
+                    layout: Default::default(),
                     name: format!("p{i}"),
                     standard: false,
                     shown_under: String::new(),
@@ -238,9 +241,15 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "pub(pkg) fn get() -> u32 { 3 }",
     )
     .unwrap();
-    let before = PackageSource::read_named(&original, "net").unwrap();
+    let mut before =
+        PackageSource::read_files(&original, "net", &["http/get.prvb", "main.prvb"]).unwrap();
     fs::rename(&original, &moved).unwrap();
-    let after = PackageSource::read_named(&moved, "net").unwrap();
+    let mut after =
+        PackageSource::read_files(&moved, "net", &["http/get.prvb", "main.prvb"]).unwrap();
+    before.layout = proverb_resolve::package::Layout::Fixture(
+        [("http/get.prvb".into(), vec!["http".into()])].into(),
+    );
+    after.layout = before.layout.clone();
     assert_eq!(before.name, after.name);
     assert_eq!(before.files, after.files);
     assert_eq!(resolve(vec![before]).errors(), 0);
@@ -254,15 +263,27 @@ fn explicit_package_name_survives_relocation_and_rejects_invalid_metadata() {
         "net; use other",
     ] {
         assert_eq!(
-            PackageSource::read_named(&moved, bad).err().unwrap().kind(),
+            PackageSource::read_files(&moved, bad, &["main.prvb"])
+                .err()
+                .unwrap()
+                .kind(),
             std::io::ErrorKind::InvalidInput
         );
     }
     fs::rename(moved.join("http"), moved.join("transport")).unwrap();
-    let changed = resolve(vec![PackageSource::read_named(&moved, "net").unwrap()]);
+    let mut relocated =
+        PackageSource::read_files(&moved, "net", &["transport/get.prvb", "main.prvb"]).unwrap();
+    relocated.layout = proverb_resolve::package::Layout::Fixture(
+        [("transport/get.prvb".into(), vec!["http".into()])].into(),
+    );
+    assert_eq!(resolve(vec![relocated.clone()]).errors(), 0);
+    relocated.layout = proverb_resolve::package::Layout::Fixture(
+        [("transport/get.prvb".into(), vec!["transport".into()])].into(),
+    );
+    let changed = resolve(vec![relocated]);
     assert!(
         changed.errors() > 0,
-        "changing internal directories changes module paths"
+        "changing the declared module invalidates the old import"
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -418,7 +439,7 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })
@@ -520,36 +541,33 @@ fn comparison_macro_follows_a_renamed_language_item() {
     sources.insert(
         0,
         PackageSource {
+            layout: proverb_resolve::package::Layout::Fixture(
+                [("cmp/cmp.prvb".into(), vec!["cmp".into()])].into(),
+            ),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![
-                (
-                    "lib.prvb".into(),
-                    r#"#[path = "cmp/cmp.prvb"] pub mod cmp;"#.into(),
-                ),
-                (
-                    "cmp/cmp.prvb".into(),
-                    "pub use foundation::cmp::Same;".into(),
-                ),
-            ],
+            files: vec![(
+                "cmp/cmp.prvb".into(),
+                "pub use foundation::cmp::Same;".into(),
+            )],
         },
     );
     sources.insert(
         0,
         PackageSource {
+            layout: proverb_resolve::package::Layout::Fixture(
+                [("cmp/mod.prvb".into(), vec!["cmp".into()])].into(),
+            ),
             name: "foundation".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![
-                ("lib.prvb".into(), "pub mod cmp;".into()),
-                (
-                    "cmp/mod.prvb".into(),
-                    r#"#[attr(Lang { item: "cmp.partial_eq" })]
+            files: vec![(
+                "cmp/mod.prvb".into(),
+                r#"#[attr(Lang { item: "cmp.partial_eq" })]
                pub trait Same { fn eq(&self, other: &Self) -> bool; }"#
-                        .into(),
-                ),
-            ],
+                    .into(),
+            )],
         },
     );
     let resolved = resolve(sources);
@@ -602,4 +620,36 @@ fn an_example_header_is_not_a_file() {
         .map(|(p, _)| p.clone())
         .collect();
     assert_eq!(paths, ["main.prvb", "a.prvb"]);
+}
+
+#[test]
+fn only_production_modules_are_embedded() {
+    use std::collections::BTreeSet;
+    let root = here().join("../../../std").canonicalize().unwrap();
+    let loaded = |test| {
+        proverb_resolve::configured_standard_at(&root, proverb_target::Target::host(), test)
+            .unwrap()
+            .modules
+            .into_iter()
+            .map(|m| {
+                m.physical_path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/")
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    let production = loaded(false);
+    let tests = loaded(true);
+    assert!(tests.contains("test/tests.prvb"));
+    assert!(!production.contains("test/tests.prvb"));
+    assert_eq!(
+        production,
+        proverb_std::FILES
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
+    );
 }

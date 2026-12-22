@@ -454,6 +454,8 @@ structure World where
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   ptrMethods : Array Nat := #[]
   ptrIfaceMethods : Array Nat := #[]
+  /-- Implementation blocks whose heads are declared in a paired spec. -/
+  completions : Std.HashMap (Nat × Nat) Unit := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
@@ -483,8 +485,8 @@ def visibleFrom (w : World) (vis declFile useFile : Nat) : Bool :=
   -- The spec and its implementation are one organized module. Its
   -- private members are visible from that module and its descendants.
   vis == 3 || declFile == useFile ||
-    (source.pkg == here.pkg && (vis == 2 || (vis == 1 && source.src.dirs == here.src.dirs) ||
-      (source.src.block.isSome && source.src.dirs.isPrefixOf here.src.dirs)))
+    (source.pkg == here.pkg && (vis == 2 || ((vis == 1 ||
+      (source.src.block.isSome && here.src.block.isSome)) && source.src.dirs == here.src.dirs)))
 
 /-- Compare resolved identities, including imports under an alias. -/
 def comparisonTraitName (w : World) (d : RDef) : Option String := do
@@ -1777,25 +1779,15 @@ partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Arr
     out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
   return out
 
-/-- A module implementation may complete a declared impl. Match the written
-    trait, receiver, generics and where clause in the same module (RFC 0051).
-    Keep both signatures for body checking but index the declaration once. -/
-def World.restatedImpl (w : World) (fi n : Nat) : Option (SFile × Nat) := Id.run do
-  let tf := w.files[fi]!
+/-- The spec owns the associated types and method signatures. A matching
+implementation block contributes bodies to that same instance. Compare the
+written heads token by token within their declared module. -/
+private def implHead (tf : TFile) (n : Nat) : String × List String × Array String := Id.run do
   let f := tf.src
-  if f.block != some "impl" then return none
-  let header (src : SFile) (node : Nat) :=
-    ((src.nodes node).filter fun i => isType (src.kind i) ||
-      ["Generics", "WhereClause"].contains (src.kind i)).map fun i =>
-        ((src.text i).split Char.isWhitespace).filter (!·.isEmpty) |>.toList.map (·.toString)
-  let head := header f n
-  for other in w.files do
-    let spec := other.src
-    if spec.block != some "spec" || other.pkg != tf.pkg || spec.dirs != f.dirs then continue
-    for d in spec.nodes 0 do
-      if spec.kind d == "ImplItem" && spec.has d "For" == f.has n "For" && header spec d == head then
-        return some (spec,d)
-  return none
+  let mut tokens := #[]
+  for i in [n:(f.child n "ItemList").getD n] do
+    if f.isToken i then tokens := tokens.push (f.text i)
+  return (tf.pkg, f.dirs, tokens)
 
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
@@ -1841,18 +1833,28 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let a : Adt := { (default : Adt) with
           key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
+  let mut specs : Std.HashMap (String × List String × Array String) Unit := {}
+  for tf in files do
+    if tf.src.block != some "spec" then continue
+    for n in tf.src.nodes 0 do
+      if tf.src.kind n == "ImplItem" then specs := specs.insert (implHead tf n) ()
+  let completes (tf : TFile) (n : Nat) :=
+    tf.src.block == some "impl" && specs.contains (implHead tf n)
   -- All implementation heads precede type/signature reading. In particular,
   -- `S::Out` is not affected by whether its implementation occurs later.
   for fi in [:files.size] do
     let tf := files[fi]!
     let f := tf.src
     for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
+      if f.kind n != "ImplItem" then continue
+      if completes tf n then
+        w := { w with completions := w.completions.insert (fi, n) () }
+        continue
+      if !(f.has n "For") then continue
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some traitPath := ts[0]? | continue
       let some tok := (segments f traitPath).1.back? | continue
       let some (.item key) := tf.names[tok]? | continue
-      if (w.restatedImpl fi n).isSome then continue
       let sites := (w.implSites.getD key #[]).push (fi,n)
       w := {w with implSites := w.implSites.insert key sites}
       let some selfNode := ts[1]? | continue
@@ -1924,6 +1926,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             traitMembers := w.traitMembers.insert key ((w.traitMembers[key]?.getD #[]).push w.fns.size)
             fns := w.fns.push sig }
       | "ImplItem" =>
+        let completing := w.completions.contains (fi, n)
         let gens := genericsOf w fi n
         let tys := (f.nodes n).filter (fun c => isType (f.kind c))
         let iface := tys.size > 1
@@ -1939,7 +1942,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let traitContext := implementedTrait.map fun key =>
           let (_, args) := segments f tys[0]!
           {key,receiver := selfTy,arguments := (argNodes f args).map (readTy w sc) : TraitApplication}
-        if iface then
+        if iface && !completing then
           if let (.adt k _, some i) := (selfTy, tys[0]?) then
             let members : Option (Array String) := do
               let last ← (segments f i).1.back?
@@ -1952,7 +1955,6 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
-        let declared := w.restatedImpl fi n
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
           if f.kind m == "ConstItem" && !iface && gens.isEmpty then
@@ -1974,10 +1976,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                   if let some (ifi, inode) := w.locate k then
                     sig := { sig with vis := visibility w.files[ifi]!.src inode, visFile := ifi }
           w := { w with fns := w.fns.push sig }
-          if let some (spec,d) := declared then
-            if let some items := spec.child d "ItemList" then
-              if (spec.nodes items).any (fun j => spec.kind j == "FnItem" &&
-                  (spec.child j "Ident").map spec.text == some sig.name) then continue
+          -- Check the body and record its locals, but expose just the
+          -- spec's entry to callers performing method lookup.
+          if completing then continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }

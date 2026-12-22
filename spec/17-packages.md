@@ -54,9 +54,11 @@ a member from that workspace.
 Manifest-editing package commands use the same discovery and edit the selected
 package manifest. At a virtual workspace with no selected package, a command
 requiring a package reports that a member must be selected; it does not choose an
-arbitrary member or an outer package. Existing explicit loose-source/core modes
-remain separate: they neither discover package manifests nor fetch imports inferred
-from source names. Reading a dependency manifest does not restart command-root
+arbitrary member or an outer package. A directory never supplies
+implicit modules. Reject the retired `--loose` option before discovery.
+Selecting a single `.prvb` file as the program bypasses ancestor discovery:
+the file is the root of its own package, with optional manifest frontmatter. Explicit Core input remains separate and neither
+discovers package manifests nor fetches imports inferred from source names. Reading a dependency manifest does not restart command-root
 discovery or replace the consuming command's resolution context.
 
 r[pkg.source]

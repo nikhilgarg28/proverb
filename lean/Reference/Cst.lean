@@ -102,8 +102,9 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   for a in f.nodes n do
     if f.kind a != "Attr" then continue
     let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
-    -- a module's tree spans an attribute without its `#[` and `]`
-    let t := if t.startsWith "#[" then ((t.drop 2).dropEnd 1).toString else t
+    -- Explicit module trees place the brackets outside the Attr span.
+    let t := if t.startsWith "#[" && t.endsWith "]" then
+      ((t.drop 2).dropEnd 1).toString else t
     let pre := "attr(Lang{item:\""
     let post := "\"})"
     if t.startsWith pre && t.endsWith post then
@@ -178,7 +179,7 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     i := i + 4
   let bytes := text.toUTF8
   let block := (j.getObjValAs? String "block").toOption
-  return { path, bytes, elems, lines := lineStarts bytes, block }
+  return { path, bytes, elems, block, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

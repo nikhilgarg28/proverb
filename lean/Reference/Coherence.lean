@@ -92,9 +92,9 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
     let tf := w.files[fi]!
     let f := tf.src
     for n in f.nodes 0 do
-      if f.kind n != "ImplItem" then continue
+      if f.kind n != "ImplItem" || w.completions.contains (fi,n) then continue
       let tys := (f.nodes n).filter (fun c => isType (f.kind c))
-      if tys.size != 2 || (w.restatedImpl fi n).isSome then continue
+      if tys.size != 2 then continue
       let some tok := (segments f tys[0]!).1.back? | continue
       let some (.item key) := tf.names[tok]? |
         skipped := skipped.push (fi,n)
@@ -170,7 +170,7 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
     let tf := w.files[fi]!
     let f := tf.src
     for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
+      if f.kind n != "ImplItem" || !(f.has n "For") || w.completions.contains (fi,n) then continue
       let ts := (f.nodes n).filter (fun c => isType (f.kind c))
       let some traitPath := ts[0]? | continue
       let some selfPath := ts[1]? | continue

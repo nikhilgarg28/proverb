@@ -1,2 +1,2 @@
 exit: 0
-Checked app
+Checked app/main.prvb

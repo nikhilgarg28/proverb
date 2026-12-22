@@ -19,6 +19,7 @@
 //! that is left out and counted. The standard library's own files are
 //! compared once, in the case that holds nothing else.
 
+use crate::fixture;
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
@@ -139,10 +140,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 })
                 .unwrap_or_default();
             pkgs.sort();
-            let packages = pkgs
-                .iter()
-                .filter_map(|p| PackageSource::read(p).ok())
-                .collect();
+            let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),
@@ -176,11 +174,50 @@ fn package_json(
     kinds: &mut Vec<(&'static str, bool)>,
     world: Option<&World>,
 ) -> Value {
-    // A token index only has meaning in the tree that assigned it. Share
-    // syntax after selection and expansion, never the answers of the stage
-    // under comparison. The common std input is raw.
-    let mut file =
-        |path: &str, text: &str, parsed: &proverb_syntax::Parsed, block: Option<&str>| {
+    let files: Vec<Value> = p
+        .files
+        .iter()
+        .enumerate()
+        .map(|(index, (physical, text))| {
+            // The reference wire format keys files by logical module and
+            // basename, including paired spec and implementation blocks.
+            use proverb_resolve::package::Layout;
+            let module = match &p.layout {
+                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Fixture(paths) => paths.get(physical),
+                Layout::Root => None,
+            };
+            let base = physical.rsplit('/').next().unwrap();
+            let path = module
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .chain(std::iter::once(base))
+                .collect::<Vec<_>>()
+                .join("/");
+            // A token index only has meaning in the tree that assigned it.
+            // Share syntax after selection and expansion, never the answers
+            // of the stage under comparison.
+            let selected = world.and_then(|w| {
+                w.files.iter().enumerate().find_map(|(i, f)| {
+                    let module = w.module(f.module);
+                    if w.is_library(module.package) != p.standard
+                        || w.packages[module.package.0 as usize].name != p.name
+                        || file_key(w, FileId(i as u32)).1 != path
+                    {
+                        return None;
+                    }
+                    Some((f.text.as_str(), &f.parsed))
+                })
+            });
+            let raw;
+            let (text, parsed) = match selected {
+                Some(selected) => selected,
+                None => {
+                    raw = proverb_syntax::parse(text);
+                    (text.as_str(), &raw)
+                }
+            };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
             for n in parsed.tree.all() {
                 let name = n.kind().name();
@@ -194,55 +231,20 @@ fn package_json(
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            json!({ "path": path, "text": text, "elems": elems, "block": block })
-        };
-    // the block of a module with a spec that a file holds (`mod.spec`)
-    let block = |w: &World, i: usize| {
-        w.spec_blocks.get(&FileId(i as u32)).map(|b| match b.kind {
-            proverb_resolve::organization::BlockKind::Spec => "spec",
-            proverb_resolve::organization::BlockKind::Implementation => "impl",
-        })
-    };
-    // the package itself: a program's package may share the library's name
-    let in_package = |w: &World, f: &proverb_resolve::File| {
-        let package = w.module(f.module).package;
-        w.packages[package.0 as usize].name == p.name && w.is_library(package) == p.standard
-    };
-    let files: Vec<Value> = match world {
-        // A standard crate is loaded from its module roots (`mod.std.builtin`):
-        // give its files as the organizer mounted them, each under the
-        // module it is, as a package's files are named (`file_key`).
-        Some(w) if p.standard => w
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| in_package(w, f))
-            .map(|(i, f)| {
-                file(
-                    &file_key(w, FileId(i as u32)).1,
-                    &f.text,
-                    &f.parsed,
-                    block(w, i),
-                )
-            })
-            .collect(),
-        _ => p
-            .files
-            .iter()
-            .map(|(path, text)| {
-                let selected = world.and_then(|w| {
-                    w.files.iter().enumerate().find_map(|(i, f)| {
-                        (in_package(w, f) && file_key(w, FileId(i as u32)).1 == *path)
-                            .then(|| (f, block(w, i)))
+            // Share the loader's source blocks. Name lookup and pairing
+            // are performed independently by the reference.
+            let block = match &p.layout {
+                Layout::Embedded(input) => {
+                    input.modules[index].block.as_ref().map(|b| match b.kind {
+                        proverb_resolve::organization::BlockKind::Spec => "spec",
+                        proverb_resolve::organization::BlockKind::Implementation => "impl",
                     })
-                });
-                match selected {
-                    Some((f, b)) => file(path, &f.text, &f.parsed, b),
-                    None => file(path, text, &proverb_syntax::parse(text), None),
                 }
-            })
-            .collect(),
-    };
+                _ => None,
+            };
+            json!({ "path": path, "text": text, "elems": elems, "block": block })
+        })
+        .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
 }
 
@@ -298,30 +300,17 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         usize::BITS
     });
     let standard32 = standard_for(32);
-    // the libraries' trees as the compiler resolves them, alone: a token
-    // index only has meaning in the tree that assigned it
-    let alone = |bits| {
-        proverb_resolve::resolve(proverb_resolve::with_std_for_target(
-            vec![],
-            proverb_target::Target {
-                pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                ..proverb_target::Target::host()
-            },
-        ))
+    // Standard-library closure parameters expand before resolution too.
+    // Serialize the selected syntax once per target, as for client files.
+    let mut library_json = |library: &PackageSource| {
+        let selected = proverb_resolve::resolve(vec![library.clone()]);
+        package_json(library, &mut kinds, Some(&selected.world))
     };
-    let (alone_std, alone32) = (
-        alone(if stage == Stage::Types {
-            64
-        } else {
-            usize::BITS
-        }),
-        alone(32),
-    );
-    let std = package_json(&standard, &mut kinds, Some(&alone_std.world));
-    let std32 = package_json(&standard32, &mut kinds, Some(&alone32.world));
+    let std = library_json(&standard);
+    let std32 = library_json(&standard32);
     // the crate below it (RFC 0082), the same for every target
     let shipped_foundation = proverb_resolve::foundation();
-    let foundation = package_json(&shipped_foundation, &mut kinds, Some(&alone_std.world));
+    let foundation = library_json(&shipped_foundation);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -1090,6 +1079,7 @@ mod tests {
     #[test]
     fn comparison_keeps_replacement_standard_sources() {
         let custom = PackageSource {
+            layout: Default::default(),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
