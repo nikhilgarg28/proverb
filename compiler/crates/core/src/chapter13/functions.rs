@@ -17,6 +17,7 @@ pub(super) struct Function<'p> {
 /// Rows are in signature order. Body order is independent and determines
 /// the first diagnostic. Secondary indexes contain only row numbers.
 /// A read-only view of a program. Building the view does not validate it.
+#[derive(Default)]
 pub struct Functions<'p> {
     names: FxMap<&'p str, usize>,
     rows: Vec<Function<'p>>,

@@ -281,6 +281,27 @@ private def emptyChecks (word : Nat) : Bool :=
   (emptyTransfer word 0 mem matches .ok _) &&
   (emptyTransfer word 1 mem matches .error (.stuck "a read outside its block"))
 
+-- A wrapper requires its source's item snapshot to be the parameter's
+-- snapshot, then exposes that same snapshot as its associated output.
+private def wrapperChecks (env : Lean.Environment) : Bool :=
+  let field := "$assoc_snapshot:Item"
+  let snap (t : KTm) : Ty := .logical (.ty t)
+  let bound (t : KTm) : Kernel.Bound :=
+    { trait := "Source", bindings := [(field, snap t)] }
+  let source (t : KTm) : Impl := {
+    ty := .bool, trait := "Source", witness := .var "source"
+    assocTys := [(field, snap t)] }
+  let wrap (a i : Ty) : Ty := .named "Wrap" [a, i] []
+  let wrapper : Impl := {
+    typeParams := [{ name := "A" }, { name := "I", bounds := [bound (.var "A")] }]
+    ty := wrap (.param "A") (.param "I"), trait := "Source", witness := .var "wrapper"
+    assocTys := [(field, snap (.var "A"))] }
+  let test (inner outer : KTm) :=
+    meets { env, impls := [source inner, wrapper] }
+      (wrap (.int 32 false false) .bool) (bound outer)
+  let s := intTy 32 false
+  test s s && !test (c "Nat") s && !test s (c "Nat")
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
@@ -306,6 +327,9 @@ def main : IO UInt32 := do
       (match Erase.link displaced .alwaysShare with | .ok ir => first (IRRun.run ir) | .error _ => false) &&
       (Run.run (offsetRun base 2) "main" matches .stuck "a memory operation outside its block") do
     IO.println "FAIL pointer displacement or permission erasure"
+    bad := bad + 1
+  unless wrapperChecks env do
+    IO.println "FAIL generic implementation snapshot bindings"
     bad := bad + 1
   unless placeChecks env do
     IO.println "FAIL place stake, foreign frame or replacement evidence"

@@ -2182,6 +2182,44 @@ impl<'p> Impls<'p, '_> {
             .then_some((s, iota))
     }
 
+    /// An associated snapshot may mention an implementation parameter
+    /// even when the trait has no indices. Instantiate those variables
+    /// in both the requirements and the outputs of an implementation.
+    fn binding_terms<'a>(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+        indices: &[(String, Tm)],
+        bindings: impl Iterator<Item = &'a Ty> + Clone,
+    ) -> Vec<(String, Tm)> {
+        let mut terms = indices.to_vec();
+        let mut shapes = None;
+        for (name, t) in types {
+            if !bindings.clone().any(|u| {
+                matches!(u, Ty::Logical { ty }
+                if ty.any_var(st, &|x| x == name))
+            }) {
+                continue;
+            }
+            // Shape construction uses the program and scope only. It
+            // must not admit the program as part of resolving a trait.
+            let k = shapes.get_or_insert_with(|| {
+                Kernel::from_admission(
+                    self.program,
+                    Err(Unadmitted {
+                        decl: String::new(),
+                        why: "shape calculation only".into(),
+                        binding: None,
+                    }),
+                    Functions::default(),
+                )
+                .scoped(self.scope.to_vec())
+            });
+            terms.push((name.clone(), k.image(st, t)));
+        }
+        terms
+    }
+
     /// The bounds of an implementation's parameters hold at the types `s`
     /// and index terms `iota` they take, at the bounds' indices when
     /// `indexed`.
@@ -2196,7 +2234,8 @@ impl<'p> Impls<'p, '_> {
         m.type_params.iter().all(|q| {
             q.bounds.iter().all(|b| match lookup(s, q.name.as_str()) {
                 Some(u) => {
-                    let b = b.subst_all(st, s, iota);
+                    let terms = self.binding_terms(st, s, iota, b.bindings.iter().map(|(_, t)| t));
+                    let b = b.subst_all(st, s, &terms);
                     self.meets_at(st, u, &b, indexed)
                 }
                 None => false,
@@ -2294,8 +2333,10 @@ impl<'p> Impls<'p, '_> {
                             .and_then(|(m, s, iota)| {
                                 lookup(&m.assoc_tys, name.as_str()).map(|u| (u, s, iota))
                             })
-                            .map(|(u, s, iota)| u.subst(st, &s, &iota))
-                        {
+                            .map(|(u, s, iota)| {
+                                let terms = self.binding_terms(st, &s, &iota, std::iter::once(u));
+                                u.subst(st, &s, &terms)
+                            }) {
                             Some(u) => self.norm_in(st, &u, seen),
                             None => kept(),
                         }
