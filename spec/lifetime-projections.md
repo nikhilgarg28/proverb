@@ -12,9 +12,28 @@ operation returns None if the cut exceeds the length. On success each
 returns two disjoint references. All four operations
 borrow the same live capability as the input.
 
+For a shared index the captured model is a list of element models.
+A successful projection proves that the index is in bounds and the
+returned reference captures the corresponding element model. The
+equality holds for every proof of that bound. An absent result proves
+that the index is at or beyond the captured length. Neither case
+requires a copy of an element. Access to the referent still requires
+the live capability for the original key.
+
 ```
-pub fn project_index<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<k, T>>
+pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
+    out: Option<Ref<k, T>>,
+)
     needs(&Alive<k>)
+    gives(
+        @(
+            match out {
+                Some(value) => i < length(parent)
+                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+                None => length(parent) <= i,
+            }
+        ),
+    )
 
 pub fn project_range<k: Lifetime, T: ?Discard>(
     parent: Ref<k, [T]>,
