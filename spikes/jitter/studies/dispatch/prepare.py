@@ -16,8 +16,7 @@ def build(src, out):
     run(
         sys.argv[1],
         "build",
-        "--loose",
-        "in",
+        "in/a.prvb",
         "--backend",
         "cranelift",
         "--emit",

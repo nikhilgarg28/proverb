@@ -1,0 +1,840 @@
+//! Expand callback literals using provisional
+//! type information. Only the second, ordinary check can admit generated code.
+use proverb_resolve::{Def, PackageSource, Resolved, captures};
+use proverb_syntax::{
+    Kind as K, Node, Parsed,
+    expansion::{Tokens, expand_expressions},
+    quote,
+};
+use proverb_types::{Body, BodyCall, Checked, FnSig, Generic, GenericKind, Kind, Mode, View};
+
+pub(super) mod diagnostics;
+mod immediate;
+mod scoped;
+
+type Edit = (u32, Tokens, Tokens);
+
+// A captured receiver and the generated method's receiver are distinct.
+fn capture_name(n: Node<'_>, src: &str) -> Tokens {
+    if n.kind() != K::SelfLower {
+        return Tokens::capture(n, src);
+    }
+    let mut name = "proverb_outer_self".to_string();
+    while src.contains(&name) {
+        name.push('_');
+    }
+    Tokens::ident(name)
+}
+
+fn scalar(kind: Kind) -> Option<Tokens> {
+    Some(match kind {
+        Kind::Int(i) => Tokens::ident(i.name()),
+        Kind::Bool => Tokens::literal("bool"),
+        Kind::Char => Tokens::literal("char"),
+        Kind::Float(32) => Tokens::literal("f32"),
+        Kind::Float(64) => Tokens::literal("f64"),
+        _ => return None,
+    })
+}
+
+// Spell paths relative to the common ancestor. The ordinary resolver
+// checks visibility, including private declarations in sibling modules.
+fn module_prefix(
+    r: &Resolved,
+    from: proverb_resolve::FileId,
+    to: proverb_resolve::FileId,
+) -> Option<Tokens> {
+    let w = &r.world;
+    let a = w.module(w.file(from).module);
+    let b = w.module(w.file(to).module);
+    if a.package != b.package {
+        return None;
+    }
+    let shared = a
+        .path
+        .iter()
+        .zip(&b.path)
+        .take_while(|(l, r)| l == r)
+        .count();
+    let mut prefix = Tokens::default();
+    if a.path.len() == shared && b.path.len() != shared {
+        prefix.splice(&quote!("self::"));
+    }
+    for _ in shared..a.path.len() {
+        prefix.splice(&quote!("super::"));
+    }
+    for segment in &b.path[shared..] {
+        prefix.splice(&Tokens::ident(segment));
+        prefix.splice(&quote!("::"));
+    }
+    Some(prefix)
+}
+
+fn item_path(
+    resolved: &Resolved,
+    file_id: proverb_resolve::FileId,
+    id: proverb_resolve::ItemId,
+) -> Option<Tokens> {
+    let world = &resolved.world;
+    let file = world.file(file_id);
+    let node = world.item(id);
+    let mut path = Tokens::default();
+    if world.in_std(node.module) {
+        for segment in &world.module(node.module).path {
+            path.splice(&Tokens::ident(segment));
+            path.splice(&Tokens::literal("::"));
+        }
+    } else if node.module != file.module {
+        path = module_prefix(resolved, file_id, node.file)?;
+    }
+    path.splice(&Tokens::ident(&node.name));
+    Some(path)
+}
+// Reconstruct denotable input types in the generated implementation.
+// An unresolved projection must wait for an earlier callback to expand.
+fn input_type(
+    view: &View<'_>,
+    ty: proverb_types::Ty,
+    scope: &[Generic],
+    path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+) -> Option<Tokens> {
+    indexed_type(view, ty, scope, path, &mut |_, _| None)
+}
+
+// A scoped index has no source spelling outside its introducing block.
+// Abstract it in the generated item, preserving identity across fields
+// and permission types. Callers without an environment cannot bind one.
+fn indexed_type(
+    view: &View<'_>,
+    ty: proverb_types::Ty,
+    scope: &[Generic],
+    path: &impl Fn(proverb_resolve::ItemId) -> Option<Tokens>,
+    index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
+) -> Option<Tokens> {
+    let kind = view.kind(ty);
+    let (mut out, list, end) = match kind {
+        Kind::ScopedIndex(key, id) => return index(key, id),
+        Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        Kind::Adt(id, l) => {
+            let mut out = path(id)?;
+            if view.list(l).is_empty() {
+                return Some(out);
+            }
+            out.splice(&Tokens::literal("<"));
+            (out, l, ">")
+        }
+        Kind::FnPtr(inputs, ret, false) => {
+            let mut params = Tokens::default();
+            for &t in view.list(inputs) {
+                let t = indexed_type(view, t, scope, path, index)?;
+                params.splice(&quote!([t] ","));
+            }
+            let ret = indexed_type(view, ret, scope, path, index)?;
+            return Some(quote!("fn(" [params] ") ->" [ret]));
+        }
+        Kind::Lent(inner, mutable) => {
+            let ty = indexed_type(view, inner, scope, path, index)?;
+            return Some(if mutable {
+                quote!("&mut"[ty])
+            } else {
+                quote!("&"[ty])
+            });
+        }
+        Kind::Array(elem, Some(len)) => {
+            let elem = indexed_type(view, elem, scope, path, index)?;
+            let len = Tokens::index(len.try_into().ok()?);
+            return Some(quote!("[" [elem] ";" [len] "]"));
+        }
+        Kind::Tuple(l) => (Tokens::literal("("), l, ")"),
+        _ => return scalar(kind),
+    };
+    for &arg in view.list(list) {
+        out.splice(&indexed_type(view, arg, scope, path, index)?);
+        out.splice(&Tokens::literal(","));
+    }
+    out.splice(&Tokens::literal(end));
+    Some(out)
+}
+
+mod local;
+
+// Reproduce the enclosing type parameters on the anonymous record and
+// its impl. The record expression carries an explicit type even when
+// the parameter occurs only in the body or signature.
+#[derive(Default)]
+struct Scope<'a> {
+    params: &'a [Generic],
+    declarations: Tokens,
+    arguments: Tokens,
+    formals: Tokens,
+}
+impl<'a> Scope<'a> {
+    fn of(owner: &'a FnSig, r: &Resolved) -> Self {
+        let file = r.world.file(owner.file);
+        let item = file.parsed.tree.node(owner.node);
+        let Some(params) = item.child(K::Generics) else {
+            return Self::default();
+        };
+        if owner.inherited_generics != 0
+            || owner.generics.is_empty()
+            || owner
+                .generics
+                .iter()
+                .any(|g| g.kind != GenericKind::Type && g.opaque_index.is_none())
+        {
+            return Self::default();
+        }
+        let mut formals = Tokens::default();
+        let mut arguments = Tokens::default();
+        for p in params.children().filter(|n| n.kind() == K::GenericParam) {
+            if p.child(K::Eq).is_some() {
+                return Self::default();
+            }
+            let Some(name) = p.child(K::Ident) else {
+                return Self::default();
+            };
+            let ident = Tokens::capture(name, &file.text);
+            let bound = Tokens::capture(p, &file.text);
+            formals.splice(&quote!([bound] ","));
+            arguments.splice(&quote!([ident] ","));
+        }
+        Self {
+            params: &owner.generics,
+            declarations: quote!("<" [formals] ">"),
+            arguments: quote!("<" [arguments] ">"),
+            formals,
+        }
+    }
+}
+
+struct Callback {
+    edit: Edit,
+    qualified: Tokens,
+    mode: Tokens,
+}
+
+fn callback(
+    resolved: &Resolved,
+    checked: &Checked,
+    owner: &FnSig,
+    enclosing: &Body,
+    call: &BodyCall,
+    position: usize,
+    closure: Node<'_>,
+) -> Option<Callback> {
+    let sigs = &checked.sigs;
+    let file_id = owner.file;
+    let scope = Scope::of(owner, resolved);
+    let view = View {
+        global: &sigs.interner,
+        local: &enclosing.local,
+    };
+    let callee = &sigs.fns[call.function.0 as usize];
+    let param = callee.params.get(position)?;
+    if callee.logic
+        || callee.erase
+        || param.mode != Mode::Val
+        || !matches!(view.kind(param.ty), Kind::Param(_))
+    {
+        return None;
+    }
+    let mut bounds = callee.bounds.iter().filter(|b| b.receiver == param.ty);
+    let bound = bounds.next()?;
+    if bounds.next().is_some() {
+        return None;
+    }
+    let (_, _, inputs) = call
+        .callback_inputs
+        .iter()
+        .find(|(pos, i, _)| *pos == position && *i == closure.index())?;
+    let mut methods = sigs
+        .fns
+        .iter()
+        .filter(|f| f.trait_owner == Some(bound.interface) && f.owner.is_none());
+    let method = methods.next()?;
+    if methods.next().is_some()
+        || method.logic
+        || method.erase
+        || method.written_receiver.is_some()
+        || method.ret_mode != Mode::Val
+    {
+        return None;
+    }
+    let receiver = match method.receiver?.0 {
+        Mode::Shr => Tokens::literal("&self"),
+        Mode::Mut => Tokens::literal("&mut self"),
+        Mode::Val => Tokens::literal("self"),
+    };
+    let world = &resolved.world;
+    let file = world.file(file_id);
+    let path = |id| item_path(resolved, file_id, id);
+    let interface = path(bound.interface)?;
+    let mut children = closure.children().peekable();
+    children.next_if(|n| n.kind() == K::CaptureList);
+    let params = children.next()?;
+    let annotation = if children.next_if(|n| n.kind() == K::Arrow).is_some() {
+        Some(children.next()?)
+    } else {
+        None
+    };
+    let expr = children.next()?;
+    let types = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            input_type(&view, t, scope.params, &path).or_else(|| {
+                // A result-only type parameter can be constrained by the
+                // literal even if the caller does not otherwise mention it.
+                if !matches!(view.kind(method.ret), Kind::Param(j) if j as usize==i+1) {
+                    return None;
+                }
+                if let Some(a) = annotation {
+                    return Some(Tokens::capture(a, &file.text));
+                }
+                input_type(
+                    &view,
+                    *enclosing.exprs.get(&expr.index())?,
+                    scope.params,
+                    &path,
+                )
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut generics = Tokens::default();
+    if !types.is_empty() {
+        generics.splice(&Tokens::literal("<"));
+        for t in &types {
+            generics.splice(&quote!([t] ","));
+        }
+        generics.splice(&Tokens::literal(">"));
+    }
+    let mut associated = Tokens::default();
+    // Substitute every trait parameter, including independent state and
+    // input types. The associated output can occur inside a return type.
+    let signature_type = |t| match view.kind(t) {
+        Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
+        _ => input_type(&view, t, scope.params, &path),
+    };
+    let inferred = enclosing.exprs.get(&expr.index()).copied();
+    let mut result_type = |t, actual: Option<proverb_types::Ty>| {
+        if let Kind::Associated(owner, member, _, _) = view.kind(t)
+            && owner == bound.interface
+        {
+            let f = world.file(world.item(owner).file);
+            let name = Tokens::capture(f.parsed.tree.node(member), &f.text);
+            let output = match annotation {
+                Some(a) if t == method.ret => Tokens::capture(a, &file.text),
+                _ => actual
+                    .and_then(|u| input_type(&view, u, scope.params, &path))
+                    .or_else(|| types.first().map(|t| quote!([t])))?,
+            };
+            associated = quote!("type" [name] "=" [output] ";");
+            Some(output)
+        } else {
+            signature_type(t)
+        }
+    };
+    let result = match view.kind(method.ret) {
+        Kind::Adt(id, l) if !view.list(l).is_empty() => {
+            let mut result = path(id)?;
+            result.splice(&Tokens::literal("<"));
+            let actual = inferred.and_then(|t| match view.kind(t) {
+                Kind::Adt(i, a) if i == id => Some(view.list(a)),
+                _ => None,
+            });
+            for (i, &t) in view.list(l).iter().enumerate() {
+                let a = result_type(t, actual.and_then(|ts| ts.get(i).copied()))?;
+                result.splice(&quote!([a] ","));
+            }
+            result.splice(&Tokens::literal(">"));
+            result
+        }
+        _ => result_type(method.ret, inferred)?,
+    };
+    let result = annotation.map_or(result, |a| Tokens::capture(a, &file.text));
+    if children.next().is_some() || params.kind() != K::Params || expr.is_token() {
+        return None;
+    }
+    let mut parameters = params.children().filter(|n| n.kind() == K::ClosureParam);
+    let mut arguments = Tokens::default();
+    let mut names = Vec::new();
+    let mut params_by_decl = Vec::new();
+    for input in &method.params {
+        let ty = signature_type(input.ty)?;
+        let p = parameters.next()?;
+        let name = p
+            .child(K::IdentPat)
+            .and_then(|n| n.child(K::Ident))
+            .or_else(|| p.child(K::WildPat)?.child(K::Underscore))?;
+        let ty = if p.child(K::Colon).is_some() {
+            Tokens::capture(p.children().last()?, &file.text)
+        } else if p.span() == name.span() {
+            ty
+        } else {
+            return None;
+        };
+        names.push(name.text(&file.text));
+        let arg = if name.kind() == K::Underscore {
+            let mut unused = format!("_ignored{}", name.index());
+            while file.text.contains(&unused) {
+                unused.push('_');
+            }
+            Tokens::ident(unused)
+        } else {
+            Tokens::capture(name, &file.text)
+        };
+        let mode = match input.mode {
+            Mode::Val => Tokens::default(),
+            Mode::Mut => Tokens::literal("&mut"),
+            Mode::Shr => Tokens::literal("&"),
+        };
+        arguments.splice(&quote!("," [arg] ":" [mode] [ty]));
+        params_by_decl.push((input.decl, arg));
+    }
+    if parameters.next().is_some() {
+        return None;
+    }
+    let inside = closure.index()..closure.end_index();
+    let tree = &file.parsed.tree;
+    if inside
+        .clone()
+        .any(|i| matches!(tree.node(i).kind(), K::SelfUpper | K::Move))
+    {
+        return None;
+    }
+    let uses = &resolved.files[file_id.0 as usize].uses;
+    let outer = uses
+        .iter()
+        .filter_map(|u| match u.def {
+            Def::Local(l)
+                if l.kind != proverb_resolve::LocalKind::Generic
+                    && inside.contains(&u.at)
+                    && !inside.contains(&l.decl) =>
+            {
+                Some((u.at, l.decl))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let entries = captures::resolve(
+        closure,
+        &file.text,
+        |name| {
+            let (_, decl) = outer
+                .iter()
+                .find(|(at, _)| *at < params.index() && tree.node(*at).text(&file.text) == name)?;
+            Some((*decl, enclosing.locals.get(decl)?.mutable))
+        },
+        |name| names.contains(&name),
+        outer.iter().copied(),
+    )
+    .ok()?;
+    let mut indices = std::collections::BTreeMap::new();
+    let mut init = Tokens::default();
+    let mut fields = Tokens::default();
+    let mut bindings = Tokens::default();
+    let mut state = std::collections::HashSet::new();
+    let mut copy = true;
+    for entry in entries {
+        if entry.mode != captures::Mode::Owned
+            && !(entry.mode == captures::Mode::MutableOwned && method.receiver?.0 != Mode::Shr)
+        {
+            return None;
+        }
+        let local = enclosing.locals.get(&entry.declaration)?;
+        if local.mode != Mode::Val {
+            return None;
+        }
+        let value = Tokens::capture(tree.node(entry.token), &file.text);
+        let field = capture_name(tree.node(entry.token), &file.text);
+        let t = indexed_type(&view, local.ty, scope.params, &path, &mut |key, id| {
+            let binder = indices.entry(key).or_insert_with(|| {
+                let mut name = format!("ProverbIndex{key}");
+                while file.text.contains(&name) {
+                    name.push('_');
+                }
+                (id, Tokens::ident(name))
+            });
+            (binder.0 == id).then(|| quote!([binder.1]))
+        })?;
+        let field_copy = proverb_types::is_copy(view, sigs, scope.params, local.ty) == Some(true);
+        copy &= field_copy;
+        fields.splice(&quote!([field] ":" [t] ","));
+        init.splice(&quote!([field] ":" [value] ","));
+        if entry.mode == captures::Mode::MutableOwned {
+            state.extend(
+                outer
+                    .iter()
+                    .filter(|(_, decl)| *decl == entry.declaration)
+                    .map(|(at, _)| *at),
+            );
+        } else if method.receiver?.0 == Mode::Val || field_copy {
+            bindings.splice(&quote!("let" [field] "= self." [field] ";"));
+        } else {
+            bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
+        }
+    }
+    let mut fresh = format!("ProverbCallback{}", closure.span().start);
+    while file.text.contains(&fresh) {
+        fresh.push('_');
+    }
+    let record = Tokens::ident(fresh);
+    let apply = Tokens::ident(&method.name);
+    let body = Tokens::capture_with(expr, &file.text, |at| {
+        if state.contains(&at) {
+            let field = capture_name(tree.node(at), &file.text);
+            return Some(quote!("self."[field]));
+        }
+        (tree.node(at).kind() == K::SelfLower && outer.iter().any(|&(i, _)| i == at))
+            .then(|| capture_name(tree.node(at), &file.text))
+    });
+    let def = world.file(method.file);
+    let declaration = def.parsed.tree.node(method.node);
+    let refs = &resolved.files[method.file.0 as usize].uses;
+    let mut contract = Tokens::default();
+    for clause in declaration
+        .children()
+        .filter(|n| matches!(n.kind(), K::Needs | K::Gives))
+    {
+        let imports = immediate::paths(resolved, file_id, method.file, clause)?;
+        let rewritten = Tokens::capture_with(clause, &def.text, |at| {
+            if let Some(path) = imports.get(&at) {
+                return Some(quote!([path]));
+            }
+            let Def::Local(l) = refs.iter().find(|r| r.at == at)?.def else {
+                return None;
+            };
+            if let Some((_, arg)) = params_by_decl.iter().find(|(d, _)| *d == l.decl) {
+                return Some(quote!([arg]));
+            }
+            let i = method
+                .generics
+                .iter()
+                .position(|g| g.decl == l.decl)?
+                .checked_sub(1)?;
+            types.get(i).map(|arg| quote!([arg]))
+        });
+        contract.splice(&rewritten);
+    }
+    // A single associated permission can be fixed by the accepting
+    // bound, or inferred from the shared requirements of the body.
+    // Never grant a permission here. Ordinary checking must still prove
+    // the implementation and every call against the generated contract.
+    let mut requirement = None;
+    for slot in &method.needs {
+        let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
+            continue;
+        };
+        let Kind::Associated(owner, member, arguments, _) = view.kind(entry.ty) else {
+            continue;
+        };
+        if owner != bound.interface
+            || !matches!(view.kind(*view.list(arguments).first()?), Kind::Param(0))
+        {
+            continue;
+        }
+        if requirement
+            .replace(member)
+            .is_some_and(|prev| prev != member)
+        {
+            return None;
+        }
+    }
+    if let Some(member) = requirement {
+        let name = Tokens::capture(def.parsed.tree.node(member), &def.text);
+        let fixed = callee.equalities.iter().find(|eq| {
+            let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
+                return false;
+            };
+            owner == bound.interface && m == member && view.list(args).first() == Some(&param.ty)
+        });
+        let value = if let Some(eq) = fixed {
+            let ty = match view.kind(eq.value) {
+                Kind::Param(i) => *call.arguments.get(i as usize)?,
+                _ => eq.value,
+            };
+            input_type(&view, ty, scope.params, &path)?
+        } else {
+            let mut needs = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut abort = false;
+            let mut i = expr.index();
+            while i < expr.end_index() {
+                let node = tree.node(i);
+                if node.kind() == K::ClosureExpr {
+                    i = node.end_index();
+                    continue;
+                }
+                if matches!(node.kind(), K::AssertExpr | K::AssertEqExpr | K::AbortExpr) {
+                    abort = true;
+                }
+                if let Some(nested) = enclosing.calls.get(&i) {
+                    let target = &sigs.fns[nested.function.0 as usize];
+                    for n in &target.needs {
+                        let Some(index) = n.permission else {
+                            continue;
+                        };
+                        let ty = *nested.contract.get(index)?;
+                        match view.kind(ty) {
+                            Kind::Tuple(l) if view.list(l).is_empty() => continue,
+                            Kind::Adt(id, _) if Some(id) == world.lang_item("abort") => {
+                                abort = true;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        if seen.insert(ty) {
+                            let mut internal = false;
+                            let rendered =
+                                indexed_type(&view, ty, scope.params, &path, &mut |key, id| {
+                                    // A loan opened in the body is supplied there, not by the caller.
+                                    if (expr.index()..expr.end_index()).contains(&key) {
+                                        internal = true;
+                                        return None;
+                                    }
+                                    let (owner, name) = indices.get(&key)?;
+                                    (*owner == id).then(|| quote!([name]))
+                                });
+                            if !internal {
+                                needs.push(rendered?);
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if abort {
+                needs.push(path(world.lang_item("abort")?)?);
+            }
+            if needs.len() == 1 {
+                needs.pop()?
+            } else {
+                let mut fields = Tokens::default();
+                for ty in needs {
+                    fields.splice(&quote!([ty] ","));
+                }
+                quote!("(" [fields] ")")
+            }
+        };
+        associated.splice(&quote!("type" [name] "=" [value] ";"));
+    }
+    let derive = if copy {
+        quote!("#[derive(Copy)]")
+    } else {
+        Tokens::default()
+    };
+    let mut scope = scope;
+    if !indices.is_empty() {
+        let mut args = Tokens::default();
+        for param in scope.params {
+            let name = Tokens::capture(tree.node(param.decl), &file.text);
+            args.splice(&quote!([name] ","));
+        }
+        for (id, name) in indices.values() {
+            let ty = path(*id)?;
+            scope.formals.splice(&quote!([name] ":" [ty] ","));
+            args.splice(&quote!([name] ","));
+        }
+        scope.declarations = quote!("<" [scope.formals] ">");
+        scope.arguments = quote!("<" [args] ">");
+    }
+    let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [scope.declarations] [interface] [generics] "for" [record] [scope.arguments]
+        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [bindings] [body] "} }");
+    let mut value = quote!([record] "{" [init] "}");
+    if !scope.params.is_empty() && indices.is_empty() {
+        value = quote!("{let callback:" [record] [scope.arguments] "=" [value] ";callback}");
+    }
+    let qualified =
+        quote!("<" [record] [scope.arguments] "as" [interface] [generics] ">::" [apply]);
+    let mode = match method.receiver?.0 {
+        Mode::Val => Tokens::default(),
+        Mode::Shr => quote!("&"),
+        Mode::Mut => quote!("&mut"),
+    };
+    Some(Callback {
+        edit: (closure.index(), value, decl),
+        qualified,
+        mode,
+    })
+}
+
+// A pointer has no environment or contract. Emit a private function
+// and let the existing function-address checks validate its signature.
+fn pointer(
+    r: &Resolved,
+    checked: &Checked,
+    owner: &FnSig,
+    body: &Body,
+    c: Node<'_>,
+) -> Option<Edit> {
+    let view = View {
+        global: &checked.sigs.interner,
+        local: &body.local,
+    };
+    let Kind::FnPtr(inputs, result, false) = view.kind(*body.exprs.get(&c.index())?) else {
+        return None;
+    };
+    if c.child(K::CaptureList)
+        .is_some_and(|l| l.child(K::Capture).is_some())
+    {
+        return None;
+    }
+    let file = r.world.file(owner.file);
+    let src = &file.text;
+    let mut prefix = format!("ProverbPointer{}", c.index());
+    while src.contains(&prefix) {
+        prefix.push('_');
+    }
+    let name = Tokens::ident(&prefix);
+    let params = c.child(K::Params)?;
+    let mut actual = params.children().filter(|p| p.kind() == K::ClosureParam);
+    let mut args = Tokens::default();
+    let path = |id| item_path(r, owner.file, id);
+    for (i, &ty) in view.list(inputs).iter().enumerate() {
+        let p = actual.next()?;
+        let id = if let Some(n) = p.child(K::IdentPat) {
+            Tokens::capture(n, src)
+        } else if p.child(K::WildPat).is_some() {
+            Tokens::ident(format!("_{prefix}Arg{i}"))
+        } else {
+            return None;
+        };
+        let ty = if p.child(K::Colon).is_some() {
+            Tokens::capture(p.children().last()?, src)
+        } else {
+            input_type(&view, ty, &owner.generics, &path)?
+        };
+        args.splice(&quote!([id] ":" [ty] ","));
+    }
+    if actual.next().is_some() {
+        return None;
+    }
+    let ty = if let Some(arrow) = c.child(K::Arrow) {
+        Tokens::capture(c.children().find(|n| n.index() > arrow.index())?, src)
+    } else {
+        input_type(&view, result, &owner.generics, &path)?
+    };
+    let expr = Tokens::capture(c.children().last()?, src);
+    let scope = Scope::of(owner, r);
+    let decl = quote!("fn" [name][scope.declarations] "(" [args] ") ->" [ty] "{" [expr] "}");
+    // The expected pointer type instantiates generic function items.
+    Some((c.index(), name, decl))
+}
+
+pub(super) fn lower(
+    resolved: &Resolved,
+    checked: &Checked,
+    sources: &mut [PackageSource],
+    parsed: &mut [Parsed],
+    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
+    immediate: Vec<Vec<Edit>>,
+) -> bool {
+    let mut changed = false;
+    let start = resolved.world.files.len() - parsed.len();
+    let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
+    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+        let Some(body) = body else {
+            continue;
+        };
+        let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
+            continue;
+        };
+        if f.logic || f.erase {
+            continue;
+        }
+        let tree = &resolved.world.file(f.file).parsed.tree;
+        for &i in body.exprs.keys() {
+            let c = tree.node(i);
+            if c.kind() == K::ClosureExpr
+                && let Some(edit) = pointer(resolved, checked, f, body, c)
+            {
+                edits[slot].push(edit);
+            }
+        }
+    }
+    let pointers = edits.iter().any(|v| !v.is_empty());
+    // A binding can be passed to several immediate callbacks. Lower it
+    // before erasing their closure types, so each use can reborrow it.
+    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+        if !pointers
+            && let Some(slot) = (f.file.0 as usize).checked_sub(start)
+            && !f.logic
+            && !f.erase
+            && let Some(body) = body
+            && let Some(edit) = local::lower(resolved, checked, f, body)
+        {
+            edits[slot].push(edit);
+        }
+    }
+    if edits.iter().all(Vec::is_empty) {
+        for (slot, p) in parsed.iter().enumerate() {
+            if p.tree.all().any(|n| n.kind() == K::ClosureType) {
+                scoped::lower(
+                    &mut edits,
+                    resolved,
+                    checked,
+                    proverb_resolve::FileId((start + slot) as u32),
+                );
+            }
+        }
+    }
+    if edits.iter().all(Vec::is_empty) {
+        edits = immediate;
+    }
+    // A changed signature needs a fresh check before its arguments
+    // have contextual types, including calls from other source files.
+    let signatures_changed = edits.iter().any(|e| !e.is_empty());
+    for (i, body) in checked.bodies.iter().enumerate() {
+        let Some(body) = body else { continue };
+        let f = &checked.sigs.fns[i];
+        let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
+            continue;
+        };
+        if signatures_changed || f.logic || f.erase {
+            continue;
+        }
+        let file = resolved.world.file(f.file);
+        let mut calls = body.calls.iter().collect::<Vec<_>>();
+        calls.sort_by_key(|(at, _)| **at);
+        for (_, call) in calls {
+            for &(pos, at, _) in &call.callback_inputs {
+                if !edits[slot].iter().any(|edit| edit.0 == at)
+                    && let Some(callback) = callback(
+                        resolved,
+                        checked,
+                        f,
+                        body,
+                        call,
+                        pos,
+                        file.parsed.tree.node(at),
+                    )
+                {
+                    edits[slot].push(callback.edit);
+                }
+            }
+        }
+    }
+    let files = sources.iter_mut().flat_map(|s| s.files.iter_mut());
+    for (slot, ((p, (_, text)), changes)) in parsed.iter_mut().zip(files).zip(edits).enumerate() {
+        // Expand inner callbacks before wrapping a call that contains them.
+        let mut changes = changes;
+        changes.sort_by_key(|e| e.0);
+        let mut next = u32::MAX;
+        changes.reverse();
+        changes.retain(|e| {
+            if p.tree.node(e.0).end_index() > next {
+                return false;
+            }
+            next = e.0;
+            true
+        });
+        changed |= expand_expressions(p, text, changes, |indices, translate| {
+            if let Some(tests) = wrappers.get_mut(slot) {
+                for test in tests {
+                    test.remap(indices, translate);
+                }
+            }
+        });
+    }
+    changed
+}

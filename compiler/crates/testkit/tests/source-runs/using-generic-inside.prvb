@@ -2,11 +2,19 @@
 // A scope of a type parameter whose `Inside` is left abstract: the
 // pattern's type is `S::Inside` at the block's key (`gen.assoc`,
 // `ops.using`), and the block holds what entering states.
-use std::lifetime::Scope;
+use std::lifetime::{Scope, ScopeMut};
 
 fn inside<S: Scope>(s: &S) -> u32 {
     using s as x {
         prove!(S::entered(s, x));
+        4u32
+    }
+}
+
+// A scope entered exclusively, whose place the block cannot read
+// (`ops.using.exclusive`).
+fn inside_mut<S: ScopeMut>(s: &mut S) -> u32 {
+    using s as _x {
         4u32
     }
 }

@@ -58,6 +58,8 @@ enum Bind {
     Place(Place, Ty),
     /// A borrowed tuple: one place per component, none for a logical one.
     Split(Vec<Option<Place>>, Ty),
+    /// A nested shared tuple. Its leaves remain separate addresses.
+    Group(Vec<Bind>, Ty),
     /// Something of a logical type.
     Erased(Ty),
     /// In a shared body, a place of a type that mentions a type parameter:
@@ -65,10 +67,24 @@ enum Bind {
     Dyn(LocalId, Ty),
 }
 
+impl Bind {
+    fn as_place(&self) -> PlaceL {
+        match self {
+            Self::Place(path, t) => PlaceL::Whole(path.clone(), t.clone()),
+            Self::Group(parts, t) => PlaceL::Group(parts.clone(), t.clone()),
+            Self::Split(parts, t) => PlaceL::Split(parts.clone(), t.clone()),
+            Self::Erased(t) => PlaceL::Erased(t.clone()),
+            Self::Dyn(l, t) => PlaceL::Dyn(*l, t.clone()),
+        }
+    }
+}
+
 /// A place of the core, lowered.
 enum PlaceL {
     Whole(Place, Ty),
     Split(Vec<Option<Place>>, Ty),
+    /// A nested shared tuple. Its leaves remain separate addresses.
+    Group(Vec<Bind>, Ty),
     /// The payload of a variant: the enum's place, the variant, its payload.
     Payload(Place, usize, Vec<Ty>),
     Erased(Ty),
@@ -206,13 +222,11 @@ impl Fx<'_, '_> {
                     PlaceL::Whole(path.field(0), *body)
                 }
             }
-            c::Place::Loc { x } => match self.names.get(x) {
-                Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
-                Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
-                Some(Bind::Erased(t)) => PlaceL::Erased(t.clone()),
-                Some(Bind::Dyn(l, t)) => PlaceL::Dyn(*l, t.clone()),
-                None => return Err(unsupported("a name bound by no statement")),
-            },
+            c::Place::Loc { x } => self
+                .names
+                .get(x)
+                .ok_or_else(|| unsupported("a name bound by no statement"))?
+                .as_place(),
             c::Place::Stat { x } => {
                 let i = *self
                     .cx
@@ -245,6 +259,10 @@ impl Fx<'_, '_> {
             c::Place::Field { p, f } => match self.place(p)? {
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
                 PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
+                PlaceL::Group(parts, _) => parts
+                    .get(tuple_index(f)?)
+                    .ok_or_else(|| unsupported("a tuple component out of range"))?
+                    .as_place(),
                 PlaceL::Split(parts, t) => {
                     let i = tuple_index(f)?;
                     let Ty::Tuple { elems, .. } = &t else {
@@ -457,6 +475,7 @@ impl Fx<'_, '_> {
                         None
                     }
                 }
+                PlaceL::Group(parts, t) => self.read_group(&parts, &t)?,
                 PlaceL::Split(parts, t) => {
                     let rt = self.rty(&t)?;
                     let ops = parts
@@ -539,6 +558,71 @@ impl Fx<'_, '_> {
         Ok(out)
     }
 
+    // A by-value read of a shared tuple reconstructs its nested value.
+    // Forwarding a loan instead passes the original leaf addresses.
+    fn read_group(&mut self, parts: &[Bind], t: &Ty) -> Result<Option<Operand>> {
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            return Ok(None);
+        }
+        let mut ops = vec![];
+        for b in parts {
+            match b {
+                Bind::Place(p, _) => ops.push(Operand::Read(p.clone())),
+                Bind::Group(bs, ty) => ops.extend(self.read_group(bs, ty)?),
+                Bind::Erased(_) => {}
+                _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+            }
+        }
+        let tmp = self.temp(rt.clone());
+        let sid = self.type_id(rt).0;
+        self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+        Ok(Some(Operand::Read(Place::local(tmp))))
+    }
+
+    fn shared_places(&mut self, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
+        match place {
+            PlaceL::Erased(_) => {}
+            PlaceL::Group(bs, _) => {
+                for b in bs {
+                    self.shared_places(b.as_place(), out)?;
+                }
+            }
+            PlaceL::Split(ps, Ty::Tuple { elems, .. }) => {
+                if elems.is_empty() {
+                    // A forwarded unit parameter has no incoming slot.
+                    let place = Place::local(self.temp(RTy::Tuple(vec![])));
+                    self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+                    out.push(Arg::Shared(place));
+                }
+                for (p, t) in ps.into_iter().zip(elems) {
+                    if let Some(p) = p {
+                        self.shared_places(PlaceL::Whole(p, t), out)?;
+                    }
+                }
+            }
+            PlaceL::Whole(path, Ty::Tuple { elems, .. }) if !elems.is_empty() => {
+                let mut i = 0;
+                for t in elems {
+                    if self.rty(&t)?.is_runtime() {
+                        self.shared_places(
+                            PlaceL::Whole(path.clone().then(Proj::Field(i)), t),
+                            out,
+                        )?;
+                        i += 1;
+                    }
+                }
+            }
+            PlaceL::Whole(p, t) => {
+                if self.rty(&t)?.is_runtime() {
+                    out.push(Arg::Shared(p));
+                }
+            }
+            _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+        }
+        Ok(())
+    }
+
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
         let lend = |p: Place| match mode {
             CMode::Mut => Arg::Mutable(p),
@@ -550,7 +634,18 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(o));
                 }
             }
-            (CMode::Shr | CMode::Mut, CArg::Shrs { ps } | CArg::Muts { ps }) => {
+            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps }) => {
+                for p in ps {
+                    let place = self.place(p)?;
+                    self.shared_places(place, out)?;
+                }
+            }
+            (CMode::Shr, CArg::Shr { p }) if matches!(t,Ty::Tuple{elems,..} if !elems.is_empty()) =>
+            {
+                let place = self.place(p)?;
+                self.shared_places(place, out)?;
+            }
+            (CMode::Mut, CArg::Muts { ps }) => {
                 let Ty::Tuple { elems, .. } = t else {
                     return Err(unsupported("a tuple of places for a parameter not a tuple"));
                 };
@@ -561,7 +656,7 @@ impl Fx<'_, '_> {
                     let PlaceL::Whole(path, _) = self.place(p)? else {
                         return Err(unsupported("a part of a tuple of places that is not whole"));
                     };
-                    out.push(lend(path.clone()));
+                    out.push(lend(path));
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
@@ -590,7 +685,13 @@ impl Fx<'_, '_> {
                             out.push(lend(path.clone()));
                         }
                     }
-                    (_, PlaceL::Split(..) | PlaceL::Payload(..) | PlaceL::DynPayload(..)) => {
+                    (
+                        _,
+                        PlaceL::Group(..)
+                        | PlaceL::Split(..)
+                        | PlaceL::Payload(..)
+                        | PlaceL::DynPayload(..),
+                    ) => {
                         return Err(unsupported("lending a split place or a payload"));
                     }
                     (_, PlaceL::Dyn(..)) => {
@@ -1398,6 +1499,7 @@ impl Fx<'_, '_> {
         }
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
+            PlaceL::Group(..) => return Err(unsupported("writing a shared tuple")),
             PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                 return Err(unsupported("writing a whole payload"));
@@ -1572,9 +1674,8 @@ impl Fx<'_, '_> {
                         return Err(unsupported("enter requires a runtime result"));
                     };
                     self.bind_local(v, ty)?;
-                    let arg = CArg::Shr {
-                        p: c::Place::Loc { x: x.clone() },
-                    };
+                    let p = c::Place::Loc { x: x.clone() };
+                    let arg = if matches!(sig.params.as_slice(), [(_, (CMode::Mut, _))]) { CArg::Mut {p} } else { CArg::Shr {p} };
                     let r = c::RVal::Call {
                         f: f.clone(),
                         args: vec![arg],
@@ -1722,6 +1823,7 @@ impl Fx<'_, '_> {
                     _ => Bind::Place(path, t),
                 }
             }
+            PlaceL::Group(bs, t) => Bind::Group(bs, t),
             PlaceL::Split(parts, t) => Bind::Split(parts, t),
             PlaceL::Erased(t) => Bind::Erased(t),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
@@ -1892,7 +1994,10 @@ impl Fx<'_, '_> {
     ) -> Result<StmtId> {
         let t = match o {
             c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
-                PlaceL::Whole(_, t) | PlaceL::Erased(t) | PlaceL::Split(_, t) => t,
+                PlaceL::Whole(_, t)
+                | PlaceL::Erased(t)
+                | PlaceL::Group(_, t)
+                | PlaceL::Split(_, t) => t,
                 PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                     return Err(unsupported("a case on a whole payload"));
                 }
@@ -2141,6 +2246,28 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
     }
 
+    fn group_param(&mut self, x: &str, t: &Ty, params: &mut Vec<Param>) -> Result<Bind> {
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            return Ok(Bind::Erased(t.clone()));
+        }
+        if let Ty::Tuple { elems, .. } = t
+            && !elems.is_empty()
+        {
+            let mut parts = vec![];
+            for (i, et) in elems.iter().enumerate() {
+                parts.push(self.group_param(&format!("{x}.{i}"), et, params)?);
+            }
+            return Ok(Bind::Group(parts, t.clone()));
+        }
+        let local = self.new_local(x, rt);
+        params.push(Param {
+            local,
+            mode: super::link::mode(CMode::Shr),
+        });
+        Ok(Bind::Place(Place::local(local), t.clone()))
+    }
+
     /// The IR parameters of core parameter `x` of a concrete type, `x` bound
     /// to them: none for a logical one, one per runtime component for a
     /// lent tuple.
@@ -2152,6 +2279,14 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         let ir_mode = super::link::mode(mode);
         match (mode, t) {
+            (CMode::Shr, Ty::Tuple { elems, .. })
+                if elems
+                    .iter()
+                    .any(|e| matches!(e,Ty::Tuple{elems,..} if !elems.is_empty())) =>
+            {
+                let b = self.group_param(x, t, params)?;
+                self.names.insert(x.to_string(), b);
+            }
             (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
                 let mut parts = vec![];
                 for (i, et) in elems.iter().enumerate() {
@@ -2257,7 +2392,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(&b)?),
-        None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
+        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2271,7 +2406,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
 // in std/lifetime. Selection uses the declaration, never the caller's
 // syntax. Only the pointer survives erasure of Ref's captured model.
 impl Fx<'_, '_> {
-    fn shared_lifetime(
+    fn lifetime_binding(
         &mut self,
         name: &str,
         sig: &c::FnSig,
@@ -2284,7 +2419,8 @@ impl Fx<'_, '_> {
         const DEREF: &str = "$ref.deref";
         const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
         const END_MUT: &str = "std::lifetime::end_mutable";
-        const DEREF_MUT: &str = "std::lifetime::RefMut::deref_mut";
+        const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const FREEZE: &str = "$ref_mut.freeze";
         if self.lend_view(name)? {
             // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
             // seen as a `Lending` of it at the same address (`life.lend`)
@@ -2309,22 +2445,19 @@ impl Fx<'_, '_> {
                 (start..self.stmts.len()).map(StmtId).collect(),
             ))));
         }
-        if !matches!(
-            name,
-            BEGIN | END | READ | DEREF | BEGIN_MUT | END_MUT | DEREF_MUT
-        ) {
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT);
+        if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
             return Ok(None);
         }
-        // a place yielded, by `Ref::deref` and `RefMut::deref_mut`
-        let yields = matches!(name, DEREF | DEREF_MUT);
-        let invalid = || unsupported("invalid shared lifetime binding");
+        let invalid = || unsupported("invalid lifetime binding");
         let output = match &sig.ret {
-            FnResult::Owned { ty } if !yields => ty,
-            FnResult::Places { components } if yields => {
-                let [(exclusive, ty)] = components.as_slice() else {
+            FnResult::Owned { ty } if !deref => ty,
+            FnResult::Places { components } if deref => {
+                let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
-                if *exclusive != (name == DEREF_MUT) {
+                if *mutable != exclusive {
                     return Err(invalid());
                 }
                 ty
@@ -2345,12 +2478,15 @@ impl Fx<'_, '_> {
         };
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
-            (END | END_MUT, [(CMode::Shr, _), (CMode::Val, a)])
+            (END, [(CMode::Shr, _), (CMode::Val, a)])
+            | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
                 if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            (BEGIN | BEGIN_MUT, [(CMode::Shr, input)]) if sig.results == 1 => {
+            (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
+                if sig.results == 1 =>
+            {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
                 };
@@ -2362,22 +2498,34 @@ impl Fx<'_, '_> {
                 }
                 (reference, *input, true)
             }
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+                (*input, output, false)
+            }
+            (FREEZE, [(CMode::Val, input)]) => {
+                let Ty::Named {
+                    name,
+                    args,
+                    indices,
+                } = output
+                else {
+                    return Err(invalid());
+                };
+                if name != "std::lifetime::Ref"
+                    || args.len() != 1
+                    || !matches!(input, Ty::Named {indices:i,..} if i==indices)
+                {
+                    return Err(invalid());
+                }
+                (*input, &args[0], false)
+            }
             (READ | DEREF, [(CMode::Val, input), (CMode::Shr, a)])
                 if (name == DEREF || t.copy) && alive(a) =>
             {
                 (*input, output, false)
             }
-            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
-                (*input, output, false)
-            }
             _ => return Err(invalid()),
         };
-        let wanted = if matches!(name, BEGIN_MUT | DEREF_MUT) {
-            "std::lifetime::RefMut"
-        } else {
-            "std::lifetime::Ref"
-        };
-        if !matches!(reference, Ty::Named {name, args, ..} if name == wanted && args.as_slice() == std::slice::from_ref(pointee))
+        if !matches!(reference, Ty::Named {name, args, ..} if name == (if exclusive {"std::lifetime::RefMut"} else {"std::lifetime::Ref"}) && args.as_slice() == std::slice::from_ref(pointee))
         {
             return Err(invalid());
         }
@@ -2395,7 +2543,14 @@ impl Fx<'_, '_> {
         let start = self.stmts.len();
         let arg = Place::local(param.local);
         let ptr = Place::local(self.temp(pointer));
-        let value = if yields {
+        let value = if name == FREEZE {
+            let r = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                r.clone(),
+                Value::Struct(result.0, vec![Operand::Read(arg.field(0))]),
+            ));
+            Operand::Read(r)
+        } else if deref {
             // Yield the held address. Loading the referent here would
             // copy a possibly linear value and break place identity.
             Operand::Read(arg.field(0))

@@ -1,16 +1,16 @@
-error[P0229]: `enter` of a scope is called only by `using`
+error[P0229]: enter is called only by using
  --> app/main.prvb:6:12
   |
 6 |     Scope::enter(&b);
-  |            ^^^^^ called directly
-help: enter the scope with a `using` block, which also exits it
+  |            ^^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
 
-error[P0229]: `exit` of a scope is called only by `using`
+error[P0229]: exit is called only by using
   --> app/main.prvb:10:7
    |
 10 |     b.exit();
-   |       ^^^^ called directly
-help: enter the scope with a `using` block, which also exits it
+   |       ^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
 
 warning[W0003]: `r` is never used
   --> app/main.prvb:14:23

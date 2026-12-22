@@ -62,6 +62,7 @@ pub(crate) struct P<'a> {
     /// `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
+    pub(crate) direct_captures: bool,
     /// whether the path type about to be read is the trait of a bound,
     /// whose type arguments may fix its associated types (`N = U`)
     pub(crate) bound_args: bool,
@@ -158,6 +159,7 @@ impl<'a> P<'a> {
             no_cast: false,
             outer_by: false,
             explicit_modules: false,
+            direct_captures: false,
             bound_args: false,
             link: false,
             had_let: false,

@@ -1,0 +1,12 @@
+{
+  "question": "Can a prelude bound supply both qualified paths?",
+  "spec": [
+    "std.iter.into"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn convert<T: IntoIterator>(x: T) -> T::IntoIter { <T as std::IntoIterator>::into_iter(x) }\nfn other<T: std::iter::IntoIterator>(x: T) -> T::IntoIter { convert(x) }\n"
+  }
+}

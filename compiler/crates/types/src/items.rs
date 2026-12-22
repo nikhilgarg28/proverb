@@ -292,6 +292,9 @@ pub struct FnSig {
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
     pub bounds: Vec<TraitApplication>,
+    /// Class requirements on projections have no trait dictionary.
+    #[serde(default)]
+    pub projected_copy: Vec<Ty>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
     #[serde(default)]
     pub equalities: Vec<Equality>,
@@ -309,6 +312,38 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+}
+
+// Each distinct projected receiver is one implicit type argument. The
+// function binds that argument to the associated type on the original
+// owner, so Core checks both the equality and every prerequisite.
+pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
+    let mut types = Vec::new();
+    if !f.logic {
+        for t in f
+            .bounds
+            .iter()
+            .map(|b| b.receiver)
+            .chain(f.projected_copy.iter().copied())
+        {
+            // Emit each owner before its child, independently of predicate
+            // order. Callers and definitions use this same ordering.
+            let start = types.len();
+            let mut part = t;
+            while let Kind::Associated(_, _, args, _) = sigs.interner.global_kind(part) {
+                if types.contains(&part) {
+                    break;
+                }
+                types.push(part);
+                let Some(&receiver) = sigs.interner.global_list(args).first() else {
+                    break;
+                };
+                part = receiver;
+            }
+            types[start..].reverse();
+        }
+    }
+    types
 }
 
 impl FnSig {
@@ -794,6 +829,42 @@ impl<'r> Reader<'r> {
         // the visibility is read with its declaration's header, and the
         // modules of both files are in their identities
         self.resolved.world.visibility_permits(vis, file, here)
+    }
+
+    /// Whether every type implements a trait of the standard library: its
+    /// one implementation is a `derive impl<T> Tr for T` that asks nothing
+    /// of `T` (`gen.impl.no-blanket`), as `Lend`'s is.
+    pub fn universal(&self, interface: ItemId) -> bool {
+        let file = self.item(interface).file;
+        let world = self.std();
+        if !world.in_std(world.file(file).module) || !self.text(file).contains("derive impl") {
+            return false;
+        }
+        let text = self.text(file);
+        self.tree(file)
+            .root()
+            .children()
+            .filter(|n| n.kind() == K::ImplItem)
+            .filter(|n| {
+                n.children()
+                    .any(|c| c.kind() == K::Ident && c.text(text) == "derive")
+            })
+            .any(|n| {
+                let of = n
+                    .child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|last| self.def(file, last.index()));
+                of == Some(Def::Item(interface))
+                    && n.child(K::WhereClause).is_none()
+                    && n.child(K::Generics).is_none_or(|generics| {
+                        generics
+                            .children()
+                            .filter_map(|p| p.child(K::Bounds))
+                            .flat_map(|bounds| bounds.children())
+                            .filter(|b| b.kind() == K::Bound)
+                            .all(|b| b.child(K::Question).is_some())
+                    })
+            })
     }
 
     /// A file's text, for the text of its nodes: reading a node records
@@ -1723,6 +1794,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 continue;
             };
             if self.reader.item(interface).kind != ItemKind::Interface {
+                continue;
+            }
+            // every type meets the bound, so it asks nothing
+            if self.reader.universal(interface) {
                 continue;
             }
             let parameters = generics_of(self.reader, interface);
@@ -4262,6 +4337,9 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
+                for t in &mut f.projected_copy {
+                    *t = mv(*t);
+                }
                 for e in &mut f.equalities {
                     e.projection = mv(e.projection);
                     e.value = mv(e.value);
@@ -4938,8 +5016,68 @@ fn function(
             },
         },
     };
-    let bounds = lower.bounds(n);
-    let equalities = std::mem::take(&mut lower.equalities);
+    let mut projected_copy = Vec::new();
+    for pred in n
+        .child(K::WhereClause)
+        .into_iter()
+        .flat_map(|w| w.children())
+        .filter(|p| p.kind() == K::WherePred)
+    {
+        if let Some(receiver) = pred.children().find(|c| is_type_node(c.kind()))
+            && pred
+                .child(K::Bounds)
+                .into_iter()
+                .flat_map(|b| b.children())
+                .filter(|b| b.kind() == K::Bound)
+                .any(|b| {
+                    b.child(K::PathType)
+                        .and_then(last_segment)
+                        .and_then(|seg| std_name(lower.reader.def(file, seg.index())))
+                        .is_some_and(|(name, _, _)| name == "Copy")
+                })
+        {
+            let ty = lower.ty(receiver);
+            if matches!(lower.interner.kind(ty), Kind::Associated(..)) {
+                projected_copy.push(ty);
+            }
+        }
+    }
+    let mut bounds = lower.bounds(n);
+    let mut equalities = std::mem::take(&mut lower.equalities);
+    // Use a directly fixed input consistently in both a bound and its
+    // binding keys. For S: Source<Value = A>, F: Op<S::Value, Output = B>,
+    // the body and its dictionary must agree on Op<A> and <F as Op<A>>::Output.
+    if !equalities.is_empty() {
+        for bound in &mut bounds {
+            let fixed: Vec<_> = bound
+                .arguments
+                .iter()
+                .map(|&arg| {
+                    equalities
+                        .iter()
+                        .find(|e| e.projection == arg)
+                        .map_or(arg, |e| e.value)
+                })
+                .collect();
+            if fixed == bound.arguments {
+                continue;
+            }
+            for e in &mut equalities {
+                if let Kind::Associated(i, m, l, own) = lower.interner.kind(e.projection)
+                    && i == bound.interface
+                    && let Some((receiver, args)) = lower.interner.global_list(l).split_first()
+                    && *receiver == bound.receiver
+                    && args == bound.arguments
+                {
+                    let mut parts = vec![bound.receiver];
+                    parts.extend_from_slice(&fixed);
+                    let list = lower.interner.mk_list(&parts);
+                    e.projection = lower.interner.mk(Kind::Associated(i, m, list, own));
+                }
+            }
+            bound.arguments = fixed;
+        }
+    }
     // every permission entry's type; what is wrong with one is reported
     // where it is checked, not here
     let contract_tys: Vec<_> = [K::Needs, K::Gives]
@@ -5018,6 +5156,7 @@ fn function(
         owner,
         self_ty,
         trait_owner: None,
+        projected_copy,
         bounds,
         equalities,
         filled,

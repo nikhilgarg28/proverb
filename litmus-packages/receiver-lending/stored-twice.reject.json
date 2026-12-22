@@ -1,0 +1,15 @@
+{
+  "question": "Can one stored exclusive loan be entered twice at once?",
+  "spec": [
+    "elab.receiver.order"
+  ],
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::LendMut;\n\nfn twice() {\n    let mut x = 1u32;\n    let v = &mut x.lend_mut();\n    using v as mut a {\n        using v as mut b {\n            a.deref_mut() = 1u32;\n            b.deref_mut() = 2u32;\n        }\n    }\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "conflicting borrows"
+  }
+}

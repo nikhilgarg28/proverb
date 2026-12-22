@@ -10,11 +10,11 @@ use std::{
     thread,
 };
 
-const HELP: &str = "usage: proverb fmt [--check | --diff] [--loose] [--all | <path>..]
-       proverb fmt [--check | --diff] [--loose] [--stdin-filename <path>] -
+const HELP: &str = "usage: proverb fmt [--check | --diff] [--all | <path>..]
+       proverb fmt [--check | --diff] [--stdin-filename <path>] -
 
 With no paths, format the nearest package. --all includes workspace members.
-Directory scans honor .proverbfmtignore and skip generated and //~ fixtures. Use --loose for legacy source.
+Directory scans honor .proverbfmtignore and skip generated and //~ fixtures.
 --check lists changed files, --diff shows changes. Neither writes files.
 Exit status 1 means changes are needed, 2 means an error occurred.";
 
@@ -36,7 +36,7 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 fn execute(args: &[String]) -> io::Result<u8> {
-    let mut mode = SourceKind::Module;
+    let mode = SourceKind::Module;
     let mut action = Action::Write;
     let mut all = false;
     let mut paths = Vec::new();
@@ -48,7 +48,6 @@ fn execute(args: &[String]) -> io::Result<u8> {
                 println!("{HELP}");
                 return Ok(0);
             }
-            "--loose" => mode = SourceKind::Loose,
             "--check" if action == Action::Write => action = Action::Check,
             "--diff" if action == Action::Write => action = Action::Diff,
             "--all" => all = true,

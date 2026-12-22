@@ -379,16 +379,17 @@ r[ops.for.iter]
 ```
 
 r[ops.for.consume]
-If the type of `e` does not implement `Iterator`, it must implement
-`Consume`, and the loop is over `e.into_iter()`.
+The value of a by-value loop head must implement `Iterator`. A collection
+with a by-value conversion requires an explicit call, for example
+`for x in xs.into_iter() { body }`. The compiler never inserts that call.
 
 r[ops.for.lend]
-`for x in &p { body }` means
-`{ using r = p.lend(); for x in r.iter() { body } }`, and
-`for x in &mut p { body }` means
-`{ using r = p.lend_mut(); for x in r.iter_mut() { body } }`
-([ops.using](#scopes), [life.lend](10-lifetimes.md)). `&p` has this meaning
-only as the whole head of a `for`.
+A loop head never enters a lending scope. A shared head `&p` is invalid.
+The in-place form `&mut it` requires a writable iterator place
+([`ops.for.place`](40-proposed-loop-exits.md)). For a borrowing collection
+iterator, write `using p.lend() as r { for x in r.iter() { body } }`
+or `using p.lend_mut() as mut r { for x in r.iter_mut() { body } }`
+when the handle provides the corresponding method.
 
 r[ops.for.facts]
 What the body knows about `x` is what the contract of `next` gives. A loop

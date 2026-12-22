@@ -188,6 +188,7 @@ def arg : Arg KTm KTy → String
   | .val o => operand o
   | .shr p => "&" ++ place p
   | .mut p => "&mut " ++ place p
+  | .group ps shape => "&" ++ (groupPlaces (fun xs => "(" ++ commas xs ++ ")") shape (ps.map place)).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
 

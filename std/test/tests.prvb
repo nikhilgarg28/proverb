@@ -1,0 +1,11 @@
+use std::test::{expect, TestResult, Termination, __encode_report};
+
+#[test]
+fn expectation_preserves_failure_code() -> TestResult {
+    let passed = __encode_report(Termination::report(expect(true)));
+    let failed = __encode_report(Termination::report(expect(false)));
+    expect(
+        passed.failed == 0u32 && passed.code == 0u32 && failed.failed == 1u32
+            && failed.code == 1u32,
+    )
+}

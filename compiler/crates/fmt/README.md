@@ -1,8 +1,8 @@
 # proverb-fmt
 
 `format_source(source, SourceKind::Module)` returns formatted source or an
-error. Use `SourceKind::Loose` for loose programs. The driver exposes both
-modes through [proverb fmt](../driver/README.md#formatting).
+error. [proverb fmt](../driver/README.md#formatting) uses this grammar.
+The formatter corpus also exercises the syntax of historical fixtures.
 
 ## Layout
 

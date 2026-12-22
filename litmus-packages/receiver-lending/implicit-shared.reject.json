@@ -1,0 +1,16 @@
+{
+  "question": "Does a missing method open a shared loan?",
+  "spec": [
+    "ops.receiver.lend"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn read(x: u32) -> u32 { x.get() }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "get"
+  }
+}
