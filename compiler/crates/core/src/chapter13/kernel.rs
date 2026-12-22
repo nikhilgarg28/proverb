@@ -29,7 +29,9 @@ use std::rc::Rc;
 #[derive(Clone, Copy)]
 enum FieldScope {
     Named,
-    Bound,
+    // Remaining shape depth for model readers under field binders.
+    // Composing an already shaped model only needs the field types.
+    Bound(Option<u32>),
     Snapshot(Tm),
 }
 
@@ -3072,10 +3074,14 @@ impl<'p> Kernel<'p> {
             // An opened field can call a generic logic function in its
             // index. Supply the actual model function, even when the
             // caller has a parameter with the same name as the formal.
-            if !matches!(scope, FieldScope::Bound) {
+            let depth = match scope {
+                FieldScope::Bound(depth) => depth,
+                _ => Some(FUEL),
+            };
+            if let Some(depth) = depth {
                 let reader = model_fn_name(a);
                 if d.fields.iter().any(|(_, ty)| ty.mentions(st, &reader)) {
-                    s.push((reader, self.model_fn(st, t)));
+                    s.push((reader, self.model_fn_fuel(st, FUEL, depth, t)));
                 }
             }
         }
@@ -3086,7 +3092,7 @@ impl<'p> Kernel<'p> {
                 .enumerate()
                 .map(|(j, (f, t))| {
                     let lifted: Vec<(String, Tm)>;
-                    let s = if matches!(scope, FieldScope::Bound) && j > 0 {
+                    let s = if matches!(scope, FieldScope::Bound(_)) && j > 0 {
                         lifted = s
                             .iter()
                             .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
@@ -3244,8 +3250,15 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields =
-                    self.fields_at(st, &image, &model, d, args, indices, FieldScope::Bound)?;
+                let fields = self.fields_at(
+                    st,
+                    &image,
+                    &model,
+                    d,
+                    args,
+                    indices,
+                    FieldScope::Bound(Some(fuel - 1)),
+                )?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -3318,7 +3331,11 @@ impl<'p> Kernel<'p> {
     }
 
     pub(crate) fn image(&self, st: &mut Store, t: &Ty) -> Tm {
-        let s = self.shape_of_ty(st, t);
+        self.image_at(st, FUEL, t)
+    }
+
+    fn image_at(&self, st: &mut Store, depth: u32, t: &Ty) -> Tm {
+        let s = self.shape_of_ty_fuel(st, depth, t);
         Shape::as_type(st, s)
     }
 
@@ -3469,9 +3486,13 @@ impl<'p> Kernel<'p> {
     /// declaration names no model, or that holds one, is seen by its
     /// snapshot type.
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
-        match self.model_of_ty(st, t) {
+        self.model_image_at(st, FUEL, t)
+    }
+
+    fn model_image_at(&self, st: &mut Store, depth: u32, t: &Ty) -> Tm {
+        match self.model_of_ty_fuel(st, depth, t) {
             Some(m) => m,
-            None => self.image(st, t),
+            None => self.image_at(st, depth, t),
         }
     }
 
@@ -3480,7 +3501,7 @@ impl<'p> Kernel<'p> {
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
     pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
-        self.model_fn_fuel(st, FUEL, t)
+        self.model_fn_fuel(st, FUEL, FUEL, t)
     }
 
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
@@ -3498,7 +3519,7 @@ impl<'p> Kernel<'p> {
                 || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
     }
 
-    fn composed_model(&self, st: &mut Store, fuel: u32, ty: &Ty) -> Option<Tm> {
+    fn composed_model(&self, st: &mut Store, fuel: u32, depth: u32, ty: &Ty) -> Option<Tm> {
         let Ty::Named {
             name,
             args,
@@ -3510,32 +3531,32 @@ impl<'p> Kernel<'p> {
         if !args.iter().any(|u| self.has_own_arg(FUEL, u)) {
             return None;
         }
-        let s = self.shape_of_ty(st, ty)?;
+        let s = self.shape_of_ty_fuel(st, depth, ty)?;
         let domain = mk::shape_ty(st, s);
         // Match the paired parameters of model_of_ty, even for a
         // concrete argument with a custom snapshot conversion.
         let mut args_m = Vec::with_capacity(2 * args.len());
         for u in args {
-            let shape = self.shape_of_ty(st, u);
+            let shape = self.shape_of_ty_fuel(st, depth, u);
             args_m.push(Shape::as_type(st, shape));
-            args_m.push(self.model_of_ty(st, u)?);
+            args_m.push(self.model_of_ty_fuel(st, depth, u)?);
         }
         let value = mk::bound(st, 0);
-        let image = |st: &mut Store, u: &Ty| self.image(st, u);
+        let image = |st: &mut Store, u: &Ty| self.image_at(st, depth, u);
         let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
             let m = e.model.as_ref()?;
             let mut arms = vec![];
             for (v, us) in self.variants_at(st, &image, e, args)? {
                 let mut parts = args_m.clone();
                 for (i, u) in us.iter().rev().enumerate().rev() {
-                    let f = self.model_fn_fuel(st, fuel, u);
+                    let f = self.model_fn_fuel(st, fuel, depth, u);
                     let x = mk::bound(st, i as u32);
                     parts.push(app(st, f, x));
                 }
                 let ctor = c(st, &format!("{m}.{v}"), &[]);
                 let mut arm = apps(st, ctor, parts);
                 for u in us.iter().rev() {
-                    let dom = self.image(st, u);
+                    let dom = self.image_at(st, depth, u);
                     arm = mk::lam(st, dom, arm);
                 }
                 arms.push(arm);
@@ -3547,13 +3568,20 @@ impl<'p> Kernel<'p> {
         } else {
             let d = self.program.structs.iter().find(|d| d.name == *name)?;
             let m = d.model.as_ref()?;
-            let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
+            let model = |st: &mut Store, u: &Ty| self.model_image_at(st, depth, u);
             let bound = fields_bound(st, d);
-            let fields =
-                self.fields_at(st, &image, &model, &bound, args, indices, FieldScope::Bound)?;
+            let fields = self.fields_at(
+                st,
+                &image,
+                &model,
+                &bound,
+                args,
+                indices,
+                FieldScope::Bound(None),
+            )?;
             let mut parts = args_m;
             for (name, u) in fields {
-                let f = self.model_fn_fuel(st, fuel, &u);
+                let f = self.model_fn_fuel(st, fuel, depth, &u);
                 let x = mk::field(st, value, &name);
                 parts.push(app(st, f, x));
             }
@@ -3563,20 +3591,20 @@ impl<'p> Kernel<'p> {
         Some(mk::lam(st, domain, body))
     }
 
-    fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
+    fn model_fn_fuel(&self, st: &mut Store, fuel: u32, depth: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
         let seq = |st: &mut Store, u: &Ty, xs: Tm| {
-            let body = match (fuel, self.model_of_ty(st, u)) {
+            let body = match (fuel, self.model_of_ty_fuel(st, depth, u)) {
                 (1.., Some(m)) => {
-                    let e = self.image(st, u);
-                    let f = self.model_fn_fuel(st, fuel - 1, u);
+                    let e = self.image_at(st, depth, u);
+                    let f = self.model_fn_fuel(st, fuel - 1, depth, u);
                     list_map(st, e, m, f, xs)
                 }
                 _ => xs,
             };
-            let domain = self.image(st, t);
+            let domain = self.image_at(st, depth, t);
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
@@ -3588,7 +3616,7 @@ impl<'p> Kernel<'p> {
                 );
             }
             Ty::Array { elem, len } => {
-                let e = self.image(st, &elem);
+                let e = self.image_at(st, depth, &elem);
                 let n = self.len_of(st, &len);
                 let b0 = mk::bound(st, 0);
                 let xs = array_list(st, e, n, b0);
@@ -3607,7 +3635,7 @@ impl<'p> Kernel<'p> {
                 return seq(st, &byte, xs);
             }
             Ty::Slice { elem } => {
-                let e = self.image(st, &elem);
+                let e = self.image_at(st, depth, &elem);
                 let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
@@ -3640,36 +3668,36 @@ impl<'p> Kernel<'p> {
                 {
                     let mut xs = vec![];
                     for (_, u) in d.type_params.iter().zip(&args) {
-                        xs.push(self.image(st, u));
-                        xs.push(self.model_image(st, u));
-                        xs.push(self.model_fn_fuel(st, fuel - 1, u));
+                        xs.push(self.image_at(st, depth, u));
+                        xs.push(self.model_image_at(st, depth, u));
+                        xs.push(self.model_fn_fuel(st, fuel - 1, depth, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
                     let body = apps(st, f, xs);
-                    let domain = match self.shape_of_ty(st, t) {
+                    let domain = match self.shape_of_ty_fuel(st, depth, t) {
                         Some(s) => mk::shape_ty(st, s),
-                        None => self.image(st, t),
+                        None => self.image_at(st, depth, t),
                     };
                     return mk::lam(st, domain, body);
                 }
                 let normalized = self.norm_ty(st, t);
-                if let Some(f) = self.composed_model(st, fuel - 1, &normalized) {
+                if let Some(f) = self.composed_model(st, fuel - 1, depth, &normalized) {
                     return f;
                 }
             }
             _ => {}
         }
         let b0 = mk::bound(st, 0);
-        let body = match self.model_of_ty(st, t) {
+        let body = match self.model_of_ty_fuel(st, depth, t) {
             Some(r) => mk::model(st, b0, r),
             None => b0,
         };
         // the binder's domain is the snapshot type as a shape, so that the
         // model reads it (`KTm.shape?`)
-        let domain = match self.shape_of_ty(st, t) {
+        let domain = match self.shape_of_ty_fuel(st, depth, t) {
             Some(s) => mk::shape_ty(st, s),
-            None => self.image(st, t),
+            None => self.image_at(st, depth, t),
         };
         mk::lam(st, domain, body)
     }

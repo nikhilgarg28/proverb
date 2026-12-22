@@ -4636,14 +4636,18 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 // each argument's model type, or its snapshot type where it
                 // has none, for a field of a parameter's model type
-                let models: Vec<Option<c::TmTree>> = args
+                let models = args
                     .iter()
-                    .map(|a| {
-                        self.model_type(node, *a)
-                            .or_else(|_| self.snapshot_type(node, *a))
-                            .ok()
+                    .map(|a| match self.type_arg_terms(node, *a) {
+                        Ok([_, model, reader]) => (Some(model), Some(reader)),
+                        Err(_) => (
+                            self.model_type(node, *a)
+                                .or_else(|_| self.snapshot_type(node, *a))
+                                .ok(),
+                            None,
+                        ),
                     })
-                    .collect();
+                    .collect::<Vec<_>>();
                 self.named_shape_at(
                     node,
                     &self.runtime_name(node, *path, args)?,
@@ -4659,30 +4663,16 @@ impl Types<'_> {
         }
     }
 
-    /// The shape of the run-time struct or enum `name` at the shapes of its
-    /// type arguments.
-    fn named_shape(
-        &self,
-        node: t::NodeId,
-        name: &str,
-        args: &[c::ShapeTree],
-        active: &mut Vec<String>,
-    ) -> R<c::ShapeTree> {
-        self.named_shape_at(node, name, args, &[], None, active)
-    }
-
-    /// [`Self::named_shape`] with the type arguments' model types, which a
-    /// logical field of a type parameter's model type (`ModelOf<a>`) has
-    /// (`Kernel.shapeOfTy`), and its index terms, which a logical field's
-    /// type may mention (`Kernel.fieldsAt`). Without them, a field's type
-    /// that mentions an index is not shaped here: the shape of the other
-    /// fields does not depend on the indices.
+    /// A logical field can use a parameter's model type directly, or call
+    /// a generic function in a dependent index. Pass both the model and
+    /// the snapshot-to-model function under the field binders, as in
+    /// `Kernel.shapeOfTy`. Missing indices only block fields that use them.
     fn named_shape_at(
         &self,
         node: t::NodeId,
         name: &str,
         args: &[c::ShapeTree],
-        models: &[Option<c::TmTree>],
+        models: &[(Option<c::TmTree>, Option<c::TmTree>)],
         indices: Option<&[c::TmTree]>,
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
@@ -4724,12 +4714,14 @@ impl Types<'_> {
                 .iter()
                 .map(|(q, a)| (q.to_string(), shape_type((*a).clone())))
                 .collect();
-            terms.extend(
-                d.type_params
-                    .iter()
-                    .zip(models)
-                    .filter_map(|(q, m)| Some((k::model_name(&q.name), m.clone()?))),
-            );
+            for (q, (model, reader)) in d.type_params.iter().zip(models) {
+                if let Some(m) = model {
+                    terms.push((k::model_name(&q.name), m.clone()));
+                }
+                if let Some(f) = reader {
+                    terms.push((k::model_fn_name(&q.name), f.clone()));
+                }
+            }
             let given = indices.is_some_and(|is| is.len() == d.indices.len());
             if given {
                 terms.extend(
@@ -4763,8 +4755,10 @@ impl Types<'_> {
                         let open = |x: &str| {
                             !given && d.indices.iter().any(|i| i == x)
                                 || d.type_params.iter().enumerate().any(|(j, q)| {
-                                    k::model_name(&q.name) == x
-                                        && models.get(j).is_none_or(Option::is_none)
+                                    (k::model_name(&q.name) == x
+                                        && models.get(j).is_none_or(|(m, _)| m.is_none()))
+                                        || (k::model_fn_name(&q.name) == x
+                                            && models.get(j).is_none_or(|(_, f)| f.is_none()))
                                 })
                         };
                         if ty.any_var(&open) {
@@ -4822,19 +4816,7 @@ impl Types<'_> {
                         // Forward model variables alongside the snapshots for
                         // parameters reused by an indexed field. Both are
                         // under the preceding field binders here.
-                        let models = args
-                            .iter()
-                            .map(|a| {
-                                let c::Ty::Param { name } = a else {
-                                    return None;
-                                };
-                                let key = k::model_name(name);
-                                terms
-                                    .iter()
-                                    .find(|(k, _)| *k == key)
-                                    .map(|(_, t)| t.clone())
-                            })
-                            .collect::<Vec<_>>();
+                        let models = forwarded_models(args, terms);
                         return Ok((
                             f.clone(),
                             self.named_shape_at(
@@ -4905,11 +4887,18 @@ impl Types<'_> {
             // the shape of an indexed type's fields that do not mention
             // its indices (`Self::named_shape_at`)
             c::Ty::Named { name, args, .. } => {
-                let args = args
+                let shapes = args
                     .iter()
                     .map(|a| self.core_shape(node, owner, a, sub, models, active))
                     .collect::<R<Vec<_>>>()?;
-                self.named_shape(node, name, &args, active)
+                self.named_shape_at(
+                    node,
+                    name,
+                    &shapes,
+                    &forwarded_models(args, models),
+                    None,
+                    active,
+                )
             }
             // a logical type written in a field's type is its own snapshot
             // (`Kernel.shapeOfTy`), read where the declaration recorded it
@@ -8927,4 +8916,22 @@ mod specialization_tests {
         );
         assert!(Types::specialized_lambda(ty, value, [&arg, &arg, &arg]).is_none());
     }
+}
+
+fn forwarded_models(
+    args: &[c::Ty],
+    terms: &[(String, c::TmTree)],
+) -> Vec<(Option<c::TmTree>, Option<c::TmTree>)> {
+    let lookup = |key: String| {
+        terms
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, t)| t.clone())
+    };
+    args.iter()
+        .map(|a| match a {
+            c::Ty::Param { name } => (lookup(k::model_name(name)), lookup(k::model_fn_name(name))),
+            _ => (None, None),
+        })
+        .collect()
 }

@@ -1897,6 +1897,13 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
     });
     let mut p = Program::default();
     p.structs.push(from_json(&mut st, decl));
+    p.structs.push(from_json(
+        &mut st,
+        serde_json::json!({
+            "name":"Claim", "typeParams":[], "indices":["reader"], "plain":false,
+            "fields":[["evidence", {"logical":{"ty":{"ty":{"type":var_json("reader")}}}}]]
+        }),
+    ));
     let k = Kernel::new(&mut st, &p);
     let root = super::tree::id(&mut st, &super::tree::var("g"));
     for argument in [Ty::Param { name: "U".into() }, Ty::Bool] {
@@ -1906,6 +1913,12 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
             args: vec![argument],
             indices: vec![],
         };
+        let snapshot = k.image(&mut st, &grant);
+        assert!(!snapshot.any_var(&st, &|x| x == "T::model_of"));
+        assert_eq!(
+            snapshot.any_var(&st, &|x| x == "U::model_of"),
+            want.any_var(&st, &|x| x == "U::model_of")
+        );
         for fields in [
             k.fields_of(&mut st, &grant),
             k.fields_at_snapshot(&mut st, &grant, root),

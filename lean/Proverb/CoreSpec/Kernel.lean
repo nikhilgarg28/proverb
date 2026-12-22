@@ -1770,11 +1770,14 @@ def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl
     -- a logical field of type `ModelOf<a>` names `a::model`, the type
     -- argument's model type (`types.logical.model`)
     let models := types.map fun (a, T) => (modelName a, model T)
-    -- Opening a concrete field also instantiates model functions in
-    -- dependent indices. Shape construction only asks for model types.
+    -- A dependent index may call a logic function at a type parameter.
+    -- Instantiate its reader too, under exactly the same binders.
     let readers := match readModel with
       | none => []
-      | some read => types.map fun (a, T) => (modelFnName a, read T)
+      | some read => types.filterMap fun (a, T) =>
+          let x := modelFnName a
+          if d.fields.any (fun (_, U) => U.mentions x (·.anyVar (· == x)) (·.anyVar (· == x)))
+          then some (x, read T) else none
     let σ := typeTerms P image types d.typeParams ++ models ++ readers ++ d.indices.zip indices
     -- with `bound` (`fieldsBound`), field `j` is under the binders of the
     -- `j` fields before it, which an argument written outside is not
@@ -1942,6 +1945,90 @@ def listMap (E M f l : KTm) : KTm :=
      .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
      l]
 
+def fuel : Nat := 64
+
+/-- Snapshot shapes erase a nested argument's own model function. In
+that case build the structural conversion while the types are available.
+All resulting terms still go through the ordinary kernel checker. -/
+def hasOwnArg (P : Program) : Nat → Ty → Bool
+  | k + 1, .named n ts _ =>
+    P.structs.any (fun d => d.name == n && d.own.isSome) || ts.any (hasOwnArg P k)
+  | _, _ => false
+
+private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (shape T)
+
+private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
+  (model T).getD (imageWith shape T)
+
+-- A field under its preceding binders uses the remaining shape depth.
+-- Explicit arguments avoid restarting shape construction at full fuel.
+def composedModel (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) (convert : Ty → KTm) (T : Ty) : Option KTm := do
+  let .named n ts is := T | none
+  guard (ts.any (hasOwnArg P fuel))
+  let s ← shape T
+  let dom := KTm.shapeTy s
+  let args ← ts.flatMapM fun U => do
+    pure [Shape.asType (shape U), ← model U]
+  if let some e := P.enums.find? (·.name == n) then
+    let m ← e.model
+    let vs ← e.variantsAt P (imageWith shape) ts
+    let arms := vs.map fun (v, us) =>
+      let parts := us.mapIdx fun i u => KTm.app (convert u) (.bound (us.length - 1 - i))
+      let body := apps (c (m ++ "." ++ v)) (args ++ parts)
+      us.foldr (fun u b => .lam (imageWith shape u) b) body
+    let r := KTm.lam dom (apps (c m) args)
+    return .lam dom (.cases s (.bound 0) r 1 (.ofList arms))
+  let d ← P.structs.find? (·.name == n)
+  let m ← d.model
+  let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) ts is
+  let parts := fields.map fun (f, u) => KTm.app (convert u) (.field (.bound 0) f)
+  return .lam dom (apps (c (m ++ ".mk")) (args ++ parts))
+
+/-- The function from a type argument's snapshots to its models, as a
+term: a type variable's is its model function variable, a type with a
+model `fun x => model x : M`, and any other the identity. -/
+def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) : Nat → Ty → KTm
+  | k, T =>
+  -- an array's or a slice's: its list, each element mapped to its model,
+  -- or the list itself where an element is its own model (RFC 0031)
+  let seq (U : Ty) (xs : KTm) : KTm :=
+    match k, model U with
+    | k + 1, some M => .lam (imageWith shape T) (listMap (imageWith shape U) M (modelFnWith P shape model k U) xs)
+    | _, _ => .lam (imageWith shape T) xs
+  match normTy P T with
+  | .char => .lam charTy (charModel (.bound 0))
+  | .param a => .var (modelFnName a)
+  | .assoc I N (.param a :: args) _ => .var (modelFnName (assocName a (boundKey P a I args) N))
+  | .array U n => seq U (arrayList (imageWith shape U) (lenTm n) (.bound 0))
+  | .str =>
+    let E := intTy 8 false
+    seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
+  | .slice U => seq U (seqList (imageWith shape U) (sliceRange P.usize (imageWith shape U)) (.bound 0))
+  | T'@(.named n ts _) =>
+    match k, P.structs.find? (·.name == n) with
+    -- a struct's own model: its definition at the type arguments' logical
+    -- variables, applied to the snapshot (`types.logical.model.replace`)
+    | k + 1, some d@{ own := some o, .. } =>
+      let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
+        [imageWith shape U, modelWith shape model U, modelFnWith P shape model k U]
+      let dom := match shape T' with
+        | some s => .shapeTy s
+        | none => imageWith shape T'
+      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+    | k + 1, _ => (composedModel P shape model (modelFnWith P shape model k) T').getD (structural T')
+    | _, _ => structural T'
+  | T' => structural T'
+  where
+  structural (T : Ty) : KTm :=
+    -- the binder's domain is the snapshot type as a shape, so that the
+    -- model reads it (`KTm.shape?`)
+    let dom := match shape T with
+      | some s => .shapeTy s
+      | none => imageWith shape T
+    match model T with
+    | some R => .lam dom (.model (.bound 0) R)
+    | none => .lam dom (.bound 0)
+
 mutual
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
@@ -1978,8 +2065,10 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
-    let fields ← (d.fieldsBound).fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
-      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is (bound := true)
+    let shape := shapeOfTy P fuel
+    let model := modelOfTy P fuel
+    let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) ts is
+      (bound := true) (readModel := some (modelFnWith P shape model Kernel.fuel))
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s =>
       (f.1, match s with
         | .scalar A => if d.proofs.contains f.1 then .proof A else s
@@ -2074,8 +2163,6 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, _ => none
 end
 
-def fuel : Nat := 64
-
 /-- The snapshot type of a type argument, as a term. -/
 def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
@@ -2085,80 +2172,7 @@ type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
 
-/-- Snapshot shapes erase a nested argument's own model function. In
-that case build the structural conversion while the types are available.
-All resulting terms still go through the ordinary kernel checker. -/
-def hasOwnArg (P : Program) : Nat → Ty → Bool
-  | k + 1, .named n ts _ =>
-    P.structs.any (fun d => d.name == n && d.own.isSome) || ts.any (hasOwnArg P k)
-  | _, _ => false
-
-def composedModel (P : Program) (convert : Ty → KTm) (T : Ty) : Option KTm := do
-  let .named n ts is := T | none
-  guard (ts.any (hasOwnArg P fuel))
-  let s ← shapeOfTy P fuel T
-  let dom := KTm.shapeTy s
-  let args ← ts.flatMapM fun U => do
-    pure [Shape.asType (shapeOfTy P fuel U), ← modelOfTy P fuel U]
-  if let some e := P.enums.find? (·.name == n) then
-    let m ← e.model
-    let vs ← e.variantsAt P (image P) ts
-    let arms := vs.map fun (v, us) =>
-      let parts := us.mapIdx fun i u => KTm.app (convert u) (.bound (us.length - 1 - i))
-      let body := apps (c (m ++ "." ++ v)) (args ++ parts)
-      us.foldr (fun u b => .lam (image P u) b) body
-    let r := KTm.lam dom (apps (c m) args)
-    return .lam dom (.cases s (.bound 0) r 1 (.ofList arms))
-  let d ← P.structs.find? (·.name == n)
-  let m ← d.model
-  let fields ← d.fieldsBound.fieldsAt P (image P) (modelImage P) ts is
-  let parts := fields.map fun (f, u) => KTm.app (convert u) (.field (.bound 0) f)
-  return .lam dom (apps (c (m ++ ".mk")) (args ++ parts))
-
-/-- The function from a type argument's snapshots to its models, as a
-term: a type variable's is its model function variable, a type with a
-model `fun x => model x : M`, and any other the identity. -/
-def modelFnF (P : Program) : Nat → Ty → KTm
-  | k, T =>
-  -- an array's or a slice's: its list, each element mapped to its model,
-  -- or the list itself where an element is its own model (RFC 0031)
-  let seq (U : Ty) (xs : KTm) : KTm :=
-    match k, modelOfTy P fuel U with
-    | k + 1, some M => .lam (image P T) (listMap (image P U) M (modelFnF P k U) xs)
-    | _, _ => .lam (image P T) xs
-  match normTy P T with
-  | .char => .lam charTy (charModel (.bound 0))
-  | .param a => .var (modelFnName a)
-  | .assoc I N (.param a :: args) _ => .var (modelFnName (assocName a (boundKey P a I args) N))
-  | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
-  | .str =>
-    let E := intTy 8 false
-    seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
-  | .slice U => seq U (seqList (image P U) (sliceRange P.usize (image P U)) (.bound 0))
-  | T'@(.named n ts _) =>
-    match k, P.structs.find? (·.name == n) with
-    -- a struct's own model: its definition at the type arguments' logical
-    -- variables, applied to the snapshot (`types.logical.model.replace`)
-    | k + 1, some d@{ own := some o, .. } =>
-      let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
-        [image P U, modelImage P U, modelFnF P k U]
-      let dom := match shapeOfTy P fuel T' with
-        | some s => .shapeTy s
-        | none => image P T'
-      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
-    | k + 1, _ => (composedModel P (modelFnF P k) T').getD (structural T')
-    | _, _ => structural T'
-  | T' => structural T'
-  where
-  structural (T : Ty) : KTm :=
-    -- the binder's domain is the snapshot type as a shape, so that the
-    -- model reads it (`KTm.shape?`)
-    let dom := match shapeOfTy P fuel T with
-      | some s => .shapeTy s
-      | none => image P T
-    match modelOfTy P fuel T with
-    | some R => .lam dom (.model (.bound 0) R)
-    | none => .lam dom (.bound 0)
+def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel)
 
 def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
