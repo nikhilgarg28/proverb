@@ -2737,11 +2737,12 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
     if sc.generics.any (·.kind != .type) ||
         (cx.w.files[cx.fi]!.src.child cx.sig.node "WhereClause").isSome then
       return .error reason
-    let .ok _ := (Queries.encode false receiver).run {} | return .error reason
-    -- Source lookup can establish a positive witness. A missing witness
-    -- cannot turn an unsupported query into a negative verdict.
-    let some t := cx.project available key member receiver | return .error reason
-    return .ok (some t)
+    -- The source fallback can still decide an absent implementation
+    -- when the receiver and its transitive field types are representable.
+    -- Encoding just the head misses unsupported dependencies inside it.
+    if let some t := cx.project available key member receiver then return .ok (some t)
+    let .ok _ := Queries.build cx.w [receiver] sc available | return .error reason
+    return .ok none
 
 /-- Give each number in `t` that nothing has fixed its default: `i32`, or
 `f64` (`types.primitive`). -/
