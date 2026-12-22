@@ -326,6 +326,7 @@ pub logic fn takes<K: Corp, T: Logical + Copy>(
 // A borrowed observation checks liveness and the exact record. The last
 // argument of take is its logical post-state. No authority to exchange x
 // for a claim on an empty cell follows from reads.
+#[attr(Lang { item: "mem.read_law" })]
 pub logic fn reads<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool) -> Prop {
     forall |m: Mem| forall |rest: <K as Corp>::Stake|
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
@@ -336,6 +337,7 @@ pub logic fn reads<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v:
 // The old snapshot is the one selected by the place's load law. A
 // replacement returns the old value and installs the new value. The
 // intermediate empty cell need not be a state in the Corp's books.
+#[attr(Lang { item: "mem.write_law" })]
 pub logic fn writes<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, old: T, v: T, cp: bool,
     y: <K as Corp>::Stake) -> Prop {
     forall |m: Mem| forall |rest: <K as Corp>::Stake|

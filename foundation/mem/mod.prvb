@@ -93,16 +93,16 @@ impl<T: ?Discard> Ptr<T> {
     pub logic fn addr(self) -> Addr { .. }
 }
 
-// A cell permission that can be read through (`place.trait`). The design's
-// `type C: Corp` and `load_ok` wait for the Corp trait.
+// A readable cell permission (`place.trait`). Its inherent logic method
+// `load_ok` must prove reads at the stake computed from its fields.
 pub trait Place<T: ?Discard, a: Loc> {
     logic fn ready(self: Snap<Self>) -> Prop;
 
     logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
 }
 
-// One that can be written through; `store_ok` and `set_frame` wait for the
-// Corp trait.
+// A mutable place proves writes in its inherent `store_ok` method. The
+// compiler also checks the frame at its actual setter result.
 pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
     logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
 

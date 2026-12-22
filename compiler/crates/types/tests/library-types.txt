@@ -244,128 +244,128 @@ foundation/corp/corp.prvb:
   317:5 y: <K as Corp>::Stake
   319:13 m: Mem
   319:29 rest: <K as Corp>::Stake
-  329:48 x: <K as Corp>::Stake
-  329:71 a: Loc
-  329:79 v: T
-  329:85 cp: bool
-  330:13 m: Mem
-  330:29 rest: <K as Corp>::Stake
-  339:49 x: <K as Corp>::Stake
-  339:72 a: Loc
-  339:80 old: T
-  339:88 v: T
-  339:94 cp: bool
-  340:5 y: <K as Corp>::Stake
-  341:13 m: Mem
-  341:29 rest: <K as Corp>::Stake
-  346:25 m2: Mem
-  351:51 x: <K as Corp>::Stake
-  351:74 a: Loc
-  351:82 v: T
-  351:88 cp: bool
-  352:5 h: @(..)
-  353:17 m: Mem
-  353:33 rest: <K as Corp>::Stake
-  362:52 x: <K as Corp>::Stake
-  362:75 a: Loc
-  362:83 old: T
-  362:91 v: T
-  362:97 cp: bool
-  363:5 y: <K as Corp>::Stake
-  364:5 h: @(..)
-  365:17 m: Mem
-  365:33 rest: <K as Corp>::Stake
-  370:29 m2: Mem
-  377:58 x: <K as Corp>::Stake
-  377:81 a: Loc
-  377:89 v: T
-  377:95 cp: bool
-  378:5 y: <K as Corp>::Stake
-  378:28 h: @(..)
-  380:9 allow: @(..)
-  381:17 m: Mem
-  381:33 rest: <K as Corp>::Stake
-  387:6 m: Mem
-  387:15 rest: <K as Corp>::Stake
-  388:10 ok: @(..)
-  389:17 fact: @(..)
-  399:65 x: <K as Corp>::Stake
-  399:88 a: Loc
-  399:96 old: T
-  399:104 v: T
-  399:110 cp: bool
-  400:5 mid: <K as Corp>::Stake
-  400:30 y: <K as Corp>::Stake
-  401:5 read: @(..)
-  401:47 write: @(..)
-  404:9 remove: @(..)
-  405:17 m: Mem
-  405:33 rest: <K as Corp>::Stake
-  410:9 install: @(..)
-  411:17 m: Mem
-  411:33 rest: <K as Corp>::Stake
-  415:32 m2: Mem
-  418:6 m: Mem
-  418:15 rest: <K as Corp>::Stake
-  419:10 ok: @(..)
-  420:17 removed: @(..)
-  424:17 clear: @(..)
-  425:17 installed: @(..)
-  427:25 m2: Mem
-  436:54 x: <K as Corp>::Stake
-  436:77 a: Loc
-  436:85 v: T
-  436:91 cp: bool
-  437:5 y: <K as Corp>::Stake
-  437:28 frame: <K as Corp>::Stake
-  437:55 ok: @(..)
-  440:9 access: @(..)
-  441:17 m: Mem
-  441:33 rest: <K as Corp>::Stake
-  447:10 m: Mem
-  447:19 rest: <K as Corp>::Stake
-  448:10 h: @(..)
-  449:17 before: @(..)
-  450:21 prior: @(..)
-  455:17 after: @(..)
-  464:55 x: <K as Corp>::Stake
-  464:78 a: Loc
-  464:86 v: T
-  464:92 cp: bool
-  465:5 y: <K as Corp>::Stake
-  465:28 frame: <K as Corp>::Stake
-  465:55 ok: @(..)
-  468:9 access: @(..)
-  469:17 m: Mem
-  469:33 rest: <K as Corp>::Stake
-  473:32 m2: Mem
-  476:10 m: Mem
-  476:19 rest: <K as Corp>::Stake
-  477:10 h: @(..)
-  478:17 before: @(..)
-  479:21 prior: @(..)
-  484:17 after: @(..)
-  486:28 m2: Mem
-  495:52 x: <K as Corp>::Stake
-  495:75 a: Loc
-  495:83 v: T
-  495:89 cp: bool
-  495:99 y: <K as Corp>::Stake
-  496:5 h: @(..)
-  496:18 m: Mem
-  496:34 rest: <K as Corp>::Stake
-  496:243 m2: Mem
-  503:51 x: <K as Corp>::Stake
-  503:74 a: Loc
-  503:82 v: T
-  503:88 cp: bool
-  503:98 y: <K as Corp>::Stake
-  504:5 h: @(..)
-  504:18 m: Mem
-  504:34 rest: <K as Corp>::Stake
-  513:52 x: S
-  513:58 h: Snap<Holding<S, K, x>>
-  513:85 y: S
+  330:48 x: <K as Corp>::Stake
+  330:71 a: Loc
+  330:79 v: T
+  330:85 cp: bool
+  331:13 m: Mem
+  331:29 rest: <K as Corp>::Stake
+  341:49 x: <K as Corp>::Stake
+  341:72 a: Loc
+  341:80 old: T
+  341:88 v: T
+  341:94 cp: bool
+  342:5 y: <K as Corp>::Stake
+  343:13 m: Mem
+  343:29 rest: <K as Corp>::Stake
+  348:25 m2: Mem
+  353:51 x: <K as Corp>::Stake
+  353:74 a: Loc
+  353:82 v: T
+  353:88 cp: bool
+  354:5 h: @(..)
+  355:17 m: Mem
+  355:33 rest: <K as Corp>::Stake
+  364:52 x: <K as Corp>::Stake
+  364:75 a: Loc
+  364:83 old: T
+  364:91 v: T
+  364:97 cp: bool
+  365:5 y: <K as Corp>::Stake
+  366:5 h: @(..)
+  367:17 m: Mem
+  367:33 rest: <K as Corp>::Stake
+  372:29 m2: Mem
+  379:58 x: <K as Corp>::Stake
+  379:81 a: Loc
+  379:89 v: T
+  379:95 cp: bool
+  380:5 y: <K as Corp>::Stake
+  380:28 h: @(..)
+  382:9 allow: @(..)
+  383:17 m: Mem
+  383:33 rest: <K as Corp>::Stake
+  389:6 m: Mem
+  389:15 rest: <K as Corp>::Stake
+  390:10 ok: @(..)
+  391:17 fact: @(..)
+  401:65 x: <K as Corp>::Stake
+  401:88 a: Loc
+  401:96 old: T
+  401:104 v: T
+  401:110 cp: bool
+  402:5 mid: <K as Corp>::Stake
+  402:30 y: <K as Corp>::Stake
+  403:5 read: @(..)
+  403:47 write: @(..)
+  406:9 remove: @(..)
+  407:17 m: Mem
+  407:33 rest: <K as Corp>::Stake
+  412:9 install: @(..)
+  413:17 m: Mem
+  413:33 rest: <K as Corp>::Stake
+  417:32 m2: Mem
+  420:6 m: Mem
+  420:15 rest: <K as Corp>::Stake
+  421:10 ok: @(..)
+  422:17 removed: @(..)
+  426:17 clear: @(..)
+  427:17 installed: @(..)
+  429:25 m2: Mem
+  438:54 x: <K as Corp>::Stake
+  438:77 a: Loc
+  438:85 v: T
+  438:91 cp: bool
+  439:5 y: <K as Corp>::Stake
+  439:28 frame: <K as Corp>::Stake
+  439:55 ok: @(..)
+  442:9 access: @(..)
+  443:17 m: Mem
+  443:33 rest: <K as Corp>::Stake
+  449:10 m: Mem
+  449:19 rest: <K as Corp>::Stake
+  450:10 h: @(..)
+  451:17 before: @(..)
+  452:21 prior: @(..)
+  457:17 after: @(..)
+  466:55 x: <K as Corp>::Stake
+  466:78 a: Loc
+  466:86 v: T
+  466:92 cp: bool
+  467:5 y: <K as Corp>::Stake
+  467:28 frame: <K as Corp>::Stake
+  467:55 ok: @(..)
+  470:9 access: @(..)
+  471:17 m: Mem
+  471:33 rest: <K as Corp>::Stake
+  475:32 m2: Mem
+  478:10 m: Mem
+  478:19 rest: <K as Corp>::Stake
+  479:10 h: @(..)
+  480:17 before: @(..)
+  481:21 prior: @(..)
+  486:17 after: @(..)
+  488:28 m2: Mem
+  497:52 x: <K as Corp>::Stake
+  497:75 a: Loc
+  497:83 v: T
+  497:89 cp: bool
+  497:99 y: <K as Corp>::Stake
+  498:5 h: @(..)
+  498:18 m: Mem
+  498:34 rest: <K as Corp>::Stake
+  498:243 m2: Mem
+  505:51 x: <K as Corp>::Stake
+  505:74 a: Loc
+  505:82 v: T
+  505:88 cp: bool
+  505:98 y: <K as Corp>::Stake
+  506:5 h: @(..)
+  506:18 m: Mem
+  506:34 rest: <K as Corp>::Stake
+  515:52 x: S
+  515:58 h: Snap<Holding<S, K, x>>
+  515:85 y: S
 foundation/logical/mod.prvb:
   27:20 a: Nat
   27:28 b: Nat

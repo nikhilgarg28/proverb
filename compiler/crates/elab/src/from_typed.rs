@@ -32,6 +32,7 @@ mod arrays;
 mod binding;
 mod common;
 pub mod place_frame;
+mod place_laws;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -189,6 +190,10 @@ pub struct Env {
     pub funext_fn: Option<String>,
     #[serde(default)]
     memory_bound: Option<(String, String, String)>,
+    /// Ordinary foundation predicates for checking place implementation
+    /// proofs. No primitive or assumption is introduced by these labels.
+    #[serde(default)]
+    place_predicates: BTreeMap<String, String>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -857,6 +862,7 @@ impl Env {
             list_get: None,
             funext_fn: None,
             memory_bound: None,
+            place_predicates: BTreeMap::new(),
             fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -992,6 +998,11 @@ impl Env {
                     inputs.logic.insert(path, inputs.functions.len());
                     inputs.functions.push((d, f));
                     let path = path.to_string();
+                    if let Some(item @ ("mem.read_law" | "mem.write_law")) = f.attrs.lang.as_deref()
+                        && path.starts_with("foundation::")
+                    {
+                        env.place_predicates.insert(item.into(), path.clone());
+                    }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
@@ -3250,6 +3261,7 @@ fn elaborate_program_over(
     // with the receiver `Self` and the trait's parameters left free.
     let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
     let mut trait_sources = Vec::new();
+    let mut place_sites = Vec::new();
     let mut candidates = vec![];
     // A member with a body: that body is the trait's default, a function
     // over `Self` and the trait's parameters (`core.check.trait`).
@@ -3404,7 +3416,15 @@ fn elaborate_program_over(
                 p.traits.push(t);
                 p.inductives.extend(interface);
             }
-            Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Impl(i) => {
+                if matches!(
+                    i.r#trait.as_str(),
+                    "foundation::mem::Place" | "foundation::mem::PlaceMut"
+                ) {
+                    place_sites.push((p.impls.len(), d));
+                }
+                p.impls.push(i);
+            }
             Elaborated::Definitions(ds) => {
                 for def in &ds {
                     sites.insert(def.name.clone(), (d.file, d.node));
@@ -3471,6 +3491,7 @@ fn elaborate_program_over(
         }
     }
     p.traits.extend(semantic);
+    place_laws::check(st, env, decls, &place_sites, base, &mut p)?;
     if let Some(d) = decls.first() {
         let extra = semantic_memory(st, env, d.borrow(), base, &p);
         p.fns.extend(extra);

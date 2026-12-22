@@ -3053,7 +3053,7 @@ impl Types<'_> {
     /// each type parameter's model, then for each bound whose trait has
     /// logical members the associated types it does not fix and its
     /// witness.
-    fn own_generic_vars(&self, path: &str) -> Vec<String> {
+    pub(super) fn own_generic_vars(&self, path: &str) -> Vec<String> {
         let mut out = vec![];
         let Some(generics) = self.env.logic_generics.get(path) else {
             return out;

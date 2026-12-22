@@ -368,6 +368,34 @@ fn elaborate_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_place_dictionary_alone_cannot_justify_access() {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        for (path, law) in [
+            ("foundation::mem::Place", "load_ok"),
+            ("foundation::mem::PlaceMut", "store_ok"),
+        ] {
+            let implementation = std
+                .iter()
+                .find(|d| {
+                    matches!(&d.kind, proverb_typed::DeclKind::Impl(i)
+                    if i.r#trait.as_ref().is_some_and(|tr| d.path_of(tr.r#trait) == path))
+                })
+                .unwrap();
+            // Keep the resolved witness (including its selected methods)
+            // but omit the inherent proof from the declarations to check.
+            let err =
+                elaborate_program_with_origins(&mut st, &env, std::slice::from_ref(implementation))
+                    .expect_err("the place law must be required");
+            assert_eq!(err.diagnostic.as_ref().map(|d| d.code), Some(312), "{err}");
+            assert!(err.to_string().contains(law), "{err}");
+        }
+    }
     use super::*;
 
     #[test]

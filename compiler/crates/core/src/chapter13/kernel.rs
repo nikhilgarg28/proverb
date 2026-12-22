@@ -3767,7 +3767,7 @@ impl<'p> Kernel<'p> {
     }
 
     /// The logical variables of the type parameters in scope.
-    pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
+    pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
             out.extend(type_var_context(st, &a.name));
