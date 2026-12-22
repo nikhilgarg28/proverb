@@ -4,18 +4,25 @@ The crate `std` (`mod.std`), in Proverb. Its design is
 [design/standard-library.md](../design/standard-library.md); which of its
 names need no import is the table of `mod.prelude`.
 
+## Source layout
+
+Declare a single-file module in [lib.prvb](lib.prvb) and put its contents
+in `std/<module>.prvb`. The generator keeps `prim.template` and
+`range.template` beside their generated files. The two blocks of
+`std::iter` share a directory and have explicit paths in the crate root.
+
 ## What is here
 
 | Module | Holds |
 |---|---|
 | `option`, `result` | `Option` and `Result`, with the methods the specification uses |
-| `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
+| `marker` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
-| `prim` | The methods of the integer types, one file per type |
+| `prim` | Integer methods generated from `prim.template` |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
@@ -77,7 +84,7 @@ and requires its own guarantee on each component.
   gap is listed in the issue above: a missing contract promises less, and
   is never trusted.
 - **Generated files.** `cargo xtask std` generates the `prim.prvb` module
-  from `prim/int.template`.
+  from `prim.template`.
   Edit the template; `cargo xtask check` checks the generated files.
 - **Built in.** Manifest builds load the embedded crate from `lib.prvb` and
   follow its module declarations. The primitive inherent implementations

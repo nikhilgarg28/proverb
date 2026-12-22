@@ -437,7 +437,7 @@ pub fn organized_standard_at(
             .expect("the module loader keeps files under the root")
             .to_string_lossy()
             .replace('\\', "/");
-        if matches!(relative.as_str(), "prim.prvb" | "ffi/ffi.prvb") {
+        if matches!(relative.as_str(), "prim.prvb" | "ffi.prvb") {
             let mut selected = [(relative, text.clone())];
             proverb_std::specialize(&mut selected, target);
             let [(_, replacement)] = selected;

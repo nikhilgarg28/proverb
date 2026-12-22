@@ -1,7 +1,7 @@
 // Ranges (`ops.range`, RFC 0041), and how each integer type steps
 // through one. `range.prvb` is made from this file by `cargo xtask std`:
 // the lines after `//#each` once for each integer type, with the
-// placeholders of `prim/int.template`.
+// placeholders of `prim.template`.
 
 use std::option::Option;
 use std::ops::Truncate as DistanceCast;
