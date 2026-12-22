@@ -1932,6 +1932,30 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if let .mem op := i then
+    if op == .reserveSystem then
+      let ([n, al], .owned (t@(.named _ [data@(.tuple [_, _, _, ptr, _, _] _)] _))) := (os, ret)
+        | throwE (unsupported "invalid System allocation")
+      let vs ← liftE (enumVariants P t)
+      let some yes := vs.findIdx? (·.1 == "Some") | throwE (unsupported "missing Some")
+      let some no := vs.findIdx? (·.1 == "None") | throwE (unsupported "missing None")
+      let p ← liftM (temp (← liftE (rty P ptr)))
+      emit (.assign ⟨p, []⟩ (.tryAlloc n al))
+      let failed ← liftM (temp .bool)
+      emit (.assign ⟨failed, []⟩ (.isNull (.read ⟨p, []⟩)))
+      let rt ← liftE (rty P data)
+      let payload ← liftM (temp rt)
+      emit (.assign ⟨payload, []⟩ (.struct rt.show [.read ⟨p, []⟩]))
+      let opt ← liftE (rty P t)
+      let result ← liftM (temp opt)
+      emit (.ite (.read ⟨failed, []⟩)
+        (.assign ⟨result, []⟩ (.enum opt.show no []))
+        (.assign ⟨result, []⟩ (.enum opt.show yes [.read ⟨payload, []⟩])))
+      return .use (.read ⟨result, []⟩)
+    if op == .returnSystem then
+      let [p] := os | throwE (unsupported "invalid System deallocation")
+      emit (.free p)
+      return .use .unit
+    if op == .adoptSystem || op == .releaseSystem then return .use .unit
     if op == .birthEmpty then
       let .owned (t@(.tuple [_, ptr, _, _] _)) := ret | throwE (unsupported "invalid synthetic block result")
       let x ← liftM (temp (← liftE (rty P ptr)))

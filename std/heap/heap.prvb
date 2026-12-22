@@ -8,8 +8,8 @@
 
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, get, head_or, len, len_append, len_cons, len_nil, len_one, len_skip, len_take, every_is, one_list, set, skip, skip_start, advance_tail, take_skip};
-use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut, layout_align, layout_size};
-use std::alloc::{AllocId, is_pow2};
+use foundation::mem::{FULL, Frac, Loc, Place, PlaceMut, aligned, layout_align, layout_size};
+use std::alloc::{AllocId, Allocator, Raw, System, is_pow2};
 use std::marker::Phantom;
 use std::perm::{Charter, Fungible};
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
@@ -19,7 +19,7 @@ use foundation::logical::{funext, sym};
 use foundation::option::Option;
 use foundation::typed;
 use foundation::typed::{Mem, Rec, cell_at, copyable, same, same_refl, same_eq, cell_at_blk, cell_at_off, cell_at_cell, alive, alive_of, store, store_fresh, take_stored, rec_of, with_rec};
-use foundation::corp::{Born, Holding, exchanges, exchanges_by, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
+use foundation::corp::{Born, Holding, SystemFresh, exchanges, exchanges_by, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
 use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------
@@ -467,3 +467,13 @@ impl<T: ?Discard> Ptr<T> {
             @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))),
         );
 }
+
+// System's allocator implementation calls these helpers so that only
+// the Heap module constructs or opens its sealed Bytes and Receipt.
+pub fn system_alloc(size: usize, align: usize) -> Option<(
+    a: Loc, n: Nat, raw: Raw<a, n>,
+    h: @(n === size && aligned(a, align) && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
+)>
+    needs(&Heap, @(size > 0 && is_pow2(align)));
+
+pub fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === System::id()));

@@ -578,7 +578,24 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let l ← alloc []
     modify fun h => { h with machine := (l.block, 0) :: h.machine }
     return .ret [.ptr l.block 0]
-  if op == .retireEmpty then return .ret []
+  if op == .retireEmpty || op == .adoptSystem || op == .releaseSystem then return .ret []
+  if op == .reserveSystem then
+    let [size, align] := args | stuck "invalid System allocation"
+    let n ← asNat (← read P size)
+    let a ← asNat (← read P align)
+    if a == 0 || a &&& (a - 1) != 0 then stuck "invalid System alignment"
+    let al := max a (P.usize / 8)
+    let rounded := (n + al - 1) / al * al
+    -- Option has a tag and one payload cell after erasure.
+    if n == 0 || rounded >= 2 ^ (P.usize - 1) || n > 8 * 2 ^ 20 then
+      return .ret [.tag 1, .empty]
+    let l ← alloc (List.replicate n .empty)
+    modify fun h => { h with machine := (l.block, a) :: h.machine }
+    return .ret [.tag 0, .ptr l.block 0]
+  if op == .returnSystem then
+    let p :: _ := args | stuck "invalid System deallocation"
+    let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
+    return .ret []
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"

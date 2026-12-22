@@ -889,6 +889,41 @@ impl Rules<'_> {
                 mk::var(st, alignment),
             )
         };
+        let clean = if birth { None } else { Some(&sig.needs[1].ty) };
+        self.check_born(
+            st,
+            k,
+            sig,
+            Birth {
+                token,
+                token_id,
+                claim,
+                i,
+                n,
+                al,
+                clean,
+            },
+        )
+    }
+
+    fn check_born(
+        &self,
+        st: &mut Store,
+        k: &Kernel<'_>,
+        sig: &super::FnSig,
+        parts: Birth<'_>,
+    ) -> Option<()> {
+        let Birth {
+            token,
+            token_id,
+            claim,
+            i,
+            n,
+            al,
+            clean,
+        } = parts;
+        let nat = mk::c(st, "Nat", &[]);
+        let zero = mk::nat(st, 0);
         let Ty::Named {
             name,
             args,
@@ -964,14 +999,256 @@ impl Rules<'_> {
         if !k.proof_type(st, &locals, &goal) || !k.has_type(st, &locals, &proof, &goal) {
             return None;
         }
-        if !birth {
+        if let Some(provided) = clean {
             let clean = self.goal(st, k, issuer, Law::Clean, vec![i, *x])?;
             if !k.proof_type(st, &sig.generic, &clean)
-                || !k.conv(st, &sig.generic, &sig.needs[1].ty, &clean)
+                || !k.conv(st, &sig.generic, provided, &clean)
             {
                 return None;
             }
         }
         Some(())
+    }
+}
+
+struct Birth<'a> {
+    token: &'a Ty,
+    token_id: Tm,
+    claim: &'a Ty,
+    i: Tm,
+    n: Tm,
+    al: Tm,
+    clean: Option<&'a LogicalTy>,
+}
+
+/// The only source of a positive-size Born today is System. A new
+/// backing allocator must distinguish its origin in the linear token
+/// before it can participate in this protocol.
+pub fn system_ok(st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig, op: MemOp) -> bool {
+    Rules::discover(k.program).is_some_and(|r| r.system(st, k, sig, op).is_some())
+}
+
+fn positive(st: &mut Store, n: Tm) -> Tm {
+    let le = mk::c(st, "Nat.le", &[]);
+    let succ = mk::c(st, "Nat.succ", &[]);
+    let zero = mk::nat(st, 0);
+    let one = mk::app(st, succ, zero);
+    mk::apps(st, le, [one, n])
+}
+
+fn at_base(st: &mut Store, a: Tm, n: Tm) -> Tm {
+    let i = block_id(st, a);
+    let zero = mk::nat(st, 0);
+    let at = mk::c(st, "foundation::typed::cell_at", &[]);
+    let base = mk::apps(st, at, [i, n, zero]);
+    let same = mk::c(st, "foundation::typed::same", &[]);
+    let test = mk::apps(st, same, [base, a]);
+    let boolean = mk::c(st, "Bool", &[]);
+    let yes = mk::c(st, "Bool.true", &[]);
+    super::kernel::eq(st, boolean, test, yes)
+}
+
+impl Rules<'_> {
+    fn fresh(&self, t: &Ty, a: Tm, n: Tm, al: Tm) -> bool {
+        matches!(t, Ty::Named {name, args, indices} if *name == format!("{}::SystemFresh", self.module)
+            && args.is_empty() && indices.as_slice() == [a, n, al])
+    }
+
+    fn byte_location(&self, st: &mut Store, k: &Kernel<'_>, t: &Ty, ptr: Tm) -> Option<Tm> {
+        let Ty::Ptr { target } = t else { return None };
+        if !matches!(
+            target.as_ref(),
+            Ty::Int {
+                width: 8,
+                signed: false,
+                size: false
+            }
+        ) {
+            return None;
+        }
+        let generic = observation(st, self, k.program, "$cell", "$ptr")?;
+        let (observe, _) = mk::spine(st, generic);
+        // The result proof is under tuple binders. Use the source
+        // integer projection here, without installing free locals for
+        // those binders or relying on reduction in an empty context.
+        let byte = super::kernel::int_ty(st, 8, false);
+        let b = mk::bound(st, 0);
+        let value = super::kernel::int_model_of(st, 8, false, b);
+        let model = mk::lam(st, byte, value);
+        let args = [byte, mk::c(st, "Nat", &[]), model, ptr];
+        Some(mk::apps(st, observe, args))
+    }
+
+    fn system(&self, st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig, op: MemOp) -> Option<()> {
+        use super::kernel::{eq, int_model};
+        let super::FnResult::Owned { ty: result } = &sig.ret else {
+            return None;
+        };
+        if !sig.type_params.is_empty() || sig.results != 0 || !sig.gives.is_empty() {
+            return None;
+        }
+        let nat = mk::c(st, "Nat", &[]);
+        let loc = mk::c(st, "foundation::typed::Loc", &[]);
+        let ty = |r#type| LogicalTy::Ty { r#type };
+        if op == MemOp::ReserveSystem {
+            let [
+                (
+                    size,
+                    (
+                        Mode::Val,
+                        word @ Ty::Int {
+                            width: w @ (32 | 64),
+                            size: true,
+                            signed: false,
+                        },
+                    ),
+                ),
+                (align, (Mode::Val, other)),
+            ] = sig.params.as_slice()
+            else {
+                return None;
+            };
+            let [pre] = sig.needs.as_slice() else {
+                return None;
+            };
+            let Ty::Named {
+                name,
+                args,
+                indices,
+            } = result
+            else {
+                return None;
+            };
+            let [Ty::Tuple { elems, proofs }] = args.as_slice() else {
+                return None;
+            };
+            let [
+                Ty::Logical { ty: a },
+                Ty::Logical { ty: n },
+                Ty::Logical { ty: al },
+                ptr,
+                fresh,
+                Ty::Logical { ty: post },
+            ] = elems.as_slice()
+            else {
+                return None;
+            };
+            // Runtime and erasure agree on the success tag and its
+            // sole payload. The enum name alone cannot establish this.
+            let variants = k.variants(st, result)?;
+            let [(some, payload), (none, empty)] = variants.as_slice() else {
+                return None;
+            };
+            if some != "Some"
+                || payload != args
+                || none != "None"
+                || !empty.is_empty()
+                || *w != k.usize()
+                || word != other
+                || !sig.generic.is_empty()
+                || name != "foundation::option::Option"
+                || !indices.is_empty()
+                || proofs.as_slice() != [5]
+                || *a != ty(loc)
+                || *n != ty(nat)
+                || *al != ty(nat)
+            {
+                return None;
+            }
+            let size = int_model(st, *w, false, size);
+            let align = int_model(st, *w, false, align);
+            let and = mk::c(st, "And", &[]);
+            let pow2 = mk::c(st, "foundation::mem::is_pow2", &[]);
+            let needs = [positive(st, size), mk::app(st, pow2, align)];
+            if pre.ty != ty(mk::apps(st, and, needs)) {
+                return None;
+            }
+            // Each field sees only the preceding components. The proof
+            // additionally sees the erased, non-discardable Fresh.
+            let [a, n, al] = [3, 2, 1].map(|i| mk::bound(st, i));
+            if !self.fresh(fresh, a, n, al) {
+                return None;
+            }
+            let [a, n, al, p] = [4, 3, 2, 1].map(|i| mk::bound(st, i));
+            let observed = self.byte_location(st, k, ptr, p)?;
+            let aligned = mk::c(st, "foundation::mem::aligned", &[]);
+            let layout = [eq(st, nat, n, size), eq(st, nat, al, align)];
+            let location = [eq(st, loc, observed, a), mk::apps(st, aligned, [a, align])];
+            let facts = [mk::apps(st, and, layout), mk::apps(st, and, location)];
+            let facts = mk::apps(st, and, facts);
+            let base = at_base(st, a, n);
+            let goal = mk::apps(st, and, [facts, base]);
+            return (*post == ty(goal)).then_some(());
+        }
+        let [(a, l), (n, s), (al, t)] = sig.generic.as_slice() else {
+            return None;
+        };
+        if *l != ty(loc) || *s != ty(nat) || *t != ty(nat) {
+            return None;
+        }
+        let (a, n, al) = (mk::var(st, a), mk::var(st, n), mk::var(st, al));
+        let i = block_id(st, a);
+        let (token, claim, clean) = match op {
+            MemOp::ReturnSystem => {
+                let [(p, (Mode::Val, ptr)), (_, (Mode::Val, f))] = sig.params.as_slice() else {
+                    return None;
+                };
+                let [base] = sig.needs.as_slice() else {
+                    return None;
+                };
+                let p = mk::var(st, p);
+                let observed = self.byte_location(st, k, ptr, p)?;
+                return (*result == Ty::unit()
+                    && self.fresh(f, a, n, al)
+                    && base.ty == ty(eq(st, loc, observed, a)))
+                .then_some(());
+            }
+            MemOp::AdoptSystem => {
+                let [(_, (Mode::Val, f))] = sig.params.as_slice() else {
+                    return None;
+                };
+                let Ty::Tuple { elems, proofs } = result else {
+                    return None;
+                };
+                let [token, claim] = elems.as_slice() else {
+                    return None;
+                };
+                if !self.fresh(f, a, n, al) || !proofs.is_empty() || !sig.needs.is_empty() {
+                    return None;
+                }
+                (token, claim, None)
+            }
+            MemOp::ReleaseSystem => {
+                let [(_, (Mode::Val, token)), (_, (Mode::Val, claim))] = sig.params.as_slice()
+                else {
+                    return None;
+                };
+                let [pos, base, clean] = sig.needs.as_slice() else {
+                    return None;
+                };
+                if !self.fresh(result, a, n, al)
+                    || pos.ty != ty(positive(st, n))
+                    || base.ty != ty(at_base(st, a, n))
+                {
+                    return None;
+                }
+                (token, claim, Some(&clean.ty))
+            }
+            _ => return None,
+        };
+        self.check_born(
+            st,
+            k,
+            sig,
+            Birth {
+                token,
+                token_id: i,
+                claim,
+                i,
+                n,
+                al,
+                clean,
+            },
+        )
     }
 }

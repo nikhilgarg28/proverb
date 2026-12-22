@@ -6,9 +6,8 @@
 // call that allocates or frees takes it through `needs(&mut A)`, so an
 // allocator is `Fungible` and its identity is a property of its type.
 //
-// PENDING: `System`'s bodies wait for RFC 0090's fresh blocks and the
-// Heap's `adopt`/`release`, and `Global` waits for ambient entries
-// (`fn.contract.ambient`); see the notes at each.
+// System reserves and returns storage through the Heap protocol.
+// Global still waits for ambient entries (`fn.contract.ambient`).
 
 use foundation::logical::{Nat, Snap};
 use foundation::mem::{Loc, aligned};

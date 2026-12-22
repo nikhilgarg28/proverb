@@ -270,9 +270,8 @@ logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Ini
     }
 }
 
-// Sealed and linear. A real allocation needs its matching birth or
-// ledger entry when adopt/release are wired in. A zero-byte receipt
-// never permits a direct release.
+// The allocator receipt is separate from the machine's birth evidence
+// in Bytes. An indirect zero-byte receipt cannot authorize a C free.
 struct Receipt<a: Loc, n: Nat> {
     owner: AllocId,
     backing: Nat,
@@ -5048,4 +5047,85 @@ logic fn raw_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i, 
                 unrolled
             }
         })
+}
+
+// The fallible System boundary returns a sealed, untagged block.
+// Adoption consumes it. Only the matching birth, complete raw stake,
+// and a proof that there are no records can recover it at release.
+#[attr(Lang { item: "mem.reserve_system" })]
+fn reserve_system(size: usize, align: usize) -> Option<(
+    a: Loc, n: Nat, al: Nat, ptr: Ptr<u8>, fresh: SystemFresh<a, n, al>,
+    h: @((n === size && al === align) && (ptr.loc() === a && aligned(a, align))
+        && same(cell_at(a.addr().blk, n, 0), a) === true),
+)> needs(@(size > 0 && is_pow2(align)));
+
+#[attr(Lang { item: "mem.adopt_system" })]
+fn adopt_system(a: Loc, n: Nat, al: Nat, f: SystemFresh<a, n, al>)
+    -> (Born<Heap, {a.addr().blk}, n, al>, Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>);
+
+#[attr(Lang { item: "mem.release_system" })]
+fn release_system(
+    a: Loc, n: Nat, al: Nat,
+    born: Born<Heap, {a.addr().blk}, n, al>,
+    claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>,
+)
+    -> SystemFresh<a, n, al>
+    needs(
+        @(n > 0),
+        @(same(cell_at(a.addr().blk, n, 0), a) === true),
+        @(corp::clean_on_return<Heap>(a.addr().blk, hborn(a.addr().blk, n, al))),
+    );
+
+#[attr(Lang { item: "mem.return_system" })]
+fn return_system<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: SystemFresh<a, n, al>)
+    needs(@(p.loc() === a));
+
+impl<a: Loc, n: Nat> Receipt<a, n> {
+    logic fn issued(self: Snap<Self>, h: @(self.backing === 1))
+        -> @(Self::issuer(self) === self.owner && Self::direct(self))
+    {
+        rewrite Self::issuer(self) => unfold!(Self::issuer(self));
+        rewrite Self::direct(self) => unfold!(Self::direct(self));
+        _
+    }
+}
+
+fn system_alloc(size: usize, align: usize) -> Option<(
+    a: Loc, n: Nat, raw: Raw<a, n>,
+    h: @(n === size && aligned(a, align) && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
+)>
+    needs(&Heap, @(size > 0 && is_pow2(align)))
+{
+    match reserve_system(size, align) {
+        None => None,
+        Some((a, n, al, ptr, fresh, h)) => {
+            let at: @(same(cell_at(a.addr().blk, n, 0), a) === true) = _;
+            let (born, claim) = adopt_system(a, n, al, fresh);
+            let origin = System::id();
+            let bytes: Bytes<a, n> = Bytes { al, born, from: origin, at, claim };
+            let facts = Bytes::parts(snap!(bytes));
+            let ticket: Receipt<a, n> = Receipt { owner: origin, backing: 1 };
+            let issue = Receipt::issued(snap!(ticket), _);
+            let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket };
+            let size_eq: @(n === size) = _;
+            let al_eq: @(al === align) = _;
+            let aligned_at: @(aligned(a, align)) = _;
+            let owner: @(raw.ticket.issuer() === System::id()) = _;
+            let ok: @(raw.bytes.align() >= align) = _;
+            let proof: @(n === size && aligned(a, align) && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align) = _;
+            let got: (
+                a: Loc, n: Nat, raw: Raw<a, n>,
+                h: @(n === size && aligned(a, align) && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
+            ) = (a, n, raw, proof);
+            Some(got)
+        }
+    }
+}
+
+fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === System::id())) {
+    let Raw { ptr, at: base, bytes, ticket } = raw;
+    let Receipt { owner: _owner, backing: _backing } = ticket;
+    let Bytes { al, born, from: _from, at, claim } = bytes;
+    let f = release_system(a, n, al, born, claim) # (_, at, raw_clean(a.addr().blk, n, al));
+    return_system(ptr, f) # (base)
 }

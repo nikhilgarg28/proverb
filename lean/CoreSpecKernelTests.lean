@@ -241,6 +241,30 @@ private def systemChecks (word : Nat) : Bool :=
   [2, 3, 4].all fun i =>
     systemCycle word i mem matches .error (.stuck "free without a live System allocation")
 
+-- Exercise the source machine as well as its erased IR. Allocation
+-- failure has no payload and a successful return retires exactly once.
+private def sourceSystem (P : Program) (trial : Nat) : Run.M Unit := do
+  let word : Int → Run.M Run.Binding := fun n => do
+    let l ← Run.alloc [.int n]
+    pure (Run.Binding.at l (.int P.usize false true) none)
+  let align ← word 64
+  let .ret [.tag 1, .empty] ← Run.memOp P .reserveSystem [] [← word (2 ^ P.usize - 1), align]
+    | Run.stuck "missing allocation failure"
+  let .ret [.tag 0, .ptr b 0] ← Run.memOp P .reserveSystem [] [← word 9, align]
+    | Run.stuck "missing System pointer"
+  let .ret [] ← Run.memOp P .adoptSystem [] [] | Run.stuck "unexpected runtime birth"
+  let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ (if trial == 1 then 10 else 9)
+  let .ret [] ← Run.memOp P .releaseSystem [] [] | Run.stuck "unexpected runtime release"
+  let ptr := Run.Binding.at (← Run.alloc [.ptr b (if trial == 2 then 1 else 0)]) (.ptr MemRunLitmus.u8) none
+  discard (Run.memOp P .returnSystem [] [ptr])
+  if trial == 3 then discard (Run.memOp P .returnSystem [] [ptr])
+
+private def sourceSystemChecks (P : Program) : Bool :=
+  (sourceSystem P 0 {fuel := 100} matches .ok _) &&
+  (sourceSystem P 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) &&
+  (sourceSystem P 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
+  (sourceSystem P 3 {fuel := 100} matches .error (.stuck "free of a retired block"))
+
 private def syntheticRange (P : Program) (n : Nat) : Run.M Unit := do
   let .ret [.ptr a 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
   let .ret [.ptr b 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
@@ -263,7 +287,8 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
-  unless systemChecks 32 && systemChecks 64 do
+  unless systemChecks 32 && systemChecks 64 &&
+      sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"
     bad := bad + 1
   unless emptyChecks 32 && emptyChecks 64 &&

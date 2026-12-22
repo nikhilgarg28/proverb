@@ -2051,6 +2051,47 @@ impl Get for S {
             }
             assert!(!valid(&wrong));
         }
+        for op in [
+            c::MemOp::ReserveSystem,
+            c::MemOp::AdoptSystem,
+            c::MemOp::ReleaseSystem,
+            c::MemOp::ReturnSystem,
+        ] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, s)| s.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .unwrap();
+            let mut valid = |s| c::place_laws::system_ok(&mut st, &k, s, op);
+            assert!(valid(sig), "{op:?}");
+            let mut wrong = sig.clone();
+            if op == c::MemOp::AdoptSystem {
+                let c::Ty::Named { indices, .. } = &mut wrong.params[0].1.1 else {
+                    panic!()
+                };
+                indices.swap(1, 2);
+            } else {
+                wrong.needs.pop();
+            }
+            assert!(!valid(&wrong), "{op:?}");
+            if op == c::MemOp::ReserveSystem {
+                let mut wrong = sig.clone();
+                let c::FnResult::Owned {
+                    ty: c::Ty::Named { args, .. },
+                } = &mut wrong.ret
+                else {
+                    panic!()
+                };
+                let c::Ty::Tuple { elems, .. } = &mut args[0] else {
+                    panic!()
+                };
+                let c::Ty::Named { indices, .. } = &mut elems[4] else {
+                    panic!()
+                };
+                indices.swap(1, 2);
+                assert!(!valid(&wrong));
+            }
+        }
         let (_, cast) = p
             .fns
             .iter()

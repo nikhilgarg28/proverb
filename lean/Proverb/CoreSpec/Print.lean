@@ -345,6 +345,8 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
       | .ptrCast => "ptr_cast"
+      | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
+      | .adoptSystem => "adopt_system" | .releaseSystem => "release_system"
       | .birthEmpty => "birth_empty" | .retireEmpty => "retire_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with

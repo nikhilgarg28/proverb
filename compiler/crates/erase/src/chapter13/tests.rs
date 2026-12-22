@@ -5,7 +5,7 @@ use super::*;
 use std::path::PathBuf;
 
 /// A program of the corpus with a case or a join in `main`'s chain.
-fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
+pub(super) fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
     let prelude: c::Program =

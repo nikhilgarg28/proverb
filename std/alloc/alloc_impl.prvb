@@ -15,9 +15,6 @@ impl Allocator for System {
         AllocId { key: 0 }
     }
 
-    // PENDING (RFC 0090): `aligned_alloc` gives a `Fresh` block whose
-    // origin is `System::id()` (a trusted C declaration, which needs RFC 0090
-    // accepted), and `Heap::adopt` turns it into `Bytes`.
     fn alloc(&mut self, size: usize, align: usize) -> Option<(
         a: Loc,
         n: Nat,
@@ -25,11 +22,13 @@ impl Allocator for System {
         h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
     )>
         needs(&Heap, @(size > 0 && is_pow2(align)))
-    { .. }
+    {
+        std::heap::system_alloc(size, align)
+    }
 
-    // PENDING (RFC 0090): `Heap::release` gives back the `Fresh`, and C's
-    // `free` takes it.
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id())) { .. }
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id())) {
+        std::heap::system_free(raw)
+    }
 }
 
 impl Fungible for Global {

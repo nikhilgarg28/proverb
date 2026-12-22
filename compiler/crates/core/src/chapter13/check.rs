@@ -5451,6 +5451,23 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         };
     }
     match (op, tps.as_slice(), ps.as_slice()) {
+        (M::ReserveSystem, [], [(Mode::Val, size), (Mode::Val, align)]) => {
+            usize(size)
+                && size == align
+                && matches!(&sig.ret, FnResult::Owned {ty:Ty::Named {args,..}}
+                if matches!(args.as_slice(), [Ty::Tuple {elems,..}] if matches!(elems.as_slice(), [_,_,_,_,fresh,_] if phantom(fresh))))
+        }
+        (M::ReturnSystem, [], [(Mode::Val, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::AdoptSystem, [], [(Mode::Val, fresh)]) => {
+            phantom(fresh)
+                && matches!(&sig.ret,FnResult::Owned{ty:Ty::Tuple{elems,..}}
+            if matches!(elems.as_slice(),[token,claim] if phantom(token) && phantom(claim)))
+        }
+        (M::ReleaseSystem, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
+            phantom(token)
+                && phantom(claim)
+                && matches!(&sig.ret, FnResult::Owned {ty} if phantom(ty))
+        }
         (M::BirthEmpty, [], []) => matches!(&sig.ret, FnResult::Owned{ty:Ty::Tuple{elems,proofs}}
             if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},token,claim] if phantom(token) && phantom(claim))),
         (M::RetireEmpty, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
@@ -7609,6 +7626,22 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the pointer displacement lacks a proof of its live extent",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(
+                    op,
+                    super::MemOp::ReserveSystem
+                        | super::MemOp::AdoptSystem
+                        | super::MemOp::ReleaseSystem
+                        | super::MemOp::ReturnSystem
+                )
+                && !super::place_laws::system_ok(st, &under, sig, op)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "System storage requires its exact fresh block and birth contract",
                 )
                 .in_decl(name));
             }

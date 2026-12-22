@@ -1185,6 +1185,10 @@ pub enum MemOp {
     AlignOf,
     BirthEmpty,
     RetireEmpty,
+    ReserveSystem,
+    AdoptSystem,
+    ReleaseSystem,
+    ReturnSystem,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).

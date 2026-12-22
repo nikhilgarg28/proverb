@@ -414,6 +414,7 @@ declaration's, which the Lean machine model justifies. -/
 inductive MemOp where
   | load | take | store | copy | move | writeBytes | via | viaMut | offset | ptrCast
   | birthEmpty | retireEmpty
+  | reserveSystem | adoptSystem | releaseSystem | returnSystem
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

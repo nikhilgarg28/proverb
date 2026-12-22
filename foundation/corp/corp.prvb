@@ -613,3 +613,10 @@ pub logic fn clean_on_return_of<K: Corp>(i: Nat, x: <K as Corp>::Stake,
 {
     h
 }
+
+// Unadopted storage from System. Neither a pointer nor a Holding can
+// stand in for this token at the boundary with the backing allocator.
+#[derive(Phantom, !Discard)]
+pub struct SystemFresh<a: Loc, n: Nat, al: Nat> {
+    _seal: (),
+}

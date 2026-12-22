@@ -360,6 +360,17 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     byVal && ptr T s.2 && ptr T d.2 && usize n.2 && unit sig.ret
   | .writeBytes, [T], [d, b, n] =>
     byVal && ptr T d.2 && b.2 == .int 8 false false && usize n.2 && unit sig.ret
+  | .reserveSystem, [], [(.val, n), (.val, a)] =>
+    usize n && n == a && (match sig.ret with
+      | .owned (.named _ [.tuple [_, _, _, _, fresh, _] _] _) => phantom fresh
+      | _ => false)
+  | .returnSystem, [], [(.val, _), (.val, f)] => unit sig.ret && phantom f
+  | .adoptSystem, [], [(.val, f)] =>
+    phantom f && (match sig.ret with
+      | .owned (.tuple [token, claim] _) => phantom token && phantom claim
+      | _ => false)
+  | .releaseSystem, [], [(.val, token), (.val, claim)] =>
+    phantom token && phantom claim && (match sig.ret with | .owned f => phantom f | _ => false)
   | .birthEmpty, [], [] => match sig.ret with
     | .owned (.tuple [.logical _, .ptr _, token, claim] []) => phantom token && phantom claim
     | _ => false

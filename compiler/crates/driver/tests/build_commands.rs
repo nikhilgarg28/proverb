@@ -8910,6 +8910,48 @@ fn main() {}
 }
 
 #[test]
+fn allocator_tokens_cannot_be_forged_or_reindexed() {
+    let w = Workspace::new();
+    let source = r#"use foundation::corp::{Born, SystemFresh};
+use foundation::mem::Loc;
+fn untagged<a: Loc, n: Nat, al: Nat>(f: SystemFresh<a, n, al>) -> SystemFresh<a, n, al> { f }
+fn tagged<K: ?Discard, L: ?Discard, i: Nat, j: Nat, n: Nat, al: Nat>(
+    t: Born<K, i, n, al>
+) -> Born<K, i, n, al> { t }
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    for (from, to, reason) in [
+        (
+            "{ f }",
+            "{ SystemFresh { _seal: () } }",
+            "the field `_seal` of `SystemFresh` is visible only",
+        ),
+        (
+            "{ t }",
+            "{ Born { _seal: () } }",
+            "the field `_seal` of `Born` is visible only",
+        ),
+        ("-> Born<K, i", "-> Born<L, i", "found `Born<K, i, n, al>`"),
+        ("-> Born<K, i", "-> Born<K, j", "found `Born<K, i, n, al>`"),
+        (
+            "-> SystemFresh<a, n, al>",
+            "-> SystemFresh<a, al, n>",
+            "found `SystemFresh<a, n, al>`",
+        ),
+    ] {
+        w.write("main.prvb", source.replace(from, to));
+        let result = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains(reason),
+            "{}",
+            text(&result)
+        );
+    }
+}
+
+#[test]
 fn return_receipts_are_sealed_and_indexed_by_the_exact_allocation() {
     let w = Workspace::new();
     let source = r#"use std::heap::Receipt;
