@@ -2176,6 +2176,12 @@ fn build_interface(
         return None;
     };
     let path = d.path_of(d.path).to_string();
+    // Model projections have dedicated lowering. Core emits no trait
+    // declaration for Model, so generic logic definitions and calls
+    // must not bind or pass a dictionary for this universal bound.
+    if path == MODEL {
+        return None;
+    }
     // a trait bound to Core's by language item has Core's name
     let core = env
         .bound

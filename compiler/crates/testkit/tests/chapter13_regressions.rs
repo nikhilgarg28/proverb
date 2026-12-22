@@ -3035,3 +3035,26 @@ fn comparison_direction_distinguishes_strict_order_and_ties() {
         expect_source_error(&claim, "P0312");
     }
 }
+
+#[test]
+fn explicit_model_in_logic_functions_uses_no_dictionary_slot() {
+    let source = r#"
+use std::logical::{ModelOf, TotalOrder};
+logic fn keep<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { x }
+logic fn nested<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { keep<T>(x) }
+logic fn diagonal<T: ?Discard + Model + Ord>(x: ModelOf<T>) -> @(
+    <ModelOf<T> as TotalOrder>::le(x, x)
+) {
+    <ModelOf<T> as TotalOrder>::le_refl(x)
+}
+fn example(n: u8) {
+    let _image: Nat = nested<u8>(n);
+    let _order: @(<Nat as TotalOrder>::le(n, n)) = diagonal<u8>(n);
+}
+"#;
+    expect_accepted(source);
+    expect_accepted(&source.replace(" + Model", ""));
+    // Model is universal. The following Ord bound must still be met.
+    let missing = source.replace(" + Model + Ord", " + Model");
+    expect_source_error(&missing, "P0203");
+}
