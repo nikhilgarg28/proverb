@@ -300,6 +300,25 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 }
 
+// Change the element type of a whole, empty, one-cell carve in place.
+// Use after taking the source and before initializing the destination.
+// There are no bytes to decode here. A proof about a snapshot cannot
+// replace the actual source value or supply any of its linear fields.
+pub fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    g: Grant<T, a, FULL>, rest: Spent<a, n>,
+) -> (out: Grant<U, a, FULL>, next: Spent<a, n>)
+    needs(
+        @(g.slot === Slot::Uninit),
+        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        @(layout_size<T>() === n && layout_size<U>() === n),
+        @(layout_align<U>() <= rest.align()),
+    )
+    gives(
+        @(out.slot === Slot::Uninit),
+        @(next.size() === layout_size<U>() && next.count() === 1),
+        @(next.origin() === rest.origin() && next.align() === rest.align()),
+    );
+
 impl<a: Loc, n: Nat> Spent<a, n> {
     pub logic fn align(self: Snap<Self>) -> Nat;
 

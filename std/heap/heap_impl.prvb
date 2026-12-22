@@ -167,6 +167,32 @@ logic fn store_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, v: Snap<T>, at:
     Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
 }
 
+// Empty cells have no payload type in the books. A whole cell can
+// therefore change its typed record at the same size and alignment.
+// This is a statement about the books, with no permission to cast bytes.
+logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(a: Loc, slot: Snap<Slot<T>>, old: Snap<T>, v: Snap<U>,
+    at: @(slot === Slot::Init(old)), size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()))
+    -> @(corp::replaces<Heap, Snap<T>, Snap<U>>(cell_of<T>(a, slot), a, old, v,
+        copyable<T>(), copyable<U>(), cell_of<U>(a, filled<U>(v))))
+{
+    let clear: @(cell_of<T>(a, Slot::Uninit) === cell_of<U>(a, Slot::Uninit)) = {
+        let left: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
+        let right: @(cell_of<U>(a, Slot::Uninit) === one_cell(a, CellPart::Whole(layout_size<U>(), layout_align<U>(), Option::None))) = _;
+        rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by left;
+        rewrite cell_of<U>(a, Slot::Uninit) => one_cell(a, CellPart::Whole(layout_size<U>(), layout_align<U>(), Option::None)) by right;
+        rewrite layout_size<T>() => layout_size<U>() by size;
+        rewrite layout_align<T>() => layout_align<U>() by align;
+        _
+    };
+    let install: @(stores<Heap, Snap<U>>(cell_of<T>(a, Slot::Uninit), a, v, copyable<U>(), cell_of<U>(a, filled<U>(v)))) = {
+        rewrite cell_of<T>(a, Slot::Uninit) => cell_of<U>(a, Slot::Uninit) by clear;
+        store_cell_ok<U>(a, filled<U>(v), v, filled_is<U>(v))
+    };
+    corp::replaces_from_take_store<Heap, Snap<T>, Snap<U>>(cell_of<T>(a, slot), a, old, v, copyable<T>(), copyable<U>(),
+        cell_of<T>(a, Slot::Uninit), cell_of<U>(a, filled<U>(v)), take_cell_ok<T>(a, slot, old, at), install)
+}
+
 impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
     logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
         -> @(corp::writes<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r),
@@ -178,10 +204,8 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
             _
         };
         rewrite Self::owned(<Self as PlaceMut<T, a>>::set(self, v)) => cell_of<T>(a, filled<T>(v)) by changed;
-        corp::writes_from_take_store<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, v, copyable<T>(),
-            cell_of<T>(a, Slot::Uninit), cell_of<T>(a, filled<T>(v)),
-            take_cell_ok<T>(a, self.slot, old, Self::selected(self, r)),
-            store_cell_ok<T>(a, filled<T>(v), v, filled_is<T>(v)))
+        corp::same_type_write<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, v, copyable<T>(),
+            cell_of<T>(a, filled<T>(v)), replace_cell_ok<T, T>(a, self.slot, old, v, Self::selected(self, r), _, _))
     }
 }
 
@@ -245,6 +269,34 @@ fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant
     };
     let left: @(emptied<T>() === Slot::Uninit) = prove!(emptied<T>() === unfold!(emptied<T>()));
     (x, Grant { slot: emptied<T>(), claim })
+}
+
+fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    g: Grant<T, a, FULL>, rest: Spent<a, n>,
+) -> (out: Grant<U, a, FULL>, next: Spent<a, n>)
+    needs(
+        @(g.slot === Slot::Uninit),
+        @(rest.size() === layout_size<T>() && rest.count() === 1),
+        @(layout_size<T>() === n && layout_size<U>() === n),
+        @(layout_align<U>() <= rest.align()),
+    )
+    gives(
+        @(out.slot === Slot::Uninit),
+        @(next.size() === layout_size<U>() && next.count() === 1),
+        @(next.origin() === rest.origin() && next.align() === rest.align()),
+    )
+{
+    let old = snap!(rest);
+    let bytes = Bytes::from_grant(g, rest);
+    let raw = snap!(bytes);
+    let from: @(Bytes::origin(raw) === Spent::origin(old)) = _;
+    let aligned: @(Bytes::align(raw) === Spent::align(old)) = _;
+    let (out, next) = bytes.into_grant<U>();
+    let issued: @(next.origin() === Bytes::origin(raw)) = _;
+    let kept: @(next.align() === Bytes::align(raw)) = _;
+    let same_origin: @(next.origin() === Spent::origin(old)) = logical::trans(issued, from);
+    let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
+    (out, next)
 }
 
 // The value a full cell holds.

@@ -8789,6 +8789,52 @@ fn main() {}
 }
 
 #[test]
+fn recarving_requires_exclusive_storage_from_the_same_block() {
+    let w = Workspace::new();
+    let source = r#"use foundation::mem::{Loc, FULL, layout_size, layout_align};
+use std::heap::{Grant, Spent, Slot, recarve};
+use std::boxed::Box;
+use std::vec::Vec;
+
+fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
+    empty: Grant<Box<Vec<T>>, a, FULL>, block: Spent<a, n>,
+) -> (out: Grant<Box<Vec<U>>, a, FULL>, next: Spent<a, n>)
+    needs(
+        @(empty.slot === Slot::Uninit),
+        @(block.size() === layout_size<Box<Vec<T>>>() && block.count() === 1),
+        @(layout_size<Box<Vec<T>>>() === n && layout_size<Box<Vec<U>>>() === n),
+        @(layout_align<Box<Vec<U>>>() <= block.align()),
+    )
+{
+    recarve<Box<Vec<T>>, Box<Vec<U>>, a, n>(empty, block)
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    let wrong_block = source
+        .replace("n: Nat>", "n: Nat, b: Loc>")
+        .replace("block: Spent<a, n>", "block: Spent<b, n>");
+    for wrong in [
+        source
+            .replace("Loc, FULL", "Loc, Frac, FULL")
+            .replace("n: Nat>", "n: Nat, f: Frac>")
+            .replace(
+                "empty: Grant<Box<Vec<T>>, a, FULL>",
+                "empty: Grant<Box<Vec<T>>, a, f>",
+            ),
+        wrong_block.replace(", a, n>(empty", ", {a}, {n}>(empty"),
+        wrong_block,
+    ] {
+        w.write("main.prvb", wrong);
+        let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+    }
+}
+
+#[test]
 fn moving_linear_containers_preserves_both_range_indices() {
     let w = Workspace::new();
     let source = r#"use foundation::logical::{Nat, every_is, take, skip};

@@ -7075,7 +7075,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (i, given) in given.into_iter().take(own).enumerate() {
             if let Some(expected) = f.generics[offset + i].opaque_index {
-                let binding = index_binding(&self.cx.reader, self.file, given);
+                // A braced index containing only a name denotes the same
+                // opaque argument as the bare name. Leave expressions
+                // and blocks with statements for proof checking.
+                let name = if given.kind() == K::Block {
+                    let mut body = given.children().filter(|c| !c.is_token());
+                    body.next()
+                        .filter(|s| s.kind() == K::ExprStmt && body.next().is_none())
+                        .and_then(|s| {
+                            let mut items = s.children();
+                            let value = items.next()?;
+                            items.next().is_none().then_some(value)
+                        })
+                        .unwrap_or(given)
+                } else {
+                    given
+                };
+                let binding = index_binding(&self.cx.reader, self.file, name);
                 // Preserve the local value's declaration for type inference.
                 // Elaboration must supply the checked value at the call.
                 arguments[offset + i] = if let Some(decl) = binding
