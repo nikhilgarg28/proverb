@@ -942,7 +942,19 @@ impl Types<'_> {
         // A match on a parameter of the fn being defined, at its result
         // type, gives each recursive field bound by name its hypothesis.
         let on_param = match (named_local(scrutinee), &s.this) {
-            (Some(x), Some(this)) if this.ret == result => this.params.iter().position(|q| *q == x),
+            (Some(x), Some(this)) => this.params.iter().position(|q| *q == x).filter(|_| {
+                if s.refined.is_empty() || !proves {
+                    return this.ret == result;
+                }
+                // An enclosing arm instantiates the result at its constructor
+                // and rebinds the remaining premises. Compare in this scope,
+                // where their binder positions have changed.
+                this.locals
+                    .iter()
+                    .map(|v| s.local_at(*v))
+                    .collect::<Option<Vec<_>>>()
+                    .is_some_and(|vals| rebase(&this.ret, this.locals.len(), &vals) == result)
+            }),
             _ => None,
         };
         // Its motive takes the other parameters and the `needs` proofs
@@ -956,7 +968,12 @@ impl Types<'_> {
             .any(|(_, fields)| fields.iter().any(|(_, ty)| *ty == whole_decl));
         let general = match (on_param, &s.this) {
             (Some(p), Some(this)) => {
-                let g = this.generalized(this.params[p]);
+                let mut g = this.generalized(this.params[p]);
+                // Keep earlier case choices fixed when abstracting the
+                // remaining premises over a second scrutinee.
+                if proves && !recursive {
+                    g.retain(|&j| !s.refined.iter().any(|(x, _, _)| *x == this.locals[j]));
+                }
                 (!g.is_empty() && (recursive || this.depends_on(this.params[p], &g)))
                     .then_some((p, g))
             }

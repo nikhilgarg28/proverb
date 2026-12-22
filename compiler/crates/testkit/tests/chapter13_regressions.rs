@@ -2952,3 +2952,49 @@ impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
 "#;
     expect_source_error(&format!("{source}{carrier}"), "P0250");
 }
+
+#[test]
+fn nested_matches_refine_the_remaining_proof_parameters() {
+    let source = r#"
+#[derive(Logical, Copy)]
+enum Bit { Zero, One }
+logic fn keep(a: Bit, b: Bit, h: @(a === b)) -> @(a === b) {
+    match a {
+        Bit::Zero => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+        Bit::One => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+    }
+}
+"#;
+    expect_accepted(source);
+    expect_source_error(&source.replace("h: @(a === b)", "h: @(a === a)"), "P0312");
+
+    // Field binders move both the premises and the earlier constructor
+    // arguments when the third parameter is scrutinized.
+    let fields = r#"
+#[derive(Logical, Copy)]
+enum Cell { Empty, Item(Nat) }
+logic fn preserve(a: Cell, b: Cell, c: Cell, h: @(a === b && b === c)) -> @(a === b && b === c) {
+    match a {
+        Cell::Empty => h,
+        Cell::Item(_) => match b {
+            Cell::Empty => h,
+            Cell::Item(_) => match c {
+                Cell::Empty => h,
+                Cell::Item(_) => h,
+            },
+        },
+    }
+}
+"#;
+    expect_accepted(fields);
+    expect_source_error(
+        &fields.replace("h: @(a === b && b === c)", "h: @(a === b && b === b)"),
+        "P0312",
+    );
+}
