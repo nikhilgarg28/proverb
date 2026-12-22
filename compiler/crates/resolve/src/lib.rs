@@ -314,7 +314,8 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         Some(p) if i < done_files => p.files[i].clone(),
         _ => resolve::file(&world, FileId(i as u32)),
     });
-    for (output, imports) in files.iter_mut().zip(import_files) {
+    // Prefix files already include their import uses and diagnostics.
+    for (output, imports) in files.iter_mut().zip(import_files).skip(done_files) {
         output.uses.extend(imports.uses);
         output.uses.sort_by_key(|use_| use_.at);
         output.diags.extend(imports.diags);
