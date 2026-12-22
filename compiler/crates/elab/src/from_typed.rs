@@ -5208,7 +5208,17 @@ fn rebased(q: &c::Place, p: &c::Place, v: &str, xs: &[(String, c::Ty)]) -> Optio
 }
 
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
-    frames
+    // Frames wrap their continuation from last to first. Keep the
+    // origins reversed as well, so each statement costs one push
+    // instead of copying the entire suffix. Restore source order
+    // whenever the chain becomes a child or leaves this function.
+    fn reverse(mut chain: Vec<Origin>) -> Vec<Origin> {
+        chain.reverse();
+        chain
+    }
+
+    let tail = (tail.0, reverse(tail.1));
+    let closed = frames
         .into_iter()
         .rev()
         .fold(tail, |(rest, chain), (node, f)| {
@@ -5217,7 +5227,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Assign { value, .. } => *value,
                 _ => node,
             };
-            let (stmt, children, chain) = match f {
+            let (stmt, children, mut chain) = match f {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
                 Frame::Assign { p, r, .. } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
@@ -5310,7 +5320,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
                 Frame::Commit { o, h, v, arms } => {
-                    let mut live = Some((*rest, chain));
+                    let mut live = Some((*rest, reverse(chain)));
                     let mut stmts = vec![];
                     let mut children = vec![];
                     for (w, binds, closed) in arms {
@@ -5332,7 +5342,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     continues_on_true,
                     exit,
                 } => {
-                    let live = (*rest, chain);
+                    let live = (*rest, reverse(chain));
                     let (stmt, children) = if continues_on_true {
                         bool_case(o, h, live, exit)
                     } else {
@@ -5353,7 +5363,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         body: rest,
                         rest: Box::new(r),
                     },
-                    vec![chain, rchain],
+                    vec![reverse(chain), rchain],
                     vec![],
                 ),
                 Frame::Loop {
@@ -5375,18 +5385,18 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         body: Box::new(b),
                         rest,
                     },
-                    vec![bchain, chain],
+                    vec![bchain, reverse(chain)],
                     vec![],
                 ),
             };
-            let mut out = vec![Origin {
+            chain.push(Origin {
                 node,
                 value,
                 children,
-            }];
-            out.extend(chain);
-            (stmt, out)
-        })
+            });
+            (stmt, chain)
+        });
+    (closed.0, reverse(closed.1))
 }
 
 /// Explicit arguments reserve their places before any implicit choice.

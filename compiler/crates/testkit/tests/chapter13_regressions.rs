@@ -2916,3 +2916,18 @@ fn total_order_proves_equivalence_without_assuming_identity() {
         assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
+
+#[test]
+fn tuple_order_requires_evidence_for_the_reverse_direction() {
+    expect_accepted(include_str!("../../elab/tests/tuple-logical-order.prvb"));
+    let report = litmus::report(
+        r#"
+        use std::logical::TotalOrder;
+        logic fn reverse(a: (Nat, Nat), b: (Nat, Nat),
+            ab: @(<(Nat, Nat) as TotalOrder>::le(a, b)))
+            -> @(<(Nat, Nat) as TotalOrder>::le(b, a)) { _ }
+    "#,
+    );
+    let error = report.all().next().expect("reversed an arbitrary order");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}

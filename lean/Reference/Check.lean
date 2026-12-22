@@ -5182,7 +5182,24 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
-    | .error reason => unsupported s!"generic call requirements use unrepresented metadata ({reason})"
+    | .error reason =>
+      -- A logical member whose only requirement is its receiver trait
+      -- can use the same implementation evidence as a header. The full
+      -- query can be unavailable for unrelated members of that trait.
+      let direct ← do
+        let some key := callee.traitOwner | pure false
+        let #[receiver] := actual | pure false
+        let #[goal] := callee.bounds | pure false
+        if !callee.logic || callee.generics.size != 1 || callee.generics[0]!.copyClass ||
+            !callee.equalities.isEmpty || goal.key != key || goal.receiver != .param 0 ||
+            !goal.arguments.isEmpty || (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
+          pure false
+        else
+          let declared ← bounds
+          let assumed := Founded.assume w tb s declared.toList #[]
+          pure (Founded.holdsWith (Queries.instanceClasses w (← scope) declared)
+            w tb s assumed {goal with receiver} 257)
+      unless direct do unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do
       let p ← resolvedType (e.projection.subst actual)

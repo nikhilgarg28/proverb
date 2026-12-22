@@ -371,3 +371,24 @@ fn logical_integer_order_proofs_erase_from_generic_comparisons() {
         "#
     ));
 }
+
+#[test]
+fn tuple_lexicographic_order_matches_rust() {
+    let values = [(0u8, 255u8), (1, 0), (1, 1), (255, 0)];
+    let mut program = String::from("use std::cmp::Ordering;\nfn main() -> u32 {\n");
+    for (i, (a, b)) in values.iter().enumerate() {
+        program.push_str(&format!("let v{i} = ({a}u8, {b}u8);\n"));
+    }
+    for (i, x) in values.iter().enumerate() {
+        for (j, y) in values.iter().enumerate() {
+            let expected = x.cmp(y);
+            let le = expected.is_le();
+            program.push_str(&format!(
+                "if (v{i} <= v{j}) != {le} {{ return 0; }}\n\
+                 if !matches!(<(u8, u8) as Ord>::cmp(&v{i}, &v{j}), Ordering::{expected:?}) {{ return 0; }}\n"
+            ));
+        }
+    }
+    program.push_str("42 }");
+    assert_source_returns_42(&program);
+}

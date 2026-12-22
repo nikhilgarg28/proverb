@@ -906,6 +906,8 @@ use std::logical::ModelOf as LogicalModel;
 pub trait TotalOrder: Equiv where LogicalModel<Self>: PartialEquiv {
     logic fn le(a: Self, b: Self) -> Prop;
 
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
     logic fn le_refl(a: Self) -> @(Self::le(a, a));
 
     logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
@@ -924,6 +926,17 @@ pub trait TotalOrder: Equiv where LogicalModel<Self>: PartialEquiv {
 impl TotalOrder for Nat {
     logic fn le(a: Nat, b: Nat) -> Prop {
         a <= b
+    }
+
+    logic fn le_decidable(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
     }
 
     logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
@@ -981,6 +994,17 @@ impl TotalOrder for Int {
         a <= b
     }
 
+    logic fn le_decidable(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
     logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
         rewrite <Int as TotalOrder>::le(a, a) => unfold!(<Int as TotalOrder>::le(a, a));
         _
@@ -1034,6 +1058,21 @@ impl TotalOrder for Int {
 impl TotalOrder for bool {
     logic fn le(a: bool, b: bool) -> Prop {
         a === false || b === true
+    }
+
+    logic fn le_decidable(a: bool, b: bool) -> @(
+        <bool as TotalOrder>::le(a, b) || !<bool as TotalOrder>::le(a, b)
+    ) {
+        rewrite <bool as TotalOrder>::le(a, b) => unfold!(<bool as TotalOrder>::le(a, b));
+        if a {
+            if b {
+                _
+            } else {
+                _
+            }
+        } else {
+            _
+        }
     }
 
     logic fn le_refl(a: bool) -> @(<bool as TotalOrder>::le(a, a)) {
