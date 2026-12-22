@@ -141,6 +141,106 @@ impl StakeOps {
     }
 }
 
+/// A single access in the implementation's open context. In particular
+/// the post-stake is computed at the setter selected by the witness,
+/// never at a post-state supplied by the proof author.
+#[derive(Debug)]
+pub struct AccessTerms {
+    pub address: Tm,
+    pub ready: Tm,
+    pub value: Tm,
+    pub before: Tm,
+    pub replacement: Option<Replacement>,
+}
+
+#[derive(Debug)]
+pub struct Replacement {
+    pub incoming: Tm,
+    pub updated: Tm,
+    pub after: Tm,
+}
+
+struct Dictionary<'a> {
+    iface: &'a super::Interface,
+    args: Vec<Tm>,
+}
+
+impl<'a> Dictionary<'a> {
+    fn new(st: &Store, iface: &'a super::Interface, witness: Tm, prefix: &str) -> Option<Self> {
+        let (head, args) = mk::spine(st, witness);
+        (mk::as_const(st, head)? == format!("{prefix}{}.mk", iface.name)
+            && args.len() == iface.params.len() + iface.members.len())
+        .then_some(Self { iface, args })
+    }
+
+    fn member(&self, name: &str) -> Option<Tm> {
+        let i = self.iface.members.iter().position(|(n, _)| n == name)?;
+        self.args.get(self.iface.params.len() + i).copied()
+    }
+
+    fn parent(&self, path: &str) -> Option<Tm> {
+        let start = self
+            .iface
+            .params
+            .len()
+            .checked_sub(self.iface.supers.len())?;
+        let i = self.iface.supers.iter().position(|(n, _)| n == path)?;
+        self.args.get(start + i).copied()
+    }
+}
+
+impl Env {
+    /// Build the inputs of the read/write obligations. The caller still
+    /// has to check those proofs and the setter frame. A mutable witness
+    /// carries the read dictionary it used in set_ready and set_value.
+    pub fn place_access(
+        &self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        issuer: &Ty,
+        imp: &c::Impl,
+        [owner, proof]: [Tm; 2],
+        incoming: Option<Tm>,
+    ) -> Option<AccessTerms> {
+        const READ: &str = "foundation::mem::Place";
+        const WRITE: &str = "foundation::mem::PlaceMut";
+        let [address] = imp.trait_indices.as_slice() else {
+            return None;
+        };
+        let address = *address;
+        let ops = self.stake_ops(k, st, issuer)?;
+        let project = |st: &mut Store, x| {
+            let p = self.place_projection(k, st, issuer, &imp.ty, x)?;
+            ops.stakes(k, st, &p)
+        };
+        let (reader, replacement) = match (imp.r#trait.as_str(), incoming) {
+            (READ, None) => (imp.witness, None),
+            (WRITE, Some(incoming)) => {
+                let writer = Dictionary::new(st, self.interfaces.get(WRITE)?, imp.witness, "")?;
+                let updated = mk::apps(st, writer.member("set")?, [address, owner, incoming]);
+                let after = project(st, updated)?;
+                (
+                    writer.parent(READ)?,
+                    Some(Replacement {
+                        incoming,
+                        updated,
+                        after,
+                    }),
+                )
+            }
+            _ => return None,
+        };
+        let reader = Dictionary::new(st, self.interfaces.get(READ)?, reader, "")?;
+        Some(AccessTerms {
+            address,
+            ready: mk::apps(st, reader.member("ready")?, [address, owner]),
+            value: mk::apps(st, reader.member("value")?, [address, owner, proof]),
+            before: project(st, owner)?,
+            replacement,
+        })
+    }
+}
+
 impl Env {
     /// Obtain the Charter from the very same issuer implementation as
     /// memory operations. Only closed dictionaries can be used directly.
@@ -168,22 +268,15 @@ impl Env {
             .iter()
             .find(|(_, name)| name.as_str() == "Charter")?;
         let iface = self.interfaces.get(path)?;
-        let (head, args) = mk::spine(st, charter.witness);
-        if mk::as_const(st, head)? != format!("{tr}.interface.mk")
-            || iface.params.len() != 1
-            || args.len() != 1 + iface.members.len()
-        {
+        let dict = Dictionary::new(st, iface, charter.witness, prefix)?;
+        if iface.params.len() != 1 {
             return None;
         }
-        let member = |name: &str| {
-            let i = iface.members.iter().position(|(n, _)| n == name)?;
-            args.get(i + 1).copied()
-        };
         Some(StakeOps {
-            carrier: args[0],
+            carrier: dict.args[0],
             level,
-            empty: member("empty")?,
-            join: member("join")?,
+            empty: dict.member("empty")?,
+            join: dict.member("join")?,
         })
     }
 

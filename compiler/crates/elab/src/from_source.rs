@@ -1899,6 +1899,42 @@ impl Get for S {
             indices: vec![],
         };
         let root = mk::var(&mut st, "permission");
+        let proof = mk::var(&mut st, "ready_proof");
+        let incoming = mk::var(&mut st, "new_value");
+        let mut seen = 0;
+        for imp in &p.impls {
+            let mutable = match imp.r#trait.as_str() {
+                "foundation::mem::Place" => false,
+                "foundation::mem::PlaceMut" => true,
+                _ => continue,
+            };
+            let terms = env
+                .place_access(
+                    &k,
+                    &mut st,
+                    &heap,
+                    imp,
+                    [root, proof],
+                    mutable.then_some(incoming),
+                )
+                .unwrap();
+            let (value, args) = mk::spine(&st, terms.value);
+            assert!(mk::as_const(&st, value).unwrap().ends_with("::value"));
+            assert!(args.ends_with(&[terms.address, root, proof]));
+            assert_eq!(terms.replacement.is_some(), mutable);
+            if let Some(write) = terms.replacement {
+                let (setter, args) = mk::spine(&st, write.updated);
+                assert!(mk::as_const(&st, setter).unwrap().ends_with("::set"));
+                assert!(args.ends_with(&[terms.address, root, incoming]));
+                assert_ne!(terms.before, write.after);
+                assert_eq!(
+                    Some(write.after),
+                    env.place_stakes(&k, &mut st, &heap, &imp.ty, write.updated)
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 4);
         let addr = mk::var(&mut st, "address");
         let frac = mk::var(&mut st, "fraction");
         let count = mk::var(&mut st, "count");
