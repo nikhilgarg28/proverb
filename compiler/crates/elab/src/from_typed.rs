@@ -502,6 +502,12 @@ fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
     {
         return vec![name.clone()];
     }
+    // An inherent logic function has no trait witness. Its callers
+    // pass the record's inherited indices as ordinary logical arguments.
+    // Keep those binders even when Self fixes the indices.
+    if i.r#trait.is_none() {
+        return vec![];
+    }
     let t::Ty::Adt { indices, .. } = d.ty(i.self_ty) else {
         return vec![];
     };

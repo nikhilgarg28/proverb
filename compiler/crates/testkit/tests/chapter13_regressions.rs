@@ -3088,3 +3088,35 @@ fn example(n: u8) {
     let missing = source.replace(" + Model + Ord", " + Model");
     expect_source_error(&missing, "P0203");
 }
+
+#[test]
+fn inherent_logic_calls_keep_record_indices() {
+    let source = r#"
+use std::lifetime::{Lifetime, Ref};
+use std::logical::{Model, ModelOf};
+
+pub struct Cursor<k: Lifetime, R> {
+    pub source: R,
+    pub pos: usize,
+}
+
+impl<k: Lifetime, T: ?Discard + Model> Cursor<k, Ref<k, [T]>> {
+    pub logic fn position(b: ModelOf<Self>, n: Nat, h: @(b.pos === n)) -> @(b.pos === n) {
+        h
+    }
+}
+
+logic fn forward<k: Lifetime, T: ?Discard + Model>(
+    b: ModelOf<Cursor<k, Ref<k, [T]>>>,
+) -> @(b.pos === b.pos) {
+    Cursor<k, Ref<k, [T]>>::position(b, b.pos, _)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let wrong = source.replace("position(b, b.pos, _)", "position(b, 0, _)");
+    let report = litmus::report(&wrong);
+    let error = report.all().next().expect("proved an arbitrary position");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
