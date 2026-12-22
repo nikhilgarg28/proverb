@@ -430,7 +430,8 @@ impl Interner {
                 | Kind::Hidden(l, _)
                 | Kind::Trait(_, l) => list(l),
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
-                Kind::Array(ty, _)
+                Kind::FieldOf(_, _, ty)
+                | Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
                 | Kind::Lent(ty, _) => in_scope(ty, i),
@@ -598,6 +599,9 @@ pub(crate) fn import_type(
             import_type(into, from, r, memo),
             ext,
         ),
+        Kind::FieldOf(base, field, t) => {
+            Kind::FieldOf(base, field, import_type(into, from, t, memo))
+        }
         Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
         Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
         Kind::Equal(a, b) => Kind::Equal(

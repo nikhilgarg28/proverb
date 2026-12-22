@@ -249,7 +249,23 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
                 nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2),
                 ctor := f.kind c == "StructItem" && (f.child c "TupleFieldList").isSome }
             w := { w with items := w.items.push it }
-  return w
+  -- Pair declarations independently of block order. An open signature
+  -- contributes visibility and the completing declaration supplies identity.
+  let mut items := #[]
+  for it in w.items do
+    let src := w.files[it.file]!.src
+    let paired (other : Item) := other.module == it.module && other.name == it.name && other.kind == it.kind
+    if src.block == some "spec" && src.has it.node "Semi" &&
+        w.items.any (fun other => paired other && w.files[other.file]!.src.block == some "impl") then
+      continue
+    let mut vis := it.vis
+    if src.block == some "impl" then
+      if let some decl := w.items.find? (fun other => paired other &&
+          w.files[other.file]!.src.block == some "spec" && w.files[other.file]!.src.has other.node "Semi") then
+        vis := decl.vis
+    if src.block.isSome && vis == .file then vis := .modl
+    items := items.push { it with vis }
+  return { w with items }
 
 namespace World
 
@@ -1725,17 +1741,20 @@ def imports : M Unit := do
   let f := c.f
   for it in f.nodes 0 do
     if f.kind it != "UseItem" then continue
-    let list := f.child it "ImportList"
+    let tree := (f.child it "UseTree").getD it
+    let list := f.child tree "ImportList"
     let mut segs := #[]
     let mut alias := none
     let mut afterAs := false
-    for t in f.children it do
+    for t in f.children tree do
       if f.kind t == "As" then afterAs := true
-      else if f.kind t == "Ident" then
+      else if ["Ident", "SelfLower"].contains (f.kind t) then
         if afterAs then alias := some t else segs := segs.push t
     if segs.isEmpty then continue
-    let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-    let mut mod := c.w.roots[pkg]!
+    let mut mod := c.w.files[c.fi]!.module
+    if f.kind segs[0]! != "SelfLower" then
+      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+      mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1755,8 +1774,9 @@ def imports : M Unit := do
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
     | some l =>
-      -- Entries remain tokens in the lossless CST: `name [as alias]`.
-      let ts := f.children l
+      -- Module imports group each list entry in its own UseTree.
+      let ts := (f.children l).flatMap fun t =>
+        if f.kind t == "UseTree" then f.children t else #[t]
       let mut i := 0
       while i < ts.size do
         let t := ts[i]!
@@ -1837,6 +1857,14 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let f := w.files[fi]!.src
   let ctx : Ctx := { w, fi, f, prelude := pre }
   let run : M Unit := do
+    -- Both blocks share the module's imports. Only record the tokens
+    -- and diagnostics that belong to the file being compared.
+    if f.block.isSome then
+      for sibling in [0:w.files.size] do
+        let other := w.files[sibling]!
+        if sibling != fi && other.module == w.files[fi]!.module && other.src.block.isSome then
+          let (_, inherited) := (imports { ctx with fi := sibling, f := other.src }).run {}
+          modify fun st => { st with imports := st.imports ++ inherited.imports }
     imports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then
