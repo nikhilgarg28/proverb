@@ -373,13 +373,9 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             _
         };
         let jt2: @(j === <HeapStake as Charter>::join(cell_of<T>(a, g0.slot), hspent(a.addr().blk, n, r0.al, r0.sz, r0.cnt))) = jt;
-        let ok: @(exchanges<Heap>(j, hborn(a.addr().blk, n, r0.al))) = exchanges_from<Heap>(
-            j,
-            hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellPart::Whole(n, layout_align<T>(), Option::None)), hspent(a.addr().blk, n, r0.al, n, 1)),
-            hborn(a.addr().blk, n, r0.al),
-            stake_trans(jt2, whole),
-            restore_exchange(a.addr().blk, n, r0.al, layout_align<T>()),
-        );
+        let joined: @(j === hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellPart::Whole(n, layout_align<T>(), Option::None)),
+            hspent(a.addr().blk, n, r0.al, n, 1))) = stake_trans(jt2, whole);
+        let ok = restore_joined(j, a.addr().blk, n, r0.al, layout_align<T>(), joined);
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
         let b = Bytes { al, from, at, claim };
         let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
@@ -1289,6 +1285,274 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     let complete: @(every_is(source.slots, snap!(Slot::Uninit)) && target.slots === original.slots) =
         move_end(source.slots, target.slots, i, snap!(Slot::Uninit), original.slots, _, _, _, _);
     (source, target)
+}
+
+// A cut one past the last live element, shared by push and pop.
+logic fn cut_last<X: Logical + Copy>(xs: List<X>, x: X, rest: List<X>)
+    -> @(logical::take(append(xs, List::Cons(x, rest)), len(xs) + 1) === append(xs, List::Cons(x, List::Nil)))
+{
+    let cut = logical::take(append(xs, List::Cons(x, rest)), len(xs) + 1);
+    let moved: @(append(cut, List::Nil) === append(xs, List::Cons(x, List::Nil))) =
+        advance_values(xs, x, rest, List::Nil);
+    let end: @(append(cut, List::Nil) === cut) = append_end(cut);
+    logical::trans(sym(end), moved)
+}
+
+logic fn push_live<T: ?Discard>(xs: List<Snap<Slot<T>>>, x: Snap<Slot<T>>,
+    live: @(all_init(xs)), ready: @(matches!(x, Slot::Init(_))))
+    -> @(all_init(append(xs, List::Cons(x, List::Nil))))
+{
+    match xs {
+        List::Nil => {
+            rewrite append(List::Nil, List::Cons(x, List::Nil)) => List::Cons(x, List::Nil)
+                by append_nil(List::Cons(x, List::Nil));
+            rewrite all_init(List::Cons(x, List::Nil)) => unfold!(all_init(List::Cons(x, List::Nil)));
+            let empty: @(all_init<T>(List::Nil)) = {
+                rewrite all_init<T>(List::Nil) => unfold!(all_init<T>(List::Nil));
+                _
+            };
+            _
+        },
+        List::Cons(s, rest) => {
+            let head: @(matches!(s, Slot::Init(_)) && all_init(rest)) = init_cons<T>(s, rest, live);
+            let ih: @(all_init(append(rest, List::Cons(x, List::Nil)))) = push_live<T>(rest, x, _, ready);
+            rewrite append(List::Cons(s, rest), List::Cons(x, List::Nil))
+                => List::Cons(s, append(rest, List::Cons(x, List::Nil)))
+                by append_cons(s, rest, List::Cons(x, List::Nil));
+            rewrite all_init(List::Cons(s, append(rest, List::Cons(x, List::Nil))))
+                => unfold!(all_init(List::Cons(s, append(rest, List::Cons(x, List::Nil)))));
+            _
+        }
+    }
+}
+
+logic fn pop_live<T: ?Discard>(xs: List<Snap<Slot<T>>>, x: Snap<Slot<T>>,
+    live: @(all_init(append(xs, List::Cons(x, List::Nil)))))
+    -> @(all_init(xs) && matches!(x, Slot::Init(_)))
+{
+    match xs {
+        List::Nil => {
+            let one: @(all_init(List::Cons(x, List::Nil))) = {
+                rewrite List::Cons(x, List::Nil) => append(List::Nil, List::Cons(x, List::Nil))
+                    by sym(append_nil(List::Cons(x, List::Nil)));
+                live
+            };
+            let head = init_cons<T>(x, List::Nil, one);
+            let empty: @(all_init<T>(List::Nil)) = {
+                rewrite all_init<T>(List::Nil) => unfold!(all_init<T>(List::Nil));
+                _
+            };
+            _
+        },
+        List::Cons(s, rest) => {
+            let step: @(all_init(List::Cons(s, append(rest, List::Cons(x, List::Nil))))) = {
+                rewrite List::Cons(s, append(rest, List::Cons(x, List::Nil)))
+                    => append(List::Cons(s, rest), List::Cons(x, List::Nil))
+                    by sym(append_cons(s, rest, List::Cons(x, List::Nil)));
+                live
+            };
+            let head = init_cons<T>(s, append(rest, List::Cons(x, List::Nil)), step);
+            let ih: @(all_init(rest) && matches!(x, Slot::Init(_))) = pop_live<T>(rest, x, _);
+            rewrite all_init(List::Cons(s, rest)) => unfold!(all_init(List::Cons(s, rest)));
+            _
+        }
+    }
+}
+
+logic fn cuts_before<X: Logical + Copy>(xs: List<X>, x: X, tail: List<X>, all: List<X>, k: Nat,
+    length: @(len(xs) === k), shape: @(all === append(xs, List::Cons(x, tail))))
+    -> @(logical::take(all, k) === xs && skip(all, k) === List::Cons(x, tail))
+{
+    rewrite all => append(xs, List::Cons(x, tail)) by shape;
+    rewrite k => len(xs) by sym(length);
+    cut_append(xs, List::Cons(x, tail))
+}
+
+logic fn cuts_after<X: Logical + Copy>(xs: List<X>, x: X, tail: List<X>, all: List<X>, k: Nat,
+    length: @(len(xs) === k), shape: @(all === append(xs, List::Cons(x, tail))))
+    -> @(logical::take(all, k + 1) === append(xs, List::Cons(x, List::Nil)) && skip(all, k + 1) === tail)
+{
+    rewrite all => append(xs, List::Cons(x, tail)) by shape;
+    rewrite k => len(xs) by sym(length);
+    let front = cut_last(xs, x, tail);
+    let back = advance_tail(xs, x, tail);
+    _
+}
+
+logic fn cuts_of<X: Logical + Copy>(xs: List<X>, x: X, tail: List<X>, all: List<X>, k: Nat,
+    left: @(xs === logical::take(all, k)), right: @(skip(all, k) === List::Cons(x, tail)))
+    -> @(all === append(xs, List::Cons(x, tail)))
+{
+    rewrite xs => logical::take(all, k) by left;
+    rewrite List::Cons(x, tail) => skip(all, k) by sym(right);
+    sym(take_skip(all, k))
+}
+
+// Expose the single linear grant at a cut. Keep all three pieces indexed
+// by the original addresses so putting them back needs no pointer cast.
+fn open_cell<T: ?Discard, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: Nat)
+    -> (b: Loc, d: Loc, m: Nat, left: Grants<T, a, k, FULL>, one: Grant<T, b, FULL>, right: Grants<T, d, m, FULL>)
+    needs(@(k < n))
+    gives(
+        @(b === a.elem<T>(k) && d === b.elem<T>(1)),
+        @(k + (1 + m) === n),
+        @(left.slots === logical::take(g.slots, k)),
+        @(skip(g.slots, k) === List::Cons(one.slot, right.slots)),
+    )
+{
+    let original = snap!(g);
+    let (b, remaining, left, rest) = split_at(g, k);
+    let back = snap!(rest);
+    let room: @(remaining + k === n) = _;
+    let (d, m, first, right) = split_at(rest, 1);
+    let unit = snap!(first);
+    let one = single(first);
+    let before: @(back.slots === skip(original.slots, k)) = _;
+    let parts: @(back.slots === List::Cons(one.slot, right.slots)) =
+        head_split(back.slots, unit.slots, one.slot, right.slots, _, _, _);
+    let shape: @(skip(original.slots, k) === List::Cons(one.slot, right.slots)) = logical::trans(sym(before), parts);
+    (b, d, m, left, one, right)
+}
+
+fn close_cell<T: ?Discard, a: Loc, k: Nat, b: Loc, d: Loc, m: Nat>(
+    left: Grants<T, a, k, FULL>, one: Grant<T, b, FULL>, right: Grants<T, d, m, FULL>, n: Nat,
+) -> (out: Grants<T, a, n, FULL>)
+    needs(@(b === a.elem<T>(k) && d === b.elem<T>(1)), @(k + (1 + m) === n))
+    gives(
+        @(logical::take(out.slots, k) === left.slots),
+        @(skip(out.slots, k) === List::Cons(one.slot, right.slots)),
+    )
+{
+    let l = snap!(left);
+    let r = snap!(right);
+    let x = snap!(one);
+    let length = run_count(l);
+    let first = range(one);
+    let unit = snap!(first);
+    let (_j, back) = join(first, right);
+    let suffix = snap!(back);
+    let (_i, run) = join(left, back);
+    let both = snap!(run);
+    let out = recount(run, n);
+    let shape = joined_one(l.slots, x.slot, r.slots, unit.slots, suffix.slots, both.slots, out.slots, _, _, _, _);
+    let before = cuts_before(l.slots, x.slot, r.slots, out.slots, k, length, shape);
+    out
+}
+
+logic fn filled_is<T: ?Discard>(v: Snap<T>) -> @(filled<T>(v) === Slot::Init(v)) {
+    rewrite filled<T>(v) => unfold!(filled<T>(v));
+    _
+}
+
+logic fn is_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, h: @(s === Slot::Init(v)))
+    -> @(matches!(s, Slot::Init(_)))
+{
+    rewrite s => Slot::Init(v) by h;
+    _
+}
+
+logic fn prefix_snoc<T: ?Discard>(xs: List<Snap<Slot<T>>>, l: List<Snap<Slot<T>>>, s: Snap<Slot<T>>,
+    old: List<Snap<Slot<T>>>, v: Snap<T>, shape: @(xs === append(l, List::Cons(s, List::Nil))),
+    front: @(l === old), last: @(s === Slot::Init(v)))
+    -> @(xs === append(old, List::Cons(filled<T>(v), List::Nil)))
+{
+    rewrite xs => append(l, List::Cons(s, List::Nil)) by shape;
+    rewrite l => old by front;
+    rewrite s => Slot::Init(v) by last;
+    rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
+    _
+}
+
+logic fn free_again<X: Logical + Copy>(xs: List<X>, x: X, tail: List<X>, v: X,
+    shape: @(xs === List::Cons(x, tail)), eq: @(x === v), spare: @(every_is(tail, v)))
+    -> @(every_is(xs, v))
+{
+    rewrite xs => List::Cons(x, tail) by shape;
+    rewrite x => v by eq;
+    logical::every_prepend(v, tail, spare)
+}
+
+// Initialize the first spare slot and return the original range index.
+fn init_next<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, g: Grants<T, a, n, FULL>, i: usize, k: Nat, x: T,
+) -> (out: Grants<T, a, n, FULL>)
+    needs(
+        @(p.loc() === a && k === i && k < n),
+        @(all_init(logical::take(g.slots, k))),
+        @(every_is(skip(g.slots, k), snap!(Slot::Uninit))),
+    )
+    gives(
+        @(all_init(logical::take(out.slots, k + 1))),
+        @(every_is(skip(out.slots, k + 1), snap!(Slot::Uninit))),
+        @(logical::take(out.slots, k + 1) === append(logical::take(g.slots, k),
+            List::Cons(filled<T>(snap!(x)), List::Nil))),
+    )
+{
+    let old = snap!(g);
+    let (b, _d, _m, left, one, right) = open_cell(g, k);
+    let l = snap!(left);
+    let r = snap!(right);
+    let free = free_head(skip(old.slots, k), one.slot, r.slots, snap!(Slot::Uninit), _, _);
+    let front: @(l.slots === logical::take(old.slots, k)) = _;
+    let live = live_as_prefix<T>(l.slots, logical::take(old.slots, k), front, _);
+    let ptr = p.add(i);
+    let at = at_cell<T>(p.loc(), ptr.loc(), a, b, k, i, _, _, _, _);
+    let v = snap!(x);
+    let one = init(ptr, one, x);
+    let cell = snap!(one);
+    let put: @(cell.slot === Slot::Init(v)) = _;
+    let out = close_cell(left, one, right, n);
+    let shape = cuts_of(l.slots, cell.slot, r.slots, out.slots, k, _, _);
+    let after = cuts_after(l.slots, cell.slot, r.slots, out.slots, k, run_count(l), shape);
+    let full = push_live<T>(l.slots, cell.slot, live, is_filled<T>(cell.slot, v, put));
+    let kept = live_as_prefix<T>(logical::take(out.slots, k + 1),
+        append(l.slots, List::Cons(cell.slot, List::Nil)), _, full);
+    let spare = free_as(skip(out.slots, k + 1), r.slots, snap!(Slot::Uninit), _, _);
+    let order = prefix_snoc<T>(logical::take(out.slots, k + 1), l.slots, cell.slot,
+        logical::take(old.slots, k), v, _, front, put);
+    out
+}
+
+// The inverse of init_next. The index identifies the last live slot.
+fn take_last<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, g: Grants<T, a, n, FULL>, i: usize, k: Nat,
+) -> (x: T, out: Grants<T, a, n, FULL>)
+    needs(
+        @(p.loc() === a && k === i && k < n),
+        @(all_init(logical::take(g.slots, k + 1))),
+        @(every_is(skip(g.slots, k + 1), snap!(Slot::Uninit))),
+    )
+    gives(
+        @(all_init(logical::take(out.slots, k))),
+        @(every_is(skip(out.slots, k), snap!(Slot::Uninit))),
+        @(logical::take(g.slots, k + 1) === append(logical::take(out.slots, k),
+            List::Cons(filled<T>(snap!(x)), List::Nil))),
+    )
+{
+    let old = snap!(g);
+    let (b, _d, _m, left, one, right) = open_cell(g, k);
+    let l = snap!(left);
+    let r = snap!(right);
+    let cell = snap!(one);
+    let shape = cuts_of(l.slots, cell.slot, r.slots, old.slots, k, _, _);
+    let after = cuts_after(l.slots, cell.slot, r.slots, old.slots, k, run_count(l), shape);
+    let seq: @(logical::take(old.slots, k + 1) === append(l.slots, List::Cons(cell.slot, List::Nil))) = _;
+    let live = live_as_prefix<T>(append(l.slots, List::Cons(cell.slot, List::Nil)),
+        logical::take(old.slots, k + 1), sym(seq), _);
+    let ready = pop_live<T>(l.slots, cell.slot, live);
+    let back: @(skip(old.slots, k + 1) === r.slots) = _;
+    let spare = free_as(r.slots, skip(old.slots, k + 1), snap!(Slot::Uninit), sym(back), _);
+    let ptr = p.add(i);
+    let at = at_cell<T>(p.loc(), ptr.loc(), a, b, k, i, _, _, _, _);
+    let (x, one) = take(ptr, one);
+    let empty = snap!(one);
+    let out = close_cell(left, one, right, n);
+    let front: @(logical::take(out.slots, k) === l.slots) = _;
+    let full = live_as_prefix<T>(logical::take(out.slots, k), l.slots, front, _);
+    let clear = free_again(skip(out.slots, k), empty.slot, r.slots, snap!(Slot::Uninit), _, _, spare);
+    let order = prefix_snoc<T>(logical::take(old.slots, k + 1), l.slots, cell.slot,
+        logical::take(out.slots, k), snap!(x), seq, sym(front), _);
+    (x, out)
 }
 
 logic fn moved_prefix<T: ?Discard>(source: List<Snap<Slot<T>>>, result: List<Snap<Slot<T>>>, k: Nat,
@@ -3808,6 +4072,14 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
     };
     rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => (hvalid(hjoin(hborn(i, n, al), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l)))) by prove!(hbooks(v, hjoin(hborn(i, n, al), rest)) === unfold!(hbooks(v, hjoin(hborn(i, n, al), rest))));
     _
+}
+
+logic fn restore_joined(j: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    h: @(j === hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1))))
+    -> @(exchanges<Heap>(j, hborn(i, n, al)))
+{
+    rewrite j => hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)) by h;
+    restore_exchange(i, n, al, alt)
 }
 
 logic fn restore_exchange(i: Nat, n: Nat, al: Nat, alt: Nat) -> @(exchanges<Heap>(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), hborn(i, n, al))) {

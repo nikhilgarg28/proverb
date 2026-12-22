@@ -20,7 +20,7 @@ use foundation::logical::{funext, sym};
 use foundation::option::Option;
 use foundation::typed;
 use foundation::typed::{Mem, Rec, cell_at, copyable, same, same_refl, same_eq, same_blocks, cell_at_blk, cell_at_off, cell_at_cell, alive, alive_of, store, store_fresh, take_stored, rec_of, with_rec};
-use foundation::corp::{Holding, exchanges, exchanges_by, exchanges_from, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
+use foundation::corp::{Holding, exchanges, exchanges_by, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
 use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------
@@ -385,6 +385,43 @@ pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         @(every_is(to.slots, snap!(Slot::Uninit))),
     )
     gives(@(every_is(emptied.slots, snap!(Slot::Uninit)) && filled.slots === from.slots));
+
+// The snapshot in an initialized slot.
+pub logic fn filled<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>>;
+
+pub logic fn filled_is<T: ?Discard>(v: Snap<T>) -> @(filled<T>(v) === Slot::Init(v));
+
+// Initialize the first spare slot and return the original range index.
+pub fn init_next<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, g: Grants<T, a, n, FULL>, i: usize, k: Nat, x: T,
+) -> (out: Grants<T, a, n, FULL>)
+    needs(
+        @(p.loc() === a && k === i && k < n),
+        @(all_init(logical::take(g.slots, k))),
+        @(every_is(skip(g.slots, k), snap!(Slot::Uninit))),
+    )
+    gives(
+        @(all_init(logical::take(out.slots, k + 1))),
+        @(every_is(skip(out.slots, k + 1), snap!(Slot::Uninit))),
+        @(logical::take(out.slots, k + 1) === append(logical::take(g.slots, k),
+            List::Cons(filled<T>(snap!(x)), List::Nil))),
+    );
+
+// The inverse of init_next. The index identifies the last live slot.
+pub fn take_last<T: ?Discard, a: Loc, n: Nat>(
+    p: Ptr<T>, g: Grants<T, a, n, FULL>, i: usize, k: Nat,
+) -> (x: T, out: Grants<T, a, n, FULL>)
+    needs(
+        @(p.loc() === a && k === i && k < n),
+        @(all_init(logical::take(g.slots, k + 1))),
+        @(every_is(skip(g.slots, k + 1), snap!(Slot::Uninit))),
+    )
+    gives(
+        @(all_init(logical::take(out.slots, k))),
+        @(every_is(skip(out.slots, k), snap!(Slot::Uninit))),
+        @(logical::take(g.slots, k + 1) === append(logical::take(out.slots, k),
+            List::Cons(filled<T>(snap!(x)), List::Nil))),
+    );
 
 // Move only the initialized prefix, preserving both allocation counts.
 pub fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
