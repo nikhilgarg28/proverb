@@ -127,9 +127,29 @@ fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, en
     project_range(parent, start, end)
 }
 
+fn remaining_view<k: Lifetime, T: ?Discard>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>) -> (out: Ref<k, [T]>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                it.source.pos <= length(it.source.source)
+                    ==> drop_list<ModelOf<T>>(it.source.pos, it.source.source) === out
+            ),
+            @(
+                length(it.source.source) < it.source.pos
+                    ==> drop_list<ModelOf<T>>(length(it.source.source), it.source.source)
+                        === out
+            ),
+        )
+{
+    it.as_slice()
+}
+
 fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> bool needs(&Alive<k>) {
     let mut past = r.iter();
     past.source.pos = 5;
+    let empty = remaining_view(&past);
+    let end = &empty.deref();
+    if end.len() != 0 { return false; }
     match step_checked(&mut past) {
         Some(_) => return false,
         None => if past.source.pos != 5 { return false; },
@@ -215,7 +235,7 @@ fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> boo
     }
 }
 
-fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32, total: u32) -> bool {
+fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32, total: u32, suffix_total: u32) -> bool {
     if lo > hi {
         return false;
     }
@@ -253,6 +273,25 @@ fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32, total: u32) 
                 if i != hi || sum != total { return false; }
             },
         }
+        let mut cursor = r.iter();
+        for _i in 0usize..lo {
+            match cursor.next() {
+                Some(_) => {},
+                None => return false,
+            }
+        }
+        let remaining = remaining_view(&cursor);
+        let _next = cursor.next();
+        let mut j = lo;
+        let mut sum = 0u32;
+        let expected = [p, q, b, c];
+        for value in remaining.iter() {
+            if j >= 4 { return false; }
+            if value.get() != expected[j] { return false; }
+            sum = sum.wrapping_add(value.get());
+            j += 1;
+        }
+        if j != 4 || sum != suffix_total { return false; }
         inspect(r, p, q, b, c)
     }
 }

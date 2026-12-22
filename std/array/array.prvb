@@ -393,6 +393,75 @@ impl<k: Lifetime, A, F> FusedIterator for Scoped<k, A, F> {}
 
 use std::lifetime::project_range;
 
+use std::logical::{drop_list, take_whole};
+
+// The captured length rules out a missing projection. Transport take_whole
+// across the runtime length before dropping the consumed prefix.
+fn suffix<k: Lifetime, T: ?Discard>(r: Ref<k, [T]>, start: usize, n: usize) -> (out: Ref<k, [T]>)
+    needs(&Alive<k>, @(start <= n), @(n === length(r)))
+    gives(@(drop_list<ModelOf<T>>(start, r) === out))
+{
+    let hit = project_range(r, start, n);
+    match hit {
+        None => unreachable(_),
+        Some(part) => {
+            let xs: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(r));
+            let a: @(drop_list(start, take_list(n, xs)) === model!(part)) = _;
+            let size: @(n === length(xs)) = _;
+            let b: @(take_list(n, xs) === xs) =
+                subst(sym(size), |i: Nat| take_list(i, xs) === xs, take_whole(xs));
+            let c: @(drop_list(start, take_list(n, xs)) === drop_list(start, xs)) =
+                congr(b, |ys: List<ModelOf<T>>| drop_list(model!(start), ys));
+            return part # (trans(sym(c), a));
+        },
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
+    pub fn as_slice(&self) -> (out: Ref<k, [T]>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                self.source.pos <= length(self.source.source)
+                    ==> drop_list<ModelOf<T>>(self.source.pos, self.source.source) === out
+            ),
+            @(
+                length(self.source.source) < self.source.pos
+                    ==> drop_list<ModelOf<T>>(length(self.source.source), self.source.source)
+                        === out
+            ),
+        )
+    {
+        let r = self.source.source;
+        let n = captured_len(r);
+        let xs: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(r));
+        let size: @(n === length(xs)) = _;
+        if self.source.pos > n {
+            let empty = suffix(r, n, n);
+            let eq: @(drop_list(n, xs) === model!(empty)) = _;
+            let last: @(drop_list(length(xs), xs) === model!(empty)) =
+                subst(size, |i: Nat| drop_list(i, xs) === model!(empty), eq);
+            let first: @(
+                self.source.pos <= length(xs) ==> drop_list(self.source.pos, xs) === model!(empty)
+            ) =
+                |h| unreachable(_);
+            let second: @(
+                length(xs) < self.source.pos ==> drop_list(length(xs), xs) === model!(empty)
+            ) =
+                |_h| _;
+            return empty # (first, second);
+        }
+        let rest = suffix(r, self.source.pos, n);
+        let first: @(
+            self.source.pos <= length(xs) ==> drop_list(self.source.pos, xs) === model!(rest)
+        ) =
+            |_h| _;
+        let second: @(length(xs) < self.source.pos ==> drop_list(length(xs), xs) === model!(rest)) =
+            |h| unreachable(_);
+        rest # (first, second)
+    }
+}
+
 // Count consumed elements from the selected end. Windows advance by one.
 pub struct Views<k: Lifetime, R> {
     source: R,

@@ -21,8 +21,15 @@ fn main() {
                 return;
             };
             let total: u32 = selected.iter().sum();
+            let mut cursor = a.iter();
+            for _ in 0..lo {
+                cursor.next();
+            }
+            let remaining = cursor.as_slice();
+            cursor.next();
+            let suffix_total: u32 = remaining.iter().sum();
             let [p, q, r, s] = a;
-            println!("{lo} {hi} {p} {q} {r} {s} {total}");
+            println!("{lo} {hi} {p} {q} {r} {s} {total} {suffix_total}");
         }
     }
 }

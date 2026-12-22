@@ -138,6 +138,10 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "use std::lifetime::{Ref, Alive, Lifetime}; "
+        "fn original<k: Lifetime>(s: Ref<k, [u32]>) -> (x: Ref<k, [u32]>) "
+        "needs(&Alive<k>) gives(@(x === s)) "
+        "{ let mut it = s.iter(); let _first = it.next(); it.as_slice() }",
         "use std::lifetime::{Ref, Alive, Lifetime, project_range}; "
         "fn whole<k: Lifetime>(s: Ref<k, [u32]>, end: usize) -> (x: Option<Ref<k, [u32]>>) "
         "needs(&Alive<k>) gives(@(match x { Some(v) => v === s, None => true, })) "
@@ -214,6 +218,7 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
     # Neither an iterator nor one of its elements may outlive the key.
     for body in [
         "using s.lend() as r { r.iter() }",
+        "using s.lend() as r { let it = r.iter(); it.as_slice() }",
         "using s.lend() as r { r.windows(1) }",
         "using s.lend() as r { let mut it = r.chunks(2); it.next() }",
         "using s.lend_mut() as r { r.iter_mut() }",
