@@ -1,7 +1,8 @@
 # Project a slice loan to an array of proved length
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** owner decision on 2026-12-22, design/decisions/explicit-array-accessors.md
 - **Blocks:** returning a borrowed array from a slice, including Rust-style fixed-size chunks
 - **Rules:** `types.slice`, `core.ctx.unsized`, `core.check.element`, `elab.element`
 
@@ -47,3 +48,10 @@ free function with an explicit const parameter also gives P0300 in
 typed output. The existing Core range rule constructs a slice snapshot
 with a fits proof. Rust and Lean would both need to check the equality
 proof at a new array projection.
+
+### 2026-12-22, slice and array implementation thread
+
+The owner selected option 1, explicit `as_array` and `as_mut_array`
+accessors. The caller proves exact length. The returned place uses the
+same storage. Ordinary range typing is unchanged. RFC 0094 describes
+the proposed Core representation and its checks.

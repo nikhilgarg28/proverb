@@ -416,3 +416,37 @@ impl<k: Lifetime, T: ?Discard> Iter<
     pub fn into_remainder(self) -> Option<RefMut<k, [T]>> needs(&Alive<k>)
 }
 ```
+
+## Proposed fixed-size loans (RFC 0094)
+
+r[types.slice.array-loan]
+The following accessors in `std::slice` borrow the whole input place as
+an array. The width is a const argument. The caller proves the length
+before either loan begins.
+
+```proverb
+pub fn as_array<T: ?Discard, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(@(s.len() === N))
+    gives(@(a[..] === s))
+
+pub fn as_mut_array<T: ?Discard, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(@(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]))
+```
+
+The accessors preserve element snapshots, including any representation
+detail hidden by the element model. The result has the input's origin,
+extent and access mode. A range still produces a slice when an array is
+expected. No implicit conversion participates in inference or trait lookup.
+
+r[core.check.array-loan]
+A fixed-size projection of a readable slice place carries the array width
+and evidence that its current snapshot list has that length. Core checks
+the width at the target word size and checks the evidence at this list.
+The array snapshot pairs this list with the checked equality. The projection
+never grants more access than the parent. For overlap checks it occupies
+the parent place. Element projections use the same indices and any
+enclosing range's offset. On release, the slice receives the final array
+snapshot list, including after whole-array assignment. Restore any
+enclosing range with the usual splice. Erasure drops the evidence and
+preserves the location. A zero width requires no element access.
