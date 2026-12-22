@@ -9,8 +9,11 @@ use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::alloc::Raw;
-use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init, join, move_cells, nothing, range, single, split_at, take};
+use std::heap::{Bytes, Grants, Receipt, Slot, Spent, all_init, empty_prefix, init_cons, forget_nothing, init_next, take_last, relocate, nothing, filled, filled_is};
 use std::ops::{abort, unreachable};
+
+// Project a proof without moving fields out of the owning record.
+logic fn carry<p: Prop>(h: @(p)) -> @(p) { h }
 
 // Name the logical count before using it as a dependent index.
 logic fn as_count(n: Nat) -> Nat { n }
@@ -37,6 +40,22 @@ logic fn capacity_bytes(cap: Nat, c: Nat, size: Nat, eq: @(c === cap),
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
     rewrite x => y by e;
     h
+}
+
+logic fn grown_bytes(c: Nat, cap: Nat, sz: Nat, size: Nat, n: Nat,
+    eq: @(c === cap), product: @(size === cap * sz), allocated: @(n === size))
+    -> @(c * sz === n)
+{
+    rewrite c => cap by eq;
+    rewrite n => size by allocated;
+    logical::sym(product)
+}
+
+logic fn same_live<T: ?Discard>(xs: List<Snap<Slot<T>>>, ys: List<Snap<Slot<T>>>,
+    same: @(xs === ys), live: @(all_init(ys))) -> @(all_init(xs))
+{
+    rewrite xs => ys by same;
+    live
 }
 
 logic fn positive_block(c: Nat, sz: Nat, n: Nat, cap: @(1 <= c), size: @(1 <= sz),
@@ -142,6 +161,73 @@ logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     }
 }
 
+logic fn prepend_eq<X: Logical + Copy>(x: X, after: List<X>, before: List<X>, v: X,
+    eq: @(after === append(before, List::Cons(v, List::Nil))))
+    -> @(List::Cons(x, after) === append(List::Cons(x, before), List::Cons(v, List::Nil)))
+{
+    rewrite after => append(before, List::Cons(v, List::Nil)) by eq;
+    logical::sym(logical::append_cons(x, before, List::Cons(v, List::Nil)))
+}
+
+logic fn prepend_step<X: Logical + Copy>(xs: List<X>, ys: List<X>, after: List<X>, before: List<X>, v: X,
+    a: @(xs === after), b: @(ys === before), step: @(after === append(before, List::Cons(v, List::Nil))))
+    -> @(xs === append(ys, List::Cons(v, List::Nil)))
+{
+    rewrite xs => after by a;
+    rewrite ys => before by b;
+    step
+}
+
+logic fn values_prepend<T: ?Discard>(s: Snap<Slot<T>>, after: List<Snap<Slot<T>>>,
+    before: List<Snap<Slot<T>>>, v: Snap<T>,
+    h: @(matches!(s, Slot::Init(_))),
+    eq: @(values(after) === append(values(before), List::Cons(v, List::Nil))))
+    -> @(values(List::Cons(s, after)) === append(values(List::Cons(s, before)), List::Cons(v, List::Nil)))
+{
+    match s {
+        Slot::Uninit => unreachable(_),
+        Slot::Init(x) => {
+            let slot: Snap<Slot<T>> = Slot::Init(x);
+            let same: @(s === Slot::Init(x)) = _;
+            let a: @(values(List::Cons(slot, after)) === List::Cons(x, values(after))) = _;
+            let b: @(values(List::Cons(slot, before)) === List::Cons(x, values(before))) = _;
+            let step = prepend_eq(x, values(after), values(before), v, eq);
+            rewrite s => Slot::Init(x) by same;
+            prepend_step(values(List::Cons(slot, after)), values(List::Cons(slot, before)),
+                List::Cons(x, values(after)), List::Cons(x, values(before)), v, a, b, step)
+        },
+    }
+}
+
+// Extracting the elements commutes with adding one initialized slot.
+// This equality serves both push and pop.
+logic fn values_snoc<T: ?Discard>(xs: List<Snap<Slot<T>>>, last: Snap<Slot<T>>, v: Snap<T>,
+    slot: @(last === Slot::Init(v)), live: @(all_init(xs)))
+    -> @(values(append(xs, List::Cons(last, List::Nil)))
+        === append(values(xs), List::Cons(v, List::Nil)))
+{
+    match xs {
+        List::Nil => {
+            rewrite append(List::Nil, List::Cons(last, List::Nil)) => List::Cons(last, List::Nil)
+                by logical::append_nil(List::Cons(last, List::Nil));
+            rewrite values<T>(List::Nil) => List::Nil by prove!(values<T>(List::Nil) === List::Nil);
+            rewrite append(List::Nil, List::Cons(v, List::Nil)) => List::Cons(v, List::Nil)
+                by logical::append_nil(List::Cons(v, List::Nil));
+            rewrite last => Slot::Init(v) by slot;
+            _
+        },
+        List::Cons(s, rest) => {
+            let ok = init_cons<T>(s, rest, live);
+            let ih: @(values(append(rest, List::Cons(last, List::Nil)))
+                === append(values(rest), List::Cons(v, List::Nil))) = values_snoc<T>(rest, last, v, slot, _);
+            rewrite append(List::Cons(s, rest), List::Cons(last, List::Nil))
+                => List::Cons(s, append(rest, List::Cons(last, List::Nil)))
+                by logical::append_cons(s, rest, List::Cons(last, List::Nil));
+            values_prepend<T>(s, append(rest, List::Cons(last, List::Nil)), rest, v, _, ih)
+        }
+    }
+}
+
 logic fn values_step<T: ?Discard>(s: Snap<Slot<T>>, rest: List<Snap<Slot<T>>>,
     h: @(matches!(s, Slot::Init(_))))
     -> @(len(values(List::Cons(s, rest))) === len(values(rest)) + 1)
@@ -200,6 +286,16 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         prefix_len(v.cells.slots, v.l, v.c, v.spare, v.cells.count, v.split, v.full)
     }
 
+    logic fn same_elements(x: Snap<Self>, y: Snap<Self>,
+        same: @(logical::take(x.cells.slots, x.l) === logical::take(y.cells.slots, y.l)))
+        -> @(Self::elems(x) === Self::elems(y))
+    {
+        rewrite Self::elems(x) => unfold!(Self::elems(x));
+        rewrite Self::elems(y) => unfold!(Self::elems(y));
+        rewrite logical::take(x.cells.slots, x.l) => logical::take(y.cells.slots, y.l) by same;
+        _
+    }
+
     fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
         if size_of<T>() == 0 {
             let max = usize::MAX;
@@ -242,14 +338,40 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         v
     }
 
+    logic fn length_is(v: Snap<Self>, n: Nat, counted: @(v.l === n)) -> @(n === len(Self::elems(v))) {
+        rewrite len(Self::elems(v)) => v.l by Self::elems_len(v);
+        logical::sym(counted)
+    }
+
+    logic fn capacity_fits(v: Snap<Self>, n: Nat, cap: Nat, counted: @(v.l === n), fits: @(n <= cap))
+        -> @(len(Self::elems(v)) <= cap)
+    {
+        rewrite len(Self::elems(v)) => n by logical::sym(Self::length_is(v, n, counted));
+        fits
+    }
+
     fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
-        let length = Self::elems_len(snap!(self));
+        let me = snap!(self);
+        let length = Self::length_is(me, self.len, me.counted);
         self.len
     }
 
     fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
-        let length = Self::elems_len(snap!(self));
+        let me = snap!(self);
+        let fits = Self::capacity_fits(me, self.len, self.cap, me.counted, me.fits);
         self.cap
+    }
+
+    logic fn appended(after: Snap<Self>, before: Snap<Self>, x: Snap<T>,
+        step: @(logical::take(after.cells.slots, after.l)
+            === append(logical::take(before.cells.slots, before.l), List::Cons(filled<T>(x), List::Nil))))
+        -> @(Self::elems(after) === append(Self::elems(before), List::Cons(x, List::Nil)))
+    {
+        rewrite Self::elems(after) => unfold!(Self::elems(after));
+        rewrite Self::elems(before) => unfold!(Self::elems(before));
+        rewrite logical::take(after.cells.slots, after.l)
+            => append(logical::take(before.cells.slots, before.l), List::Cons(filled<T>(x), List::Nil)) by step;
+        values_snoc<T>(logical::take(before.cells.slots, before.l), filled<T>(x), x, filled_is<T>(x), before.full)
     }
 
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
@@ -265,28 +387,26 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ),
         )
     {
-        if self.len == self.cap && !self.grow() {
-            return Err(x);
+        if self.len == self.cap {
+            if !self.grow() {
+                return Err(x);
+            }
         }
-        let i = self.len;
-        // cell `i`, alone: split, fill it, join back
         let me = snap!(self);
-        let (_b, _m, front, back) = split_at(self.cells, i);
-        let (_d, _k, one, tail) = split_at(back, 1);
-        let cell = single(one);
-        let cell = init(self.ptr.add(i), cell, x);
-        let (_back_count, back) = join(range(cell), tail);
-        let (c, cells) = join(front, back);
-        // The new slots and length invalidate the previous prefix and
-        // suffix proofs. Rebuild them together at the joined run's count.
+        let v = snap!(x);
+        let i = self.len;
         let len = i + 1;
-        let l: Nat = as_count(len);
-        self = Vec {
+        let l: Nat = me.l + 1;
+        let c: Nat = self.c;
+        let cells = init_next(self.ptr, self.cells, i, me.l, x);
+        let next = Vec {
             ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
-            l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
-            cells, full: _, empty: _, n: me.n, sized: _,
-            rest: self.rest, carved: _, ticket: self.ticket, from: me.from,
+            l, counted: _, c, capped: me.capped, spare: logical::to_nat(c - l), split: _,
+            cells, full: _, empty: _, n: me.n, sized: me.sized,
+            rest: self.rest, carved: me.carved, ticket: self.ticket, from: me.from,
         };
+        let added = Self::appended(snap!(next), me, v, _);
+        self = next;
         Ok(())
     }
 
@@ -302,27 +422,25 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ),
         )
     {
+        let me = snap!(self);
         if self.len == 0 {
+            let length = Self::length_is(me, self.len, me.counted);
+            let empty = logical::len_zero(Self::elems(me), _);
             return None;
         }
-        let i = self.len - 1;
-        let me = snap!(self);
-        let (_b, _m, front, back) = split_at(self.cells, i);
-        let (_d, _k, one, tail) = split_at(back, 1);
-        let cell = single(one);
-        let (x, cell) = take(self.ptr.add(i), cell);
-        let (_back_count, back) = join(range(cell), tail);
-        let (c, cells) = join(front, back);
-        // The new slots and length invalidate the previous prefix and
-        // suffix proofs. Rebuild them together at the joined run's count.
-        let len = i;
+        let len = self.len - 1;
         let l: Nat = as_count(len);
-        self = Vec {
+        let counted = count_eq(len);
+        let c: Nat = self.c;
+        let (x, cells) = take_last(self.ptr, self.cells, len, l);
+        let next = Vec {
             ptr: self.ptr, a: me.a, at: me.at, len, cap: self.cap, fits: _,
-            l, counted: _, c, capped: _, spare: logical::to_nat(c - l), split: _,
-            cells, full: _, empty: _, n: me.n, sized: _,
-            rest: self.rest, carved: _, ticket: self.ticket, from: me.from,
+            l, counted, c, capped: me.capped, spare: logical::to_nat(c - l), split: _,
+            cells, full: _, empty: _, n: me.n, sized: me.sized,
+            rest: self.rest, carved: me.carved, ticket: self.ticket, from: me.from,
         };
+        let removed = Self::appended(me, snap!(next), snap!(x), _);
+        self = next;
         Some(x)
     }
 
@@ -347,8 +465,11 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let me = snap!(self);
         let zero = zero_length(Self::elems(me), me.l, Self::elems_len(me), _);
         let free = empty_slots(me.cells.slots, me.l, snap!(Slot::Uninit), zero, me.empty);
-        let Vec { cap, ptr, at, cells, rest, ticket, capped, sized, carved, from, .. } = self;
-        Self::give_back(ptr, at, cap, cells, rest, ticket)
+        let capped = carry(me.capped);
+        let sized = carry(me.sized);
+        let carved = carry(me.carved);
+        let from = carry(me.from);
+        Self::give_back(self.ptr, me.at, self.cap, self.cells, self.rest, self.ticket)
     }
 
     // Doubles the capacity: a new block, the elements moved into it, and
@@ -361,16 +482,26 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
         )
     {
-        let cap = if self.cap == 0 {
-            4
+        if self.cap == 0 {
+            self.grow_to(4)
         } else {
             match self.cap.checked_mul(2) {
-                Some(c) => c,
-                None => return false,
+                Some(c) => self.grow_to(c),
+                None => false,
             }
-        };
-        let size = match cap.checked_mul(size_of<T>()) {
-            Some(s) => s,
+        }
+    }
+
+    fn grow_to(&mut self, cap: usize) -> (ok: bool)
+        needs(&Heap, alloc: &mut A, @(self.cap < cap))
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
+        )
+    {
+        let (size, product): (size: usize, product: @(size === cap * layout_size<T>())) =
+            match cap.checked_mul(size_of<T>()) {
+            Some(s) => (s, _),
             None => return false,
         };
         // Synthetic zero-byte buffers never go through Allocator::alloc.
@@ -392,24 +523,28 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
         let ptr: Ptr<T> = raw.cast();
         let capacity: Nat = as_count(cap);
+        let capped: @(capacity === cap) = count_eq(cap);
+        let bytes_fit = grown_bytes(capacity, cap, layout_size<T>(), size, n, capped, product, _);
+        let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
-        // the first `len` cells of each, then the rest
+        let me = snap!(self);
         let len = self.len;
-        let (_ob, _om, old, old_spare) = split_at(self.cells, len);
-        let (_nb, _nm, new, new_spare) = split_at(fresh, len);
-        let (old, new) = move_cells(self.ptr, ptr, len, old, new);
-        let (_old_cells_count, old_cells) = join(old, old_spare);
-        let (c, cells) = join(new, new_spare);
-        // give the old block back
-        Self::give_back(self.ptr, self.at, self.cap, old_cells, self.rest, self.ticket);
-        let l: Nat = as_count(len);
-        self = Vec {
-            ptr, a, at: _, len, cap, fits: _,
-            l, counted: _, c, capped: _,
-            spare: logical::to_nat(c - l), split: _,
-            cells, full: _, empty: _, n, sized: _,
+        let l: Nat = self.l;
+        let spare: Nat = logical::to_nat(capacity - l);
+        let (old, cells) = relocate(self.ptr, ptr, len, l, self.cells, fresh);
+        let same: @(logical::take(cells.slots, l) === logical::take(me.cells.slots, l)) = _;
+        let full = same_live<T>(logical::take(cells.slots, l), logical::take(me.cells.slots, l), same, me.full);
+        Self::give_back(self.ptr, me.at, self.cap, old, self.rest, self.ticket);
+        let sized = logical::sym(bytes_fit);
+        let v = Vec {
+            ptr, a, at, len, cap, fits: _,
+            l, counted: me.counted, c: capacity, capped,
+            spare, split: _,
+            cells, full, empty: _, n, sized,
             rest, carved: _, ticket, from: _,
         };
+        let kept = Self::same_elements(snap!(v), me, same);
+        self = v;
         true
     }
 
