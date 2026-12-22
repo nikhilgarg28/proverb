@@ -7992,6 +7992,35 @@ impl Types<'_> {
                 eq
             });
         }
+        // A constructor inferred from logical fields alone may have
+        // lost the carrier: Some(x) at Nat, beside ModelOf<Option<u32>>.
+        // Instantiate it at the other operand's structural model so its
+        // snapshot parameters agree too. Core still checks every field.
+        let instantiate = |value: &t::Expr, ctor: &t::Expr| {
+            let carrier = self.concrete_model(value.ty)?;
+            let t::Ty::Adt { path, .. } = self.d.ty(carrier) else {
+                return None;
+            };
+            let t::Ty::Adt { path: other, .. } = self.d.ty(ctor.ty) else {
+                return None;
+            };
+            let name = self.d.path_of(*path);
+            (path == other
+                && matches!(ctor.kind, t::ExprKind::Variant { .. })
+                && self.env.models.contains_key(name)
+                && !self.env.own_models.contains_key(name))
+            .then(|| t::Expr {
+                ty: value.ty,
+                ..ctor.clone()
+            })
+        };
+        let pair = match args {
+            [a, b] if matches!(op, O::Eq | O::StrictEq | O::Ne | O::StrictNe) => instantiate(a, b)
+                .map(|rhs| [a.clone(), rhs])
+                .or_else(|| instantiate(b, a).map(|lhs| [lhs, b.clone()])),
+            _ => None,
+        };
+        let args = pair.as_ref().map_or(args, |pair| &pair[..]);
         let sorts = args
             .iter()
             .map(|a| self.model_sort(a.node, a.ty))

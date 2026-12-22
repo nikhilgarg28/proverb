@@ -55,3 +55,22 @@ fn converting_through_a_linear_representation_requires_the_target_predicate() {
     assert_eq!(error.decl, "example::convert");
     assert_eq!(error.rule, c::error::Rule::ElabHole);
 }
+
+#[test]
+fn a_constructor_in_an_equation_uses_the_carriers_snapshot_arguments() {
+    check(
+        r#"
+#[derive(Copy)]
+enum Choice<T: Copy> { Some(T), None }
+fn get(m: Choice<u32>) -> u32 needs(@(matches!(m, Choice::Some(_)))) { 1 }
+fn read(m: Choice<u32>, x: u32) -> u32 needs(@(m === Choice::Some(x))) { x }
+fn copied(m: Choice<u32>) -> u32 {
+    h: let Choice::Some(x) = m else { return 0; };
+    read(m, x)#(h)
+}
+fn wrap(m: Choice<u32>, x: u32) -> u32 needs(h: @(m === Choice::Some(x))) { get(m) }
+fn main() {}
+"#,
+    )
+    .unwrap();
+}
