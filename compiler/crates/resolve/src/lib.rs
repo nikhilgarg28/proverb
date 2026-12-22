@@ -211,10 +211,23 @@ pub fn resolve_parsed(
 fn organize_standard(source: PackageSource) -> organization::OrganizedCrate {
     let PackageSource {
         name,
-        shown_under,
-        files,
+        mut shown_under,
+        mut files,
         ..
     } = source;
+    // with_std returns organized display paths, e.g. foundation/lib.prvb.
+    // If editing a copy invalidated the embedded cache, recover the package
+    // root before loading the same files again. Leave relative inputs alone.
+    let root = format!("{name}/lib.prvb");
+    if shown_under.is_empty() && files.iter().any(|(path, _)| path == &root) {
+        let prefix = format!("{name}/");
+        shown_under.clone_from(&name);
+        for (path, _) in &mut files {
+            if path.starts_with(&prefix) {
+                path.drain(..prefix.len());
+            }
+        }
+    }
     organization::read_embedded_standard(&name, shown_under.into(), files, &Default::default())
         .unwrap_or_else(|e| panic!("the standard crate `{name}` has no module roots: {e}"))
 }
