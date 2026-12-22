@@ -219,6 +219,29 @@ A loop consumes the iterator in `for x in r.iter()` or
 iterator in place. The handle itself has no cursor position.
 Use accessor steps for direct place loans without storing a reference value.
 
+The shared iterator's `as_slice` returns a reference to the remaining slice
+under the original key. Taking the view does not advance the cursor.
+It may be retained while the cursor advances. At or beyond the end,
+the view is the empty suffix.
+
+```
+impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
+    pub fn as_slice(&self) -> (out: Ref<k, [T]>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                self.source.pos <= length(self.source.source)
+                    ==> drop_list<ModelOf<T>>(self.source.pos, self.source.source) === out
+            ),
+            @(
+                length(self.source.source) < self.source.pos
+                    ==> drop_list<ModelOf<T>>(length(self.source.source), self.source.source)
+                        === out
+            ),
+        )
+}
+```
+
 ## Shared windows and chunks
 
 Each method requires a positive width. Windows overlap, advancing one
