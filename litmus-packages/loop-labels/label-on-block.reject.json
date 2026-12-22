@@ -1,0 +1,20 @@
+{
+  "question": "Is a label before a block an error?",
+  "spec": [
+    "syntax.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) {\n    'a: { if c { break 'a; } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only a loop takes a label"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+  }
+}

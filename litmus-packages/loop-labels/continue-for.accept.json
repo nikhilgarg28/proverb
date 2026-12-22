@@ -1,0 +1,16 @@
+{
+  "question": "Does `continue 'a` step the outer `for` loop?",
+  "spec": [
+    "ops.loop.label.continue"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 {\n    let mut n = 0u32;\n    'a: for i in 0u32..4 {\n        for j in 0u32..4 {\n            if j > i { continue 'a; }\n            if i == 3 { break 'a; }\n            if n < 100 { n = n + 1; }\n        }\n    }\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+  }
+}

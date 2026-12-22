@@ -1,0 +1,18 @@
+{
+  "question": "Does `break 'rows` in an inner loop leave the loop labeled `'rows`?",
+  "spec": [
+    "syntax.loop.label",
+    "ops.loop.label",
+    "ops.loop.label.break"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn row_of(g: &[[u32; 4]; 3], k: u32) -> usize {\n    let mut i = 0usize;\n    'rows: while i < 3 {\n        let mut j = 0usize;\n        while j < 4 {\n            if g[i][j] == k { break 'rows; }\n            j = j + 1;\n        }\n        i = i + 1;\n    }\n    i\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+  }
+}

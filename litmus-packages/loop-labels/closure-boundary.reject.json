@@ -1,0 +1,20 @@
+{
+  "question": "Is a label out of scope in a closure written inside its loop?",
+  "spec": [
+    "ops.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn run(f: |u32| -> u32) -> u32 { f(1) }\nfn g() -> u32 {\n    'a: loop {\n        let r = run(|x: u32| { break 'a });\n        break r;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no loop around this is labeled `'a`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+  }
+}

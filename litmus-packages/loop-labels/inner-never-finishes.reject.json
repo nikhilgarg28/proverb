@@ -1,0 +1,21 @@
+{
+  "question": "Is the code after a `loop` left only by jumps of the outer loop unreachable?",
+  "spec": [
+    "ops.reachable",
+    "ops.loop.label.break"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 {\n    'a: loop {\n        loop { if c { break 'a; } else { continue 'a; } }\n        let x = 1u32;\n    }\n    3\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this statement is never reached"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+  }
+}
