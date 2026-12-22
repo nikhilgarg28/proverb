@@ -1672,8 +1672,8 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         let inside: @(k < n) = _;
         let fits: @(k <= n) = _;
         let advanced: @(next === k + 1) = _;
-        let p = indexed_ptr(src, &source, i);
-        let q = indexed_ptr(dst, &target, i);
+        let p = src.add(&source, i);
+        let q = dst.add(&target, i);
         let before = snap!(source);
         let after = snap!(target);
         let old_empty: @(every_is(logical::take(before.slots, i), snap!(Slot::Uninit))) = _;
@@ -1974,7 +1974,7 @@ fn init_next<T: ?Discard, a: Loc, n: Nat>(
     )
 {
     let old = snap!(g);
-    let ptr = indexed_ptr(p, &g, i);
+    let ptr = p.add(&g, i);
     let (b, _d, _m, left, one, right) = open_cell(g, k);
     let l = snap!(left);
     let r = snap!(right);
@@ -2016,7 +2016,7 @@ fn take_last<T: ?Discard, a: Loc, n: Nat>(
     )
 {
     let old = snap!(g);
-    let ptr = indexed_ptr(p, &g, i);
+    let ptr = p.add(&g, i);
     let (b, _d, _m, left, one, right) = open_cell(g, k);
     let l = snap!(left);
     let r = snap!(right);
@@ -2370,6 +2370,11 @@ fn borrow_at_mut<T: ?Discard, a: Loc, n: Nat, i: Nat>(p: Ptr<T>, g: &mut Grants<
         @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))));
 
 impl<T: ?Discard> Ptr<T> {
+    #[attr(Lang { item: "mem.offset" })]
+    fn add<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (q: Ptr<T>)
+        needs(@(self.loc() === a), b: @(i < n))
+        gives(@(q.loc() === a.elem<T>(i)));
+
     fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))))
@@ -2377,7 +2382,7 @@ impl<T: ?Discard> Ptr<T> {
         let old = snap!(g);
         let r = Grants::ready_of_at(old, i, _, _);
         let inside = transfer_index(i, len(old.slots), n, Grants::in_range(old, i, r), run_count(old));
-        let q = indexed_ptr(self, &g, i) # (_, inside);
+        let q = self.add(&g, i) # (_, inside);
         let at: @(q.loc() === a.elem<T>(i)) = _;
         let out = &borrow_at<T, a, n, f, {i}>(q, &g) # (at, r);
         let eq: @(snap!(out) === Grants::value_at(old, i, r)) = _;
@@ -2395,7 +2400,7 @@ impl<T: ?Discard> Ptr<T> {
         let old = snap!(g);
         let r = Grants::ready_of_at(old, i, _, _);
         let inside = transfer_index(i, len(old.slots), n, Grants::in_range(old, i, r), run_count(old));
-        let q = indexed_ptr(self, &g, i) # (_, inside);
+        let q = self.add(&g, i) # (_, inside);
         let at: @(q.loc() === a.elem<T>(i)) = _;
         let out = &mut borrow_at_mut<T, a, n, {i}>(q, &mut g) # (at, r);
         let eq: @(snap!(out) === Grants::value_at(old, i, r)) = _;
@@ -5029,14 +5034,6 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         indexed_extent<T>(a, self.slots, i, transfer_index(i, n, len(self.slots), bound, sym(run_count(self))))
     }
 }
-
-// Offset is erased to a byte displacement. The checker replays offset_ok
-// with the actual permission and rejects an unrelated postcondition.
-#[attr(Lang { item: "mem.offset" })]
-fn indexed_ptr<T: ?Discard, a: Loc, n: Nat, f: Frac>(p: Ptr<T>, g: &Grants<T, a, n, f>, i: usize)
-    -> (q: Ptr<T>)
-    needs(@(p.loc() === a), b: @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)));
 
 // Recovering the whole raw token excludes every record at this block,
 // including records at zero-width locations and in the frame.

@@ -64,15 +64,6 @@ pub fn size_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_size<T>()));
 #[attr(Lang { item: "mem.align_of" })]
 pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
 
-// ---------------------------------------------------------------------
-// PENDING (RFC 0082 layer 1, RFC 0090). Stubs that `std::heap`,
-// `std::alloc`, `std::boxed` and `std::vec` are written against. Each is
-// the declaration the design gives, with its body still to be written
-// (`mod.std.pending`): a call is checked against the declaration, and a
-// program that reaches one cannot be built. The machine model build
-// replaces this section; nothing here is trusted.
-// ---------------------------------------------------------------------
-
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
 pub use foundation::bytes::Addr;
@@ -137,12 +128,9 @@ pub const FULL: Frac = Frac { num: 1, den: 1 };
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
 pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }
 
-// Pointer arithmetic and casts (`mem.trusted`; RFC 0082 keeps them
-// trusted until the range permission and phase 2). Element `i` of a run of
-// `T` from `self`, and the same location seen as another type.
+// The range-based add method lives alongside via_at in std::heap.
+// Its offset proof needs the bound and the stake of the borrowed run.
 impl<T: ?Discard> Ptr<T> {
-    pub fn add(self, i: usize) -> (q: Ptr<T>) gives(@(q.loc() === self.loc().elem<T>(i))) { .. }
-
     // A pointer cast preserves the whole logical location, including the
     // zero-size cell index. It neither accesses nor retags the allocation.
     #[attr(Lang { item: "mem.ptr_cast" })]

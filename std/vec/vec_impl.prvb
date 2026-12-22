@@ -1228,7 +1228,7 @@ fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(ptr: Ptr<T>, g: &mut LiveRun<
     let fit = length_fits(l, n, spare, split);
     let r = LiveRun::prepared(me, i, small, fit, h);
     let inside = below_cap(i, l, n, small, fit);
-    let q = std::heap::indexed_ptr(ptr, &g.cells, i) # (base, inside);
+    let q = ptr.add(&g.cells, i) # (base, inside);
     let out = &mut borrow_live<T, {a}, {n}, {l}, {i}>(q, &mut g) # (_, r);
     let observed = LiveRun::read(me, i, r, index, snap!(out), _);
     let picked = same_entry<T>(get(me.cells.slots, i) # (index), snap!(out),

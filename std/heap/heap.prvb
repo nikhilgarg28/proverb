@@ -456,6 +456,12 @@ pub fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
 // Cell `i` of a run, read or written in place without splitting the run
 // (RFC 0090 `heap.grants`).
 impl<T: ?Discard> Ptr<T> {
+    // The bound keeps the offset in this run. Forming a pointer does
+    // not read the slot or require it to be initialized.
+    pub fn add<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (q: Ptr<T>)
+        needs(@(self.loc() === a), b: @(i < n))
+        gives(@(q.loc() === a.elem<T>(i)));
+
     pub fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))));
@@ -505,9 +511,3 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
     pub logic fn replaced_slots(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
         -> @(Self::set_at(self, i, v, r).slots === set(self.slots, i, filled<T>(v)));
 }
-
-// The bound keeps pointer arithmetic inside the allocated run.
-pub fn indexed_ptr<T: ?Discard, a: Loc, n: Nat, f: Frac>(p: Ptr<T>, g: &Grants<T, a, n, f>, i: usize)
-    -> (q: Ptr<T>)
-    needs(@(p.loc() === a), b: @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)));
