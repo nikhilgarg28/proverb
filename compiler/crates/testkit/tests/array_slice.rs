@@ -809,3 +809,90 @@ fn symbolic_loop_end_can_be_related_to_the_slice_length() {
         }
     }
 }
+
+#[test]
+fn generator_loop_instantiates_the_associated_permission() {
+    let text = r#"
+use std::iter::{Generate, from_fn};
+struct Counter { n: usize }
+impl Generate for Counter {
+    type Output = usize;
+    type Needs = ();
+    fn generate(&mut self) -> Option<usize> needs(&()) {
+        if self.n == 0 { return None; }
+        self.n = self.n - 1;
+        Some(self.n)
+    }
+}
+fn main() -> u32 {
+    for x in from_fn(Counter { n: 3usize }) {
+        if x == 1 { return 42; }
+    }
+    0
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn generator_loop_keeps_the_selected_lifetime() {
+    let text = r#"
+use std::mem::replace;
+use std::iter::{Generate, from_fn};
+use std::lifetime::{Lifetime, Alive, RefMut, split_first_ref_mut};
+struct Cursor<k: Lifetime, R> {
+    source: Option<R>,
+}
+impl<k: Lifetime> Generate for Cursor<k, RefMut<k, [u32]>> {
+    type Output = RefMut<k, u32>;
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, u32>> needs(&Alive<k>) {
+        let rest = replace(&mut self.source, None);
+        match rest {
+            None => None,
+            Some(parent) => match split_first_ref_mut(parent) {
+                None => None,
+                Some((x, tail)) => {
+                    self.source = Some(tail);
+                    Some(x)
+                },
+            },
+        }
+    }
+}
+fn paint<k: Lifetime>(r: RefMut<k, [u32]>) needs(&Alive<k>) {
+    let f: Cursor<k, RefMut<k, [u32]>> = Cursor { source: Some(r) };
+    for mut x in from_fn(f) {
+        x.deref_mut() = 17;
+    }
+}
+fn main() -> u32 {
+    let mut a = [5u32, 8u32, 13u32];
+    {
+        let s = &mut a[1..];
+        using s.lend_mut() as r {
+            paint(r);
+        }
+    }
+    if a[0] == 5 && a[1] == 17 && a[2] == 17 { return 42; }
+    0
+}
+"#;
+    source::compare(text, "returns 42", false);
+    let bad = text
+        .split_once("fn main()")
+        .unwrap()
+        .0
+        .replace(
+            "fn paint<k: Lifetime>",
+            "fn paint<k: Lifetime, j: Lifetime>",
+        )
+        .replace(
+            "needs(&Alive<k>) {\n    let f:",
+            "needs(&Alive<j>) {\n    let f:",
+        );
+    let report = proverb_testkit::litmus::report(&bad);
+    let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+    assert!(codes.contains(&"P0224"), "{codes:?}");
+}

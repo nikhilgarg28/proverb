@@ -987,14 +987,30 @@ impl Env {
             while !pending.is_empty() {
                 let mut found = vec![];
                 pending.retain(|&(d, i, tr)| {
-                    let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
-                        return false;
-                    };
                     let path = d.path_of(d.path);
                     if env.witnesses.contains_key(path) {
                         return false;
                     }
                     let tys = Types::new(env, d);
+                    let trait_path = d.path_of(tr.r#trait);
+                    let Some(iface) = env.interfaces.get(trait_path) else {
+                        // Even a unit dictionary can supply associated types
+                        // to a different implementation's logical witness.
+                        if let Some(names) = env.trait_assocs.get(trait_path)
+                            && !names.is_empty()
+                            && let Some(models) = names
+                                .iter()
+                                .map(|n| {
+                                    let (_, ty) = i.assoc_tys.iter().find(|(m, _)| m == n)?;
+                                    tys.image(d.node, *ty).ok()
+                                })
+                                .collect::<Option<Vec<_>>>()
+                        {
+                            found
+                                .push((path.to_string(), (c::tree::c("PUnit.unit", &[1]), models)));
+                        }
+                        return false;
+                    };
                     let Ok(w) = tys.witness(d.node, iface, i, tr) else {
                         return true;
                     };

@@ -2544,7 +2544,59 @@ impl Types<'_> {
         if vars.len() != vals.len() {
             return unsupported(node, "a generic implementation at these arguments");
         }
-        let inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).collect();
+        let mut inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).collect();
+        // A bound with no logical members takes no dictionary argument.
+        // Its free associated types can still occur in the selected
+        // implementation's outputs (for example Iterator::Needs).
+        let mut supplied = impls.iter();
+        for (a, bounds) in self.env.logic_generics.get(path).into_iter().flatten() {
+            for (pos, (tr, fixed)) in bounds.iter().enumerate() {
+                let Some(r) = supplied.next() else {
+                    return unsupported(node, "a missing bound on a generic implementation");
+                };
+                if self.env.interfaces.contains_key(tr) {
+                    continue;
+                }
+                let Some(names) = self.env.trait_assocs.get(tr) else {
+                    continue;
+                };
+                let index = bounds[..pos].iter().filter(|(i, _)| i == tr).count();
+                for (j, name) in names.iter().enumerate() {
+                    if fixed.contains(name) {
+                        continue;
+                    }
+                    let x = k::model_name(&k::assoc_name(a, &k::slot_trait(tr, index), name));
+                    if !assocs.iter().chain([w]).any(|u| u.any_var(&|v| v == x)) {
+                        continue;
+                    }
+                    let value = match r {
+                        t::ImplRef::Impl {
+                            path, args, impls, ..
+                        } => {
+                            let (_, outputs) = self.witness_selected(
+                                node,
+                                self.d.path_of(*path),
+                                args,
+                                impls,
+                                interface,
+                            )?;
+                            let Some(output) = outputs.get(j) else {
+                                return unsupported(
+                                    node,
+                                    "a missing associated type on a selected implementation",
+                                );
+                            };
+                            output.clone()
+                        }
+                        t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
+                            self.bound_assoc(node, tr, &[&[*ty][..], &by.args].concat(), name)?
+                        }
+                        _ => return unsupported(node, "an associated type on an indirect bound"),
+                    };
+                    inst.push((x, value));
+                }
+            }
+        }
         let sub = |u: &c::TmTree| super::holes::subst_under(u, &inst);
         Ok((sub(w), assocs.iter().map(sub).collect()))
     }
