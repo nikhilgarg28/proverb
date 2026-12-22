@@ -24,6 +24,7 @@ import Proverb.CoreSpec.Lists
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -151,11 +152,51 @@ private def placeChecks (env : Lean.Environment) : Bool := Id.run do
       intrinsic := some (.mem op) }
     unless memOpOk op sig (fun _ => false) && (PlaceLaw.viaOk P sig mutating).isNone do
       return false
+  let cast := MemRunLitmus.memSig .ptrCast
+  unless memOpOk .ptrCast cast (fun _ => false) && (PlaceLaw.ptrCast P cast).isNone do
+    return false
+  let offset : Sig := {
+    typeParams := [{ name := "T" }]
+    params := [("p", .val, .ptr (.param "T")), ("g", .shr, owner), ("i", .val, .int 64 false true)]
+    ret := .owned (.ptr (.param "T"))
+    intrinsic := some (.mem .offset) }
+  unless memOpOk .offset offset (fun _ => true) && !PlaceLaw.offsetOk P offset &&
+      !memOpOk .offset offset (fun _ => false) do
+    return false
   let ops : PlaceLaw.StakeOps := ⟨c "Nat", 1, .nat 0, c "Nat.add"⟩
   let choice := PlaceLaw.stakes P ticket owner ops (.named "choice" [] [])
   let some (.cases s _ _ _ arms) := choice (.bound 0) | return false
   let [.nat 0, .lam _ (.nat 7)] := arms.toList | return false
   return choice (.variant s "none" .nil) == some (.nat 0)
+
+-- Run raw memory operations independently of the contracts. Check byte
+-- scaling, erasure of the permission, and rejection past the last slot.
+open MemRunLitmus (alloc let_ op p_ un freeP) in
+private def offsetRun (base : Program) (i : Int) : Program :=
+  let E := MemRunLitmus.u32
+  let g : Ty := .named "Permission" [] []
+  let T := GenericRunLitmus.T
+  let advance : Sig := { typeParams := [{name := "T"}], params := [("p", .val, .ptr T)],
+                         ret := .owned (.ptr T) }
+  let step : S :=
+    let_ "g" g (.struct g [] []) <|
+    let_ "q" (.ptr T) (GenericRunLitmus.call "offset" [T] [p_ "p", .shr (loc "g"), .val (un i)]) <|
+    let_ "bytes" (.ptr MemRunLitmus.u8) (GenericRunLitmus.call "cast" [T, MemRunLitmus.u8] [p_ "q"]) <|
+    let_ "back" (.ptr T) (GenericRunLitmus.call "cast" [MemRunLitmus.u8, T] [p_ "bytes"]) <|
+    .ret (.copy (loc "back")) []
+  let body : S :=
+    alloc "p" E 4 8 <|
+    let_ "q" (.ptr E) (GenericRunLitmus.call "advance" [E] [p_ "p"]) <|
+    if i == 2 then freeP "p" <| .ret (GenericRunLitmus.int 0 32 false) [] else
+    op "s" "store" E [p_ "p", .val (GenericRunLitmus.int 3 32 false)] <|
+    op "t" "store" E [p_ "q", .val (GenericRunLitmus.int 9 32 false)] <|
+    let_ "x" E (GenericRunLitmus.call "load" [E] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []
+  let P := MemRunLitmus.program base E E body
+  { P with
+    structs := { name := "Permission", fields := [], phantom := true } :: P.structs
+    fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
+    bodies := ("advance", step) :: P.bodies }
 
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
@@ -163,6 +204,16 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  let displaced := offsetRun base 1
+  let first : Run.Outcome → Bool
+    | .returned [.int 3] => true
+    | _ => false
+  unless first (Run.run displaced "main") &&
+      (match Erase.link displaced with | .ok ir => first (IRRun.run ir) | .error _ => false) &&
+      (match Erase.link displaced .alwaysShare with | .ok ir => first (IRRun.run ir) | .error _ => false) &&
+      (Run.run (offsetRun base 2) "main" matches .stuck "a memory operation outside its block") do
+    IO.println "FAIL pointer displacement or permission erasure"
+    bad := bad + 1
   unless placeChecks env do
     IO.println "FAIL place stake, foreign frame or replacement evidence"
     bad := bad + 1

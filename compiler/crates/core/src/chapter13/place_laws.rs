@@ -5,6 +5,35 @@ use super::terms::{self, Terms, View, mk};
 use super::{Impl, Intrinsic, LogicalTy, MemOp, Mode, Program, Tm, Ty};
 use proverb_store::terms::Store;
 
+enum Law {
+    Access { cell: Tm, write: bool },
+    Extent,
+}
+
+pub fn ptr_cast(k: &Kernel<'_>, st: &mut Store, sig: &super::FnSig) -> Option<()> {
+    let rules = Rules::discover(k.program)?;
+    let [t, u] = sig.type_params.as_slice() else {
+        return None;
+    };
+    let [(p, _)] = sig.params.as_slice() else {
+        return None;
+    };
+    let [(_, result)] = sig.gives.as_slice() else {
+        return None;
+    };
+    if !sig.needs.is_empty() || !sig.generic.is_empty() || sig.results != 0 {
+        return None;
+    }
+    let source = observation(st, &rules, k.program, &t.name, p)?;
+    let dest = observation(st, &rules, k.program, &u.name, &sig.result)?;
+    let loc = mk::c(st, "foundation::typed::Loc", &[]);
+    (eq_rhs(st, result, loc, dest)? == source).then_some(())
+}
+
+pub fn offset_ok(st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig) -> bool {
+    Rules::discover(k.program).is_some_and(|r| r.offset(st, k, sig).is_some())
+}
+
 pub struct Rules<'a> {
     layout: PlaceLayout<'a>,
     module: &'a str,
@@ -170,7 +199,16 @@ impl<'a> Rules<'a> {
             }
             actual.push(w.after);
         }
-        let goal = self.goal(st, k, issuer, cell_ty, write, actual)?;
+        let goal = self.goal(
+            st,
+            k,
+            issuer,
+            Law::Access {
+                cell: cell_ty,
+                write,
+            },
+            actual,
+        )?;
         args.push(owner);
         args.extend(incoming);
         args.push(h);
@@ -184,8 +222,7 @@ impl<'a> Rules<'a> {
         st: &mut Store,
         k: &Kernel<'_>,
         issuer: &Impl,
-        cell_ty: Tm,
-        write: bool,
+        law: Law,
         actual: Vec<Tm>,
     ) -> Option<LogicalTy> {
         let (_, stake) = issuer
@@ -200,18 +237,25 @@ impl<'a> Rules<'a> {
             super::typeid::TYPED,
             &[],
         )?;
-        let prefix = [
+        let mut prefix = vec![
             k.image(st, &issuer.ty),
             k.model_image(st, &issuer.ty),
             k.model_fn(st, &issuer.ty),
-            cell_ty,
+        ];
+        let predicate = match law {
+            Law::Access { cell, write } => {
+                prefix.push(cell);
+                self.predicate(write)
+            }
+            Law::Extent => format!("{}::within", self.module),
+        };
+        prefix.extend([
             k.image(st, stake),
             k.model_image(st, stake),
             k.model_fn(st, stake),
             issuer.witness,
             typed,
-        ];
-        let predicate = self.predicate(write);
+        ]);
         let def = k
             .program
             .definitions
@@ -228,6 +272,100 @@ impl<'a> Rules<'a> {
         let expected = mk::apps(st, body, actual);
         Some(LogicalTy::Ty { r#type: expected })
     }
+    /// Check offset against the actual permission. A valid target extent
+    /// implies that the nonnegative byte displacement fits the same live
+    /// block as the source, including when the stride is zero.
+    fn offset(&self, st: &mut Store, k: &Kernel<'_>, sig: &super::FnSig) -> Option<()> {
+        let [t] = sig.type_params.as_slice() else {
+            return None;
+        };
+        let [(ptr, _), (g, (_, ty @ Ty::Named { name, .. })), (index, _)] = sig.params.as_slice()
+        else {
+            return None;
+        };
+        let [location, bound] = sig.needs.as_slice() else {
+            return None;
+        };
+        let [(_, result)] = sig.gives.as_slice() else {
+            return None;
+        };
+        if sig.results != 0 {
+            return None;
+        }
+        let loc = mk::c(st, "foundation::typed::Loc", &[]);
+        let source = observation(st, self, k.program, &t.name, ptr)?;
+        let base = eq_rhs(st, &location.ty, loc, source)?;
+        let target = observation(st, self, k.program, &t.name, &sig.result)?;
+        let Ty::Int {
+            width: w @ (8 | 16 | 32 | 64 | 128),
+            signed: false,
+            size: true,
+        } = sig.params[2].1.1
+        else {
+            return None;
+        };
+        let i = super::kernel::int_model(st, w, false, index);
+        let mut args = k
+            .scope_context(st)
+            .iter()
+            .map(|(n, _)| mk::var(st, n))
+            .collect::<Vec<_>>();
+        if args.len() != 3 {
+            return None;
+        }
+        let elem = mk::c(st, "foundation::typed::Loc::elem", &[]);
+        let destination = mk::apps(st, elem, [args[0], args[1], args[2], base, i]);
+        if eq_rhs(st, result, loc, target) != Some(destination) {
+            return None;
+        }
+        let max = mk::nat(st, super::check::signed_max(w));
+        let size = mk::c(st, "Layout.size", &[]);
+        let size = mk::apps(st, size, [max, args[0]]);
+        let owner = mk::var(st, g);
+        let mut locals = sig.generic.clone();
+        locals.push((
+            g.clone(),
+            LogicalTy::Ty {
+                r#type: k.image(st, ty),
+            },
+        ));
+        locals.push((
+            index.clone(),
+            LogicalTy::Ty {
+                r#type: super::kernel::int_ty(st, w, false),
+            },
+        ));
+        if !k.proof_type(st, &locals, &bound.ty) {
+            return None;
+        }
+        locals.push((bound.name.clone(), bound.ty.clone()));
+        args.extend(sig.generic.iter().map(|(n, _)| mk::var(st, n)));
+        args.extend([owner, i, mk::var(st, &bound.name)]);
+        let proof = mk::c(st, &format!("{name}::offset_ok"), &[]);
+        let proof = mk::apps(st, proof, args);
+        for candidate in &k.program.impls {
+            if candidate.r#trait != self.layout.interface
+                && candidate.r#trait != format!("$semantic.{}", self.layout.interface)
+            {
+                continue;
+            }
+            let Some(issuer) = self.layout.issuer(st, k, &candidate.ty) else {
+                continue;
+            };
+            let Some(before) = self.layout.place_stakes(k, st, &issuer.ty, ty, owner) else {
+                continue;
+            };
+            let Some(goal) = self.goal(st, k, issuer, Law::Extent, vec![before, destination, size])
+            else {
+                continue;
+            };
+            if k.proof_type(st, &locals, &goal) && k.has_type(st, &locals, &proof, &goal) {
+                return Some(());
+            }
+        }
+        None
+    }
+
     /// The pointer has already been advanced by the caller. Check at the
     /// exact address required by the contract, with the same index for the
     /// receiver, load and replacement. No knowledge of the issuer is needed.
@@ -257,7 +395,10 @@ impl<'a> Rules<'a> {
         let [(_, result), post @ ..] = sig.gives.as_slice() else {
             return None;
         };
-        if sig.results != 0 || post.len() != usize::from(write) || *nat != mk::c(st, "Nat", &[]) {
+        if sig.results != 0
+            || !(post.len() == usize::from(write) || write && post.len() == 2)
+            || *nat != mk::c(st, "Nat", &[])
+        {
             return None;
         }
         let cell = mk::var(st, &t.name);
@@ -282,7 +423,7 @@ impl<'a> Rules<'a> {
             .collect::<Vec<_>>();
         args.extend(params.iter().map(|(n, _)| mk::var(st, n)));
         args.extend([owner, mk::var(st, i)]);
-        let update = if let [(_, post)] = post {
+        let update = if let [(_, post), ..] = post {
             let final_owner = mk::var(st, &super::kernel::final_name(&sig.params[1].0));
             let updated = eq_rhs(st, post, permission, final_owner)?;
             let input = super::kernel::final_name(&sig.result);
@@ -318,6 +459,24 @@ impl<'a> Rules<'a> {
             let agreement = mk::apps(st, get, args.clone());
             if !k.proof_type(st, &locals, &same) || !k.has_type(st, &locals, &agreement, &same) {
                 return None;
+            }
+            // A further projection of the setter may be exposed to the
+            // caller only when a checked theorem proves that exact clause.
+            if let [_, (_, clause)] = post {
+                let mut context = locals.clone();
+                context.push((
+                    super::kernel::final_name(&sig.params[1].0),
+                    LogicalTy::Defined {
+                        r#type: std::sync::Arc::new(LogicalTy::Ty { r#type: permission }),
+                        value: updated,
+                    },
+                ));
+                let f = mk::c(st, &format!("{name}::writeback_at"), &[]);
+                let proof = mk::apps(st, f, args.clone());
+                if !k.proof_type(st, &context, clause) || !k.has_type(st, &context, &proof, clause)
+                {
+                    return None;
+                }
             }
         }
         let law = format!(
@@ -358,7 +517,7 @@ impl<'a> Rules<'a> {
             } else {
                 actual.push(cp)
             }
-            let Some(goal) = self.goal(st, k, issuer, cell, write, actual) else {
+            let Some(goal) = self.goal(st, k, issuer, Law::Access { cell, write }, actual) else {
                 continue;
             };
             if k.proof_type(st, &locals, &goal) && k.has_type(st, &locals, &proof, &goal) {

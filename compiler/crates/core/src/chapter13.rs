@@ -1175,6 +1175,8 @@ pub enum MemOp {
     Copy,
     Move,
     WriteBytes,
+    Offset,
+    PtrCast,
     Via,
     ViaMut,
     /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):

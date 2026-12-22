@@ -143,5 +143,8 @@ pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }
 impl<T: ?Discard> Ptr<T> {
     pub fn add(self, i: usize) -> (q: Ptr<T>) gives(@(q.loc() === self.loc().elem<T>(i))) { .. }
 
-    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc())) { .. }
+    // A pointer cast preserves the whole logical location, including the
+    // zero-size cell index. It neither accesses nor retags the allocation.
+    #[attr(Lang { item: "mem.ptr_cast" })]
+    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
 }

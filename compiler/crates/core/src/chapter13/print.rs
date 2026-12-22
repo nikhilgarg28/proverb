@@ -1029,6 +1029,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Copy => "copy",
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
+            MemOp::Offset => "offset",
+            MemOp::PtrCast => "ptr_cast",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

@@ -1961,6 +1961,49 @@ impl Get for S {
             }
         }
         assert!(n >= 4);
+        let (_, cast) = p
+            .fns
+            .iter()
+            .find(|(_, s)| {
+                s.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::PtrCast,
+                    })
+            })
+            .unwrap();
+        let under = k.scoped(cast.type_params.clone());
+        assert!(c::place_laws::ptr_cast(&under, &mut st, cast).is_some());
+        let mut wrong = cast.clone();
+        let c::LogicalTy::Ty { r#type } = &mut wrong.gives[0].1 else {
+            panic!()
+        };
+        let (head, mut args) = mk::spine(&st, *r#type);
+        args[2] = args[1];
+        *r#type = mk::apps(&mut st, head, args);
+        assert!(c::place_laws::ptr_cast(&under, &mut st, &wrong).is_none());
+        let (_, offset) = p
+            .fns
+            .iter()
+            .find(|(_, s)| {
+                s.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Offset,
+                    })
+            })
+            .unwrap();
+        let under = k.scoped(offset.type_params.clone());
+        assert!(c::place_laws::offset_ok(&mut st, &under, offset));
+        let mut wrong = offset.clone();
+        let c::LogicalTy::Ty { r#type } = &mut wrong.gives[0].1 else {
+            panic!()
+        };
+        let (head, mut args) = mk::spine(&st, *r#type);
+        args[2] = mk::var(&mut st, "a");
+        *r#type = mk::apps(&mut st, head, args);
+        assert!(!c::place_laws::offset_ok(&mut st, &under, &wrong));
+        let mut wrong = offset.clone();
+        wrong.needs.pop();
+        assert!(!c::place_laws::offset_ok(&mut st, &under, &wrong));
         for (name, write) in [
             ("std::heap::borrow_at", false),
             ("std::heap::borrow_at_mut", true),
@@ -1978,6 +2021,17 @@ impl Get for S {
             *r#type = mk::apps(&mut st, head, args);
             assert!(!c::place_laws::via_ok(&mut st, &k, &wrong, write));
             if write {
+                // The extra guarantee must follow from the checked setter.
+                // Keeping the old slots is a well-typed but false alternative.
+                let mut stale = sig.clone();
+                let c::LogicalTy::Ty { r#type } = &mut stale.gives[2].1 else {
+                    panic!()
+                };
+                let (head, mut args) = mk::spine(&st, *r#type);
+                let (_, update) = mk::spine(&st, args[2]);
+                args[2] = update[update.len() - 3];
+                *r#type = mk::apps(&mut st, head, args);
+                assert!(!c::place_laws::via_ok(&mut st, &k, &stale, write));
                 let mut wrong = sig.clone();
                 let c::LogicalTy::Ty { r#type } = &mut wrong.gives[1].1 else {
                     panic!()

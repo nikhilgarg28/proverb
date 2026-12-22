@@ -537,3 +537,54 @@ pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y:
 ) -> (w: T, s: Holding<S, K, y>)
     needs(@(takes<K, Snap<T>>(x, p.loc(), v, copyable<T>(), y)))
     gives(@(snap!(w) === v));
+
+// Pointer arithmetic needs a live extent. It does not need an initialized
+// value. A zero-width element may lie exactly at the end of the block.
+pub logic fn contains(v: View, a: Loc, size: Nat) -> Prop {
+    match (v.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
+        Option::None => true === false,
+    }
+}
+
+pub logic fn contains_of(v: View, a: Loc, size: Nat, h: @(match (v.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + size <= b.size,
+        Option::None => true === false,
+    })) -> @(contains(v, a, size))
+{
+    rewrite contains(v, a, size) => unfold!(contains(v, a, size));
+    h
+}
+
+pub logic fn within<K: Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat) -> Prop {
+    forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)
+}
+
+pub logic fn within_of<K: Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat,
+    h: @(forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)))
+    -> @(within<K>(x, a, size))
+{
+    h
+}
+
+pub logic fn within_frame<K: Corp>(x: <K as Corp>::Stake, a: Loc, size: Nat,
+    frame: <K as Corp>::Stake, ok: @(within<K>(x, a, size)))
+    -> @(within<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, size))
+{
+    let access: @(forall |v: View| forall |rest: <K as Corp>::Stake|
+        K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)) = ok;
+    within_of<K>(<<K as Corp>::Stake as Charter>::join(x, frame), a, size,
+        |v: View| |rest: <K as Corp>::Stake|
+        |h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, frame), rest)))| {
+            let before: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, <<K as Corp>::Stake as Charter>::join(frame, rest)))) = {
+                let prior: @(K::books(v, <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, frame), rest))) = h;
+                rewrite <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, frame), rest)
+                    => <<K as Corp>::Stake as Charter>::join(x, <<K as Corp>::Stake as Charter>::join(frame, rest))
+                    by <<K as Corp>::Stake as Charter>::assoc(x, frame, rest);
+                _
+            };
+            access(v)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before)
+        })
+}

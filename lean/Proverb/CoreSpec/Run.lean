@@ -237,15 +237,16 @@ end
 def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
 
 /-- `n` values of `T` from byte `l.off` of a block the environment gave:
-the block is live, and the run is inside it and aligned for `T`
+the block is live, and the run is inside it. Actual accesses also require alignment for `T`
 (`mach.model`'s faults). The byte size of one value. -/
-def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat) : M Nat := do
+def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat)
+    (access := true) : M Nat := do
   let h ← get
   let some al := h.machine.lookup l.block | stuck "a memory operation on memory the environment did not give"
   let some (some b) := h.blocks[l.block]? | stuck "a memory operation on a retired block"
   let (size, align) ← bytesM P T
   if l.off + n * size > b.size then stuck "a memory operation outside its block"
-  if l.off % align != 0 || al % align != 0 then stuck "a memory operation at a misaligned address"
+  if access && (l.off % align != 0 || al % align != 0) then stuck "a memory operation at a misaligned address"
   pure size
 
 /-- The cells hold a value of `T` (`decode` succeeds): each scalar of the
@@ -574,6 +575,10 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  if op == .ptrCast then
+    let [p] := args | stuck "a pointer cast with the wrong arguments"
+    let l ← ptrAt p
+    return .ret [.ptr l.block l.off]
   -- The layout of `T` (`mach.value`): the machine's own, whatever the
   -- cells of a value are.
   if op matches .sizeOf | .alignOf then
@@ -615,6 +620,11 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let one := one ++ List.replicate (size - one.length) .empty
     writeCells ld ((List.range n).flatMap fun _ => one)
     pure (.ret [])
+  | .offset, [p, _, i] => do
+    let l ← ptrAt p
+    let n ← asNat (← read P i)
+    let size ← machineRange P T l (n + 1) (access := false)
+    pure (.ret [.ptr l.block (l.off + n * size)])
   | .via, [p, _] | .viaMut, [p, _] => do
     let l ← ptrAt p
     let _ ← machineRange P T l 1

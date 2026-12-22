@@ -343,7 +343,8 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .drop => "drop"
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
-      | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut"
+      | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
+      | .ptrCast => "ptr_cast"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"

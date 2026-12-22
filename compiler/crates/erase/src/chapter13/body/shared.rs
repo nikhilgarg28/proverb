@@ -449,12 +449,22 @@ impl Fx<'_, '_> {
             if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
     }
 
-    /// The layout of a dynamic struct, tuple or enum, computed on entry once.
+    /// The layout of a dynamic pointer, struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
             return Ok(l.clone());
         }
         let l = match t {
+            // The pointee varies, but a pointer always occupies a word.
+            Ty::Ptr { .. } => {
+                let id = self.type_id(byte_ptr());
+                Layout {
+                    size: Operand::SizeOf(id),
+                    align: Operand::AlignOf(id),
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -670,6 +680,24 @@ impl Fx<'_, '_> {
         Ok(Operand::Read(Place::local(v)))
     }
 
+    fn write_pointer(&mut self, dest: Option<Operand>, value: Value) -> Result<()> {
+        // Ptr<T> itself is dynamic. Write its pointer bytes into
+        // the caller's slot, just as a load writes its result.
+        let Some(Operand::Read(Place {
+            root: crate::ir::Root::Local(l),
+            path,
+        })) = dest
+        else {
+            return Err(unsupported("a pointer result without a local slot"));
+        };
+        if !path.is_empty() {
+            return Err(unsupported("a projected pointer result slot"));
+        }
+        let slot = self.typed_pointer(l, byte_ptr());
+        self.emit(Stmt::Assign(Place::local(slot).deref(), value));
+        Ok(())
+    }
+
     /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
     /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
     /// record. A loaded value goes to the dynamic place `dest`; a stored one
@@ -681,6 +709,24 @@ impl Fx<'_, '_> {
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
+        if op == c::MemOp::PtrCast {
+            let ([t, u], [p]) = (types, args) else {
+                return Err(unsupported("invalid pointer cast"));
+            };
+            let src = self.ptr_arg(t, p)?;
+            let rt = abi_rty(
+                self.cx,
+                &Ty::Ptr {
+                    target: Box::new(u.clone()),
+                },
+            )?;
+            let value = Value::PointerCast(src, self.type_id(rt));
+            if !mentions_param(u) {
+                return Ok(value);
+            }
+            self.write_pointer(dest, value)?;
+            return Ok(Value::Use(Operand::Unit));
+        }
         let [t] = types else {
             return Err(unsupported("a memory operation without its type"));
         };
@@ -728,6 +774,11 @@ impl Fx<'_, '_> {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            (M::Offset, [p, _, i]) => {
+                let base = self.ptr_arg(t, p)?;
+                let n = bytes(self, i)?;
+                self.write_pointer(dest, Value::Offset(base, n))?;
             }
             (M::Copy, [s, d, n]) => {
                 let d = self.ptr_arg(t, d)?;

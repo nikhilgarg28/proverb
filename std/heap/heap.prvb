@@ -3,9 +3,9 @@
 //
 // Each Grant owns an indexed Holding in Heap's books. A separate
 // receipt identifies the allocator that must take the storage back.
-// Synthetic zero-byte blocks and indexed borrows still have pending
-// bodies. A program reaching a pending operation cannot be built
-// (`mod.std.pending`).
+// Synthetic zero-byte blocks still have pending bodies. A program
+// reaching a pending operation cannot be built (`mod.std.pending`).
+// Indexed borrows require a live run and an initialized slot.
 
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, get, head_or, len, len_append, len_cons, len_nil, len_one, len_skip, len_take, every_is, one_list, set, skip, skip_start, advance_tail, take_skip};

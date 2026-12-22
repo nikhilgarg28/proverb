@@ -1616,6 +1616,8 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
         let inside: @(k < n) = _;
         let fits: @(k <= n) = _;
         let advanced: @(next === k + 1) = _;
+        let p = indexed_ptr(src, &source, i);
+        let q = indexed_ptr(dst, &target, i);
         let before = snap!(source);
         let after = snap!(target);
         let old_empty: @(every_is(logical::take(before.slots, i), snap!(Slot::Uninit))) = _;
@@ -1651,12 +1653,10 @@ fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
             live_head<T>(live.slots, input.slot, right.slots, src_parts, src_live);
         let vacant: @(output.slot === Slot::Uninit && every_is(tail.slots, snap!(Slot::Uninit))) =
             free_head(free.slots, output.slot, tail.slots, snap!(Slot::Uninit), dst_parts, dst_free);
-        let p = src.add(i);
-        let q = dst.add(i);
         let read_at: @(p.loc() === _sa) =
-            at_cell<T>(src.loc(), p.loc(), a, _sa, k, i, _, _, current, _);
+            at_cell<T>(a, p.loc(), a, _sa, k, i, _, _, current, _);
         let write_at: @(q.loc() === _da) =
-            at_cell<T>(dst.loc(), q.loc(), b, _da, k, i, _, _, current, _);
+            at_cell<T>(b, q.loc(), b, _da, k, i, _, _, current, _);
         let l = snap!(left);
         let d = snap!(done);
         let r = snap!(right);
@@ -1918,14 +1918,14 @@ fn init_next<T: ?Discard, a: Loc, n: Nat>(
     )
 {
     let old = snap!(g);
+    let ptr = indexed_ptr(p, &g, i);
     let (b, _d, _m, left, one, right) = open_cell(g, k);
     let l = snap!(left);
     let r = snap!(right);
     let free = free_head(skip(old.slots, k), one.slot, r.slots, snap!(Slot::Uninit), _, _);
     let front: @(l.slots === logical::take(old.slots, k)) = _;
     let live = live_as_prefix<T>(l.slots, logical::take(old.slots, k), front, _);
-    let ptr = p.add(i);
-    let at = at_cell<T>(p.loc(), ptr.loc(), a, b, k, i, _, _, _, _);
+    let at = at_cell<T>(a, ptr.loc(), a, b, k, i, _, _, _, _);
     let v = snap!(x);
     let one = init(ptr, one, x);
     let cell = snap!(one);
@@ -1960,6 +1960,7 @@ fn take_last<T: ?Discard, a: Loc, n: Nat>(
     )
 {
     let old = snap!(g);
+    let ptr = indexed_ptr(p, &g, i);
     let (b, _d, _m, left, one, right) = open_cell(g, k);
     let l = snap!(left);
     let r = snap!(right);
@@ -1972,8 +1973,7 @@ fn take_last<T: ?Discard, a: Loc, n: Nat>(
     let ready = pop_live<T>(l.slots, cell.slot, live);
     let back: @(skip(old.slots, k + 1) === r.slots) = _;
     let spare = free_as(r.slots, skip(old.slots, k + 1), snap!(Slot::Uninit), sym(back), _);
-    let ptr = p.add(i);
-    let at = at_cell<T>(p.loc(), ptr.loc(), a, b, k, i, _, _, _, _);
+    let at = at_cell<T>(a, ptr.loc(), a, b, k, i, _, _, _, _);
     let (x, one) = take(ptr, one);
     let empty = snap!(one);
     let out = close_cell(left, one, right, n);
@@ -2164,6 +2164,14 @@ impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         _
     }
 
+    logic fn identified_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)), x: Snap<T>,
+        eq: @(x === Self::value_at(self, i, r)))
+        -> @(get(self.slots, i) # (Self::in_range(self, i, r)) === Slot::Init(x))
+    {
+        rewrite x => Self::value_at(self, i, r) by eq;
+        logical::trans(Self::selected_at(self, i, r), filled_is<T>(Self::value_at(self, i, r)))
+    }
+
     logic fn selected_at(self: Snap<Self>, i: Nat, r: @(Self::ready_at(self, i)))
         -> @(get(self.slots, i) # (Self::in_range(self, i, r)) === filled<T>(Self::value_at(self, i, r)))
     {
@@ -2258,6 +2266,16 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
         answer
     }
 
+    logic fn slots_of(self: Snap<Self>) -> List<Snap<Slot<T>>> { self.slots }
+
+    logic fn writeback_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
+        -> @(Self::slots_of(Self::set_at(self, i, v, r)) === set(self.slots, i, Slot::Init(v)))
+    {
+        rewrite Self::set_at(self, i, v, r) => unfold!(Self::set_at(self, i, v, r));
+        rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
+        _
+    }
+
     logic fn set_value_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready_at(self, i)))
         -> @(Self::value_at(Self::set_at(self, i, v, r), i, Self::set_ready_at(self, i, v, r)) === v)
     {
@@ -2278,14 +2296,24 @@ fn borrow_at<T: ?Discard, a: Loc, n: Nat, f: Frac, i: Nat>(p: Ptr<T>, g: &Grants
 fn borrow_at_mut<T: ?Discard, a: Loc, n: Nat, i: Nat>(p: Ptr<T>, g: &mut Grants<T, a, n, FULL>) -> (e: &mut T)
     needs(@(p.loc() === a.elem<T>(i)), r: @(Grants::ready_at(snap!(g), i)))
     gives(@(snap!(e) === Grants::value_at(snap!(g), i, r)),
-        @(snap!(final!(g)) === Grants::set_at(snap!(g), i, snap!(final!(e)), r)));
+        @(snap!(final!(g)) === Grants::set_at(snap!(g), i, snap!(final!(e)), r)),
+        @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))));
 
 impl<T: ?Discard> Ptr<T> {
-    // PENDING (RFC 0090): built in, like `via`.
     fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
         gives(@(get(g.slots, i) === Slot::Init(snap!(e))))
-    { .. }
+    {
+        let old = snap!(g);
+        let r = Grants::ready_of_at(old, i, _, _);
+        let inside = transfer_index(i, len(old.slots), n, Grants::in_range(old, i, r), run_count(old));
+        let q = indexed_ptr(self, &g, i) # (_, inside);
+        let at: @(q.loc() === a.elem<T>(i)) = _;
+        let out = &borrow_at<T, a, n, f, {i}>(q, &g) # (at, r);
+        let eq: @(snap!(out) === Grants::value_at(old, i, r)) = _;
+        let picked = Grants::identified_at(old, i, r, snap!(out), eq);
+        out
+    }
 
     fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, FULL>, i: usize) -> (e: &mut T)
         needs(@(self.loc() === a && i < len(g.slots)), @(matches!(get(g.slots, i), Slot::Init(_))))
@@ -2293,7 +2321,17 @@ impl<T: ?Discard> Ptr<T> {
             @(get(g.slots, i) === Slot::Init(snap!(e))),
             @(final!(g).slots === set(g.slots, i, Slot::Init(snap!(final!(e))))),
         )
-    { .. }
+    {
+        let old = snap!(g);
+        let r = Grants::ready_of_at(old, i, _, _);
+        let inside = transfer_index(i, len(old.slots), n, Grants::in_range(old, i, r), run_count(old));
+        let q = indexed_ptr(self, &g, i) # (_, inside);
+        let at: @(q.loc() === a.elem<T>(i)) = _;
+        let out = &mut borrow_at_mut<T, a, n, {i}>(q, &mut g) # (at, r);
+        let eq: @(snap!(out) === Grants::value_at(old, i, r)) = _;
+        let picked = Grants::identified_at(old, i, r, snap!(out), eq);
+        out
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -4861,3 +4899,71 @@ logic fn restore_exchange(i: Nat, n: Nat, al: Nat, alt: Nat) -> @(exchanges<Heap
         hrestore_one(v, rest, i, n, al, alt, h2)
     })
 }
+
+// Reaching an uninitialized slot is legal as well. No reads are implied.
+logic fn cell_extent(a: Loc, sz: Nat, al: Nat, rec: Option<Rec>)
+    -> @(corp::within<Heap>(one_cell(a, CellPart::Whole(sz, al, rec)), a, sz))
+{
+    let x = one_cell(a, CellPart::Whole(sz, al, rec));
+    corp::within_of<Heap>(x, a, sz, |v: View| |rest: HeapStake|
+        |h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest)))| {
+            let books: @(hbooks(v, hjoin(x, rest))) = {
+                rewrite <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))
+                    => hbooks(v, <HeapStake as Charter>::join(x, rest))
+                    by Heap::books_is(v, <HeapStake as Charter>::join(x, rest));
+                rewrite <HeapStake as Charter>::join(x, rest) => hjoin(x, rest) by HeapStake::join_is(x, rest);
+                h
+            };
+            let facts = cell_facts(v, a, sz, al, rec, rest, books);
+            let fits: @(fits_at(v.blocks, a, sz)) = _;
+            let extent: @(unfold!(fits_at(v.blocks, a, sz))) = fits;
+            corp::contains_of(v, a, sz, extent)
+        })
+}
+
+logic fn slot_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>)
+    -> @(corp::within<Heap>(cell_of<T>(a, s), a, layout_size<T>()))
+{
+    rewrite cell_of<T>(a, s) => unfold!(cell_of<T>(a, s));
+    cell_extent(a, layout_size<T>(), layout_align<T>(), rec_in<T>(s))
+}
+
+logic fn focus_extent<T: ?Discard>(a: Loc, left: List<Snap<Slot<T>>>, s: Snap<Slot<T>>, right: List<Snap<Slot<T>>>)
+    -> @(corp::within<Heap>(run_of<T>(a, append(left, List::Cons(s, right))), a.elem<T>(len(left)), layout_size<T>()))
+{
+    let b = a.elem<T>(len(left));
+    rewrite run_of<T>(a, append(left, List::Cons(s, right)))
+        => <HeapStake as Charter>::join(cell_of<T>(b, s), focus_frame<T>(a, left, right))
+        by run_focus<T>(a, left, s, right);
+    corp::within_frame<Heap>(cell_of<T>(b, s), b, layout_size<T>(), focus_frame<T>(a, left, right), slot_extent<T>(b, s))
+}
+
+logic fn indexed_extent<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat, bound: @(i < len(slots)))
+    -> @(corp::within<Heap>(run_of<T>(a, slots), a.elem<T>(i), layout_size<T>()))
+{
+    let left = logical::take(slots, i);
+    let right = skip(slots, i + 1);
+    let s = get(slots, i) # (bound);
+    let length: @(len(left) === i) = len_take(slots, i, _);
+    let shape: @(slots === append(left, List::Cons(s, right))) = logical::indexed_parts(slots, i, bound);
+    rewrite run_of<T>(a, slots) => run_of<T>(a, append(left, List::Cons(s, right)))
+        by run_eq<T>(a, slots, append(left, List::Cons(s, right)), shape);
+    rewrite a.elem<T>(i) => a.elem<T>(len(left)) by elem_eq<T>(a, i, len(left), sym(length));
+    focus_extent<T>(a, left, s, right)
+}
+
+impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+    logic fn offset_ok(self: Snap<Self>, i: Nat, bound: @(i < n))
+        -> @(corp::within<Heap>(run_of<T>(a, self.slots), a.elem<T>(i), layout_size<T>()))
+    {
+        indexed_extent<T>(a, self.slots, i, transfer_index(i, n, len(self.slots), bound, sym(run_count(self))))
+    }
+}
+
+// Offset is erased to a byte displacement. The checker replays offset_ok
+// with the actual permission and rejects an unrelated postcondition.
+#[attr(Lang { item: "mem.offset" })]
+fn indexed_ptr<T: ?Discard, a: Loc, n: Nat, f: Frac>(p: Ptr<T>, g: &Grants<T, a, n, f>, i: usize)
+    -> (q: Ptr<T>)
+    needs(@(p.loc() === a), b: @(i < n))
+    gives(@(q.loc() === a.elem<T>(i)));

@@ -5451,6 +5451,9 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         };
     }
     match (op, tps.as_slice(), ps.as_slice()) {
+        (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
+            ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
+        }
         (M::Copy | M::Move, [t], [(_, s), (_, d), (_, n)]) => {
             by_val && ptr(s, t) && ptr(d, t) && usize(n) && unit
         }
@@ -5465,6 +5468,20 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                     }
                 && usize(n)
                 && unit
+        }
+        (
+            M::Offset,
+            [t],
+            [
+                (Mode::Val, p),
+                (Mode::Shr, g @ Ty::Named { .. }),
+                (Mode::Val, i),
+            ],
+        ) => {
+            ptr(p, t)
+                && phantom(g)
+                && usize(i)
+                && matches!(&sig.ret, FnResult::Owned{ty} if ptr(ty,t))
         }
         (M::Via, [t], [(Mode::Val, q), (Mode::Shr, Ty::Named { .. })]) => {
             ptr(q, t) && place(false, t)
@@ -5680,7 +5697,7 @@ pub fn intrinsic_ok(
 /// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 /// `x / pow2 n`.
 /// `2^(W-1) - 1`, the largest magnitude a signed `W`-bit snapshot holds.
-fn signed_max(w: u32) -> u128 {
+pub(super) fn signed_max(w: u32) -> u128 {
     u128::MAX >> (129 - w.clamp(1, 128))
 }
 
@@ -7563,6 +7580,30 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem {
+                op: super::MemOp::PtrCast,
+            } = i
+                && super::place_laws::ptr_cast(&under, st, sig).is_none()
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "a pointer cast must preserve the location",
+                )
+                .in_decl(name));
+            }
+            if matches!(
+                i,
+                super::Intrinsic::Mem {
+                    op: super::MemOp::Offset
+                }
+            ) && !super::place_laws::offset_ok(st, &under, sig)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the pointer displacement lacks a proof of its live extent",
                 )
                 .in_decl(name));
             }

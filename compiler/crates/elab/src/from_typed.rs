@@ -2138,6 +2138,8 @@ fn elaborate_with_reads(
                             op: c::MemOp::Load
                                 | c::MemOp::Take
                                 | c::MemOp::Store
+                                | c::MemOp::PtrCast
+                                | c::MemOp::Offset
                                 | c::MemOp::Via
                                 | c::MemOp::ViaMut
                         })
@@ -6126,6 +6128,8 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
+        "mem.ptr_cast" => c::MemOp::PtrCast,
+        "mem.offset" => c::MemOp::Offset,
         "mem.via" => c::MemOp::Via,
         "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,

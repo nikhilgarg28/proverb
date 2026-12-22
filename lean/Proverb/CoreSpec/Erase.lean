@@ -1163,10 +1163,13 @@ partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
   size ← alignUp size align
   pure { size, align, fields }
 
-/-- The layout of a dynamic struct, tuple or enum, computed on entry once. -/
+/-- The layout of a dynamic pointer, struct, tuple or enum, computed on entry once. -/
 partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
+    | .ptr _ => do
+      let it ← typeOf P bytePtr
+      pure { size := .sizeOf it, align := .alignOf it }
     | .tuple elems .. => tupleLayout elems
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do
@@ -1885,7 +1888,9 @@ bytes. A `T` with no runtime part moves no data. -/
 def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue := do
   let some (.ptr T) := ins.head? | throwE (unsupported "a memory operation without a pointer")
   let rt ← liftE (rty P T)
-  if !rt.isRuntime then return (.use .unit)
+  if !rt.isRuntime then
+    if let (.offset, [p, _]) := (op, os) then return (.use p)
+    return (.use .unit)
   let t ← liftM (typeOf P rt)
   let bytes (n : IOperand) : LM IOperand := do
     let b ← liftM (temp (← liftM wordR))
@@ -1896,6 +1901,7 @@ def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue :
   | .store, [p, v] => do
     emit (.assign (← pointee p) (.use v))
     pure (.use .unit)
+  | .offset, [p, i] => do pure (.offset p (← bytes i))
   | .copy, [s, d, n] => do
     emit (.copyBytes d s (← bytes n))
     pure (.use .unit)
@@ -1922,6 +1928,9 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if let .mem op := i then
+    if op == .ptrCast then
+      let ([p], .owned t) := (os, ret) | throwE (unsupported "invalid pointer cast")
+      return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))
     let value ← memOp P op ins os
     -- A load or take through a Corp's Share gives the Share back beside
     -- the value (`corp.trait`): a tuple whose other parts erase.
@@ -2025,11 +2034,24 @@ def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
   emit (.assign ⟨v, []⟩ (.use (.read ⟨at_, [.deref]⟩)))
   pure (.read ⟨v, []⟩)
 
+def writePointer (dest : Option IOperand) (v : IValue) : LM Unit := do
+  let some (.read ⟨.local l, []⟩) := dest | throwE (unsupported "a pointer result without a local slot")
+  let slot ← typedPointer P l bytePtr
+  emit (.assign ⟨slot, [.deref]⟩ v)
+
 /-- A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in a
 shared body: byte copies of `T`'s size from its record. A loaded value goes
 to the dynamic place `dest`; a stored one comes from its dynamic place. -/
 def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) :
     LM IValue := do
+  if op == .ptrCast then
+    let ([T, U], [p]) := (types, as) | throwE (unsupported "invalid pointer cast")
+    let src ← ptrArg P T p
+    let rt ← liftE (abiRty P (.ptr U))
+    let v := IValue.pointerCast src (← liftM (typeOf P rt))
+    if !mentionsParam U then return v
+    writePointer P dest v
+    return .use .unit
   let [T] := types | throwE (unsupported "a memory operation without its type")
   let (size, align) ← liftM (witness P T)
   -- A layout query's result is a concrete `usize`, read from the record.
@@ -2049,6 +2071,8 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest
   | .store, [p, .val v] => do
     let src ← dynSource P v
     emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
+  | .offset, [p, _, i] => do
+    writePointer P dest (.offset (← ptr p) (← bytes i))
   | .copy, [s, d, n] => emit (.copyBytes (← ptr d) (← ptr s) (← bytes n))
   | .move, [s, d, n] => emit (.moveBytes (← ptr d) (← ptr s) (← bytes n))
   | .writeBytes, [d, b, n] => emit (.setBytes (← ptr d) (← oneArg P (.int 8 false false) b) (← bytes n))
