@@ -8790,7 +8790,10 @@ fn main() {}
     success(w.run(&["typecheck", "--loose", "main.prvb"]));
     for bad in [
         source.replace(", src, dst)", ", dst, src)"),
-        source.replace("live: Grants<Box<Vec<T>>, b, m,", "live: Grants<Box<Vec<T>>, b, n,"),
+        source.replace(
+            "live: Grants<Box<Vec<T>>, b, m,",
+            "live: Grants<Box<Vec<T>>, b, n,",
+        ),
     ] {
         w.write("main.prvb", bad);
         let rejected = w.run(&["typecheck", "--loose", "main.prvb"]);
