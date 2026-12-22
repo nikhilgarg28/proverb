@@ -31,6 +31,114 @@ theorem reject_change {V : Values} {s d : V.Ty} {x y : V.V}
     (different : V.ghost y ≠ V.ghost x) : ¬ Cast V s d x y :=
   fun h => different (V.decode_ghost _ _ _ _ h.target)
 
+/-- The source implementation takes the old value, changes only the
+    empty claim, then stores the converted value. The destination may
+    use a different encoding. The converter passes on exactly the holdings
+    it receives. The frame may contain other cells and claims in any Corp. -/
+theorem convert_at {w : World S} (inv : Inv S w) {c : Nat} {a : Loc}
+    {s d : S.Vs.Ty} {x y : S.Vs.V} {full vacant vacant' full' : S.F.S c}
+    {frame : Holding S.F} (own : w.own = join (Holding.single c full) frame)
+    (read : observe w.mem s a = some x)
+    (take : Triple S c full (.take s a) (fun _ => vacant))
+    (retype : ∀ v rest, (S.C c).books v (join vacant rest) →
+      (S.C c).books v (join vacant' rest))
+    (kept : S.gst (S.Vs.ghost x) = S.gst (S.Vs.ghost y))
+    (init : Triple S c vacant' (.store d a y) (fun _ => full')) :
+    ∃ mid last, Step w.mem (.take s a) (.val x) mid ∧
+      Inv S ⟨mid, join (Holding.single c vacant) (join (S.gst (S.Vs.ghost x)) frame)⟩ ∧
+      Step mid (.store d a y) .unit last ∧
+      Inv S ⟨last, join (Holding.single c full') frame⟩ ∧
+      observe last d a = some y := by
+  obtain ⟨b, live, found⟩ := observe_live (S := S) read
+  have moved := Step.take w.mem s a x b live found
+  have out := (triple_step inv take (o := frame) (by simpa only [moveIn, unit_left] using own)).2 _ _ moved
+  simp only [moveOut] at out
+  have emptyDst := exchange_step out (o := join (S.gst (S.Vs.ghost x)) frame) rfl retype
+  rw [kept] at emptyDst
+  obtain ⟨safe, post⟩ := triple_step emptyDst init (o := frame) rfl
+  obtain ⟨reply, last, write⟩ := Classical.byContradiction safe
+  have done := post reply last write
+  cases write with
+  | store _ _ _ block ty present fit _ =>
+    refine ⟨_, _, moved, out, .store _ _ _ _ block ty present fit (by assumption), ?_, ?_⟩
+    · simpa only [moveOut, unit_left] using done
+    · simp only [observe, Mem.live, Mem.set_blocks,
+        (Mem.live_some present).2]
+      exact observe_store fit ty rfl rfl rfl rfl
+
+/-- An empty exclusive Heap cell can change its type without touching
+    memory. Framed cells and the backing block token stay as they were. -/
+theorem empty_cell {V : Values} {s d : V.Ty} (a : Loc)
+    (size : V.size d = V.size s) (alignment : V.align d = V.align s)
+    (v : View V) (rest : HStake V)
+    (h : hbooks v (join (cellS s a PFrac.one none) rest)) :
+    hbooks v (join (cellS d a PFrac.one none) rest) := by
+  obtain ⟨a0, a1, b, hv, fit, clear⟩ := cell_at h
+  have atA := h.1.2 a
+  rw [join_cellS_at] at atA
+  have rn := cell_whole atA
+  obtain ⟨valid, recs, blocks, cells⟩ := h
+  refine ⟨⟨fun i => ?_, fun l => ?_⟩, recs, fun i n al raw tok => ?_, fun l t f slot part => ?_⟩
+  · have ok := valid.1 i
+    rw [join_cellS_blk] at ok ⊢ <;> assumption
+  · by_cases e : l = a
+    · subst l
+      rw [join_cellS_at, rn]
+      show PFrac.one.q ≤ 1
+      simp [PFrac.one]
+    · have ok := valid.2 l
+      rw [join_cellS_off _ e] at ok ⊢ <;> assumption
+  · rw [join_cellS_blk] at tok
+    obtain ⟨block, live, sz, al', bare⟩ := blocks i n al raw (by rw [join_cellS_blk]; exact tok)
+    refine ⟨block, live, sz, al', fun r => ⟨(bare r).1, fun l hl => ?_⟩⟩
+    have no := (bare r).2 l hl
+    by_cases e : l = a
+    · subst l
+      rw [join_cellS_at, rn] at no
+      cases no
+    · rw [join_cellS_off _ e] at no ⊢ <;> assumption
+  · by_cases e : l = a
+    · subst l
+      rw [join_cellS_at, rn] at part
+      cases part
+      refine ⟨a0, a1, b, hv, ?_, clear⟩
+      unfold fits
+      rw [size, alignment]
+      exact fit
+    · apply cells
+      rw [join_cellS_off _ e] at part ⊢ <;> assumption
+
+/-- In the concrete Heap, a whole initialized grant supplies the read,
+    take and store obligations. A codec can reconstruct different proof
+    fields, provided its result is well typed and preserves the holdings. -/
+theorem heap_convert {V : Values} {R : Nat → Type _} [∀ i, Charter (R i)] (P : HeapParams V R)
+    {w : World (heapSetting P)} (inv : Inv (heapSetting P) w)
+    {s d : V.Ty} {a : Loc} {x y : V.V} {frame : Holding (heapFamily V R)}
+    (own : w.own = join (Holding.single 0 (cellS s a PFrac.one (some x))) frame)
+    (ty : V.hasTy y d) (size : V.size s = V.size d) (alignment : V.align d = V.align s)
+    (kept : P.gst (V.ghost x) = P.gst (V.ghost y)) :
+    ∃ mid last, Step w.mem (.take s a) (.val x) mid ∧ Step mid (.store d a y) .unit last ∧
+      Inv (heapSetting P) ⟨last, join (Holding.single 0 (cellS d a PFrac.one (some y))) frame⟩ ∧
+      observe last d a = some y := by
+  have read := via_read inv (grantPlace P s a PFrac.one) (s := some x) rfl own
+  obtain ⟨mid, last, take, _, put, ok, seen⟩ := convert_at inv own read
+    (take_triple P s a x) (empty_cell a size.symm alignment)
+    kept (init_triple P d a y ty)
+  exact ⟨mid, last, take, put, ok, seen⟩
+
+/-- A bit-preserving cast also preserves every foreign holding. -/
+theorem Cast.heap_convert {V : Values} {R : Nat → Type _} [∀ i, Charter (R i)] (P : HeapParams V R)
+    {w : World (heapSetting P)} (inv : Inv (heapSetting P) w)
+    {s d : V.Ty} {a : Loc} {x y : V.V} {frame : Holding (heapFamily V R)}
+    (own : w.own = join (Holding.single 0 (cellS s a PFrac.one (some x))) frame)
+    (cast : Cast V s d x y) (alignment : V.align d = V.align s) :
+    ∃ mid last, Step w.mem (.take s a) (.val x) mid ∧ Step mid (.store d a y) .unit last ∧
+      Inv (heapSetting P) ⟨last, join (Holding.single 0 (cellS d a PFrac.one (some y))) frame⟩ ∧
+      observe last d a = some y := by
+  obtain ⟨ty, size, _, _⟩ := Cast.same (S := heapSetting P) cast frame
+  exact GhostCast.heap_convert P inv own ty size alignment
+    (congrArg P.gst (V.decode_ghost _ _ _ _ cast.target).symm)
+
 /-- IEEE binary32 at the representation level. No arithmetic or NaN
     canonicalization. Keep all 32 bits, including NaN payloads. -/
 inductive Kind where
