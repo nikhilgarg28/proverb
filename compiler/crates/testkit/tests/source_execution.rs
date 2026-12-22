@@ -29,6 +29,31 @@ fn word_codecs_keep_nan_payloads_and_negative_zero() {
 }
 
 #[test]
+fn two_readers_rejoin_before_the_cell_changes_type() {
+    assert_source_returns_42(include_str!("source-runs/half-reads.prvb"));
+}
+
+#[test]
+fn retagging_requires_each_of_the_five_proofs() {
+    let text = include_str!("retag.prvb");
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(text).unwrap();
+    let premises: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with("@("))
+        .collect();
+    assert_eq!(premises.len(), 5);
+    for premise in premises {
+        let missing = text.replacen(premise, "", 1);
+        let error = check(&missing).expect_err(premise);
+        assert!(error.contains("elab.hole"), "{premise}: {error}");
+    }
+}
+
+#[test]
 fn checked_capacity_products_reject_overflow() {
     assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
 }

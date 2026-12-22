@@ -82,6 +82,26 @@ a destination alignment no stricter than the original. Both paths keep
 the original allocator receipt private. Neither requires a new allocation
 to change the type.
 
+## Sharing a Heap cell and changing its type
+
+`halves(grant)` gives two read grants for the same slot. Each works with
+`p.via(&g)`. The grants can travel independently through `range`, `join`,
+`split_at` and `single`. The library tracks each cell’s side privately,
+so joining adjacent ranges does not require their sides to match.
+Use `whole(l, r)` in either order with a proof of `l.slot === r.slot`.
+Only the full grant supports mutation, taking the value or changing
+the cell’s type.
+
+The [cell example](../compiler/crates/testkit/tests/source-runs/half-reads.prvb)
+reads twice and then calls `convert_at<u32, u32, f32>(a, grant, p, old)`.
+The type arguments select the representation, source and destination.
+The caller establishes that the pointer addresses the grant, that the
+slot holds the snapshot `old`, that the decoder accepts the encoding
+and that both layouts have equal size and alignment. The method takes
+the actual value, retypes the empty cell and installs the decoded value.
+It returns the new pointer, the decoded snapshot and a full grant for
+the same location. The original allocation receipt stays with the caller.
+
 ## Logical equality
 
 In logical code, `a == b` calls `std::logical::PartialEquiv::equiv` on

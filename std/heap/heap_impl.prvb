@@ -240,48 +240,61 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
         let grant: Grant<U, a, FULL> = Grant { side: Side { first: true }, slot: next, claim: cell };
         grant
     }
+}
 
-    fn convert_at<R: ?Discard, U: ?Discard + Decode<R>>(
-        self: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>
-    ) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
-    where T: Encode<R>
-        needs(
-            @(p.loc() === a),
-            at: @(self.slot === Slot::Init(old)),
-            valid: @(U::accepts(T::encoded(old))),
-            @(layout_size<T>() === layout_size<U>()),
-            @(layout_align<T>() === layout_align<U>()),
-        )
-        gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)))
-    {
-        let before = snap!(self);
-        let held: @(matches!(before.slot, Slot::Init(_))) = {
-            rewrite before.slot => Slot::Init(old) by at;
-            _
-        };
-        let (input, empty) = take(p, self);
-        let src = snap!(input);
-        let here: @(before.slot === Slot::Init(src)) = _;
-        let origin = read_init<T>(before.slot, old, held, at);
-        let current = read_init<T>(before.slot, src, held, here);
-        let exact: @(src === old) = logical::trans(sym(current), origin);
-        let legal: @(U::accepts(T::encoded(src))) = {
-            rewrite src => old by exact;
-            valid
-        };
-        let y = std::mem::representation::convert<R, T, U>(input) # (legal);
-        let dst = snap!(y);
-        let same: @(U::encoded(dst) === T::encoded(src)) = _;
-        let kept: @(U::encoded(dst) === T::encoded(old)) = {
-            rewrite U::encoded(dst) => T::encoded(src) by same;
-            rewrite src => old by exact;
-            _
-        };
-        let q = p.cast<U>();
-        let grant = empty.retype_empty<U>();
-        let out = init(q, grant, y);
-        (q, dst, out)
-    }
+fn convert_at<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
+    a: Loc, g: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>
+) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
+    needs(
+        @(p.loc() === a),
+        at: @(g.slot === Slot::Init(old)),
+        valid: @(U::accepts(T::encoded(old))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)))
+{
+    let before = snap!(g);
+    let held: @(matches!(before.slot, Slot::Init(_))) = {
+        rewrite before.slot => Slot::Init(old) by at;
+        _
+    };
+    let (input, empty) = take(p, g);
+    let src = snap!(input);
+    let here: @(before.slot === Slot::Init(src)) = _;
+    let origin = read_init<T>(before.slot, old, held, at);
+    let current = read_init<T>(before.slot, src, held, here);
+    let exact: @(src === old) = logical::trans(sym(current), origin);
+    let y = convert_known<R, T, U>(input, old) # (exact, valid);
+    let dst = snap!(y);
+    let q = p.cast<U>();
+    let cast: @(q.loc() === p.loc()) = _;
+    let addr: @(p.loc() === a) = _;
+    let dest: @(q.loc() === a) = logical::trans(cast, addr);
+    let grant = empty.retype_empty<U>();
+    let out = init(q, grant, y) # (dest, _);
+    (q, dst, out)
+}
+
+// Restore the destination proof using the snapshot that the caller
+// supplied, once take has identified it with the value in the cell.
+fn convert_known<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
+    input: T, old: Snap<T>
+) -> (y: U)
+    needs(exact: @(snap!(input) === old), valid: @(U::accepts(T::encoded(old))))
+    gives(@(U::encoded(snap!(y)) === T::encoded(old)))
+{
+    let src = snap!(input);
+    let legal = logical::subst(logical::sym(exact),
+        |x: Snap<T>| U::accepts(T::encoded(x)), valid);
+    let y = std::mem::representation::convert<R, T, U>(input) # (legal);
+    let same: @(U::encoded(snap!(y)) === T::encoded(src)) = _;
+    let kept: @(U::encoded(snap!(y)) === T::encoded(old)) = {
+        rewrite U::encoded(snap!(y)) => T::encoded(src) by same;
+        rewrite src => old by exact;
+        _
+    };
+    y
 }
 
 // A store into the empty cell: the Heap lets it fill the cell
@@ -1038,6 +1051,12 @@ logic fn elem_eq<T: ?Discard>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(a.elem
 }
 
 // Split the indexed claim using the run decomposition proved above.
+logic fn suffix_count(x: Nat, k: Nat, n: Nat, m: Nat, left: @(x + k === n), right: @(m + k === n))
+    -> @(x === m)
+{
+    _
+}
+
 fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
     b: Loc,
     m: Nat,
@@ -1068,12 +1087,12 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     let right_marks = skip(sides, k);
     let left_count = len_take(sides, k, side_bound);
     let right_len = len_skip(sides, k, side_bound);
-    let right_count: @(len(right_marks) === m) = _;
+    let right_count = suffix_count(len(right_marks), k, n, m, logical::trans(right_len, side_count), total);
     let x = run_part<T>(a, logical::take(slots, k), left_marks, f);
     let y = run_part<T>(b, skip(slots, k), right_marks, f);
     let whole: @(run_part<T>(a, slots, sides, f) === <HeapStake as Charter>::join(x, y)) = {
         rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
-        marked_split<T>(a, slots, sides, f, k, h, _)
+        marked_split<T>(a, slots, sides, f, k, h, logical::trans(side_count, sym(count)))
     };
     let (lh, rh) = Holding::split(x, y, claim);
     (b, m, Grants { slots: logical::take(slots, k), count: lc, sides: left_marks, side_count: left_count, claim: lh },
@@ -1109,7 +1128,7 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
             bn
         };
         rewrite b => a.elem<T>(len(ls)) by at;
-        stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, _))
+        stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, logical::trans(ln, sym(lc))))
     };
     let (g, _none) = Holding::split(z, hempty(), both);
     let k: Nat = n + m;

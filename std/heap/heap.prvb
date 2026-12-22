@@ -227,23 +227,22 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
         needs(@(self.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
             @(layout_align<T>() === layout_align<U>()))
         gives(@(out.slot === Slot::Uninit));
-
-    // Retype one occupied cell in its original allocation. Only a full grant
-    // can remove the old record. The decoder must restore all destination
-    // proofs before the new record is installed.
-    pub fn convert_at<R: ?Discard, U: ?Discard + Decode<R>>(
-        self: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>
-    ) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
-    where T: Encode<R>
-        needs(
-            @(p.loc() === a),
-            at: @(self.slot === Slot::Init(old)),
-            valid: @(U::accepts(T::encoded(old))),
-            @(layout_size<T>() === layout_size<U>()),
-            @(layout_align<T>() === layout_align<U>()),
-        )
-        gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)));
 }
+
+// Retype one occupied cell in its original allocation. Only a full grant
+// can remove the old record. The decoder must restore all destination
+// proofs before the new record is installed.
+pub fn convert_at<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>>(
+    a: Loc, g: Grant<T, a, FULL>, p: Ptr<T>, old: Snap<T>
+) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
+    needs(
+        @(p.loc() === a),
+        at: @(g.slot === Slot::Init(old)),
+        valid: @(U::accepts(T::encoded(old))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)));
 
 // Puts `x` in an empty cell.
 pub fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant<T, a, FULL>)
