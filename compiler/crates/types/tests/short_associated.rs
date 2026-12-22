@@ -115,7 +115,7 @@ fn primitive_receivers_and_imported_trait_aliases_keep_their_identity() {
 #[test]
 fn same_module_cross_file_imports_keep_associated_identity() {
     let resolved = resolve(vec![proverb_resolve::standard(), PackageSource {
-        name: "example".into(), standard: false, shown_under: String::new(),
+        layout: Default::default(), name: "example".into(), standard: false, shown_under: String::new(),
         files: vec![
             ("a.prvb".into(), "pub trait Shape { type Inner; } pub struct S {} impl Shape for S { type Inner = u32; }".into()),
             ("b.prvb".into(), "use example::S as Alias; fn identity(x: Alias::Inner) -> u32 { x }".into()),

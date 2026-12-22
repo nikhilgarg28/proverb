@@ -3,9 +3,7 @@
 Read [the specification](api.prvb) for signatures, permissions and iterator
 contracts, and [the implementation](body.prvb) for pull order and state
 updates. The manifest pairs them in [std](../lib.prvb). Trait defaults and
-logic definitions live with their declarations. Run `cargo xtask std` from
-`compiler/` to regenerate [the loose package version](iter.prvb). The
-older loader needs a single file.
+logic definitions live with their declarations.
 
 ```proverb
 fn main() -> u32 needs(Abort) {

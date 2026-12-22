@@ -3,11 +3,11 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
    |
 16 | impl PartialEquiv for Shade {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/logical/mod.prvb:21:14
+  ::: std/logical.prvb:21:14
    |
 21 |     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
    |              ---- `PartialEquiv` requires the function `symm`
-  ::: std/logical/mod.prvb:23:14
+  ::: std/logical.prvb:23:14
    |
 23 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
@@ -18,7 +18,7 @@ error[P0225]: this implementation of `Equiv` is missing `refl`
    |
 24 | impl Equiv for Shade {}
    | ^^^^^^^^^^^^^^^^^^^^^ define the missing function here
-  ::: std/logical/mod.prvb:87:14
+  ::: std/logical.prvb:87:14
    |
 87 |     logic fn refl(a: Self) -> @(a == a);
    |              ---- `Equiv` requires the function `refl`
@@ -29,11 +29,11 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
    |
 30 | impl PartialEquiv for Spot {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/logical/mod.prvb:21:14
+  ::: std/logical.prvb:21:14
    |
 21 |     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
    |              ---- `PartialEquiv` requires the function `symm`
-  ::: std/logical/mod.prvb:23:14
+  ::: std/logical.prvb:23:14
    |
 23 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
@@ -44,7 +44,7 @@ error[P0225]: this implementation of `Equiv` is missing `refl`
    |
 33 | impl Equiv for Spot {}
    | ^^^^^^^^^^^^^^^^^^^^ define the missing function here
-  ::: std/logical/mod.prvb:87:14
+  ::: std/logical.prvb:87:14
    |
 87 |     logic fn refl(a: Self) -> @(a == a);
    |              ---- `Equiv` requires the function `refl`
@@ -55,11 +55,11 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
    |
 38 | impl PartialEquiv for Loose {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/logical/mod.prvb:21:14
+  ::: std/logical.prvb:21:14
    |
 21 |     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
    |              ---- `PartialEquiv` requires the function `symm`
-  ::: std/logical/mod.prvb:23:14
+  ::: std/logical.prvb:23:14
    |
 23 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
@@ -70,11 +70,11 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
    |
 43 | impl PartialEquiv for Wrap {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/logical/mod.prvb:21:14
+  ::: std/logical.prvb:21:14
    |
 21 |     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
    |              ---- `PartialEquiv` requires the function `symm`
-  ::: std/logical/mod.prvb:23:14
+  ::: std/logical.prvb:23:14
    |
 23 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
@@ -85,7 +85,7 @@ error[P0225]: this implementation of `Equiv` is missing `refl`
    |
 46 | impl Equiv for Wrap {}
    | ^^^^^^^^^^^^^^^^^^^^ define the missing function here
-  ::: std/logical/mod.prvb:87:14
+  ::: std/logical.prvb:87:14
    |
 87 |     logic fn refl(a: Self) -> @(a == a);
    |              ---- `Equiv` requires the function `refl`
@@ -96,11 +96,11 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
    |
 51 | impl PartialEquiv for Side {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ define the missing members here
-  ::: std/logical/mod.prvb:21:14
+  ::: std/logical.prvb:21:14
    |
 21 |     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
    |              ---- `PartialEquiv` requires the function `symm`
-  ::: std/logical/mod.prvb:23:14
+  ::: std/logical.prvb:23:14
    |
 23 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
@@ -121,7 +121,7 @@ error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
    |
 10 | #[derive(PartialEq)]
    |          ^^^^^^^^^ missing `Plain: PartialEq`
-  ::: std/cmp/cmp.prvb:17:8
+  ::: std/cmp.prvb:17:8
    |
 17 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
    |        -- the signature requires `Plain: PartialEq`

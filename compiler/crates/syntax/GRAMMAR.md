@@ -4,8 +4,9 @@ This describes the implementation in `proverb-syntax`. The specification
 and accepted design records define the language. A clean parse alone does
 not imply that a program resolves, type checks or verifies.
 
-`parse_module` reads a manifest crate with explicit modules. `parse` reads
-loose source. Unless marked otherwise the productions apply to both.
+The CLI uses `parse_direct_captures` for scripts and package sources.
+Historical syntax tests also exercise `parse_module` and `parse`.
+The loose grammar below documents those fixture inputs only.
 The [checked examples](#checked-examples) also serve as formatter tests.
 
 Notation: `a?` is optional, `a*` zero or more, `a+` one or more, `a | b`
@@ -306,7 +307,7 @@ The formatter test parses every example in its indicated mode and checks
 the exact layout. Together they exercise every kind in a clean syntax tree.
 Run `cargo test -p proverb-fmt --test grammar` from `compiler/`.
 
-### Loose imports and visibility
+### Historical fixtures with loose imports and visibility
 
 ```proverb-loose
 use data::{Key as Id, Value};

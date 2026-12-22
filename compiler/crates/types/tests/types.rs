@@ -1,6 +1,8 @@
 //! Type checking against packages written for it, against the litmus
 //! programs, and against damaged programs.
 
+#[path = "../../resolve/tests/common/fixture.rs"]
+mod fixture;
 use proverb_resolve::{PackageSource, parse_all, resolve, resolve_parsed, with_std};
 use proverb_types::{check, check_beside_checked_std, check_with_locals, codes};
 use std::fs;
@@ -60,7 +62,7 @@ fn packages_check_as_recorded() {
             .into_iter()
             .filter(|p| p.is_dir())
             .map(|dir| {
-                let mut source = PackageSource::read(&dir).unwrap();
+                let mut source = fixture::read(&dir).unwrap();
                 source.shown_under = source.name.clone();
                 source
             })
@@ -214,7 +216,7 @@ fn threads_do_not_change_what_is_found() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })
@@ -320,7 +322,7 @@ fn damaged_programs_are_checked() {
         .collect();
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
-            let source = PackageSource::read(&dir).unwrap();
+            let source = fixture::read(&dir).unwrap();
             texts.extend(source.files.into_iter().map(|(_, t)| t));
         }
     }
@@ -350,6 +352,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
         .iter()
         .enumerate()
         .map(|(i, text)| PackageSource {
+            layout: Default::default(),
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
@@ -656,6 +659,44 @@ fn sibling_targets_share_library_signatures_and_own_their_client_rows() {
     assert_eq!(b.sigs.fns.iter().next_back().unwrap().name, "right");
 }
 
+#[test]
+fn folding_client_specs_keeps_the_library_shared() {
+    let (std, types) = prefix();
+    let client = proverb_resolve::organization::read_embedded_script(
+        "client",
+        "spec mod api {
+            pub struct Number { pub n: u32 }
+            impl Number { pub fn get(self) -> u32; }
+        }
+        impl mod api {
+            impl Number { fn get(self) -> u32 { self.n } }
+        }
+        fn read(x: api::Number) -> u32 { x.get() }",
+        &Default::default(),
+    )
+    .unwrap();
+    let resolved = proverb_resolve::resolve_organized_beside(
+        std,
+        vec![client.source],
+        client.parsed,
+        client.modules.into_iter().map(Some).collect(),
+        vec![Default::default()],
+        1,
+    );
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let a = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        false,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(a.errors(), 0, "{}", a.render(&resolved));
+    let (_, b) = after_prefix(PackageSource::from_example("fn other() {}"));
+    assert!(std::ptr::eq(&a.sigs.fns[0], &b.sigs.fns[0]));
+    assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
+}
+
 /// A program checked after the standard library's prefix (its resolution,
 /// identities and signatures found alone) is checked as it is with the
 /// library: every test package and litmus program.
@@ -669,7 +710,7 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
             let sources = sorted(&case)
                 .into_iter()
                 .filter(|p| p.is_dir())
-                .map(|dir| PackageSource::read(&dir).unwrap())
+                .map(|dir| fixture::read(&dir).unwrap())
                 .collect();
             (case.display().to_string(), sources)
         })
@@ -1264,6 +1305,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         let added = if extra { "fn added() {}" } else { "" };
         let first = format!("pub(mod) type Word = {word}; {added}");
         let sources = vec![PackageSource {
+            layout: Default::default(),
             name: "example".into(),
             standard: false,
             shown_under: String::new(),

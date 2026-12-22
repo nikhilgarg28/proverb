@@ -352,6 +352,14 @@ fn const_lengths_retain_their_own_parameter() {
 fn comparison_uses_the_actual_library_impl_bounds() {
     use proverb_types::check_with_locals;
     let library = PackageSource {
+        layout: proverb_resolve::package::Layout::Fixture(
+            [
+                ("marker/mod.prvb".into(), vec!["marker".into()]),
+                ("cmp/cmp.prvb".into(), vec!["cmp".into()]),
+                ("option/option.prvb".into(), vec!["option".into()]),
+            ]
+            .into(),
+        ),
         name: "std".into(),
         standard: true,
         shown_under: String::new(),

@@ -32,7 +32,7 @@ fn virtual_tree_can_feed_the_existing_resolver() {
     ]);
     let entry = materialize(&dir, "app", &files).unwrap();
     let failed = resolve(with_std(vec![
-        PackageSource::read_named(&entry, "app").unwrap(),
+        PackageSource::read_files(&entry, "app", &["src/main.prvb"]).unwrap(),
     ]));
     assert!(failed.errors() > 0 && failed.render().contains("missing"));
     assert_eq!(
@@ -48,7 +48,7 @@ fn virtual_tree_can_feed_the_existing_resolver() {
     files.insert("app/src/main.prvb".into(), "fn main() {}\n".into());
     let entry = materialize(&dir, "app", &files).unwrap();
     let resolved = resolve(with_std(vec![
-        PackageSource::read_named(&entry, "app").unwrap(),
+        PackageSource::read_files(&entry, "app", &["src/main.prvb"]).unwrap(),
     ]));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     fs::remove_dir_all(&dir).unwrap();

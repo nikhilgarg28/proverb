@@ -202,7 +202,7 @@ stepped in place. Keep borrowed heads under their existing scope rules.
 
 **Recommendation.** Ship the rename independently. Keep Iterator and
 IntoIterator separate for this draft. Generate ordinary identity impls
-in the [range template](../../std/ops/range.template) and write one per
+in the [range template](../../std/range.template) and write one per
 generic adapter, covering every instantiation. These std impls are a follow-up recommendation.
 The following explicit bound passed `proverb check` with today's std.
 
@@ -271,7 +271,7 @@ None. See the [step table](../../spec/93-proposed-iterator-combinators.md#steppi
 ### Permissions and arithmetic
 
 The build uses `?Discard + Fungible` on `Iterator::Needs`.
-An implicit Discard constraint would exclude [Alive](../../std/lifetime/lifetime.prvb).
+An implicit Discard constraint would exclude [Alive](../../std/lifetime.prvb).
 Audit generic clients that currently rely on discarding an owned
 `I::Needs`. Add an explicit Discard bound there if needed. No change to
 `Iterator::Item` is proposed. Inputs that cannot be discarded need a
