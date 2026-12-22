@@ -1,0 +1,32 @@
+// Each register is a type of its own, and `Cpu` holds the only one of each. A
+// register has no runtime value here: only the number it holds, for proofs.
+mod cpu {
+    pub struct Rax { pub(crate) n: Nat }
+    pub struct Rdx { pub(crate) n: Nat }
+    pub struct Rbx { pub(crate) n: Nat }
+    pub struct R10 { pub(crate) n: Nat }
+    pub struct Carry { pub(crate) n: Nat }
+    pub struct Cpu { pub rax: Rax, pub rdx: Rdx, pub rbx: Rbx, pub r10: R10, pub carry: Carry }
+
+    pub logic fn word() -> Nat { 18446744073709551616 }
+
+    // Stand-ins for instructions: only the contracts matter here.
+    pub fn mulx(lo: &mut R10, hi: &mut Rax, a: &Rdx, b: &Rbx)
+        gives(@(final!(lo).n + final!(hi).n * word() === a.n * b.n)) { loop {} }
+    pub fn add(d: &mut Rbx, s: &R10, c: &mut Carry)
+        gives(@(final!(d).n + final!(c).n * word() === d.n + s.n)) { loop {} }
+    pub fn mov(d: &mut Rbx, s: &Rax) gives(@(final!(d).n === s.n)) { loop {} }
+    pub fn mov_any<D, S>(d: &mut D, s: &S) { loop {} }
+}
+use self::cpu::{Cpu, mov_any};
+
+fn swap<A, B, T>(a: &mut A, b: &mut B, t: &mut T) {
+    mov_any(&mut t, &a);
+    mov_any(&mut a, &b);
+    mov_any(&mut b, &t);
+}
+fn test(cpu: &mut Cpu) {
+    swap(&mut cpu.rax, &mut cpu.rdx, &mut cpu.rax);
+}
+
+fn main() {}
