@@ -87,3 +87,37 @@ direction. Even given the forward direction, the proof needs to
 distinguish a tie from a strict comparison to determine whether the
 second component matters. Implementations prove the cases. This law
 provides no runtime value. Its [placement is open](../issues/logical-order-cases.md).
+
+## Order on option and result models
+
+The [runtime order trait](07-generics.md) requires an order on the
+model. A caller can use its laws without making a runtime comparison.
+The proof that `cmp` returns the direction of that order is a separate
+obligation.
+
+```
+pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
+    // The contract of cmp is given in gen.std.logical.
+}
+
+impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>>
+impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>>
+```
+
+Both implementations provide the six laws above. They compare variants
+first, following the same order as Rust.
+
+| Left | Right | When the left is less than or equal to the right |
+| --- | --- | --- |
+| `None` | any option | Always |
+| `Some(x)` | `None` | Never |
+| `Some(x)` | `Some(y)` | The payload order gives `le(x, y)` |
+| `Ok(x)` | `Err(y)` | Always |
+| `Err(x)` | `Ok(y)` | Never |
+| `Ok(x)` | `Ok(y)` | The success order gives `le(x, y)` |
+| `Err(x)` | `Err(y)` | The error order gives `le(x, y)` |
+
+The laws operate on models, so comparing a pair never consumes its
+payloads. For example, antisymmetry on two `Ok` values needs both
+directions of the success comparison and yields equivalence of the
+results. For an `Ok` and an `Err`, one direction is impossible.
