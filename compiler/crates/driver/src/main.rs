@@ -21,7 +21,7 @@ mod toolchain;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
-use proverb_syntax::{Source, parse, parse_direct_captures, render_json, render_text};
+use proverb_syntax::{Source, parse_direct_captures, render_json, render_text};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -176,7 +176,13 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
 fn parse_files(args: &[String]) -> ExitCode {
     let tree = args.iter().any(|a| a == "--tree");
     let json = args.iter().any(|a| a == "--json");
-    let loose = args.iter().any(|a| a == "--loose");
+    if let Some(arg) = args
+        .iter()
+        .find(|arg| arg.starts_with("--") && !matches!(arg.as_str(), "--tree" | "--json"))
+    {
+        eprintln!("error: unknown option {arg:?}");
+        return ExitCode::from(2);
+    }
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     if files.is_empty() {
         eprint!("{USAGE}");
@@ -191,7 +197,7 @@ fn parse_files(args: &[String]) -> ExitCode {
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else { break };
-            *done[i].lock().unwrap() = Some(parse_file(file, tree, json, loose));
+            *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
         }
     };
     let threads = std::thread::available_parallelism()
@@ -224,16 +230,12 @@ fn parse_files(args: &[String]) -> ExitCode {
 }
 
 /// What is to be printed for one file, and how many errors it has.
-fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize) {
+fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => return (format!("error: cannot read {file}: {e}\n"), 1),
     };
-    let parsed = if loose {
-        parse(&text)
-    } else {
-        parse_direct_captures(&text)
-    };
+    let parsed = parse_direct_captures(&text);
     let mut out = String::new();
     if tree {
         out.push_str(&parsed.tree.dump(&text));
@@ -249,33 +251,6 @@ fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize
         }
     }
     (out, parsed.diags.len())
-}
-
-/// The packages named on the command line, with the standard library, or
-/// why there are none.
-fn packages(
-    options: &build_options::Options,
-) -> pipeline::Result<Vec<proverb_resolve::PackageSource>> {
-    let mut sources = Vec::new();
-    for path in &options.paths {
-        if !options.default_source_path || options.standard.is_none() {
-            sources.push(
-                proverb_resolve::PackageSource::read(path)
-                    .map_err(|e| pipeline::Failure::io(path, e))?,
-            );
-        }
-    }
-    if let Some(path) = &options.standard {
-        let mut source = proverb_resolve::PackageSource::read(path)
-            .map_err(|e| pipeline::Failure::io(path, e))?;
-        source.name = "std".into();
-        source.standard = true;
-        sources.push(source);
-    }
-    Ok(proverb_resolve::with_std_for_target(
-        sources,
-        options.target,
-    ))
 }
 
 /// The exit status of a source command, after its diagnostics: errors fail
@@ -420,8 +395,8 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
                 }
             }
         }
-        Ok(None) => match packages(&options) {
-            Ok(sources) => examine(&proverb_resolve::resolve(sources), stage, detail, &options),
+        Ok(None) => match pipeline::standard_only(&options) {
+            Ok((resolved, _)) => examine(&resolved, stage, detail, &options),
             Err(error) => {
                 pipeline::render_failure(&error, &options);
                 ExitCode::FAILURE
