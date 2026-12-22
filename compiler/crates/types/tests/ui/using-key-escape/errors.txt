@@ -1,7 +1,28 @@
 error[P0234]: this value carries a scope's lifetime outside that scope
- --> app/main.prvb:5:23
+ --> app/main.prvb:7:23
   |
-5 |             outside = r;
+7 |             outside = r;
   |                       ^ the lifetime ends before this value can be used here
 help: read through the reference inside the `using` scope and carry out the value you read
+
+error[P0229]: enter is called only by using
+  --> app/main.prvb:12:27
+   |
+12 | fn bad_enter(x: u32) { S::enter(x.lend()); }
+   |                           ^^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
+
+error[P0229]: exit is called only by using
+  --> app/main.prvb:13:20
+   |
+13 | fn bad_exit() { S::exit(); }
+   |                    ^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
+
+error[P0229]: enter is called only by using
+  --> app/main.prvb:14:34
+   |
+14 | fn bad_qualified() { <u32 as S>::enter(); }
+   |                                  ^^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
 

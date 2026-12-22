@@ -1,0 +1,12 @@
+{
+  "question": "Can a mapped handle borrow the pinned token at each step?",
+  "spec": [
+    "std.iter.needs"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test(n: u32) -> Option<u32> { using n.lend() as r { (0u32..3u32).map([r] |x| x.wrapping_add(r.get())).checked_sum() } }\n"
+  }
+}

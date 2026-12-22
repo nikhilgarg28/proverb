@@ -302,6 +302,8 @@ structure TraitCase where
   definitions : List ProofKernel.Definition := []
   /-- The trait that is the language item `scope`, if the case names one. -/
   scopeTrait : Option String := none
+  /-- Likewise the language item `scope_mut`. -/
+  scopeTraitMut : Option String := none
   /-- Library declarations bound to prelude inductives. -/
   bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
@@ -811,6 +813,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     definitions := P.definitions ++ t.definitions
     inductives := P.inductives ++ t.inductives, bound := t.bound
     scopeTrait := t.scopeTrait <|> P.scopeTrait
+    scopeTraitMut := t.scopeTraitMut <|> P.scopeTraitMut
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -2311,6 +2314,67 @@ def scopeCases : List TraitCase :=
         (.assign (loc "early") (exitOf "begin_exit" (v "key") pinned) (.jump "j" []))))
       "core.check.hold.exit" ]
 
+/-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
+take the place by `&mut`. Until the exit nothing else reaches the place,
+and what was known of its value is lost at the entry and at the exit. -/
+def exclusiveScopeCases : List TraitCase :=
+  let pinTy : Ty := .named "Pin" [] []
+  let beginOn (recv : Ty) (mode : Mode) : Sig := { freshTagSig with
+    params := [("x", mode, recv)],
+    ret := .owned (.tuple [.named "Tag" [] [v "k"], pinTy]) }
+  let exitOn (recv : Ty) (mode : Mode) (gives : List (String × KTy) := []) : Sig := {
+    params := [("x", mode, recv), ("p", .val, pinTy)],
+    generic := [("k", .ty (c "Nat"))], ret := .owned .bool, gives }
+  let scopeMut (mode : Mode) : TraitDecl :=
+    { name := "ScopeMut", interface := .lam (.sort 1) boolTy
+      members := [("enter", beginOn (.param "Self") mode), ("exit", exitOn (.param "Self") mode)] }
+  let impl : Impl :=
+    { ty := .bool, trait := "ScopeMut", witness := star, members := [("enter", "begin"), ("exit", "begin_exit")] }
+  let enter (name key held : String) (rest : S) : S :=
+    .enter name { callee := .fn "begin" } held key (.field (loc name) "1") [] rest
+  let leave (name key held out : String) (mode : Mode) (rest : S) : S :=
+    .var out .bool (.assign (loc out)
+      (.call { callee := .fn "begin_exit", indices := [v key] }
+        [if mode == .mut then .mut (loc held) else .shr (loc held), .val (.move (.field (loc name) "1"))] [] [] [])
+      rest)
+  let done : S := retBool true
+  let whole (inside : S → S) : S :=
+    .hold "held" true (loc "x") [] (enter "tag" "key" "held"
+      (inside (leave "tag" "key" "held" "out" .mut (.release "held" [] done))))
+  -- returns `@(x === old x)` by reflexivity after the scope, or before it
+  let kept (body : S → S) : S := body (.ret (.const (.bool true)) [.term (refl boolTy (v "x"))])
+  let case_ (name : String) (body : S) (expect : String) (mode := Mode.mut)
+      (gives : List (String × KTy) := []) : TraitCase :=
+    { name, sig := { params := [("x", .mut, .bool)], ret := .owned .bool, gives },
+      structs := [{ name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }],
+      traits := [scopeMut mode], impls := [flagImpl, impl], scopeTraitMut := some "ScopeMut",
+      fns := [("pair_get", pairGetSig), ("begin", beginOn .bool mode), ("begin_exit", exitOn .bool mode)],
+      body, expect }
+  let unchanged : List (String × KTy) := [("pf", .ty (eq boolTy (v (finalName "x")) (v "x")))]
+  [ case_ "an exclusive scope is entered and exited" (whole id) "ok",
+    case_ "an exclusive scope entered through a shared hold"
+      (.hold "held" false (loc "x") [] (enter "tag" "key" "held"
+        (leave "tag" "key" "held" "out" .mut (.release "held" [] done)))) "core.check.enter",
+    case_ "a shared entry through an exclusive hold" (whole id) "core.check.enter" .shr,
+    case_ "an exclusive scope entered twice through one hold"
+      (whole (enter "again" "key2" "held")) "core.check.enter",
+    case_ "an exclusive scope entered again through a hold of the held place"
+      (whole fun rest => .hold "inner" true (loc "held") [] (enter "again" "key2" "inner"
+        (leave "again" "key2" "inner" "out2" .mut (.release "inner" [] rest)))) "core.check.apart",
+    case_ "the held place is read while an exclusive scope is entered"
+      (whole fun rest => .var "seen" .bool (.assign (loc "seen") (.use (.copy (loc "held"))) rest))
+      "core.check.hold",
+    case_ "the held place is held by & while an exclusive scope is entered"
+      (whole fun rest => .hold "seen" false (loc "held") [] (.release "seen" [] rest)) "core.check.apart",
+    case_ "an exclusive scope is not exited before its release"
+      (.hold "held" true (loc "x") [] (enter "tag" "key" "held" (.release "held" [] done)))
+      "core.check.enter.pinned",
+    case_ "a place no scope entered keeps its value" (kept id) "ok" (gives := unchanged),
+    case_ "the place an exclusive scope lent is not known to keep its value"
+      (kept fun rest => .hold "held" true (loc "x") [] (enter "tag" "key" "held"
+        (leave "tag" "key" "held" "out" .mut (.release "held" [] rest)))) "core.check.join"
+      (gives := unchanged) ]
+
 /-- Even an unused external entry is checked before erasure. -/
 def foreignCases : List TraitCase :=
   let pair : StructDecl := {
@@ -2896,6 +2960,7 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
+  exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++

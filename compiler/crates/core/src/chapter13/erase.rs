@@ -38,7 +38,7 @@ fn arg_ok(a: &Arg) -> bool {
     match a {
         Arg::Val { o } => operand_ok(o),
         Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
-        Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
+        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
     }
 }
 

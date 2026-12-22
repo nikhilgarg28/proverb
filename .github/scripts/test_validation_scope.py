@@ -38,7 +38,7 @@ class ValidationScope(unittest.TestCase):
 
     def test_implementation_changes_never_use_the_base_corpus(self):
         for path in ['compiler/crates/types/src/check.rs', 'compiler/xtask/src/reference.rs',
-                     'lean/Reference/Check.lean', 'std/prim/int.template', 'litmus-core/new.accept.json',
+                     'lean/Reference/Check.lean', 'std/prim.template', 'litmus-core/new.accept.json',
                      'unknown-build-input']:
             with self.subTest(path=path):
                 self.assertFalse(scope.design_only(['spec/02-types.md', path]))

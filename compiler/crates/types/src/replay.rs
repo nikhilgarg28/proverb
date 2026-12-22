@@ -2,10 +2,11 @@
 //! selected graph before replay, so changed and newly missing bindings are
 //! observable even when the function's text is identical.
 
-use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
+use crate::check::{Body, BodyCall, BodyLocal, FnResult};
 use crate::identity::{Identities, Identity};
+use crate::queries::ScopeEntry;
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
-use crate::{FnId, ImplId, Mode, Sigs};
+use crate::{FnId, ImplId, Sigs};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
@@ -1000,6 +1001,7 @@ type EncodedCall = (
     Option<Vec<crate::check::CallImpl>>,
     Vec<Ty>,
     Vec<(usize, u32)>,
+    Vec<(u32, u32, u32)>,
 );
 
 /// The declarations a stored result names, by identity (RFC 0056). In the
@@ -1030,13 +1032,12 @@ struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
-    scopes: Vec<(u32, (Ty, Ty, Ty))>,
+    scopes: Vec<(u32, ScopeEntry)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
-    lends: Vec<(u32, u32, Mode)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
     unwritten: Vec<u32>,
@@ -1116,7 +1117,7 @@ pub(crate) fn encode_body(
         .collect::<Option<_>>()?;
     let scopes = sorted(&body.scopes)
         .into_iter()
-        .map(|(&index, &(key, inside, deed))| Some((node(index)?, (ty(key), ty(inside), ty(deed)))))
+        .map(|(&index, entry)| Some((node(index)?, entry.map(&mut ty))))
         .collect::<Option<_>>()?;
     let props = body
         .props
@@ -1159,6 +1160,9 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
         .map(|(&index, call)| {
+            if !call.callback_inputs.is_empty() {
+                return None;
+            }
             let impls = match &call.impls {
                 Some(impls) => Some(
                     impls
@@ -1178,6 +1182,10 @@ pub(crate) fn encode_body(
                     .iter()
                     .map(|&(i, n)| Some((i, node(n)?)))
                     .collect::<Option<_>>()?,
+                call.agreements
+                    .iter()
+                    .map(|&(j, i, n)| Some((j, i, node(n)?)))
+                    .collect::<Option<_>>()?,
             ))
         })
         .collect::<Option<_>>()?;
@@ -1189,10 +1197,6 @@ pub(crate) fn encode_body(
     let builtins = sorted(&body.builtins)
         .into_iter()
         .map(|(&call, &(op, arg))| Some((node(call)?, (op, node(arg)?))))
-        .collect::<Option<_>>()?;
-    let lends = sorted(&body.lends)
-        .into_iter()
-        .map(|(&index, lending)| Some((node(index)?, node(lending.place)?, lending.mode)))
         .collect::<Option<_>>()?;
     let summaries = checked
         .locals
@@ -1226,7 +1230,7 @@ pub(crate) fn encode_body(
             .name(identities.of(d.file, d.node))
             .map(ImplId)
     };
-    arena.map_items(&mut |id, token| {
+    arena.map_items(node, &mut |id, token| {
         if let Some(token) = token {
             *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
         }
@@ -1235,7 +1239,7 @@ pub(crate) fn encode_body(
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
-            |(node, function, arguments, impls, contract, output_names)| {
+            |(node, function, arguments, impls, contract, output_names, agreements)| {
                 let impls = match impls {
                     Some(impls) => Some(
                         impls
@@ -1252,6 +1256,7 @@ pub(crate) fn encode_body(
                     impls,
                     contract,
                     output_names,
+                    agreements,
                 ))
             },
         )
@@ -1278,7 +1283,6 @@ pub(crate) fn encode_body(
         implementations,
         call_input_indices,
         builtins,
-        lends,
         props,
         to_nat,
         unwritten,
@@ -1314,7 +1318,6 @@ pub(crate) fn decode_body(
         calls,
         call_input_indices,
         builtins,
-        lends,
         props,
         to_nat,
         unwritten,
@@ -1332,7 +1335,12 @@ pub(crate) fn decode_body(
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
     let fn_of = |id: FnId| current.function_at(place(id.0)?);
     let impl_of = |id: ImplId| current.impl_at(place(id.0)?);
-    arena.map_items(&mut |id, token| {
+    let node = |relative| {
+        decl.index()
+            .checked_add(relative)
+            .filter(|&index| index < decl.end_index())
+    };
+    arena.map_items(node, &mut |id, token| {
         let current = item(id)?;
         if let Some(token) = token {
             *token = token.checked_add(world.items[current.0 as usize].node)?;
@@ -1349,11 +1357,6 @@ pub(crate) fn decode_body(
     };
     let mut into = Types::new(&sigs.interner);
     let mut memo = FastMap::default();
-    let node = |relative| {
-        decl.index()
-            .checked_add(relative)
-            .filter(|&index| index < decl.end_index())
-    };
     let mut ty = |value| {
         arena
             .contains(value)
@@ -1385,8 +1388,14 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let scopes = scopes
         .into_iter()
-        .map(|(index, (key, inside, deed))| {
-            Some((node(index)?, (ty(key)?, ty(inside)?, ty(deed)?)))
+        .map(|(index, entry)| {
+            let types = ScopeEntry {
+                key: ty(entry.key)?,
+                inside: ty(entry.inside)?,
+                held: ty(entry.held)?,
+                exclusive: entry.exclusive,
+            };
+            Some((node(index)?, types))
         })
         .collect::<Option<_>>()?;
     let locals = locals
@@ -1404,7 +1413,7 @@ pub(crate) fn decode_body(
     let calls: FastMap<u32, BodyCall> = calls
         .into_iter()
         .map(
-            |(index, function, arguments, impls, contract, output_names)| {
+            |(index, function, arguments, impls, contract, output_names, agreements)| {
                 let function = fn_of(function)?;
                 let impls = match impls {
                     Some(impls) => Some(
@@ -1428,6 +1437,8 @@ pub(crate) fn decode_body(
                 Some((
                     node(index)?,
                     BodyCall {
+                        // Only unexpanded literals have provisional context.
+                        callback_inputs: vec![],
                         function,
                         arguments,
                         contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
@@ -1436,6 +1447,10 @@ pub(crate) fn decode_body(
                             .map(|(i, n)| Some((i, node(n)?)))
                             .collect::<Option<_>>()?,
                         impls,
+                        agreements: agreements
+                            .into_iter()
+                            .map(|(j, i, n)| Some((j, i, node(n)?)))
+                            .collect::<Option<_>>()?,
                     },
                 ))
             },
@@ -1449,18 +1464,6 @@ pub(crate) fn decode_body(
     let builtins = builtins
         .into_iter()
         .map(|(call, (op, arg))| Some((node(call)?, (op, node(arg)?))))
-        .collect::<Option<_>>()?;
-    let lends = lends
-        .into_iter()
-        .map(|(index, place, mode)| {
-            Some((
-                node(index)?,
-                Lending {
-                    place: node(place)?,
-                    mode,
-                },
-            ))
-        })
         .collect::<Option<_>>()?;
     let summaries = summaries
         .into_iter()
@@ -1480,7 +1483,6 @@ pub(crate) fn decode_body(
         implementations,
         call_input_indices,
         builtins,
-        lends,
         props,
         to_nat,
         unwritten,

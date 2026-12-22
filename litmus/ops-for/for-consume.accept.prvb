@@ -3,6 +3,6 @@
 
 fn sum(xs: Vec<u32>) -> u32 {
     let mut t = 0;
-    for x in xs { t += x; }
+    for x in xs.into_iter() { t += x; }
     t
 }

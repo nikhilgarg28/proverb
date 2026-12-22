@@ -209,8 +209,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
     for profile in ["dev", "release"] {
         success(w.run(&[
             "build",
-            ".",
-            "--loose",
+            "main.prvb",
             "--profile",
             profile,
             "--backend",
@@ -241,7 +240,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             Some(42)
         );
     }
-    let collision = w.run(&["check", ".", "--loose", "--trust-report", "main.prvb"]);
+    let collision = w.run(&["check", "main.prvb", "--trust-report", "main.prvb"]);
     assert_eq!(collision.status.code(), Some(1));
     assert!(text(&collision).contains("would overwrite an input"));
     assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
@@ -291,6 +290,25 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
         "{}",
         text(&edited)
     );
+}
+
+#[test]
+fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"moved_scope\"\n");
+    for expr in ["41u32", "40u32.wrapping_add(2u32)"] {
+        w.write("src/main.prvb", format!(
+            "fn seed() -> u32 {{ {expr} }} fn main() -> u32 {{ let x = seed(); using x.lend() as r {{ r.get() }} }}"
+        ));
+        let out = w.run(&["run", "--backend", "c", "--timings"]);
+        assert_eq!(
+            out.status.code(),
+            Some(if expr == "41u32" { 41 } else { 42 }),
+            "{}",
+            text(&out)
+        );
+    }
 }
 
 #[test]
@@ -518,32 +536,23 @@ fn outputs_cannot_replace_inputs_or_each_other_even_on_failure() {
         "old executable"
     );
     fs::create_dir(w.0.join("package")).unwrap();
-    w.write("package/main.prvb", "fn broken(");
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
-    w.write("package/bad.prvb", [0xff]);
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
+    fs::create_dir(w.0.join("package/src")).unwrap();
+    w.write("package/Proverb.toml", "[package]\nname = \"app\"\n");
+    for source in ["fn broken(", "mod bad; fn main() {}"] {
+        w.write("package/src/main.prvb", source);
+        w.write("package/src/bad.prvb", [0xff]);
+        let out = w.run(&[
+            "check",
+            "package",
+            "--timings-json",
+            "package/src/main.prvb",
+        ]);
+        assert!(!out.status.success());
+        assert_eq!(
+            fs::read_to_string(w.0.join("package/src/main.prvb")).unwrap(),
+            source
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -623,25 +632,28 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
 }
 
 #[test]
-fn package_discovery_is_distinct_from_explicit_loose_and_core_inputs() {
+fn package_discovery_is_distinct_from_script_and_core_inputs() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() -> u32 { 7u32 }");
     let no_manifest = w.run(&["check"]);
     assert!(!no_manifest.status.success() && text(&no_manifest).contains("no Proverb.toml found"));
-    success(w.run(&["check", "--loose", "."]));
+    for command in ["check", "build", "run", "parse", "fmt", "resolve"] {
+        let out = w.run(&[command, "--loose", "main.prvb"]);
+        assert!(!out.status.success(), "{command} accepted --loose");
+    }
+    fs::create_dir(w.0.join("other")).unwrap();
+    for paths in [
+        &["check", ".", "other"][..],
+        &["check", "--std", "other", "."],
+    ] {
+        let out = w.run(paths);
+        assert!(!out.status.success(), "{paths:?}");
+    }
+    w.write("unused.prvb", "fn broken(");
+    success(w.run(&["check", "main.prvb"]));
     for backend in backends() {
-        success(w.run(&["build", "--loose", "--backend", backend]));
-        assert_eq!(
-            Command::new(w.0.join("target/dev/app"))
-                .status()
-                .unwrap()
-                .code(),
-            Some(7)
-        );
-        let implicit = w.run(&["run", "--loose", "--backend", backend]);
         let explicit = w.run(&["run", "main.prvb", "--backend", backend]);
-        assert_eq!(implicit.status.code(), Some(7), "{}", text(&implicit));
-        assert_eq!(implicit.status.code(), explicit.status.code());
+        assert_eq!(explicit.status.code(), Some(7), "{}", text(&explicit));
     }
     for command in ["build", "check", "run"] {
         let out = w.run(&[command, "--core"]);
@@ -2877,6 +2889,53 @@ chmod +x "$2"
 }
 
 #[test]
+fn into_iterator_preserves_progress_and_count_requires_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"range_count\"\n");
+    let source = r#"
+use std::IntoIterator;
+fn convert<I: IntoIterator>(x: I) -> I::IntoIter {
+    <I as std::IntoIterator>::into_iter(x)
+}
+fn main() -> u32 {
+    let mut it = 2u32..6u32;
+    let _ = it.next();
+    match convert(it).checked_count() {
+        Some(3usize) => {},
+        _ => return 1,
+    }
+    match (4u8..4u8).checked_count() {
+        Some(0usize) => 42,
+        _ => 2,
+    }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+
+    w.write(
+        "src/main.prvb",
+        "fn f() -> usize { (0u32..8u32).count() } fn main() {}",
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("Abort"),
+        "{}",
+        text(&bad)
+    );
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) {
+            if (1u32..5u32).count() == 4usize { 42 } else { 1 }
+        }",
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
 fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -2906,7 +2965,7 @@ impl IntoIterator for Values {
     fn into_iter(self) -> Cursor { Cursor {} }
 }
 fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
-fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn visit(v: Values) { for n in v.into_iter() { let item: u32 = n; } }
 fn main() -> u32 { 42 }
 "#;
     w.write("src/main.prvb", source);
@@ -4532,44 +4591,87 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
-#[test]
-fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
-    fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let e = entry.unwrap();
-            let dest = to.join(e.file_name());
-            if e.path().is_dir() {
-                copy_sources(&e.path(), &dest);
-            } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
-                fs::copy(e.path(), dest).unwrap();
-            }
+fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let e = entry.unwrap();
+        let dest = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_sources(&e.path(), &dest);
+        } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
+            fs::copy(e.path(), dest).unwrap();
         }
     }
+}
+
+#[test]
+fn std_tests_select_checkout_sources_and_propagate_failures() {
+    let w = Workspace::new();
+    assert!(!w.run(&["test", "--std"]).status.success());
+    copy_sources(&root().join("std"), &w.0.join("std"));
+    let file = "std/test/tests.prvb";
+    // Change only the on-disk test module. The installed compiler has
+    // neither this test nor even the original test source.
+    w.write(
+        file,
+        r#"
+use std::test::{expect, TestResult};
+#[test]
+fn fails() -> TestResult { expect(false) }
+#[test]
+fn passes() -> TestResult { expect(true) }
+"#,
+    );
+    let list = success(w.run(&["test", "--std", "--", "--list"]));
+    assert!(
+        String::from_utf8_lossy(&list.stdout).contains("test::tests::fails: test"),
+        "{}",
+        String::from_utf8_lossy(&list.stdout)
+    );
+    success(w.run(&[
+        "test",
+        "--std",
+        "test::tests::passes",
+        "--",
+        "--exact",
+        "--require-match",
+    ]));
+    let fail = w.run(&["test", "--std", "test::tests::fails"]);
+    assert!(!fail.status.success());
+    assert!(
+        String::from_utf8_lossy(&fail.stdout).contains("test::tests::fails"),
+        "{}",
+        String::from_utf8_lossy(&fail.stdout)
+    );
+    let conflict = w.run(&["test", "--std", "--lib"]);
+    assert_eq!(conflict.status.code(), Some(2));
+}
+
+#[test]
+fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
     let src = Workspace::new();
     let library = Workspace::new();
     copy_sources(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../std"),
         &library.0,
     );
-    let ops = fs::read_to_string(library.0.join("ops/ops.prvb")).unwrap();
+    let ops = fs::read_to_string(library.0.join("ops.prvb")).unwrap();
     src.write(
         "main.prvb",
         "use std::ops::revision; fn main() -> u32 { revision() }",
     );
     for expected in [17, 23] {
         library.write(
-            "ops/ops.prvb",
+            "ops.prvb",
             format!("{ops}\npub fn revision() -> u32 {{ {expected}u32 }}\n"),
         );
         let out = src.run(&[
             "run",
-            "--loose",
             "--backend",
             "c",
             "--std",
             library.0.to_str().unwrap(),
-            ".",
+            "main.prvb",
         ]);
         assert_eq!(
             out.status.code(),
@@ -4585,9 +4687,9 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     let w = Workspace::new();
     let main = "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }";
     w.write("main.prvb", main);
-    let run = w.run(&["run", "--loose", "--backend", "c", "."]);
+    let run = w.run(&["run", "--backend", "c", "main.prvb"]);
     assert_eq!(run.status.code(), Some(42), "{}", text(&run));
-    let check = ["check", "--executable", "--loose", "."];
+    let check = ["check", "--executable", "main.prvb"];
     success(w.run(&check));
     w.write("main.prvb", main.replace("needs(Abort)", "needs(&Abort)"));
     let out = w.run(&check);
@@ -4609,7 +4711,7 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "main.prvb",
         "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }",
     );
-    let args = ["check", "--loose", "--trust-report", "proofs.json", "."];
+    let args = ["check", "--trust-report", "proofs.json", "main.prvb"];
     success(w.run(&args));
     let read = || -> Value {
         serde_json::from_slice(&fs::read(w.0.join("proofs.json")).unwrap()).unwrap()
@@ -4649,7 +4751,7 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "{report}"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
-    let out = w.run(&["check", "--loose", "--trust-report", "main.prvb", "."]);
+    let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out).contains("would overwrite an input"));
 }
@@ -4681,7 +4783,7 @@ fn chapter13_checks_generic_addresses_passed_to_accessors() {
             ),
         );
         for profile in ["dev", "release"] {
-            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
             if grows {
                 assert_eq!(out.status.code(), Some(1), "{}", text(&out));
                 assert!(text(&out).contains("P0237"), "{}", text(&out));
@@ -4703,7 +4805,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
         }
         w.write("main.prvb", fs::read(&path).unwrap());
         for profile in ["dev", "release"] {
-            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
             if path.to_string_lossy().ends_with(".reject.prvb") {
                 assert_eq!(
                     out.status.code(),
@@ -4726,7 +4828,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
 #[test]
 fn chapter13_accounts_for_declarations_before_export() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("fn unused() -> u32;", "P0115"),
         ("fn claim() -> u32 gives(@(false));", "P0115"),
@@ -4822,7 +4924,7 @@ fn test_build_json_includes_diagnostics_and_never_runs_a_guest() {
 #[test]
 fn chapter13_checks_unused_initializers() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
@@ -4861,7 +4963,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
                  fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
             ),
         );
-        w.command(&["check", "--loose", "."])
+        w.command(&["check", "main.prvb"])
             .env("PROVERB_KV_DIR", w.0.join(cache))
             .output()
             .unwrap()
@@ -4892,7 +4994,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}, h: @(a < 10)) -> {ty} {{ a {op} b by h }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -4905,7 +5007,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}) -> {ty} {{ a {op} b }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -4931,7 +5033,7 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
                 fn next(i: {ty}, h: @(i + 1 < pow2({bits}))) -> {ty} {{ i + 1 by h }}"
                 ),
             );
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(check("usize", "usize::BITS"));
         success(check("usize", "isize::BITS"));
@@ -4939,13 +5041,13 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
         w.write("main.prvb", "use std::logical::pow2;
             logic fn same(i: Nat, h: @(i + 1 < pow2(usize::BITS))) -> @(i + 1 < pow2(usize::BITS)) { h }
             fn next(i: usize, h: @(i + 1 < pow2(usize::BITS))) -> usize { i + 1 by same(i, h) }");
-        success(w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"]));
+        success(w.run(&["check", "--pointer-width", width, "main.prvb"]));
         let signed = |exp: &str| {
             w.write("main.prvb", format!("use std::logical::pow2;
               fn sum(a: isize, b: isize, h: @(-pow2({exp}) <= a + b && a + b < pow2({exp}))) -> isize {{
                 a + b by h
               }}"));
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(signed("usize::BITS - 1"));
         for exponent in [(bits - 1).to_string(), format!("{width} - 1")] {
@@ -4993,7 +5095,7 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("x"));
     let wrong = check("match m { Some(y) => y, None => x }");
@@ -5020,7 +5122,7 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(255));
     let wrong = check(254);
@@ -5055,13 +5157,13 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
     };
     let first = success(check("b < c", "plans", "a < c", " by linear"));
     assert_reuse(&first, "linear-plan", 0, 1);
-    let loose = success(
-        w.command(&["check", "--loose", "--timings", "src/lib.prvb"])
+    let script = success(
+        w.command(&["check", "--timings", "src/lib.prvb"])
             .env("PROVERB_KV_DIR", w.0.join("plans"))
             .output()
             .unwrap(),
     );
-    assert!(!text(&loose).contains("linear-plan"));
+    assert!(!text(&script).contains("linear-plan"));
     let second = success(check("b < c", "plans", "a < c", " by linear"));
     assert_reuse(&second, "linear-plan", 1, 0);
     // Natural-number order already handles transitivity. A stored plan
@@ -5140,7 +5242,7 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("a <= 4294967295u32 - b"));
     let wrong = check("a <= 4294967295u32");
@@ -5170,7 +5272,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(32));
     let wrong = check(3);
@@ -5184,7 +5286,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 #[test]
 fn chapter13_generic_length_proofs_distinguish_const_binders() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], _ys: [u32; M], i: usize, h: @(i < N)) -> u32 {
             xs[i] by h
         }";
@@ -5220,7 +5322,7 @@ fn index_and_range_need_bounds_proofs() {
         ),
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let rendered = text(&out);
         assert!(
             !out.status.success() && rendered.contains("P0312"),
@@ -5246,7 +5348,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
     // i < len entails 0 < len. The only missing proof is now the addition.
     let w = Workspace::new();
     w.write("main.prvb", "fn f(a: &[u32], i: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[0]; x + y }");
-    let out = w.run(&["check", "--loose", "main.prvb"]);
+    let out = w.run(&["check", "main.prvb"]);
     let rendered = text(&out);
     assert!(
         !out.status.success() && rendered.contains("P0312"),
@@ -5262,7 +5364,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
 #[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {
             &(xs[a..b] by h)
         }
@@ -5294,7 +5396,7 @@ fn chapter13_slice_ranges_check_the_written_bounds() {
 #[test]
 fn chapter13_proof_tuple_projection_uses_the_selected_component() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn sum(a: u32, b: u32, hs: (@(a + b < pow2(32)), @(a < 10))) -> u32 {
             a + b by hs.0
@@ -5322,7 +5424,7 @@ fn chapter13_proof_tuple_projection_uses_the_selected_component() {
 #[test]
 fn chapter13_compound_assignment_uses_the_proved_element_snapshot() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {
             (xs[i] by hi) += 1 by ha;
@@ -5357,7 +5459,7 @@ fn chapter13_compound_assignment_evaluates_the_place_once() {
          }",
     );
     for backend in backends() {
-        let run = w.run(&["run", "--loose", "--backend", backend, "main.prvb"]);
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
         assert_eq!(run.status.code(), Some(42), "{}", text(&run));
     }
 }
@@ -5372,23 +5474,23 @@ fn chapter13_preserves_the_proved_operand_across_comparison_links() {
              lo <= (i + 1 by h) < n
          }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
 fn chapter13_derived_records_use_only_the_selected_component_contracts() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     w.write(
         "main.prvb",
         "use std::cmp::PartialEq as Equal;
         use std::logical::PartialEquiv;
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Bits { enabled: bool, count: u32 }
         impl Bits { fn eq(&self, _other: &Self) -> bool { false } }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Outer { first: Bits, second: Bits }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         enum Maybe { Empty, Value(u32) }
         fn same(a: Maybe, b: Maybe) -> bool { a == b }",
     );
@@ -5430,7 +5532,7 @@ fn chapter13_generic_comparisons_receive_inherited_evidence() {
          logic fn direct<T: Logical + Copy + Equiv + PartialEquiv>(a:T,b:T) -> Prop { generic(a,b) }
          logic fn concrete(a:Nat,b:Nat) -> Prop { through(a,b) }",
     );
-    success(w.run(&["check", "--loose", "main.prvb"]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5445,7 +5547,7 @@ fn chapter13_checks_the_implementation_of_a_derived_relation() {
         struct Tagged { tag: u32 }
         logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}";
     w.write("main.prvb", source);
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     success(w.run(&args));
     w.write(
         "main.prvb",
@@ -5483,7 +5585,7 @@ fn chapter13_model_comparisons_keep_selected_evidence() {
          logic fn mixed<T: Logical + Copy + PartialEquiv>(a:T, b:T, c:T) -> Prop { a === b == c }
          fn array(a: &[u32; 2], b: &[u32; 2]) needs(h: @(a == b)) { prove!(a == b); }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5491,7 +5593,7 @@ fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
     let w = Workspace::new();
     let pair = "struct Pair { x: u32, y: u32 }";
     let slot = "enum Slot { Empty, Full(u32) }";
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (decl, src, accepted) in [
         (
             pair,
@@ -5549,7 +5651,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
         ("let x; loop { x = 1u32; if flag { break; } } x", false),
     ] {
         w.write("main.prvb", format!("fn f(flag: bool) -> u32 {{ {body} }}"));
-        let out = w.run(&["check", "--loose", "."]);
+        let out = w.run(&["check", "main.prvb"]);
         if allowed {
             success(out);
         } else {
@@ -5565,7 +5667,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
 #[test]
 fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
@@ -7773,8 +7875,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
 /// library check does not ask the launcher to grant any permissions.
 #[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
     for (name, executable, code) in [
         (
             "impl-termination/derive-field-without.reject",
@@ -7822,44 +7922,274 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0250"),
         ),
     ] {
-        let w = Workspace::new();
-        let fixture: Value =
-            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
-                .unwrap();
-        let entry = proverb_testkit::package_fixture::materialize(
-            &w.0.join("case"),
-            fixture["entry"].as_str().unwrap(),
-            &serde_json::from_value(fixture["files"].clone()).unwrap(),
-        )
-        .unwrap();
-        let mut command = w.command(&["check", "--threads", "1", "--json"]);
-        command.current_dir(entry);
-        if executable {
-            command.arg("--executable");
-        }
-        let out = command.output().unwrap();
-        let Some(code) = code else {
-            assert!(out.status.success(), "{name}: {}", text(&out));
-            continue;
-        };
-        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
-        let diagnostic: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
-        let expected = &fixture["error"];
-        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
-        assert!(
-            std::path::Path::new(diagnostic["file"].as_str().unwrap())
-                .ends_with(expected["path"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
-        assert!(
-            diagnostic["message"]
-                .as_str()
-                .unwrap()
-                .contains(expected["contains"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
+        check_package_case(name, executable, code);
     }
+}
+
+/// Keep the proposed accept and reject cases executable at the source
+/// boundary. A missing method must never count as an escape or conflict.
+#[test]
+fn receiver_lending_litmus() {
+    for (case, code) in [
+        ("implicit-shared.reject", Some("P0203")),
+        ("implicit-exclusive.reject", Some("P0203")),
+        ("borrowed-head.reject", Some("P0225")),
+        ("mutable-head.reject", Some("P0225")),
+        ("implicit-conversion.reject", Some("P0225")),
+        ("shared.accept", None),
+        ("exclusive.accept", None),
+        ("chain.accept", None),
+        ("immutable.reject", Some("P0210")),
+        ("escape.reject", Some("P0234")),
+        ("later-conflict.reject", Some("P0307")),
+        ("capture-free.accept", None),
+        ("direct-wins.accept", None),
+        ("earlier.accept", None),
+        ("siblings.accept", None),
+        ("no-retry.reject", Some("P0201")),
+        ("argument.reject", Some("P0200")),
+    ] {
+        check_package_case(&format!("receiver-lending/{case}"), false, code);
+    }
+}
+
+#[test]
+fn exclusive_lending_restores_the_place_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"loan\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut};
+fn read<T: Lend + Copy>(x: T) -> T { using x.lend() as r { r.get() } }
+fn set<T: LendMut + Copy>(x: &mut T, v: T) {
+    using x.lend_mut() as mut r { r.deref_mut() = v; }
+}
+fn main() -> u32 {
+    let mut x = 0u32;
+    set(&mut x, 21u32);
+    let n = using x.lend_mut() as r { r.freeze().get() };
+    n.wrapping_add(read(x))
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn exclusive_lending_invalidates_facts_about_the_owner() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stale\"\n");
+    w.write(
+        "src/lib.prvb",
+        "fn stale() { let mut x = 1u32; using x.lend_mut() as mut r { r.deref_mut() = 42u32; } prove(x === 1u32); }",
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("cannot prove"),
+        "{log}"
+    );
+}
+
+/// One exclusive loan is entered at most once at a time, whether it is
+/// stored or written twice in one head, and a head may mix exclusive and
+/// shared loans.
+#[test]
+fn an_exclusive_scope_is_entered_once_at_a_time() {
+    let cases = [
+        (
+            "let v = &mut x.lend_mut(); \
+             using v as mut a { using v as mut b { a.deref_mut() = 1u32; b.deref_mut() = 2u32; } }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), x.lend_mut()) as (mut a, mut b) \
+             { a.deref_mut() = 1u32; b.deref_mut() = 2u32; }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), y.lend()) as (mut a, b) { a.deref_mut() = b.get(); }",
+            None,
+        ),
+    ];
+    for (body, code) in cases {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"once\"\n");
+        w.write(
+            "src/lib.prvb",
+            format!("pub fn f(x: &mut u32, y: &u32) {{ {body} }}\n"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.success(), code.is_none(), "{body}: {log}");
+        assert!(code.is_none_or(|code| log.contains(code)), "{body}: {log}");
+    }
+}
+
+/// Explicit entry still checks the handle method’s Copy bound.
+#[test]
+fn explicit_lending_requires_copy_for_get() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_get\"\n");
+    let source = r#"
+struct Item { n: u32 }
+fn read(item: Item) -> Item { using item.lend() as r { r.get() } }
+"#;
+    w.write("src/lib.prvb", format!("#[derive(Copy)]{source}"));
+    success(w.run(&["check"]));
+
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0225") && log.contains("Copy") && log.contains("get"),
+        "{log}"
+    );
+    assert_eq!(log.matches("error[").count(), 1, "{log}");
+}
+
+#[test]
+fn exclusive_lending_blocks_conflicting_access_even_without_a_binding() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conflicts\"\n");
+    for body in [
+        "using x.lend_mut() { x = 2u32; }",
+        "using x.lend_mut() as _ { x = 2u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = &mut r.deref_mut(); a = 2u32; b = 3u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = r.freeze(); a = 2u32; let _n = b.get(); }",
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("fn bad() -> u32 {{ let mut x = 1u32; {body} x }}"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{body}: {log}");
+        assert!(log.contains("P0307"), "{body}: {log}");
+    }
+}
+
+#[test]
+fn in_place_cursor_cannot_be_replaced_while_stepping_the_field() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cursor\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"fn conflict() {
+            let mut pair = (40u32..43u32, 1u32);
+            for n in &mut pair.0 {
+                pair.0 = n..43u32;
+                break;
+            }
+        }"#,
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(log.contains("P0307") && log.contains("pair.0 ="), "{log}");
+}
+
+// Check the contract independently of Iterator's step and within laws.
+// The callee sees an abstract parameter, the caller a concrete own model.
+#[test]
+fn nested_item_model_survives_a_generic_postcondition() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"model_relay\"\n");
+    let source = r#"
+use std::logical::{Model, Snap};
+struct Flag { value: bool, ignored: bool }
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> bool { s.value }
+}
+fn relay<T>(x: Option<T>) -> (y: Option<T>)
+    gives(@(model!(x) === model!(y))) { x }
+fn check(x: Option<Flag>) -> (y: Option<Flag>)
+    gives(@(model!(x) === model!(y))) { relay(x) }
+"#;
+    w.write("src/lib.prvb", source);
+    success(w.run(&["check"]));
+    w.write("src/lib.prvb", source.replace("relay(x)", "relay(None)"));
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("relay(None)"),
+        "{log}"
+    );
+}
+
+#[test]
+fn direct_scope_calls_are_reserved_for_using() {
+    check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
+}
+
+fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    let w = Workspace::new();
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap()).unwrap();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    if executable {
+        command.arg("--executable");
+    }
+    let out = command.output().unwrap();
+    let Some(code) = code else {
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+    // A fixture may also warn about an unused argument.
+    let errors: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{name}: expected exactly one error, got {errors:?}");
+    };
+    let expected = &fixture["error"];
+    assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+    assert!(
+        std::path::Path::new(diagnostic["file"].as_str().unwrap())
+            .ends_with(expected["path"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected["contains"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
 }
 
 #[test]
@@ -7867,7 +8197,7 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
     let w = Workspace::new();
     let check = |source: &str| {
         w.write("main.prvb", source);
-        w.run(&["check", "--loose", ".", "--json"])
+        w.run(&["check", "main.prvb", "--json"])
     };
     success(check(
         "fn abort() -> u32 { 7 } fn ordinary() -> u32 { abort() }",
@@ -7906,7 +8236,7 @@ fn chapter13_locates_false_computations_in_logical_definitions() {
 }
 fn main() {}",
     );
-    let out = w.run(&["check", "--loose", ".", "--json"]);
+    let out = w.run(&["check", "main.prvb", "--json"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let d: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(d["code"], "P0312", "{d}");
@@ -7919,7 +8249,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     let w = Workspace::new();
     let check = |src: &str| {
         w.write("example.prvb", src);
-        w.run(&["check", "--loose", "--json", "example.prvb"])
+        w.run(&["check", "--json", "example.prvb"])
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
@@ -7943,7 +8273,15 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
             );
         }
     };
-    let underived = opt.replace("#[model(derive(PartialEquiv))]\n", "");
+    let migrated = opt.replace(
+        "#[model(derive(PartialEquiv))]",
+        "#[derive(Model(derive(PartialEquiv)))]",
+    );
+    let migrated = format!("use std::logical::PartialEquiv;\n{migrated}");
+    let opt = migrated.as_str();
+    let underived = opt
+        .trim_start_matches("use std::logical::PartialEquiv;\n")
+        .replace("#[derive(Model(derive(PartialEquiv)))]\n", "");
     let unbounded = opt.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>");
     assert_ne!(underived, opt);
     assert_ne!(unbounded, opt);
@@ -7974,7 +8312,7 @@ fn chapter13_anonymous_call_facts_end_at_the_block() {
             "main.prvb",
             format!("fn keep(n:u32)->(r:u32) gives(@(r === n)) {{ n }}\nfn main() {{\n{body}\n}}"),
         );
-        w.run(&["check", "--loose", "--json", "main.prvb"])
+        w.run(&["check", "--json", "main.prvb"])
     };
     success(check(
         "let x = keep(7); { prove!(x === 7); }; prove!(x === 7);",
@@ -8043,7 +8381,7 @@ fn logical_reads_observe_exclusive_reborrows() {
     let w = Workspace::new();
     let check = |body: &str| {
         w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut outer; inner = 42u32; {body} }}"));
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(old === old); prove!(inner === 42);"));
     for held in ["outer", "n"] {
@@ -8061,7 +8399,7 @@ fn nested_explicit_proofs_must_establish_the_outer_proposition() {
             "main.prvb",
             format!("fn f(n: u32) {{ prove!(n === n) by {proof}; }}"),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(n === n)"));
     let wrong = check("prove!(0 === 0)");
@@ -8092,7 +8430,7 @@ fn partial_move_diagnostics_identify_the_failed_obligation() {
         for (kind, reject) in [(format!("reject {code}"), true), ("check".into(), false)] {
             let (_, block) = page.split_once(&format!("```proverb {kind}\n")).unwrap();
             w.write("case.prvb", block.split_once("```").unwrap().0);
-            let out = w.run(&["check", "--loose", "case.prvb"]);
+            let out = w.run(&["check", "case.prvb"]);
             if reject {
                 assert_eq!(out.status.code(), Some(1), "{code}: {}", text(&out));
                 assert!(
@@ -8343,5 +8681,855 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
         text(&rejected).contains("core.check.join"),
         "{}",
         text(&rejected)
+    );
+}
+
+#[test]
+fn std_callback_chains_recheck_types_permissions_and_free_variables() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_test\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) { let r = 1u32..7u32; r.iter().map(|x| x.wrapping_add(x)).sum() }",
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    for (permission, body, diagnostic) in [
+        // Discard this adapter to isolate the capture failure from the
+        // unknown associated output a subsequent reduction would see.
+        (
+            "needs(Abort)",
+            "let _ = r.iter().map(|x| x.wrapping_add(offset)); 0u32",
+            "error[P0209]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| true).sum()",
+            "error[P0225]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| -> u32 true).sum()",
+            "error[P0200]",
+        ),
+        ("", "r.iter().map(|x| x).sum()", "error[P0224]"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; {body} }}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(diagnostic),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn spec_compares_associated_bindings_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    for item in ["u32", "u8"] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"
+spec mod api {{
+    pub trait Slot {{ type Item; }}
+    pub fn accept<T: Slot<Item = u32>>(_t: T);
+}}
+impl mod api {{
+    fn accept<T: Slot<Item = {item}>>(_t: T) {{}}
+}}
+fn main() {{}}
+"#
+            ),
+        );
+        let result = w.run(&["check"]);
+        if item == "u32" {
+            success(result);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("error[P0251]"),
+                "{}",
+                text(&result)
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_methods_and_explicit_lending_are_independent() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_receivers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self) -> u32 { self.x } }
+fn main() -> u32 {
+    let owner = Owner { x: 21u32 };
+    owner.get().wrapping_add(using owner.x.lend() as r { r.get() })
+}
+"#,
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self, x: u32) -> u32 { x } }
+fn main() { let owner = Owner { x: 21u32 }; let _ = owner.get(); }
+"#,
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("argument"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn projected_callback_bounds_follow_the_selected_source() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_calls\"\n");
+    let source = r#"
+pub trait Op<A> {
+    type Output;
+    fn eval(&self, x: A) -> Self::Output;
+}
+pub trait Source {
+    type Value;
+    fn read(&self) -> Self::Value;
+    fn transform<F: Op<Self::Value>>(&self, f: F) -> F::Output {
+        f.eval(self.read())
+    }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn read(&self) -> u32 { 21 }
+}
+pub struct Times {}
+impl Op<u32> for Times {
+    type Output = u32;
+    fn eval(&self, x: u32) -> u32 { x.wrapping_add(x) }
+}
+fn apply<S: Source, F: Op<S::Value>>(s: S, f: F) -> F::Output {
+    s.transform(f)
+}
+fn main() -> u32 {
+    let n = Number {};
+    let a = n.transform(|x| x.wrapping_add(x));
+    let b = apply(Number {}, Times {});
+    if a == b { b } else { 0 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+
+    // Keep both implementations valid, but change the input required by
+    // Source. The unrelated Op<u32> dictionary must no longer apply.
+    w.write(
+        "src/main.prvb",
+        source
+            .replace("type Value = u32", "type Value = u8")
+            .replace("fn read(&self) -> u32", "fn read(&self) -> u8")
+            .replace(
+                "let a = n.transform(|x| x.wrapping_add(x));",
+                "let a = 42u32;",
+            ),
+    );
+    let result = w.run(&["check"]);
+    assert!(
+        !result.status.success()
+            && text(&result).contains("Op")
+            && !text(&result).contains("P0907"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn projected_where_bounds_belong_to_the_method_and_follow_generic_calls() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_where\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Source {
+    type Value;
+    fn get(self) -> Self::Value;
+    fn pair(self) -> (Self::Value, Self::Value) where Self::Value: Copy {
+        let x = self.get();
+        (x, x)
+    }
+    fn greatest(self, other: Self::Value) -> Self::Value where Self::Value: Ord {
+        choose(self.get(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn get(self) -> u32 { 42 }
+}
+pub struct Unordered {}
+impl Source for Unordered {
+    type Value = Unordered;
+    fn get(self) -> Unordered { self }
+    fn greatest(self, other: Unordered) -> Unordered { other }
+}
+fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
+    s.greatest(x)
+}
+fn main() -> u32 {
+    let _unused = Unordered {}.get();
+    let pair = Number {}.pair();
+    relay(Number {}, pair.1)
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    for (invalid, bound) in [
+        (source.replace("where S::Value: Ord", ""), "Ord"),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.greatest(Unordered {})"),
+            "Ord",
+        ),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.pair()"),
+            "Copy",
+        ),
+    ] {
+        w.write("src/main.prvb", &invalid);
+        let result = w.run(&["check"]);
+        let log = text(&result);
+        assert!(
+            !result.status.success()
+                && log.contains(bound)
+                && !log.contains("P0907")
+                && !log.contains("P0300"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn nested_projected_bounds_dispatch_constrained_defaults() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_bounds\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Boxed {
+    type Value;
+    fn open(self) -> Self::Value;
+}
+pub trait Source {
+    type Part;
+    fn get(self) -> Self::Part;
+    fn greater(self, other: <Self::Part as Boxed>::Value) -> <Self::Part as Boxed>::Value
+    where <Self::Part as Boxed>::Value: Ord, Self::Part: Boxed {
+        choose(self.get().open(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Boxed for Number {
+    type Value = u32;
+    fn open(self) -> u32 { 42 }
+}
+pub struct Outer {}
+impl Source for Outer {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+}
+fn relay<S: Source>(s: S, x: <S::Part as Boxed>::Value) -> <S::Part as Boxed>::Value
+where S::Part: Boxed, <S::Part as Boxed>::Value: Ord { s.greater(x) }
+pub struct Custom {}
+impl Source for Custom {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+    fn greater(self, other: u32) -> u32 { other }
+}
+fn main() -> u32 {
+    if relay(Outer {}, 2u32) == 42u32 && (Custom {}).greater(3u32) == 3u32 {
+        relay(Custom {}, 2u32)
+    } else { 0u32 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace(", <S::Part as Boxed>::Value: Ord", ""),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Ord"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn constrained_defaults_require_receiver_evidence_only_when_called() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receiver_bound\"\n");
+    let source = r#"
+pub trait Extra {
+    fn value(self) -> u32;
+}
+pub trait Source {
+    fn get(self) -> u32;
+    fn special(self) -> u32 where Self: Extra { self.value() }
+}
+pub struct Plain {}
+impl Source for Plain {
+    fn get(self) -> u32 { 1 }
+}
+pub struct Inherited {}
+impl Source for Inherited {
+    fn get(self) -> u32 { 0 }
+}
+impl Extra for Inherited {
+    fn value(self) -> u32 { 2 }
+}
+pub struct Custom {}
+impl Source for Custom {
+    fn get(self) -> u32 { 0 }
+    fn special(self) -> u32 { 39 }
+}
+impl Extra for Custom {
+    fn value(self) -> u32 { 0 }
+}
+fn relay<S: Source>(s: S) -> u32 where S: Extra { s.special() }
+fn read<S: Source>(s: S) -> u32 { s.get() }
+fn main() -> u32 {
+    read(Plain {}).wrapping_add(relay(Custom {})).wrapping_add(relay(Inherited {}))
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace("read(Plain {})", "Plain {}.special()"),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Extra"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn direct_capture_call_and_storage() {
+    for case in [
+        "caller", "direct", "empty", "mixed", "private", "stable", "stored",
+    ] {
+        check_package_case(&format!("direct-captures/{case}.accept"), false, None);
+    }
+    for (case, code) in [
+        ("duplicate", "P0202"),
+        ("absent", "P0209"),
+        ("shared", "P0210"),
+        ("immutable", "P0210"),
+        ("lent", "P0211"),
+        ("initializer", "P0010"),
+        ("rest", "P0010"),
+        ("later-write", "P0307"),
+    ] {
+        check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
+    }
+    check_package_case("direct-captures/stale.reject", false, Some("P0312"));
+    check_package_case("direct-captures/move-prefix.reject", false, Some("P0010"));
+}
+
+#[test]
+fn callback_loans_follow_argument_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_order\"\n");
+    let functions = r#"
+fn update(x: &mut u32) -> u32 { x = 21u32; x }
+fn earlier(x: u32, f: || -> u32) -> u32 { x.wrapping_add(f()) }
+fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
+"#;
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; earlier(update(&mut x), [&x] || x) }}"
+        ),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
+        ),
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0307"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn direct_capture_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cross_callback\"\n");
+    w.write(
+        "src/calls.prvb",
+        r#"
+pub fn twice(f: ||) { f(); f(); }
+pub fn apply(f: |u32| -> u32) -> u32 { f(1u32) }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod calls;
+fn main() -> u32 {
+    let mut x = 36u32;
+    calls::twice([&mut x] || { x=x.wrapping_add(2u32); });
+    let inc=|v| v.wrapping_add(1u32);
+    calls::apply(inc).wrapping_add(x)
+}"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn direct_capture_local_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"capture_errors\"\n");
+    for (body, code) in [
+        ("let mut n=1u32;let f=[&n] || n;n=42u32;f()", "P0307"),
+        ("let mut n=1u32;let f=[&mut n] || {n=42u32;};f();n", "P0307"),
+        (
+            "let v=2u32;let f=[v] |x| x.wrapping_add(v);let _a=f(38u32);f(true)",
+            "P0200",
+        ),
+        ("let n=2u32;let f=[&n] || n;let _s=Stage{f:f};0u32", "P0211"),
+        ("let n=2u32;let f=|| n;f()", "P0209"),
+        ("let n=2u32;let f=[n] |n| n;f(1u32)", "P0202"),
+        ("let x=X{n:1u32};let f=[x] || x.n;let _n=x.n;f()", "P0310"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("struct X{{ n:u32 }} struct Stage<T>{{ f:T }} fn main()->u32 {{ {body} }}"),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_reject_escape_and_overlap() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_loans\"\n");
+    let api = r#"
+trait Act { fn run(&mut self) -> bool; }
+fn change(n: &mut u32) -> u32 { n = 1u32; n }
+fn generic<F: Act>(mut f: F) -> bool { f.run() }
+fn call(f: || -> bool, _n: u32) -> bool { f() }
+fn escape<F: Act>(mut f: F) -> F { let _b = f.run(); f }
+fn relay<F: Act>(f: F) -> F { escape(f) }
+struct Saved<F> { f: F }
+fn store<F: Act>(f: F) -> Saved<F> { Saved { f: f } }
+fn save<F: Act>(f: F) -> Saved<F> { store(f) }
+fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
+"#;
+    for (body, code) in [
+        ("let _b=generic([&k] || k==1u32);", "P0211"),
+        ("let f=[&k] || k==1u32; let _b=generic(f);", "P0211"),
+        ("let _m=r.map([&k] |x| x.wrapping_add(k));", "P0211"),
+        ("let _m=escape([&k] || k==1u32);", "P0211"),
+        ("let _m=relay([&k] || k==1u32);", "P0211"),
+        ("let _m=save([&k] || k==1u32);", "P0211"),
+        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
+        ("let _b=call([&k] || k,0u32);", "P0200"),
+        ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
+        ("let _b=r.any([&k] |x| x==k || x==z);", "P0209"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "{api}fn main()->u32 {{let mut k=4u32;let z=5u32;let mut r=1u32..4u32;{body}0u32}}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_preserve_callee_names() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"module_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+fn adjust(v: u32) -> u32 { v.wrapping_add(1u32) }
+fn main() -> u32 {
+    let x = 42u32;
+    if source::consume(40u32, [&x] |a| a == x) { 42u32 } else { 1u32 }
+}
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn check(&self, v: u32) -> bool; }
+pub fn adjust(v: u32) -> u32 { v.wrapping_add(2u32) }
+pub fn consume(v: u32, f: |u32| -> bool) -> bool { finish(f, v) }
+pub fn finish(f: |u32| -> bool, v: u32) -> bool { f(adjust(v)) }
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_dispatch_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_dispatch\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+use source::Ask;
+struct S {}
+impl Ask for S {
+    fn ask(&self, f: |u32| -> u32) -> u32 { source::run(f, 41u32) }
+}
+fn through<A: Ask>(s: A) -> u32 {
+    let k = 1u32;
+    s.ask([&k] |x| x.wrapping_add(k))
+}
+fn main() -> u32 { through(S {}) }
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn test(&self, x: u32) -> u32; }
+pub fn run(f: |u32| -> u32, x: u32) -> u32 { f(x) }
+pub trait Ask {
+    fn ask(&self, f: |u32| -> u32) -> u32 { run(f, 40u32) }
+}
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_enforce_contracts_and_storage() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_contracts\"\n");
+    let api = r#"
+use std::perm::Fungible;
+trait Action {
+    type Power: ?Discard + Fungible;
+    fn run(&mut self, x: u32) -> u32 needs(&Self::Power);
+}
+fn run<F: Action>(mut f: F) -> u32 needs(&F::Power) { f.run(41u32) }
+fn pass<T>(x: T, f: |x: T| -> u32) -> u32 { f(x) }
+struct Saved<F> { f: F }
+fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
+"#;
+    for (body, code) in [
+        (
+            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "P0224",
+        ),
+        ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
+        (
+            "let f: fn(u32) -> u32 = [k] |x| x.wrapping_add(k); f(41u32)",
+            "P0226",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| x.wrapping_add(k); f(41u32)",
+            "P0209",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| { assert(x > 0u32); x }; f(41u32)",
+            "P0224",
+        ),
+        ("let _s = save([&k] |x| x.wrapping_add(k)); 0u32", "P0211"),
+        (
+            "let f = [&k] |x| x.wrapping_add(k); let g = f; let _s = save(g); 0u32",
+            "P0211",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("{api} fn main() -> u32 {{ let k = 1u32; {body} }}"),
+        );
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{body}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_accessor_keeps_implicit_permissions_until_release() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+struct Cell { n: u32 }
+impl Cell {
+    fn view(&mut self) -> &u32 needs(&((), ((), ()))) { &self.n }
+}
+fn main() -> u32 {
+    let mut x = Cell { n: 41u32 };
+    let n = { let slot = &x.view(); slot };
+    x.n = n.wrapping_add(1u32);
+    x.n
+}
+"#,
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn callback_loans_exclusive_group_requires_a_single_place() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
+    let source = r#"
+fn borrow() needs(_g: &mut ((), ((), ()))) {}
+fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn main() -> u32 {
+    let mut group = ((), ((), ()));
+    forward() # (&mut group);
+    42u32
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{source}
+        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
+        ),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0224"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn callback_loans_nested_groups_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn read(x: &((u32, bool), u32)) -> u32 {
+    if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
+}
+fn forward(f: fn(&((u32, bool), u32)) -> u32, x: &((u32, bool), u32)) -> u32 { f(&x) }
+fn main() -> u32 needs(Abort) {
+    let inputs = ((10u32, true), 9u32);
+    let a = forward(read, &inputs);
+    let b = 20u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+                .map(|x| x).rev().sum()
+        }
+    }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scoped_mapper\"\n");
+    for (source, code) in [
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    (1u32..4u32).filter([r] |x| x < r.get()).rev().sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    std::iter::from_fn([r] || Some(r.get())).take(1).sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+fn main() -> u32 needs(Abort) {
+    let n = 20u32;
+    let mapped = using n.lend() as r {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    };
+    mapped.sum()
+}
+"#,
+            "P0234",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let other = 1u32;
+    using other.lend() as _ {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let n = 1u32;
+    using n.lend() as s {
+        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+            .map(|x| x).rev().sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{source}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_use_public_spec_and_check_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_spec\"\n");
+    let api = r#"
+spec mod api { pub fn apply(x:u32,f:|u32|->u32)->u32; }
+impl mod api {
+    fn private(x:u32)->u32{x.wrapping_add(1u32)}
+    fn apply(x:u32,f:|u32|->u32)->u32{f(private(x))}
+}
+fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x);k})}
+"#;
+    w.write("src/main.prvb", api);
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32", "|&u32|->u32")
+            .replace("f(private(x))", "let v=private(x);f(&v)"),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32)->u32{", "|bool|->u32)->u32{"),
+    );
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0251"),
+        "{}",
+        text(&check)
+    );
+    w.write("src/main.prvb", "struct Box<F>{f:F} fn bad(f:|u32|->u32)->u32 {let _b=Box{f:f};42u32} fn main()->u32 {42u32}");
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0211"),
+        "{}",
+        text(&check)
     );
 }

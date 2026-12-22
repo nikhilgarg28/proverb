@@ -1,0 +1,17 @@
+{
+  "question": "May a frozen handle leave its block?",
+  "spec": [
+    "elab.receiver.extent",
+    "elab.receiver.exit"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn test() -> u32 { let mut x = 0u32; let r = using x.lend_mut() as h { h.freeze() }; r.get() }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "scope"
+  }
+}

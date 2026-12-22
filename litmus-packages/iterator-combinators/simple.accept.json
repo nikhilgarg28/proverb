@@ -1,0 +1,12 @@
+{
+  "question": "Can an empty environment be stored?",
+  "spec": [
+    "std.iter.callback"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test() -> Option<u32> { (0u32..8u32).map(|x| x.wrapping_mul(2u32)).take(3usize).checked_sum() }\n"
+  }
+}

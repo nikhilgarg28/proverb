@@ -711,6 +711,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         self.program.traits.push(model::TraitDecl {
+            fungible: self.reader.unrecorded().world.is_lang(id, "fungible"),
             name: trait_name(id),
             parameters: ps,
             indices: trait_indices,
@@ -1496,15 +1497,14 @@ pub(crate) fn comparison_arguments(
         .map(Some)
 }
 
-/// Only missing evidence permits trying the owning iteration protocol. The
-/// conversion and its iterator reuse the same checked declaration environment.
+/// Project the item of the written iterator. A loop never inserts a conversion.
 pub(crate) fn iteration_item(
     reader: &Reader<'_>,
     sigs: &Sigs,
     store: &mut impl Store,
     scope: &FnSig,
     receiver: Ty,
-) -> Result<Option<(Ty, bool)>> {
+) -> Result<Option<Ty>> {
     let world = &reader.resolved().world;
     let standard_trait = |lang: &str| -> Result<ItemId> {
         let id = world
@@ -1550,34 +1550,36 @@ pub(crate) fn iteration_item(
     builder.require(Dependency::Trait(iterator));
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
-    let (item, consumed) =
-        if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")? {
-            (item, false)
-        } else {
-            let consume = standard_trait("consume")?;
-            builder.require(Dependency::Trait(consume));
-            builder.finish()?;
-            let mut env = Environment::new(&builder.program);
-            let Some(iter) = project(&mut env, &context, consume, receiver, "IntoIter")? else {
-                return Ok(None);
-            };
-            let Some(item) = project(&mut env, &context, iterator, iter, "Item")? else {
-                return Ok(None);
-            };
-            (item, true)
-        };
-    Ok(Some((decode(store, sigs, &item, trait_scope)?, consumed)))
+    project(&mut env, &context, iterator, receiver, "Item")?
+        .map(|item| decode(store, sigs, &item, trait_scope))
+        .transpose()
 }
 
 /// What a scope enters (`ops.using`): the receiver's `Key` and its
 /// `Inside` at the key of the block `using`, the statement with this node.
-pub(crate) struct ScopeEntry {
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
     /// what is held while inside, `<S as Scope>::Held<k>`
     pub held: Ty,
+    /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
+    /// (`ops.using.exclusive`)
+    pub exclusive: bool,
+}
+
+impl ScopeEntry {
+    /// The same entry, `f` applied to its types.
+    pub(crate) fn map(self, mut f: impl FnMut(Ty) -> Ty) -> Self {
+        Self {
+            key: f(self.key),
+            inside: f(self.inside),
+            held: f(self.held),
+            exclusive: self.exclusive,
+        }
+    }
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
@@ -1592,10 +1594,11 @@ pub(crate) fn scope_entry(
     scope: &FnSig,
     receiver: Ty,
     using: u32,
+    exclusive: bool,
 ) -> Result<Option<ScopeEntry>> {
     let world = &reader.resolved().world;
     let id = world
-        .lang_item("scope")
+        .lang_item(if exclusive { "scope_mut" } else { "scope" })
         .ok_or("missing standard scope protocol")?;
     if !sigs.traits.contains_key(&id) {
         return Err("missing standard scope protocol".into());
@@ -1644,6 +1647,7 @@ pub(crate) fn scope_entry(
         key: decode(store, sigs, &key, trait_scope)?,
         inside: decode(store, sigs, &inside, trait_scope)?,
         held: decode(store, sigs, &held, trait_scope)?,
+        exclusive,
     }))
 }
 
@@ -2188,6 +2192,7 @@ mod tests {
     }
     fn queries(text: &str, names: &[&str], verify_shared: bool) -> Vec<Result<Kind>> {
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
@@ -2360,6 +2365,7 @@ mod tests {
         // value indices on a type that takes none are refused where they
         // are written, before any candidate is resolved
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
