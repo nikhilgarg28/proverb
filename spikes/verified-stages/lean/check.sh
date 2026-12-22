@@ -20,4 +20,5 @@ time lean -o build/Small.olean Small.lean
 time lean -o build/Scopes.olean Scopes.lean
 echo 'import Scopes
 #print axioms Proverb.scopes.resolve_ok' | lean --stdin
+time lean ByHand.lean
 lean --run Eval.lean

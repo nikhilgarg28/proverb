@@ -50,7 +50,24 @@ them.
 checking the last function, `resolve`. Everything before it, 54 declarations,
 takes 0.16 s. Most stack samples from that time are in the comparison of two
 propositions (`proof_kernel::Kernel::equal`), about half of them while each
-fact in scope is tried against a goal. The cause was not looked into further.
+fact in scope is tried against a goal. Pull requests 441 and 442 fix the two
+causes, and with both it takes 3 s.
+
+**Compared with Lean.** [lean/ByHand.lean](lean/ByHand.lean) proves the same
+theorem about the same exported code by hand, using nothing of the proof
+written in Proverb.
+
+| | Proverb | Lean |
+|---|---|---|
+| Lines of proof, with the invariant's definitions | 295 | 67 |
+| Time to check | 3 s with both fixes | 1 s |
+
+Of the 262 lines of lemmas in Proverb, 94 only open or close a definition or
+an `if`, and 21 only move a fact from `a` to `b` where `a === b`. Lean's
+automation does both unasked. The rest of the difference is mostly splitting
+into cases and instantiating a `forall`, which Lean also finds by itself, and
+the missing `exists`. This is one example, and nobody tried to shorten either
+proof.
 
 **What a stage needs that is missing**, most important first (main at
 `56646dc`):
@@ -99,6 +116,12 @@ What Lean accepted:
 (200 lines, of which the theorems need no trust), and the step from source to
 Core. The Core checker and its proof search are not trusted here. Termination
 is not claimed.
+
+**The other way to use it.** Lean does not need the Proverb proof: the
+theorem can be proved in Lean about the exported code, as
+[lean/ByHand.lean](lean/ByHand.lean) does. Such a proof uses Lean's three
+usual axioms, which the exported proof does not. Exporting a function that has
+no proof yet would need a mode of the compiler that does not reject it.
 
 **Coverage.** Unsigned integers, `bool`, `Option`, shared slices, `if`,
 `while`, `return` and calls. Of the 2,875 function bodies in Core's own test
@@ -186,6 +209,22 @@ say ([rust/src/names.rs](rust/src/names.rs) is the whole list).
 per module), closures, `for .. else`, results of several places, C imports,
 type parameters only proofs mention, and `Ref`, `using` and raw pointers.
 
+### Or C behind Rust's FFI
+
+The alternative to generating Rust: compile the stage to C with the backend
+that exists, and call that. [c/call.rs](c/call.rs) does it for the resolver.
+It gives the same answers as the generated Rust on 263,672 lookups. One call
+takes 11 ns, against 8 ns for the generated Rust.
+
+- It needs no generator, and Rust's borrow checker has no say.
+- The caller needs one `unsafe` wrapper for each entry point.
+- [c/shim.c](c/shim.c) is written by hand, because an exported `extern fn`
+  takes no slices and no `needs` today (`trust.abi.values`,
+  `trust.abi.definition`).
+- Only flat data crosses for free. The syntax tree already is one array of
+  small structs. The typed tree is made of `Box`, `Vec` and `String`, and
+  would have to be converted or turned into tables.
+
 ## Running it
 
 Needs a release build of the compiler, and Lean 4.36.0 on `PATH` for B.
@@ -193,7 +232,7 @@ Needs a release build of the compiler, and Lean 4.36.0 on `PATH` for B.
 ```
 python3 stage/broken.py ../../compiler/target/release/proverb
 lean/check.sh && python3 lean/broken.py
-rust/check.sh
+rust/check.sh && c/check.sh
 python3 rust/corpus.py rust/target/release/to-rust
 ```
 
