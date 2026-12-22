@@ -2100,10 +2100,12 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest
     pure (.read ⟨b, []⟩)
   let ptr := ptrArg P T
   match op, as with
-  | .load, [p] | .take, [p] => do
+  -- The shared path still sees any trailing Phantom arguments.
+  -- Exec checks that they carry no runtime data.
+  | .load, p :: _ | .take, p :: _ => do
     let some d := dest | throwE (unsupported "a generic result with nowhere to go")
     emit (.copyBytes d (← ptr p) size)
-  | .store, [p, .val v] => do
+  | .store, p :: .val v :: _ => do
     let src ← dynSource P v
     emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
   | .offset, [p, _, i] => do
@@ -2416,6 +2418,14 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
+      -- The pointer selects the layout, independently of the extra
+      -- type arguments for the Corp and its stake.
+      if op matches .load | .take | .store then
+        let s ← liftE (bindTypes sig.typeParams types)
+        let (params, _) := closeSig P sig s fx.scope
+        let some (_, _, .ptr t) := params.head?
+          | throwE (unsupported "a memory operation without a pointer")
+        return some (← memDyn P op [t] as dest)
       return some (← memDyn P op types as dest)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let (ret, out) ← sharedFnArgs P sig types as

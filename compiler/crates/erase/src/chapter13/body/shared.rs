@@ -763,14 +763,18 @@ impl Fx<'_, '_> {
         };
         use c::MemOp as M;
         match (op, args) {
-            (M::Load | M::Take, [p]) => {
+            // Shared calls still carry the Core argument list. For these
+            // three operations Core checks every trailing argument is a
+            // by-value Phantom holding. Only the pointer and (for a store)
+            // the value have runtime operands.
+            (M::Load | M::Take, [p, ..]) => {
                 let Some(d) = dest else {
                     return Err(unsupported("a generic result with nowhere to go"));
                 };
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(d, p, size));
             }
-            (M::Store, [p, CArg::Val { o: v }]) => {
+            (M::Store, [p, CArg::Val { o: v }, ..]) => {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
@@ -1141,6 +1145,18 @@ impl Fx<'_, '_> {
                     return Ok(Some(self.drop_dyn(l, t)?));
                 }
                 if let Some(c::Intrinsic::Mem { op }) = sig.intrinsic {
+                    // A Corp can bring additional type arguments. The
+                    // pointer in the checked signature selects the layout.
+                    if matches!(op, c::MemOp::Load | c::MemOp::Take | c::MemOp::Store) {
+                        let subst = bind(&sig.type_params, &types)?;
+                        let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
+                        let Some((_, (_, Ty::Ptr { target }))) = closed.params.first() else {
+                            return Err(unsupported("a memory operation without a pointer"));
+                        };
+                        return self
+                            .mem_dyn(op, std::slice::from_ref(target.as_ref()), args, dest)
+                            .map(Some);
+                    }
                     return self.mem_dyn(op, &types, args, dest).map(Some);
                 }
                 if sig.intrinsic.is_some() {

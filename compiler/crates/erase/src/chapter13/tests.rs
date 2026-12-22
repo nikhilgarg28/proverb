@@ -477,3 +477,42 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         );
     }
 }
+
+#[test]
+fn shared_memory_uses_the_pointee_parameter_even_with_another_type_first() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "memory-runs-a-value-swapped-in-by-a-generic-function.accept.json",
+    );
+    // As for a Corp operation the first argument is a pointer, but the
+    // type of its contents need not be the first or only type parameter.
+    let mut take = p.fns.iter().find(|(g, _)| g == "take").unwrap().1.clone();
+    let mut extra = take.type_params[0].clone();
+    extra.name = "Other".into();
+    take.type_params.insert(0, extra);
+    p.fns.push(("take_with".into(), take));
+    let (_, body) = p.bodies.iter_mut().find(|(g, _)| g == "swap_in").unwrap();
+    let c::Stmt::Var { rest, .. } = body else {
+        panic!()
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, .. },
+        ..
+    } = rest.as_mut()
+    else {
+        panic!()
+    };
+    f.callee = c::Callee::Fn {
+        g: "take_with".into(),
+    };
+    f.types.insert(0, c::Ty::Bool);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let target = proverb_target::Target::LITTLE_64;
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        erase_with(&checked, target, policy, 1).unwrap();
+    }
+}
