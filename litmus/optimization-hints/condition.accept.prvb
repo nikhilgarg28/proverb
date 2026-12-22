@@ -1,0 +1,15 @@
+//~ question: Does a predicted condition give a fact only on the corresponding path?
+//~ spec: hint.condition
+//~ rfc: 0094
+
+use std::hint::{likely, unlikely};
+
+fn get(xs: &[u32; 4], i: usize) -> u32 {
+    if likely(i < 4) { xs[i] } else { 0 }
+}
+
+fn other(xs: &[u32; 4], i: usize) -> u32 {
+    if unlikely(i >= 4) { 0 } else { xs[i] }
+}
+
+fn main() {}

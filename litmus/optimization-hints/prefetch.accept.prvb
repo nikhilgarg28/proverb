@@ -1,0 +1,12 @@
+//~ question: Does prefetching for a write require exclusive access?
+//~ spec: hint.prefetch
+//~ rfc: 0094
+
+use std::hint::{prefetch_read, prefetch_write};
+
+fn touch(x: &mut u32) {
+    prefetch_read(&x);
+    prefetch_write(&mut x);
+}
+
+fn main() {}

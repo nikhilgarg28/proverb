@@ -1,0 +1,12 @@
+//~ question: Can a false value fill the unselected integer argument?
+//~ spec: hint.value
+//~ rfc: 0094
+
+use std::hint::{black_box, select_unpredictable};
+
+fn pick() -> u32 {
+    select_unpredictable(true, black_box(7u32), false) //~ error[P0200]: expected u32
+}
+//~ if-run: The true condition would conceal the mismatched candidate.
+
+fn main() {}

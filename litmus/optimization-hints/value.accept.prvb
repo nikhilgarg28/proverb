@@ -1,0 +1,11 @@
+//~ question: Must even the unselected candidate have the same type?
+//~ spec: hint.value
+//~ rfc: 0094
+
+use std::hint::{black_box, select_unpredictable};
+
+fn pick() -> u32 {
+    select_unpredictable(true, black_box(7u32), 9u32)
+}
+
+fn main() {}

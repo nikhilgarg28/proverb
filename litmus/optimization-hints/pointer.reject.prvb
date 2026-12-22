@@ -1,0 +1,10 @@
+//~ question: Can a prediction with a gives block become a function pointer?
+//~ spec: hint.condition, fn.pointer.from
+//~ rfc: 0094
+
+use std::hint::likely;
+
+fn main() {
+    let f: fn(bool) -> bool = likely; //~ error[P0226]: likely has a gives block
+}
+//~ if-run: The pointer would lose the prediction's contract.

@@ -1,0 +1,16 @@
+//~ question: Can a runtime definition combine hints and choose one inline mode?
+//~ spec: hint.function
+//~ rfc: 0094
+
+#[attr(Cold)]
+#[attr(Optimize { goal: Size })]
+#[attr(Inline { mode: Never })]
+fn rare() {}
+
+#[attr(Inline { mode: Prefer })]
+fn step() {}
+
+#[attr(Inline { mode: Always })]
+fn tiny() {}
+
+fn main() {}
