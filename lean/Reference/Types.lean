@@ -1833,11 +1833,18 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         let a : Adt := { (default : Adt) with
           key := keyOf tf n, file := fi, node := n, generics := genericsOf w fi n }
         w := { w with adts := w.adts.insert (keyOf tf n) a }
-  let mut specs : Std.HashMap (String × List String × Array String) Unit := {}
+  let mut specs : Std.HashMap (String × List String × Array String) (Array String) := {}
   for tf in files do
     if tf.src.block != some "spec" then continue
     for n in tf.src.nodes 0 do
-      if tf.src.kind n == "ImplItem" then specs := specs.insert (implHead tf n) ()
+      if tf.src.kind n != "ImplItem" then continue
+      let key := implHead tf n
+      let mut names := specs.getD key #[]
+      if let some items := tf.src.child n "ItemList" then
+        for m in tf.src.nodes items do
+          if tf.src.kind m != "FnItem" then continue
+          if let some name := tf.src.child m "Ident" then names := names.push (tf.src.text name)
+      specs := specs.insert key names
   let completes (tf : TFile) (n : Nat) :=
     tf.src.block == some "impl" && specs.contains (implHead tf n)
   -- All implementation heads precede type/signature reading. In particular,
@@ -1976,9 +1983,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                   if let some (ifi, inode) := w.locate k then
                     sig := { sig with vis := visibility w.files[ifi]!.src inode, visFile := ifi }
           w := { w with fns := w.fns.push sig }
-          -- Check the body and record its locals, but expose just the
-          -- spec's entry to callers performing method lookup.
-          if completing then continue
+          -- A paired impl can also define private helpers. Only a
+          -- member declared by the spec already has a lookup entry.
+          if completing && (specs.getD (implHead tf n) #[]).contains sig.name then continue
           if let .adt k _ := selfTy then
             if iface then
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }

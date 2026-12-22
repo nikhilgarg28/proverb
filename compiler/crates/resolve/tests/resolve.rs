@@ -530,27 +530,24 @@ fn spelling_suggestions_count_characters_on_both_sides() {
 #[test]
 fn comparison_macro_follows_a_renamed_language_item() {
     use proverb_syntax::Kind;
-    let mut sources = PackageSource::from_example(
-        "use std::cmp::Same as Equal;
+    let source = "use foundation::cmp::Same as Equal;
          trait Marker {}
          #[derive(Equal)] struct Pair<T: Marker // keep the bound
-             = u32> { first: T, second: T }",
+             = u32> { first: T, second: T }";
+    // Re-exports need the real module loader. Check both the public
+    // path in the shipped library and a renamed trait in a fixture.
+    let shipped = PackageSource::from_example(
+        &source.replace("foundation::cmp::Same", "std::cmp::PartialEq"),
     );
-    // the trait is declared in `foundation` and re-exported by `std`, as
-    // the equality traits are (RFC 0085)
+    let mut sources = PackageSource::from_example(source);
     sources.insert(
         0,
         PackageSource {
-            layout: proverb_resolve::package::Layout::Fixture(
-                [("cmp/cmp.prvb".into(), vec!["cmp".into()])].into(),
-            ),
+            layout: Default::default(),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),
-            files: vec![(
-                "cmp/cmp.prvb".into(),
-                "pub use foundation::cmp::Same;".into(),
-            )],
+            files: vec![("lib.prvb".into(), String::new())],
         },
     );
     sources.insert(
@@ -570,36 +567,38 @@ fn comparison_macro_follows_a_renamed_language_item() {
             )],
         },
     );
-    let resolved = resolve(sources);
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let file = resolved
-        .world
-        .files
-        .iter()
-        .find(|f| f.expansion.is_some())
-        .unwrap();
-    let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
-    let parameter = item
-        .child(Kind::Generics)
-        .unwrap()
-        .child(Kind::GenericParam)
-        .unwrap();
-    assert!(parameter.child(Kind::Eq).is_none());
-    assert_eq!(
-        parameter
-            .child(Kind::Bounds)
+    for sources in [sources, shipped] {
+        let resolved = resolve(sources);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let file = resolved
+            .world
+            .files
+            .iter()
+            .find(|f| f.expansion.is_some() && f.text.contains("Pair"))
+            .unwrap();
+        let item = file.parsed.tree.root().child(Kind::ImplItem).unwrap();
+        let parameter = item
+            .child(Kind::Generics)
             .unwrap()
-            .children()
-            .filter(|c| c.kind() == Kind::Bound)
-            .count(),
-        2
-    );
-    let method = item
-        .child(Kind::ItemList)
-        .unwrap()
-        .child(Kind::FnItem)
-        .unwrap();
-    assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+            .child(Kind::GenericParam)
+            .unwrap();
+        assert!(parameter.child(Kind::Eq).is_none());
+        assert_eq!(
+            parameter
+                .child(Kind::Bounds)
+                .unwrap()
+                .children()
+                .filter(|c| c.kind() == Kind::Bound)
+                .count(),
+            2
+        );
+        let method = item
+            .child(Kind::ItemList)
+            .unwrap()
+            .child(Kind::FnItem)
+            .unwrap();
+        assert_eq!(method.child(Kind::Ident).unwrap().text(&file.text), "eq");
+    }
 }
 
 /// A header of comments before the first `// file:` line is no file, so a
