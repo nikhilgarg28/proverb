@@ -33,6 +33,8 @@ inductive Mode where
 /-- The length of an array type: a literal or a const parameter
 (`core.syntax.types`). -/
 inductive Len where
+  /-- A const usize binder carries the snapshot, including its range proof. -/
+  | word (name : String) (width : Nat)
   | lit (n : Nat)
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited

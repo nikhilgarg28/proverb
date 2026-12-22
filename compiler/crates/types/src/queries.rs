@@ -204,7 +204,7 @@ fn structure(
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if p.kind == GenericKind::Logical {
+        if matches!(p.kind, GenericKind::Logical | GenericKind::Const) {
             continue;
         }
         if p.kind != GenericKind::Type {
@@ -419,7 +419,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => model::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, Some(n)) => model::Ty::Array(
+                Box::new(self.encode(t, trait_scope)?),
+                match n {
+                    crate::ArrayLen::Lit(n) => model::Term::Length(n),
+                    crate::ArrayLen::Param(i) => model::Term::Var(parameter(trait_scope, i)),
+                },
+            ),
             Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -707,7 +713,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.kind == GenericKind::Logical)
+                .filter(|(_, p)| matches!(p.kind, GenericKind::Logical | GenericKind::Const))
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
@@ -1091,6 +1097,7 @@ fn decode_index(
 ) -> Result<Ty> {
     match term {
         model::Term::Var(n) => decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope),
+        model::Term::Length(_) => Err("an array length is not an opaque index".into()),
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
     }
 }
@@ -1131,7 +1138,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        model::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        model::Ty::Array(t, n) => {
+            let size = match n {
+                model::Term::Length(n) => crate::ArrayLen::Lit(*n),
+                model::Term::Var(_) => {
+                    let index = decode_index(store, sigs, n, trait_scope)?;
+                    let Kind::Param(i) = store.kind(index) else {
+                        return Err("invalid length binder".into());
+                    };
+                    crate::ArrayLen::Param(i)
+                }
+                _ => return Err("invalid array length".into()),
+            };
+            Kind::Array(decode(store, sigs, t, trait_scope)?, Some(size))
+        }
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
@@ -1490,7 +1510,7 @@ pub(crate) fn extend_method_bounds(
 }
 
 /// The most requirements a closure over `where` clauses collects.
-const CLOSURE_LIMIT: usize = 256;
+pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
@@ -1512,15 +1532,7 @@ fn close_bounds(
             .chain(bound.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            let candidate = TraitApplication {
-                interface: parent.interface,
-                receiver: store.subst(parent.receiver, &arguments),
-                arguments: parent
-                    .arguments
-                    .iter()
-                    .map(|&t| store.subst(t, &arguments))
-                    .collect(),
-            };
+            let candidate = parent.instantiate(store, &arguments);
             if !available.contains(&candidate) {
                 available.push(candidate);
             }
@@ -1553,18 +1565,31 @@ pub(crate) fn fungible_projection(
         })
 }
 
-/// The full solver checks inherited bounds first, in the same environment.
+/// Check assumptions before collecting concrete implementations. The
+/// implicit Model bound on a parameter and a declared supertrait do not
+/// depend on the validity of unrelated implementations in the client.
 pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
-    store: &impl Store,
+    store: &mut impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
     select_impl: bool,
 ) -> Result<bool> {
+    let mut available = scope.bounds.clone();
+    if !available.is_empty() {
+        extend_method_bounds(reader, sigs, store, &mut available)?;
+        if available.contains(goal) {
+            return Ok(true);
+        }
+    }
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
-    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    let application = builder.application(goal, scope.trait_owner.is_some())?;
+    if context.bounds.contains(&application) {
+        return Ok(true);
+    }
+    let goal = application;
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
     Ok(if select_impl {
@@ -1936,7 +1961,13 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                // The fixture may share a name with std (e.g. slice::first).
+                let world = &resolved.world;
+                let scope = sigs
+                    .fns
+                    .iter()
+                    .find(|f| f.name == name && !world.in_std(world.file(f.file).module))
+                    .unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =

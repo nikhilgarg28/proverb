@@ -55,7 +55,7 @@ def toy : Logic String LTy where
   count _ t := "len " ++ t
   lenOf
     | .lit n => toString n
-    | .param n => n
+    | .param n | .word n _ => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"

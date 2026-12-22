@@ -25,6 +25,8 @@ in `std/<module>.prvb`. The generator keeps `prim.template` and
 | `prim` | Integer methods generated from `prim.template` |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
+| `slice` | [Borrowed slice signatures](../spec/slice.md), bounds predicates, shared and exclusive loans, checked writes and exact partitions |
+| `array` | [Array reference iterators, ranges and borrowed steps](../spec/array.md) |
 | `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by

@@ -1531,6 +1531,30 @@ pub fn unify_tys(vars: &[String], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty
     Some(())
 }
 
+/// Match the length of a direct receiver against the implementation's
+/// Nat binder. Other array lengths remain rigid (Kernel.arrayReceiver).
+fn array_receiver(m: &super::Impl, actual: Option<&Ty>) -> Ty {
+    if let (
+        Ty::Array {
+            elem,
+            len: Len::Word { width, .. },
+        },
+        Some(Ty::Array { len, .. }),
+    ) = (&m.ty, actual)
+        && match len {
+            Len::Lit { n } => *width == 64 || (*width == 32 && u32::try_from(*n).is_ok()),
+            Len::Word { width: v, .. } => width == v,
+            _ => false,
+        }
+    {
+        return Ty::Array {
+            elem: elem.clone(),
+            len: len.clone(),
+        };
+    }
+    m.ty.clone()
+}
+
 /// Two implementations of one trait could apply to one type: their heads,
 /// with the parameters of each renamed apart, unify (`Kernel.Impl.overlaps`).
 pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
@@ -1560,8 +1584,20 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
             .chain(m.args.iter().cloned())
             .collect()
     };
-    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst_types(&ren)).collect();
-    unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
+    let (mut ih, mut jh) = (head(i), head(j));
+    if matches!(
+        &i.ty,
+        Ty::Array {
+            len: Len::Word { .. },
+            ..
+        }
+    ) {
+        ih[0] = array_receiver(i, Some(&j.ty));
+    } else {
+        jh[0] = array_receiver(j, Some(&i.ty));
+    }
+    let jh: Vec<Ty> = jh.iter().map(|t| t.subst_types(&ren)).collect();
+    unify_tys(&vars, &mut vec![], &ih, &jh).is_some()
 }
 
 /// Types for type parameters.
@@ -1634,6 +1670,21 @@ pub fn impl_indices(
     idx: Option<&[Tm]>,
 ) -> Option<Vec<(String, Tm)>> {
     let mut pairs = vec![];
+    if let (
+        Ty::Array {
+            len: Len::Word { name, width },
+            ..
+        },
+        Some(Ty::Array { len, .. }),
+    ) = (&m.ty, ts.first())
+    {
+        let actual = match len {
+            Len::Lit { n } => int_const(st, u128::from(*n).into(), *width, false),
+            Len::Word { name, .. } => mk::var(st, name),
+            _ => return None,
+        };
+        pairs.push((mk::var(st, name), actual));
+    }
     for (p, t) in std::iter::once(&m.ty).chain(&m.args).zip(ts) {
         index_pairs(p, t, &mut pairs);
     }
@@ -1889,7 +1940,7 @@ impl<'p> Impls<'p, '_> {
     pub fn impl_match_types(&self, m: &super::Impl, ts: &[Ty]) -> Option<TySubst> {
         let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
         let mut s = vec![];
-        let head: Vec<Ty> = std::iter::once(m.ty.clone())
+        let head: Vec<Ty> = std::iter::once(array_receiver(m, ts.first()))
             .chain(m.args.iter().cloned())
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
@@ -1981,7 +2032,7 @@ impl<'p> Impls<'p, '_> {
     ) -> Option<(TySubst, TmSubst)> {
         let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
         let mut s = vec![];
-        let head: Vec<Ty> = std::iter::once(m.ty.clone())
+        let head: Vec<Ty> = std::iter::once(array_receiver(m, ts.first()))
             .chain(m.args.iter().cloned())
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
@@ -3082,6 +3133,11 @@ impl<'p> Kernel<'p> {
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
     fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
+        if let Ty::Tuple { elems, proofs } = ty {
+            return fuel != 0
+                && proofs.is_empty()
+                && elems.iter().any(|u| self.has_own_arg(fuel - 1, u));
+        }
         let Ty::Named { name, args, .. } = ty else {
             return false;
         };
@@ -3095,6 +3151,27 @@ impl<'p> Kernel<'p> {
     }
 
     fn composed_model(&self, st: &mut Store, fuel: u32, ty: &Ty) -> Option<Tm> {
+        // Tuple fields retain their own models under generic wrappers, too.
+        if let Ty::Tuple { elems, proofs } = ty {
+            if !proofs.is_empty() || !elems.iter().any(|u| self.has_own_arg(FUEL, u)) {
+                return None;
+            }
+            let domain = self.shape_of_ty(st, ty)?;
+            let domain = mk::shape_ty(st, domain);
+            let model = self.model_of_ty(st, ty)?;
+            let View::ShapeTy { s } = st.tm_view(model) else {
+                return None;
+            };
+            let x = mk::bound(st, 0);
+            let mut parts = vec![];
+            for (i, u) in elems.iter().enumerate() {
+                let f = self.model_fn_fuel(st, fuel, u);
+                let at = mk::field(st, x, &i.to_string());
+                parts.push(app(st, f, at));
+            }
+            let body = mk::record(st, s, &parts);
+            return Some(mk::lam(st, domain, body));
+        }
         let Ty::Named {
             name,
             args,
@@ -3222,6 +3299,11 @@ impl<'p> Kernel<'p> {
                 let key = self.bound_key(st, a, &r#trait, &args[1..]);
                 return mk::var(st, &model_fn_name(&assoc_name(a, &key, &name)));
             }
+            normalized @ Ty::Tuple { .. } if fuel > 0 => {
+                if let Some(f) = self.composed_model(st, fuel - 1, &normalized) {
+                    return f;
+                }
+            }
             // a struct's own model: its definition at the type arguments'
             // logical variables, applied to the snapshot
             // (`types.logical.model.replace`)
@@ -3290,8 +3372,12 @@ impl<'p> Kernel<'p> {
     /// The logical variables of the type parameters in scope.
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
+        // Bounds can mention later parameters, as in T: IndexMut<I>.
+        // Bind all carriers before lowering any dictionary type.
         for a in &self.scope {
             out.extend(type_var_context(st, &a.name));
+        }
+        for a in &self.scope {
             for (key, b) in self.impls().bound_slots(st, a) {
                 let i = &b.r#trait;
                 if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
@@ -4022,6 +4108,20 @@ impl<'p> Kernel<'p> {
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
+            (
+                Ty::Array {
+                    len: Len::Word { name, .. },
+                    ..
+                },
+                _,
+            ) => mk::var(st, name),
+            (
+                Ty::Array {
+                    len: Len::Lit { n },
+                    ..
+                },
+                _,
+            ) => int_const(st, u128::from(*n).into(), self.usize(), false),
             (Ty::Slice { .. } | Ty::Str, Some((e, r, _, _))) => {
                 match int_parts(self.usize(), false) {
                     Ok((domain, range)) => {
@@ -4123,6 +4223,7 @@ impl<'p> Kernel<'p> {
         match n {
             Len::Lit { n } => mk::nat(st, n),
             Len::Param { name } => mk::var(st, name),
+            Len::Word { name, width } => int_model(st, *width, false, name),
         }
     }
 

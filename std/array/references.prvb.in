@@ -1,0 +1,158 @@
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+
+fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
+    let mut it = r.iter_mut();
+    let first = it.next();
+    let second = it.next();
+    for mut x in &mut it {
+        x.deref_mut() = 13;
+    }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match second {
+        Some(mut x) => {
+            x.deref_mut() = 17;
+        },
+        None => {},
+    }
+    match first {
+        Some(mut x) => {
+            x.deref_mut() = 25;
+        },
+        None => {},
+    }
+    true
+}
+
+fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> bool needs(&Alive<k>) {
+    let mut copied = r.iter().copied();
+    match copied.next() {
+        Some(v) => {
+            if v != p {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    let mut seen = 0usize;
+    for (index, x) in r.iter().enumerate() {
+        if index != seen { return false; }
+        if seen >= 4 {
+            return false;
+        }
+        let expected = [p, q, b, c];
+        if x.get() != expected[seen] {
+            return false;
+        }
+        seen += 1;
+    }
+    if seen != 4 {
+        return false;
+    }
+    let mut it = r.iter();
+    let w = it.next();
+    let x = it.next();
+    let y = it.next();
+    let z = it.next();
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match z {
+        Some(v) => {
+            if v.get() != c {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match y {
+        Some(v) => {
+            if v.get() != b {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match x {
+        Some(v) => {
+            if v.get() != q {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match w {
+        Some(v) => v.get() == p,
+        None => false,
+    }
+}
+
+fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32) -> bool {
+    if lo > hi {
+        return false;
+    }
+    if hi > 4 {
+        return false;
+    }
+    let mut a = [3u32, 7u32, 11u32, 19u32];
+    {
+        let s = &mut a[lo..hi];
+        let ok = using s.lend_mut() as r {
+            paint(r)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    let s = &a[..];
+    using s.lend() as r {
+        inspect(r, p, q, b, c)
+    }
+}
+
+// No Copy or Model bound is needed for element iteration.
+struct Cell {
+    n: u32,
+}
+
+fn smoke() -> u32 {
+    let mut a = [Cell { n: 7 }, Cell { n: 11 }];
+    {
+        let s = &mut a[..];
+        using s.lend_mut() as r {
+            let mut seen = 0usize;
+            for (i, x) in r.iter_mut().enumerate() {
+                if i != seen { return 0; }
+                if seen >= 2 { return 0; }
+                seen += 1;
+                let mut x = x;
+                x.deref_mut().n = 42;
+            }
+            if seen != 2 { return 0; }
+        }
+    }
+    let s = &a[..];
+    using s.lend() as r {
+        for x in r.iter() {
+            if x.deref().n != 42 {
+                return 0;
+            }
+        }
+        let mut it = r.iter();
+        match it.next() {
+            Some(x) => x.deref().n,
+            None => 0,
+        }
+    }
+}

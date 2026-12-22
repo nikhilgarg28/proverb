@@ -256,7 +256,7 @@ pub(super) fn fill_in(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> Result<c::TmTree, Unfilled> {
-    fill_with(&super::FactSearch, k, st, l, t)
+    fill_with(&super::FactSearch, k, st, l, t, None)
 }
 
 pub(super) fn fill_with(
@@ -265,6 +265,7 @@ pub(super) fn fill_with(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
+    answers: Option<&mut Vec<(u32, c::TmTree)>>,
 ) -> Result<c::TmTree, Unfilled> {
     Walk {
         search,
@@ -273,6 +274,7 @@ pub(super) fn fill_with(
         l: l.to_vec(),
         fresh: 0,
         open: vec![t.clone()],
+        answers,
     }
     .term(t)
 }
@@ -288,6 +290,7 @@ struct Walk<'a, 'p> {
     /// `Nat` quotients written there give their facts to a hole
     /// ([`Walk::solve`]).
     open: Vec<c::TmTree>,
+    answers: Option<&'a mut Vec<(u32, c::TmTree)>>,
 }
 
 impl Walk<'_, '_> {
@@ -302,7 +305,26 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                return self.solve(id, goal).ok_or(Unfilled::Unproved(id));
+                let proof = self.solve(id, goal).ok_or(Unfilled::Unproved(id))?;
+                // Solving the outer hole replaces its entire annotation, including
+                // any proofs inside it. Record each answer before that happens,
+                // closing only the locals introduced by this walk.
+                if let Some(answers) = &mut self.answers {
+                    let depth = self.open.len() - 1;
+                    let closed = super::binding::bind(proof.clone(), &|t| match t {
+                        c::TmTree::Var { x } => self
+                            .l
+                            .iter()
+                            .rev()
+                            .take(depth)
+                            .position(|(name, _)| name == x)
+                            .map(|i| i as u32),
+                        _ => None,
+                    })
+                    .ok_or(Unfilled::Form)?;
+                    answers.push((id, closed));
+                }
+                return Ok(proof);
             }
             c::TmTree::Lam { domain, body } => {
                 let domain = self.term(domain)?;

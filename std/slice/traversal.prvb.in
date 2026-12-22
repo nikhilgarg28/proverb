@@ -1,0 +1,129 @@
+use std::iter::{Back, ExactSize, Iterator};
+
+fn reverse_case(lo: usize, hi: usize, a0: u32, a1: u32, a2: u32, a3: u32, a4: u32) -> bool {
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > a.len() {
+        return false;
+    }
+    reverse(&mut a[lo..hi]);
+    a[0] == a0 && a[1] == a1 && a[2] == a2 && a[3] == a3 && a[4] == a4
+}
+
+fn cursor_case() -> u32 needs(Abort) {
+    let mut a = [0u32, 12u32, 0u32];
+    let s = &mut a[..];
+    let mut it = 0usize..s.len();
+    assert(it.len() == 3);
+    assert(it.start < it.end);
+    assert(it.end <= s.len());
+    next_ref_mut(&mut it, &mut s) = 10;
+    assert(it.start < it.end);
+    assert(it.end <= s.len());
+    assert(0usize < it.end);
+    let last = it.end - 1;
+    assert(last < s.len());
+    assert(last + 1 == it.end);
+    assert(it.start < it.end);
+    next_back_ref_mut(&mut it, last, &mut s) = 20;
+    assert(it.start < it.end);
+    assert(it.end <= s.len());
+    let x = next_ref(&mut it, &s);
+    assert(x == 12);
+    assert(it.is_empty());
+    match it.next_back() {
+        Some(_) => return 0,
+        None => {},
+    }
+    match it.next() {
+        Some(_) => return 0,
+        None => {},
+    }
+    let mut other = 0usize..s.len();
+    let (lo, hi) = other.size_hint();
+    assert(lo == 3);
+    match hi {
+        Some(n) => {
+            assert(n == 3);
+        },
+        None => return 0,
+    }
+    assert(other.start < other.end);
+    assert(other.end == 3);
+    assert(2usize < s.len());
+    let z = next_back_ref(&mut other, 2, &s);
+    assert(z == 20);
+    let mut r = (0usize..s.len()).rev();
+    match r.next() {
+        Some(i) => {
+            assert(i == 2);
+        },
+        None => return 0,
+    }
+    assert(2usize < s.len());
+    assert(s[0] == 10 && s[2] == 20);
+    42
+}
+
+fn chunk_case(
+    mode: usize,
+    cut: usize,
+    n: usize,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+) -> bool {
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    if cut > a.len() {
+        return false;
+    }
+    {
+        let left = &first_chunk(&a[..], cut);
+        let right = &last_chunk(&a[..], cut);
+        if left.len() != cut || right.len() != n {
+            return false;
+        }
+        let (x, y) = &split_first_chunk(&a[..], cut);
+        if x.len() != cut || y.len() != n {
+            return false;
+        }
+        let (c, b) = &split_last_chunk(&a[..], cut);
+        if b.len() != n || c.len() != cut {
+            return false;
+        }
+    }
+    if !edit(&mut a[..], mode, cut) {
+        return false;
+    }
+    a[0] == a0 && a[1] == a1 && a[2] == a2 && a[3] == a3 && a[4] == a4
+}
+
+fn edit(a: &mut [u32], mode: usize, cut: usize) -> bool {
+    if cut > a.len() {
+        return false;
+    }
+    if mode == 0 {
+        let left = &mut first_chunk_mut(&mut a, cut);
+        reverse(&mut left);
+        return true;
+    }
+    if mode == 1 {
+        let right = &mut last_chunk_mut(&mut a, cut);
+        reverse(&mut right);
+        return true;
+    }
+    if mode == 2 {
+        let (l, r) = &mut split_first_chunk_mut(&mut a, cut);
+        fill(&mut l, 1u32);
+        fill(&mut r, 2u32);
+        return true;
+    }
+    let (prefix, suffix) = &mut split_last_chunk_mut(&mut a, cut);
+    reverse(&mut prefix);
+    reverse(&mut suffix);
+    true
+}

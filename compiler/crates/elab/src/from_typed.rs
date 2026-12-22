@@ -31,6 +31,7 @@ use proverb_typed as t;
 mod arrays;
 mod binding;
 mod common;
+mod projection;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -160,6 +161,8 @@ pub struct Env {
     /// (`elab.accessor-extent`).
     #[serde(default)]
     pub accessors: LayeredSet<String>,
+    #[serde(default)]
+    element_projections: LayeredSet<String>,
     /// The accessors that yield a tuple of places (`fn.accessor.one`): a
     /// call of one holds a tuple whose components are the places.
     #[serde(default)]
@@ -173,6 +176,9 @@ pub struct Env {
     /// snapshot as an indexed place.
     #[serde(default)]
     pub list_get: Option<String>,
+    /// Projection from a slice snapshot to its list of element snapshots.
+    #[serde(default)]
+    pub slice_snapshots: Option<String>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -292,6 +298,7 @@ impl Env {
         self.logic_types.freeze();
         self.gives.freeze();
         self.accessors.freeze();
+        self.element_projections.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
@@ -488,6 +495,13 @@ struct DeclarationIndex<'a> {
 /// An implementation's logical index parameters that its self type fixes
 /// (`Env::member_indices`).
 fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
+    if let t::Ty::Array {
+        len: t::LenKey::Word(name),
+        ..
+    } = d.ty(i.self_ty)
+    {
+        return vec![name.clone()];
+    }
     let t::Ty::Adt { indices, .. } = d.ty(i.self_ty) else {
         return vec![];
     };
@@ -556,7 +570,11 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
 impl Env {
     /// The view of a set of declarations, its terms in `st`.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
-        Env::empty(pointer_width).with(st, decls)
+        // Clients extend a clone of the completed environment. Share its
+        // declarations even when the library was built directly from source.
+        let mut env = Env::empty(pointer_width).with(st, decls);
+        env.freeze();
+        env
     }
 
     /// Mark the client declarations, separately from the checked library
@@ -622,10 +640,12 @@ impl Env {
             logic_types: LayeredMap::new(),
             gives: LayeredMap::new(),
             accessors: LayeredSet::new(),
+            element_projections: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             list_get: None,
+            slice_snapshots: None,
             fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -712,6 +732,9 @@ impl Env {
                     }
                     if f.ret_mode != t::Mode::Val {
                         env.accessors.insert(path.to_string());
+                        if projection::element(f) {
+                            env.element_projections.insert(path.to_string());
+                        }
                         if !f.ret_places.is_empty() {
                             env.tuple_accessors.insert(path.to_string());
                         }
@@ -739,6 +762,8 @@ impl Env {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
                         env.list_get = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("slice.snapshots") {
+                        env.slice_snapshots = Some(path.clone());
                     }
                     let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
@@ -1171,6 +1196,12 @@ impl Env {
             t::Ty::Adt { path, .. } => {
                 let path = d.path_of(*path);
                 self.perms.contains(path) || self.logical_adts.contains_key(path)
+            }
+            // ModelOf<T> lowers to a logical field even for a runtime T.
+            t::Ty::Assoc { r#trait, args, .. }
+                if d.path_of(*r#trait) == MODEL && args.len() == 1 =>
+            {
+                true
             }
             // a parameter bound `Logical`, as `C: Charter` is, stands for a
             // logical type (`types.logical`), as for a function's parameter
@@ -4000,6 +4031,10 @@ impl Types<'_> {
                 elem: Box::new(self.ty_in(st, node, *elem, s)?),
                 len: match len {
                     t::LenKey::Lit(n) => c::Len::Lit { n: *n },
+                    t::LenKey::Word(x) => c::Len::Word {
+                        name: x.clone(),
+                        width: self.env.pointer_width,
+                    },
                     t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
                 },
             },
@@ -5779,6 +5814,7 @@ struct Body<'a> {
     returning: BTreeMap<String, (c::Ty, t::NodeId)>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
+    mutable_results: usize,
     /// How many places it yields, where its result is a tuple of them
     /// (`fn.accessor.one`); 0 otherwise.
     places: usize,
@@ -6013,6 +6049,7 @@ impl<'a> Body<'a> {
                 self.next_id += 1;
                 c::TmTree::Hole { id }
             }
+            t::ExprKind::Lambda { .. } => self.logic_with_goal(value, Some(prop.clone()))?.0,
             _ => self.logic_term(value)?,
         };
         let x = self.fresh(&self.local(h));
@@ -6244,6 +6281,10 @@ impl<'a> Body<'a> {
             returning: BTreeMap::new(),
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
+            mutable_results: match &sig.ret {
+                c::FnResult::Places { components } => components.iter().filter(|c| c.0).count(),
+                _ => 0,
+            },
             places: f.ret_places.len(),
             holds: vec![],
             alias_holds: vec![],
@@ -6519,8 +6560,9 @@ impl<'a> Body<'a> {
         {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
+        let entries = self.giving.take().unwrap_or_default();
+        let gives = self.return_entries(entries)?;
         self.drop_all()?;
-        let gives = self.return_entries(vec![])?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
@@ -6568,7 +6610,7 @@ impl<'a> Body<'a> {
         args.extend(self.value_args(e.node, needs)?);
         self.alias_temps
             .extend(self.seg.flow.scope[start..].iter().cloned());
-        largs.extend(self.entries(e.node, needs)?);
+        largs.extend(self.entries(e.node, needs, false)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
@@ -6624,9 +6666,13 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        // the old value has nothing to drop: it is cleared, then written
-        self.push(Frame::Clear { p: p.clone() });
-        self.write_at(e.node, p, c::RVal::Use { o });
+        if matches!(p, c::Place::Field { .. }) {
+            // Clearing a field would leave the accessor's aggregate partial.
+            self.replace_operand(e, place, p, o, Dest::Discard)?;
+        } else {
+            self.push(Frame::Clear { p: p.clone() });
+            self.write_at(e.node, p, c::RVal::Use { o });
+        }
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
             self.release_hold(h);
@@ -6858,7 +6904,9 @@ impl<'a> Body<'a> {
             return Ok(());
         };
         let (elem, len) = match self.tys.d.ty(base.ty) {
-            t::Ty::Array { elem, len } => (*elem, Some(logic::len_tm(len))),
+            t::Ty::Array { elem, len } => {
+                (*elem, Some(logic::len_tm(len, self.tys.env.pointer_width)))
+            }
             t::Ty::Slice(elem) => (*elem, None),
             _ => return Ok(()),
         };
@@ -10195,15 +10243,22 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            // `a[i]` of a built-in array or slice: the element place, its
-            // bound written explicitly or filled from the facts in scope
-            // (`core.check.element`).
+            // A selected transparent accessor and its underlying projection
+            // both require the same checked physical bound (core.check.element).
             K::Index {
                 base,
                 index,
-                via: None,
+                via,
                 proof,
             } => {
+                if let Some(member) = via
+                    && !self.tys.env.projects_element(self.tys.d, member)
+                {
+                    return unsupported(
+                        e.node,
+                        "an index accessor without an exact element projection",
+                    );
+                }
                 if !matches!(
                     self.tys.d.ty(base.ty),
                     t::Ty::Array { .. } | t::Ty::Slice(_)
@@ -10219,7 +10274,7 @@ impl<'a> Body<'a> {
                     proof,
                 })
             }
-            K::Index { .. } => unsupported(e.node, "an overloaded index"),
+
             // Core always takes a half-open range with both endpoints.
             K::IndexRange {
                 base,
@@ -10250,7 +10305,14 @@ impl<'a> Body<'a> {
                             ..
                         },
                     ) => constant(*n),
-                    (None, t::Ty::Slice(_)) => {
+                    (
+                        None,
+                        t::Ty::Slice(_)
+                        | t::Ty::Array {
+                            len: t::LenKey::Word(_),
+                            ..
+                        },
+                    ) => {
                         let x = self.temp(c::Ty::Int {
                             width,
                             signed: false,
@@ -10977,12 +11039,50 @@ impl<'a> Body<'a> {
             })
     }
 
-    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry]) -> R<Vec<c::LArg>> {
+    /// Apply an accessor return proof to the future snapshots. Core
+    /// fills these slots at RetPlaces, using the fresh values with
+    /// which it restored the mutable places, in result order.
+    fn release_proof(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let t::ExprKind::Lambda { params, body } = &e.kind else {
+            return self.logic_id(e);
+        };
+        if params.is_empty() || params.len() != self.mutable_results {
+            return unsupported(
+                e.node,
+                "a release proof without one snapshot per mutable result",
+            );
+        }
+        let parts = self.alias_parts();
+        let mut scope = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        scope.parts = parts;
+        scope.entry = self.entry_params();
+        scope.stated = &self.stated;
+        let mut proof = self.tys.lambda(params, body, &mut scope)?;
+        self.next_id = scope.next_id.unwrap_or(self.next_id);
+        for i in 0..params.len() {
+            let id = self.next_id;
+            self.next_id += 1;
+            proof = c::tree::app(
+                proof,
+                c::TmTree::Now {
+                    id,
+                    x: format!("$release{i}"),
+                },
+            );
+        }
+        Ok(self.id(&proof))
+    }
+
+    fn entries(&mut self, node: t::NodeId, needs: &[t::Entry], yielding: bool) -> R<Vec<c::LArg>> {
         let mut out = vec![];
         for q in needs {
             out.push(match q {
                 t::Entry::Given(p) => c::LArg::Term {
-                    t: self.logic_id(p)?,
+                    t: if yielding {
+                        self.release_proof(p)?
+                    } else {
+                        self.logic_id(p)?
+                    },
                 },
                 t::Entry::Hole => {
                     let id = self.next_id;
@@ -11040,6 +11140,15 @@ impl<'a> Body<'a> {
             let id = self.next_id;
             self.next_id += 1;
             self.let_fact(x, &prop, &c::TmTree::Hole { id });
+            return Ok(());
+        }
+        if matches!(e.kind, t::ExprKind::Lambda { .. })
+            && let Some(ty) = written
+            && let t::Ty::Proof(p) = self.tys.d.ty(ty)
+        {
+            let prop = self.logic_term(self.tys.d.term(*p))?;
+            let value = self.logic_with_goal(e, Some(prop.clone()))?.0;
+            self.let_fact(x, &prop, &value);
             return Ok(());
         }
         let (prop, value, opened) = match &e.kind {
@@ -11217,7 +11326,7 @@ impl<'a> Body<'a> {
                 };
             }
         }
-        self.entries(self.at, &entries)
+        self.entries(self.at, &entries, self.accessor)
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -11236,12 +11345,21 @@ impl<'a> Body<'a> {
     }
 
     fn logic_with_openings(&mut self, e: &t::Expr) -> R<(c::TmTree, Vec<opening::Opening>)> {
+        self.logic_with_goal(e, None)
+    }
+
+    fn logic_with_goal(
+        &mut self,
+        e: &t::Expr,
+        goal: Option<c::TmTree>,
+    ) -> R<(c::TmTree, Vec<opening::Opening>)> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
         s.stated = &self.stated;
+        s.goal = goal;
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
         let openings = s.openings;
@@ -11470,9 +11588,28 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
+                if matches!(
+                    name.as_str(),
+                    "std::lifetime::Ref" | "std::lifetime::RefMut"
+                ) && projection::reference(self.tys.env, self.tys.d, e, name.ends_with("RefMut"))
+                    .is_none()
+                {
+                    return unsupported(
+                        e.node,
+                        "a reference constructor without a checked projection",
+                    );
+                }
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
-                let last = fields.iter().rposition(|(_, e)| e.may_emit()).unwrap_or(0);
+                // Logical fields emit no statements. In particular, reading
+                // a captured model cannot require spilling a slice descriptor
+                // to a temporary of its logical pointer type.
+                let last = fields
+                    .iter()
+                    .rposition(|(name, e)| {
+                        e.may_emit() && decl.fields.iter().any(|(f, logical)| f == name && !logical)
+                    })
+                    .unwrap_or(0);
                 let mut runtime = vec![];
                 let mut logical = vec![];
                 if fields.len() != decl.fields.len() {
@@ -11580,7 +11717,7 @@ impl<'a> Body<'a> {
                 })?;
                 let mut args = args;
                 args.extend(self.value_args(e.node, needs)?);
-                largs.extend(self.entries(e.node, needs)?);
+                largs.extend(self.entries(e.node, needs, false)?);
                 let counts = self.tys.gives_count(&target);
                 // the logical results come first: the locals a pattern
                 // binds them to, or fresh names (`types.tuple.dependent`)
@@ -12081,9 +12218,7 @@ impl<'a> Body<'a> {
             // an element: its index is read once, where it is matched or
             // bound, so a later write to the index's local does not move a
             // binding by reference (`values.alias`)
-            K::Index {
-                index, via: None, ..
-            } => {
+            K::Index { index, .. } => {
                 let place = self.place(scrutinee)?;
                 let ty = self.ty(index)?;
                 let place = self.frozen_index(place, ty);

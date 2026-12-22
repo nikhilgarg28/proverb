@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 1,
   "tys": [
@@ -60,7 +60,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 32,
   "tys": [
@@ -109,7 +109,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 52,
   "tys": [
@@ -508,7 +508,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 162,
   "tys": [
@@ -730,7 +730,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 238,
   "tys": [
@@ -1093,9 +1093,13 @@
 {
   "path": 0,
   "paths": [
-    "matching::first"
+    "matching::first",
+    "std::ops::Index::index",
+    "std::ops::Proved",
+    "std::slice::impl#db65f97eb8987739b9efa5a599de710f99080141ff5e9d2494b5a9ea85e442ef",
+    "std::ops::impl#ab6868c8bb18e7aab86aa18a105cdb3c2ae07a30797d5b37d0a331feb013aa93"
   ],
-  "file": 26,
+  "file": 28,
   "module": "matching",
   "node": 345,
   "tys": [
@@ -1112,6 +1116,13 @@
     },
     {
       "int": "usize"
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
     }
   ],
   "terms": [],
@@ -1187,7 +1198,33 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 1,
+                              "types": [
+                                1,
+                                2,
+                                3
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 3,
+                                    "args": [
+                                      0
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }
@@ -1225,7 +1262,33 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 1,
+                              "types": [
+                                1,
+                                2,
+                                3
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 3,
+                                    "args": [
+                                      0
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }

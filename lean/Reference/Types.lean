@@ -23,6 +23,15 @@ open Reference
 
 /-! ## Types -/
 
+inductive ArrayLen where
+  | lit (value : Nat)
+  | param (index : Nat)
+  deriving BEq, Repr, Inhabited
+
+def ArrayLen.literal : ArrayLen → Option Nat
+  | .lit n => some n
+  | .param _ => none
+
 /-- A runtime type. `unknown` is a type this stage does not know: it agrees
 with every type. `error` is a type that could not be found, once an error
 has been reported: it agrees with every type too. -/
@@ -33,7 +42,7 @@ inductive Ty where
   | char
   | str
   | tuple (parts : List Ty)
-  | array (elem : Ty) (len : Option Nat)
+  | array (elem : Ty) (len : Option ArrayLen)
   | slice (elem : Ty)
   /-- a struct, enum or union, by the key of its declaration -/
   | adt (key : String) (args : List Ty)
@@ -133,7 +142,7 @@ partial def Ty.text : Ty → String
   | .str => "str"
   | .tuple [t] => s!"({t.text},)"
   | .tuple ts => "(" ++ ", ".intercalate (ts.map Ty.text) ++ ")"
-  | .array t n => s!"[{t.text}; {match n with | some n => toString n | none => "_"}]"
+  | .array t n => s!"[{t.text}; {match n with | some (.lit k) => toString k | some (.param i) => s!"param {i}" | none => "_"}]"
   | .slice t => s!"[{t.text}]"
   | .adt k [] => k
   | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
@@ -986,7 +995,14 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
     let len := parts[1]? >>= fun e =>
-      if f.kind e == "Lit" then (f.children e)[0]? >>= fun t => intValue (f.text t) else none
+      match f.kind e with
+      | "Lit" => (f.children e)[0]? >>= fun t => (intValue (f.text t)).map ArrayLen.lit
+      | "PathExpr" => do
+        let tok ← (segments f e).1.back?
+        let some (.loc decl "generic") := tf.names[tok]? | none
+        let i ← sc.generics.findIdx? (fun g => g.kind == .const && g.decl == decl)
+        return ArrayLen.param i
+      | _ => none
     .array elem len
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and

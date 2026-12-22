@@ -443,83 +443,8 @@ fn under_binders(
     t: &c::TmTree,
     fills: &mut Vec<(u32, c::TmTree)>,
 ) -> Option<()> {
-    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
-    proofs_at(t, &filled, fills)
-}
-
-/// The proof `filled` has where `t` has each hole: the walk that filled
-/// `t` keeps its shape and puts a hole's proof in place of the hole's
-/// `let`, under the same binders, so the proof is the hole's own.
-fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)>) -> Option<()> {
-    use c::TmTree as T;
-    match (t, filled) {
-        (T::LetE { value, body, .. }, _)
-            if matches!(**value, T::Hole { .. }) && **body == (T::Bound { i: 0 }) =>
-        {
-            let T::Hole { id } = **value else {
-                return None;
-            };
-            fills.push((id, filled.clone()));
-            Some(())
-        }
-        _ if t.holes().is_empty() => Some(()),
-        (T::App { f, a }, T::App { f: g, a: b }) => {
-            proofs_at(f, g, fills)?;
-            proofs_at(a, b, fills)
-        }
-        (T::Lam { domain, body }, T::Lam { domain: d, body: b })
-        | (T::Pi { domain, body }, T::Pi { domain: d, body: b }) => {
-            proofs_at(domain, d, fills)?;
-            proofs_at(body, b, fills)
-        }
-        (
-            T::LetE { ty, value, body },
-            T::LetE {
-                ty: u,
-                value: v,
-                body: b,
-            },
-        ) => {
-            proofs_at(ty, u, fills)?;
-            proofs_at(value, v, fills)?;
-            proofs_at(body, b, fills)
-        }
-        (T::Field { t, .. }, T::Field { t: u, .. }) => proofs_at(t, u, fills),
-        (T::SetField { t, v, .. }, T::SetField { t: u, v: w, .. }) => {
-            proofs_at(t, u, fills)?;
-            proofs_at(v, w, fills)
-        }
-        (T::Record { values, .. }, T::Record { values: vs, .. })
-        | (T::Variant { values, .. }, T::Variant { values: vs, .. })
-            if values.len() == vs.len() =>
-        {
-            values
-                .iter()
-                .zip(vs)
-                .try_for_each(|(x, y)| proofs_at(x, y, fills))
-        }
-        (T::IsBool { t, .. }, T::IsBool { t: u, .. }) => proofs_at(t, u, fills),
-        (
-            T::Cases { t, r, arms, .. },
-            T::Cases {
-                t: u,
-                r: q,
-                arms: bs,
-                ..
-            },
-        ) if arms.len() == bs.len() => {
-            proofs_at(t, u, fills)?;
-            proofs_at(r, q, fills)?;
-            arms.iter()
-                .zip(bs)
-                .try_for_each(|(x, y)| proofs_at(x, y, fills))
-        }
-        (T::Model { t, r }, T::Model { t: u, r: q }) => {
-            proofs_at(t, u, fills)?;
-            proofs_at(r, q, fills)
-        }
-        _ => None,
-    }
+    super::holes::fill_with(search, k, st, l, t, Some(fills)).ok()?;
+    Some(())
 }
 
 /// The proof holes of `t` under `depth` binders, each solved at its goal
@@ -1626,6 +1551,9 @@ fn solve_reporting(
         && let Some(Ok(p)) = super::arrays::at_lengths(k, st, l, r#type, &mut |st, g| {
             solve_t(k, st, l, &g).ok_or(())
         })
+        // Abstracting a length can break the dependent bound of a
+        // List.get under a binder. In that case open the original goal.
+        && has_type(k, st, l, &p, a)
     {
         return Some(p);
     }

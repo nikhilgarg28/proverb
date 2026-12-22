@@ -2035,9 +2035,16 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         );
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
-        let file = resolved.world.files.last().unwrap();
+        let client = proverb_resolve::FileId((resolved.world.files.len() - 1) as u32);
+        let file = resolved.world.file(client);
         let mut found = Vec::new();
-        for body in checked.bodies.iter().flatten() {
+        // The prefix can contain its own builtins (e.g. slice lengths).
+        // Node indices are local to the file that owns the function.
+        for (id, body) in checked.bodies.iter().enumerate() {
+            let Some(body) = body else { continue };
+            if checked.sigs.fns[id].file != client {
+                continue;
+            }
             for (&call, &(op, operand)) in &body.builtins {
                 let text = |index| file.parsed.tree.node(index).text(&file.text);
                 found.push((call, op, text(call), text(operand)));

@@ -1,0 +1,1016 @@
+// An array's borrowed iterator is its remaining slice. Each step returns
+// an element and a shorter view. Mutable steps also describe restoration.
+use std::option::Option;
+use std::slice::{split_first, split_last, split_first_mut, split_last_mut};
+
+pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
+    needs(@(0 < a.len()))
+    gives(@(x === a[0]), @(rest === a[1..]))
+{
+    split_first(&a)
+}
+
+pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
+    needs(@(i < a.len()), @(i + 1 === a.len()))
+    gives(@(x === a[i]), @(rest === a[..i]))
+{
+    split_last(&a, i)
+}
+
+pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
+    needs(@(0 < a.len()))
+    gives(
+        @(x === a[0]),
+        @(rest === a[1..]),
+        @(final!(a) === a.update(0, final!(x)).splice(1, a.len(), final!(rest))),
+    )
+{
+    split_first_mut(&mut a)
+}
+
+pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
+    needs(@(i < a.len()), @(i + 1 === a.len()))
+    gives(
+        @(x === a[i]),
+        @(rest === a[..i]),
+        @(final!(a) === a.update(i, final!(x)).splice(0, i, final!(rest))),
+    )
+{
+    split_last_mut(&mut a, i)
+}
+
+pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len())) {
+    it.len()
+}
+
+pub fn advance<T: ?Discard>(it: &[T], n: usize) -> (rest: &[T])
+    needs(@(n <= it.len()))
+    gives(@(rest === it[n..]))
+{
+    it[n..]
+}
+
+use std::mem::replace;
+use std::lifetime::{Ref, RefMut, Lifetime, Alive, project_index, split_first_ref_mut};
+use std::iter::{Generate, Iter, Iterator};
+use std::logical::ModelOf;
+
+// A shared handle can be copied. The cursor owns only its position.
+pub struct Refs<k: Lifetime, R> {
+    source: R,
+    pos: usize,
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn iter(self) -> Iter<Scoped<k, Ref<k, T>, Refs<k, Ref<k, [T]>>>, Ref<k, T>> {
+        let cursor: Refs<k, Ref<k, [T]>> = Refs { source: self, pos: 0usize };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for Refs<k, Ref<k, [T]>> {
+    type Output = Ref<k, T>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, T>> needs(&Alive<k>) {
+        let s = &self.source.deref();
+        if self.pos >= s.len() {
+            return None;
+        }
+        let i = self.pos;
+        self.pos += 1;
+        project_index(self.source, i)
+    }
+}
+
+// Pull out the remaining exclusive handle before splitting. On exhaustion
+// leave None in the cursor. The yielded reference never remains in it.
+pub struct RefsMut<k: Lifetime, R> {
+    source: Option<R>,
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn iter_mut(self) -> Iter<
+        Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, T>,
+    > {
+        let cursor: RefsMut<k, RefMut<k, [T]>> = RefsMut { source: Some(self) };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for RefsMut<k, RefMut<k, [T]>> {
+    type Output = RefMut<k, T>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, T>> needs(&Alive<k>) {
+        let rest = replace(&mut self.source, None);
+        match rest {
+            None => None,
+            Some(parent) => match split_first_ref_mut(parent) {
+                None => None,
+                Some((x, tail)) => {
+                    self.source = Some(tail);
+                    Some(x)
+                },
+            },
+        }
+    }
+}
+
+// Both generators borrow exactly the lifetime of the original view.
+pub struct Scoped<k: Lifetime, A, F> {
+    generator: F,
+}
+
+impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Iterator for Scoped<k, A, F> {
+    type Item = A;
+
+    type Needs = Alive<k>;
+
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<A>>, a: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {
+        true
+    }
+
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {
+        _
+    }
+
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<A>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {
+        _
+    }
+
+    fn next(&mut self) -> (item: Option<A>)
+        needs(&Alive<k>)
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        self.generator.generate()
+    }
+}
+
+use std::lifetime::project_range;
+
+// Count consumed elements from the selected end. Windows advance by one.
+pub struct Views<k: Lifetime, R> {
+    source: R,
+    consumed: usize,
+    width: usize,
+    reverse: bool,
+    overlap: bool,
+    exact: bool,
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn windows(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: Views<k, Ref<k, [T]>> = Views {
+            source: self,
+            consumed: 0usize,
+            width: width,
+            exact: false,
+            reverse: false,
+            overlap: true,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn chunks(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: Views<k, Ref<k, [T]>> = Views {
+            source: self,
+            consumed: 0usize,
+            width: width,
+            exact: false,
+            reverse: false,
+            overlap: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rchunks(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: Views<k, Ref<k, [T]>> = Views {
+            source: self,
+            consumed: 0usize,
+            width: width,
+            exact: false,
+            reverse: true,
+            overlap: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn chunks_exact(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: Views<k, Ref<k, [T]>> = Views {
+            source: self,
+            consumed: 0usize,
+            width: width,
+            exact: true,
+            reverse: false,
+            overlap: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rchunks_exact(self, width: usize) -> Iter<
+        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
+        Ref<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: Views<k, Ref<k, [T]>> = Views {
+            source: self,
+            consumed: 0usize,
+            width: width,
+            exact: true,
+            reverse: true,
+            overlap: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for Views<k, Ref<k, [T]>> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        let s = &self.source.deref();
+        let n = s.len();
+        let pos = self.consumed;
+        if pos >= n {
+            return None;
+        }
+        let left = n - pos;
+        let width = self.width;
+        if self.overlap {
+            if width > left {
+                return None;
+            }
+            self.consumed = pos + 1;
+            return project_range(self.source, pos, pos + width);
+        }
+        if self.exact && width > left {
+            return None;
+        }
+        if width >= left {
+            self.consumed = n;
+            if self.reverse {
+                return project_range(self.source, 0, left);
+            }
+            return project_range(self.source, pos, n);
+        }
+        self.consumed = pos + width;
+        if self.reverse {
+            return project_range(self.source, left - width, left);
+        }
+        project_range(self.source, pos, pos + width)
+    }
+}
+
+use std::lifetime::split_at_ref_mut;
+
+// Only the unyielded part is held by the exclusive cursor.
+pub struct ViewsMut<k: Lifetime, R> {
+    source: Option<R>,
+    width: usize,
+    reverse: bool,
+    exact: bool,
+
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn chunks_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: ViewsMut<k, RefMut<k, [T]>> = ViewsMut {
+            source: Some(self),
+            width: width,
+            exact: false,
+            reverse: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rchunks_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: ViewsMut<k, RefMut<k, [T]>> = ViewsMut {
+            source: Some(self),
+            width: width,
+            exact: false,
+            reverse: true,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn chunks_exact_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: ViewsMut<k, RefMut<k, [T]>> = ViewsMut {
+            source: Some(self),
+            width: width,
+            exact: true,
+            reverse: false,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rchunks_exact_mut(self, width: usize) -> Iter<
+        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+        RefMut<k, [T]>,
+    >
+        needs(@(0 < width))
+    {
+        let cursor: ViewsMut<k, RefMut<k, [T]>> = ViewsMut {
+            source: Some(self),
+            width: width,
+            exact: true,
+            reverse: true,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+fn view_len<k: Lifetime, T: ?Discard>(parent: &mut RefMut<k, [T]>) -> usize needs(&Alive<k>) {
+    let s = &mut parent.deref_mut();
+    s.len()
+}
+
+impl<k: Lifetime, T: ?Discard> Generate for ViewsMut<k, RefMut<k, [T]>> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>) {
+        match replace(&mut self.source, None) {
+            None => None,
+            Some(mut parent) => {
+                let n = view_len(&mut parent);
+                if n == 0 {
+                    self.source = Some(parent);
+                    return None;
+                }
+                let width = self.width;
+                if width > n && self.exact {
+                    self.source = Some(parent);
+                    return None;
+                }
+                if width > n {
+                    return Some(parent);
+                }
+                let cut = if self.reverse {
+                    n - width
+                } else {
+                    width
+                };
+                match split_at_ref_mut(parent, cut) {
+                    None => None,
+                    Some((left, right)) => {
+                        if self.reverse {
+                            self.source = Some(left);
+                            return Some(right);
+                        }
+                        self.source = Some(right);
+                        Some(left)
+                    },
+                }
+            },
+        }
+    }
+}
+
+// Predicate groups consume one separator per successful search. A limit
+// of one returns the entire remainder without calling the predicate.
+use std::iter::Predicate;
+
+pub struct Groups<k: Lifetime, R, F> {
+    source: Option<R>,
+    predicate: F,
+    reverse: bool,
+    inclusive: bool,
+    limited: bool,
+    limit: usize,
+}
+
+fn separator<T, F: Predicate<T, Needs = ()>>(s: &[T], predicate: &mut F, reverse: bool) -> Option<
+    usize,
+> {
+    if reverse {
+        let mut end = s.len();
+        while end > 0 {
+            end -= 1;
+            if end < s.len() {
+                if predicate.test(&s[end]) {
+                    return Some(end);
+                }
+            }
+        }
+        return None;
+    }
+    let mut i = 0usize;
+    while i < s.len() {
+        if predicate.test(&s[i]) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+impl<k: Lifetime, T> Ref<k, [T]> {
+    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Groups<k, Ref<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: false,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Groups<k, Ref<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: true,
+            inclusive: false,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Groups<k, Ref<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: true,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Groups<k, Ref<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: false,
+            limited: true,
+            limit: count,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Groups<k, Ref<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: true,
+            inclusive: false,
+            limited: true,
+            limit: count,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T, F: Predicate<T, Needs = ()>> Generate for Groups<k, Ref<k, [T]>, F> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        let rest = replace(&mut self.source, None);
+        if self.limited {
+            if self.limit == 0 {
+                return None;
+            }
+            self.limit -= 1;
+            if self.limit == 0 {
+                return rest;
+            }
+        }
+        match rest {
+            None => None,
+            Some(parent) => {
+                let s = &parent.deref();
+                let n = s.len();
+                if self.inclusive && n == 0 {
+                    return None;
+                }
+                match separator(&s, &mut self.predicate, self.reverse) {
+                    None => Some(parent),
+                    Some(i) => {
+                        if i >= n {
+                            return None;
+                        }
+                        if self.reverse {
+                            self.source = project_range(parent, 0, i);
+                            return project_range(parent, i + 1, n);
+                        }
+                        self.source = project_range(parent, i + 1, n);
+                        if self.inclusive {
+                            return project_range(parent, 0, i + 1);
+                        }
+                        project_range(parent, 0, i)
+                    },
+                }
+            },
+        }
+    }
+}
+
+impl<k: Lifetime, T> RefMut<k, [T]> {
+    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Groups<k, RefMut<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: false,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Groups<k, RefMut<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: true,
+            inclusive: false,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Groups<k, RefMut<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: true,
+            limited: false,
+            limit: 0usize,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Groups<k, RefMut<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: false,
+            inclusive: false,
+            limited: true,
+            limit: count,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+
+    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Groups<k, RefMut<k, [T]>, F> = Groups {
+            source: Some(self),
+            predicate: predicate,
+            reverse: true,
+            inclusive: false,
+            limited: true,
+            limit: count,
+        };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T, F: Predicate<T, Needs = ()>> Generate for Groups<k, RefMut<k, [T]>, F> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>) {
+        let rest = replace(&mut self.source, None);
+        if self.limited {
+            if self.limit == 0 {
+                return None;
+            }
+            self.limit -= 1;
+            if self.limit == 0 {
+                return rest;
+            }
+        }
+        match rest {
+            None => None,
+            Some(mut parent) => {
+                let (n, found) = {
+                    let s = &mut parent.deref_mut();
+                    (s.len(), separator(&s, &mut self.predicate, self.reverse))
+                };
+                if self.inclusive && n == 0 {
+                    return None;
+                }
+                match found {
+                    None => Some(parent),
+                    Some(i) => {
+                        if i >= n {
+                            return None;
+                        }
+                        let cut = if self.inclusive {
+                            i + 1
+                        } else {
+                            i
+                        };
+                        match split_at_ref_mut(parent, cut) {
+                            None => None,
+                            Some((left, right)) => {
+                                if self.inclusive {
+                                    self.source = Some(right);
+                                    return Some(left);
+                                }
+                                match split_first_ref_mut(right) {
+                                    None => None,
+                                    Some((_delimiter, tail)) => {
+                                        if self.reverse {
+                                            self.source = Some(left);
+                                            return Some(tail);
+                                        }
+                                        self.source = Some(tail);
+                                        Some(left)
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
+
+// A slot permits moving the remaining handle out before partitioning it.
+// Failed cuts restore the original handle. A successful cut keeps Some
+// even when the remaining slice is empty.
+pub fn split_off<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<Ref<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>)
+{
+    match replace(&mut slot, None) {
+        None => None,
+        Some(parent) => {
+            let s = &parent.deref();
+            let n = s.len();
+            if mid > n {
+                slot = Some(parent);
+                return None;
+            }
+            let left = project_range(parent, 0, mid);
+            let right = project_range(parent, mid, n);
+            if prefix {
+                slot = right;
+                return left;
+            }
+            slot = left;
+            right
+        },
+    }
+}
+
+pub fn split_off_mut<k: Lifetime, T: ?Discard>(
+    slot: &mut Option<RefMut<k, [T]>>,
+    mid: usize,
+    prefix: bool,
+) -> Option<RefMut<k, [T]>>
+    needs(&Alive<k>)
+{
+    match replace(&mut slot, None) {
+        None => None,
+        Some(mut parent) => {
+            if mid > view_len(&mut parent) {
+                slot = Some(parent);
+                return None;
+            }
+            match split_at_ref_mut(parent, mid) {
+                None => None,
+                Some((left, right)) => {
+                    if prefix {
+                        slot = Some(right);
+                        return Some(left);
+                    }
+                    slot = Some(left);
+                    Some(right)
+                },
+            }
+        },
+    }
+}
+
+pub fn split_off_first<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<
+    Ref<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match split_off(&mut slot, 1, true) {
+        None => None,
+        Some(head) => project_index(head, 0),
+    }
+}
+
+pub fn split_off_first_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match split_off_mut(&mut slot, 1, true) {
+        None => None,
+        Some(head) => match split_first_ref_mut(head) {
+            None => None,
+            Some((x, _empty)) => Some(x),
+        },
+    }
+}
+
+pub fn split_off_last<k: Lifetime, T: ?Discard>(slot: &mut Option<Ref<k, [T]>>) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+{
+    match replace(&mut slot, None) {
+        None => None,
+        Some(parent) => {
+            let s = &parent.deref();
+            let n = s.len();
+            if n == 0 {
+                slot = Some(parent);
+                return None;
+            }
+            slot = project_range(parent, 0, n - 1);
+            project_index(parent, n - 1)
+        },
+    }
+}
+
+pub fn split_off_last_mut<k: Lifetime, T: ?Discard>(slot: &mut Option<RefMut<k, [T]>>) -> Option<
+    RefMut<k, T>,
+>
+    needs(&Alive<k>)
+{
+    match replace(&mut slot, None) {
+        None => None,
+        Some(mut parent) => {
+            let n = view_len(&mut parent);
+            if n == 0 {
+                slot = Some(parent);
+                return None;
+            }
+            match split_at_ref_mut(parent, n - 1) {
+                None => None,
+                Some((rest, last)) => {
+                    slot = Some(rest);
+                    match split_first_ref_mut(last) {
+                        None => None,
+                        Some((x, _empty)) => Some(x),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// Adjacent comparisons borrow both operands without copying either.
+pub trait Adjacent<T: ?Discard> {
+    fn test_pair(&mut self, left: &T, right: &T) -> bool;
+}
+
+pub struct Runs<k: Lifetime, R, F> {
+    source: Option<R>,
+    predicate: F,
+}
+
+fn run_end<T: ?Discard, F: Adjacent<T>>(s: &[T], predicate: &mut F) -> usize {
+    let mut i = 0usize;
+    while i < s.len() {
+        let next = i + 1;
+        if next >= s.len() {
+            return next;
+        }
+        if !predicate.test_pair(&s[i], &s[next]) {
+            return next;
+        }
+        i = next;
+    }
+    i
+}
+
+impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
+    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> Iter<
+        Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>,
+        Ref<k, [T]>,
+    > {
+        let cursor: Runs<k, Ref<k, [T]>, F> = Runs { source: Some(self), predicate: predicate };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
+    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> Iter<
+        Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>,
+        RefMut<k, [T]>,
+    > {
+        let cursor: Runs<k, RefMut<k, [T]>, F> = Runs { source: Some(self), predicate: predicate };
+        Iter { source: Scoped { generator: cursor } }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, Ref<k, [T]>, F> {
+    type Output = Ref<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        match replace(&mut self.source, None) {
+            None => None,
+            Some(parent) => {
+                let s = &parent.deref();
+                let end = run_end(&s, &mut self.predicate);
+                if end == 0 {
+                    return None;
+                }
+                if end >= s.len() {
+                    return Some(parent);
+                }
+                self.source = project_range(parent, end, s.len());
+                project_range(parent, 0, end)
+            },
+        }
+    }
+}
+
+impl<k: Lifetime, T: ?Discard, F: Adjacent<T>> Generate for Runs<k, RefMut<k, [T]>, F> {
+    type Output = RefMut<k, [T]>;
+
+    type Needs = Alive<k>;
+
+    fn generate(&mut self) -> Option<RefMut<k, [T]>> needs(&Alive<k>) {
+        match replace(&mut self.source, None) {
+            None => None,
+            Some(mut parent) => {
+                let end = {
+                    let s = &mut parent.deref_mut();
+                    run_end(&s, &mut self.predicate)
+                };
+                if end == 0 {
+                    return None;
+                }
+                match split_at_ref_mut(parent, end) {
+                    None => None,
+                    Some((left, right)) => {
+                        self.source = Some(right);
+                        Some(left)
+                    },
+                }
+            },
+        }
+    }
+}
+
+// The shared cursor can read the original short end at any position.
+impl<k: Lifetime, T: ?Discard> Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>> {
+    pub fn remainder(&self) -> Option<Ref<k, [T]>> needs(&Alive<k>) {
+        let cursor = &self.source.generator;
+        if !cursor.exact {
+            return None;
+        }
+        let width = cursor.width;
+        if width == 0 {
+            return None;
+        }
+        let s = &cursor.source.deref();
+        let n = s.len();
+        let left = n % width;
+        if cursor.reverse {
+            return project_range(cursor.source, 0, left);
+        }
+        if left > n {
+            return None;
+        }
+        project_range(cursor.source, n - left, n)
+    }
+}
+
+// The unyielded suffix or prefix has the same remainder as the original.
+impl<k: Lifetime, T: ?Discard> Iter<
+    Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
+    RefMut<k, [T]>,
+> {
+    pub fn into_remainder(self) -> Option<RefMut<k, [T]>> needs(&Alive<k>) {
+        let mut owned = self;
+        let cursor = &mut owned.source.generator;
+        if !cursor.exact {
+            return None;
+        }
+        let width = cursor.width;
+        if width == 0 {
+            return None;
+        }
+        match replace(&mut cursor.source, None) {
+            None => None,
+            Some(mut parent) => {
+                let n = view_len(&mut parent);
+                let left = n % width;
+                if left > n {
+                    return None;
+                }
+                let cut = if cursor.reverse {
+                    left
+                } else {
+                    n - left
+                };
+                match split_at_ref_mut(parent, cut) {
+                    None => None,
+                    Some((front, back)) => {
+                        if cursor.reverse {
+                            return Some(front);
+                        }
+                        Some(back)
+                    },
+                }
+            },
+        }
+    }
+}

@@ -36,7 +36,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // A value that is no operation may be moved to a type with equal
         // logical arguments (`logic.transport`), so its own type is not
         // the expected one.
-        let t = self.check(e, if operation { exp } else { None });
+        let t = self.check_place(
+            e,
+            if operation { exp } else { None },
+            self.mutable_place == Some(n.index()),
+        );
         self.by_operands = was;
         if !operation {
             if let Some(moved) = self.transported(t) {

@@ -36,7 +36,9 @@ pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
 pub use queries::unsupported_supertrait;
-pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
+pub use ty::{
+    ArrayLen, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
+};
 
 use crate::ty::FastMap;
 use items::Reader;
@@ -2221,7 +2223,14 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, Some(ArrayLen::Lit(n))) => {
+            format!("[{}; {n}]", show_in(reader, i, generics, e))
+        }
+        Kind::Array(e, Some(ArrayLen::Param(k))) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            generics.get(k as usize).map_or("_", |g| g.name.as_str())
+        ),
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {

@@ -1277,6 +1277,7 @@ pub enum IntTy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {
+    Word(String),
     Lit(u64),
     Param(String),
 }

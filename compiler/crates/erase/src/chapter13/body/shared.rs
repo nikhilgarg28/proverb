@@ -2745,15 +2745,33 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.is_empty() || sig.intrinsic.is_some() {
         return None;
     }
+    if super::super::request::has_open_length(sig) {
+        return Some(Requirement::Concrete);
+    }
+    // The shared table ABI only has entries for owned results. Even
+    // forwarding a table needs a representable entry for every accessor.
+    if sig.type_params.iter().any(|p| {
+        bound_tables(cx, p).iter().any(|family| {
+            runtime_members(cx, family).is_ok_and(|members| {
+                members
+                    .iter()
+                    .any(|(_, member)| matches!(member.ret, FnResult::Places { .. }))
+            })
+        })
+    }) {
+        return Some(Requirement::Concrete);
+    }
     // A slice carries an element address and a length. The shared
     // ABI for a dynamic parameter carries just a byte address, and
     // cannot project a slice with a dynamic element stride. Propagate
-    // this constraint to callers that forward an unresolved element.
-    if sig
-        .params
-        .iter()
-        .any(|(_, (_, ty))| matches!(ty, Ty::Slice { elem } if mentions_param(elem)))
-    {
+    // this constraint through aggregates too. For example, a handle
+    // containing a slice still carries the descriptor by value.
+    if sig.params.iter().any(|(_, (_, ty))| {
+        super::super::ty::any_component(
+            ty,
+            &|part| matches!(part, Ty::Slice { elem } if mentions_param(elem)),
+        )
+    }) {
         return Some(Requirement::Concrete);
     }
     // A shared adapter expects pointers, not by-value slice descriptors.

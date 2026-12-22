@@ -426,34 +426,56 @@ where
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs));
 }
 
-// Indexing (`ops.index.trait`): unless `v` is an array or a slice, `v[i]`
+// Element indexing (`ops.index.trait`) on all receivers, including
+// arrays and slices, selects the accessor for the place. `v[i]`
 // is the place `*v.index<Proved>(i)`, or `*v.index_mut<Proved>(i)` where a
 // mutable place is needed. `Needs` is the permission an implementation
 // reads through. A reference stands for its referent's model.
 pub trait Index<I> {
-    type Output;
+    type Output: ?Discard;
 
     type Needs: ?Discard + Fungible;
 
     logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<I>) -> Prop;
 
-    logic fn index_value(v: ModelOf<Self>, i: ModelOf<I>) -> ModelOf<Self::Output>;
+    logic fn index_value(
+        v: ModelOf<Self>,
+        i: ModelOf<I>,
+        valid: @(Self::in_bounds(v, i)),
+    ) -> ModelOf<Self::Output>;
 
     fn index<A: Assurance = Proved>(&self, i: I) -> (r: &Self::Output)
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
-        gives(@(Self::in_bounds(self, i)), @(r === Self::index_value(self, i)));
+        gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)));
 }
 
-// No frame is stated: what the rest of `v` is after a write through the
-// result is the implementation's own contract.
+// Element indexing. The loan restores every other valid observation,
+// even when the caller chooses which one to use only after release.
 pub trait IndexMut<I>: Index<I> {
-    fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> &mut <Self as Index<I>>::Output
+    fn index_mut<A: Assurance = Proved>(&mut self, i: I) -> (r: &mut <Self as Index<I>>::Output)
         needs(&<Self as Index<I>>::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
-        gives(@(Self::in_bounds(self, i)));
+        gives(
+            valid: @(Self::in_bounds(self, i)),
+            @(r === Self::index_value(self, i, valid)),
+            end: @(Self::in_bounds(final!(self), i)),
+            @(final!(r) === Self::index_value(final!(self), i, end)),
+            @(
+                forall |j: ModelOf<I>|
+                    Self::in_bounds(self, j) ==> !(j === i) ==> Self::in_bounds(final!(self), j)
+            ),
+            @(
+                forall |j: ModelOf<I>|
+                    !(j === i)
+                        ==> forall |before: @(Self::in_bounds(self, j))|
+                            forall |after: @(Self::in_bounds(final!(self), j))|
+                                Self::index_value(final!(self), j, after)
+                                    === Self::index_value(self, j, before)
+            ),
+        );
 }
 
 // `Range<T>` and its `Iterator` for each integer type (`ops.range`) are in
-// range.prvb, which `cargo xtask std` makes from range.template.
+// ../range/range.prvb, which `cargo xtask std` makes from range.template.
 
 // Shared calling conventions for closure-typed parameters.
 pub trait Invoke<R> {

@@ -25,7 +25,16 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Str => ("str".into(), vec![]),
         Kind::Never => ("!".into(), vec![]),
         Kind::Tuple(l) => ("tuple".into(), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
-        Kind::Array(t, Some(n)) => (format!("array:{n}"), vec![t]),
+        Kind::Array(t, Some(n)) => {
+            let size = match n {
+                crate::ArrayLen::Lit(n) => Pattern::Node(format!("length:{n}"), vec![]),
+                crate::ArrayLen::Param(i) => Pattern::Var(i as usize),
+            };
+            return Some(Pattern::Node(
+                "array".into(),
+                vec![pattern(sigs, i, t)?, size],
+            ));
+        }
         Kind::Slice(t) => ("slice".into(), vec![t]),
         Kind::Nat => ("Nat".into(), vec![]),
         Kind::LogicInt => ("Int".into(), vec![]),

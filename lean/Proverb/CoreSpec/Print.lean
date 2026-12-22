@@ -133,7 +133,7 @@ partial def ty : CTy KTm KTy → String
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
   | .array t (.lit n) => "[" ++ ty t ++ "; " ++ toString n ++ "]"
-  | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
+  | .array t (.word n _) | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
   | .tuple [t] .. => "(" ++ ty t ++ ",)"

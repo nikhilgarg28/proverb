@@ -88,7 +88,7 @@ pub(super) struct Scope<'s> {
     /// What the term about to be lowered proves, where a proof is due and
     /// its proposition is the one expected there (a `match`, a block):
     /// taken by the next term lowered, so it reaches only that one.
-    goal: Option<c::TmTree>,
+    pub(super) goal: Option<c::TmTree>,
     /// Set where [`Self::goal`] is a value's type, not a proposition: a
     /// logic fn's body that cannot finish (`match p {}` on `@False`) is
     /// due at the fn's result type.
@@ -657,6 +657,7 @@ impl Types<'_> {
                 t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
                 t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
                 t::Ty::Bool => Sort::Bool,
+                t::Ty::Slice(_) | t::Ty::Array { .. } => Sort::Other(ty),
                 _ => match self.sort(node, x)? {
                     Sort::Other(_) => Sort::Other(ty),
                     s => s,
@@ -1801,6 +1802,9 @@ impl Types<'_> {
     fn needs_conversion(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
             t::Ty::Param(_) | t::Ty::Assoc { .. } => true,
+            // A tuple model is a positional record. Its components need
+            // their own conversions even inside an enum such as Option.
+            t::Ty::Tuple(parts) => !parts.is_empty(),
             t::Ty::Adt { path, args, .. } => {
                 self.env.own_models.contains_key(self.d.path_of(*path))
                     || args.iter().any(|&a| self.needs_conversion(a))
@@ -2904,6 +2908,33 @@ impl Types<'_> {
                 self.model(e, s)
             }
             K::Model(inner) => self.model(inner, s),
+            // Array snapshots are dependent pairs. Both projections
+            // are ordinary terms checked by the proof kernel.
+            K::Builtin { name, args }
+                if matches!(name.as_str(), "array.snapshots" | "array.size") =>
+            {
+                let [base] = args.as_slice() else {
+                    return unsupported(e.node, "a malformed array projection");
+                };
+                let place = match &base.kind {
+                    K::Model(p) => &**p,
+                    _ => base,
+                };
+                let t::Ty::Array { elem, len } = self.d.ty(place.ty) else {
+                    return unsupported(e.node, "the snapshot of a non-array");
+                };
+                let elem = self.snapshot_type(e.node, *elem)?;
+                let n = len_tm(len, self.env.pointer_width);
+                let at = self.snapshot(place, s)?;
+                Ok(if name == "array.size" {
+                    t_::apps(
+                        t_::c("PSigma.snd", &[1, 0]),
+                        [t_::list_ty(elem.clone()), t_::array_range(elem, n), at],
+                    )
+                } else {
+                    t_::array_list(elem, n, at)
+                })
+            }
             K::Snap(inner) => self.snap(e, inner, s),
             K::Decide(p) => self.decide_written(p, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
@@ -3173,7 +3204,9 @@ impl Types<'_> {
                     _ => return unsupported(e.node, "a range of a logical list"),
                 };
                 let (elem, len) = match self.d.ty(base_ty) {
-                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Array { elem, len } => {
+                        (*elem, Some(len_tm(len, self.env.pointer_width)))
+                    }
                     t::Ty::Slice(elem) => (*elem, None),
                     _ => return unsupported(e.node, "a logical range of a non-sequence"),
                 };
@@ -3213,8 +3246,12 @@ impl Types<'_> {
                     K::Model(inner) => &**inner,
                     _ => &**base,
                 };
-                match self.d.ty(place.ty) {
-                    t::Ty::Array { len, .. } => Ok(len_tm(len)),
+                let ty = match place.kind {
+                    K::Final(x) => self.final_snapshot(place, x, s)?.0,
+                    _ => place.ty,
+                };
+                match self.d.ty(ty) {
+                    t::Ty::Array { len, .. } => Ok(len_tm(len, self.env.pointer_width)),
                     ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
                         let at = self.snapshot(place, s)?;
                         let e_ty = if let t::Ty::Slice(elem) = ty {
@@ -3732,6 +3769,7 @@ impl Types<'_> {
             t::Ty::Bool => Ok(t_::bool_ty()),
             // A character snapshot includes evidence of Unicode scalar validity.
             t::Ty::Char => Ok(t_::char_ty()),
+            t::Ty::Ptr(t) => Ok(t_::app(t_::c("Ptr", &[]), self.snapshot_type(node, *t)?)),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
             // A projected runtime type has the same three variables as
@@ -3752,9 +3790,10 @@ impl Types<'_> {
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
-            t::Ty::Array { elem, len } => {
-                Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
-            }
+            t::Ty::Array { elem, len } => Ok(t_::array_ty(
+                self.snapshot_type(node, *elem)?,
+                len_tm(len, self.env.pointer_width),
+            )),
             t::Ty::Str => Ok(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
             t::Ty::Slice(elem) => Ok(t_::slice_ty(
                 self.env.pointer_width,
@@ -4016,9 +4055,10 @@ impl Types<'_> {
     /// where run-time code holds it (`types.logical.snapshot`).
     fn logical_value(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
+            t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => true,
             // a value of a parameter bound `Logical` (`C: Charter`)
-            t::Ty::Param(_) => self.env.logical(self.d, ty),
+            t::Ty::Param(_) | t::Ty::Assoc { .. } => self.env.logical(self.d, ty),
             _ => false,
         }
     }
@@ -4064,6 +4104,26 @@ impl Types<'_> {
             // `()` is its own model, as `bool` is (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => at,
             // a tuple's model is its components' (`Kernel::model_of_ty`)
+            t::Ty::Tuple(parts) if parts.iter().any(|p| self.needs_conversion(*p)) => {
+                let c::TmTree::ShapeTy { s } = self.model_type(node, ty)? else {
+                    return unsupported(node, "a tuple model without a shape");
+                };
+                let values = parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        self.model_of(
+                            node,
+                            *p,
+                            c::TmTree::Field {
+                                t: Box::new(at.clone()),
+                                f: i.to_string(),
+                            },
+                        )
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                c::TmTree::Record { s, values }
+            }
             t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
@@ -4132,7 +4192,9 @@ impl Types<'_> {
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 let e = self.snapshot_type(node, *elem)?;
                 let list = match self.d.ty(ty) {
-                    t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
+                    t::Ty::Array { len, .. } => {
+                        t_::array_list(e.clone(), len_tm(len, self.env.pointer_width), at)
+                    }
                     _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
                 };
                 self.element_models(node, *elem, e, list)?
@@ -4446,7 +4508,7 @@ impl Types<'_> {
     }
 
     /// `|x: A, ..| e` in logic: one abstraction per parameter.
-    fn lambda(
+    pub(super) fn lambda(
         &self,
         params: &[(t::LocalId, t::TyId)],
         body: &t::Expr,
@@ -4547,8 +4609,14 @@ impl Types<'_> {
             return self.term(body, s);
         };
         let l = &self.d_fn_local(body.node, *x)?;
-        let domain = self.logical_type(l.node, l.ty)?;
+        let domain = self.entry_type(l.node, l.ty, s)?;
         let body = s.under(Some(*x), |s| self.forall(rest, body, s))?;
+        // A genuinely dependent proof binder remains distinguishable
+        // from an implication in Core. For a constant codomain we still
+        // need source provenance to prevent implicit instantiation.
+        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !super::fuel::mentions_bound0(&body) {
+            return unsupported(l.node, "a nondependent quantifier over proof values");
+        }
         Ok(pi(domain, body))
     }
 
@@ -4951,11 +5019,18 @@ impl Types<'_> {
         // binders) and calls with written evidence on the normal path.
         if self.env.list_get.as_deref() == Some(path)
             && let [list, index] = args
-            && let t::ExprKind::Model(place) = &list.kind
-            && !self.rooted_in_binder(place, s)
+            && let Some((place, ty)) = match &list.kind {
+                t::ExprKind::Model(place) if !self.rooted_in_binder(place, s) => {
+                    Some((&**place, place.ty))
+                }
+                t::ExprKind::Final(x) => Some((list, self.final_snapshot(list, *x, s)?.0)),
+                _ => None,
+            }
             && matches!(needs, [t::Entry::Hole])
-            && let Some((elem, len)) = match self.d.ty(place.ty) {
-                t::Ty::Array { elem, len } => Some((*elem, Some(len_tm(len)))),
+            && let Some((elem, len)) = match self.d.ty(ty) {
+                t::Ty::Array { elem, len } => {
+                    Some((*elem, Some(len_tm(len, self.env.pointer_width))))
+                }
                 t::Ty::Slice(elem) => Some((*elem, None)),
                 _ => None,
             }
@@ -4986,6 +5061,16 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let path = self.d.path_of(callee.item);
         let goal = s.goal.take();
+        // Model is carried by every runtime type parameter as its
+        // snapshot type, model type and model function. A direct call
+        // on a logical snapshot uses that same function.
+        if path.strip_suffix("::model") == Some(super::MODEL)
+            && let [arg] = args
+            && let t::Ty::Snap(ty) = self.d.ty(arg.ty)
+            && needs.is_empty()
+        {
+            return self.model_of(e.node, *ty, self.term(arg, s)?);
+        }
         if let Some((elem, at)) = self.index_snapshot(e, path, args, needs, s)? {
             return self.model_of(e.node, elem, at);
         }
@@ -5263,6 +5348,9 @@ impl Types<'_> {
                 t::Ty::Infer => Ok(c::TmTree::Var {
                     x: format!("{OPEN_TYPE}{i}"),
                 }),
+                _ if self.env.slice_snapshots.as_deref() == Some(path) => {
+                    self.snapshot_type(node, *u)
+                }
                 _ => self.image(node, *u),
             })
             .collect::<R<Vec<_>>>()?;
@@ -6268,8 +6356,28 @@ impl Types<'_> {
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
+            // Expose the same checked List.rec term used by element_models.
+            // Under xs and f, the cons step binds x, tail and the result.
+            (None, Some(item)) if item == "list.map" => {
+                let ([(e, _), (m, _)], [xs, f]) = (binders.as_slice(), domains.as_slice()) else {
+                    return unsupported(node, "a list map without its element types and function");
+                };
+                let body = t_::list_map(t_::var(e), t_::var(m), t_::bound(3), t_::bound(1));
+                t_::lam(xs.clone(), t_::lam(f.clone(), body))
+            }
+            (None, Some(item)) if item == "slice.snapshots" => {
+                let [(x, _)] = binders.as_slice() else {
+                    return unsupported(node, "a slice projection without its element type");
+                };
+                let e = t_::var(x);
+                let width = self.env.pointer_width;
+                t_::lam(
+                    t_::slice_ty(width, e.clone()),
+                    t_::slice_list(width, e, t_::bound(0)),
+                )
+            }
             (None, Some(item)) => match logic_lang_item(item) {
-                Some(name) => t_::c(name, &[]),
+                Some(name) => t_::apps(t_::c(name, &[]), binders.iter().map(|(x, _)| t_::var(x))),
                 None => return unsupported(node, "this language item in logic"),
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
@@ -6736,6 +6844,11 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "shl" => "shl",
         "shr" => "shr",
         "int.to_nat" => "Int.toNat",
+        "list.length" => "List.length",
+        "list.read" => "List.get",
+        "list.modify" => "List.modify",
+        "list.take" => "List.take",
+        "list.drop" => "List.drop",
         "int.to_bits" => "Int.toBits",
         _ => return None,
     })
@@ -7004,9 +7117,10 @@ impl Types<'_> {
 }
 
 /// An array's length as a term (`Kernel.lenTm`).
-pub(super) fn len_tm(len: &t::LenKey) -> c::TmTree {
+pub(super) fn len_tm(len: &t::LenKey, width: u32) -> c::TmTree {
     match len {
         t::LenKey::Lit(n) => t_::nat(u128::from(*n)),
+        t::LenKey::Word(x) => t_::int_model(width, false, x),
         t::LenKey::Param(x) => c::TmTree::Var { x: x.clone() },
     }
 }

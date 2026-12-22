@@ -174,7 +174,20 @@ impl Cx<'_> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
-        self.norm(&t.subst_types(s), scope, &[])
+        let mut closed = t.subst_types(s);
+        if let Ty::Array {
+            len: Len::Word { name, .. },
+            ..
+        } = t
+            && let Some(Ty::Array {
+                len: size @ Len::Lit { .. },
+                ..
+            }) = c::kernel::lookup(s, name.as_str())
+            && let Ty::Array { len, .. } = &mut closed
+        {
+            *len = size.clone();
+        }
+        self.norm(&closed, scope, &[])
     }
 
     /// The implementation-given type for each associated type of a concrete
@@ -353,7 +366,7 @@ impl Cx<'_> {
             Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
             Ty::Array { elem, len } => match len {
                 Len::Lit { n } => RTy::Array(Box::new(self.rty(elem)?), *n),
-                Len::Param { .. } => {
+                Len::Word { .. } | Len::Param { .. } => {
                     return Err(unsupported("an array whose length is a parameter"));
                 }
             },
@@ -417,7 +430,21 @@ impl Cx<'_> {
         let s = bind(&d.type_params, args)?;
         Ok(d.fields
             .iter()
-            .map(|(f, ft)| (f.clone(), self.close(ft, &s)))
+            .map(|(f, ft)| {
+                let ty = self.close(ft, &s);
+                // Slice references carry their descriptor with them. The
+                // slot holding a range descriptor may end before the data.
+                if matches!(
+                    name.as_str(),
+                    "std::lifetime::Ref" | "std::lifetime::RefMut"
+                ) && f == "pointer"
+                    && let Ty::Ptr { target } = &ty
+                    && matches!(**target, Ty::Slice { .. })
+                {
+                    return (f.clone(), (**target).clone());
+                }
+                (f.clone(), ty)
+            })
             .collect())
     }
 

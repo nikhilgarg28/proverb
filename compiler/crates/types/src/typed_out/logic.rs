@@ -688,6 +688,33 @@ impl<'a> Emit<'a> {
             }
             K::MethodCall
                 if let Some(&(
+                    op @ (crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let proof = op == crate::BuiltinOp::ArraySize;
+                let kind = t::ExprKind::Builtin {
+                    name: if proof {
+                        "array.size"
+                    } else {
+                        "array.snapshots"
+                    }
+                    .into(),
+                    args: vec![self.term(self.node(recv))?],
+                };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
+            K::MethodCall
+                if let Some(&(
                     op @ (crate::BuiltinOp::SequenceUpdate | crate::BuiltinOp::SequenceSplice),
                     recv,
                 )) = self.body.builtins.get(&n.index()) =>
@@ -790,7 +817,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether the typer typed `n` a proof.
-    fn is_proof(&self, n: Node<'a>) -> bool {
+    pub(super) fn is_proof(&self, n: Node<'a>) -> bool {
         self.body
             .exprs
             .get(&n.index())
@@ -1978,7 +2005,10 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding the compiler could not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            let ty = match p.proof_annotation() {
+                Some(pt) => self.proof_ty(pt)?,
+                None => self.ty(name, local.ty)?,
+            };
             binders.push(self.declare(name, name.text(self.text), ty, false));
         }
         let Some(body) = n

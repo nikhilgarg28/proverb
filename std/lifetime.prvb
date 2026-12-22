@@ -913,3 +913,85 @@ fn certify_death<asset: Asset<State>, e: State>(
     ended: Share<State, asset, e>,
     is_ended: @(e === State::Ended),
 ) -> @Dead(key);
+
+use std::slice::split_first_mut;
+use std::option::Option;
+
+// Project a shared subloan. Both pointer and captured model must
+// originate in the same element of the opened parent.
+pub fn project_index<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+{
+    let s = &parent.deref();
+    if i >= s.len() {
+        return None;
+    }
+    using s[i].lend() as r {
+        Some(Ref { pointer: r.pointer, captured: r.captured })
+    }
+}
+
+// Consume the entire handle. The checked split produces two simultaneous
+// exclusive loans. Only the disjoint tail can be used for the next step.
+pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
+    (RefMut<k, T>, RefMut<k, [T]>),
+>
+    needs(&Alive<k>)
+{
+    let s = &mut parent.deref_mut();
+    if s.len() == 0 {
+        return None;
+    }
+    let (x, xs) = &mut split_first_mut(&mut s);
+    using x.lend_mut() as a {
+        using xs.lend_mut() as b {
+            Some((RefMut { pointer: a.pointer }, RefMut { pointer: b.pointer }))
+        }
+    }
+}
+
+// A handle identifies storage. Its model cannot serve as a snapshot
+// of mutable contents or a permission to access them.
+impl<k: Lifetime, T: ?Discard> Model for RefMut<k, T> {
+    type M = Snap<Ptr<T>>;
+
+    logic fn model(s: Snap<Self>) -> Snap<Ptr<T>> {
+        s.pointer
+    }
+}
+
+// A projected range keeps the data address and length together.
+pub fn project_range<k: Lifetime, T: ?Discard>(
+    parent: Ref<k, [T]>,
+    start: usize,
+    end: usize,
+) -> Option<Ref<k, [T]>>
+    needs(&Alive<k>, @(start <= end))
+{
+    let s = &parent.deref();
+    if end > s.len() {
+        return None;
+    }
+    using s[start..end].lend() as r {
+        Some(Ref { pointer: r.pointer, captured: r.captured })
+    }
+}
+
+use std::slice::split_at_mut;
+
+pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
+    (RefMut<k, [T]>, RefMut<k, [T]>),
+>
+    needs(&Alive<k>)
+{
+    let s = &mut parent.deref_mut();
+    if mid > s.len() {
+        return None;
+    }
+    let (x, xs) = &mut split_at_mut(&mut s, mid);
+    using x.lend_mut() as a {
+        using xs.lend_mut() as b {
+            Some((RefMut { pointer: a.pointer }, RefMut { pointer: b.pointer }))
+        }
+    }
+}

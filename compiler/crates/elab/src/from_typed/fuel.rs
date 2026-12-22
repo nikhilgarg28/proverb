@@ -701,7 +701,7 @@ fn head_reduce(mut t: c::TmTree) -> c::TmTree {
     }
 }
 
-fn mentions_bound0(t: &c::TmTree) -> bool {
+pub(super) fn mentions_bound0(t: &c::TmTree) -> bool {
     let found = Cell::new(false);
     map_free(t, 0, &|j, d| {
         if j == 0 {

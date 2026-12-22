@@ -158,6 +158,22 @@ impl Std {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+pub enum ArrayLen {
+    Lit(u64),
+    /// Position in the enclosing declaration's generic parameter list.
+    Param(u32),
+}
+
+impl ArrayLen {
+    pub fn literal(self) -> Option<u64> {
+        match self {
+            Self::Lit(n) => Some(n),
+            Self::Param(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Int(IntTy),
     /// `f32` or `f64`, by width
@@ -169,7 +185,7 @@ pub enum Kind {
     /// a tuple; `()` is the empty one
     Tuple(List),
     /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<u64>),
+    Array(Ty, Option<ArrayLen>),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments

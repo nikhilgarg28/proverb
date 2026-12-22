@@ -539,7 +539,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// A type written in a statement, with its current values filled in.
     fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
         let vs = self.nows_here(s, a.holes(self.st))?;
-        Ok(a.fill(self.st, &vs))
+        let ty = a.fill(self.st, &vs);
+        // A local proposition can itself contain proofs, for example the
+        // bounds of an indexed read under a quantifier. Fill them before
+        // checking the value against the proposition.
+        if let LogicalTy::Ty { r#type } = &ty
+            && !r#type.holes(self.st).is_empty()
+        {
+            return Ok(LogicalTy::Ty {
+                r#type: self.term_here(s, r#type, &LogicalTy::None)?,
+            });
+        }
+        Ok(ty)
     }
 
     /// A join point's or loop's parameters, their current values read
@@ -573,7 +584,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
-            out.push((x.clone(), a.fill(self.st, &vs)));
+            let mut ty = a.fill(self.st, &vs);
+            // A kept proposition is also a parameter at the loop head.
+            // Check its nested proofs in the scope of the listed values
+            // and earlier parameters, before assuming this parameter.
+            // A bare type hole requests a common fact from all arrivals.
+            // It is resolved by the join, never as a local proof.
+            if let LogicalTy::Ty { r#type } = &ty
+                && !matches!(self.st.tm_view(*r#type), View::Hole { .. })
+                && !ty.holes(self.st).is_empty()
+            {
+                let scope = self.enters(s, listed, &out, &[], &[], &[])?;
+                ty = self.ty_here(&scope, &ty)?;
+            }
+            out.push((x.clone(), ty));
         }
         Ok(out)
     }
@@ -3052,7 +3076,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckLen, "the place is not whole")
                 };
-                need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
+                let sized = match &t {
+                    Ty::Array {
+                        len: super::Len::Word { width, .. },
+                        ..
+                    } => *width == k.usize(),
+                    Ty::Array {
+                        len: super::Len::Lit { n },
+                        ..
+                    } => u128::from(*n) < (1u128 << k.usize()),
+                    _ => false,
+                };
+                need!(
+                    t.unsized_() || sized,
+                    Rule::CheckLen,
+                    "not a slice, array of known size or text"
+                );
                 need!(
                     self.can_read(s, &rp),
                     Rule::CheckHold,
@@ -3379,6 +3418,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// Returned loans have no call-site "apart" arguments. A proof
+    /// already in scope can witness the very same PlaceSep obligation.
+    fn proven_apart(&mut self, s: &State, a: &RPlace, b: &RPlace) -> bool {
+        let Some(Sep::Given(goal)) = self.place_sep(a, b) else {
+            return false;
+        };
+        s.logic.iter().any(|(name, _)| {
+            let proof = mk::var(self.st, name);
+            self.k.has_type(self.st, &s.logic, &proof, &goal)
+        })
+    }
+
     fn adjacent_element(&mut self, s: &State, a: &RPlace, b: &RPlace) -> bool {
         // Both places have already checked their bounds. Conversion at
         // either endpoint proves i >= hi or i < lo on the same parent.
@@ -3453,7 +3504,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             !(*ex || qex)
                                 || !self.overlaps(&rp, &q)
                                 || rp.adjacent_ranges(&q)
-                                || self.adjacent_element(s, &rp, &q),
+                                || self.adjacent_element(s, &rp, &q)
+                                || self.proven_apart(s, &q, &rp)
+                                || self.proven_apart(s, &rp, &q),
                             Rule::CheckAccessorDef,
                             Cause::OverlappingResults,
                             "an exclusive yielded place overlaps another"
@@ -4355,6 +4408,38 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .zip(ts.iter().zip(&fvs))
                     .map(|(rp, (t, fv))| if rp.1 { var(self.st, fv) } else { *t })
                     .collect();
+                // Resolve release binders only during elaboration. The
+                // resulting Core term mentions the very same fresh variables
+                // used in writes_all, and is checked again without holes.
+                let mut evidence = std::borrow::Cow::Borrowed(gives);
+                if self.search.is_some() && !gives.is_empty() {
+                    let mutable: Vec<_> = finals
+                        .iter()
+                        .zip(&rps)
+                        .filter_map(|(v, rp)| rp.1.then_some(*v))
+                        .collect();
+                    for LArg::Term { t } in evidence.to_mut() {
+                        let mut values = Vec::new();
+                        for (id, name) in t.holes(self.st) {
+                            if let Some(i) =
+                                name.as_deref().and_then(|x| x.strip_prefix("$release"))
+                            {
+                                let Some(v) = i.parse::<usize>().ok().and_then(|j| mutable.get(j))
+                                else {
+                                    fail!(
+                                        Rule::CheckReturn,
+                                        "no mutable result for this release binder"
+                                    )
+                                };
+                                values.push((id, *v));
+                            }
+                        }
+                        if !values.is_empty() {
+                            *t = t.fill(self.st, &values);
+                            self.fills.extend(values);
+                        }
+                    }
+                }
                 let tuple_ty = Ty::tuple(cs.iter().map(|c| c.1.clone()).collect());
                 let inst0 = Inst {
                     types: vec![],
@@ -4364,7 +4449,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     ],
                     params: vec![],
                 };
-                self.leaves(sig, &s2, inst0, gives).map(|()| None)
+                self.leaves(sig, &s2, inst0, &evidence).map(|()| None)
             }
             Stmt::Absurd { t } => {
                 let f = k.false_prop(self.st);
@@ -5023,6 +5108,13 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         }
         // each index is fixed where the head stands (`kernel::impl_indices`)
         let mut positions: Vec<Tm> = i.trait_indices.clone();
+        if let Ty::Array { len: super::Len::Word { name, width }, .. } = &i.ty {
+            let word = LogicalTy::Ty { r#type: super::kernel::int_ty(st, k.usize(), false) };
+            if *width != k.usize() || super::kernel::lookup(&i.indices, name.as_str()) != Some(&word) {
+                fail!(Rule::CheckTrait, "an array receiver must bind its length as usize")
+            }
+            positions.push(super::terms::mk::var(st, name));
+        }
         for h in std::iter::once(&i.ty).chain(&i.args) {
             let mut pairs = vec![];
             super::kernel::index_pairs(h, h, &mut pairs);
@@ -5283,9 +5375,27 @@ fn entries_convert(
         l.push((n.name.clone(), n.ty.clone()));
         bind(st, &mut rename, &m.name, &n.name);
     }
-    if let FnResult::Owned { ty } = &sig.ret {
-        bind(st, &mut rename, &other.result, &sig.result);
-        l.push((sig.result.clone(), k.snap(st, ty)));
+    // RetPlaces binds the initial and final snapshots of the returned
+    // places. Use the same single-place vs tuple convention as result_term.
+    bind(st, &mut rename, &other.result, &sig.result);
+    match &sig.ret {
+        FnResult::Owned { ty } => l.push((sig.result.clone(), k.snap(st, ty))),
+        FnResult::Places { components } => {
+            let ty = match components.as_slice() {
+                [(_, ty)] => ty.clone(),
+                _ => Ty::tuple(components.iter().map(|(_, ty)| ty.clone()).collect()),
+            };
+            let snap = k.snap(st, &ty);
+            l.push((sig.result.clone(), snap.clone()));
+            let end = super::kernel::final_name(&sig.result);
+            bind(
+                st,
+                &mut rename,
+                &super::kernel::final_name(&other.result),
+                &end,
+            );
+            l.push((end, snap));
+        }
     }
     for ((x, (m, t)), (y, _)) in sig.params.iter().zip(&other.params) {
         if *m == Mode::Mut {

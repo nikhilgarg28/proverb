@@ -15,7 +15,11 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
+  | .array t (some size) => do
+    let len : Pattern := match size with
+      | .lit n => .node s!"length:{n}" []
+      | .param i => .variable i
+    return .node "array" [← headPattern w t, len]
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])

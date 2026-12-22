@@ -47,6 +47,12 @@ pub mod perm;
 
 pub mod result;
 
+#[path = "array/array.prvb"]
+pub mod array;
+
+#[path = "slice/slice.prvb"]
+pub mod slice;
+
 pub mod test;
 
 pub mod text;

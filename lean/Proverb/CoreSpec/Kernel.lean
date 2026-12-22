@@ -1414,6 +1414,28 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
 def Program.boundClosure (P : Program) (I : String) : List String :=
   (P.closureAt (.param "Self") { trait := I }).map (·.trait)
 
+/-- An array's length as a term. -/
+def lenTm : Len → KTm
+  | .word x w => intModel w false x
+  | .lit n => .nat n
+  | .param x => .var x
+
+/-- An implementation can bind a direct array receiver's length. The
+ordinary type matcher remains rigid for all other lengths. -/
+def arrayReceiver (i : Impl) (ts : List Ty) : Ty :=
+  match i.ty, ts with
+  | .array p (.word _ w), .array _ (.lit n) :: _ =>
+    if n < 2^w then .array p (.lit n) else i.ty
+  | .array p (.word _ w), .array _ (.word y v) :: _ =>
+    if w == v then .array p (.word y v) else i.ty
+  | _, _ => i.ty
+
+def arrayIndex (i : Impl) (ts : List Ty) : List (KTm × KTm) :=
+  match i.ty, ts with
+  | .array _ (.word x w), .array _ (.lit n) :: _ => [(.var x, intConst n w false)]
+  | .array _ (.word x _), .array _ (.word y _) :: _ => [(.var x, .var y)]
+  | _, _ => []
+
 /-- The index positions of a pattern type against a type of the same
 structure, pairwise: each index of a struct, enum or union in `p` with the
 one at the same place in `T`. -/
@@ -1440,7 +1462,7 @@ changes with it. -/
 def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     Option (List (String × KTm)) := do
   let vars := i.indices.map (·.1)
-  let pairs := ((i.ty :: i.args).zip ts).flatMap (fun (p, T) => indexPairs p T) ++
+  let pairs := arrayIndex i ts ++ ((i.ty :: i.args).zip ts).flatMap (fun (p, T) => indexPairs p T) ++
     (match idx with | some js => i.traitIndices.zip js | none => [])
   let σ := pairs.foldl (fun σ (p, t) => match p with
     | .var v => if vars.contains v && (σ.lookup v).isNone then σ ++ [(v, t)] else σ
@@ -1488,7 +1510,7 @@ and its bounds and index constraints hold there (`implIndices`). -/
 partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (idx : Option (List KTm) := none) :
     Option (List (String × Ty) × List (String × KTm)) := do
   let vars := i.typeParams.map (·.name)
-  let σ ← matchTys vars [] (i.ty :: i.args) ts
+  let σ ← matchTys vars [] (arrayReceiver i ts :: i.args) ts
   let ι ← implIndices i ts idx
   guard (i.typeParams.all fun q => q.bounds.all fun J =>
     match σ.lookup q.name with
@@ -1760,11 +1782,6 @@ def listTy (E : KTm) : KTm := .app (c "List") E
 /-- `List.length E l`. -/
 def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
 
-/-- An array's length as a term. -/
-def lenTm : Len → KTm
-  | .lit n => .nat n
-  | .param x => .var x
-
 /-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
 def arrayRange (E n : KTm) : KTm :=
   .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
@@ -1944,11 +1961,18 @@ def modelImage (P : Program) (T : Ty) : KTm :=
 that case build the structural conversion while the types are available.
 All resulting terms still go through the ordinary kernel checker. -/
 def hasOwnArg (P : Program) : Nat → Ty → Bool
+  | k + 1, .tuple ts [] => ts.any (hasOwnArg P k)
   | k + 1, .named n ts _ =>
     P.structs.any (fun d => d.name == n && d.own.isSome) || ts.any (hasOwnArg P k)
   | _, _ => false
 
 def composedModel (P : Program) (convert : Ty → KTm) (T : Ty) : Option KTm := do
+  if let .tuple us [] := T then
+    guard (us.any (hasOwnArg P fuel))
+    let dom := KTm.shapeTy (← shapeOfTy P fuel T)
+    let some (.shapeTy s) := modelOfTy P fuel T | none
+    let parts := us.mapIdx fun i u => KTm.app (convert u) (.field (.bound 0) (toString i))
+    return .lam dom (.record s (.ofList parts))
   let .named n ts is := T | none
   guard (ts.any (hasOwnArg P fuel))
   let s ← shapeOfTy P fuel T
@@ -1989,6 +2013,10 @@ def modelFnF (P : Program) : Nat → Ty → KTm
     let E := intTy 8 false
     seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
   | .slice U => seq U (seqList (image P U) (sliceRange P.usize (image P U)) (.bound 0))
+  | T'@(.tuple _ []) =>
+    match k with
+    | k + 1 => (composedModel P (modelFnF P k) T').getD (structural T')
+    | _ => structural T'
   | T'@(.named n ts _) =>
     match k, P.structs.find? (·.name == n) with
     -- a struct's own model: its definition at the type arguments' logical
@@ -2054,8 +2082,10 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
 interface is at its associated types: the variables of each, or, where the
 bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
+  -- A bound on an earlier parameter may use a later parameter's model.
+  (P.scope.flatMap fun a => typeVarContext a.name) ++
   P.scope.flatMap fun a =>
-    typeVarContext a.name ++ (boundSlots P a).flatMap fun (key, b) =>
+    (boundSlots P a).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name key)
@@ -2554,6 +2584,8 @@ def logic (P : Program) : Logic KTm KTy where
       | none => .unrepresented "a range of a value that is not an array or a slice"
     | _, _, .any, _ => .unrepresented "the payload of a trait value"
   len
+    | .array _ (.word x _), _ => .var x
+    | .array _ (.lit n), _ => intConst n P.usize false
     | T@(.slice _), t | T@(.str), t =>
       match seqParts P T with
       | some (E, R, _, _) =>
@@ -2565,9 +2597,7 @@ def logic (P : Program) : Logic KTm KTy where
     match seqParts P T with
     | some (E, R, _, _) => listLen E (seqList E R t)
     | none => .unrepresented "the length of text"
-  lenOf
-    | .lit n => .nat n
-    | .param n => .var n
+  lenOf := lenTm
   elem T t i h :=
     match seqParts P T with
     | some (E, R, _, n) =>
@@ -3138,8 +3168,12 @@ with the parameters of each renamed apart, unify. -/
 def Impl.overlaps (i j : Impl) : Bool :=
   let ren := j.typeParams.map fun q => (q.name, (.param (q.name ++ "'") : Ty))
   let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
-  let jHead := (j.ty :: j.args).map (·.subst ren id id)
-  i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
+  let (p, q) := match i.ty, j.ty with
+    | .array _ (.word _ _), .array _ _ => (arrayReceiver i [j.ty], j.ty)
+    | .array _ _, .array _ (.word _ _) => (i.ty, arrayReceiver j [i.ty])
+    | _, _ => (i.ty, j.ty)
+  let jHead := (q :: j.args).map (·.subst ren id id)
+  i.trait == j.trait && (unifyTys vars [] (p :: i.args) jHead).isSome
 
 /-- A signature's logical entries match another's (`core.check.trait`): the
 generic parameters, the `needs` entries and the `gives` entries pairwise,
@@ -3172,9 +3206,15 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless conv L n.ty (m.ty.subst rename) do return false
     L := L ++ [(n.name, n.ty)]
     rename := (m.name, .var n.name) :: rename
-  if let .owned T := sig.ret then
-    L := L ++ [(sig.result, K.snap T)]
-    rename := (other.result, .var sig.result) :: rename
+  rename := (other.result, .var sig.result) :: rename
+  match sig.ret with
+  | .owned T => L := L ++ [(sig.result, K.snap T)]
+  | .places cs =>
+    let T := match cs with
+      | [(_, t)] => t
+      | _ => .tuple (cs.map (·.2)) []
+    L := L ++ [(sig.result, K.snap T), (finalName sig.result, K.snap T)]
+    rename := (finalName other.result, .var (finalName sig.result)) :: rename
   for (q, r) in sig.params.zip other.params do
     if q.2.1 == .mut then
       L := L ++ [(finalName q.1, K.snap q.2.2)]
@@ -3359,7 +3399,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
       if i.traitIndices.length != t.indices.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")
       -- each index is fixed where the head stands (`implIndices`)
-      let positions : List KTm := i.traitIndices ++
+      if let .array _ (.word x w) := i.ty then
+        unless w == P.usize && i.indices.lookup x == some (.ty (intTy w false)) do
+          throw (err "core.check.trait" "an array receiver must bind its length as usize")
+      let positions : List KTm := i.traitIndices ++ (arrayIndex i [i.ty]).map Prod.fst ++
         (i.ty :: i.args).flatMap fun (p : Ty) => (indexPairs p p).map Prod.fst
       unless i.indices.all fun (e : String × KTy) => positions.contains (.var e.1) do
         throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")

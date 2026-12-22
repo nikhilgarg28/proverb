@@ -138,7 +138,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
-  | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
+  | .array _ (.word _ _) | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
@@ -596,8 +596,31 @@ def bindTypes' (params : List Kernel.TyParam) (args : List Kernel.Ty) :
 section
 variable (P : Kernel.Program)
 
+/-- A member with a length-polymorphic array receiver specializes
+on the closed receiver in addition to its ordinary type arguments.
+Only a direct array parameter in the ABI can introduce this binding. -/
+def bindMember (sig : FnSig KTm KTy) (args : List Kernel.Ty) :
+    Except String (List (String × Kernel.Ty)) := do
+  if args.length == sig.typeParams.length + 1 then
+    let (_, _, .array _ (.word x _)) :: _ := sig.params
+      | throw (unsupported "a missing array receiver")
+    let some (t@(.array _ (.lit _))) := args.getLast?
+      | throw (unsupported "an open array receiver")
+    if !(sig.generic.any (·.1 == x)) || sig.typeParams.any (·.name == x) then
+      throw (unsupported "an invalid array length binder")
+    return (x, t) :: (← bindTypes' sig.typeParams args.dropLast)
+  bindTypes' sig.typeParams args
+
+def closeReceiver (t : Kernel.Ty) (s : List (String × Kernel.Ty)) : Kernel.Ty :=
+  match t with
+  | .array e (.word x _) =>
+    match s.lookup x with
+    | some (.array _ (.lit n)) => .array e (.lit n)
+    | _ => t
+  | _ => t
+
 def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
-  return normTy { P with scope := (← get).scope } (t.subst (← get).types id id)
+  return normTy { P with scope := (← get).scope } ((closeReceiver t (← get).types).subst (← get).types id id)
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -769,7 +792,7 @@ def mentionsParam : Kernel.Ty → Bool :=
 ordinary logical index. -/
 def hasOpenLength (sig : FnSig KTm KTy) : Bool :=
   let depends := anyComponent fun
-    | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
+    | .array _ (.word name _) | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
     | _ => false
   !sig.generic.isEmpty && (sig.params.any (fun (_, _, t) => depends t) ||
     match sig.ret with
@@ -784,7 +807,7 @@ partial def tyKey : Kernel.Ty → String
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
   | .array t (.lit n) => s!"array ({tyKey t}) {n}"
-  | .array t (.param n) => s!"array ({tyKey t}) {n}"
+  | .array t (.word n _) | .array t (.param n) => s!"array ({tyKey t}) {n}"
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -839,7 +862,10 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
   | some g =>
     let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
       | throw (unsupported "an implementation parameter its head does not fix")
-    pure (g, ps ++ types)
+    let extra := match i.ty with
+      | .array _ (.word _ _) => [recv]
+      | _ => []
+    pure (g, ps ++ types ++ extra)
   | none =>
     let some g := (← traitDecl P I).defaults.lookup m
       | throw (unsupported "a member its implementation does not name")
@@ -917,6 +943,13 @@ def returnsSlice : Result KTm KTy → Bool
   | .places cs => cs.any fun e => (e.2 matches .slice _)
   | _ => false
 
+-- The shared table ABI has entries only for members with owned results.
+def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
+  sig.typeParams.any fun p => (boundTables P p).any fun family =>
+    match runtimeMembers P family with
+    | .ok members => members.any fun m => (m.2.ret matches .places _)
+    | .error _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`). A declaration without a body has only its declared
 ABI, so there is no shared definition to call. Intrinsics lower directly.
@@ -932,7 +965,7 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    else if hasOpenLength sig || hasAccessorTable P sig || returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1655,7 +1688,7 @@ the type parameters `scope` of a shared body. -/
 def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
     (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy { P with scope } (t.subst types id id)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } ((closeReceiver t types).subst types id id)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1718,7 +1751,7 @@ def target (f : Target KTm KTy) :
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
-  let s ← liftE (bindTypes sig.typeParams types)
+  let s ← liftE (bindMember sig types)
   let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))
 
@@ -2449,8 +2482,10 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
   | .len p => do
-    let .whole path _ ← place P p
+    let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")
+    if let .array _ (.lit n) := source then
+      return some (.use (← liftM (wordC n)))
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
   | .replace p o => do
@@ -3100,7 +3135,7 @@ def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)
 def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered := do
   let some sig := runtimeSig P inst.name
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
-  let s ← bindTypes sig.typeParams inst.types
+  let s ← bindMember sig inst.types
   let (params, ret) := closeSig P sig s
   let go : FxM (List (Nat × IMode) × RTy × Option IStmt) := do
     let mut out := []

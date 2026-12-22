@@ -1,0 +1,67 @@
+fn swap_case(
+    lo: usize,
+    hi: usize,
+    p: u32,
+    q: u32,
+    r: u32,
+    s: u32,
+    t: u32,
+    u: u32,
+    v: u32,
+    w: u32,
+    x: u32,
+    y: u32,
+) -> bool {
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    let mut b = [17u32, 19u32, 23u32, 29u32, 31u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > 5 {
+        return false;
+    }
+    {
+        let first = &mut a[lo..hi];
+        let second = &mut b[lo..hi];
+        if first.len() != second.len() {
+            return false;
+        }
+        swap_with_slice(&mut first, &mut second);
+    }
+    a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t && b[0] == u && b[1] == v
+        && b[2] == w
+        && b[3] == x
+        && b[4] == y
+}
+
+fn rotation_case(
+    lo: usize,
+    hi: usize,
+    k: usize,
+    left: bool,
+    p: u32,
+    q: u32,
+    r: u32,
+    s: u32,
+    t: u32,
+) -> bool {
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > 5 {
+        return false;
+    }
+    {
+        let range = &mut a[lo..hi];
+        if k > range.len() {
+            return false;
+        }
+        if left {
+            rotate_left(&mut range, k);
+        } else {
+            rotate_right(&mut range, k);
+        }
+    }
+    a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
+}

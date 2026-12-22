@@ -99,6 +99,13 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
+  -- A generic iterator item can pair a position with an element whose
+  -- own model differs from its representation. Check both field orders.
+  let wrapped := { base with structs := [ownWrap], definitions := wrapModelDef :: base.definitions }
+  for item in ([.tuple [u8, wrapOf u8], .tuple [wrapOf u8, u8]] : List Ty) do
+    if let .error e := typeOfIn wrapped [] (modelFn wrapped item) then
+      IO.println s!"FAIL tuple containing an own model: {e}"
+      bad := bad + 1
   -- A nested shared loan keeps each original place in the overlap check.
   -- The postcondition observes the second leaf inside the first component.
   let nested : Sig := { params := [("t", .shr, .tuple [boolPair, .bool])], ret := .owned .bool

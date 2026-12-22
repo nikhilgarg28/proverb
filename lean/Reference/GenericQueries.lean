@@ -45,7 +45,7 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .tuple ts =>
     require (.tuple ts.length)
     return .apply (tupleName ts.length) (← ts.mapM (encode traitScope)) []
-  | .array t (some n) => return .array (← encode traitScope t) n
+  | .array t (some (.lit n)) => return .array (← encode traitScope t) n
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r false =>
@@ -425,7 +425,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     return .fnPtr params (← decode traitScope r) false
   | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
   | .slice u => return .slice (← decode traitScope u)
-  | .array u n => return .array (← decode traitScope u) (some n)
+  | .array u n => return .array (← decode traitScope u) (some (.lit n))
   | .apply n args [] =>
     let args ← args.mapM (decode traitScope)
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
@@ -561,6 +561,10 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
 /-- Only overlapping heads need selection beyond inherited evidence. -/
 def qualifiedEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (goal : TraitApplication) (selectImpl : Bool) : Bool := Id.run do
+  -- A declared supertrait already supplies evidence, even when an
+  -- unrelated impl has a const parameter the full query cannot encode.
+  if let .ok inherited := methodBounds w scope declared then
+    if inherited.contains goal then return true
   let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
   if selectImpl then return (Proverb.Generics.evidence program s goal).isOk
   return Proverb.Generics.boundEvidence program s goal

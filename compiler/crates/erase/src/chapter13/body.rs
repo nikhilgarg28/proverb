@@ -542,7 +542,7 @@ impl Fx<'_, '_> {
         let Some(sig) = self.read_sig(&g) else {
             return Ok(None);
         };
-        let s = bind(&sig.type_params, &types)?;
+        let s = bind_member(sig, &types)?;
         let sig = close_sig_in(self.cx, sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
@@ -1433,13 +1433,21 @@ impl Fx<'_, '_> {
                 None => return Err(unsupported("an array of logical values")),
             },
             c::RVal::Len { p } => {
-                let PlaceL::Whole(path, _) = self.place(p)? else {
+                let PlaceL::Whole(path, source) = self.place(p)? else {
                     return Err(unsupported("the length of a place that is not whole"));
                 };
                 let Ty::Int { width, .. } = t else {
                     return Err(unsupported("a length that is not an integer"));
                 };
-                Some(Value::Len(path.clone(), *width))
+                if let Ty::Array {
+                    len: c::Len::Lit { n },
+                    ..
+                } = source
+                {
+                    Some(Value::Use(self.cx.usize_const(n)))
+                } else {
+                    Some(Value::Len(path.clone(), *width))
+                }
             }
             // `core.check.replace`: `o` first, then the old cells out and
             // `o`'s in.
@@ -2145,6 +2153,17 @@ pub(crate) fn member_fn(
             .collect::<Option<Vec<Ty>>>()
             .ok_or_else(|| unsupported("an implementation parameter its head does not fix"))?;
         all.extend(types);
+        // Include the closed receiver in the instance key: two array
+        // lengths with the same element type have distinct layouts.
+        if matches!(
+            i.ty,
+            Ty::Array {
+                len: c::Len::Word { .. },
+                ..
+            }
+        ) {
+            all.push(recv.clone());
+        }
         return Ok((g.clone(), all));
     }
     let decl = trait_decl(cx, r#trait)?;
@@ -2153,6 +2172,45 @@ pub(crate) fn member_fn(
     let mut all = args.to_vec();
     all.extend(types);
     Ok((g.clone(), all))
+}
+
+/// The receiver fixes the length of a direct array parameter. It is
+/// carried after the ordinary type arguments (Erase.bindMember).
+fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
+    if args.len() != sig.type_params.len() + 1 {
+        return bind(&sig.type_params, args);
+    }
+    let Some((
+        _,
+        (
+            _,
+            Ty::Array {
+                len: c::Len::Word { name, .. },
+                ..
+            },
+        ),
+    )) = sig.params.first()
+    else {
+        return Err(unsupported("a missing array receiver"));
+    };
+    let Some((
+        actual @ Ty::Array {
+            len: c::Len::Lit { .. },
+            ..
+        },
+        types,
+    )) = args.split_last()
+    else {
+        return Err(unsupported("an open array receiver"));
+    };
+    if !sig.generic.iter().any(|(x, _)| x == name)
+        || sig.type_params.iter().any(|p| p.name == *name)
+    {
+        return Err(unsupported("an invalid array length binder"));
+    }
+    let mut subst = bind(&sig.type_params, types)?;
+    subst.push((name.clone(), actual.clone()));
+    Ok(subst)
 }
 
 pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst) -> c::FnSig {
@@ -2380,7 +2438,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    let s = bind(&sig.type_params, &inst.types)?;
+    let s = bind_member(sig, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
@@ -2507,7 +2565,12 @@ impl Fx<'_, '_> {
         {
             return Err(invalid());
         }
-        let pointer = RTy::Ptr(Box::new(self.rty(pointee)?));
+        let slice = matches!(pointee, Ty::Slice { .. });
+        let pointer = if slice {
+            self.rty(pointee)?
+        } else {
+            RTy::Ptr(Box::new(self.rty(pointee)?))
+        };
         let mut fields = vec![];
         for (_, ty) in self.cx.struct_fields(reference)? {
             let field = self.rty(&ty)?;
@@ -2534,7 +2597,12 @@ impl Fx<'_, '_> {
             Operand::Read(arg.field(0))
         } else if entered {
             // `(Ref { pointer }, Alive)`: the pair keeps the reference alone.
-            self.emit(Stmt::Assign(ptr.clone(), Value::Address(arg)));
+            let address = if slice {
+                Value::Use(Operand::Read(arg))
+            } else {
+                Value::Address(arg)
+            };
+            self.emit(Stmt::Assign(ptr.clone(), address));
             let ref_rt = self.rty(reference)?;
             let ref_id = self.type_id(ref_rt.clone());
             let r = Place::local(self.temp(ref_rt));

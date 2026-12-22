@@ -311,3 +311,443 @@ fn main() -> u32 {
 "#;
     source::compare(text, "returns 42", false);
 }
+
+#[test]
+fn quantified_scan_bound_is_checked_on_entry_and_after_each_step() {
+    let walk = r#"
+fn walk(s: &[u32]) -> (end: usize)
+    gives(@(end === s.len()), @(forall |j: Nat| j < end ==> j < s.len()))
+{
+    let mut i = 0usize;
+    let mut le: @(i <= s.len()) = _;
+    let mut bounded: @(forall |j: Nat| j < i ==> j < s.len()) = |_j, _h| _;
+    while i < s.len() {
+        i += 1;
+        le = _;
+        bounded = |_j, _h| _;
+    }
+    i
+}
+"#;
+    let report = proverb_testkit::litmus::report(walk);
+    assert_eq!(report.all().count(), 0);
+
+    // Initially zero is a lower bound for every index. One is not.
+    let changed = r#"
+fn step(n: usize) {
+    let mut i = 0usize;
+    let mut ok: @(forall |j: Nat| j < n ==> i <= j) = |_j, _h| _;
+    i = 1;
+    ok = |_j, _h| _;
+}
+"#;
+    for bad in [changed.to_owned(), changed.replace("0usize", "1usize")] {
+        let report = proverb_testkit::litmus::report(&bad);
+        assert!(report.all().any(|e| e.code == "P0312"));
+    }
+}
+
+#[test]
+fn indexed_proofs_keep_the_bounds_inside_the_quantifier() {
+    let law = r#"
+fn law(s: &[u32]) {
+    let proof: @(forall |j: Nat| j < s.len() ==> s[j] === s[j]) = |_j, _bound| _;
+}
+"#;
+    let report = proverb_testkit::litmus::report(law);
+    assert_eq!(report.all().count(), 0);
+    for bad in [
+        law.replace("j < s.len()", "j <= s.len()"),
+        law.replace("=== s[j]", "=== s[j + 1]"),
+        law.replace("=== s[j]", "=== 7"),
+    ] {
+        let report = proverb_testkit::litmus::report(&bad);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(codes.contains(&"P0312"), "{bad}: {codes:?}");
+    }
+}
+
+#[test]
+fn indexed_proofs_survive_the_loop_head() {
+    let walk = r#"
+fn walk(s: &[u32]) -> (end: usize)
+    gives(@(end === s.len()), @(forall |j: Nat| j < s.len() ==> s[j] === s[j]))
+{
+    let mut i = 0usize;
+    let mut le: @(i <= s.len()) = _;
+    let mut bounded: @(forall |j: Nat| j < s.len() ==> s[j] === s[j]) = |_j, _h| _;
+    while i < s.len() {
+        i += 1;
+        le = _;
+        bounded = |_j, _h| _;
+    }
+    i
+}
+"#;
+    let report = proverb_testkit::litmus::report(walk);
+    assert_eq!(report.all().count(), 0);
+    let two = r#"
+fn law(s: &[u32]) {
+    let p: @(forall |j: Nat, k: Nat| j < s.len() ==> k < s.len() ==>
+        s[j] === s[j] && s[k] === s[k]) = |_j, _k, _a, _b| _;
+}
+"#;
+    let report = proverb_testkit::litmus::report(two);
+    assert_eq!(report.all().count(), 0);
+    let bad = two.replace("s[k] === s[k]", "s[k] === s[j]");
+    let report = proverb_testkit::litmus::report(&bad);
+    assert!(report.all().any(|e| e.code == "P0312"));
+}
+
+#[test]
+fn raw_writes_do_not_supply_read_proofs() {
+    use proverb_testkit::litmus;
+    let write = r#"
+fn write(s: &mut [u32], i: usize, j: usize, value: u32)
+    needs(@(j < s.len()), @(i < s.len()), @(j < i))
+{
+    let saved = s[j];
+    s[i] = value;
+    let _length: @(j < s.len()) = _;
+}
+"#;
+    assert_eq!(litmus::report(write).all().count(), 0);
+    for claim in ["s[i] === value", "s[j] === saved"] {
+        let bare = write.replace("_length: @(j < s.len())", &format!("_read: @({claim})"));
+        assert!(
+            litmus::report(&bare).all().any(|e| e.code == "P0312"),
+            "{bare}"
+        );
+    }
+}
+
+#[test]
+fn accessor_release_evidence_is_checked_at_the_future_snapshot() {
+    use proverb_testkit::litmus;
+    let good = r#"
+logic fn refl<X: Logical + Copy>(x: X) -> @(x === x) { _ }
+fn pass<T>(s: &mut T) -> (r: &mut T)
+    gives(@(snap!(final!(s)) === snap!(final!(r))))
+{
+    s # (|x: Snap<T>| refl(x))
+}
+"#;
+    assert_eq!(litmus::report(good).all().count(), 0);
+    // Both original and future values have the right carrier. Ignoring
+    // the proof or applying it at entry would accept this stale proof.
+    let stale = good
+        .replace("s #", "let initial: Snap<T> = snap!(s); s #")
+        .replace("refl(x)", "refl(initial)");
+    assert!(litmus::report(&stale).all().any(|e| e.code == "P0312"));
+    let wrong = good.replace("|x: Snap<T>|", "|x: Nat|");
+    assert!(litmus::report(&wrong).all().count() > 0);
+}
+
+#[test]
+fn release_proof_uses_mutable_components_in_result_order() {
+    use proverb_testkit::litmus;
+    let pair = r#"
+logic fn refl<X: Logical + Copy>(x: X) -> @(x === x) { _ }
+fn pair<T>(s: &mut T, t: &mut T) -> (a: &mut T, b: &mut T)
+    gives(@(snap!(final!(s)) === snap!(final!(a))), @(snap!(final!(t)) === snap!(final!(b))))
+{
+    (s, t) # (|x: Snap<T>, _y: Snap<T>| refl(x), |_x: Snap<T>, y: Snap<T>| refl(y))
+}
+"#;
+    assert_eq!(litmus::report(pair).all().count(), 0);
+    let crossed = pair.replace(
+        "_x: Snap<T>, y: Snap<T>| refl(y)",
+        "x: Snap<T>, _y: Snap<T>| refl(x)",
+    );
+    assert!(litmus::report(&crossed).all().any(|e| e.code == "P0312"));
+    let short = pair.replace(", _y: Snap<T>", "");
+    assert!(litmus::report(&short).all().count() > 0);
+}
+
+#[test]
+fn explicit_model_application_uses_the_runtime_type_model() {
+    use proverb_testkit::litmus;
+    let source = r#"
+use std::logical::Model;
+logic fn refl<X: Logical + Copy>(x: X) -> @(x === x) { _ }
+fn pass<T: Model>(s: &mut T) -> (r: &mut T)
+    gives(@(final!(s) === final!(r)))
+{
+    s # (|x: Snap<T>| refl(T::model(x)))
+}
+"#;
+    assert_eq!(litmus::report(source).all().count(), 0);
+    let wrong = source.replace("refl(T::model(x))", "refl(x)");
+    assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+}
+
+#[test]
+fn later_guarantees_can_pass_earlier_bounds_as_proofs() {
+    use proverb_testkit::litmus;
+    let source = r#"
+logic fn observe(i: Nat, h: @(i < 1)) -> Nat { i }
+fn zero() -> (v: usize)
+    gives(b: @(v < 1), @(observe(v, b) === observe(v, b)))
+{
+    0
+}
+"#;
+    let report = litmus::report(source);
+    assert_eq!(report.all().count(), 0);
+    let out_of_bounds = source.replace("    0", "    1");
+    let report = litmus::report(&out_of_bounds);
+    assert!(report.all().any(|error| error.code == "P0312"));
+    let invalid = source.replace("    0", "    let leaked = b; 0");
+    let report = litmus::report(&invalid);
+    assert!(report.all().any(|error| error.code == "P0100"));
+}
+
+#[test]
+fn accessor_return_uses_the_written_proof_and_keeps_the_place() {
+    use proverb_testkit::litmus;
+    let source = r#"
+fn share(n: &u32) -> (r: &u32)
+    needs(h: @(n > 0), weak: @(n < 100))
+    gives(g: @(r > 0))
+{
+    n # {g: h}
+}
+"#;
+    assert_eq!(litmus::report(source).all().count(), 0);
+    // The correct proof is still in scope. Ignoring the explicit
+    // evidence and solving a fresh hole would incorrectly accept this.
+    let wrong = source.replace("{g: h}", "{g: weak}");
+    assert!(litmus::report(&wrong).all().any(|e| e.code == "P0312"));
+}
+
+#[test]
+fn restated_accessor_passes_the_loan_and_final_result_through_the_trait() {
+    use proverb_testkit::litmus;
+    let source = r#"
+trait Gate {
+    logic fn permits(n: Nat) -> Prop;
+    fn borrow(&self, x: &mut u32) -> (r: &mut u32)
+        needs(@(Self::permits(x)))
+        gives(@(r === x), @(final!(r) === final!(x)));
+}
+struct Permit {}
+impl Gate for Permit {
+    logic fn permits(n: Nat) -> Prop { n > 0 }
+    fn borrow(&self, x: &mut u32) -> (cell: &mut u32)
+        needs(@(x > 0))
+        gives(@(cell === x), @(final!(cell) === final!(x))) { x }
+}
+fn forward<G: Gate>(g: &G, x: &mut u32) -> (r: &mut u32)
+    needs(@(G::permits(x)))
+    gives(@(r === x), @(final!(r) === final!(x))) { g.borrow(&mut x) }
+"#;
+    assert_eq!(litmus::report(source).all().count(), 0);
+    let stale = source.replace("final!(cell) === final!(x)", "final!(cell) === x");
+    assert!(litmus::report(&stale).all().any(|e| e.code == "P0200"));
+}
+
+#[test]
+fn dependent_quantifier_types_the_proof_before_its_use() {
+    use proverb_testkit::litmus;
+    let source = r#"
+logic fn observe(i: Nat, h: @(i < 1)) -> Nat { i }
+logic fn reflexive(i: Nat) -> @(forall |h: @(i < 1)| observe(i, h) === observe(i, h)) {
+    |_h| _
+}
+"#;
+    assert_eq!(litmus::report(source).all().count(), 0);
+    let unused = "logic fn unused(p: Prop) -> Prop { forall |h: @p| p }";
+    assert!(litmus::report(unused).all().any(|e| e.code == "P0300"));
+}
+
+#[test]
+fn const_array_members_specialize_per_receiver_length() {
+    let text = r#"
+trait Size {
+    fn size(&self) -> usize;
+}
+impl<T, const N: usize> Size for [T; N] {
+    fn size(&self) -> usize { self.len() }
+}
+fn main() -> u32 {
+    let e: [u32; 0] = [];
+    let a = [0u32; 42];
+    if <[u32; 0] as Size>::size(&e) == 0 && <[u32; 42] as Size>::size(&a) == 42 { 42 } else { 0 }
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn array_members_yield_shared_and_mutable_full_views() {
+    let text = r#"
+trait View<T> {
+    fn view(&self) -> &[T];
+    fn view_mut(&mut self) -> &mut [T];
+}
+impl<T, const N: usize> View<T> for [T; N] {
+    fn view(&self) -> &[T] { &self[..] }
+    fn view_mut(&mut self) -> &mut [T] { &mut self[..] }
+}
+fn main() -> u32 needs(Abort) {
+    let mut a = [0u32, 2u32];
+    {
+        let v = &mut <[u32; 2] as View<u32>>::view_mut(&mut a);
+        assert(v.len() == 2);
+        v[1] = 42;
+    }
+    let w = &<[u32; 2] as View<u32>>::view(&a);
+    assert(w.len() == 2);
+    w[1]
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn const_array_trait_keeps_type_arguments_separate_from_length() {
+    let text = r#"
+trait Pick<T> {
+    fn pick(&self, value: T) -> (r: T) gives(@(r === value));
+}
+impl<T, const N: usize> Pick<T> for [T; N] {
+    fn pick(&self, value: T) -> (r: T) gives(@(r === value)) { value }
+}
+fn main() -> u32 {
+    let a: [u32; 0] = [];
+    let b = [0u32, 1u32];
+    let n = <[u32; 0] as Pick<u32>>::pick(&a, 42);
+    <[u32; 2] as Pick<u32>>::pick(&b, n)
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn const_array_parameters_are_rigid_and_overlap_fixed_heads() {
+    for (text, code) in [
+        (
+            r#"fn bad<T, const N:usize, const M:usize>(a: &[T;N]) -> &[T;M] { a }"#,
+            "P0200",
+        ),
+        (
+            r#"
+trait Code { fn value(&self) -> u32; }
+impl<T, const N: usize> Code for [T; N] { fn value(&self) -> u32 { 1 } }
+impl<T> Code for [T; 2] { fn value(&self) -> u32 { 2 } }
+"#,
+            "P0235",
+        ),
+        (
+            r#"
+trait Read { type Element; fn read(&self, i: usize) -> &Self::Element; }
+impl<T, const N: usize> Read for [T; N] {
+ type Element = T;
+ fn read(&self, i: usize) -> &Self::Element { &self[i] }
+}
+"#,
+            "P0312",
+        ),
+    ] {
+        let report = proverb_testkit::litmus::report(text);
+        assert!(
+            report.all().any(|e| e.code == code),
+            "{text} should fail with {code}"
+        );
+    }
+}
+
+#[test]
+fn accessor_bounds_use_a_concrete_abi_for_place_results() {
+    let text = r#"
+trait Cell {
+    fn cell(&self) -> &u32;
+    fn cell_mut(&mut self) -> &mut u32;
+}
+impl Cell for [u32; 1] {
+    fn cell(&self) -> &u32 { &self[0] }
+    fn cell_mut(&mut self) -> &mut u32 { &mut self[0] }
+}
+fn shared<T: Cell>(x: &T) -> &u32 { x.cell() }
+fn exclusive<T: Cell>(x: &mut T) -> &mut u32 { x.cell_mut() }
+fn main() -> u32 {
+    let mut a = [0u32];
+    exclusive(&mut a) = 42;
+    shared(&a)
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn index_loan_keeps_the_entry_index() {
+    source::compare(
+        r#"
+fn main() -> u32 {
+    let mut a = [0u32, 1u32];
+    let mut i = 0usize;
+    {
+        let x = &mut a[i];
+        i = 1;
+        x = 42;
+    }
+    a[0]
+}
+"#,
+        "returns 42",
+        false,
+    );
+}
+
+#[test]
+fn bracket_proof_checks_the_borrowed_index() {
+    let accessors = r#"
+fn shared<T: ?Discard>(s: &[T], i: usize) -> &T
+    needs(h: @(i < s.len())) { &(s[i] by h) }
+fn writable<T: ?Discard>(s: &mut [T], i: usize) -> &mut T
+    needs(h: @(i < s.len())) { &mut (s[i] by h) }
+"#;
+    let report = proverb_testkit::litmus::report(accessors);
+    assert_eq!(report.all().count(), 0);
+    let wrong = accessors.replace("i < s.len()", "0 < s.len()");
+    let report = proverb_testkit::litmus::report(&wrong);
+    assert!(report.all().any(|e| e.code == "P0312"));
+}
+
+#[test]
+fn distinct_indices_prove_separation_and_restore_both_elements() {
+    let program = r#"
+fn two<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
+    needs(@(i < s.len()), @(j < s.len()), @(!(i === j)))
+    gives(@(a === s[i]), @(b === s[j]),
+        @(final!(s) === s.update(i, final!(a)).update(j, final!(b))))
+{
+    (s[i], s[j])
+}
+fn main() -> u32 {
+    let mut a = [0u32, 1u32];
+    {
+        let s = &mut a[..];
+        if 1usize < s.len() {
+            let (x, y) = &mut two(&mut s, 0, 1);
+            x = 41;
+            y = 42;
+        }
+    }
+    if a[0] != 41 { return 0; }
+    a[1]
+}
+"#;
+    source::compare(program, "returns 42", false);
+    let accessor = program.split("fn main").next().unwrap();
+    for (bad, expected) in [
+        (accessor.replace(", @(!(i === j))", ""), "P0307"),
+        (accessor.replace("!(i === j)", "!(i === 0)"), "P0307"),
+        (accessor.replace("(s[i], s[j])", "(s[i], s[i])"), "P0307"),
+        (accessor.replace("final!(b)", "final!(a)"), "P0312"),
+    ] {
+        let report = proverb_testkit::litmus::report(&bad);
+        let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(codes.contains(&expected), "{bad}: {codes:?}");
+    }
+}

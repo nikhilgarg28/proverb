@@ -40,7 +40,7 @@ fn store_independent(ty: &c::Ty) -> bool {
     !super::ty::any_component(ty, &|t| match t {
         Ty::Named { indices, .. } | Ty::Assoc { indices, .. } => !indices.is_empty(),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
-        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. }),
+        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. } | c::Len::Word { .. }),
         Ty::Int { .. }
         | Ty::Bool
         | Ty::Char

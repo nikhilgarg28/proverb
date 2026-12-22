@@ -4,8 +4,9 @@ use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Std, Store, Ty};
 
 /// Resolve only by the complete head. The implementation being checked
-/// and a required supertrait with identical binders share a parameter
-/// space. No other generic head can be used without a substitution.
+/// may be generic in its own parameter space. A sibling implementing a
+/// supertrait with the same head can use the same parameter positions.
+/// Never infer a substitution from the names of generic parameters.
 fn exact<'a>(
     sigs: &'a Sigs,
     own: Option<ImplId>,
@@ -16,15 +17,34 @@ fn exact<'a>(
     let impls = sigs.impls.unrecorded();
     let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
         let imp = &impls[i.0 as usize];
-        if imp.self_ty != receiver || imp.interface_args.as_deref() != Some(arguments) {
-            return None;
-        }
-        (imp.generics.is_empty()
-            || own == Some(i)
-            || (arguments.is_empty()
-                && own.is_some_and(|current| {
-                    exact_supertrait(sigs, &impls[current.0 as usize], id, imp)
-                })))
+        let same_head = || {
+            let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
+                return false;
+            };
+            // Only direct supertraits, with the same arguments and no
+            // additional obligations, are eligible for identity substitution.
+            owner.self_ty == receiver
+                && owner.interface_args == imp.interface_args
+                && owner.generics.len() == imp.generics.len()
+                && imp.bounds.is_empty()
+                && imp.equalities.is_empty()
+                && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
+                    matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
+                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                })
+                && owner.application().and_then(|a| sigs.traits.get(&a.interface))
+                    .is_some_and(|tr| tr.bounds.iter().any(|b| {
+                        b.interface == id
+                            && matches!(sigs.interner.global_kind(b.receiver), Kind::Param(0))
+                            && b.arguments.len() == arguments.len()
+                            && b.arguments.iter().enumerate().all(|(k, &arg)|
+                                matches!(sigs.interner.global_kind(arg), Kind::Param(i) if i as usize == k + 1))
+                    }))
+        };
+        (imp.self_ty == receiver
+            && imp.interface_args.as_deref() == Some(arguments)
+            && (imp.generics.is_empty() || own == Some(i) || same_head() || (arguments.is_empty() && own.is_some_and(|current| exact_supertrait(sigs, &impls[current.0 as usize], id, imp)))))
         .then_some(imp)
     });
     let found = matches.next()?;

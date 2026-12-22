@@ -1144,7 +1144,11 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
-    need T.unsized (err "core.check.len" "not a slice or text")
+    let sized := match T with
+      | .array _ (.lit n) => decide (n < 2^D.usize)
+      | .array _ (.word _ w) => w == D.usize
+      | _ => false
+    need (T.unsized || sized) (err "core.check.len" "not a slice, array of known size or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (.int D.usize false true, K.len T t, S)
   | .replace p o => do
@@ -1334,8 +1338,13 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
         | .stat _ => true)
       (err "core.any.exit" "a place of a trait value opened with read access is returned by &mut")
     let (ts, rps, hs) ← yields sig S ps cs
+    let provenApart := fun a b =>
+      match placeSep K a b with
+      | some (.given P) => S.logic.any fun x => O.hasType S.logic (K.var x.1) P
+      | _ => false
     -- coexisting yielded places, one of them exclusive, are apart
     need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q || rp.adjacentRanges q ||
+      provenApart rp q || provenApart q rp ||
       match rp.elementRange q with
       | some (i, lo, hi) => O.same S.logic i hi || (K.nextIndex i).any (fun j => O.same S.logic j lo)
       | none => false)

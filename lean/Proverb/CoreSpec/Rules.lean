@@ -743,6 +743,8 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
       Yields S ps cs ts rps hs →
       (∀ q ∈ rps, ex = true ∨ q.2 = true →
         PlaceSep K rp q.1 .disjoint ∨ rp.adjacentRanges q.1 = true ∨
+        (∃ P x, x ∈ S.logic ∧ K.hasType S.logic (K.var x.1) P ∧
+          (PlaceSep K rp q.1 (.given P) ∨ PlaceSep K q.1 rp (.given P))) ∨
         (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
           (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)

@@ -1,0 +1,168 @@
+fn paint(s: &mut [u32], mid: usize) -> bool {
+    if mid > s.len() {
+        return false;
+    }
+    let (a, b) = &mut split_at_mut(&mut s, mid);
+    if 0 < a.len() {
+        let i = a.len() - 1;
+        let x = &mut last_mut(&mut a, i);
+        x = 41;
+    }
+    if 0 < b.len() {
+        let y = &mut first_mut(&mut b);
+        y = 42;
+    }
+    true
+}
+
+fn run_cut(
+    lo: usize,
+    hi: usize,
+    mid: usize,
+    valid: bool,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > 5 {
+        return false;
+    }
+    if paint(&mut data[lo..hi], mid) != valid {
+        return false;
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+// This caller can retain the precise result after releasing the element.
+fn through_loan<T>(s: &mut [T], i: usize, x: T)
+    needs(@(i < s.len()))
+    gives(
+        @(final!(s) === s.update(i, x)),
+        @(final!(s).len() === s.len()),
+        @(final!(s)[i] === x),
+        @(forall |j: Nat| j < s.len() ==> !(j === i) ==> final!(s)[j] === s[j]),
+    )
+{
+    let y = &mut at_mut(&mut s, i);
+    y = x;
+}
+
+fn endpoints(a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if s.len() == 0 {
+            return false;
+        }
+        let (head, tail) = &mut split_first_mut(&mut s);
+        head = 51;
+        if 0 < tail.len() {
+            tail[0] = 52;
+        }
+    }
+    {
+        let s = &mut data[1..4];
+        if s.len() == 0 {
+            return false;
+        }
+        let i = last_index(&s);
+        let (end, rest) = &mut split_last_mut(&mut s, i);
+        end = 53;
+        if 0 < rest.len() {
+            rest[rest.len() - 1] = 54;
+        }
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+fn indexed(i: usize, old: u32, ok: bool, a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if i < s.len() {
+            if replace(&mut s, i, 61) != old {
+                return false;
+            }
+            if i >= s.len() {
+                return false;
+            }
+            if s[i] != 61 {
+                return false;
+            }
+            set(&mut s, i, 62);
+            if i >= s.len() {
+                return false;
+            }
+            if s[i] != 62 {
+                return false;
+            }
+            through_loan(&mut s, i, 62);
+        }
+        if try_set(&mut s, i, 63) != ok {
+            return false;
+        }
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+fn exchange(i: usize, j: usize, a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if i >= s.len() {
+            return false;
+        }
+        if j >= s.len() {
+            return false;
+        }
+        swap(&mut s, i, j);
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
+
+// Two writes distinguish the value at release from the intermediate value.
+fn edit<T: Copy>(s: &mut [T], i: usize, j: usize, first: T, last: T) -> (old: T)
+    needs(@(i < s.len()), @(j < s.len()), @(!(j === i)))
+    gives(
+        @(old === s[i]),
+        @(final!(s).len() === s.len()),
+        @(final!(s)[i] === last),
+        @(final!(s)[j] === s[j]),
+    )
+{
+    let cell = &mut at_mut_preserving<T, j>(&mut s, i);
+    let old = cell;
+    cell = first;
+    cell = last;
+    old
+}
+
+fn watched(i: usize, j: usize, old: u32, a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
+    let mut data = [97u32, 11u32, 22u32, 33u32, 99u32];
+    {
+        let s = &mut data[1..4];
+        if i >= s.len() {
+            return false;
+        }
+        if j >= s.len() {
+            return false;
+        }
+        if j == i {
+            return false;
+        }
+        let saved = s[j];
+        if edit(&mut s, i, j, 71, 72) != old {
+            return false;
+        }
+        if s[j] != saved {
+            return false;
+        }
+    }
+    data[0] == a && data[1] == b && data[2] == c && data[3] == d && data[4] == e
+}
