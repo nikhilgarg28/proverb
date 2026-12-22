@@ -210,3 +210,23 @@ fn forward_selection<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
 {
     select_nth_unstable(&mut s, i)
 }
+
+use std::clone::Clone;
+use std::iter::Produce;
+
+fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+{
+    clone_from_slice(&mut s, &src)
+}
+
+fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: &mut F)
+    needs(&F::Needs)
+    gives(@(final!(s).len() === s.len()))
+{
+    fill_with(&mut s, &mut f)
+}

@@ -301,6 +301,17 @@ fn release_prefix<T: ?Discard>(s: &mut [T], cut: usize) -> (x: &mut [T])
 """
 
 REJECT = [
+    """use std::clone::Clone;
+    fn shorter<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <= src.len())) {
+        clone_from_slice(&mut s, &src);
+    }""",
+    """use std::iter::Produce;
+    fn unchanged<F: Produce<Output = u32>>(s: &mut [u32], f: &mut F)
+        needs(&F::Needs)
+        gives(@(final!(s) === s))
+    {
+        fill_with(&mut s, &mut f);
+    }""",
     """fn out_of_range(s: &mut [u32], i: usize) needs(@(i <= s.len())) {
         let (a,x,b) = &mut select_nth_unstable(&mut s, i);
     }""",
@@ -524,11 +535,11 @@ def parity(tmp, stem="reference"):
     expected_rows = {
         "reference": 30, "mutable": 54, "views": 40, "search": 76,
         "updates": 42, "traversal": 49, "permutations": 159,
-        "overlap": 91, "fixed": 21, "ordering": 102, "selection": 90, "disjoint": 111,
+        "overlap": 91, "fixed": 21, "ordering": 102, "selection": 90, "generated": 21, "disjoint": 111,
     }
     if len(rows) != expected_rows[stem]:
         sys.exit(f"incomplete Rust matrix for {stem}")
-    if stem in ("search", "permutations", "overlap", "fixed", "ordering", "selection", "disjoint"):
+    if stem in ("search", "permutations", "overlap", "fixed", "ordering", "selection", "generated", "disjoint"):
         program = (ROOT / f"std/slice/{stem}.prvb.in").read_text()
         program += "\nfn main() -> u32 {\n"
         cases = [row.split(maxsplit=1) for row in rows]
@@ -564,6 +575,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, program in [
         ("Disjoint mutable access", IMPORT + "\n" + parity(tmp, "disjoint")),
         ("Mutable selection", IMPORT + "\n" + parity(tmp, "selection")),
+        ("Generated and cloned values", IMPORT + "\n" + parity(tmp, "generated")),
         ("Ordering and search", IMPORT + "\n" + parity(tmp, "ordering")),
         ("Fixed widths", IMPORT + "\n" + parity(tmp, "fixed")),
         ("Swaps and rotations", IMPORT + "\n" + parity(tmp, "permutations")),

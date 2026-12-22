@@ -1292,25 +1292,28 @@ pub fn fill<T: Copy + Model>(s: &mut [T], value: T)
     let _all: @(forall |j: Nat| j < s.len() ==> s[j] === value) = |j, b| filled(j, _, b);
 }
 
-logic fn extend_copy<T: Logical + Copy, M: Logical + Copy>(
+// Copy preserves snapshots. Clone may produce a different snapshot with
+// the same model, which is sufficient to extend the initialized prefix.
+logic fn extend_transfer<T: Logical + Copy, M: Logical + Copy>(
     xs: List<T>,
     src: List<T>,
     i: Nat,
     f: T -> M,
     hi: @(i < length(xs)),
     si: @(i < length(src)),
+    x: T,
+    same: @(f(x) === f(read_at(src, i, si))),
     k: Nat,
     le: @(k < i + 1),
     sk: @(k < length(src)),
-    end: @(k < length(modify(xs, i, |_t: T| read_at(src, i, si)))),
+    end: @(k < length(modify(xs, i, |_t: T| x))),
     prev: @(
         forall |j: Nat|
             j < i
                 ==> forall |a: @(j < length(src))|
                     forall |b: @(j < length(xs))| f(read_at(xs, j, b)) === f(read_at(src, j, a))
     ),
-) -> @(f(read_at(modify(xs, i, |_t: T| read_at(src, i, si)), k, end)) === f(read_at(src, k, sk))) {
-    let x = read_at(src, i, si);
+) -> @(f(read_at(modify(xs, i, |_t: T| x), k, end)) === f(read_at(src, k, sk))) {
     let all: @(
         forall |j: Nat|
             j < i + 1
@@ -1328,7 +1331,7 @@ logic fn extend_copy<T: Logical + Copy, M: Logical + Copy>(
                 i,
                 j,
                 _,
-                |_a, b| congr(same_cell(xs, i, x, hi, b), f),
+                |_a, b| trans(congr(same_cell(xs, i, x, hi, b), f), same),
             )
         };
     all(k, le, sk, end)
@@ -1357,13 +1360,15 @@ pub fn copy_from_slice<T: Copy + Model>(s: &mut [T], src: &[T])
         let extended: @(
             forall |j: Nat| j < i + 1 ==> j < src.len() ==> j < s.len() ==> s[j] === src[j]
         ) =
-            |k, h, a, b| extend_copy(
+            |k, h, a, b| extend_transfer(
                 old,
                 from,
                 model!(i),
                 |v: Snap<T>| T::model(v),
                 hi,
                 si,
+                read_at(from, i, si),
+                _,
                 k,
                 h,
                 a,
@@ -1375,6 +1380,75 @@ pub fn copy_from_slice<T: Copy + Model>(s: &mut [T], src: &[T])
         filled = extended;
     }
     let _all: @(forall |j: Nat| j < src.len() ==> s[j] === src[j]) = |j, b| filled(j, _, b, _);
+}
+
+use std::clone::Clone;
+
+pub fn clone_from_slice<T: Clone>(s: &mut [T], src: &[T])
+    needs(@(s.len() === src.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
+    )
+{
+    let n = s.len();
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut bound: @(i <= n) = _;
+    let mut filled: @(forall |j: Nat| j < i ==> j < src.len() ==> j < s.len() ==> s[j] === src[j]) =
+        |_j, _h, _b, _c| unreachable(_);
+    while i < n {
+        let old: List<Snap<T>> = snapshots<T>(snap!(s));
+        let from: List<Snap<T>> = snapshots<T>(snap!(src));
+        let hi: @(i < s.len()) = _;
+        let si: @(i < src.len()) = _;
+        let item = src[i].clone();
+        let x: Snap<T> = snap!(item);
+        let eq: @(item === src[i]) = _;
+        s[i] = item;
+        size = _;
+        let extended: @(
+            forall |j: Nat| j < i + 1 ==> j < src.len() ==> j < s.len() ==> s[j] === src[j]
+        ) =
+            |k, h, a, b| extend_transfer(
+                old,
+                from,
+                model!(i),
+                |v: Snap<T>| T::model(v),
+                hi,
+                si,
+                x,
+                eq,
+                k,
+                h,
+                a,
+                b,
+                filled,
+            );
+        i += 1;
+        bound = _;
+        filled = extended;
+    }
+    let _all: @(forall |j: Nat| j < src.len() ==> s[j] === src[j]) = |j, b| filled(j, _, b, _);
+}
+
+use std::iter::Produce;
+
+pub fn fill_with<T, F: Produce<Output = T>>(s: &mut [T], f: &mut F)
+    needs(&F::Needs)
+    gives(@(final!(s).len() === s.len()))
+{
+    let n = s.len();
+    let mut i = 0usize;
+    let mut size: @(s.len() === n) = _;
+    let mut bound: @(i <= n) = _;
+    while i < n {
+        let item = f.produce();
+        s[i] = item;
+        size = _;
+        i += 1;
+        bound = _;
+    }
 }
 
 // Indexing the list of element models. A projected read selects a
