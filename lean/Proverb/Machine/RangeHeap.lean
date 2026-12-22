@@ -213,14 +213,25 @@ theorem open_bytes {i : Nat} {b : Block V} {t : V.Ty} {n a : Nat}
       exact ⟨by assumption,rfl,by simp [cellOk,Block.find,clean]⟩
     · cases h
 
-theorem close_cells {i : Nat} {b : Block V} {x : Piece V} {t : V.Ty} {n a : Nat}
-    (h : Accept i (join x (uninit t n a)) (some b)) :
-    x = empty ∧ b.size = n * V.size t ∧ b.align = a ∧ b.recs = [] := by
+noncomputable def whole (t : V.Ty) (n a : Nat) (slots : Nat → Option V.V) : Piece V :=
+  join (spent t n a) (run t 0 n slots)
+
+theorem whole_cells (t : V.Ty) (n a : Nat) (slots : Nat → Option V.V) (j : Nat) :
+    (whole t n a slots).cells j =
+      if j < n then .part t PFrac.one (slots j) else .none := by
+  simp [whole,spent,run,join]
+
+/-- Owning the carve token and all slots rules out even a fractional
+    frame in this allocation. This includes the uninitialized suffix. -/
+theorem whole_spec {i : Nat} {b : Block V} {x : Piece V} {t : V.Ty} {n a : Nat}
+    {slots : Nat → Option V.V} (h : Accept i (join x (whole t n a slots)) (some b)) :
+    x = empty ∧ Layout b t n ∧ b.align = a ∧
+      ∀ j, j < n → cellOk b t (atIndex i (V.size t) j) (slots j) := by
   obtain ⟨hv,hr⟩ := h
   have et : x.tok = .none := by
     have : join x.tok (.own (n * V.size t) a (some (t,n))) ≠ Token.bad := hv.1
     cases e : x.tok <;> simp [e,join,Token.combine] at this ⊢
-  have jt : (join x (uninit t n a)).tok = .own (n * V.size t) a (some (t,n)) := by
+  have jt : (join x (whole t n a slots)).tok = .own (n * V.size t) a (some (t,n)) := by
     change join x.tok _ = _
     rw [et]; rfl
   rcases hr with ⟨_,tok,_⟩ | ⟨u,m,lay,tok,ok⟩
@@ -229,8 +240,8 @@ theorem close_cells {i : Nat} {b : Block V} {x : Piece V} {t : V.Ty} {n a : Nat}
   obtain ⟨sz,al,rfl,rfl⟩ := tok
   have no : ∀ j, x.cells j = .none := by
     intro j
-    have v : valid (join (x.cells j) ((uninit t n a).cells j)) := hv.2 j
-    rw [empty_cells] at v
+    have v : valid (join (x.cells j) ((whole t n a slots).cells j)) := hv.2 j
+    rw [whole_cells] at v
     split at v
     · rw [comm] at v
       exact cell_whole v
@@ -238,21 +249,27 @@ theorem close_cells {i : Nat} {b : Block V} {x : Piece V} {t : V.Ty} {n a : Nat}
       | none => rfl
       | bad => simp [he,valid,join,CellPart.valid] at v
       | part u f s =>
-        have z : (join x (uninit t n a)).cells j = .part u f s := by
-          change join (x.cells j) ((uninit t n a).cells j) = _
-          rw [he,empty_cells,ite_eq_right (by assumption)]
+        have z : (join x (whole t n a slots)).cells j = .part u f s := by
+          change join (x.cells j) ((whole t n a slots).cells j) = _
+          rw [he,whole_cells,ite_eq_right (by assumption)]
           rfl
         have := (ok j u f s z).1
         contradiction
-  refine ⟨Piece.ext et (funext no),sz.symm,al.symm,?_⟩
+  refine ⟨Piece.ext et (funext no),lay,al.symm,fun j lt => ?_⟩
+  apply (ok j t PFrac.one (slots j) ?_).2.2
+  change join (x.cells j) ((whole t n a slots).cells j) = _
+  rw [no,whole_cells,ite_eq_left lt]
+  rfl
+
+theorem close_cells {i : Nat} {b : Block V} {x : Piece V} {t : V.Ty} {n a : Nat}
+    (h : Accept i (join x (uninit t n a)) (some b)) :
+    x = empty ∧ b.size = n * V.size t ∧ b.align = a ∧ b.recs = [] := by
+  obtain ⟨hx,lay,al,ok⟩ := whole_spec (slots := fun _ => none) h
+  refine ⟨hx,lay.size,al,?_⟩
   apply List.eq_nil_iff_forall_not_mem.mpr
   intro r hr
   obtain ⟨_,off,lt⟩ := lay.records r hr
-  have e : (join x (uninit t n a)).cells r.cell = .part t PFrac.one none := by
-    change join (x.cells r.cell) ((uninit t n a).cells r.cell) = _
-    rw [no,empty_cells,ite_eq_left lt]
-    rfl
-  have clear : b.find (r.cell * V.size t) r.cell = none := (ok _ _ _ _ e).2.2
+  have clear : b.find (r.cell * V.size t) r.cell = none := ok r.cell lt
   exact Block.find_none_key clear (List.mem_map.mpr ⟨r,hr,by simp [Rec.key,off]⟩)
 
 /-- Both directions of the ownership exchange, under the same arbitrary
