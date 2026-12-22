@@ -972,6 +972,25 @@ impl<A,I: Source<Item = A>> Derived for Wrap<A,I> {}
     }
 
     #[test]
+    fn moving_indexed_field_determines_call_indices() {
+        let source = r#"
+use foundation::logical::Nat;
+struct Piece<a: Nat, n: Nat> { value: u32 }
+struct Owner { a: Nat, c: Nat, cells: Piece<a, c>, rest: Piece<a, c> }
+fn consume<a: Nat, n: Nat>(p: Piece<a, n>, _r: Piece<a, n>) -> u32 { p.value }
+fn release(owner: Owner) -> u32 { consume(owner.cells, owner.rest) }
+"#;
+        check_example(source).unwrap();
+        let single = source
+            .replace(", _r: Piece<a, n>", "")
+            .replace(", owner.rest", "");
+        check_example(&single).unwrap();
+        // Capturing indices cannot allow a second move from the same place.
+        let repeated = source.replace("owner.rest", "owner.cells");
+        assert!(check_example(&repeated).is_err());
+    }
+
+    #[test]
     fn structural_models_keep_both_generic_argument_positions() {
         let source = r#"
 struct Pair<A,B> { first: A, evidence: @(0 === 0), second: B }

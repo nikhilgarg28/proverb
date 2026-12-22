@@ -12868,6 +12868,19 @@ impl<'a> Body<'a> {
         self.args_with(es, &mut |_, _| Ok(()))
     }
 
+    fn moved_field_root(e: &t::Expr) -> Option<t::LocalId> {
+        if let t::ExprKind::Use {
+            mode: t::UseMode::Move,
+            place,
+        } = &e.kind
+            && let t::ExprKind::Field { base, .. } = &place.kind
+            && let t::ExprKind::Local(x) = base.kind
+        {
+            return Some(x);
+        }
+        None
+    }
+
     /// [`Self::args`], calling `before(i)` before the `i`-th is evaluated.
     fn args_with<E: std::borrow::Borrow<t::Expr>>(
         &mut self,
@@ -12875,9 +12888,25 @@ impl<'a> Body<'a> {
         before: &mut dyn FnMut(&mut Self, usize) -> R<()>,
     ) -> R<Vec<c::Arg>> {
         let last = es.iter().rposition(|e| e.borrow().may_emit()).unwrap_or(0);
+        // A trailing sequence of direct field reads only opens their
+        // parents. Moving an indexed field to a temporary here would
+        // re-evaluate its sibling indices on an already opened parent.
+        let last_effect = es
+            .iter()
+            .rposition(|e| {
+                let e = e.borrow();
+                e.may_emit()
+                    && !matches!(&e.kind, t::ExprKind::Use { place, .. }
+                if matches!(&place.kind, t::ExprKind::Field { base, .. }
+                    if matches!(base.kind, t::ExprKind::Local(_))))
+            })
+            .unwrap_or(0);
         let mut args = vec![];
         for (i, e) in es.iter().enumerate() {
             let e = e.borrow();
+            let direct = i >= last_effect
+                && Self::moved_field_root(e).is_some()
+                && has_any_index(self.tys.d, e.ty);
             before(self, i)?;
             args.push(match &e.kind {
                 t::ExprKind::Borrow { mode, place } => {
@@ -12912,7 +12941,7 @@ impl<'a> Body<'a> {
                     }
                 }
                 _ => c::Arg::Val {
-                    o: self.operand_before(e, i < last)?,
+                    o: self.operand_before(e, i < last && !direct)?,
                 },
             });
         }
@@ -13159,7 +13188,31 @@ impl<'a> Body<'a> {
                 args,
                 needs,
             } => {
-                let indices = self.call_indices(e.node, callee, args)?;
+                let mut indices = self.call_indices(e.node, callee, args)?;
+                // Capture only indices read from owners about to open.
+                // Unrelated arguments keep their usual evaluation point.
+                if !indices.is_empty() {
+                    let owners: Vec<_> = args
+                        .iter()
+                        .filter_map(Self::moved_field_root)
+                        .map(|x| self.local(x))
+                        .collect();
+                    if !owners.is_empty() {
+                        // All of a record's indices read the same snapshot.
+                        let mut captured = BTreeMap::new();
+                        for index in &mut indices {
+                            let mut reads = vec![];
+                            collect_now(index, &mut reads);
+                            for (id, x) in reads {
+                                if owners.contains(&x) && !captured.contains_key(&x) {
+                                    let now = c::TmTree::Now { id, x: x.clone() };
+                                    captured.insert(x, self.capture_now(&now, e.node)?);
+                                }
+                            }
+                            *index = map_now(index, &mut |_, x| captured.get(x).cloned());
+                        }
+                    }
+                }
                 let f = self.target_at(e.node, callee, indices)?;
                 // proof arguments first, as the callee's `needs` entries
                 let evidence = |a: &t::Expr| t::is_evidence(&self.tys.d.tys, a.ty);
