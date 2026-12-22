@@ -4099,11 +4099,12 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     expect n result exp
     return result
   let primitive := match ← shallow rt with
-    | .int _ | .bool | .char | .float _ | .tuple _ => true
+    | .int _ | .bool | .char | .float _ | .tuple _ | .ptr _ => true
     | _ => false
   if primitive then
     let actual ← zonk rt
     let (own,legacy) := match actual with
+      | .ptr _ => (w.ptrMethods, w.ptrIfaceMethods)
       | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
       | _ => (#[],#[])
     let candidates ← concreteMembers actual name own legacy
@@ -4146,9 +4147,6 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       if ["lend", "lend_mut", "acquire", "release"].contains name then
         unsupported "universal place-method signatures are not represented"
         return .unknown
-      -- the standard types' methods, and an interface's default methods,
-      -- are not declared to this stage
-      if (← read).w.files[a.file]!.standard then return .unknown
       if ((w.ifaceReceivers[a.key]?).getD #[]).any (fun (h,members) =>
           receiverMayMatch w h actual && members.all (·.contains name)) then
         unsupported "applicable trait default/member dispatch is not compared yet"

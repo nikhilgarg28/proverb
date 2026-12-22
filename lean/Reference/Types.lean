@@ -449,6 +449,8 @@ structure World where
   /-- Resolved standard comparison traits, separately from the general
   trait names retained for existing method-lookup coverage. -/
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
+  ptrMethods : Array Nat := #[]
+  ptrIfaceMethods : Array Nat := #[]
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
@@ -1897,6 +1899,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
             else
               w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
+          if let .ptr _ := selfTy then
+            if iface then
+              w := { w with ptrIfaceMethods := w.ptrIfaceMethods.push id }
+            else
+              w := { w with ptrMethods := w.ptrMethods.push id }
           if let .int name := selfTy then
             if iface then
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
