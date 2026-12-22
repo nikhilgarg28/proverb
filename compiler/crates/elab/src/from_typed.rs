@@ -31,7 +31,6 @@ use proverb_typed as t;
 mod arrays;
 mod binding;
 mod common;
-pub mod place_frame;
 mod place_laws;
 
 /// The places a join point lists, as the core writes them: none of their
@@ -309,6 +308,16 @@ pub struct OwnModel {
 }
 
 impl Env {
+    #[cfg(test)]
+    pub(super) fn place_layout(&self) -> Option<c::place_frame::PlaceLayout<'_>> {
+        let (interface, associated, record) = self.memory_bound.as_ref()?;
+        Some(c::place_frame::PlaceLayout {
+            interface,
+            associated,
+            record,
+        })
+    }
+
     fn memory_interface(&self) -> Option<&str> {
         self.memory_bound
             .as_ref()
@@ -3491,7 +3500,6 @@ fn elaborate_program_over(
         }
     }
     p.traits.extend(semantic);
-    place_laws::check(st, env, decls, &place_sites, base, &mut p)?;
     if let Some(d) = decls.first() {
         let extra = semantic_memory(st, env, d.borrow(), base, &p);
         p.fns.extend(extra);
@@ -3502,6 +3510,7 @@ fn elaborate_program_over(
     fns.extend(prims);
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
+    place_laws::check(st, env, decls, &place_sites, base, &mut p)?;
     Ok((p, origins))
 }
 

@@ -2,9 +2,8 @@
 //! ordinary logic checker still admits the law bodies. Neither a function
 //! named load_ok nor a place witness alone can authorize an access.
 use super::{Env, R, SourceError, SourceMessage, Store, Tree, Types, Unsupported, c, t};
+use c::Ty;
 use c::kernel::Kernel;
-use c::terms::mk;
-use c::{LogicalTy, Ty};
 
 fn failure(d: &t::TypedDecl, message: &'static str) -> Unsupported {
     Unsupported {
@@ -42,6 +41,7 @@ pub(super) fn check(
         enums: p.enums.clone(),
         traits: p.traits.clone(),
         impls: p.impls.clone(),
+        fns: p.fns.clone(),
         ..Default::default()
     }
     .after(base);
@@ -68,8 +68,7 @@ pub(super) fn check(
                     },
                 )
             })?;
-        let scoped = k.scoped(imp.type_params.clone());
-        verify(st, env, &scoped, imp, law, write)?;
+        verify(st, env, &k, imp, law, write)?;
     }
     drop(k);
     p.definitions = context
@@ -126,84 +125,8 @@ fn verify(
     if imp.args != [tys.ty(st, d.node, *cell)?] {
         return Err(invalid());
     }
-    let mut locals = k.scope_context(st);
-    locals.extend(imp.indices.iter().cloned());
-    let mut bind = |st: &mut Store, name: &str, ty: LogicalTy| {
-        locals.push((name.to_string(), ty));
-        mk::var(st, name)
-    };
-    let snapshot = |key: &str| {
-        imp.assoc_tys
-            .iter()
-            .find_map(|(n, t)| match t {
-                Ty::Logical { ty } if n == key => Some(ty.clone()),
-                _ => None,
-            })
-            .ok_or_else(invalid)
-    };
-    let owner = bind(st, "$owner", snapshot(super::RECEIVER_SNAPSHOT)?);
-    let incoming = if write {
-        Some(bind(st, "$incoming", snapshot("$argument_snapshot:0")?))
-    } else {
-        None
-    };
-    let proof = mk::var(st, "$ready");
-    let access = env
-        .place_access(k, st, &issuer, imp, [owner, proof], incoming)
-        .ok_or_else(invalid)?;
-    locals.push((
-        "$ready".into(),
-        LogicalTy::Ty {
-            r#type: access.ready,
-        },
-    ));
-    if k.context_error(st, &locals).is_some() {
-        return Err(invalid());
-    }
-    let cp = "foundation::typed::copyable";
-    let copyable = c::tree::apps(c::tree::c(cp, &[]), tys.type_arg_terms(d.node, *cell)?);
-    let mut actual = vec![access.before, access.address, access.value];
-    actual.extend(incoming);
-    actual.push(c::tree::id(st, &copyable));
-    if let Some(replacement) = access.replacement {
-        if !env.place_frame_converts(
-            k,
-            st,
-            &locals,
-            &issuer,
-            &imp.ty,
-            [owner, replacement.updated],
-        ) {
-            return Err(failure(d, "the place setter does not preserve its frame"));
-        }
-        actual.push(replacement.after);
-    }
-    // Only the selected predicate and its type arguments come from the
-    // statement. Compute every value argument independently.
-    let generic = tys.generic_args(expr.node, path, callee, None)?;
-    let mut expected = c::tree::apps(
-        c::tree::c(path, &[]),
-        generic
-            .into_iter()
-            .chain(actual.iter().map(|v| c::tree::tree(st, *v))),
-    );
-    tys.specialize_large(&mut expected, 16);
-    let goal = LogicalTy::Ty {
-        r#type: c::tree::id(st, &expected),
-    };
-    let name = d.path_of(d.path);
-    let mut args: Vec<_> = tys
-        .own_generic_vars(name)
-        .iter()
-        .map(|x| mk::var(st, x))
-        .collect();
-    args.extend(imp.indices.iter().map(|(x, _)| mk::var(st, x)));
-    args.push(owner);
-    args.extend(incoming);
-    args.push(proof);
-    let law = mk::c(st, name, &[]);
-    let applied = mk::apps(st, law, args);
-    if !k.proof_type(st, &locals, &goal) || !k.has_type(st, &locals, &applied, &goal) {
+    let rules = c::place_laws::Rules::discover(k.program()).ok_or_else(invalid)?;
+    if rules.predicate(write) != *path || !rules.for_issuer(st, k, imp, &issuer) {
         return Err(invalid());
     }
     Ok(())

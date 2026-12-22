@@ -1883,6 +1883,8 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+pub mod place_frame;
+pub mod place_laws;
 pub mod print;
 pub mod terms;
 pub mod tree;

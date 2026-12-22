@@ -5152,6 +5152,10 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 )
             }
         }
+        if matches!(i.r#trait.as_str(), "foundation::mem::Place" | "foundation::mem::PlaceMut") {
+            need!(super::place_laws::Rules::discover(p).is_some_and(|r| r.replay(st,k,i)),
+                Rule::CheckTrait, "the implementation of {} does not justify its computed place access", i.r#trait);
+        }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
                 if lookup(&t.defaults, m.as_str()).is_some() {

@@ -1896,8 +1896,61 @@ impl Get for S {
     }
 
     #[test]
+    fn detached_place_laws() {
+        // Elaborate the full standard library, including deep proof terms.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(replay_library_places)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn replay_library_places() {
+        use c::terms::mk;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        let (p, _) = elaborate_program_with_origins(&mut st, &env, &std).unwrap();
+        let p = p.after(c::prelude());
+        let k = c::kernel::Kernel::new(&mut st, &p);
+        let rules = c::place_laws::Rules::discover(&p).unwrap();
+        let mut n = 0;
+        for i in &p.impls {
+            if !matches!(
+                i.r#trait.as_str(),
+                "foundation::mem::Place" | "foundation::mem::PlaceMut"
+            ) {
+                continue;
+            }
+            assert!(rules.replay(&mut st, &k, i));
+            n += 1;
+            if i.r#trait.ends_with("Mut") {
+                let mut bad = i.clone();
+                let (head, mut args) = mk::spine(&st, bad.witness);
+                // Replace set(a, owner, incoming) with owner, retaining
+                // the original proof. The replacement is well typed.
+                let c::LogicalTy::Ty { r#type: loc } = i.indices[0].1 else {
+                    panic!()
+                };
+                let mut setter = mk::bound(&mut st, 1);
+                for d in [args[3], args[2], loc] {
+                    setter = mk::lam(&mut st, d, setter);
+                }
+                args[5] = setter;
+                bad.witness = mk::apps(&mut st, head, args);
+                assert!(!rules.replay(&mut st, &k, &bad));
+            }
+        }
+        assert!(n >= 4);
+    }
+
+    #[test]
     fn projected_heap_claims_follow_declarations_through_box() {
-        use crate::from_typed::place_frame::Projection;
+        use c::place_frame::Projection;
         use c::terms::mk;
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
@@ -1920,6 +1973,7 @@ impl Get for S {
             enums: env.adts.1.clone(),
             ..Default::default()
         };
+        let env = env.place_layout().unwrap();
         let k = c::kernel::Kernel::new(&mut st, &p);
         let heap = c::Ty::Named {
             name: "std::heap::Heap".into(),

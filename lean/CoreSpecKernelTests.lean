@@ -105,12 +105,56 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 
+-- Mirrors chapter13::place_frame. An index supplied by the caller has
+-- the same name as the sibling used by the local claim.
+private def placeChecks (env : Lean.Environment) : Bool := Id.run do
+  let owner : Ty := .named "owner" [] []
+  let other : Ty := .named "other" [] []
+  let ticket := "ledger::Ticket"
+  let claim := fun issuer x => (.named ticket [.bool, issuer] [x] : Ty)
+  let raw := KTm.var "account"
+  let count := KTm.var "count"
+  let ghost : Ty := .logical (.ty raw)
+  let P : Program := { env, structs := [
+    { name := "bundle", indices := ["n"],
+      fields := [("count", ghost), ("local", claim owner count),
+      ("foreign", claim other (.var "n")), ("counter", .bool),
+      ("ptr", .ptr (claim owner (.var "n")))] }] }
+  let T : Ty := .tuple [ghost, .named "bundle" [] [count]]
+  let inner := KTm.field raw "1"
+  let project := PlaceLaw.project P ticket owner 64 T
+  let some before@(.record _ [(_, .keep _ _), (_, .record _
+    [(_, .erased), (_, .claim x), (_, .keep u _), (_, .keep .bool _), (_, .keep (.ptr _) _)])]) :=
+    project raw | return false
+  unless x == .field inner "count" && u == claim other count do return false
+  let preserves := fun field =>
+    let v := KTm.setField raw "1" (.setField inner field (.nat 999))
+    (project v).any (PlaceLaw.sameFrame P [] before)
+  unless preserves "count" && !(["foreign", "counter", "ptr"].any preserves) do return false
+  let evidence := fun n m => PlaceLaw.Projection.keep
+    (.logical (.ty (eq (c "Nat") (.nat n) (.nat n)))) (refl (c "Nat") (.nat m))
+  let same := PlaceLaw.sameFrame P [] (evidence 0 0)
+  unless same (evidence 1 1) && !same (evidence 1 0) do return false
+  let P : Program := {
+    env, structs := [
+    { name := ticket, typeParams := [{ name := "S" }, { name := "C" }],
+      indices := ["stake"], fields := [], phantom := true }],
+    enums := [{ name := "choice", variants := [("none", []), ("some", [claim owner (.nat 7)])] }] }
+  let ops : PlaceLaw.StakeOps := ⟨c "Nat", 1, .nat 0, c "Nat.add"⟩
+  let choice := PlaceLaw.stakes P ticket owner ops (.named "choice" [] [])
+  let some (.cases s _ _ _ arms) := choice (.bound 0) | return false
+  let [.nat 0, .lam _ (.nat 7)] := arms.toList | return false
+  return choice (.variant s "none" .nil) == some (.nat 0)
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  unless placeChecks env do
+    IO.println "FAIL place stake, foreign frame or replacement evidence"
+    bad := bad + 1
   unless semanticRecordChecks env do
     IO.println "FAIL semantic record universe boundary"
     bad := bad + 1

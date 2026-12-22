@@ -2,11 +2,12 @@
 //! Walk the Core declaration, not the model: an erased permission can
 //! have a unit model, while its index still designates a live claim.
 
-use super::{Env, Store, c};
+use super as c;
 use c::context::RProj;
 use c::kernel::Kernel;
 use c::terms::{ShapeView, Terms, View, mk};
 use c::{Tm, Ty};
+use proverb_store::terms::Store;
 
 /// The stake expression and frame components share the same traversal.
 /// A consumer must compare record indices, variant tags and kept types
@@ -160,36 +161,25 @@ pub struct Replacement {
     pub after: Tm,
 }
 
-struct Dictionary<'a> {
-    iface: &'a super::Interface,
-    args: Vec<Tm>,
+/// Names provided by the signature of the memory primitive. These are
+/// paths in the program being checked, not names for particular issuers.
+pub struct PlaceLayout<'a> {
+    pub interface: &'a str,
+    pub associated: &'a str,
+    pub record: &'a str,
 }
 
-impl<'a> Dictionary<'a> {
-    fn new(st: &Store, iface: &'a super::Interface, witness: Tm, prefix: &str) -> Option<Self> {
-        let (head, args) = mk::spine(st, witness);
-        (mk::as_const(st, head)? == format!("{prefix}{}.mk", iface.name)
-            && args.len() == iface.params.len() + iface.members.len())
-        .then_some(Self { iface, args })
+// Core dictionaries contain the interface parameters followed by the
+// members in declaration order. Reject other constructors or arities.
+fn dictionary<const N: usize>(st: &Store, name: &str, witness: Tm) -> Option<[Tm; N]> {
+    let (head, args) = mk::spine(st, witness);
+    if mk::as_const(st, head)? != format!("{name}.interface.mk") {
+        return None;
     }
-
-    fn member(&self, name: &str) -> Option<Tm> {
-        let i = self.iface.members.iter().position(|(n, _)| n == name)?;
-        self.args.get(self.iface.params.len() + i).copied()
-    }
-
-    fn parent(&self, path: &str) -> Option<Tm> {
-        let start = self
-            .iface
-            .params
-            .len()
-            .checked_sub(self.iface.supers.len())?;
-        let i = self.iface.supers.iter().position(|(n, _)| n == path)?;
-        self.args.get(start + i).copied()
-    }
+    args.try_into().ok()
 }
 
-impl Env {
+impl PlaceLayout<'_> {
     /// Build the inputs of the read/write obligations. The caller still
     /// has to check those proofs and the setter frame. A mutable witness
     /// carries the read dictionary it used in set_ready and set_value.
@@ -212,11 +202,11 @@ impl Env {
         let (reader, replacement) = match (imp.r#trait.as_str(), incoming) {
             (READ, None) => (imp.witness, None),
             (WRITE, Some(incoming)) => {
-                let writer = Dictionary::new(st, self.interfaces.get(WRITE)?, imp.witness, "")?;
-                let updated = mk::apps(st, writer.member("set")?, [address, owner, incoming]);
+                let [_, _, _, _, parent, set, _, _] = dictionary(st, WRITE, imp.witness)?;
+                let updated = mk::apps(st, set, [address, owner, incoming]);
                 let after = self.place_stakes(k, st, issuer, &imp.ty, updated)?;
                 (
-                    writer.parent(READ)?,
+                    parent,
                     Some(Replacement {
                         incoming,
                         updated,
@@ -226,53 +216,54 @@ impl Env {
             }
             _ => return None,
         };
-        let reader = Dictionary::new(st, self.interfaces.get(READ)?, reader, "")?;
+        let [_, _, _, _, ready, value] = dictionary(st, READ, reader)?;
         Some(AccessTerms {
             address,
-            ready: mk::apps(st, reader.member("ready")?, [address, owner]),
-            value: mk::apps(st, reader.member("value")?, [address, owner, proof]),
+            ready: mk::apps(st, ready, [address, owner]),
+            value: mk::apps(st, value, [address, owner, proof]),
             before,
             replacement,
         })
     }
 }
 
-impl Env {
+impl PlaceLayout<'_> {
+    pub(super) fn issuer<'p>(
+        &self,
+        st: &mut Store,
+        k: &Kernel<'p>,
+        ty: &Ty,
+    ) -> Option<&'p c::Impl> {
+        let imp = k
+            .impl_of(st, ty, self.interface, &[])
+            .or_else(|| k.impl_of(st, ty, &format!("$semantic.{}", self.interface), &[]))?;
+        (imp.ty == *ty && imp.type_params.is_empty() && imp.indices.is_empty()).then_some(imp)
+    }
+
     /// Obtain the Charter from the very same issuer implementation as
     /// memory operations. Only closed dictionaries can be used directly.
     fn stake_ops(&self, k: &Kernel<'_>, st: &mut Store, issuer: &Ty) -> Option<StakeOps> {
-        let (interface, associated, _) = self.memory_bound.as_ref()?;
-        let (imp, prefix, level) = match k.impl_of(st, issuer, interface, &[]) {
-            Some(i) => (i, "", 1),
-            None => (
-                k.impl_of(st, issuer, &format!("$semantic.{interface}"), &[])?,
-                "$semantic.",
-                2,
-            ),
+        let imp = self.issuer(st, k, issuer)?;
+        let (prefix, level) = if imp.r#trait == self.interface {
+            ("", 1)
+        } else {
+            ("$semantic.", 2)
         };
-        if imp.ty != *issuer || !imp.type_params.is_empty() || !imp.indices.is_empty() {
-            return None;
-        }
-        let (_, stake) = imp.assoc_tys.iter().find(|(name, _)| name == associated)?;
+        let (_, stake) = imp
+            .assoc_tys
+            .iter()
+            .find(|(name, _)| name == self.associated)?;
         let tr = format!("{prefix}Charter");
         let charter = k.impl_of(st, stake, &tr, &[])?;
         if charter.ty != *stake || !charter.type_params.is_empty() || !charter.indices.is_empty() {
             return None;
         }
-        let (path, _) = self
-            .bound
-            .iter()
-            .find(|(_, name)| name.as_str() == "Charter")?;
-        let iface = self.interfaces.get(path)?;
-        let dict = Dictionary::new(st, iface, charter.witness, prefix)?;
-        if iface.params.len() != 1 {
-            return None;
-        }
+        let [carrier, join, _, empty, _, _, _, _, _] = dictionary(st, &tr, charter.witness)?;
         Some(StakeOps {
-            carrier: dict.args[0],
+            carrier,
             level,
-            empty: dict.member("empty")?,
-            join: dict.member("join")?,
+            empty,
+            join,
         })
     }
 
@@ -376,7 +367,7 @@ impl Projection {
     }
 }
 
-impl Env {
+impl PlaceLayout<'_> {
     /// Compute both sides from one owner type. This can discharge
     /// set_frame by conversion; load and store remain separate obligations.
     pub fn place_frame_converts(
@@ -424,7 +415,7 @@ impl Env {
     }
 }
 
-impl Env {
+impl PlaceLayout<'_> {
     /// Decompose a checked snapshot at a closed memory issuer. Missing
     /// metadata, open ownership and unsupported representations fail
     /// closed. This query alone never authorizes a memory operation.
@@ -436,7 +427,7 @@ impl Env {
         ty: &Ty,
         value: Tm,
     ) -> Option<Projection> {
-        let (_, _, record) = self.memory_bound.as_ref()?;
+        let record = self.record;
         let Ty::Named { args, indices, .. } = issuer else {
             return None;
         };
@@ -571,10 +562,12 @@ mod tests {
         }
     }
 
-    fn env() -> Env {
-        let mut env = Env::empty(64);
-        env.memory_bound = Some(("book".into(), "index".into(), "ledger::Ticket".into()));
-        env
+    fn env() -> PlaceLayout<'static> {
+        PlaceLayout {
+            interface: "book",
+            associated: "index",
+            record: "ledger::Ticket",
+        }
     }
 
     #[test]

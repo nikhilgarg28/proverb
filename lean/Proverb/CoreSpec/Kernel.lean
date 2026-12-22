@@ -3544,6 +3544,304 @@ def Program.finiteOk (P : Program) : Chk Unit := do
     if seen.contains n then
       throw { decl := n, rule := "types.decl.finite", detail := s!"{n} holds a value of its own type inline" }
 
+/-! ## Place access laws (RFC 0082)
+
+Compute the issuer's stake and the unrelated frame from the declared
+permission. Recheck the read and replacement propositions at the actual
+dictionary methods, independently of source elaboration. -/
+
+namespace PlaceLaw
+
+/-- Open the fields simultaneously. Neither caller indices nor projections
+of the enclosing snapshot are in the scope of a sibling's name. -/
+def fieldsAtSnapshot (P : Program) (root : KTm) : Ty → Option (List (String × Ty))
+  | .tuple us .. => some (us.mapIdx fun i u =>
+    let f (j d : Nat) : KTm :=
+      if j < i then (partOf root (.field (toString (i - 1 - j)))).lift d 0
+      else .bound (j - i + d)
+    (toString i, u.mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0))
+  | .named n ts is => do
+    let d ← P.structs.find? (·.name == n)
+    guard (d.fieldsAt P (image P) (modelImage P) ts is).isSome
+    let types := (d.typeParams.map TyParam.name).zip ts
+    let models := types.map fun (a, T) => (modelName a, modelImage P T)
+    let σ := typeTerms P (image P) types d.typeParams ++ models ++ d.indices.zip is
+    return d.fields.mapIdx fun j (f, T) =>
+      let prev := (d.fields.take j).map fun (g, _) => (g, partOf root (.field g))
+      (f, T.subst types (KTm.subst (prev ++ σ)) (KTy.subst (prev ++ σ)))
+  | _ => none
+
+inductive Projection where
+  | claim (stake : KTm)
+  | keep (ty : Ty) (value : KTm)
+  | erased
+  | record (ty : Ty) (fields : List (String × Projection))
+  | sum (ty : Ty) (value : KTm) (arms : List (String × Nat × List Projection))
+  deriving Inhabited
+
+def liftTy (t : Ty) (n : Nat) : Ty :=
+  let f (i d : Nat) := KTm.bound (i + d + n)
+  t.mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
+
+/-- A direct claim makes the enclosing record's logical fields part of
+the issuer state. A nested claim does not. Never open a snapshot. -/
+def project (P : Program) (record : String) (issuer : Ty) :
+    Nat → Ty → KTm → Option Projection
+  | 0, _, _ => none
+  | n+1, T, v => do
+    match T with
+    | .named name args indices =>
+      if name == record || name == "$semantic." ++ record then
+        let [_, owner] := args | none
+        let [stake] := indices | none
+        return if owner == issuer then .claim stake else .keep T v
+    | .tuple .. => pure ()
+    | .ptr .. | .logical .. | .int .. | .bool | .char | .float .. | .fnPtr .. | .externFn .. =>
+      return .keep T v
+    | _ => none
+    if let some fs := fieldsAtSnapshot P v T then
+      let parts ← fs.mapM fun (g, U) => do
+        let p ← project P record issuer n U (partOf v (.field g))
+        return (g, p)
+      let direct := parts.any fun (_, p) => p matches .claim _
+      return .record T (parts.map fun (g, p) =>
+        (g, if direct && (p matches .keep (.logical _) _) then .erased else p))
+    let variants ← (decls P).variants T
+    let known := match v with
+      | .variant _ name vs => some (name, vs.toList)
+      | _ => none
+    let mut arms := []
+    for (name, payload) in variants do
+      if let some (active, vs) := known then
+        if active != name then continue
+        guard (vs.length == payload.length)
+      let count := if known.isSome then 0 else payload.length
+      let parts ← payload.zipIdx.mapM fun (U, i) => do
+        let x := match known with
+          | some (_, vs) => vs.getD i (.bound 0)
+          | none => KTm.bound (count - i - 1)
+        project P record issuer n (liftTy U count) x
+      arms := (name, count, parts) :: arms
+    guard (!arms.isEmpty)
+    return .sum T v arms.reverse
+
+partial def sameFrame (P : Program) (L : List (String × KTy)) : Projection → Projection → Bool
+  | .claim _, .claim _ | .erased, .erased => true
+  | .keep t x, .keep u y =>
+    (convTyIn P L t u && (oracle P).same L x y) ||
+    match t, u with
+    | .logical a, .logical b =>
+      (oracle P).proofType L a && (oracle P).proofType L b &&
+      (oracle P).hasType L x a && (oracle P).hasType L y b
+    | _, _ => false
+  | .record t xs, .record u ys =>
+    convTyIn P L t u && xs.length == ys.length &&
+    (xs.zip ys).all fun ((f, a), (g, b)) => f == g && sameFrame P L a b
+  | .sum t x xs, .sum u y ys =>
+    convTyIn P L t u &&
+    match xs, ys with
+    | [(f, 0, as)], [(g, 0, bs)] => f == g && as.length == bs.length &&
+      (as.zip bs).all fun (a, b) => sameFrame P L a b
+    | _, _ => (oracle P).same L x y
+  | _, _ => false
+
+structure StakeOps where
+  carrier : KTm
+  level : Nat
+  empty : KTm
+  join : KTm
+
+def StakeOps.under (o : StakeOps) (n : Nat) : StakeOps :=
+  ⟨o.carrier.lift n 0, o.level, o.empty.lift n 0, o.join.lift n 0⟩
+
+/-- The inner option distinguishes an empty projection from a real
+stake. Join only live components, left to right in declaration order. -/
+partial def fold (P : Program) (o : StakeOps) (parts : List Projection) :
+    Option (Option KTm) := do
+  let mut result := none
+  for part in parts do
+    let x ← match part with
+      | .keep .. | .erased => pure none
+      | .claim x => pure (some x)
+      | .record _ fs => fold P o (fs.map Prod.snd)
+      | .sum _ (.variant _ name _) arms => do
+        let [(tag, 0, fs)] := arms | none
+        guard (tag == name)
+        fold P o fs
+      | .sum T v arms => do
+        let some s@(.enum _ layouts) := shapeOfTy P fuel T | none
+        guard (layouts.toList.length == arms.length)
+        let mut live := false
+        let mut branches := []
+        for ((name, payload), (tag, count, fs)) in layouts.toList.zip arms do
+          let .record _ domains := payload | none
+          guard (name == tag && domains.toList.length == count)
+          let inner := o.under count
+          let branch ← fold P inner fs
+          live := live || branch.isSome
+          let body := domains.toList.foldr (fun (_, d) t => KTm.lam (.shapeTy d) t)
+            (branch.getD inner.empty)
+          branches := body :: branches
+        if !live then return none
+        let family := KTm.lam (.shapeTy s) (o.carrier.lift 1 0)
+        return some (KTm.cases s v family o.level (.ofList branches.reverse))
+    if let some x := x then
+      result := some (match result with
+        | none => x
+        | some y => apps o.join [y, x])
+  return result
+
+def stakes (P : Program) (record : String) (issuer : Ty) (o : StakeOps)
+    (T : Ty) (v : KTm) : Option KTm := do
+  if v matches .app .. then
+    let s ← shapeOfTy P fuel T
+    let p ← project P record issuer 64 (liftTy T 1) (.bound 0)
+    let inner := o.under 1
+    let body := (← fold P inner [p]).getD inner.empty
+    return .letE (.shapeTy s) v body
+  let p ← project P record issuer 64 T v
+  return (← fold P o [p]).getD o.empty
+
+def frameOk (P : Program) (L : List (String × KTy)) (record : String) (issuer T : Ty)
+    (owner updated : KTm) : Option Unit := do
+  let s ← shapeOfTy P fuel T
+  let A := KTy.ty (.shapeTy s)
+  guard ((oracle P).hasType L updated A)
+  let name := (List.range (L.length+1)).foldl (fun x _ =>
+    if L.any (·.1 == x) then x ++ "$" else x) "$place"
+  let before ← project P record issuer 64 T owner
+  let after ← project P record issuer 64 T (.var name)
+  guard (sameFrame P (L ++ [(name, .defined A updated)]) before after)
+
+structure Rules where
+  modName : String
+  interface : String
+  assoc : String
+  record : String
+  deriving BEq
+
+def discover (P : Program) : Option Rules := do
+  let generic (op : MemOp) : Option Rules := do
+    let [(name, s)] := P.fns.filter fun (_, s) =>
+      s.intrinsic == some (.mem op) && s.typeParams.length == 3 | none
+    let [cell, carrier, issuer] := s.typeParams | none
+    let [b] := issuer.bounds | none
+    let [(assoc, .param n)] := b.bindings | none
+    let (_, .val, .ptr (.param t)) :: rest := s.params | none
+    let (_, .val, .named record [.param x, .param y] [_]) :: middle := rest.reverse | none
+    match op, middle with
+    | .take, [] => pure ()
+    | .store, [(_, .val, .param z)] => guard (z == t)
+    | _, _ => none
+    guard (cell.name == t && n == carrier.name && x == n && y == issuer.name)
+    let path := name.splitOn "::"
+    guard (path.length > 1)
+    return ⟨String.intercalate "::" path.dropLast, b.trait, assoc, record⟩
+  let take ← generic .take
+  guard (take == (← generic .store))
+  return take
+
+def spine : KTm → List KTm → KTm × List KTm
+  | .app f a, acc => spine f (a :: acc)
+  | f, acc => (f, acc)
+
+def dictionary (name : String) (v : KTm) : Option (List KTm) := do
+  let (.const ctor _, args) := spine v [] | none
+  guard (ctor == name ++ ".interface.mk")
+  return args
+
+def projection : KTm → Nat → Option (Nat × Nat)
+  | .lam _ body, n => projection body (n+1)
+  | .bound i, n => if i < n then some (i, n) else none
+  | _, _ => none
+
+/-- Specialize the foundation predicate at the concrete dictionaries,
+then check the resulting proposition in its actual universe. -/
+def specialize (r : Rules) : Nat → KTm → Option KTm
+  | 0, _ => none
+  | n+1, t => do
+    if let (.const head _, args) := spine t [] then
+      if !args.isEmpty && head.endsWith ".interface.rec" then
+        let base := (head.dropEnd ".interface.rec".length).toString
+        let k ← if base == "Charter" then some 1 else if base == r.interface then some 2 else none
+        let (i, fields) ← projection (← args[k+1]?) 0
+        let dict ← specialize r n (← args[k+2]?)
+        let (.const ctor _, params) := spine dict [] | none
+        let expected := base ++ ".interface.mk"
+        guard ((ctor == expected || ctor == "$semantic." ++ expected) && params.length == fields+k)
+        let val ← params[params.length-1-i]?
+        return ← specialize r n (apps val (args.drop (k+3)))
+    let f := specialize r n
+    match t with
+    | .app a b => return .app (← f a) (← f b)
+    | .lam a b => return .lam (← f a) (← f b)
+    | .pi a b => return .pi (← f a) (← f b)
+    | .letE a v b => return .letE (← f a) (← f v) (← f b)
+    | _ => return t
+
+def instantiate (t arg : KTm) : Option KTm := do
+  let .lam _ b := t | none
+  return b.mapFree (fun i d => if i == 0 then arg.lift d 0 else .bound (d+i-1)) 0
+
+def read := "foundation::mem::Place"
+def write := "foundation::mem::PlaceMut"
+
+def atIssuer (P : Program) (r : Rules) (imp : Impl) (K : Ty) : Option Unit := do
+  let .named _ [] [] := K | none
+  let issuer ← implOf P K r.interface [] <|> implOf P K ("$semantic." ++ r.interface) []
+  guard (issuer.ty == K && issuer.typeParams.isEmpty && issuer.indices.isEmpty)
+  let stake ← issuer.assocTys.lookup r.assoc
+  let large := issuer.trait != r.interface
+  let tr := if large then "$semantic.Charter" else "Charter"
+  let charter ← implOf P stake tr []
+  guard (charter.ty == stake && charter.typeParams.isEmpty && charter.indices.isEmpty)
+  let [carrier, join, _, empty, _, _, _, _, _] ← dictionary tr charter.witness | none
+  let ops : StakeOps := ⟨carrier, if large then 2 else 1, empty, join⟩
+  let [cell] := imp.args | none
+  let [addr] := imp.traitIndices | none
+  let .named name .. := imp.ty | none
+  let owner := KTm.var "$owner"
+  let incoming := KTm.var "$incoming"
+  let h := KTm.var "$ready"
+  let mutating := imp.trait == write
+  let (reader, update) ← if mutating then do
+      let [_, _, _, _, parent, setter, _, _] ← dictionary write imp.witness | none
+      pure (parent, some (apps setter [addr, owner, incoming]))
+    else do
+      guard (imp.trait == read)
+      pure (imp.witness, none)
+  let [_, _, _, _, ready, value] ← dictionary read reader | none
+  let cp := apps (c "foundation::typed::copyable") [image P cell, modelImage P cell, modelFn P cell]
+  let L := imp.indices ++ [("$owner", KTy.ty (image P imp.ty))] ++
+    (if mutating then [("$incoming", .ty (image P cell))] else []) ++
+    [("$ready", .ty (apps ready [addr, owner]))]
+  let before ← stakes P r.record K ops imp.ty owner
+  let mut actual := [before, addr, apps value [addr, owner, h]]
+  if let some updated := update then
+    frameOk P L r.record K imp.ty owner updated
+    let after ← stakes P r.record K ops imp.ty updated
+    actual := actual ++ [incoming, cp, after]
+  else actual := actual ++ [cp]
+  let typed ← witnessOf P (typeVarTerms P (image P)) K "Typed" []
+  let params := [image P K, modelImage P K, modelFn P K, image P cell,
+    image P stake, modelImage P stake, modelFn P stake, issuer.witness, typed]
+  let predicate := r.modName ++ (if mutating then "::writes" else "::reads")
+  let d ← P.definitions.find? fun d => d.name == predicate && !d.opaqueBody
+  let body ← params.foldlM instantiate (embed d.value)
+  let goal := KTy.ty (apps (← specialize r 512 body) actual)
+  let law := name ++ (if mutating then "::store_ok" else "::load_ok")
+  let args := (scopeContext P ++ L).map (fun (x, _) => KTm.var x)
+  guard ((oracle P).proofType L goal && (oracle P).hasType L (apps (c law) args) goal)
+
+def replay (P : Program) (i : Impl) : Bool :=
+  match discover P with
+  | none => false
+  | some r => P.impls.any fun issuer =>
+    (issuer.trait == r.interface || issuer.trait == "$semantic." ++ r.interface) &&
+    (atIssuer { P with scope := i.typeParams } r i issuer.ty).isSome
+
+end PlaceLaw
+
 /-- Each implementation is the only one that applies to its type and trait
 arguments, gives every associated type, and names for each runtime member
 a function whose signature is the member's, with `Self` and the trait's
@@ -3618,6 +3916,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
         throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")
       if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
+      if i.trait == PlaceLaw.read || i.trait == PlaceLaw.write then
+        unless PlaceLaw.replay P i do
+          throw (err "core.check.trait" s!"the implementation of {i.trait} does not justify its computed place access")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the

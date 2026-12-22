@@ -3464,7 +3464,7 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.modelFn`): a type variable's is its model function
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
-    fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
+    pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_fn_fuel(st, FUEL, t)
     }
 
