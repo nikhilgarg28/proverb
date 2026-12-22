@@ -160,10 +160,10 @@ impl<k: Lifetime, T: ?Discard> Refs<k, Ref<k, [T]>> {
 }
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
-    pub fn iter_mut(self) -> Iter<
-        Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>,
-        RefMut<k, T>,
-    >
+    pub fn iter_mut(self) -> (
+        it: Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>,
+    )
+        gives(@(model!(it).source.done === false))
 }
 ```
 
@@ -182,9 +182,13 @@ The flag starts false. It records whether a call has already returned
 requires the flag to be false before and after the call. Returning
 `None` sets it to true. Once true, the flag stays true across a step or
 any number of loop iterations. A subsequent step returns `None` without
-calling the generator. These guarantees apply to mutable element
-iteration and to the scoped view and group iterators. They give no
-identity or restoration proof for the referent of an exclusive handle.
+calling the generator and preserves the entire source model, including
+the private generator snapshot. The same equality holds from loop entry
+if the source was already exhausted then. Use `explain_step` for one
+call and `explain_within` for the loop invariant. These guarantees apply
+to mutable element iteration and the scoped view and group iterators.
+They give no identity or restoration proof for the referent of an
+exclusive handle.
 
 ```
 impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> {
@@ -195,11 +199,18 @@ impl<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>> Scoped<k, A, F> 
         step: @(<Self as Iterator>::step(b, item, a)),
     ) -> @(
         ((b.done === true) ==> (a.done === true))
+            && ((b.done === true) ==> (a === b))
             && match item {
                 None => (a.done === true),
                 Some(_) => (b.done === false) && (a.done === false),
             }
     )
+
+    pub logic fn explain_within(
+        o: ModelOf<Self>,
+        n: ModelOf<Self>,
+        w: @(<Self as Iterator>::within(o, n)),
+    ) -> @(((o.done === true) ==> (n.done === true)) && ((o.done === true) ==> (n === o)))
 }
 ```
 
@@ -223,61 +234,61 @@ after exhaustion. Overlapping windows are shared only.
 
 ```
 impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
-    pub fn windows(self, width: usize) -> Iter<
-        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
-        Ref<k, [T]>,
-    >
+    pub fn windows(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn chunks(self, width: usize) -> Iter<
-        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
-        Ref<k, [T]>,
-    >
+    pub fn chunks(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn rchunks(self, width: usize) -> Iter<
-        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
-        Ref<k, [T]>,
-    >
+    pub fn rchunks(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn chunks_exact(self, width: usize) -> Iter<
-        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
-        Ref<k, [T]>,
-    >
+    pub fn chunks_exact(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn rchunks_exact(self, width: usize) -> Iter<
-        Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>,
-        Ref<k, [T]>,
-    >
+    pub fn rchunks_exact(self, width: usize) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 }
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
-    pub fn chunks_mut(self, width: usize) -> Iter<
-        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
-        RefMut<k, [T]>,
-    >
+    pub fn chunks_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn rchunks_mut(self, width: usize) -> Iter<
-        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
-        RefMut<k, [T]>,
-    >
+    pub fn rchunks_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn chunks_exact_mut(self, width: usize) -> Iter<
-        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
-        RefMut<k, [T]>,
-    >
+    pub fn chunks_exact_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 
-    pub fn rchunks_exact_mut(self, width: usize) -> Iter<
-        Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>,
-        RefMut<k, [T]>,
-    >
+    pub fn rchunks_exact_mut(self, width: usize) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, ViewsMut<k, RefMut<k, [T]>>>, RefMut<k, [T]>>,
+    )
         needs(@(0 < width))
+        gives(@(model!(it).source.done === false))
 }
 ```
 
@@ -299,57 +310,57 @@ a group never writes an excluded separator.
 
 ```
 impl<k: Lifetime, T> Ref<k, [T]> {
-    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn split<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn rsplit<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn split_inclusive<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn splitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn rsplitn<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Groups<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 }
 
 impl<k: Lifetime, T> RefMut<k, [T]> {
-    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn split_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn rsplit_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn split_inclusive_mut<F: Predicate<T, Needs = ()>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn splitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 
-    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn rsplitn_mut<F: Predicate<T, Needs = ()>>(self, count: usize, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Groups<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 }
 ```
 
@@ -410,17 +421,17 @@ pub trait Adjacent<T: ?Discard> {
 }
 
 impl<k: Lifetime, T: ?Discard> Ref<k, [T]> {
-    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> Iter<
-        Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>,
-        Ref<k, [T]>,
-    >
+    pub fn chunk_by<F: Adjacent<T>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, Ref<k, [T]>, Runs<k, Ref<k, [T]>, F>>, Ref<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 }
 
 impl<k: Lifetime, T: ?Discard> RefMut<k, [T]> {
-    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> Iter<
-        Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>,
-        RefMut<k, [T]>,
-    >
+    pub fn chunk_by_mut<F: Adjacent<T>>(self, predicate: F) -> (
+        it: Iter<Scoped<k, RefMut<k, [T]>, Runs<k, RefMut<k, [T]>, F>>, RefMut<k, [T]>>,
+    )
+        gives(@(model!(it).source.done === false))
 }
 ```
 
