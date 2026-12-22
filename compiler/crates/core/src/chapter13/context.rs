@@ -31,6 +31,18 @@ pub struct RPlace {
 }
 
 impl RPlace {
+    /// Two bounds-checked ranges on exactly the same parent. Equality of
+    /// evaluated endpoints proves one disjunct of ranges_apart by reflexivity.
+    /// This is for yields only: calls and holds still consume their apart proofs.
+    pub(super) fn adjacent_ranges(&self, other: &Self) -> bool {
+        match (self.path.split_last(), other.path.split_last()) {
+            (Some((RProj::Range(l, h), p)), Some((RProj::Range(a, b), q))) => {
+                self.root == other.root && p == q && (h == a || b == l)
+            }
+            _ => false,
+        }
+    }
+
     pub fn root(root: Root) -> RPlace {
         RPlace { root, path: vec![] }
     }
