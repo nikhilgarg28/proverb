@@ -3805,9 +3805,16 @@ impl<'a> Emit<'a> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
-        // a logical constant has no run-time form: it is a term, as in
-        // logic (`const.logical`)
-        if n.kind() == K::PathExpr && self.calls_logic_fn(n) {
+        // Logical constants and arrow lambdas in a runtime body are
+        // terms. A runtime closure with a function pointer type is not.
+        if (n.kind() == K::PathExpr && self.calls_logic_fn(n))
+            || (n.kind() == K::ClosureExpr
+                && self
+                    .body
+                    .exprs
+                    .get(&n.index())
+                    .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..))))
+        {
             let was = std::mem::replace(&mut self.logic, true);
             let term = self.term(n);
             self.logic = was;

@@ -1504,16 +1504,21 @@ fn inspect<T>(b: &Bag<T>) -> (v: &T) {
     }
 
     #[test]
-    fn move_an_erased_function_and_restore_a_proof_field() {
+    fn supply_a_logical_lambda_inside_a_runtime_function() {
         let source = r#"struct Packet { bits: u32, history: Nat -> Prop }
-struct Live { bits: u32, history: Nat -> Prop, valid: @(bits !== 0) }
-fn restore(input: Packet) -> (out: Live)
-    needs(valid: @(input.bits !== 0))
-    gives(@(out.bits === input.bits), @(out.history === input.history))
+fn make(bits: u32) -> (out: Packet)
+    gives(@(out.bits === bits), @((out.history)(42)))
 {
-    let Packet { bits, history } = input;
-    Live { bits, history, valid }
+    let history: Nat -> Prop = |n: Nat| n === 42;
+    Packet { bits, history }
 }"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("n === 42", "n === 43")).is_err());
+    }
+
+    #[test]
+    fn move_an_erased_function_and_restore_a_proof_field() {
+        let source = include_str!("../tests/restore-ghost-field.prvb");
         check_example(source).unwrap();
         assert!(check_example(&source.replace("input.bits !== 0", "input.bits === 0")).is_err());
     }

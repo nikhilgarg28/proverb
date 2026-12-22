@@ -5913,7 +5913,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ClosureExpr if self.logic && exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 self.logical(|s| s.proof_closure(n))
             }
-            K::ClosureExpr if self.logic => self.logical(|s| s.logic_closure(n, exp)),
+            // An expected logical arrow also introduces an erased lambda
+            // inside a runtime function. Keep callback pointers separate.
+            K::ClosureExpr
+                if self.logic
+                    || exp.is_some_and(|e| {
+                        matches!(self.kind(self.shallow(e.ty)), Kind::Arrow(..))
+                    }) =>
+            {
+                self.logical(|s| s.logic_closure(n, exp))
+            }
             // Expose the expected pointer signature to provisional closure
             // lowering. Only an ordinary function item can survive elaboration.
             K::ClosureExpr

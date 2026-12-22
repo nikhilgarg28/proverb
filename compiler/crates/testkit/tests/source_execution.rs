@@ -8,6 +8,11 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn moving_a_logical_predicate_and_restoring_a_proof_keeps_the_word() {
+    assert_source_returns_42(include_str!("../../elab/tests/restore-ghost-field.prvb"));
+}
+
+#[test]
 fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }
