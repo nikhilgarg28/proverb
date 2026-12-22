@@ -54,6 +54,17 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         _
     }
 
+    logic fn trans(u: Snap<T>, v: Snap<T>, w: Snap<T>, e: @(u === v), h: @(v === w)) -> @(u === w) {
+        rewrite u => v by e;
+        h
+    }
+
+    // A box's value is its cell's.
+    logic fn value_def(b: Snap<Self>) -> @(Grant::value(b.grant, Grant::ready_of(b.grant, b.full)) === Self::value(b)) {
+        rewrite Self::value(b) => unfold!(Self::value(b));
+        _
+    }
+
     // A box whose cell holds `v` has the value `v`.
     logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.grant.slot === Slot::Init(v))) -> @(Self::value(b) === v) {
         rewrite Self::value(b) => unfold!(Self::value(b));
@@ -135,7 +146,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     }
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
-        let r = Grant::ready_of(snap!(self.grant), _);
+        let r = Grant::ready_of(snap!(self.grant), self.full);
+        let d = Self::value_def(snap!(self));
         self.ptr.via(&self.grant)
     }
 

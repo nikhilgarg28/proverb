@@ -3728,6 +3728,13 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
+            // A proof field of a run-time place is the proof its snapshot
+            // holds (`types.logical.snapshot`), as a read of one is.
+            K::Field { base, .. }
+                if t::is_evidence(&self.d.tys, e.ty) && !self.env.logical(self.d, base.ty) =>
+            {
+                self.snapshot(e, s)
+            }
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
