@@ -18,7 +18,10 @@ names need no import is the table of `mod.prelude`.
 | `prim` | The methods of the integer types, one file per type |
 | `perm` | Checked `Charter` laws, opaque assets, and primitive shares |
 | [`iter`](iter/README.md) | Lazy adapters and consumers over `Iterator::next`, plus the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
+| [`mem`](mem/mem.prvb) | Layout queries, replacement, exchange and conversions through a shared representation |
+| [`heap`](heap/heap.prvb), [`alloc`](alloc/alloc.prvb) | Typed cells and runs, allocation, carving and return |
+| [`boxed`](boxed/boxed.prvb), [`vec`](vec/vec.prvb) | Linear containers, mutable access and storage reuse |
+| `text`, `hash`, `fmt` | Planned modules |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the
@@ -27,6 +30,34 @@ until it is written, the compiler finds those names in their modules with
 no declaration (`PLANNED` in `compiler/crates/resolve/src/names.rs`,
 [issues/compiler-reads-std.md](../issues/compiler-reads-std.md)), so that
 programs import them from where they will be.
+
+## Converting values and reusing storage
+
+[`std::mem::representation`](mem/representation.prvb) supplies
+`convert<R, T, U>(x)`. The caller proves
+`U::accepts(T::encoded(snap!(x)))`. A type can expose a lemma or a
+constructor that discharges this from a simpler precondition. The
+[checked client](../compiler/crates/elab/tests/representation.prvb)
+uses a nonzero word and preserves a function-valued history.
+
+* The source implements `Encode<R>`. It moves the actual representation
+  out and proves the snapshot agrees with its logical description.
+* The destination implements `Decode<R>` and `Encode<R>`. Its decoder
+  consumes that representation, restores any proof fields and proves
+  that encoding the result describes the same representation. A linear
+  holding must travel in the value. A proof about its snapshot cannot
+  supply it.
+* Choose R to express what must survive. For floating-point data use
+  `to_bits` and `from_bits` to preserve NaN payloads. Equality in R
+  alone says nothing about padding or the physical layout of a struct.
+
+To reuse a Box allocation, call `into_parts`, convert the returned value,
+then `fill` the vacant box with a value of equal size and alignment.
+Alternatively, `release` returns the vacancy to the original allocator.
+An empty Vec supports `retype_empty<U>()` for equal element widths and
+a destination alignment no stricter than the original. Both paths keep
+the original allocator receipt private. Neither requires a new allocation
+to change the type.
 
 ## Logical equality
 

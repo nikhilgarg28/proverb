@@ -39,8 +39,14 @@ fn main() {}
 
 #[test]
 fn converting_through_a_linear_representation_requires_the_target_predicate() {
-    let source = include_str!("representation.prvb");
-    check(source).unwrap();
+    // Check the library body without building a sysroot. The execution
+    // test imports the same API across the actual module boundary.
+    let client = include_str!("representation.prvb")
+        .strip_prefix("use std::mem::representation::{Encode, Decode, convert};")
+        .unwrap();
+    let api = include_str!("../../../../std/mem/representation.prvb");
+    let source = format!("{api}\n{client}");
+    check(&source).unwrap();
     let missing = source
         .replace("needs(ok: @(U::accepts(T::encoded(snap!(x)))))", "")
         .replace("same, ok);", "same, _);")

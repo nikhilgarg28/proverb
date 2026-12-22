@@ -33,3 +33,6 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final
     a = b;
     b = x;
 }
+
+#[path = "representation.prvb"]
+pub mod representation;

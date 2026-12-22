@@ -5446,6 +5446,27 @@ std/mem/mem.prvb:
   31:26 a: T, held by `&mut`
   31:37 b: T, held by `&mut`
   32:9 x: T
+std/mem/representation.prvb:
+  19:58 x: Snap<R>
+  19:70 y: Snap<R>
+  19:82 e: @(..)
+  19:97 h: @(..)
+  26:29 x: Snap<R>
+  26:41 y: Snap<R>
+  26:53 z: Snap<R>
+  26:65 e: @(..)
+  26:80 f: @(..)
+  37:79 x: T
+  37:89 y: U
+  38:11 ok: @(..)
+  41:9 old: Snap<T>
+  42:9 r: R
+  43:9 same: @(..)
+  44:9 legal: @(..)
+  45:9 mid: Snap<R>
+  46:9 y: U
+  47:9 exact: @(..)
+  48:9 kept: @(..)
 std/ops/ops.prvb:
   33:15 c: bool
   73:20 p: Prop
