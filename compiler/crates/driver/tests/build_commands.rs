@@ -8753,13 +8753,13 @@ fn main() {}
 #[test]
 fn moving_linear_containers_preserves_both_range_indices() {
     let w = Workspace::new();
-    let source = r#"use foundation::logical::{Nat, every_is};
+    let source = r#"use foundation::logical::{Nat, every_is, take, skip};
 use foundation::mem::{Loc, FULL};
-use std::heap::{Grants, Slot, all_init, move_cells};
+use std::heap::{Grants, Slot, all_init, move_cells, relocate};
 use std::boxed::Box;
 use std::vec::Vec;
 
-fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat>(
+fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize,
     src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
 ) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
@@ -8770,14 +8770,33 @@ fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     move_cells(p, q, len, src, dst)
 }
 
+fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
+    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize, k: Nat,
+    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, m, FULL>,
+) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, m, FULL>)
+    needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
+        @(all_init(take(src.slots, k))), @(every_is(skip(src.slots, k), snap!(Slot::Uninit))),
+        @(every_is(dst.slots, snap!(Slot::Uninit))))
+    gives(@(every_is(empty.slots, snap!(Slot::Uninit))),
+        @(take(live.slots, k) === take(src.slots, k)),
+        @(every_is(skip(live.slots, k), snap!(Slot::Uninit))))
+{
+    relocate(p, q, len, k, src, dst)
+}
+
 fn main() {}
 "#;
     w.write("main.prvb", source);
     success(w.run(&["typecheck", "--loose", "main.prvb"]));
-    w.write("main.prvb", source.replace(", src, dst)", ", dst, src)"));
-    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
-    assert!(!bad.status.success());
-    assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+    for bad in [
+        source.replace(", src, dst)", ", dst, src)"),
+        source.replace("live: Grants<Box<Vec<T>>, b, m,", "live: Grants<Box<Vec<T>>, b, n,"),
+    ] {
+        w.write("main.prvb", bad);
+        let rejected = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(!rejected.status.success());
+        assert!(text(&rejected).contains("P0200"), "{}", text(&rejected));
+    }
 }
 
 #[test]
