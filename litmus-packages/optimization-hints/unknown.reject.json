@@ -1,0 +1,16 @@
+{
+  "question": "Can user metadata extend the hint vocabulary?",
+  "spec": [
+    "hint.function"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[hint(fast)]\nfn f() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "fast"
+  }
+}

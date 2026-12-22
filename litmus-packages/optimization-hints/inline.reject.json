@@ -1,0 +1,16 @@
+{
+  "question": "Can a declaration repeat its inline mode?",
+  "spec": [
+    "hint.function"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[hint(inline(prefer))]\n#[hint(inline(always))]\nfn small() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "inline"
+  }
+}

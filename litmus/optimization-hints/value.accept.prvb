@@ -1,0 +1,9 @@
+//~ question: Does black_box preserve the type of a copied value?
+//~ spec: hint.value
+//~ rfc: 0094
+
+use std::hint::black_box;
+
+fn keep() -> u32 { black_box(7u32) }
+
+fn main() {}

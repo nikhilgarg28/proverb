@@ -1,0 +1,15 @@
+{
+  "question": "May a hint after else describe just the nested test?",
+  "spec": [
+    "hint.condition"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: bool, b: bool) -> u32 {\n    if a { 1 } else #[hint(likely)] if b { 2 } else { 3 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0094 extends syntax.expr.if to allow a directive between else and if."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Can a branch carry a function hint?",
+  "spec": [
+    "hint.condition"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 { #[hint(cold)] if c { 1 } else { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cold"
+  }
+}

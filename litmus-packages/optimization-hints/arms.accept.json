@@ -1,0 +1,12 @@
+{
+  "question": "Can an unpredictable dispatch also have favored and rare arms?",
+  "spec": [
+    "hint.match"
+  ],
+  "rfc": "0094",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: Option<u32>) -> u32 {\n    #[hint(unpredictable)]\n    match x {\n        #[hint(likely)]\n        Some(n) if n > 0 => n,\n        Some(_) => 1,\n        #[hint(unlikely)]\n        None => 0,\n    }\n}\n"
+  }
+}

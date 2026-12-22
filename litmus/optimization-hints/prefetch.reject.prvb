@@ -1,0 +1,12 @@
+//~ question: Can a shared loan request a write prefetch?
+//~ spec: hint.prefetch
+//~ rfc: 0094
+
+use std::hint::prefetch_write;
+
+fn touch(x: &mut u32) {
+    prefetch_write(&x); //~ error[P0202]: pass the argument by &mut
+}
+//~ if-run: The request would issue without the required exclusive loan.
+
+fn main() {}
