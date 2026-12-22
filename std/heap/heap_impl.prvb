@@ -397,24 +397,101 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         b
     }
 
-    // PENDING (RFC 0090): an exchange in the Heap's books.
-    fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
-        needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
+    // Exchange the allocation for a run of empty cells and its spent token.
+    fn into_grants<T: ?Discard>(self, total: Nat) -> (g: Grants<T, a, total, FULL>, rest: Spent<a, n>)
+        needs(@(total * layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
-            @(rest.size() === layout_size<T>() && rest.count() === count),
+            @(rest.size() === layout_size<T>() && rest.count() === total),
             @(every_is(g.slots, snap!(Slot::Uninit))),
             @(rest.origin() === self.origin() && rest.align() === self.align()),
         )
-    { .. }
+    {
+        let s0 = snap!(self);
+        let Bytes { al, from, at, claim } = self;
+        let link: @(from === s0.from && al === s0.al) = _;
+        let start = same_eq(cell_at(a.addr().blk, n, 0), a, at);
+        let fits: @(layout_size<T>() * total === n) = {
+            rewrite layout_size<T>() * total => total * layout_size<T>() by logical::mul_comm(layout_size<T>(), total);
+            _
+        };
+        let slots = logical::repeat(total, emptied<T>());
+        let spec = logical::repeat_spec(total, emptied<T>());
+        let length: @(len(slots) === total) = _;
+        let empty: @(every_is(slots, emptied<T>())) = _;
+        let cut = Holding::exchange(
+            claim,
+            hjoin(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total)),
+            carve_run_exchange<T>(a, a.addr().blk, n, al, total, slots, start, fits, length, empty),
+        );
+        let whole = HeapStake::join_is(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total));
+        let (cells, left) = Holding::split(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total), cut);
+        let rest = Spent { al, from, sz: layout_size<T>(), cnt: total, fits, at, claim: left };
+        let o: @(rest.origin() === from && rest.align() === al) = Spent::parts(snap!(rest));
+        let c: @(rest.size() === layout_size<T>() && rest.count() === total) = Spent::carve(snap!(rest));
+        let p0: @(Bytes::origin(s0) === s0.from && Bytes::align(s0) === s0.al) = Bytes::parts(s0);
+        let f1: @(rest.origin() === from) = _;
+        let f2: @(Bytes::origin(s0) === s0.from) = _;
+        let g1: @(rest.align() === al) = _;
+        let g2: @(Bytes::align(s0) === s0.al) = _;
+        let k1: @(rest.origin() === Bytes::origin(s0)) = {
+            rewrite rest.origin() => from by f1;
+            rewrite Bytes::origin(s0) => s0.from by f2;
+            _
+        };
+        let k2: @(rest.align() === Bytes::align(s0)) = {
+            rewrite rest.align() => al by g1;
+            rewrite Bytes::align(s0) => s0.al by g2;
+            _
+        };
+        (Grants { slots, count: length, claim: cells }, rest)
+    }
 
-    // PENDING (RFC 0090): the inverse exchange.
-    fn from_grants<T: ?Discard, count: Nat>(g: Grants<T, a, count, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+    // Return an entirely empty range to the original raw block token.
+    fn from_grants<T: ?Discard, total: Nat>(g: Grants<T, a, total, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
         needs(
-            @(rest.size() === layout_size<T>() && rest.count() === count),
+            @(rest.size() === layout_size<T>() && rest.count() === total),
             @(every_is(g.slots, snap!(Slot::Uninit))),
         )
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
-    { .. }
+    {
+        let r0 = snap!(rest);
+        let g0 = snap!(g);
+        let Grants { slots, count: length, claim: cells } = g;
+        let Spent { al, from, sz, cnt, fits, at, claim: left } = rest;
+        let link: @(from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt && slots === g0.slots) = _;
+        let c = Spent::carve(r0);
+        let size: @(r0.sz === layout_size<T>()) = _;
+        let number: @(r0.cnt === total) = _;
+        let len0: @(len(g0.slots) === total) = _;
+        let start = same_eq(cell_at(a.addr().blk, n, 0), a, at);
+        let empty: @(every_is(g0.slots, emptied<T>())) = {
+            rewrite emptied<T>() => Slot::Uninit by prove!(emptied<T>() === unfold!(emptied<T>()));
+            _
+        };
+        let (j, jt, both) = Holding::join(cells, left);
+        let joined: @(j === <HeapStake as Charter>::join(run_of<T>(a, g0.slots), hspent(a.addr().blk, n, r0.al, r0.sz, r0.cnt))) = jt;
+        let ok = restore_run_exchange<T>(j, a, a.addr().blk, n, r0.al, r0.sz, r0.cnt, total, g0.slots,
+            start, size, number, len0, empty, joined);
+        let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
+        let b = Bytes { al, from, at, claim };
+        let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
+        let p0: @(Spent::origin(r0) === r0.from && Spent::align(r0) === r0.al) = Spent::parts(r0);
+        let f2: @(b.origin() === from) = _;
+        let f3: @(Spent::origin(r0) === r0.from) = _;
+        let g1: @(b.align() === al) = _;
+        let g2: @(Spent::align(r0) === r0.al) = _;
+        let m1: @(b.origin() === Spent::origin(r0)) = {
+            rewrite b.origin() => from by f2;
+            rewrite Spent::origin(r0) => r0.from by f3;
+            _
+        };
+        let m2: @(b.align() === Spent::align(r0)) = {
+            rewrite b.align() => al by g1;
+            rewrite Spent::align(r0) => r0.al by g2;
+            _
+        };
+        b
+    }
 }
 
 impl<a: Loc, n: Nat> Spent<a, n> {
@@ -464,6 +541,166 @@ logic fn run_of<T: ?Discard>(a: Loc, s: List<Snap<Slot<T>>>) -> HeapStake {
         List::Nil => hempty(),
         List::Cons(x, rest) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), rest)),
     }
+}
+
+// A range owns only cells. The block token stays with Spent even for
+// an empty range and when several cell identities share one byte offset.
+logic fn run_blocks<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, i: Nat)
+    -> @((run_of<T>(a, slots).blk)(i) === BlkPart::Nothing)
+{
+    match slots {
+        List::Nil => {
+            rewrite run_of<T>(a, List::Nil) => hempty() by prove!(run_of<T>(a, List::Nil) === unfold!(run_of<T>(a, List::Nil)));
+            rewrite (hempty().blk)(i) => BlkPart::empty() by hempty_blk(i);
+            BlkPart::empty_is()
+        }
+        List::Cons(x, xs) => {
+            let p = CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(x));
+            let tail = run_of<T>(a.elem<T>(1), xs);
+            let head: @(cell_of<T>(a, x) === one_cell(a, p)) = prove!(cell_of<T>(a, x) === unfold!(cell_of<T>(a, x)));
+            rewrite run_of<T>(a, List::Cons(x, xs)) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), xs))
+                by prove!(run_of<T>(a, List::Cons(x, xs)) === unfold!(run_of<T>(a, List::Cons(x, xs))));
+            rewrite cell_of<T>(a, x) => one_cell(a, p) by head;
+            rewrite (hjoin(one_cell(a, p), tail).blk)(i) => (tail.blk)(i) by BlkPart::oc_blk(a, p, tail, i);
+            run_blocks<T>(a.elem<T>(1), xs, i)
+        }
+    }
+}
+
+// A location excluded from every element of the run is unclaimed.
+// The hypothesis is about locations including cell identity, not addresses.
+logic fn run_outside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, l: Loc,
+    off: @(forall |j: Nat| j < len(slots) ==> same(a.elem<T>(j), l) === false))
+    -> @((run_of<T>(a, slots).cell)(l) === CellPart::Nothing)
+{
+    match slots {
+        List::Nil => {
+            rewrite run_of<T>(a, List::Nil) => hempty() by prove!(run_of<T>(a, List::Nil) === unfold!(run_of<T>(a, List::Nil)));
+            rewrite (hempty().cell)(l) => CellPart::empty() by hempty_cell(l);
+            CellPart::empty_is()
+        }
+        List::Cons(x, xs) => {
+            let size = len_cons(x, xs);
+            let first: @(same(a, l) === false) = {
+                let here: @(same(a.elem<T>(0), l) === false) = off(0)(_);
+                rewrite a.elem<T>(0) => a by Loc::elem_zero<T>(a);
+                _
+            };
+            let later: @(forall |j: Nat| j < len(xs) ==> same(a.elem<T>(1).elem<T>(j), l) === false) =
+                |j: Nat| |inside: @(j < len(xs))| {
+                    rewrite a.elem<T>(1).elem<T>(j) => a.elem<T>(1 + j) by Loc::elem_add<T>(a, 1, j);
+                    off(1 + j)(_)
+                };
+            let p = CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(x));
+            let tail = run_of<T>(a.elem<T>(1), xs);
+            let head: @(cell_of<T>(a, x) === one_cell(a, p)) = prove!(cell_of<T>(a, x) === unfold!(cell_of<T>(a, x)));
+            rewrite run_of<T>(a, List::Cons(x, xs)) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), xs))
+                by prove!(run_of<T>(a, List::Cons(x, xs)) === unfold!(run_of<T>(a, List::Cons(x, xs))));
+            rewrite cell_of<T>(a, x) => one_cell(a, p) by head;
+            rewrite (hjoin(one_cell(a, p), tail).cell)(l) => (tail.cell)(l) by CellPart::oc_off(a, p, tail, l, first);
+            run_outside<T>(a.elem<T>(1), xs, l, later)
+        }
+    }
+}
+
+// Each index in a uniform run has exactly its own whole cell.
+logic fn run_inside<T: ?Discard>(a: Loc, slots: List<Snap<Slot<T>>>, k: Nat, y: Snap<Slot<T>>)
+    -> @(every_is(slots, y) ==> k < len(slots) ==>
+        (run_of<T>(a, slots).cell)(a.elem<T>(k)) === CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(y)))
+{
+    match slots {
+        List::Nil => {
+            rewrite len<Snap<Slot<T>>>(List::Nil) => 0 by len_nil<Snap<Slot<T>>>();
+            |all: @(every_is<Snap<Slot<T>>>(List::Nil, y))| |inside: @(k < 0)| unreachable(_)
+        }
+        List::Cons(x, xs) => |all: @(every_is(List::Cons(x, xs), y))| |inside: @(k < len(List::Cons(x, xs)))| {
+            let parts = logical::every_cons(x, xs, y, all);
+            let equal: @(x === y) = _;
+            let rest: @(every_is(xs, y)) = _;
+            let size = len_cons(x, xs);
+            let bound: @(k <= len(xs)) = _;
+            let p = CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(y));
+            let tail = run_of<T>(a.elem<T>(1), xs);
+            let head: @(cell_of<T>(a, y) === one_cell(a, p)) = prove!(cell_of<T>(a, y) === unfold!(cell_of<T>(a, y)));
+            rewrite run_of<T>(a, List::Cons(x, xs)) => hjoin(cell_of<T>(a, x), run_of<T>(a.elem<T>(1), xs))
+                by prove!(run_of<T>(a, List::Cons(x, xs)) === unfold!(run_of<T>(a, List::Cons(x, xs))));
+            rewrite x => y by equal;
+            rewrite cell_of<T>(a, y) => one_cell(a, p) by head;
+            if decide!(k === 0) {
+                let zero: @(k === 0) = _;
+                let off: @(forall |j: Nat| j < len(xs) ==> same(a.elem<T>(1).elem<T>(j), a) === false) =
+                    |j: Nat| |within: @(j < len(xs))| {
+                        rewrite a.elem<T>(1).elem<T>(j) => a.elem<T>(1 + j) by Loc::elem_add<T>(a, 1, j);
+                        typed::same_other(a.elem<T>(1 + j), a, |e: @(a.elem<T>(1 + j) === a)| Loc::elem_other<T>(a, 1 + j, _)(flip(a.elem<T>(1 + j), a, e)))
+                    };
+                rewrite k => 0 by zero;
+                rewrite a.elem<T>(0) => a by Loc::elem_zero<T>(a);
+                CellPart::oc_same(a, p, tail, a, same_refl(a), run_outside<T>(a.elem<T>(1), xs, a, off))
+            } else {
+                let pos: @(1 <= k) = _;
+                let prev: @(logical::pred(k) + 1 === k) = logical::pred_pos(k, pos);
+                let within: @(logical::pred(k) < len(xs)) = _;
+                let step: @(1 + logical::pred(k) === k) = _;
+                let off = typed::same_other(a, a.elem<T>(k), Loc::elem_other<T>(a, k, pos));
+                rewrite (hjoin(one_cell(a, p), tail).cell)(a.elem<T>(k)) => (tail.cell)(a.elem<T>(k))
+                    by CellPart::oc_off(a, p, tail, a.elem<T>(k), off);
+                let pos_eq: @(a.elem<T>(1).elem<T>(logical::pred(k)) === a.elem<T>(k)) = {
+                    rewrite a.elem<T>(1).elem<T>(logical::pred(k)) => a.elem<T>(1 + logical::pred(k))
+                        by Loc::elem_add<T>(a, 1, logical::pred(k));
+                    rewrite 1 + logical::pred(k) => k by step;
+                    _
+                };
+                rewrite a.elem<T>(k) => a.elem<T>(1).elem<T>(logical::pred(k)) by sym(pos_eq);
+                run_inside<T>(a.elem<T>(1), xs, logical::pred(k), y)(rest)(within)
+            }
+        }
+    }
+}
+
+// Outside the carve even a location inside the same block is untouched.
+logic fn run_miss<T: ?Discard>(i: Nat, n: Nat, slots: List<Snap<Slot<T>>>, l: Loc,
+    outside: @(!carved(l, i, layout_size<T>(), len(slots))))
+    -> @((run_of<T>(cell_at(i, n, 0), slots).cell)(l) === CellPart::Nothing)
+{
+    let off: @(forall |j: Nat| j < len(slots) ==> same(cell_at(i, n, 0).elem<T>(j), l) === false) =
+        |j: Nat| |inside: @(j < len(slots))| {
+            rewrite cell_at(i, n, 0).elem<T>(j) => cell_at(i, layout_size<T>(), j) by Loc::carved_elem<T>(i, n, j);
+            typed::same_other(cell_at(i, layout_size<T>(), j), l, |e: @(cell_at(i, layout_size<T>(), j) === l)| {
+                let hit: @(carved(l, i, layout_size<T>(), len(slots))) = {
+                    rewrite carved(l, i, layout_size<T>(), len(slots)) => unfold!(carved(l, i, layout_size<T>(), len(slots)));
+                    rewrite l => cell_at(i, layout_size<T>(), j) by flip(cell_at(i, layout_size<T>(), j), l, e);
+                    rewrite cell_at(i, layout_size<T>(), j).cell() => j by cell_at_cell(i, layout_size<T>(), j);
+                    _
+                };
+                let deny: @(!carved(l, i, layout_size<T>(), len(slots))) = outside;
+                unreachable(_)
+            })
+        };
+    run_outside<T>(cell_at(i, n, 0), slots, l, off)
+}
+
+// Every uninitialized cell in the carve has no typed record.
+logic fn run_hit<T: ?Discard>(i: Nat, n: Nat, slots: List<Snap<Slot<T>>>, l: Loc,
+    empty: @(every_is(slots, emptied<T>())), within: @(carved(l, i, layout_size<T>(), len(slots))))
+    -> @((run_of<T>(cell_at(i, n, 0), slots).cell)(l) === CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))
+{
+    rewrite carved(l, i, layout_size<T>(), len(slots)) => unfold!(carved(l, i, layout_size<T>(), len(slots)));
+    let at: @(l === cell_at(i, layout_size<T>(), l.cell())) = _;
+    let bound: @(l.cell() < len(slots)) = _;
+    let target: @(cell_at(i, n, 0).elem<T>(l.cell()) === l) = {
+        rewrite cell_at(i, n, 0).elem<T>(l.cell()) => cell_at(i, layout_size<T>(), l.cell()) by Loc::carved_elem<T>(i, n, l.cell());
+        sym(at)
+    };
+    let hit: @((run_of<T>(cell_at(i, n, 0), slots).cell)(cell_at(i, n, 0).elem<T>(l.cell())) ===
+        CellPart::Whole(layout_size<T>(), layout_align<T>(), rec_in<T>(emptied<T>()))) =
+        run_inside<T>(cell_at(i, n, 0), slots, l.cell(), emptied<T>())(empty)(bound);
+    rewrite cell_at(i, n, 0).elem<T>(l.cell()) => l by target;
+    let none: @(rec_in<T>(emptied<T>()) === Option::None) = {
+        rewrite emptied<T>() => Slot::Uninit by prove!(emptied<T>() === unfold!(emptied<T>()));
+        prove!(rec_in<T>(Slot::Uninit) === unfold!(rec_in<T>(Slot::Uninit)))
+    };
+    rewrite rec_in<T>(emptied<T>()) => Option::None by none;
+    _
 }
 
 // The stake of a run of one cell is that cell's.
@@ -541,7 +778,7 @@ logic fn elem_eq<T: ?Discard>(a: Loc, i: Nat, j: Nat, e: @(i === j)) -> @(a.elem
     _
 }
 
-// PENDING (RFC 0090): exchanges in the Heap's books, proved once.
+// Split the indexed claim using the run decomposition proved above.
 fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat) -> (
     b: Loc,
     m: Nat,
@@ -1977,6 +2214,68 @@ logic fn carved(l: Loc, i: Nat, sz: Nat, count: Nat) -> Prop {
     l === cell_at(i, sz, l.cell()) && l.cell() < count
 }
 
+// Membership is decidable even if two cells have the same address.
+logic fn in_run(l: Loc, i: Nat, sz: Nat, count: Nat) -> bool {
+    if same(l, cell_at(i, sz, l.cell())) { decide!(l.cell() < count) } else { false }
+}
+
+logic fn in_run_spec(l: Loc, i: Nat, sz: Nat, count: Nat)
+    -> @((in_run(l, i, sz, count) === true ==> carved(l, i, sz, count))
+        && (in_run(l, i, sz, count) === false ==> !carved(l, i, sz, count)))
+{
+    rewrite in_run(l, i, sz, count) => unfold!(in_run(l, i, sz, count));
+    rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
+    if same(l, cell_at(i, sz, l.cell())) {
+        let at = same_eq(l, cell_at(i, sz, l.cell()), _);
+        if decide!(l.cell() < count) { _ } else { _ }
+    } else {
+        let different: @(same(l, cell_at(i, sz, l.cell())) === false) = _;
+        let neq: @(l !== cell_at(i, sz, l.cell())) = |e: @(l === cell_at(i, sz, l.cell()))| {
+            rewrite cell_at(i, sz, l.cell()) => l by flip(l, cell_at(i, sz, l.cell()), e);
+            let refl = same_refl(l);
+            unreachable(_)
+        };
+        _
+    }
+}
+
+logic fn carved_block(l: Loc, i: Nat, sz: Nat, count: Nat, h: @(carved(l, i, sz, count)))
+    -> @(l.addr().blk === i)
+{
+    rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
+    let at: @(l === cell_at(i, sz, l.cell())) = _;
+    rewrite l => cell_at(i, sz, l.cell()) by at;
+    cell_at_blk(i, sz, l.cell())
+}
+
+logic fn cell_end(k: Nat, count: Nat, sz: Nat, h: @(k < count))
+    -> @(k * sz + sz <= sz * count)
+{
+    let bound: @(k + 1 <= count) = _;
+    let step: @((k + 1) * sz <= count * sz) = logical::mul_le(k + 1, count, sz, bound);
+    let next: @((k + 1) * sz === k * sz + sz) = logical::succ_mul(k, sz);
+    let total: @(count * sz === sz * count) = logical::mul_comm(count, sz);
+    _
+}
+
+logic fn carved_bound(l: Loc, i: Nat, sz: Nat, count: Nat, n: Nat,
+    h: @(carved(l, i, sz, count)), size: @(sz * count === n))
+    -> @(l.addr().off + sz <= n)
+{
+    rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
+    let at: @(l === cell_at(i, sz, l.cell())) = _;
+    let index: @(l.cell() < count) = _;
+    let off: @(l.addr().off === l.cell() * sz) = {
+        let real: @(cell_at(i, sz, l.cell()).addr().off === l.cell() * sz) = cell_at_off(i, sz, l.cell());
+        rewrite cell_at(i, sz, l.cell()) => l by sym(at);
+        real
+    };
+    rewrite l.addr().off => l.cell() * sz by off;
+    rewrite n => sz * count by flip(sz * count, n, size);
+    cell_end(l.cell(), count, sz, index)
+}
+
+
 // What a block token's carving says of the block's locations.
 logic fn carve_ok(recs: Loc -> Option<Rec>, cells: Loc -> CellPart, i: Nat, n: Nat, c: Carve) -> Prop {
     match c {
@@ -2998,15 +3297,15 @@ logic fn blk_frame(v: View, c0: Loc -> CellPart, c1: Loc -> CellPart, k: Nat, p:
     }
 }
 
-// A live block of `n` bytes holds `n` bytes from its start.
-logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat)
+// The end of the cell, including a zero-sized cell, is within the block.
+logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat, off: Nat, sz: Nat, bound: @(off + sz <= n))
     -> @((match ob { Option::Some(b) => b.live === true && b.size === n && b.align === al, Option::None => true === false })
-        ==> (match ob { Option::Some(b) => b.live === true && 0 + n <= b.size, Option::None => true === false }))
+        ==> (match ob { Option::Some(b) => b.live === true && off + sz <= b.size, Option::None => true === false }))
 {
     match ob {
         Option::Some(bk) => |f: @(bk.live === true && bk.size === n && bk.align === al)| {
             let f2: @(bk.live === true && bk.size === n && bk.align === al) = f;
-            let g: @(bk.live === true && 0 + n <= bk.size) = _;
+            let g: @(bk.live === true && off + sz <= bk.size) = _;
             g
         },
         Option::None => |f: @(true === false)| {
@@ -3017,22 +3316,25 @@ logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat)
 }
 
 logic fn live_fits(blocks: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat, l: Loc,
-    b: @(l.addr().blk === i), o: @(l.addr().off === 0), h: @(live_as(blocks, i, n, al)))
-    -> @(fits_at(blocks, l, n))
+    b: @(l.addr().blk === i), sz: Nat, bound: @(l.addr().off + sz <= n), h: @(live_as(blocks, i, n, al)))
+    -> @(fits_at(blocks, l, sz))
 {
     let h2: @(live_as(blocks, i, n, al)) = h;
     rewrite live_as(blocks, i, n, al) => unfold!(live_as(blocks, i, n, al)) by prove!(live_as(blocks, i, n, al) === unfold!(live_as(blocks, i, n, al)));
-    rewrite fits_at(blocks, l, n) => unfold!(fits_at(blocks, l, n)) by prove!(fits_at(blocks, l, n) === unfold!(fits_at(blocks, l, n)));
+    rewrite fits_at(blocks, l, sz) => unfold!(fits_at(blocks, l, sz)) by prove!(fits_at(blocks, l, sz) === unfold!(fits_at(blocks, l, sz)));
     rewrite l.addr().blk => i by b;
-    rewrite l.addr().off => 0 by o;
-    live_fits_of(blocks(i), n, al)(h2)
+    live_fits_of(blocks(i), n, al, l.addr().off, sz, bound)(h2)
 }
 
-// The Heap's books with block `i` born whole hold with it cut into one
-// cell of all its bytes, empty, and the rest of its token.
-logic fn hcarve_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+// Carve an arbitrary run. Its pointwise description is the entire
+// interface to the list proof, including a run of length zero.
+logic fn hcarve(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    sz: Nat, cnt: Nat, r: HeapStake, fits: @(sz * cnt === n),
+    blocks: @(forall |k: Nat| (r.blk)(k) === BlkPart::Nothing),
+    hit: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (r.cell)(l) === CellPart::Whole(sz, alt, Option::None)),
+    miss: @(forall |l: Loc| !carved(l, i, sz, cnt) ==> (r.cell)(l) === CellPart::Nothing),
     h: @(hbooks(v, hjoin(hborn(i, n, al), rest))))
-    -> @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))))
+    -> @(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))))
 {
     let h2: @(hbooks(v, hjoin(hborn(i, n, al), rest))) = h;
     rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => (hvalid(hjoin(hborn(i, n, al), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l)))) by prove!(hbooks(v, hjoin(hborn(i, n, al), rest)) === unfold!(hbooks(v, hjoin(hborn(i, n, al), rest))));
@@ -3077,151 +3379,174 @@ logic fn hcarve_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
         rewrite (hborn(i, n, al).cell)(l) => CellPart::Nothing by hborn_cell(i, n, al, l);
         CellPart::nothing_join((rest.cell)(l))
     };
-    let sc: @(forall |l: Loc| (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) === (rest.cell)(l)) = |l: Loc| {
-        rewrite (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) => <CellPart as Charter>::join((hspent(i, n, al, n, 1).cell)(l), (rest.cell)(l)) by hcell(hspent(i, n, al, n, 1), rest, l);
-        rewrite (hspent(i, n, al, n, 1).cell)(l) => CellPart::Nothing by hspent_cell(i, n, al, n, 1, l);
+    let sc: @(forall |l: Loc| (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) === (rest.cell)(l)) = |l: Loc| {
+        rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => <CellPart as Charter>::join((hspent(i, n, al, sz, cnt).cell)(l), (rest.cell)(l)) by hcell(hspent(i, n, al, sz, cnt), rest, l);
+        rewrite (hspent(i, n, al, sz, cnt).cell)(l) => CellPart::Nothing by hspent_cell(i, n, al, sz, cnt, l);
         CellPart::nothing_join((rest.cell)(l))
     };
-    let a0b: @(cell_at(i, n, 0).addr().blk === i) = cell_at_blk(i, n, 0);
-    let a0o: @(cell_at(i, n, 0).addr().off === 0) = {
-        rewrite cell_at(i, n, 0).addr().off => 0 * n by cell_at_off(i, n, 0);
-        _
-    };
-    let a0raw: @(no_rec(v.recs, cell_at(i, n, 0)) && (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = raw(cell_at(i, n, 0))(a0b);
-    let ra0: @((rest.cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) by cell_sym(oc(cell_at(i, n, 0)));
-        _
-    };
-    let sa0: @((hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) => (rest.cell)(cell_at(i, n, 0)) by sc(cell_at(i, n, 0));
-        ra0
-    };
-    // the new stake's cells: the cell at its location, the old ones elsewhere
-    let xat: @(forall |l: Loc| same(cell_at(i, n, 0), l) === true ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Whole(n, alt, Option::None)) =
-        |l: Loc| |t: @(same(cell_at(i, n, 0), l) === true)| CellPart::oc_same(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), l, t, sa0);
-    let xoff: @(forall |l: Loc| same(cell_at(i, n, 0), l) === false ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
-        |l: Loc| |d: @(same(cell_at(i, n, 0), l) === false)| {
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) by CellPart::oc_off(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), l, d);
-            rewrite (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) => (rest.cell)(l) by sc(l);
+    let xat: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Whole(sz, alt, Option::None)) =
+        |l: Loc| |t: @(carved(l, i, sz, cnt))| {
+            let old: @(no_rec(v.recs, l) && (hjoin(hborn(i, n, al), rest).cell)(l) === CellPart::Nothing) = raw(l)(carved_block(l, i, sz, cnt, t));
             rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (rest.cell)(l) by oc(l);
-            _
+            let none: @((rest.cell)(l) === CellPart::Nothing) = _;
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => <CellPart as Charter>::join((r.cell)(l), (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l)) by hcell(r, hjoin(hspent(i, n, al, sz, cnt), rest), l);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => (rest.cell)(l) by sc(l);
+            rewrite (rest.cell)(l) => CellPart::Nothing by none;
+            rewrite (r.cell)(l) => CellPart::Whole(sz, alt, Option::None) by hit(l)(t);
+            CellPart::join_nothing(CellPart::Whole(sz, alt, Option::None))
         };
-    // the new stake's blocks: the cut token at `i`, the old ones elsewhere
-    let xbi: @((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) === BlkPart::Tok(n, al, Carve::Cells(n, 1))) = {
-        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => (hjoin(hspent(i, n, al, n, 1), rest).blk)(i) by BlkPart::oc_blk(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), i);
-        rewrite (hjoin(hspent(i, n, al, n, 1), rest).blk)(i) => <BlkPart as Charter>::join((hspent(i, n, al, n, 1).blk)(i), (rest.blk)(i)) by hblk(hspent(i, n, al, n, 1), rest, i);
-        rewrite (hspent(i, n, al, n, 1).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(n, 1)) by hspent_same(i, n, al, n, 1);
-        rewrite (rest.blk)(i) => BlkPart::Nothing by ri;
-        BlkPart::join_nothing(BlkPart::Tok(n, al, Carve::Cells(n, 1)))
+    let xoff: @(forall |l: Loc| !carved(l, i, sz, cnt) ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
+        |l: Loc| |d: @(!carved(l, i, sz, cnt))| {
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => <CellPart as Charter>::join((r.cell)(l), (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l)) by hcell(r, hjoin(hspent(i, n, al, sz, cnt), rest), l);
+            rewrite (r.cell)(l) => CellPart::Nothing by miss(l)(d);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => (rest.cell)(l) by sc(l);
+            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (rest.cell)(l) by oc(l);
+            CellPart::nothing_join((rest.cell)(l))
+        };
+    let block: @(forall |k: Nat| (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) === (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k)) = |k: Nat| {
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) => <BlkPart as Charter>::join((r.blk)(k), (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k)) by hblk(r, hjoin(hspent(i, n, al, sz, cnt), rest), k);
+        rewrite (r.blk)(k) => BlkPart::Nothing by blocks(k);
+        BlkPart::nothing_join((hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k))
     };
-    let xbo: @(forall |j: Nat| j !== i ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) === (hjoin(hborn(i, n, al), rest).blk)(j)) =
+    // the new stake's blocks: the cut token at `i`, the old ones elsewhere
+    let xbi: @((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) === BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) = {
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(i) by block(i);
+        rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(i) => <BlkPart as Charter>::join((hspent(i, n, al, sz, cnt).blk)(i), (rest.blk)(i)) by hblk(hspent(i, n, al, sz, cnt), rest, i);
+        rewrite (hspent(i, n, al, sz, cnt).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) by hspent_same(i, n, al, sz, cnt);
+        rewrite (rest.blk)(i) => BlkPart::Nothing by ri;
+        BlkPart::join_nothing(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)))
+    };
+    let xbo: @(forall |j: Nat| j !== i ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) === (hjoin(hborn(i, n, al), rest).blk)(j)) =
         |j: Nat| |d: @(j !== i)| {
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) => (hjoin(hspent(i, n, al, n, 1), rest).blk)(j) by BlkPart::oc_blk(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), j);
-            rewrite (hjoin(hspent(i, n, al, n, 1), rest).blk)(j) => <BlkPart as Charter>::join((hspent(i, n, al, n, 1).blk)(j), (rest.blk)(j)) by hblk(hspent(i, n, al, n, 1), rest, j);
-            rewrite (hspent(i, n, al, n, 1).blk)(j) => BlkPart::Nothing by hspent_other(i, n, al, n, 1, j, d);
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) => (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(j) by block(j);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(j) => <BlkPart as Charter>::join((hspent(i, n, al, sz, cnt).blk)(j), (rest.blk)(j)) by hblk(hspent(i, n, al, sz, cnt), rest, j);
+            rewrite (hspent(i, n, al, sz, cnt).blk)(j) => BlkPart::Nothing by hspent_other(i, n, al, sz, cnt, j, d);
             rewrite (hjoin(hborn(i, n, al), rest).blk)(j) => <BlkPart as Charter>::join((hborn(i, n, al).blk)(j), (rest.blk)(j)) by hblk(hborn(i, n, al), rest, j);
             rewrite (hborn(i, n, al).blk)(j) => BlkPart::Nothing by hborn_other(i, n, al, j, d);
             _
         };
     // the four parts of the books
-    let xv: @(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))) = {
-        rewrite hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)))) by prove!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) === unfold!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))));
-        let vb: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j))) = |j: Nat| {
+    let xv: @(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))) = {
+        rewrite hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
+        let vb: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j))) = |j: Nat| {
             if decide!(j === i) {
                 let e: @(j === i) = _;
                 rewrite j => i by e;
-                rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(n, 1)) by xbi;
-                BlkPart::tok_valid(n, al, Carve::Cells(n, 1))
+                rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) by xbi;
+                BlkPart::tok_valid(n, al, Carve::Cells(sz, cnt))
             } else {
                 let d: @(j !== i) = _;
-                rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) => (hjoin(hborn(i, n, al), rest).blk)(j) by xbo(j)(d);
+                rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) => (hjoin(hborn(i, n, al), rest).blk)(j) by xbo(j)(d);
                 vbo(j)
             }
         };
-        let vc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l))) = |l: Loc| {
-            if same(cell_at(i, n, 0), l) {
-                let t: @(same(cell_at(i, n, 0), l) === true) = _;
-                rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => CellPart::Whole(n, alt, Option::None) by xat(l)(t);
-                CellPart::whole_valid(n, alt, Option::None)
+        let vc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = |l: Loc| {
+            let member = in_run_spec(l, i, sz, cnt);
+            if in_run(l, i, sz, cnt) {
+                let t: @(carved(l, i, sz, cnt)) = _;
+                rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => CellPart::Whole(sz, alt, Option::None) by xat(l)(t);
+                CellPart::whole_valid(sz, alt, Option::None)
             } else {
-                let d: @(same(cell_at(i, n, 0), l) === false) = _;
-                rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(d);
+                let d: @(!carved(l, i, sz, cnt)) = _;
+                rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(d);
                 vco(l)
             }
         };
         _
     };
-    let xb: @(forall |k: Nat| blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k))) = |k: Nat| {
+    let xb: @(forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) = |k: Nat| {
         if decide!(k === i) {
             let e: @(k === i) = _;
             rewrite k => i by e;
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(n, 1)) by xbi;
-            rewrite blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1))) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1))) by prove!(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1))) === unfold!(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1)))));
-            rewrite carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1)) => (n * 1 === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, n, 1) ==> no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing)) by prove!(carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1)) === unfold!(carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1))));
-            let sizes: @(n * 1 === n) = _;
-            let outside: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, n, 1) ==> no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing) =
-                |l: Loc| |e2: @(l.addr().blk === i)| |nc: @(!carved(l, i, n, 1))| {
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) by xbi;
+            rewrite blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt))) by prove!(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) === unfold!(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt)))));
+            rewrite carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt)) => (sz * cnt === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, cnt) ==> no_rec(v.recs, l) && (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Nothing)) by prove!(carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt)) === unfold!(carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt))));
+            let sizes: @(sz * cnt === n) = _;
+            let outside: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, cnt) ==> no_rec(v.recs, l) && (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Nothing) =
+                |l: Loc| |e2: @(l.addr().blk === i)| |nc: @(!carved(l, i, sz, cnt))| {
                     let e3: @(l.addr().blk === i) = e2;
-                    let nc2: @(!carved(l, i, n, 1)) = nc;
+                    let nc2: @(!carved(l, i, sz, cnt)) = nc;
                     let m: @(no_rec(v.recs, l) && (hjoin(hborn(i, n, al), rest).cell)(l) === CellPart::Nothing) = raw(l)(e3);
-                    if same(cell_at(i, n, 0), l) {
-                        let t: @(same(cell_at(i, n, 0), l) === true) = _;
-                        let q: @(cell_at(i, n, 0) === l) = same_eq(cell_at(i, n, 0), l, t);
-                        let c0: @(carved(cell_at(i, n, 0), i, n, 1)) = {
-                            rewrite carved(cell_at(i, n, 0), i, n, 1) => (cell_at(i, n, 0) === cell_at(i, n, cell_at(i, n, 0).cell()) && cell_at(i, n, 0).cell() < 1) by prove!(carved(cell_at(i, n, 0), i, n, 1) === unfold!(carved(cell_at(i, n, 0), i, n, 1)));
-                            rewrite cell_at(i, n, 0).cell() => 0 by cell_at_cell(i, n, 0);
-                            _
-                        };
-                        let c1: @(carved(l, i, n, 1)) = {
-                            rewrite l => cell_at(i, n, 0) by sym(q);
-                            c0
-                        };
-                        unreachable(_)
-                    } else {
-                        let d: @(same(cell_at(i, n, 0), l) === false) = _;
-                        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(d);
-                        m
-                    }
+                    rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(nc);
+                    m
                 };
             _
         } else {
             let d: @(k !== i) = _;
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k) => (hjoin(hborn(i, n, al), rest).blk)(k) by xbo(k)(d);
-            let frame: @(forall |l: Loc| l.addr().blk === k ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) => (hjoin(hborn(i, n, al), rest).blk)(k) by xbo(k)(d);
+            let frame: @(forall |l: Loc| l.addr().blk === k ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
                 |l: Loc| |e2: @(l.addr().blk === k)| {
                     let e3: @(l.addr().blk === k) = e2;
-                    let db: @(cell_at(i, n, 0).addr().blk !== l.addr().blk) = {
-                        rewrite cell_at(i, n, 0).addr().blk => i by a0b;
-                        rewrite l.addr().blk => k by e3;
-                        |q: @(i === k)| {
-                            let q2: @(i === k) = q;
-                            unreachable(_)
-                        }
+                    let away: @(!carved(l, i, sz, cnt)) = |t: @(carved(l, i, sz, cnt))| {
+                        let inside = carved_block(l, i, sz, cnt, t);
+                        unreachable(_)
                     };
-                    xoff(l)(same_blocks(cell_at(i, n, 0), l, db))
+                    xoff(l)(away)
                 };
-            blk_frame(v, hjoin(hborn(i, n, al), rest).cell, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k), frame)(bo(k))
+            blk_frame(v, hjoin(hborn(i, n, al), rest).cell, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k), frame)(bo(k))
         }
     };
-    let xc: @(forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l))) = |l: Loc| {
-        if same(cell_at(i, n, 0), l) {
-            let t: @(same(cell_at(i, n, 0), l) === true) = _;
-            let q: @(cell_at(i, n, 0) === l) = same_eq(cell_at(i, n, 0), l, t);
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => CellPart::Whole(n, alt, Option::None) by xat(l)(t);
-            rewrite l => cell_at(i, n, 0) by sym(q);
-            rewrite cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)) => (fits_at(v.blocks, cell_at(i, n, 0), n) && (v.recs)(cell_at(i, n, 0)) === Option::None) by prove!(cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)) === unfold!(cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None))));
-            let fits: @(fits_at(v.blocks, cell_at(i, n, 0), n)) = live_fits(v.blocks, i, n, al, cell_at(i, n, 0), a0b, a0o, live);
-            let nr: @(no_rec(v.recs, cell_at(i, n, 0))) = _;
-            rewrite no_rec(v.recs, cell_at(i, n, 0)) => ((v.recs)(cell_at(i, n, 0)) === Option::None) by prove!(no_rec(v.recs, cell_at(i, n, 0)) === unfold!(no_rec(v.recs, cell_at(i, n, 0))));
+    let xc: @(forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = |l: Loc| {
+        let member = in_run_spec(l, i, sz, cnt);
+        if in_run(l, i, sz, cnt) {
+            let t: @(carved(l, i, sz, cnt)) = _;
+            let here = carved_block(l, i, sz, cnt, t);
+            let bound = carved_bound(l, i, sz, cnt, n, t, fits);
+            let old: @(no_rec(v.recs, l) && (hjoin(hborn(i, n, al), rest).cell)(l) === CellPart::Nothing) = raw(l)(here);
+            let ok = live_fits(v.blocks, i, n, al, l, here, sz, bound, live);
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => CellPart::Whole(sz, alt, Option::None) by xat(l)(t);
+            rewrite cell_ok(v, l, CellPart::Whole(sz, alt, Option::None)) => unfold!(cell_ok(v, l, CellPart::Whole(sz, alt, Option::None)));
+            rewrite no_rec(v.recs, l) => unfold!(no_rec(v.recs, l));
             _
         } else {
-            let d: @(same(cell_at(i, n, 0), l) === false) = _;
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(d);
+            let d: @(!carved(l, i, sz, cnt)) = _;
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => (hjoin(hborn(i, n, al), rest).cell)(l) by xoff(l)(d);
             co(l)
         }
     };
-    rewrite hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) => (hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) === unfold!(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))));
+    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => (hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
     _
+}
+
+// The singleton representation satisfies the same membership predicate.
+logic fn single_hit(i: Nat, n: Nat, p: CellPart, l: Loc, t: @(carved(l, i, n, 1)))
+    -> @((one_cell(cell_at(i, n, 0), p).cell)(l) === p)
+{
+    let inside: @(carved(l, i, n, 1)) = t;
+    rewrite carved(l, i, n, 1) => unfold!(carved(l, i, n, 1));
+    let zero: @(l.cell() === 0) = _;
+    rewrite l.cell() => 0 by zero;
+    let at: @(l === cell_at(i, n, 0)) = _;
+    rewrite l => cell_at(i, n, 0) by at;
+    one_cell_at(cell_at(i, n, 0), p)
+}
+
+logic fn single_miss(i: Nat, n: Nat, p: CellPart, l: Loc, d: @(!carved(l, i, n, 1)))
+    -> @((one_cell(cell_at(i, n, 0), p).cell)(l) === CellPart::Nothing)
+{
+    let off = typed::same_other(cell_at(i, n, 0), l, |e: @(cell_at(i, n, 0) === l)| {
+        let no: @(!carved(l, i, n, 1)) = d;
+        let yes: @(carved(l, i, n, 1)) = {
+            rewrite l => cell_at(i, n, 0) by flip(cell_at(i, n, 0), l, e);
+            rewrite carved(cell_at(i, n, 0), i, n, 1) => unfold!(carved(cell_at(i, n, 0), i, n, 1));
+            rewrite cell_at(i, n, 0).cell() => 0 by cell_at_cell(i, n, 0);
+            _
+        };
+        unreachable(_)
+    });
+    one_cell_off(cell_at(i, n, 0), p, l, off)
+}
+
+// Specialize the range proof to the single Grant representation.
+logic fn hcarve_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    h: @(hbooks(v, hjoin(hborn(i, n, al), rest))))
+    -> @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))))
+{
+    let p = CellPart::Whole(n, alt, Option::None);
+    hcarve(v, rest, i, n, al, alt, n, 1, one_cell(cell_at(i, n, 0), p), _,
+        |k: Nat| one_cell_blk(cell_at(i, n, 0), p, k),
+        |l: Loc| |t: @(carved(l, i, n, 1))| single_hit(i, n, p, l, t),
+        |l: Loc| |d: @(!carved(l, i, n, 1))| single_miss(i, n, p, l, d), h)
 }
 
 impl Corp for Heap {
@@ -3862,23 +4187,55 @@ logic fn carve_exchange(i: Nat, n: Nat, al: Nat, alt: Nat)
     })
 }
 
-// The reverse of `hcarve_one`: the block's one whole empty cell and its
-// spent token go back to the raw token they were cut from.
-logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
-    h: @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))))
+// The range form preserves the exact allocation origin and all unrelated
+// cells and tokens. The block token in Spent remains separate.
+logic fn carve_run_exchange<T: ?Discard>(a: Loc, i: Nat, n: Nat, al: Nat, count: Nat, slots: List<Snap<Slot<T>>>,
+    base: @(cell_at(i, n, 0) === a), size: @(layout_size<T>() * count === n),
+    length: @(len(slots) === count), empty: @(every_is(slots, emptied<T>())))
+    -> @(exchanges<Heap>(hborn(i, n, al), hjoin(run_of<T>(a, slots), hspent(i, n, al, layout_size<T>(), count))))
+{
+    let fits: @(layout_size<T>() * len(slots) === n) = {
+        rewrite len(slots) => count by length;
+        size
+    };
+    rewrite a => cell_at(i, n, 0) by flip(cell_at(i, n, 0), a, base);
+    rewrite count => len(slots) by flip(len(slots), count, length);
+    let r = run_of<T>(cell_at(i, n, 0), slots);
+    let token = hspent(i, n, al, layout_size<T>(), len(slots));
+    exchanges_by<Heap>(hborn(i, n, al), hjoin(r, token),
+        |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hborn(i, n, al), rest)))| {
+            let new_books: @(hbooks(v, hjoin(r, hjoin(token, rest)))) =
+                hcarve(v, rest, i, n, al, layout_align<T>(), layout_size<T>(), len(slots), r, fits,
+                    |k: Nat| run_blocks<T>(cell_at(i, n, 0), slots, k),
+                    |l: Loc| |inside: @(carved(l, i, layout_size<T>(), len(slots)))| run_hit<T>(i, n, slots, l, empty, inside),
+                    |l: Loc| |outside: @(!carved(l, i, layout_size<T>(), len(slots)))| run_miss<T>(i, n, slots, l, outside),
+                    h);
+            let joined: @(hbooks(v, hjoin(hjoin(r, token), rest))) = {
+                rewrite hjoin(hjoin(r, token), rest) => hjoin(r, hjoin(token, rest)) by hassoc(r, token, rest);
+                new_books
+            };
+            joined
+        })
+}
+
+// Reassemble a raw token only after accounting for every empty cell.
+logic fn hrestore(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    sz: Nat, cnt: Nat, r: HeapStake,
+    blocks: @(forall |k: Nat| (r.blk)(k) === BlkPart::Nothing),
+    hit: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (r.cell)(l) === CellPart::Whole(sz, alt, Option::None)),
+    miss: @(forall |l: Loc| !carved(l, i, sz, cnt) ==> (r.cell)(l) === CellPart::Nothing),
+    h: @(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))))
     -> @(hbooks(v, hjoin(hborn(i, n, al), rest)))
 {
-    let h2: @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))) = h;
-    rewrite hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) => (hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) === unfold!(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))));
-    let vn: @(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))) = _;
+    let h2: @(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))) = h;
+    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => (hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
+    let vn: @(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))) = _;
     let oo: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
-    let bn: @(forall |k: Nat| blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k))) = _;
-    let cn: @(forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l))) = _;
-    // the rest has nothing at the cell
-    let sa0: @((hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = CellPart::oc_alone(cell_at(i, n, 0), n, alt, Option::None, hjoin(hspent(i, n, al, n, 1), rest), vn);
-    let sc: @(forall |l: Loc| (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) === (rest.cell)(l)) = |l: Loc| {
-        rewrite (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) => <CellPart as Charter>::join((hspent(i, n, al, n, 1).cell)(l), (rest.cell)(l)) by hcell(hspent(i, n, al, n, 1), rest, l);
-        rewrite (hspent(i, n, al, n, 1).cell)(l) => CellPart::Nothing by hspent_cell(i, n, al, n, 1, l);
+    let bn: @(forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) = _;
+    let cn: @(forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = _;
+    let sc: @(forall |l: Loc| (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) === (rest.cell)(l)) = |l: Loc| {
+        rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => <CellPart as Charter>::join((hspent(i, n, al, sz, cnt).cell)(l), (rest.cell)(l)) by hcell(hspent(i, n, al, sz, cnt), rest, l);
+        rewrite (hspent(i, n, al, sz, cnt).cell)(l) => CellPart::Nothing by hspent_cell(i, n, al, sz, cnt, l);
         CellPart::nothing_join((rest.cell)(l))
     };
     let oc: @(forall |l: Loc| (hjoin(hborn(i, n, al), rest).cell)(l) === (rest.cell)(l)) = |l: Loc| {
@@ -3886,30 +4243,31 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
         rewrite (hborn(i, n, al).cell)(l) => CellPart::Nothing by hborn_cell(i, n, al, l);
         CellPart::nothing_join((rest.cell)(l))
     };
-    let ra0: @((rest.cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (rest.cell)(cell_at(i, n, 0)) => (hjoin(hspent(i, n, al, n, 1), rest).cell)(cell_at(i, n, 0)) by cell_sym(sc(cell_at(i, n, 0)));
-        sa0
+    rewrite hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
+    let vbn: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j))) = _;
+    let vcn: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = _;
+    let block: @(forall |k: Nat| (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) === (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k)) = |k: Nat| {
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) => <BlkPart as Charter>::join((r.blk)(k), (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k)) by hblk(r, hjoin(hspent(i, n, al, sz, cnt), rest), k);
+        rewrite (r.blk)(k) => BlkPart::Nothing by blocks(k);
+        BlkPart::nothing_join((hjoin(hspent(i, n, al, sz, cnt), rest).blk)(k))
     };
-    rewrite hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j))) && (forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)))) by prove!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))) === unfold!(hvalid(hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))));
-    let vbn: @(forall |j: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j))) = _;
-    let vcn: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l))) = _;
     // block `i`: the cut token, alone
-    let nb: @((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) === <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(n, 1)), (rest.blk)(i))) = {
-        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => (hjoin(hspent(i, n, al, n, 1), rest).blk)(i) by BlkPart::oc_blk(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), i);
-        rewrite (hjoin(hspent(i, n, al, n, 1), rest).blk)(i) => <BlkPart as Charter>::join((hspent(i, n, al, n, 1).blk)(i), (rest.blk)(i)) by hblk(hspent(i, n, al, n, 1), rest, i);
-        rewrite (hspent(i, n, al, n, 1).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(n, 1)) by hspent_same(i, n, al, n, 1);
+    let nb: @((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) === <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)), (rest.blk)(i))) = {
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(i) by block(i);
+        rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(i) => <BlkPart as Charter>::join((hspent(i, n, al, sz, cnt).blk)(i), (rest.blk)(i)) by hblk(hspent(i, n, al, sz, cnt), rest, i);
+        rewrite (hspent(i, n, al, sz, cnt).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) by hspent_same(i, n, al, sz, cnt);
         _
     };
-    let vi: @(<BlkPart as Charter>::valid((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i))) = vbn(i);
-    let vi2: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(n, 1)), (rest.blk)(i)))) = {
-        rewrite <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(n, 1)), (rest.blk)(i)) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) by sym(nb);
+    let vi: @(<BlkPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i))) = vbn(i);
+    let vi2: @(<BlkPart as Charter>::valid(<BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)), (rest.blk)(i)))) = {
+        rewrite <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)), (rest.blk)(i)) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) by sym(nb);
         vi
     };
-    let ri: @((rest.blk)(i) === BlkPart::Nothing) = BlkPart::tok_alone(n, al, Carve::Cells(n, 1), (rest.blk)(i))(vi2);
-    let xbi: @((hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) === BlkPart::Tok(n, al, Carve::Cells(n, 1))) = {
-        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(n, 1)), (rest.blk)(i)) by nb;
+    let ri: @((rest.blk)(i) === BlkPart::Nothing) = BlkPart::tok_alone(n, al, Carve::Cells(sz, cnt), (rest.blk)(i))(vi2);
+    let xbi: @((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) === BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) = {
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => <BlkPart as Charter>::join(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)), (rest.blk)(i)) by nb;
         rewrite (rest.blk)(i) => BlkPart::Nothing by ri;
-        BlkPart::join_nothing(BlkPart::Tok(n, al, Carve::Cells(n, 1)))
+        BlkPart::join_nothing(BlkPart::Tok(n, al, Carve::Cells(sz, cnt)))
     };
     let obi: @((hjoin(hborn(i, n, al), rest).blk)(i) === BlkPart::Tok(n, al, Carve::Raw)) = {
         rewrite (hjoin(hborn(i, n, al), rest).blk)(i) => <BlkPart as Charter>::join((hborn(i, n, al).blk)(i), (rest.blk)(i)) by hblk(hborn(i, n, al), rest, i);
@@ -3917,71 +4275,58 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
         rewrite (rest.blk)(i) => BlkPart::Nothing by ri;
         BlkPart::join_nothing(BlkPart::Tok(n, al, Carve::Raw))
     };
-    let xbo: @(forall |j: Nat| j !== i ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) === (hjoin(hborn(i, n, al), rest).blk)(j)) =
+    let xbo: @(forall |j: Nat| j !== i ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) === (hjoin(hborn(i, n, al), rest).blk)(j)) =
         |j: Nat| |d: @(j !== i)| {
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) => (hjoin(hspent(i, n, al, n, 1), rest).blk)(j) by BlkPart::oc_blk(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), j);
-            rewrite (hjoin(hspent(i, n, al, n, 1), rest).blk)(j) => <BlkPart as Charter>::join((hspent(i, n, al, n, 1).blk)(j), (rest.blk)(j)) by hblk(hspent(i, n, al, n, 1), rest, j);
-            rewrite (hspent(i, n, al, n, 1).blk)(j) => BlkPart::Nothing by hspent_other(i, n, al, n, 1, j, d);
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) => (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(j) by block(j);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).blk)(j) => <BlkPart as Charter>::join((hspent(i, n, al, sz, cnt).blk)(j), (rest.blk)(j)) by hblk(hspent(i, n, al, sz, cnt), rest, j);
+            rewrite (hspent(i, n, al, sz, cnt).blk)(j) => BlkPart::Nothing by hspent_other(i, n, al, sz, cnt, j, d);
             rewrite (hjoin(hborn(i, n, al), rest).blk)(j) => <BlkPart as Charter>::join((hborn(i, n, al).blk)(j), (rest.blk)(j)) by hblk(hborn(i, n, al), rest, j);
             rewrite (hborn(i, n, al).blk)(j) => BlkPart::Nothing by hborn_other(i, n, al, j, d);
             _
         };
     // what block `i`'s cut token says
-    let bi: @(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1)))) = {
-        let b1: @(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i))) = bn(i);
-        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(n, 1)) by xbi;
+    let bi: @(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt)))) = {
+        let b1: @(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i))) = bn(i);
+        rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(i) => BlkPart::Tok(n, al, Carve::Cells(sz, cnt)) by xbi;
         b1
     };
-    rewrite blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1))) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1))) by prove!(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1))) === unfold!(blk_ok(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(n, 1)))));
+    rewrite blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) => (live_as(v.blocks, i, n, al) && carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt))) by prove!(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt))) === unfold!(blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, BlkPart::Tok(n, al, Carve::Cells(sz, cnt)))));
     let live: @(live_as(v.blocks, i, n, al)) = _;
-    let cut0: @(carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1))) = _;
-    rewrite carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1)) => (n * 1 === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, n, 1) ==> no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing)) by prove!(carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1)) === unfold!(carve_ok(v.recs, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, i, n, Carve::Cells(n, 1))));
-    let outside: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, n, 1) ==> no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing) = _;
-    // the cell itself: whole, with no record
-    let xat: @(forall |l: Loc| same(cell_at(i, n, 0), l) === true ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Whole(n, alt, Option::None)) =
-        |l: Loc| |t: @(same(cell_at(i, n, 0), l) === true)| CellPart::oc_same(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), l, t, sa0);
-    let xoff: @(forall |l: Loc| same(cell_at(i, n, 0), l) === false ==> (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
-        |l: Loc| |d: @(same(cell_at(i, n, 0), l) === false)| {
-            rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) => (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) by CellPart::oc_off(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None), hjoin(hspent(i, n, al, n, 1), rest), l, d);
-            rewrite (hjoin(hspent(i, n, al, n, 1), rest).cell)(l) => (rest.cell)(l) by sc(l);
+    let cut0: @(carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt))) = _;
+    rewrite carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt)) => (sz * cnt === n && (forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, cnt) ==> no_rec(v.recs, l) && (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Nothing)) by prove!(carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt)) === unfold!(carve_ok(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, n, Carve::Cells(sz, cnt))));
+    let outside: @(forall |l: Loc| l.addr().blk === i ==> !carved(l, i, sz, cnt) ==> no_rec(v.recs, l) && (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Nothing) = _;
+    // Exclusivity of each whole cell leaves no fraction in the frame.
+    let alone: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) === CellPart::Nothing) =
+        |l: Loc| |t: @(carved(l, i, sz, cnt))| {
+            let valid: @(<CellPart as Charter>::valid((hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = vcn(l);
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => <CellPart as Charter>::join((r.cell)(l), (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l)) by hcell(r, hjoin(hspent(i, n, al, sz, cnt), rest), l);
+            rewrite (r.cell)(l) => CellPart::Whole(sz, alt, Option::None) by hit(l)(t);
+            CellPart::whole_alone(sz, alt, Option::None, (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l))(valid)
+        };
+    let oat: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (hjoin(hborn(i, n, al), rest).cell)(l) === CellPart::Nothing) =
+        |l: Loc| |t: @(carved(l, i, sz, cnt))| {
             rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (rest.cell)(l) by oc(l);
+            rewrite (rest.cell)(l) => (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) by cell_sym(sc(l));
+            alone(l)(t)
+        };
+    let nr: @(forall |l: Loc| carved(l, i, sz, cnt) ==> no_rec(v.recs, l)) =
+        |l: Loc| |t: @(carved(l, i, sz, cnt))| {
+            let ok: @(cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l))) = cn(l);
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => <CellPart as Charter>::join((r.cell)(l), (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l)) by hcell(r, hjoin(hspent(i, n, al, sz, cnt), rest), l);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => CellPart::Nothing by alone(l)(t);
+            rewrite <CellPart as Charter>::join((r.cell)(l), CellPart::Nothing) => (r.cell)(l) by CellPart::join_nothing((r.cell)(l));
+            rewrite (r.cell)(l) => CellPart::Whole(sz, alt, Option::None) by hit(l)(t);
+            rewrite cell_ok(v, l, CellPart::Whole(sz, alt, Option::None)) => unfold!(cell_ok(v, l, CellPart::Whole(sz, alt, Option::None)));
+            rewrite no_rec(v.recs, l) => unfold!(no_rec(v.recs, l));
             _
         };
-    let ca0: @(cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None))) = {
-        let c1: @(cell_ok(v, cell_at(i, n, 0), (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(cell_at(i, n, 0)))) = cn(cell_at(i, n, 0));
-        rewrite (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(cell_at(i, n, 0)) => CellPart::Whole(n, alt, Option::None) by xat(cell_at(i, n, 0))(same_refl(cell_at(i, n, 0)));
-        c1
-    };
-    rewrite cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)) => (fits_at(v.blocks, cell_at(i, n, 0), n) && (v.recs)(cell_at(i, n, 0)) === Option::None) by prove!(cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)) === unfold!(cell_ok(v, cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None))));
-    let nr0: @((v.recs)(cell_at(i, n, 0)) === Option::None) = _;
-    let nr: @(no_rec(v.recs, cell_at(i, n, 0))) = {
-        rewrite no_rec(v.recs, cell_at(i, n, 0)) => ((v.recs)(cell_at(i, n, 0)) === Option::None) by prove!(no_rec(v.recs, cell_at(i, n, 0)) === unfold!(no_rec(v.recs, cell_at(i, n, 0))));
-        nr0
-    };
-    // the old stake's cells: nothing at the cell, the new ones elsewhere
-    let oat: @((hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = {
-        rewrite (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) => (rest.cell)(cell_at(i, n, 0)) by oc(cell_at(i, n, 0));
-        ra0
-    };
-    // a location of block `i` that is not the cell is not carved
-    let uncut: @(forall |l: Loc| same(cell_at(i, n, 0), l) === false ==> !carved(l, i, n, 1)) =
-        |l: Loc| |d: @(same(cell_at(i, n, 0), l) === false)| |c: @(carved(l, i, n, 1))| {
-            let d2: @(same(cell_at(i, n, 0), l) === false) = d;
-            let c2: @(carved(l, i, n, 1)) = c;
-            rewrite carved(l, i, n, 1) => (l === cell_at(i, n, l.cell()) && l.cell() < 1) by prove!(carved(l, i, n, 1) === unfold!(carved(l, i, n, 1)));
-            let q0: @(l === cell_at(i, n, l.cell())) = _;
-            let lc: @(l.cell() === 0) = _;
-            let e: @(cell_at(i, n, l.cell()) === cell_at(i, n, 0)) = {
-                rewrite l.cell() => 0 by lc;
-                _
-            };
-            let q: @(l === cell_at(i, n, 0)) = logical::trans(q0, e);
-            let t: @(same(cell_at(i, n, 0), l) === true) = {
-                rewrite l => cell_at(i, n, 0) by q;
-                same_refl(cell_at(i, n, 0))
-            };
-            let k: @(true === false) = logical::trans(sym(t), d2);
-            unreachable(_)
+    let xoff: @(forall |l: Loc| !carved(l, i, sz, cnt) ==> (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === (hjoin(hborn(i, n, al), rest).cell)(l)) =
+        |l: Loc| |d: @(!carved(l, i, sz, cnt))| {
+            rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => <CellPart as Charter>::join((r.cell)(l), (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l)) by hcell(r, hjoin(hspent(i, n, al, sz, cnt), rest), l);
+            rewrite (r.cell)(l) => CellPart::Nothing by miss(l)(d);
+            rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => (rest.cell)(l) by sc(l);
+            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (rest.cell)(l) by oc(l);
+            CellPart::nothing_join((rest.cell)(l))
         };
     // the four parts of the old books
     let ov: @(hvalid(hjoin(hborn(i, n, al), rest))) = {
@@ -3994,20 +4339,19 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
                 BlkPart::tok_valid(n, al, Carve::Raw)
             } else {
                 let d: @(j !== i) = _;
-                rewrite (hjoin(hborn(i, n, al), rest).blk)(j) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(j) by sym(xbo(j)(d));
+                rewrite (hjoin(hborn(i, n, al), rest).blk)(j) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(j) by sym(xbo(j)(d));
                 vbn(j)
             }
         };
         let vc: @(forall |l: Loc| <CellPart as Charter>::valid((hjoin(hborn(i, n, al), rest).cell)(l))) = |l: Loc| {
-            if same(cell_at(i, n, 0), l) {
-                let t: @(same(cell_at(i, n, 0), l) === true) = _;
-                let q: @(cell_at(i, n, 0) === l) = same_eq(cell_at(i, n, 0), l, t);
-                rewrite l => cell_at(i, n, 0) by sym(q);
-                rewrite (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) => CellPart::Nothing by oat;
+            let member = in_run_spec(l, i, sz, cnt);
+            if in_run(l, i, sz, cnt) {
+                let t: @(carved(l, i, sz, cnt)) = _;
+                rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => CellPart::Nothing by oat(l)(t);
                 CellPart::nothing_valid()
             } else {
-                let d: @(same(cell_at(i, n, 0), l) === false) = _;
-                rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
+                let d: @(!carved(l, i, sz, cnt)) = _;
+                rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) by cell_sym(xoff(l)(d));
                 vcn(l)
             }
         };
@@ -4023,56 +4367,91 @@ logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Na
             let raw: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (hjoin(hborn(i, n, al), rest).cell)(l) === CellPart::Nothing) =
                 |l: Loc| |e2: @(l.addr().blk === i)| {
                     let e3: @(l.addr().blk === i) = e2;
-                    if same(cell_at(i, n, 0), l) {
-                        let t: @(same(cell_at(i, n, 0), l) === true) = _;
-                        let q: @(cell_at(i, n, 0) === l) = same_eq(cell_at(i, n, 0), l, t);
-                        rewrite l => cell_at(i, n, 0) by sym(q);
-                        let nr2: @(no_rec(v.recs, cell_at(i, n, 0))) = nr;
-                        let oat2: @((hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) === CellPart::Nothing) = oat;
+                    let member = in_run_spec(l, i, sz, cnt);
+                    if in_run(l, i, sz, cnt) {
+                        let t: @(carved(l, i, sz, cnt)) = _;
+                        rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => CellPart::Nothing by oat(l)(t);
+                        let clear: @(no_rec(v.recs, l)) = nr(l)(t);
                         _
                     } else {
-                        let d: @(same(cell_at(i, n, 0), l) === false) = _;
-                        let m: @(no_rec(v.recs, l) && (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) === CellPart::Nothing) = outside(l)(e3)(uncut(l)(d));
-                        rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
+                        let d: @(!carved(l, i, sz, cnt)) = _;
+                        let m: @(no_rec(v.recs, l) && (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) === CellPart::Nothing) = outside(l)(e3)(d);
+                        rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) by cell_sym(xoff(l)(d));
                         m
                     }
                 };
             _
         } else {
             let d: @(k !== i) = _;
-            rewrite (hjoin(hborn(i, n, al), rest).blk)(k) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k) by sym(xbo(k)(d));
-            let frame: @(forall |l: Loc| l.addr().blk === k ==> (hjoin(hborn(i, n, al), rest).cell)(l) === (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l)) =
+            rewrite (hjoin(hborn(i, n, al), rest).blk)(k) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k) by sym(xbo(k)(d));
+            let frame: @(forall |l: Loc| l.addr().blk === k ==> (hjoin(hborn(i, n, al), rest).cell)(l) === (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)) =
                 |l: Loc| |e2: @(l.addr().blk === k)| {
                     let e3: @(l.addr().blk === k) = e2;
-                    let db: @(cell_at(i, n, 0).addr().blk !== l.addr().blk) = {
-                        rewrite cell_at(i, n, 0).addr().blk => i by cell_at_blk(i, n, 0);
-                        rewrite l.addr().blk => k by e3;
-                        |q: @(i === k)| {
-                            let q2: @(i === k) = q;
-                            unreachable(_)
-                        }
+                    let away: @(!carved(l, i, sz, cnt)) = |t: @(carved(l, i, sz, cnt))| {
+                        let inside = carved_block(l, i, sz, cnt, t);
+                        unreachable(_)
                     };
-                    cell_sym(xoff(l)(same_blocks(cell_at(i, n, 0), l, db)))
+                    cell_sym(xoff(l)(away))
                 };
-            blk_frame(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).blk)(k), frame)(bn(k))
+            blk_frame(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k), frame)(bn(k))
         }
     };
     let oc2: @(forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l))) = |l: Loc| {
-        if same(cell_at(i, n, 0), l) {
-            let t: @(same(cell_at(i, n, 0), l) === true) = _;
-            let q: @(cell_at(i, n, 0) === l) = same_eq(cell_at(i, n, 0), l, t);
-            rewrite l => cell_at(i, n, 0) by sym(q);
-            rewrite (hjoin(hborn(i, n, al), rest).cell)(cell_at(i, n, 0)) => CellPart::Nothing by oat;
-            rewrite cell_ok(v, cell_at(i, n, 0), CellPart::Nothing) => (true === true) by prove!(cell_ok(v, cell_at(i, n, 0), CellPart::Nothing) === unfold!(cell_ok(v, cell_at(i, n, 0), CellPart::Nothing)));
+        let member = in_run_spec(l, i, sz, cnt);
+        if in_run(l, i, sz, cnt) {
+            let t: @(carved(l, i, sz, cnt)) = _;
+            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => CellPart::Nothing by oat(l)(t);
+            rewrite cell_ok(v, l, CellPart::Nothing) => unfold!(cell_ok(v, l, CellPart::Nothing));
             _
         } else {
-            let d: @(same(cell_at(i, n, 0), l) === false) = _;
-            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)).cell)(l) by cell_sym(xoff(l)(d));
+            let d: @(!carved(l, i, sz, cnt)) = _;
+            rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) by cell_sym(xoff(l)(d));
             cn(l)
         }
     };
     rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => (hvalid(hjoin(hborn(i, n, al), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l)))) by prove!(hbooks(v, hjoin(hborn(i, n, al), rest)) === unfold!(hbooks(v, hjoin(hborn(i, n, al), rest))));
     _
+}
+
+logic fn hrestore_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    h: @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellPart::Whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest)))))
+    -> @(hbooks(v, hjoin(hborn(i, n, al), rest)))
+{
+    let p = CellPart::Whole(n, alt, Option::None);
+    hrestore(v, rest, i, n, al, alt, n, 1, one_cell(cell_at(i, n, 0), p),
+        |k: Nat| one_cell_blk(cell_at(i, n, 0), p, k),
+        |l: Loc| |t: @(carved(l, i, n, 1))| single_hit(i, n, p, l, t),
+        |l: Loc| |d: @(!carved(l, i, n, 1))| single_miss(i, n, p, l, d), h)
+}
+
+// The caller may return any run of empty slots of the original length.
+// No equality of separately constructed lists of empty slots is needed.
+logic fn restore_run_exchange<T: ?Discard>(j: HeapStake, a: Loc, i: Nat, n: Nat, al: Nat, sz: Nat, cnt: Nat,
+    count: Nat, slots: List<Snap<Slot<T>>>, base: @(cell_at(i, n, 0) === a), size: @(sz === layout_size<T>()),
+    number: @(cnt === count), length: @(len(slots) === count), empty: @(every_is(slots, emptied<T>())),
+    joined: @(j === <HeapStake as Charter>::join(run_of<T>(a, slots), hspent(i, n, al, sz, cnt))))
+    -> @(exchanges<Heap>(j, hborn(i, n, al)))
+{
+    rewrite j => <HeapStake as Charter>::join(run_of<T>(a, slots), hspent(i, n, al, sz, cnt)) by joined;
+    rewrite <HeapStake as Charter>::join(run_of<T>(a, slots), hspent(i, n, al, sz, cnt))
+        => hjoin(run_of<T>(a, slots), hspent(i, n, al, sz, cnt))
+        by HeapStake::join_is(run_of<T>(a, slots), hspent(i, n, al, sz, cnt));
+    rewrite a => cell_at(i, n, 0) by flip(cell_at(i, n, 0), a, base);
+    rewrite sz => layout_size<T>() by size;
+    rewrite cnt => count by number;
+    rewrite count => len(slots) by flip(len(slots), count, length);
+    let r = run_of<T>(cell_at(i, n, 0), slots);
+    let token = hspent(i, n, al, layout_size<T>(), len(slots));
+    exchanges_by<Heap>(hjoin(r, token), hborn(i, n, al),
+        |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(r, token), rest)))| {
+            let books: @(hbooks(v, hjoin(hjoin(r, token), rest))) = h;
+            rewrite hjoin(hjoin(r, token), rest) => hjoin(r, hjoin(token, rest)) by hassoc(r, token, rest);
+            hrestore(v, rest, i, n, al, layout_align<T>(), layout_size<T>(), len(slots), r,
+                |k: Nat| run_blocks<T>(cell_at(i, n, 0), slots, k),
+                |l: Loc| |inside: @(carved(l, i, layout_size<T>(), len(slots)))| run_hit<T>(i, n, slots, l, empty, inside),
+                |l: Loc| |outside: @(!carved(l, i, layout_size<T>(), len(slots)))| run_miss<T>(i, n, slots, l, outside),
+                books)
+        })
 }
 
 logic fn restore_joined(j: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,

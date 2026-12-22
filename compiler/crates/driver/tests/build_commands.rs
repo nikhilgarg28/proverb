@@ -8751,6 +8751,44 @@ fn main() {}
 }
 
 #[test]
+fn range_exchange_keeps_the_block_and_cell_count() {
+    let w = Workspace::new();
+    let source = r#"use foundation::logical::{Nat, every_is};
+use foundation::mem::{Loc, FULL, layout_align, layout_size};
+use std::heap::{Bytes, Grants, Spent, Slot};
+
+fn carve<T: ?Discard, a: Loc, n: Nat, count: Nat>(b: Bytes<a, n>)
+    -> (g: Grants<T, a, count, FULL>, s: Spent<a, n>)
+    needs(@(count * layout_size<T>() === n && layout_align<T>() <= b.align()))
+{
+    b.into_grants<T>(count)
+}
+
+fn restore<T: ?Discard, a: Loc, other: Loc, n: Nat, count: Nat>(
+    g: Grants<T, a, count, FULL>, s: Spent<a, n>,
+) -> Bytes<a, n>
+    needs(@(s.size() === layout_size<T>() && s.count() === count),
+        @(every_is(g.slots, snap!(Slot::Uninit))))
+{
+    Bytes::from_grants(g, s)
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    for bad_source in [
+        source.replace("s: Spent<a, n>,", "s: Spent<other, n>,"),
+        source.replace("b.into_grants<T>(count)", "b.into_grants<T>(n)"),
+    ] {
+        w.write("main.prvb", bad_source);
+        let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+    }
+}
+
+#[test]
 fn moving_linear_containers_preserves_both_range_indices() {
     let w = Workspace::new();
     let source = r#"use foundation::logical::{Nat, every_is, take, skip};
