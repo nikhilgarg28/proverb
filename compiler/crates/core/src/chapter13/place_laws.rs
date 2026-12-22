@@ -268,3 +268,154 @@ fn reduce(st: &mut Store, t: Tm, interface: &str, fuel: u32) -> Result<Tm, ()> {
     }
     terms::map_children(st, t, &mut |st, x, _| reduce(st, x, interface, next))
 }
+// The raw machine interpreter also has programs without foundation
+// (MemRunLitmus). When checking a library with Place, require the
+// generic methods to carry the indexed bound and both sides of the
+// contract. A correctly shaped pointer alone is insufficient.
+pub fn via_ok(st: &mut Store, p: &Program, sig: &super::FnSig, write: bool) -> bool {
+    const READ: &str = "foundation::mem::Place";
+    const WRITE: &str = "foundation::mem::PlaceMut";
+    if !p
+        .traits
+        .iter()
+        .any(|t| matches!(t.name.as_str(), READ | WRITE))
+    {
+        return true;
+    }
+    let Some(rules) = Rules::discover(p) else {
+        return false;
+    };
+    let [t, perm] = sig.type_params.as_slice() else {
+        return false;
+    };
+    let [(index, LogicalTy::Ty { r#type: loc })] = sig.generic.as_slice() else {
+        return false;
+    };
+    let [(ptr, _), (owner, _)] = sig.params.as_slice() else {
+        return false;
+    };
+    let [bound] = perm.bounds.as_slice() else {
+        return false;
+    };
+    let [addr, ready] = sig.needs.as_slice() else {
+        return false;
+    };
+    let [(_, result), rest @ ..] = sig.gives.as_slice() else {
+        return false;
+    };
+    let a = mk::var(st, index);
+    let cell = mk::var(st, &t.name);
+    let permission = mk::var(st, &perm.name);
+    let logical = |r#type| Ty::Logical {
+        ty: LogicalTy::Ty { r#type },
+    };
+    if bound.r#trait != if write { WRITE } else { READ }
+        || !matches!(bound.args.as_slice(),[Ty::Param{name}] if *name==t.name)
+        || bound.indices != [a]
+        || bound.bindings
+            != [
+                ("$receiver_snapshot".into(), logical(permission)),
+                ("$argument_snapshot:0".into(), logical(cell)),
+            ]
+        || sig.results != 0
+        || *loc != mk::c(st, "foundation::typed::Loc", &[])
+        || rest.len() != usize::from(write)
+    {
+        return false;
+    }
+    let eq_rhs = |st: &mut Store, ty: &LogicalTy, domain, x| {
+        let LogicalTy::Ty { r#type: v } = ty else {
+            return None;
+        };
+        let (head, args) = mk::spine(st, *v);
+        let [d, lhs, rhs] = args.as_slice() else {
+            return None;
+        };
+        (head == mk::c(st, "Eq", &[1]) && *d == domain && *lhs == x).then_some(*rhs)
+    };
+    // Use the same pointer observation as the generic take contract.
+    let Some((_, take)) = p.fns.iter().find(|(_, s)| {
+        s.type_params.len() == 3 && s.intrinsic == Some(Intrinsic::Mem { op: MemOp::Take })
+    }) else {
+        return false;
+    };
+    let [
+        super::NeedsParam {
+            ty: LogicalTy::Ty { r#type: takes },
+            ..
+        },
+    ] = take.needs.as_slice()
+    else {
+        return false;
+    };
+    let (pred, args) = mk::spine(st, *takes);
+    if args.len() != 14 || pred != mk::c(st, &format!("{}::takes", rules.module), &[]) {
+        return false;
+    }
+    let (loc_fn, _) = mk::spine(st, args[10]);
+    let ptr_args = [
+        cell,
+        mk::var(st, &format!("{}::model", t.name)),
+        mk::var(st, &format!("{}::model_of", t.name)),
+        mk::var(st, ptr),
+    ];
+    let observed = mk::apps(st, loc_fn, ptr_args);
+    if eq_rhs(st, &addr.ty, *loc, observed) != Some(a) {
+        return false;
+    }
+    let LogicalTy::Ty { r#type: pre } = ready.ty else {
+        return false;
+    };
+    let e = mk::var(st, &sig.result);
+    let Some(value) = eq_rhs(st, result, cell, e) else {
+        return false;
+    };
+    let c = mk::var(st, owner);
+    let h = mk::var(st, &ready.name);
+    let read_dict = mk::var(st, &format!("{}::{READ}", perm.name));
+    let method = |st: &mut Store, term, interface: &str, selected, extra: &[Tm]| {
+        let (head, args) = mk::spine(st, term);
+        let mut params = vec![
+            mk::var(st, &format!("{}::model", perm.name)),
+            ptr_args[1],
+            mk::var(
+                st,
+                &format!("{}::{interface}::$receiver_snapshot::model", perm.name),
+            ),
+            cell,
+        ];
+        if interface == WRITE {
+            params.push(read_dict);
+        }
+        let n = params.len();
+        let dict = mk::var(st, &format!("{}::{interface}", perm.name));
+        if head != mk::c(st, &format!("{interface}.interface.rec"), &[1])
+            || args.len() != n + 5 + extra.len()
+            || args[..n] != params
+            || args[n + 2..n + 5] != [dict, a, c]
+            || args[n + 5..] != *extra
+        {
+            return false;
+        }
+        let mut arm = args[n + 1];
+        for _ in 0..if interface == WRITE { 3 } else { 2 } {
+            let View::Lam { body, .. } = st.tm_view(arm) else {
+                return false;
+            };
+            arm = body;
+        }
+        arm == mk::bound(st, selected)
+    };
+    if !method(st, pre, READ, 1, &[]) || !method(st, value, READ, 0, &[h]) {
+        return false;
+    }
+    if let [(_, post)] = rest {
+        let final_owner = mk::var(st, &super::kernel::final_name(owner));
+        let final_element = mk::var(st, &super::kernel::final_name(&sig.result));
+        let Some(update) = eq_rhs(st, post, permission, final_owner) else {
+            return false;
+        };
+        return method(st, update, WRITE, 2, &[final_element]);
+    }
+    true
+}

@@ -7560,6 +7560,16 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 )
                 .in_decl(name));
             }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(op, super::MemOp::Via | super::MemOp::ViaMut)
+                && !super::place_laws::via_ok(st, p, sig, op == super::MemOp::ViaMut)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the primitive does not require the indexed place contract",
+                )
+                .in_decl(name));
+            }
             if defined {
                 return Err(
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")

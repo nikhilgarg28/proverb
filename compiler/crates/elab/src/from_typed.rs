@@ -2128,14 +2128,18 @@ fn elaborate_with_reads(
                 // calls the primitive, whose `gives` the search proves from
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
-                // A load, take or store's contract is the machine's, as its
-                // declaration states it (`core.check.intrinsic`): no body.
+                // Memory accesses retain foundation contracts. Core replays
+                // place obligations against the selected dictionaries.
                 None if sig.intrinsic.is_some()
                     && !sig.gives.is_empty()
                     && !matches!(
                         sig.intrinsic,
                         Some(c::Intrinsic::Mem {
-                            op: c::MemOp::Load | c::MemOp::Take | c::MemOp::Store
+                            op: c::MemOp::Load
+                                | c::MemOp::Take
+                                | c::MemOp::Store
+                                | c::MemOp::Via
+                                | c::MemOp::ViaMut
                         })
                     ) =>
                 {
@@ -6122,6 +6126,8 @@ fn prim_call_body(
 /// its language item.
 fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
+        "mem.via" => c::MemOp::Via,
+        "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,

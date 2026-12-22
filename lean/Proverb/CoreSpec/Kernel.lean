@@ -3840,6 +3840,58 @@ def replay (P : Program) (i : Impl) : Bool :=
     (issuer.trait == r.interface || issuer.trait == "$semantic." ++ r.interface) &&
     (atIssuer { P with scope := i.typeParams } r i issuer.ty).isSome
 
+def eqRhs (ty : KTy) (A x : KTm) : Option KTm := do
+  let .ty t := ty | none
+  let (.const "Eq" [1], [d, lhs, rhs]) := spine t [] | none
+  guard (d == A && lhs == x)
+  return rhs
+
+/-- For a program with the foundation interface, check the permission
+bound and projections in addition to the runtime shape of via. -/
+def viaOk (P : Program) (sig : FnSig KTm KTy) (mutating : Bool) : Option Unit := do
+  unless P.traits.any (fun t => t.name == read || t.name == write) do return ()
+  let r ← discover P
+  let [t, perm] := sig.typeParams | none
+  let [(index, .ty loc)] := sig.generic | none
+  let [(ptr, _), (owner, _)] := sig.params | none
+  let [b] := perm.bounds | none
+  let [addr, ready] := sig.needs | none
+  let (_, result) :: rest := sig.gives | none
+  let a := KTm.var index
+  let cell := KTm.var t.name
+  let permission := KTm.var perm.name
+  guard (b.trait == (if mutating then write else read) && b.args == [.param t.name] &&
+    b.indices == [a] && b.bindings == [("$receiver_snapshot", .logical (.ty permission)),
+      ("$argument_snapshot:0", .logical (.ty cell))] &&
+    sig.results == 0 && loc == c "foundation::typed::Loc" &&
+    rest.length == (if mutating then 1 else 0))
+  let (_, take) ← P.fns.find? fun (_, s) =>
+    s.typeParams.length == 3 && s.intrinsic == some (.mem .take)
+  let [need] := take.needs | none
+  let .ty takes := need.ty | none
+  let (pred, args) := spine takes []
+  guard (args.length == 14 && pred == c (r.modName ++ "::takes"))
+  let (locFn, _) := spine (← args[10]?) []
+  let observed := apps locFn [cell, .var (modelName t.name), .var (modelFnName t.name), .var ptr]
+  guard ((← eqRhs addr.ty loc observed) == a)
+  let .ty pre := ready.ty | none
+  let value ← eqRhs result cell (.var sig.result)
+  let method (term : KTm) (iface : String) (selected : Nat) (extra : List KTm) : Option Unit := do
+    let (head, xs) := spine term []
+    let dict := fun tr => KTm.var (perm.name ++ "::" ++ tr)
+    let params := [KTm.var (modelName perm.name), .var (modelName t.name),
+      .var (modelName (perm.name ++ "::" ++ iface ++ "::$receiver_snapshot")), cell] ++
+      (if iface == write then [dict read] else [])
+    guard (head == c (iface ++ ".interface.rec") [1] && xs.take params.length == params)
+    let _ :: arm :: ys := xs.drop params.length | none
+    guard (ys == [dict iface, a, .var owner] ++ extra)
+    guard (projection arm 0 == some (selected, if iface == write then 3 else 2))
+  method pre read 1 []
+  method value read 0 [.var ready.name]
+  if let [(_, post)] := rest then
+    let updated ← eqRhs post permission (.var (finalName owner))
+    method updated write 2 [.var (finalName sig.result)]
+
 end PlaceLaw
 
 /-- Each implementation is the only one that applies to its type and trait
@@ -4230,6 +4282,10 @@ def Program.check (P : Program) : Chk Unit := do
     if let some i := sig.intrinsic then
       unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
+      if let .mem op := i then
+        if op == .via || op == .viaMut then
+          unless (PlaceLaw.viaOk P sig (op == .viaMut)).isSome do
+            throw { decl := name, rule := "core.check.prim", detail := "the primitive does not require the indexed place contract" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
       -- A proved primitive's proof parameter has exactly the obligation the

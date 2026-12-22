@@ -1946,6 +1946,24 @@ impl Get for S {
             }
         }
         assert!(n >= 4);
+        for op in [c::MemOp::Via, c::MemOp::ViaMut] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, sig)| sig.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .unwrap();
+            let write = op == c::MemOp::ViaMut;
+            assert!(c::place_laws::via_ok(&mut st, &p, sig, write));
+            let mut bad = sig.clone();
+            bad.needs[1].ty = bad.needs[0].ty.clone();
+            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+            let mut bad = sig.clone();
+            bad.gives.pop();
+            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+            let mut bad = sig.clone();
+            bad.type_params[1].bounds.clear();
+            assert!(!c::place_laws::via_ok(&mut st, &p, &bad, write));
+        }
     }
 
     #[test]
