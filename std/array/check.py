@@ -86,7 +86,9 @@ with tempfile.TemporaryDirectory() as folder:
     subprocess.run(["rustc", "--edition=2024", HERE / "parity.rs", "-o", oracle], check=True)
     values = subprocess.check_output([oracle], text=True).split()
     program = (HERE / "client.prvb.in").read_text()
-    for key, value in zip(["PAIR_LAST", "TRIPLE_LAST", "FRONT", "BACK", "LEFT", "SUM"], values, strict=True):
+    names = ["PAIR_LAST", "TRIPLE_LAST", "SKIPPED", "WRITTEN", "FINAL",
+             "FRONT", "BACK", "LEFT", "SUM"]
+    for key, value in zip(names, values, strict=True):
         program = program.replace(key, value)
     subprocess.run(["rustc", "--edition=2024", HERE / "references.rs",
                     "-o", oracle], check=True)
@@ -118,6 +120,11 @@ with tempfile.TemporaryDirectory() as folder:
             if run.returncode != 42:
                 sys.exit(f"{name} on {backend} returned {run.returncode}, expected 42")
     for bad in [
+        "fn past_end(s: &mut [u32]) { let _rest = &mut advance_mut(&mut s, 1); }",
+        "fn exhausted(s: &[u32]) { let end = &advance(&s, s.len()); "
+        "let (_x, _tail) = &next(&end); }",
+        "fn wrong(s: &mut [u32]) -> (r: &mut [u32]) "
+        "gives(@(final!(s) === s)) { advance_mut(&mut s, 0) }",
         "fn wrong(a: &mut [u32; 2]) -> (s: &mut [u32]) "
         "gives(@(final!(a) === a)) { a.as_mut_slice() }",
         "fn bad(s: &[u32]) { for i in 0usize..s.len() { let _x = s[s.len()]; } }",
@@ -136,7 +143,7 @@ with tempfile.TemporaryDirectory() as folder:
         "fn bad<T: IndexMut<I>, I>(a: &mut T, i: I) -> &mut <T as Index<I>>::Output "
         "needs(&<T as Index<I>>::Needs, &()) { &mut a[i] }",
     ]:
-        case.write_text("use std::array::{next, next_back_mut, advance};\n"
+        case.write_text("use std::array::{next, next_back_mut, advance, advance_mut};\n"
                         "use std::ops::{Index, IndexMut};\n" + bad)
         run = subprocess.run([DRIVER, "check", case], cwd=tmp,
                              capture_output=True, text=True)

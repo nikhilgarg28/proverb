@@ -125,16 +125,23 @@ pub fn eq_at<T: PartialEq>(s: &[T], i: usize, x: &T) -> (same: bool)
 
 pub fn split_first<T: ?Discard>(s: &[T]) -> (e: &T, rest: &[T])
     needs(@(0 < s.len()))
-    gives(@(e === s[0]), @(rest === s[1..]))
+    gives(@(e === s[0]), @(rest === s[1..]), @(rest.len() + 1 === s.len()))
 {
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _size = view_length(xs, 1, length(xs), _, _);
     (s[0], s[1..])
 }
 
 pub fn split_at<T: ?Discard>(s: &[T], mid: usize) -> (left: &[T], right: &[T])
     needs(@(mid <= s.len()))
-    gives(@(left === s[..mid]), @(right === s[mid..]))
+    gives(
+        @(left === s[..mid]),
+        @(right === s[mid..]),
+        @(left.len() === mid),
+        @(right.len() + mid === s.len()),
+    )
 {
-    (s[..mid], s[mid..])
+    split_first_chunk(&s, mid)
 }
 
 pub fn split_around<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (a: &[T], b: &[T], c: &[T])
@@ -160,8 +167,13 @@ pub fn last<T: ?Discard>(s: &[T], i: usize) -> (e: &T)
 
 pub fn split_last<T: ?Discard>(s: &[T], i: usize) -> (e: &T, rest: &[T])
     needs(@(i < s.len()), @(i + 1 === s.len()))
-    gives(@(e === s[i]), @(rest === s[..i]))
+    gives(@(e === s[i]), @(rest === s[..i]), @(rest.len() + 1 === s.len()))
 {
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
+    let last: @(i + 1 === s.len()) = _;
+    let _step: @(length(take_list(i, xs)) + 1 === length(xs)) =
+        trans(congr(size, |n: Nat| n + 1), last);
     (s[i], s[..i])
 }
 
@@ -316,9 +328,11 @@ pub fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &m
         @(a === s[..mid]),
         @(b === s[mid..]),
         @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))),
+        @(a.len() === mid),
+        @(b.len() + mid === s.len()),
     )
 {
-    (s[..mid], s[mid..])
+    split_first_chunk_mut(&mut s, mid)
 }
 
 pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
@@ -327,8 +341,11 @@ pub fn split_first_mut<T: ?Discard>(s: &mut [T]) -> (a: &mut T, b: &mut [T])
         @(a === s[0]),
         @(b === s[1..]),
         @(final!(s) === s.update(0, final!(a)).splice(1, s.len(), final!(b))),
+        @(b.len() + 1 === s.len()),
     )
 {
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let _size = view_length(xs, 1, length(xs), _, _);
     (s[0], s[1..])
 }
 
@@ -338,8 +355,14 @@ pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut
         @(a === s[i]),
         @(b === s[..i]),
         @(final!(s) === s.update(i, final!(a)).splice(0, i, final!(b))),
+        @(b.len() + 1 === s.len()),
     )
 {
+    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+    let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
+    let last: @(i + 1 === s.len()) = _;
+    let _step: @(length(take_list(i, xs)) + 1 === length(xs)) =
+        trans(congr(size, |n: Nat| n + 1), last);
     (s[i], s[..i])
 }
 

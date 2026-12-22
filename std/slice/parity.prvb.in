@@ -36,6 +36,7 @@ fn compare(
         if end != back {
             return false;
         }
+        let _back: @(init.len() === j) = _;
         if init.len() != j {
             return false;
         }
@@ -67,6 +68,7 @@ fn compare(
         if head != front {
             return false;
         }
+        let _front: @(tail.len() === j) = _;
         if tail.len() != j {
             return false;
         }
@@ -88,6 +90,8 @@ fn compare(
             return false;
         }
         let (left, right) = &split_at(&s, mid);
+        let _left: @(left.len() === mid) = _;
+        let _right: @(right.len() + mid === s.len()) = _;
         if left.len() != nl {
             return false;
         }

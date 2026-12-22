@@ -1,4 +1,4 @@
-use std::array::{next, next_back, next_mut, next_back_mut, remaining, advance};
+use std::array::{next, next_back, next_mut, next_back_mut, remaining, advance, advance_mut};
 
 fn shared_view<T: ?Discard, const N: usize>(a: &[T; N]) -> (s: &[T])
     gives(@(s === a[..]), @(s.len() === N))
@@ -40,13 +40,36 @@ fn main() -> u32 needs(Abort) {
     assert(empty.len() == 0);
     let none = &advance(&empty, 0);
     assert(remaining(&none) == 0);
+    let mut skipped = [10u32, 20u32, 30u32];
+    {
+        let all = &mut exclusive_view(&mut skipped);
+        let suffix = &mut advance_mut(&mut all, 1);
+        let (x, rest) = &mut next_mut(&mut suffix);
+        x = 41;
+        let (y, end) = &mut next_mut(&mut rest);
+        y = 1;
+        let _empty: @(end.len() === 0) = _;
+    }
+    {
+        let all = &mut exclusive_view(&mut skipped);
+        let end = &mut advance_mut(&mut all, 3);
+        let _empty: @(end.len() === 0) = _;
+    }
+    assert(skipped[0] == SKIPPED);
+    assert(skipped[1] == WRITTEN);
+    assert(skipped[2] == FINAL);
+    let source = &shared_view(&skipped);
+    let tail = &advance(&source, 2);
+    let (item, end) = &next(&tail);
+    let _empty: @(end.len() === 0) = _;
+    assert(item == FINAL);
     let mut a = [5u32, 1u32, 4u32];
     {
         let all = &mut exclusive_view(&mut a);
         assert(all.len() == 3);
         let (first, rest) = &mut next_mut(&mut all);
         first = 40;
-        assert(rest.len() == 2);
+        let _two: @(rest.len() === 2) = _;
         let (last, mid) = &mut next_back_mut(&mut rest, 1);
         last = 2;
         assert(mid.len() == LEFT);
@@ -54,7 +77,7 @@ fn main() -> u32 needs(Abort) {
     let all = &shared_view(&a);
     assert(all.len() == 3);
     let (first, rest) = &next(&all);
-    assert(rest.len() == 2);
+    let _two: @(rest.len() === 2) = _;
     let (last, mid) = &next_back(&rest, 1);
     assert(mid.len() == LEFT);
     assert(first == FRONT);

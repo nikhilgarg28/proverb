@@ -14,6 +14,13 @@ fn main() {
     let pair = forward(&[5, 6]);
     let triple = same::<u32, 3>(&[7, 8, 9]);
     println!("{} {}", pair[1], triple[2]);
+    let mut skipped = [10u32, 20, 30];
+    let mut suffix = skipped.iter_mut().skip(1);
+    *suffix.next().unwrap() = 41;
+    *suffix.next().unwrap() = 1;
+    assert_eq!(suffix.next(), None);
+    assert_eq!(skipped.iter_mut().skip(3).next(), None);
+    println!("{} {} {}", skipped[0], skipped[1], skipped[2]);
     let mut a = [5u32, 1, 4];
     let mut iter = a.as_mut_slice().iter_mut();
     *iter.next().unwrap() = 40;

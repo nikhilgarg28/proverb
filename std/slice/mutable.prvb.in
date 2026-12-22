@@ -2,7 +2,10 @@ fn paint(s: &mut [u32], mid: usize) -> bool {
     if mid > s.len() {
         return false;
     }
+    let n = s.len();
     let (a, b) = &mut split_at_mut(&mut s, mid);
+    let _left: @(a.len() === mid) = _;
+    let _right: @(b.len() + mid === n) = _;
     if 0 < a.len() {
         let i = a.len() - 1;
         let x = &mut last_mut(&mut a, i);
