@@ -1129,7 +1129,13 @@ impl<'a> Emit<'a> {
         ) else {
             return unsupported(init, "a name bound outside this declaration");
         };
-        let ty = self.ty(init, local.ty)?;
+        // A proof's checked kind no longer carries its proposition.
+        // Read it from the binder, just as an explicit field expression does.
+        let ty = if self.view.kind(local.ty) == Kind::Proof {
+            self.locals[id.0 as usize].ty
+        } else {
+            self.ty(init, local.ty)?
+        };
         let node = t::NodeId(name.index());
         if self.view.kind(local.ty).logical() {
             let role = self.role(ty);
