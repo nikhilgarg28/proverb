@@ -1353,3 +1353,6 @@ impl<k: Lifetime, T: ?Discard> Iter<
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

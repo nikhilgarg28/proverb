@@ -6134,3 +6134,6 @@ pub fn select_nth_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output =
     let order: ByKey<T, K, F> = ByKey { extract: key };
     select_nth_unstable_by(&mut s, i, order)
 }
+
+#[cfg(test)]
+mod tests;

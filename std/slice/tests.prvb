@@ -1,0 +1,21 @@
+use std::slice::{binary_search, copy_within, sort};
+use std::test::{TestResult, expect};
+
+#[test]
+fn sort_certifies_last_match_and_insertion() -> TestResult {
+    let mut data = [4u32, 2u32, 1u32, 2u32];
+    let view = &mut data[..];
+    sort(&mut view);
+    let hit = 2u32;
+    let miss = 3u32;
+    let (found, last) = binary_search(&view, &hit);
+    let (found_miss, cut) = binary_search(&view, &miss);
+    expect(found && last == 2 && !found_miss && cut == 3)
+}
+
+#[test]
+fn overlapping_copy_reads_original_elements() -> TestResult {
+    let mut data = [1u32, 2u32, 3u32, 4u32];
+    copy_within(&mut data[..], 0, 3, 1);
+    expect(data[0] == 1 && data[1] == 1 && data[2] == 2 && data[3] == 3)
+}
