@@ -58,6 +58,22 @@ logic fn spare_room(l: Nat, c: Nat, i: Nat, cap: Nat,
     room
 }
 
+fn below_capacity(i: usize, cap: usize, l: Nat, c: Nat,
+    counted: @(l === i), capped: @(c === cap)) -> (ok: bool)
+    gives(@(ok ==> l < c))
+{
+    if i < cap {
+        let room: @(l < c) = {
+            rewrite l => i by counted;
+            rewrite c => cap by capped;
+            _
+        };
+        true
+    } else {
+        false
+    }
+}
+
 fn advance(i: usize, cap: usize, k: Nat, c: Nat,
     counted: @(k === i), capped: @(c === cap), room: @(k < c))
     -> (n: usize, spare: Nat)
@@ -440,15 +456,15 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
         )
     {
-        if self.len == self.cap {
-            return self.grow();
-        }
         let me = snap!(self);
-        let fits: @(self.len <= self.cap) = carry(me.fits);
         let counted: @(me.l === self.len) = carry(me.counted);
         let capped: @(me.c === self.cap) = carry(me.capped);
-        let room: @(me.l < me.c) = _;
-        true
+        let ok = below_capacity(self.len, self.cap, me.l, me.c, counted, capped);
+        if ok {
+            ok
+        } else {
+            self.grow()
+        }
     }
 
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
