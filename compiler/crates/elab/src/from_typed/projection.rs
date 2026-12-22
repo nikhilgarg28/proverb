@@ -117,6 +117,24 @@ impl Env {
     }
 }
 
+// A logical binding cannot add another runtime source of a loan.
+// Its term or proof is still elaborated and checked normally.
+fn after_logical_bindings(mut stmts: &[Stmt]) -> &[Stmt] {
+    while let [
+        Stmt::Let {
+            init: Some(init),
+            els: None,
+            ..
+        },
+        rest @ ..,
+    ] = stmts
+        && init.role != t::Role::Runtime
+    {
+        stmts = rest;
+    }
+    stmts
+}
+
 /// A scoped pointer alone does not justify making a longer-lived reference.
 /// Accept a sealed constructor only at the end of a projection of the
 /// original reference. The ordinary loan checker still verifies bounds,
@@ -182,6 +200,7 @@ pub(super) fn reference(
     }
     // Before the loans, a bounds guard may return None. An exclusive
     // partition comes from one accessor borrowing only this parent.
+    let rest = after_logical_bindings(rest);
     let rest = match rest {
         [
             Stmt::Expr(t::Expr {
@@ -189,7 +208,7 @@ pub(super) fn reference(
                 ..
             }),
             rest @ ..,
-        ] => rest,
+        ] => after_logical_bindings(rest),
         _ => rest,
     };
     let mut loans = vec![];
@@ -257,7 +276,7 @@ pub(super) fn reference(
             else {
                 return None;
             };
-            if !local(place, id) || !body.stmts.is_empty() {
+            if !local(place, id) || !after_logical_bindings(&body.stmts).is_empty() {
                 return None;
             }
             loans.push(*reference);
@@ -278,12 +297,25 @@ pub(super) fn reference(
             return None;
         };
         if !matches!(&place.kind,E::Index{base:b,..}|E::IndexRange{base:b,..}|E::Field{base:b,..} if local(b,base))
-            || !body.stmts.is_empty()
+            || !after_logical_bindings(&body.stmts).is_empty()
         {
             return None;
         }
         loans.push(*reference);
         tail = body.tail.as_deref()?;
+    }
+    if let E::Return(Some(value)) = &tail.kind {
+        tail = value;
+    }
+    // A return proof changes neither the value nor its origin.
+    if let E::Giving { value, entries } = &tail.kind {
+        if entries
+            .iter()
+            .any(|e| !matches!(e, t::Entry::Given(p) if p.role == t::Role::Proof))
+        {
+            return None;
+        }
+        tail = value;
     }
     if let E::Variant { fields, .. } = &tail.kind {
         let [value] = fields.as_slice() else {

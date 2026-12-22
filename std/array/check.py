@@ -201,6 +201,30 @@ fn bad(s: &mut [u32]) {
     module.write_text(original)
     lifetime = alternate / "lifetime.prvb"
     original = lifetime.read_text()
+    # Erased facts can explain a projection on either side of the bound
+    # check. A runtime binding still falls outside the projection rule.
+    explained = """
+pub fn explained<k: Lifetime, T: ?Discard>(
+    parent: Ref<k, [T]>,
+    i: usize,
+) -> Option<Ref<k, T>>
+    needs(&Alive<k>)
+{
+    let s = &parent.deref();
+    let _opened: @(s === parent) = _;
+    if i >= s.len() { return None; }
+    let _bound: @(i < s.len()) = _;
+    using s[i].lend() as r {
+        let _same: @(r === s[i]) = _;
+        Some(Ref { pointer: r.pointer, captured: r.captured })
+    }
+}
+"""
+    lifetime.write_text(original + explained)
+    case.write_text("fn probe() {}")
+    subprocess.run([DRIVER, "elab", "--std", alternate, case], cwd=tmp, check=True,
+                   stdout=subprocess.DEVNULL)
+    runtime = explained.replace("let _bound:", "let _size = s.len(); let _bound:")
     # Invalid constructors are well typed at the representation level.
     # Check that the key and exclusive origin are independently enforced.
     # The two outputs have identical types. Substituting the same
@@ -211,6 +235,7 @@ fn bad(s: &mut [u32]) {
     if "pointer: b.pointer" not in cut:
         sys.exit("missing cut projection for the duplicate-loan check")
     for forged in [
+        runtime,
         duplicate,
         """
 pub fn wrong_key<k: Lifetime, j: Lifetime, T>(parent: Ref<k, [T]>, i: usize) -> Option<Ref<j, T>>
