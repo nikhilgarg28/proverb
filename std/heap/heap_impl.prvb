@@ -207,6 +207,40 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
         corp::same_type_write<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, v, copyable<T>(),
             cell_of<T>(a, filled<T>(v)), replace_cell_ok<T, T>(a, self.slot, old, v, Self::selected(self, r), _, _))
     }
+
+    // An empty cell has no record. If its layout is unchanged we can
+    // reuse its exact claim without dismantling the run it belongs to.
+    fn retype_empty<U: ?Discard>(self: Grant<T, a, FULL>)
+        -> (out: Grant<U, a, FULL>)
+        needs(@(self.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()))
+        gives(@(out.slot === Slot::Uninit))
+    {
+        let old = snap!(self);
+        let Grant { slot, claim } = self;
+        let same: @(slot === old.slot) = _;
+        let empty: @(slot === Slot::Uninit) = { rewrite slot => old.slot by same; _ };
+        let left: @(cell_of<T>(a, slot) === one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None))) = {
+            rewrite slot => Slot::Uninit by empty;
+            _
+        };
+        let next: Snap<Slot<U>> = emptied<U>();
+        let none: @(next === Slot::Uninit) = prove!(emptied<U>() === unfold!(emptied<U>()));
+        let right: @(cell_of<U>(a, next) === one_cell(a, CellPart::Whole(layout_size<U>(), layout_align<U>(), Option::None))) = _;
+        let whole: @(cell_of<T>(a, slot) === <HeapStake as Charter>::join(cell_of<U>(a, next), hempty())) = {
+            rewrite <HeapStake as Charter>::join(cell_of<U>(a, next), hempty()) => hjoin(cell_of<U>(a, next), hempty())
+                by HeapStake::join_is(cell_of<U>(a, next), hempty());
+            rewrite hjoin(cell_of<U>(a, next), hempty()) => cell_of<U>(a, next) by hunit(cell_of<U>(a, next));
+            rewrite cell_of<T>(a, slot) => one_cell(a, CellPart::Whole(layout_size<T>(), layout_align<T>(), Option::None)) by left;
+            rewrite cell_of<U>(a, next) => one_cell(a, CellPart::Whole(layout_size<U>(), layout_align<U>(), Option::None)) by right;
+            rewrite layout_size<T>() => layout_size<U>();
+            rewrite layout_align<T>() => layout_align<U>();
+            _
+        };
+        let (cell, _none) = Holding::split(cell_of<U>(a, next), hempty(), claim);
+        let grant: Grant<U, a, FULL> = Grant { slot: next, claim: cell };
+        grant
+    }
 }
 
 // A store into the empty cell: the Heap lets it fill the cell

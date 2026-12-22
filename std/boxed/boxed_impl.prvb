@@ -7,9 +7,10 @@
 
 use std::alloc::Raw;
 use foundation::corp;
+use foundation::logical;
 use foundation::typed::copyable;
 use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
-use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align, layout_align_is_pow2, layout_size};
+use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align_is_pow2};
 use std::ops::abort;
 
 // Bind the location once for the pointer and the place. In particular,
@@ -178,19 +179,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         needs(alloc: &mut A)
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
-        let me: Snap<Self> = snap!(self);
-        let Box { ptr, a, at, cell, n: _n, sized, rest, carved, ticket, from } = self;
-        let Initialized { grant, full } = cell;
-        let (x, grant) = take(ptr, grant);
-        let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
-        let bytes = Bytes::from_grant(grant, rest);
-        if size_of<T>() == 0 {
-            forget_nothing(bytes, ticket);
-        } else {
-            let raw: Ptr<u8> = ptr.cast();
-            let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
-            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
-        }
+        let (x, storage) = self.into_parts();
+        storage.release();
         x
     }
 
@@ -212,6 +202,18 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
         borrow_cell_mut(self.ptr, &mut self.cell)
     }
+
+    fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
+        gives(@(snap!(x) === Self::value(snap!(self))))
+    {
+        let me = snap!(self);
+        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Initialized { grant, full } = cell;
+        let (x, grant) = take(ptr, grant);
+        let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
+        let storage = VacantBox { ptr, a, at, grant, empty: _, n, sized, rest, carved, ticket, from };
+        (x, storage)
+    }
 }
 
 impl<T: ?Discard> Box<T, Global> {
@@ -222,6 +224,54 @@ impl<T: ?Discard> Box<T, Global> {
         match Self::try_new_in(x) {
             Ok(b) => b,
             Err(_returned) => abort(),
+        }
+    }
+}
+
+struct VacantBox<T: ?Discard, A: Allocator = Global> {
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    grant: Grant<T, a, FULL>,
+    empty: @(grant.slot === Slot::Uninit),
+    n: Nat,
+    sized: @(n === layout_size<T>()),
+    rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    ticket: Receipt<a, n>,
+    from: @(ticket.issuer() === A::id()),
+}
+
+impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
+    fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
+        gives(@(Box::value(snap!(b)) === snap!(x)))
+    {
+        let VacantBox { ptr: old, a, at: before, grant, empty, n, sized, rest, carved, ticket, from } = self;
+        let g = grant.retype_empty<U>();
+        let ptr: Ptr<U> = old.cast();
+        let at = same_loc(ptr.loc(), old.loc(), a, _, before);
+        let v = snap!(x);
+        let grant = init(ptr, g, x);
+        let width: @(layout_size<T>() === layout_size<U>()) = _;
+        let size: @(n === layout_size<U>()) = logical::trans(sized, width);
+        let prior: @(rest.size() === layout_size<T>()) = _;
+        let after: @(rest.size() === layout_size<U>()) = logical::trans(prior, width);
+        let cut: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
+        let b: Box<U, A> = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: size, rest, carved: cut, ticket, from };
+        let holds = Box::value_is(snap!(b), v, _);
+        b
+    }
+
+    fn release(self) needs(alloc: &mut A) {
+        let VacantBox { ptr, a, at, grant, empty, n: _n, sized, rest, carved, ticket, from } = self;
+        let bytes = Bytes::from_grant(grant, rest);
+        if size_of<T>() == 0 {
+            forget_nothing(bytes, ticket);
+        } else {
+            let raw: Ptr<u8> = ptr.cast();
+            let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
         }
     }
 }

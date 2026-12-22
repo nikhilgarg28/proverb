@@ -8,6 +8,7 @@
 
 use std::alloc::{Allocator, Global};
 use std::perm::{Abort, Heap};
+use foundation::mem::{layout_align, layout_size};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
@@ -46,6 +47,10 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
             @(snap!(e) === Self::value(snap!(self))),
             @(Self::value(snap!(final!(self))) === snap!(final!(e))),
         );
+
+    // Take the value, keeping the allocation for reuse or release.
+    pub fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
+        gives(@(snap!(x) === Self::value(snap!(self))));
 }
 
 impl<T: ?Discard> Box<T, Global> {
@@ -54,4 +59,20 @@ impl<T: ?Discard> Box<T, Global> {
     pub fn new(x: T) -> (b: Self)
         needs(&Heap, &Abort, alloc: &mut Global)
         gives(@(Self::value(snap!(b)) === snap!(x)));
+}
+
+// An exclusive allocation between taking its old value and putting a
+// new one back. The receipt and empty cell stay together.
+#[derive(!Discard)]
+pub struct VacantBox<T: ?Discard, A: Allocator = Global> {
+    ..
+}
+
+impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
+    pub fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
+        gives(@(Box::value(snap!(b)) === snap!(x)));
+
+    // Return an unused allocation to its original allocator.
+    pub fn release(self) needs(alloc: &mut A);
 }

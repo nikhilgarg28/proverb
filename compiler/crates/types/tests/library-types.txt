@@ -5758,116 +5758,161 @@ std/alloc/alloc_impl.prvb:
   78:40 raw: Raw<a, n>
   79:17 sys: System
 std/boxed/boxed_impl.prvb:
-  17:37 ptr: Ptr<T>
-  17:50 g: Grant<T, a, FULL>, held by `&`
-  17:77 e: T
-  18:31 r: @(..)
-  24:41 ptr: Ptr<T>
-  24:54 g: Initialized<T, a>, held by `&mut`
-  24:85 e: T
-  25:31 r: @(..)
-  35:19 x: Loc
-  35:27 y: Loc
-  35:35 z: Loc
-  35:43 e: @(..)
-  35:58 h: @(..)
-  40:18 x: Nat
-  40:26 y: Nat
-  40:34 e: @(..)
-  40:49 h: @(..)
-  54:20 self: Snap<Initialized<T, a>>
-  58:20 self: Snap<Initialized<T, a>>
-  58:38 h: @(..)
-  64:18 self: Snap<Initialized<T, a>>
-  64:36 v: Snap<T>
-  65:13 grant: Snap<Grant<T, a, FULL>>
-  69:24 self: Snap<Initialized<T, a>>
-  69:42 v: Snap<T>
-  73:24 self: Snap<Initialized<T, a>>
-  73:42 v: Snap<T>
-  83:22 self: Snap<Initialized<T, a>>
-  83:40 r: @(..)
-  90:23 self: Snap<Initialized<T, a>>
-  90:41 v: Snap<T>
-  90:53 r: @(..)
-  115:20 self: Snap<Box<T, A>>
-  119:19 v: Snap<T>
-  119:31 w: Snap<T>
-  119:43 e: @(..)
-  125:23 b: Snap<Box<T, A>>
-  125:38 v: Snap<T>
-  125:50 e: @(..)
-  130:19 x: T
-  130:29 r: Result<Box<T, A>, T>
-  131:22 alloc: A, held by `&mut`
-  135:24 b: Snap<Box<T, A>>
-  136:25 y: Snap<T>
-  141:13 size: usize
-  142:13 align: usize
-  144:13 pow2: @(..)
-  147:18 a: Loc
-  147:21 p: Ptr<u8>
-  147:24 b: Bytes<a, 0>
-  147:27 ticket: Receipt<a, 0>
-  148:17 raw: Raw<a, 0>
-  152:23 a: Loc
-  152:26 n: Nat
-  152:29 block: Raw<a, n>
-  152:36 h: @(..)
-  160:19 x: T
-  160:25 a: Loc
-  160:33 n: Nat
-  160:41 block: Raw<a, n>
-  160:63 b: Box<T, A>
-  165:24 raw: Ptr<u8>
-  165:33 raw_at: @(..)
-  165:41 bytes: Bytes<a, n>
-  165:48 ticket: Receipt<a, n>
-  166:14 grant: Grant<T, a, FULL>
-  166:21 rest: Spent<a, n>
-  167:13 ptr: Ptr<T>
-  169:13 at: @(..)
-  170:13 v: Snap<T>
-  171:13 grant: Grant<T, a, FULL>
-  172:13 b: Box<T, A>
-  173:13 holds: @(..)
-  177:19 self: Box<T, A>
-  177:29 x: T
-  178:15 alloc: A, held by `&mut`
-  181:13 me: Snap<Box<T, A>>
-  182:19 ptr: Ptr<T>
-  182:24 a: Loc
-  182:27 at: @(..)
-  182:31 cell: Initialized<T, a>
-  182:40 _n: Nat
-  182:44 sized: @(..)
-  182:51 rest: Spent<a, _n>
-  182:57 carved: @(..)
-  182:65 ticket: Receipt<a, _n>
-  182:73 from: @(..)
-  183:27 grant: Grant<T, a, FULL>
-  183:34 full: @(..)
-  184:14 x: T
-  184:17 grant: Grant<T, a, FULL>
-  185:13 holds: @(..)
-  186:13 bytes: Bytes<a, _n>
-  190:17 raw: Ptr<u8>
-  191:17 raw_at: @(..)
-  197:13 self: Box<T, A>, held by `&`
-  197:23 e: T
-  198:13 me: Snap<Box<T, A>>
-  199:13 r: @(..)
-  200:13 at: @(..)
-  204:21 self: Box<T, A>, held by `&mut`
-  204:31 e: T
-  210:13 me: Snap<Box<T, A>>
-  211:13 r: @(..)
-  212:13 at: @(..)
-  218:12 x: T
-  218:22 b: Box<T, Global>
-  219:30 alloc: Global, held by `&mut`
-  223:16 b: Box<T, Global>
-  224:17 _returned: T
+  18:37 ptr: Ptr<T>
+  18:50 g: Grant<T, a, FULL>, held by `&`
+  18:77 e: T
+  19:31 r: @(..)
+  25:41 ptr: Ptr<T>
+  25:54 g: Initialized<T, a>, held by `&mut`
+  25:85 e: T
+  26:31 r: @(..)
+  36:19 x: Loc
+  36:27 y: Loc
+  36:35 z: Loc
+  36:43 e: @(..)
+  36:58 h: @(..)
+  41:18 x: Nat
+  41:26 y: Nat
+  41:34 e: @(..)
+  41:49 h: @(..)
+  55:20 self: Snap<Initialized<T, a>>
+  59:20 self: Snap<Initialized<T, a>>
+  59:38 h: @(..)
+  65:18 self: Snap<Initialized<T, a>>
+  65:36 v: Snap<T>
+  66:13 grant: Snap<Grant<T, a, FULL>>
+  70:24 self: Snap<Initialized<T, a>>
+  70:42 v: Snap<T>
+  74:24 self: Snap<Initialized<T, a>>
+  74:42 v: Snap<T>
+  84:22 self: Snap<Initialized<T, a>>
+  84:40 r: @(..)
+  91:23 self: Snap<Initialized<T, a>>
+  91:41 v: Snap<T>
+  91:53 r: @(..)
+  116:20 self: Snap<Box<T, A>>
+  120:19 v: Snap<T>
+  120:31 w: Snap<T>
+  120:43 e: @(..)
+  126:23 b: Snap<Box<T, A>>
+  126:38 v: Snap<T>
+  126:50 e: @(..)
+  131:19 x: T
+  131:29 r: Result<Box<T, A>, T>
+  132:22 alloc: A, held by `&mut`
+  136:24 b: Snap<Box<T, A>>
+  137:25 y: Snap<T>
+  142:13 size: usize
+  143:13 align: usize
+  145:13 pow2: @(..)
+  148:18 a: Loc
+  148:21 p: Ptr<u8>
+  148:24 b: Bytes<a, 0>
+  148:27 ticket: Receipt<a, 0>
+  149:17 raw: Raw<a, 0>
+  153:23 a: Loc
+  153:26 n: Nat
+  153:29 block: Raw<a, n>
+  153:36 h: @(..)
+  161:19 x: T
+  161:25 a: Loc
+  161:33 n: Nat
+  161:41 block: Raw<a, n>
+  161:63 b: Box<T, A>
+  166:24 raw: Ptr<u8>
+  166:33 raw_at: @(..)
+  166:41 bytes: Bytes<a, n>
+  166:48 ticket: Receipt<a, n>
+  167:14 grant: Grant<T, a, FULL>
+  167:21 rest: Spent<a, n>
+  168:13 ptr: Ptr<T>
+  170:13 at: @(..)
+  171:13 v: Snap<T>
+  172:13 grant: Grant<T, a, FULL>
+  173:13 b: Box<T, A>
+  174:13 holds: @(..)
+  178:19 self: Box<T, A>
+  178:29 x: T
+  179:15 alloc: A, held by `&mut`
+  182:14 x: T
+  182:17 storage: VacantBox<T, A>
+  187:13 self: Box<T, A>, held by `&`
+  187:23 e: T
+  188:13 me: Snap<Box<T, A>>
+  189:13 r: @(..)
+  190:13 at: @(..)
+  194:21 self: Box<T, A>, held by `&mut`
+  194:31 e: T
+  200:13 me: Snap<Box<T, A>>
+  201:13 r: @(..)
+  202:13 at: @(..)
+  206:19 self: Box<T, A>
+  206:29 x: T
+  206:35 storage: VacantBox<T, A>
+  209:13 me: Snap<Box<T, A>>
+  210:19 ptr: Ptr<T>
+  210:24 a: Loc
+  210:27 at: @(..)
+  210:31 cell: Initialized<T, a>
+  210:37 n: Nat
+  210:40 sized: @(..)
+  210:47 rest: Spent<a, n>
+  210:53 carved: @(..)
+  210:61 ticket: Receipt<a, n>
+  210:69 from: @(..)
+  211:27 grant: Grant<T, a, FULL>
+  211:34 full: @(..)
+  212:14 x: T
+  212:17 grant: Grant<T, a, FULL>
+  213:13 holds: @(..)
+  214:13 storage: VacantBox<T, A>
+  220:12 x: T
+  220:22 b: Box<T, Global>
+  221:30 alloc: Global, held by `&mut`
+  225:16 b: Box<T, Global>
+  226:17 _returned: T
+  246:26 self: VacantBox<T, A>
+  246:32 x: U
+  246:42 b: Box<U, A>
+  250:30 old: Ptr<T>
+  250:35 a: Loc
+  250:42 before: @(..)
+  250:50 grant: Grant<T, a, FULL>
+  250:57 empty: @(..)
+  250:64 n: Nat
+  250:67 sized: @(..)
+  250:74 rest: Spent<a, n>
+  250:80 carved: @(..)
+  250:88 ticket: Receipt<a, n>
+  250:96 from: @(..)
+  251:13 g: Grant<U, a, FULL>
+  252:13 ptr: Ptr<U>
+  253:13 at: @(..)
+  254:13 v: Snap<U>
+  255:13 grant: Grant<U, a, FULL>
+  256:13 width: @(..)
+  257:13 size: @(..)
+  258:13 prior: @(..)
+  259:13 after: @(..)
+  260:13 cut: @(..)
+  261:13 b: Box<U, A>
+  262:13 holds: @(..)
+  266:16 self: VacantBox<T, A>
+  266:28 alloc: A, held by `&mut`
+  267:25 ptr: Ptr<T>
+  267:30 a: Loc
+  267:33 at: @(..)
+  267:37 grant: Grant<T, a, FULL>
+  267:44 empty: @(..)
+  267:54 _n: Nat
+  267:58 sized: @(..)
+  267:65 rest: Spent<a, _n>
+  267:71 carved: @(..)
+  267:79 ticket: Receipt<a, _n>
+  267:87 from: @(..)
+  268:13 bytes: Bytes<a, _n>
+  272:17 raw: Ptr<u8>
+  273:17 raw_at: @(..)
 std/heap/heap_impl.prvb:
   5:64 e: @(..)
   5:79 f: @(..)
@@ -5940,3166 +5985,3181 @@ std/heap/heap_impl.prvb:
   197:53 r: @(..)
   201:13 old: Snap<T>
   202:13 changed: @(..)
-  214:30 p: Ptr<T>
-  214:41 g: Grant<T, a, FULL>
-  214:63 x: T
-  214:73 h: Grant<T, a, FULL>
-  218:9 g0: Snap<Grant<T, a, FULL>>
-  219:17 slot: Snap<Slot<T>>
-  219:23 claim: Holding<HeapStake, Heap, _>
-  220:9 v: Snap<T>
-  221:9 same: @(..)
-  222:9 un: @(..)
-  223:9 empty: @(..)
-  227:9 full: @(..)
-  228:9 ok: @(..)
-  229:13 c: @(..)
-  235:9 claim: Holding<HeapStake, Heap, {cell_of<T>(a, Slot::Init(v))}>
-  241:30 p: Ptr<T>
-  241:41 g: Grant<T, a, FULL>
-  241:67 x: T
-  241:73 h: Grant<T, a, FULL>
-  245:9 g0: Snap<Grant<T, a, FULL>>
-  246:17 slot: Snap<Slot<T>>
-  246:23 claim: Holding<HeapStake, Heap, _>
-  247:9 same: @(..)
-  248:9 held: @(..)
-  249:9 v: Snap<T>
-  250:9 here: @(..)
-  251:9 full: @(..)
-  255:9 empty: @(..)
-  256:9 ok: @(..)
-  257:13 c: @(..)
-  263:10 x: T
-  263:13 claim: Holding<HeapStake, Heap, {cell_of<T>(a, Slot::Uninit)}>
-  264:9 got: @(..)
-  265:9 was: @(..)
-  270:9 left: @(..)
-  275:5 g: Grant<T, a, FULL>
-  275:27 rest: Spent<a, n>
-  276:7 out: Grant<U, a, FULL>
-  276:31 next: Spent<a, n>
-  289:9 old: Snap<Spent<a, n>>
-  290:9 bytes: Bytes<a, n>
-  291:9 raw: Snap<Bytes<a, n>>
-  292:9 from: @(..)
-  293:9 aligned: @(..)
-  294:10 out: Grant<U, a, FULL>
-  294:15 next: Spent<a, n>
-  295:9 issued: @(..)
-  296:9 kept: @(..)
-  297:9 same_origin: @(..)
-  298:9 same_align: @(..)
-  303:32 s: Snap<Slot<T>>
-  303:50 h: @(..)
-  305:20 v: Snap<T>
-  311:37 s: Snap<Slot<T>>
-  311:55 h: @(..)
-  316:20 v: Snap<T>
-  317:17 e: @(..)
-  333:21 self: Snap<Receipt<a, n>>
-  334:21 self: Snap<Receipt<a, n>>
-  364:20 s: Snap<Bytes<a, n>>
-  370:20 self: Snap<Bytes<a, n>>
-  374:21 self: Snap<Bytes<a, n>>
-  380:32 self: Bytes<a, n>
-  380:42 g: Grant<T, a, FULL>
-  380:64 rest: Spent<a, n>
-  388:13 s0: Snap<Bytes<a, n>>
-  389:21 al: Nat
-  389:25 born: Born<Heap, _, n, al>
-  389:31 from: AllocId
-  389:37 at: @(..)
-  389:41 claim: Holding<HeapStake, Heap, _>
-  390:13 link: @(..)
-  391:13 start: @(..)
-  392:13 cut: Holding<HeapStake, Heap, hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellPart::Whole(n, layout_align<T>(), Option::None)), hspent(a.addr().blk, n, al, n, 1))>
-  397:13 size: @(..)
-  398:13 empty: @(..)
-  399:13 whole: @(..)
-  409:14 cell: Holding<HeapStake, Heap, cell_of<T>(a, emptied<T>())>
-  409:20 left: Holding<HeapStake, Heap, hspent(a.addr().blk, n, al, n, 1)>
-  410:13 slot: Snap<Slot<T>>
-  411:13 none: @(..)
-  412:13 one: @(..)
-  413:13 rest: Spent<a, n>
-  414:13 o: @(..)
-  415:13 c: @(..)
-  416:13 c1: @(..)
-  417:13 c2: @(..)
-  421:13 p0: @(..)
-  422:13 f1: @(..)
-  423:13 f2: @(..)
-  424:13 g1: @(..)
-  425:13 g2: @(..)
-  426:13 k1: @(..)
-  431:13 k2: @(..)
-  441:32 g: Grant<T, a, FULL>
-  441:54 rest: Spent<a, n>
-  441:77 b: Bytes<a, n>
-  448:13 r0: Snap<Spent<a, n>>
-  449:13 g0: Snap<Grant<T, a, FULL>>
-  450:21 slot: Snap<Slot<T>>
-  450:34 cell: Holding<HeapStake, Heap, _>
-  451:21 al: Nat
-  451:25 born: Born<Heap, _, n, al>
-  451:31 from: AllocId
-  451:37 sz: Nat
-  451:41 cnt: Nat
-  451:46 fits: @(..)
-  451:52 at: @(..)
-  451:63 left: Holding<HeapStake, Heap, _>
-  452:13 link: @(..)
-  453:13 c: @(..)
-  454:13 k1: @(..)
-  455:13 k2: @(..)
-  456:13 f0: @(..)
-  460:13 f1: @(..)
-  461:13 k3: @(..)
-  462:13 size: @(..)
-  463:13 start: @(..)
-  464:13 none: @(..)
-  465:13 s1: @(..)
-  469:13 empty: @(..)
-  470:14 j: HeapStake
-  470:17 jt: @(..)
-  470:21 both: Holding<HeapStake, Heap, j>
-  471:13 e1: @(..)
-  473:13 e2a: @(..)
-  474:13 e2b: @(..)
-  478:13 e2: @(..)
-  479:13 e3: @(..)
-  484:13 e4: @(..)
-  488:13 whole: @(..)
-  495:13 jt2: @(..)
-  496:13 joined: @(..)
-  498:13 ok: @(..)
-  499:13 claim: Holding<HeapStake, Heap, hborn(a.addr().blk, n, r0.al)>
-  500:13 b: Bytes<a, n>
-  501:13 o: @(..)
-  502:13 p0: @(..)
-  503:13 f2: @(..)
-  504:13 f3: @(..)
-  505:13 g1: @(..)
-  506:13 g2: @(..)
-  507:13 m1: @(..)
-  512:13 m2: @(..)
-  521:33 self: Bytes<a, n>
-  521:39 total: Nat
-  521:55 g: Grants<T, a, total, FULL>
-  521:85 rest: Spent<a, n>
-  529:13 s0: Snap<Bytes<a, n>>
-  530:21 al: Nat
-  530:25 born: Born<Heap, _, n, al>
-  530:31 from: AllocId
-  530:37 at: @(..)
-  530:41 claim: Holding<HeapStake, Heap, _>
-  531:13 link: @(..)
-  532:13 start: @(..)
-  533:13 fits: @(..)
-  537:13 slots: List<Snap<Slot<T>>>
-  538:13 spec: @(..)
-  539:13 length: @(..)
-  540:13 empty: @(..)
-  541:13 cut: Holding<HeapStake, Heap, hjoin(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total))>
-  546:13 whole: @(..)
-  547:14 cells: Holding<HeapStake, Heap, run_of<T>(a, slots)>
-  547:21 left: Holding<HeapStake, Heap, hspent(a.addr().blk, n, al, layout_size<T>(), total)>
-  548:13 rest: Spent<a, n>
-  549:13 o: @(..)
-  550:13 c: @(..)
-  551:13 p0: @(..)
-  552:13 f1: @(..)
-  553:13 f2: @(..)
-  554:13 g1: @(..)
-  555:13 g2: @(..)
-  556:13 k1: @(..)
-  561:13 k2: @(..)
-  570:45 g: Grants<T, a, total, FULL>
-  570:75 rest: Spent<a, n>
-  570:98 b: Bytes<a, n>
-  577:13 r0: Snap<Spent<a, n>>
-  578:13 g0: Snap<Grants<T, a, total, FULL>>
-  579:22 slots: List<Snap<Slot<T>>>
-  579:36 length: @(..)
-  579:51 cells: Holding<HeapStake, Heap, _>
-  580:21 al: Nat
-  580:25 born: Born<Heap, _, n, al>
-  580:31 from: AllocId
-  580:37 sz: Nat
-  580:41 cnt: Nat
-  580:46 fits: @(..)
-  580:52 at: @(..)
-  580:63 left: Holding<HeapStake, Heap, _>
-  581:13 link: @(..)
-  582:13 c: @(..)
-  583:13 size: @(..)
-  584:13 number: @(..)
-  585:13 len0: @(..)
-  586:13 start: @(..)
-  587:13 empty: @(..)
-  591:14 j: HeapStake
-  591:17 jt: @(..)
-  591:21 both: Holding<HeapStake, Heap, j>
-  592:13 joined: @(..)
-  593:13 ok: @(..)
-  595:13 claim: Holding<HeapStake, Heap, hborn(a.addr().blk, n, r0.al)>
-  596:13 b: Bytes<a, n>
-  597:13 o: @(..)
-  598:13 p0: @(..)
-  599:13 f2: @(..)
-  600:13 f3: @(..)
-  601:13 g1: @(..)
-  602:13 g2: @(..)
-  603:13 m1: @(..)
-  608:13 m2: @(..)
-  619:20 s: Snap<Spent<a, n>>
-  626:20 s: Snap<Spent<a, n>>
-  632:19 self: Snap<Spent<a, n>>
-  636:20 self: Snap<Spent<a, n>>
-  640:20 self: Snap<Spent<a, n>>
-  644:21 self: Snap<Spent<a, n>>
-  659:30 a: Loc
-  659:38 s: List<Snap<Slot<T>>>
-  662:20 x: Snap<Slot<T>>
-  662:23 rest: List<Snap<Slot<T>>>
-  668:34 a: Loc
-  668:42 slots: List<Snap<Slot<T>>>
-  668:70 i: Nat
-  677:20 x: Snap<Slot<T>>
-  677:23 xs: List<Snap<Slot<T>>>
-  678:17 p: CellPart
-  679:17 tail: HeapStake
-  680:17 head: @(..)
-  692:35 a: Loc
-  692:43 slots: List<Snap<Slot<T>>>
-  692:71 l: Loc
-  693:5 off: @(..)
-  693:20 j: Nat
-  702:20 x: Snap<Slot<T>>
-  702:23 xs: List<Snap<Slot<T>>>
-  703:17 size: @(..)
-  704:17 first: @(..)
-  705:21 here: @(..)
-  709:17 later: @(..)
-  709:34 j: Nat
-  710:18 j: Nat
-  710:27 inside: @(..)
-  714:17 p: CellPart
-  715:17 tail: HeapStake
-  716:17 head: @(..)
-  727:34 a: Loc
-  727:42 slots: List<Snap<Slot<T>>>
-  727:70 k: Nat
-  727:78 y: Snap<Slot<T>>
-  734:14 all: @(..)
-  734:62 inside: @(..)
+  213:34 self: Grant<T, a, FULL>
+  214:13 out: Grant<U, a, FULL>
+  219:13 old: Snap<Grant<T, a, FULL>>
+  220:21 slot: Snap<Slot<T>>
+  220:27 claim: Holding<HeapStake, Heap, _>
+  221:13 same: @(..)
+  222:13 empty: @(..)
+  223:13 left: @(..)
+  227:13 next: Snap<Slot<U>>
+  228:13 none: @(..)
+  229:13 right: @(..)
+  230:13 whole: @(..)
+  240:14 cell: Holding<HeapStake, Heap, cell_of<U>(a, next)>
+  240:20 _none: Holding<HeapStake, Heap, hempty()>
+  241:13 grant: Grant<U, a, FULL>
+  248:30 p: Ptr<T>
+  248:41 g: Grant<T, a, FULL>
+  248:63 x: T
+  248:73 h: Grant<T, a, FULL>
+  252:9 g0: Snap<Grant<T, a, FULL>>
+  253:17 slot: Snap<Slot<T>>
+  253:23 claim: Holding<HeapStake, Heap, _>
+  254:9 v: Snap<T>
+  255:9 same: @(..)
+  256:9 un: @(..)
+  257:9 empty: @(..)
+  261:9 full: @(..)
+  262:9 ok: @(..)
+  263:13 c: @(..)
+  269:9 claim: Holding<HeapStake, Heap, {cell_of<T>(a, Slot::Init(v))}>
+  275:30 p: Ptr<T>
+  275:41 g: Grant<T, a, FULL>
+  275:67 x: T
+  275:73 h: Grant<T, a, FULL>
+  279:9 g0: Snap<Grant<T, a, FULL>>
+  280:17 slot: Snap<Slot<T>>
+  280:23 claim: Holding<HeapStake, Heap, _>
+  281:9 same: @(..)
+  282:9 held: @(..)
+  283:9 v: Snap<T>
+  284:9 here: @(..)
+  285:9 full: @(..)
+  289:9 empty: @(..)
+  290:9 ok: @(..)
+  291:13 c: @(..)
+  297:10 x: T
+  297:13 claim: Holding<HeapStake, Heap, {cell_of<T>(a, Slot::Uninit)}>
+  298:9 got: @(..)
+  299:9 was: @(..)
+  304:9 left: @(..)
+  309:5 g: Grant<T, a, FULL>
+  309:27 rest: Spent<a, n>
+  310:7 out: Grant<U, a, FULL>
+  310:31 next: Spent<a, n>
+  323:9 old: Snap<Spent<a, n>>
+  324:9 bytes: Bytes<a, n>
+  325:9 raw: Snap<Bytes<a, n>>
+  326:9 from: @(..)
+  327:9 aligned: @(..)
+  328:10 out: Grant<U, a, FULL>
+  328:15 next: Spent<a, n>
+  329:9 issued: @(..)
+  330:9 kept: @(..)
+  331:9 same_origin: @(..)
+  332:9 same_align: @(..)
+  337:32 s: Snap<Slot<T>>
+  337:50 h: @(..)
+  339:20 v: Snap<T>
+  345:37 s: Snap<Slot<T>>
+  345:55 h: @(..)
+  350:20 v: Snap<T>
+  351:17 e: @(..)
+  367:21 self: Snap<Receipt<a, n>>
+  368:21 self: Snap<Receipt<a, n>>
+  398:20 s: Snap<Bytes<a, n>>
+  404:20 self: Snap<Bytes<a, n>>
+  408:21 self: Snap<Bytes<a, n>>
+  414:32 self: Bytes<a, n>
+  414:42 g: Grant<T, a, FULL>
+  414:64 rest: Spent<a, n>
+  422:13 s0: Snap<Bytes<a, n>>
+  423:21 al: Nat
+  423:25 born: Born<Heap, _, n, al>
+  423:31 from: AllocId
+  423:37 at: @(..)
+  423:41 claim: Holding<HeapStake, Heap, _>
+  424:13 link: @(..)
+  425:13 start: @(..)
+  426:13 cut: Holding<HeapStake, Heap, hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellPart::Whole(n, layout_align<T>(), Option::None)), hspent(a.addr().blk, n, al, n, 1))>
+  431:13 size: @(..)
+  432:13 empty: @(..)
+  433:13 whole: @(..)
+  443:14 cell: Holding<HeapStake, Heap, cell_of<T>(a, emptied<T>())>
+  443:20 left: Holding<HeapStake, Heap, hspent(a.addr().blk, n, al, n, 1)>
+  444:13 slot: Snap<Slot<T>>
+  445:13 none: @(..)
+  446:13 one: @(..)
+  447:13 rest: Spent<a, n>
+  448:13 o: @(..)
+  449:13 c: @(..)
+  450:13 c1: @(..)
+  451:13 c2: @(..)
+  455:13 p0: @(..)
+  456:13 f1: @(..)
+  457:13 f2: @(..)
+  458:13 g1: @(..)
+  459:13 g2: @(..)
+  460:13 k1: @(..)
+  465:13 k2: @(..)
+  475:32 g: Grant<T, a, FULL>
+  475:54 rest: Spent<a, n>
+  475:77 b: Bytes<a, n>
+  482:13 r0: Snap<Spent<a, n>>
+  483:13 g0: Snap<Grant<T, a, FULL>>
+  484:21 slot: Snap<Slot<T>>
+  484:34 cell: Holding<HeapStake, Heap, _>
+  485:21 al: Nat
+  485:25 born: Born<Heap, _, n, al>
+  485:31 from: AllocId
+  485:37 sz: Nat
+  485:41 cnt: Nat
+  485:46 fits: @(..)
+  485:52 at: @(..)
+  485:63 left: Holding<HeapStake, Heap, _>
+  486:13 link: @(..)
+  487:13 c: @(..)
+  488:13 k1: @(..)
+  489:13 k2: @(..)
+  490:13 f0: @(..)
+  494:13 f1: @(..)
+  495:13 k3: @(..)
+  496:13 size: @(..)
+  497:13 start: @(..)
+  498:13 none: @(..)
+  499:13 s1: @(..)
+  503:13 empty: @(..)
+  504:14 j: HeapStake
+  504:17 jt: @(..)
+  504:21 both: Holding<HeapStake, Heap, j>
+  505:13 e1: @(..)
+  507:13 e2a: @(..)
+  508:13 e2b: @(..)
+  512:13 e2: @(..)
+  513:13 e3: @(..)
+  518:13 e4: @(..)
+  522:13 whole: @(..)
+  529:13 jt2: @(..)
+  530:13 joined: @(..)
+  532:13 ok: @(..)
+  533:13 claim: Holding<HeapStake, Heap, hborn(a.addr().blk, n, r0.al)>
+  534:13 b: Bytes<a, n>
+  535:13 o: @(..)
+  536:13 p0: @(..)
+  537:13 f2: @(..)
+  538:13 f3: @(..)
+  539:13 g1: @(..)
+  540:13 g2: @(..)
+  541:13 m1: @(..)
+  546:13 m2: @(..)
+  555:33 self: Bytes<a, n>
+  555:39 total: Nat
+  555:55 g: Grants<T, a, total, FULL>
+  555:85 rest: Spent<a, n>
+  563:13 s0: Snap<Bytes<a, n>>
+  564:21 al: Nat
+  564:25 born: Born<Heap, _, n, al>
+  564:31 from: AllocId
+  564:37 at: @(..)
+  564:41 claim: Holding<HeapStake, Heap, _>
+  565:13 link: @(..)
+  566:13 start: @(..)
+  567:13 fits: @(..)
+  571:13 slots: List<Snap<Slot<T>>>
+  572:13 spec: @(..)
+  573:13 length: @(..)
+  574:13 empty: @(..)
+  575:13 cut: Holding<HeapStake, Heap, hjoin(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total))>
+  580:13 whole: @(..)
+  581:14 cells: Holding<HeapStake, Heap, run_of<T>(a, slots)>
+  581:21 left: Holding<HeapStake, Heap, hspent(a.addr().blk, n, al, layout_size<T>(), total)>
+  582:13 rest: Spent<a, n>
+  583:13 o: @(..)
+  584:13 c: @(..)
+  585:13 p0: @(..)
+  586:13 f1: @(..)
+  587:13 f2: @(..)
+  588:13 g1: @(..)
+  589:13 g2: @(..)
+  590:13 k1: @(..)
+  595:13 k2: @(..)
+  604:45 g: Grants<T, a, total, FULL>
+  604:75 rest: Spent<a, n>
+  604:98 b: Bytes<a, n>
+  611:13 r0: Snap<Spent<a, n>>
+  612:13 g0: Snap<Grants<T, a, total, FULL>>
+  613:22 slots: List<Snap<Slot<T>>>
+  613:36 length: @(..)
+  613:51 cells: Holding<HeapStake, Heap, _>
+  614:21 al: Nat
+  614:25 born: Born<Heap, _, n, al>
+  614:31 from: AllocId
+  614:37 sz: Nat
+  614:41 cnt: Nat
+  614:46 fits: @(..)
+  614:52 at: @(..)
+  614:63 left: Holding<HeapStake, Heap, _>
+  615:13 link: @(..)
+  616:13 c: @(..)
+  617:13 size: @(..)
+  618:13 number: @(..)
+  619:13 len0: @(..)
+  620:13 start: @(..)
+  621:13 empty: @(..)
+  625:14 j: HeapStake
+  625:17 jt: @(..)
+  625:21 both: Holding<HeapStake, Heap, j>
+  626:13 joined: @(..)
+  627:13 ok: @(..)
+  629:13 claim: Holding<HeapStake, Heap, hborn(a.addr().blk, n, r0.al)>
+  630:13 b: Bytes<a, n>
+  631:13 o: @(..)
+  632:13 p0: @(..)
+  633:13 f2: @(..)
+  634:13 f3: @(..)
+  635:13 g1: @(..)
+  636:13 g2: @(..)
+  637:13 m1: @(..)
+  642:13 m2: @(..)
+  653:20 s: Snap<Spent<a, n>>
+  660:20 s: Snap<Spent<a, n>>
+  666:19 self: Snap<Spent<a, n>>
+  670:20 self: Snap<Spent<a, n>>
+  674:20 self: Snap<Spent<a, n>>
+  678:21 self: Snap<Spent<a, n>>
+  693:30 a: Loc
+  693:38 s: List<Snap<Slot<T>>>
+  696:20 x: Snap<Slot<T>>
+  696:23 rest: List<Snap<Slot<T>>>
+  702:34 a: Loc
+  702:42 slots: List<Snap<Slot<T>>>
+  702:70 i: Nat
+  711:20 x: Snap<Slot<T>>
+  711:23 xs: List<Snap<Slot<T>>>
+  712:17 p: CellPart
+  713:17 tail: HeapStake
+  714:17 head: @(..)
+  726:35 a: Loc
+  726:43 slots: List<Snap<Slot<T>>>
+  726:71 l: Loc
+  727:5 off: @(..)
+  727:20 j: Nat
   736:20 x: Snap<Slot<T>>
   736:23 xs: List<Snap<Slot<T>>>
-  736:31 all: @(..)
-  736:72 inside: @(..)
-  737:17 parts: @(..)
-  738:17 equal: @(..)
-  739:17 rest: @(..)
-  740:17 size: @(..)
-  741:17 bound: @(..)
-  742:17 p: CellPart
-  743:17 tail: HeapStake
-  744:17 head: @(..)
-  750:21 zero: @(..)
-  751:21 off: @(..)
-  751:36 j: Nat
-  752:22 j: Nat
-  752:31 within: @(..)
-  754:65 e: @(..)
-  760:21 pos: @(..)
-  761:21 prev: @(..)
-  762:21 within: @(..)
-  763:21 step: @(..)
-  764:21 off: @(..)
-  767:21 pos_eq: @(..)
-  781:32 i: Nat
-  781:40 n: Nat
-  781:48 slots: List<Snap<Slot<T>>>
-  781:76 l: Loc
-  782:5 outside: @(..)
-  785:9 off: @(..)
-  785:24 j: Nat
-  786:10 j: Nat
-  786:19 inside: @(..)
-  788:68 e: @(..)
-  789:21 hit: @(..)
-  795:21 deny: @(..)
-  803:31 i: Nat
-  803:39 n: Nat
-  803:47 slots: List<Snap<Slot<T>>>
-  803:75 l: Loc
-  804:5 empty: @(..)
-  804:46 within: @(..)
-  808:9 at: @(..)
-  809:9 bound: @(..)
-  810:9 target: @(..)
-  814:9 hit: @(..)
-  818:9 none: @(..)
-  827:31 a: Loc
-  827:39 x: Snap<Slot<T>>
-  828:9 e: @(..)
-  829:9 n: @(..)
-  836:30 a: Loc
-  836:38 s: List<Snap<Slot<T>>>
-  836:62 t: List<Snap<Slot<T>>>
-  836:86 e: @(..)
-  842:21 x: HeapStake
-  847:34 a: Loc
-  847:42 l: List<Snap<Slot<T>>>
-  847:66 r: List<Snap<Slot<T>>>
-  858:20 x: Snap<Slot<T>>
-  858:23 rest: List<Snap<Slot<T>>>
-  859:17 ih: @(..)
-  872:17 c: @(..)
-  881:35 a: Loc
-  881:43 left: List<Snap<Slot<T>>>
-  881:70 right: List<Snap<Slot<T>>>
-  885:21 l: HeapStake
-  885:35 x: HeapStake
-  885:49 r: HeapStake
-  894:33 a: Loc
-  894:41 left: List<Snap<Slot<T>>>
-  894:68 x: Snap<Slot<T>>
-  894:86 right: List<Snap<Slot<T>>>
-  908:34 a: Loc
-  908:42 left: List<Snap<Slot<T>>>
-  908:69 old: Snap<T>
-  908:83 right: List<Snap<Slot<T>>>
-  915:9 b: Loc
-  916:9 frame: HeapStake
-  917:9 x: HeapStake
-  918:9 clear: HeapStake
-  924:35 a: Loc
-  924:43 left: List<Snap<Slot<T>>>
-  924:70 old: Snap<T>
-  924:84 v: Snap<T>
-  924:96 right: List<Snap<Slot<T>>>
-  934:9 b: Loc
-  935:9 frame: HeapStake
-  936:9 x: HeapStake
-  937:9 y: HeapStake
-  938:9 clear: HeapStake
-  945:43 xs: List<A>
-  945:56 i: Nat
-  945:64 x: A
-  945:70 h: @(..)
-  945:89 at: @(..)
-  952:39 xs: List<A>
-  952:52 i: Nat
-  952:60 x: A
-  952:66 v: A
-  952:72 left: List<A>
-  952:87 right: List<A>
-  953:5 shape: @(..)
-  953:58 length: @(..)
-  961:36 a: Loc
-  961:44 slots: List<Snap<Slot<T>>>
-  961:72 i: Nat
-  961:80 old: Snap<T>
-  962:5 bound: @(..)
-  962:31 at: @(..)
-  965:9 left: List<Snap<Slot<T>>>
-  966:9 right: List<Snap<Slot<T>>>
-  967:9 shape: @(..)
-  969:9 length: @(..)
-  976:37 a: Loc
-  976:45 slots: List<Snap<Slot<T>>>
-  976:73 i: Nat
-  976:81 old: Snap<T>
-  976:95 v: Snap<T>
-  977:5 bound: @(..)
-  977:31 at: @(..)
-  981:9 left: List<Snap<Slot<T>>>
-  982:9 right: List<Snap<Slot<T>>>
-  983:9 shape: @(..)
-  985:9 length: @(..)
-  986:9 after: @(..)
-  997:33 a: Loc
-  997:41 s: List<Snap<Slot<T>>>
-  997:65 k: Nat
-  997:73 h: @(..)
-  1000:9 ra: @(..)
-  1003:9 lt: @(..)
-  1004:9 rk: @(..)
-  1013:31 a: Loc
-  1013:39 i: Nat
-  1013:47 j: Nat
-  1013:55 e: @(..)
-  1019:51 g: Grants<T, a, n, f>
-  1019:74 k: Nat
-  1020:5 b: Loc
-  1021:5 m: Nat
-  1022:5 l: Grants<T, a, k, f>
-  1023:5 r: Grants<T, a tuple component, a tuple component, f>
-  1032:9 g0: Snap<Grants<T, a, n, f>>
-  1033:18 slots: List<Snap<Slot<T>>>
-  1033:25 count: @(..)
-  1033:32 claim: Holding<HeapStake, Heap, _>
-  1034:9 link: @(..)
-  1035:9 c: @(..)
-  1036:9 kn: @(..)
-  1037:9 h: @(..)
-  1038:9 lc: @(..)
-  1039:9 rk: @(..)
-  1040:9 m: Nat
-  1041:9 rc: @(..)
-  1042:9 total: @(..)
-  1043:9 b: Loc
-  1044:9 whole: @(..)
-  1051:10 lh: Holding<HeapStake, Heap, run_of<T>(a, logical::take(slots, k))>
-  1051:14 rh: Holding<HeapStake, Heap, run_of<T>(b, skip(slots, k))>
-  1055:63 l: Grants<T, a, n, f>
-  1055:86 r: Grants<T, b, m, f>
-  1056:5 k: Nat
-  1057:5 g: Grants<T, a, a tuple component, f>
-  1062:9 l0: Snap<Grants<T, a, n, f>>
-  1063:9 r0: Snap<Grants<T, b, m, f>>
-  1064:25 ls: List<Snap<Slot<T>>>
-  1064:36 lc: @(..)
-  1064:47 lh: Holding<HeapStake, Heap, _>
-  1065:25 rs: List<Snap<Slot<T>>>
-  1065:36 rc: @(..)
-  1065:47 rh: Holding<HeapStake, Heap, _>
-  1066:9 ll: @(..)
-  1067:9 rl: @(..)
-  1068:9 bn: @(..)
-  1069:10 j: HeapStake
-  1069:13 jt: @(..)
-  1069:17 both: Holding<HeapStake, Heap, j>
-  1070:9 whole: @(..)
-  1083:10 g: Holding<HeapStake, Heap, run_of<T>(a, append(ls, rs))>
-  1083:13 _none: Holding<HeapStake, Heap, hempty()>
-  1084:9 k: Nat
-  1085:9 la: @(..)
-  1086:9 ln: @(..)
-  1087:9 rm: @(..)
-  1088:9 count: @(..)
-  1092:41 g: Grants<T, a, 1, f>
-  1092:68 c: Grant<T, a, f>
-  1095:9 g0: Snap<Grants<T, a, 1, f>>
-  1096:18 slots: List<Snap<Slot<T>>>
-  1096:25 count: @(..)
-  1096:32 claim: Holding<HeapStake, Heap, _>
-  1097:9 link: @(..)
-  1098:9 x: Snap<Slot<T>>
-  1099:9 one: @(..)
-  1100:9 r: @(..)
-  1101:9 whole: @(..)
-  1109:10 cell: Holding<HeapStake, Heap, cell_of<T>(a, x)>
-  1109:16 _none: Holding<HeapStake, Heap, hempty()>
-  1113:40 c: Grant<T, a, f>
-  1113:63 g: Grants<T, a, 1, f>
-  1116:9 c0: Snap<Grant<T, a, f>>
-  1117:17 slot: Snap<Slot<T>>
-  1117:23 claim: Holding<HeapStake, Heap, _>
-  1118:9 link: @(..)
-  1119:9 count: @(..)
-  1120:9 r: @(..)
-  1121:9 whole: @(..)
-  1130:10 run: Holding<HeapStake, Heap, run_of<T>(a, List::Cons(slot, List::Nil))>
-  1130:15 _none: Holding<HeapStake, Heap, hempty()>
-  1150:26 i: Nat
-  1150:34 n: Nat
-  1150:42 al: Nat
-  1160:23 n: Nat
-  1161:26 n: Nat
-  1166:12 origin: AllocId
-  1166:29 align: usize
-  1166:47 a: Loc
-  1166:55 p: Ptr<u8>
-  1166:67 b: Bytes<a tuple component, 0>
-  1166:83 ticket: Receipt<a tuple component, 0>
-  1171:9 al: Nat
-  1172:9 eq: @(..)
-  1173:10 a: Loc
-  1173:13 p: Ptr<u8>
-  1173:16 born: Born<Heap, _, 0, al>
-  1173:22 claim: Holding<HeapStake, Heap, _>
-  1174:9 at: @(..)
-  1175:9 b: Bytes<a, 0>
-  1176:9 facts: @(..)
-  1177:9 ticket: Receipt<a, 0>
-  1178:9 issue: @(..)
-  1182:35 b: Bytes<a, n>
-  1182:51 ticket: Receipt<a, n>
-  1183:26 _owner: AllocId
-  1183:43 _backing: Nat
-  1184:17 al: Nat
-  1184:21 born: Born<Heap, _, n, al>
-  1184:33 _from: AllocId
-  1184:40 at: @(..)
-  1184:44 claim: Holding<HeapStake, Heap, _>
-  1189:24 self: Snap<Receipt<a, n>>
-  1189:42 h: @(..)
-  1199:32 l: List<Snap<Slot<T>>>
-  1202:20 s: Snap<Slot<T>>
-  1202:23 more: List<Snap<Slot<T>>>
-  1206:33 s: Snap<Slot<T>>
-  1206:51 rest: List<Snap<Slot<T>>>
-  1207:5 h: @(..)
-  1209:9 step: @(..)
-  1215:50 g: Grants<T, a, k, f>
-  1215:73 n: Nat
-  1216:9 out: Grants<T, a, n, f>
-  1220:18 slots: List<Snap<Slot<T>>>
-  1220:25 count: @(..)
-  1220:32 claim: Holding<HeapStake, Heap, _>
-  1221:9 before: @(..)
-  1222:9 after: @(..)
-  1228:40 xs: List<A>
-  1231:20 x: A
-  1231:23 rest: List<A>
-  1235:36 xs: List<Snap<Slot<T>>>
-  1236:5 free: @(..)
-  1245:34 xs: List<Snap<Slot<T>>>
-  1245:59 ys: List<Snap<Slot<T>>>
-  1245:84 i: Nat
-  1245:92 count: Nat
-  1246:5 zero: @(..)
-  1246:23 live: @(..)
-  1246:46 free: @(..)
-  1259:9 empty: @(..)
-  1265:40 xs: List<A>
-  1265:53 first: List<A>
-  1265:69 x: A
-  1265:75 rest: List<A>
-  1266:5 front: @(..)
-  1266:47 back: @(..)
-  1267:5 one: @(..)
-  1269:9 whole: @(..)
-  1280:33 xs: List<Snap<Slot<T>>>
-  1280:58 x: Snap<Slot<T>>
-  1280:76 rest: List<Snap<Slot<T>>>
-  1281:5 whole: @(..)
-  1281:43 live: @(..)
-  1284:9 h: @(..)
-  1291:39 xs: List<A>
-  1291:52 x: A
-  1291:58 rest: List<A>
-  1291:73 v: A
-  1292:5 whole: @(..)
-  1292:43 free: @(..)
-  1295:9 h: @(..)
-  1304:40 xs: List<X>
-  1304:53 ys: List<X>
-  1311:17 a: @(..)
-  1312:17 b: @(..)
-  1315:20 x: X
-  1315:23 rest: List<X>
-  1316:17 ih: @(..)
-  1318:17 front: @(..)
-  1336:45 xs: List<X>
-  1336:58 i: Nat
-  1336:66 left: List<X>
-  1336:81 x: X
-  1336:87 right: List<X>
-  1337:5 parts: @(..)
-  1337:58 length: @(..)
-  1342:9 cuts: @(..)
-  1346:42 xs: List<X>
-  1346:55 i: Nat
-  1346:63 v: X
-  1346:69 bound: @(..)
-  1349:9 left: List<X>
-  1350:9 right: List<X>
-  1351:9 shape: @(..)
-  1352:9 update: @(..)
-  1353:9 length: @(..)
-  1354:9 suffix: @(..)
-  1362:44 xs: List<X>
-  1362:57 i: Nat
-  1362:65 v: X
-  1362:71 bound: @(..)
-  1363:5 after: @(..)
-  1365:9 left: List<X>
-  1366:9 right: List<X>
-  1367:9 shape: @(..)
-  1368:9 update: @(..)
-  1369:9 ys: List<X>
-  1370:9 suffix: @(..)
-  1374:41 xs: List<X>
-  1374:54 ys: List<X>
-  1374:67 v: X
-  1375:5 left: @(..)
-  1375:31 right: @(..)
-  1383:20 x: X
-  1383:23 rest: List<X>
-  1384:17 head: @(..)
-  1385:17 ih: @(..)
-  1394:40 xs: List<X>
-  1394:53 ys: List<X>
-  1394:66 v: X
-  1395:5 free: @(..)
-  1400:17 right: @(..)
-  1404:17 left: @(..)
-  1407:20 x: X
-  1407:23 rest: List<X>
-  1408:17 step: @(..)
-  1413:17 head: @(..)
-  1415:17 ih: @(..)
-  1416:17 left: @(..)
-  1423:40 all: List<X>
-  1423:54 front: List<X>
-  1423:70 back: List<X>
-  1423:85 k: Nat
-  1423:93 v: X
-  1424:5 left: @(..)
-  1424:47 right: @(..)
-  1424:80 free: @(..)
-  1427:9 joined: @(..)
-  1436:43 xs: List<A>
-  1436:56 x: A
-  1436:62 ys: List<A>
-  1436:75 h: @(..)
-  1447:20 y: A
-  1447:23 t: List<A>
-  1448:17 step: @(..)
-  1449:17 same: @(..)
-  1450:17 ih: @(..)
-  1463:36 l: List<A>
-  1463:48 xs: List<A>
-  1463:61 k: Nat
-  1463:69 i: Nat
-  1464:5 at_k: @(..)
-  1464:33 current: @(..)
-  1469:35 l: List<Snap<Slot<T>>>
-  1469:59 xs: List<Snap<Slot<T>>>
-  1469:84 k: Nat
-  1469:92 i: Nat
-  1470:5 at_k: @(..)
-  1470:33 current: @(..)
-  1470:54 old: @(..)
-  1476:41 l: List<A>
-  1476:53 xs: List<A>
-  1476:66 k: Nat
-  1476:74 i: Nat
-  1476:82 x: A
-  1477:5 at_k: @(..)
-  1477:33 current: @(..)
-  1477:54 old: @(..)
-  1485:31 p: Loc
-  1485:39 q: Loc
-  1485:47 a: Loc
-  1485:55 b: Loc
-  1485:63 k: Nat
-  1485:71 i: Nat
-  1486:5 base: @(..)
-  1486:23 cell: @(..)
-  1486:52 index: @(..)
-  1486:71 add: @(..)
-  1498:44 xs: List<A>
-  1498:57 x: A
-  1498:63 ys: List<A>
-  1498:76 zs: List<A>
-  1514:20 h: A
-  1514:23 t: List<A>
-  1515:17 ih: @(..)
-  1537:25 k: Nat
-  1537:33 rest: Nat
-  1537:44 tail: Nat
-  1537:55 back: Nat
-  1537:66 whole: Nat
-  1537:78 n: Nat
-  1538:5 first: @(..)
-  1538:31 second: @(..)
-  1539:5 inner: @(..)
-  1539:34 outer: @(..)
-  1541:42 one: List<A>
-  1541:56 y: A
-  1541:62 x: A
-  1542:5 shape: @(..)
-  1542:49 same: @(..)
-  1549:40 l: List<A>
-  1549:52 x: A
-  1549:58 r: List<A>
-  1549:70 one: List<A>
-  1549:84 back: List<A>
-  1549:99 run: List<A>
-  1549:113 result: List<A>
-  1550:5 a: @(..)
-  1550:45 b: @(..)
-  1550:76 c: @(..)
-  1550:107 same: @(..)
-  1563:41 xs: List<A>
-  1563:54 l: List<A>
-  1563:66 i: Nat
-  1563:74 k: Nat
-  1563:82 v: A
-  1564:5 front: @(..)
-  1564:43 same: @(..)
-  1564:61 empty: @(..)
-  1572:40 xs: List<A>
-  1572:53 ys: List<A>
-  1572:66 i: Nat
-  1572:74 k: Nat
-  1572:82 l: List<A>
-  1572:94 s: List<A>
-  1573:5 x: A
-  1573:11 r: List<A>
-  1573:23 original: List<A>
-  1573:42 same: @(..)
-  1573:60 front: @(..)
-  1574:5 suffix: @(..)
-  1574:35 parts: @(..)
-  1575:5 old: @(..)
-  1585:18 i: Nat
-  1585:26 k: Nat
-  1585:34 n: Nat
-  1585:42 step: @(..)
-  1585:64 length: @(..)
-  1588:33 xs: List<Snap<Slot<T>>>
-  1588:58 ys: List<Snap<Slot<T>>>
-  1588:83 i: Nat
-  1588:91 count: Nat
-  1589:5 original: List<Snap<Slot<T>>>
-  1589:36 l: List<Snap<Slot<T>>>
-  1589:60 d: List<Snap<Slot<T>>>
-  1589:84 x: Snap<Slot<T>>
-  1590:5 r: List<Snap<Slot<T>>>
-  1590:29 t: List<Snap<Slot<T>>>
-  1591:5 bound: @(..)
-  1591:27 a: @(..)
-  1591:51 b: @(..)
-  1592:5 src: @(..)
-  1593:5 dst: @(..)
-  1594:5 empty: @(..)
-  1594:49 live: @(..)
-  1595:5 vacant: @(..)
-  1595:50 order: @(..)
-  1602:9 sr: @(..)
-  1607:9 dt: @(..)
-  1612:9 cleared: @(..)
-  1617:9 moved: @(..)
-  1630:38 xs: List<A>
-  1630:51 n: Nat
-  1630:59 h: @(..)
-  1633:9 size: @(..)
-  1637:40 xs: List<A>
-  1640:20 x: A
-  1640:23 rest: List<A>
-  1641:17 ih: @(..)
-  1650:38 xs: List<A>
-  1650:51 n: Nat
-  1650:59 h: @(..)
-  1653:9 joined: @(..)
-  1654:9 right: @(..)
-  1655:9 whole: @(..)
-  1662:38 xs: List<A>
-  1662:51 ys: List<A>
-  1662:64 i: Nat
-  1662:72 v: A
-  1662:78 original: List<A>
-  1663:5 source: @(..)
-  1663:31 target: @(..)
-  1664:5 empty: @(..)
-  1665:5 moved: @(..)
-  1668:9 whole: @(..)
-  1669:9 taken: @(..)
-  1670:9 clear: @(..)
-  1671:9 full: @(..)
-  1680:58 g: Snap<Grants<T, a, n, f>>
-  1683:20 i: Nat
-  1685:17 i: Nat
-  1691:5 src: Ptr<T>
-  1692:5 dst: Ptr<T>
-  1693:5 count: usize
-  1694:5 from: Grants<T, a, n, FULL>
-  1695:5 to: Grants<T, b, n, FULL>
-  1696:7 emptied: Grants<T, a, n, FULL>
-  1696:39 filled: Grants<T, b, n, FULL>
-  1706:9 original: Snap<Grants<T, a, n, FULL>>
-  1707:13 source: Grants<T, a, n, FULL>
-  1708:13 target: Grants<T, b, n, FULL>
-  1709:13 i: usize
-  1712:13 progress: @(..)
-  1720:13 next: usize
-  1721:13 bounded: @(..)
-  1722:13 k: Nat
-  1723:13 current: @(..)
-  1724:13 inside: @(..)
-  1725:13 fits: @(..)
-  1726:13 advanced: @(..)
-  1727:13 p: Ptr<T>
-  1728:13 q: Ptr<T>
-  1729:13 before: Snap<Grants<T, a, n, FULL>>
-  1730:13 after: Snap<Grants<T, b, n, FULL>>
-  1731:13 old_empty: @(..)
-  1732:13 old_order: @(..)
-  1733:13 old_live: @(..)
-  1734:13 old_free: @(..)
-  1735:14 _sa: Loc
-  1735:19 _sn: Nat
-  1735:24 left: Grants<T, a, k, FULL>
-  1735:30 suffix: Grants<T, _sa, _sn, FULL>
-  1736:13 live: Snap<Grants<T, _sa, _sn, FULL>>
-  1737:13 at_src: @(..)
-  1738:13 src_live: @(..)
-  1740:13 left_count: @(..)
-  1741:13 left_room: @(..)
-  1742:14 _sb: Loc
-  1742:19 _sm: Nat
-  1742:24 one: Grants<T, _sa, 1, FULL>
-  1742:29 right: Grants<T, _sb, _sm, FULL>
-  1743:14 _da: Loc
-  1743:19 _dn: Nat
-  1743:24 done: Grants<T, b, k, FULL>
-  1743:30 spare: Grants<T, _da, _dn, FULL>
-  1744:13 free: Snap<Grants<T, _da, _dn, FULL>>
-  1745:13 at_dst: @(..)
-  1746:13 dst_free: @(..)
-  1748:13 right_count: @(..)
-  1749:13 right_room: @(..)
-  1750:14 _db: Loc
-  1750:19 _dm: Nat
-  1750:24 hole: Grants<T, _da, 1, FULL>
-  1750:30 tail: Grants<T, _db, _dm, FULL>
-  1752:13 first: Snap<Grants<T, _sa, 1, FULL>>
-  1753:13 blank: Snap<Grants<T, _da, 1, FULL>>
-  1754:13 input: Grant<T, _sa, FULL>
-  1755:13 output: Grant<T, _da, FULL>
-  1756:13 src_parts: @(..)
-  1758:13 dst_parts: @(..)
-  1760:13 ready: @(..)
-  1762:13 vacant: @(..)
-  1764:13 read_at: @(..)
-  1766:13 write_at: @(..)
-  1768:13 l: Snap<Grants<T, a, k, FULL>>
-  1769:13 d: Snap<Grants<T, b, k, FULL>>
-  1770:13 r: Snap<Grants<T, _sb, _sm, FULL>>
-  1771:13 t: Snap<Grants<T, _db, _dm, FULL>>
-  1772:13 x: Snap<Grant<T, _sa, FULL>>
-  1773:13 nl: @(..)
-  1774:13 nd: @(..)
-  1775:13 cleared: @(..)
-  1777:13 order: @(..)
-  1780:14 value: T
-  1780:21 input: Grant<T, _sa, FULL>
-  1781:13 v: Snap<T>
-  1782:13 output: Grant<T, _da, FULL>
-  1783:13 empty_cell: Snap<Grant<T, _sa, FULL>>
-  1784:13 full_cell: Snap<Grant<T, _da, FULL>>
-  1785:13 taken: @(..)
-  1786:13 placed: @(..)
-  1787:13 same: @(..)
-  1788:13 single_src: Grants<T, _sa, 1, FULL>
-  1789:13 single_dst: Grants<T, _da, 1, FULL>
-  1790:13 s1: Snap<Grants<T, _sa, 1, FULL>>
-  1791:13 d1: Snap<Grants<T, _da, 1, FULL>>
-  1792:13 erased: @(..)
-  1794:13 saved: @(..)
-  1796:14 _src_back_count: Nat
-  1796:31 src_back: Grants<T, _sa, _src_back_count, FULL>
-  1797:14 _dst_back_count: Nat
-  1797:31 dst_back: Grants<T, _da, _dst_back_count, FULL>
-  1798:13 sb: Snap<Grants<T, _sa, _src_back_count, FULL>>
-  1799:13 db: Snap<Grants<T, _da, _dst_back_count, FULL>>
-  1800:14 _src_run_count: Nat
-  1800:30 src_run: Grants<T, a, _src_run_count, FULL>
-  1801:14 _dst_run_count: Nat
-  1801:30 dst_run: Grants<T, b, _dst_run_count, FULL>
-  1802:13 sr: Snap<Grants<T, a, _src_run_count, FULL>>
-  1803:13 dr: Snap<Grants<T, b, _dst_run_count, FULL>>
-  1804:13 src_size: @(..)
-  1806:13 dst_size: @(..)
-  1810:13 rebuilt: @(..)
-  1812:13 transferred: @(..)
-  1814:13 advance_src: @(..)
-  1815:13 advance_dst: @(..)
-  1820:9 size_src: @(..)
-  1821:9 size_dst: @(..)
-  1822:9 complete: @(..)
-  1828:38 xs: List<X>
-  1828:51 x: X
-  1828:57 rest: List<X>
-  1831:9 cut: List<X>
-  1832:9 moved: @(..)
-  1834:9 end: @(..)
-  1838:33 xs: List<Snap<Slot<T>>>
-  1838:58 x: Snap<Slot<T>>
-  1839:5 live: @(..)
-  1839:28 ready: @(..)
-  1847:17 empty: @(..)
-  1853:20 s: Snap<Slot<T>>
-  1853:23 rest: List<Snap<Slot<T>>>
-  1854:17 head: @(..)
-  1855:17 ih: @(..)
-  1866:32 xs: List<Snap<Slot<T>>>
-  1866:57 x: Snap<Slot<T>>
-  1867:5 live: @(..)
-  1872:17 one: @(..)
-  1877:17 head: @(..)
-  1878:17 empty: @(..)
-  1884:20 s: Snap<Slot<T>>
-  1884:23 rest: List<Snap<Slot<T>>>
-  1885:17 step: @(..)
-  1891:17 head: @(..)
-  1892:17 ih: @(..)
-  1899:41 xs: List<X>
-  1899:54 x: X
-  1899:60 tail: List<X>
-  1899:75 all: List<X>
-  1899:89 k: Nat
-  1900:5 length: @(..)
-  1900:31 shape: @(..)
-  1908:40 xs: List<X>
-  1908:53 x: X
-  1908:59 tail: List<X>
-  1908:74 all: List<X>
-  1908:88 k: Nat
-  1909:5 length: @(..)
-  1909:31 shape: @(..)
-  1914:9 front: @(..)
-  1915:9 back: @(..)
-  1919:37 xs: List<X>
-  1919:50 x: X
-  1919:56 tail: List<X>
-  1919:71 all: List<X>
-  1919:85 k: Nat
-  1920:5 left: @(..)
-  1920:44 right: @(..)
-  1930:43 g: Grants<T, a, n, FULL>
-  1930:69 k: Nat
-  1931:9 b: Loc
-  1931:17 d: Loc
-  1931:25 m: Nat
-  1931:33 left: Grants<T, a, k, FULL>
-  1931:62 one: Grant<T, a tuple component, FULL>
-  1931:86 right: Grants<T, a tuple component, a tuple component, FULL>
-  1940:9 original: Snap<Grants<T, a, n, FULL>>
-  1941:10 b: Loc
-  1941:13 remaining: Nat
-  1941:24 left: Grants<T, a, k, FULL>
-  1941:30 rest: Grants<T, b, remaining, FULL>
-  1942:9 back: Snap<Grants<T, b, remaining, FULL>>
-  1943:9 room: @(..)
-  1944:10 d: Loc
-  1944:13 m: Nat
-  1944:16 first: Grants<T, b, 1, FULL>
-  1944:23 right: Grants<T, d, m, FULL>
-  1945:9 unit: Snap<Grants<T, b, 1, FULL>>
-  1946:9 one: Grant<T, b, FULL>
-  1947:9 before: @(..)
-  1948:9 parts: @(..)
-  1950:9 shape: @(..)
-  1955:5 left: Grants<T, a, k, FULL>
-  1955:34 one: Grant<T, b, FULL>
-  1955:58 right: Grants<T, d, m, FULL>
-  1955:88 n: Nat
-  1956:7 out: Grants<T, a, n, FULL>
-  1963:9 l: Snap<Grants<T, a, k, FULL>>
-  1964:9 r: Snap<Grants<T, d, m, FULL>>
-  1965:9 x: Snap<Grant<T, b, FULL>>
-  1966:9 length: @(..)
-  1967:9 first: Grants<T, b, 1, FULL>
-  1968:9 unit: Snap<Grants<T, b, 1, FULL>>
-  1969:10 _j: Nat
-  1969:14 back: Grants<T, b, _j, FULL>
-  1970:9 suffix: Snap<Grants<T, b, _j, FULL>>
-  1971:10 _i: Nat
-  1971:14 run: Grants<T, a, _i, FULL>
-  1972:9 both: Snap<Grants<T, a, _i, FULL>>
-  1973:9 out: Grants<T, a, n, FULL>
-  1974:9 shape: @(..)
-  1975:9 before: @(..)
-  1979:33 v: Snap<T>
-  1984:33 s: Snap<Slot<T>>
-  1984:51 v: Snap<T>
-  1984:63 h: @(..)
-  1991:35 xs: List<Snap<Slot<T>>>
-  1991:60 l: List<Snap<Slot<T>>>
-  1991:84 s: Snap<Slot<T>>
-  1992:5 old: List<Snap<Slot<T>>>
-  1992:31 v: Snap<T>
-  1992:43 shape: @(..)
-  1993:5 front: @(..)
-  1993:26 last: @(..)
-  2003:40 xs: List<X>
-  2003:53 x: X
-  2003:59 tail: List<X>
-  2003:74 v: X
-  2004:5 shape: @(..)
-  2004:43 eq: @(..)
-  2004:59 spare: @(..)
-  2014:5 p: Ptr<T>
-  2014:16 g: Grants<T, a, n, FULL>
-  2014:42 i: usize
-  2014:52 k: Nat
-  2014:60 x: T
-  2015:7 out: Grants<T, a, n, FULL>
-  2028:9 old: Snap<Grants<T, a, n, FULL>>
-  2029:9 ptr: Ptr<T>
-  2030:10 b: Loc
-  2030:13 _d: Loc
-  2030:17 _m: Nat
-  2030:21 left: Grants<T, a, k, FULL>
-  2030:27 one: Grant<T, b, FULL>
-  2030:32 right: Grants<T, _d, _m, FULL>
-  2031:9 l: Snap<Grants<T, a, k, FULL>>
-  2032:9 r: Snap<Grants<T, _d, _m, FULL>>
-  2033:9 free: @(..)
-  2034:9 front: @(..)
-  2035:9 live: @(..)
-  2036:9 at: @(..)
-  2037:9 v: Snap<T>
-  2038:9 one: Grant<T, b, FULL>
-  2039:9 cell: Snap<Grant<T, b, FULL>>
-  2040:9 put: @(..)
-  2041:9 out: Grants<T, a, n, FULL>
-  2042:9 kept_left: @(..)
-  2043:9 shape: @(..)
-  2044:9 after: @(..)
-  2045:9 full: @(..)
-  2046:9 kept: @(..)
-  2048:9 spare: @(..)
-  2049:9 order: @(..)
-  2056:5 p: Ptr<T>
-  2056:16 g: Grants<T, a, n, FULL>
-  2056:42 i: usize
-  2056:52 k: Nat
-  2057:7 x: T
-  2057:13 out: Grants<T, a, n, FULL>
-  2070:9 old: Snap<Grants<T, a, n, FULL>>
-  2071:9 ptr: Ptr<T>
-  2072:10 b: Loc
-  2072:13 _d: Loc
-  2072:17 _m: Nat
-  2072:21 left: Grants<T, a, k, FULL>
-  2072:27 one: Grant<T, b, FULL>
-  2072:32 right: Grants<T, _d, _m, FULL>
-  2073:9 l: Snap<Grants<T, a, k, FULL>>
-  2074:9 r: Snap<Grants<T, _d, _m, FULL>>
-  2075:9 cell: Snap<Grant<T, b, FULL>>
-  2076:9 shape: @(..)
-  2077:9 after: @(..)
-  2078:9 seq: @(..)
-  2079:9 live: @(..)
-  2081:9 ready: @(..)
-  2082:9 back: @(..)
-  2083:9 spare: @(..)
-  2084:9 at: @(..)
-  2085:10 x: T
-  2085:13 one: Grant<T, b, FULL>
-  2086:9 empty: Snap<Grant<T, b, FULL>>
-  2087:9 out: Grants<T, a, n, FULL>
-  2088:9 front: @(..)
-  2089:9 full: @(..)
-  2090:9 clear: @(..)
-  2091:9 order: @(..)
-  2096:36 source: List<Snap<Slot<T>>>
-  2096:65 result: List<Snap<Slot<T>>>
-  2096:94 k: Nat
-  2097:5 prefix: List<Snap<Slot<T>>>
-  2097:34 back: List<Snap<Slot<T>>>
-  2098:5 size: @(..)
-  2098:33 same: @(..)
-  2099:5 spare: @(..)
-  2099:52 joined: @(..)
-  2103:9 cuts: @(..)
-  2105:9 front: @(..)
-  2109:9 tail: @(..)
-  2119:40 xs: List<X>
-  2119:53 ys: List<X>
-  2119:66 all: List<X>
-  2119:80 v: X
-  2120:5 left: @(..)
-  2120:31 right: @(..)
-  2120:58 joined: @(..)
-  2127:37 xs: List<X>
-  2127:50 ys: List<X>
-  2127:63 v: X
-  2128:5 same: @(..)
-  2128:25 free: @(..)
-  2134:38 xs: List<Snap<Slot<T>>>
-  2134:63 ys: List<Snap<Slot<T>>>
-  2135:5 same: @(..)
-  2135:25 live: @(..)
-  2143:5 src: Ptr<T>
-  2143:18 dst: Ptr<T>
-  2143:31 count: usize
-  2143:45 k: Nat
-  2144:5 from: Grants<T, a, n, FULL>
-  2144:34 to: Grants<T, b, m, FULL>
-  2145:7 empty: Grants<T, a, n, FULL>
-  2145:37 filled: Grants<T, b, m, FULL>
-  2159:9 original: Snap<Grants<T, a, n, FULL>>
-  2160:9 fresh: Snap<Grants<T, b, m, FULL>>
-  2161:10 _src: Loc
-  2161:16 _remaining: Nat
-  2161:28 old: Grants<T, a, k, FULL>
-  2161:33 spare: Grants<T, _src, _remaining, FULL>
-  2162:10 _dst: Loc
-  2162:16 _extra: Nat
-  2162:24 new: Grants<T, b, k, FULL>
-  2162:29 more: Grants<T, _dst, _extra, FULL>
-  2163:9 prev: Snap<Grants<T, a, k, FULL>>
-  2164:9 s: Snap<Grants<T, _src, _remaining, FULL>>
-  2165:9 t: Snap<Grants<T, _dst, _extra, FULL>>
-  2166:9 live: @(..)
-  2167:9 free: @(..)
-  2168:9 blank: @(..)
-  2169:10 old: Grants<T, a, k, FULL>
-  2169:15 new: Grants<T, b, k, FULL>
-  2170:9 gone: Snap<Grants<T, a, k, FULL>>
-  2171:9 moved: Snap<Grants<T, b, k, FULL>>
-  2172:9 same: @(..)
-  2173:9 before: @(..)
-  2174:9 order: @(..)
-  2175:9 length: @(..)
-  2176:10 l: Nat
-  2176:13 left: Grants<T, a, l, FULL>
-  2177:10 r: Nat
-  2177:13 right: Grants<T, b, r, FULL>
-  2178:9 old_count: @(..)
-  2179:9 new_count: @(..)
-  2180:9 x: Snap<Grants<T, a, l, FULL>>
-  2181:9 y: Snap<Grants<T, b, r, FULL>>
-  2182:9 clear: @(..)
-  2183:9 empty: Grants<T, a, n, FULL>
-  2184:9 filled: Grants<T, b, m, FULL>
-  2185:9 erased: @(..)
-  2186:9 joined: @(..)
-  2187:9 equal: @(..)
-  2188:9 kept: @(..)
-  2194:31 xs: List<Snap<Slot<T>>>
-  2194:56 i: Nat
-  2197:20 x: Snap<Slot<T>>
-  2201:32 xs: List<Snap<Slot<T>>>
-  2201:57 i: Nat
-  2201:65 bound: @(..)
-  2204:9 x: Snap<Slot<T>>
-  2205:9 right: List<Snap<Slot<T>>>
-  2206:9 suffix: @(..)
-  2213:25 i: Nat
-  2213:33 x: Nat
-  2213:41 y: Nat
-  2213:49 bound: @(..)
-  2213:66 same: @(..)
-  2218:31 s: Snap<Slot<T>>
-  2218:49 fallback: Snap<T>
-  2221:20 x: Snap<T>
-  2225:34 s: Snap<Slot<T>>
-  2225:52 x: Snap<T>
-  2225:64 v: Snap<T>
-  2226:5 h: @(..)
-  2232:33 s: Snap<Slot<T>>
-  2232:51 v: Snap<T>
-  2232:63 t: @(..)
-  2233:5 sv: @(..)
-  2235:9 left: @(..)
-  2241:26 self: Snap<Grants<T, a, n, f>>
-  2241:44 i: Nat
-  2241:52 b: @(..)
-  2242:9 h: @(..)
-  2244:13 full: @(..)
-  2251:26 self: Snap<Grants<T, a, n, f>>
-  2251:44 i: Nat
-  2251:52 b: @(..)
-  2252:9 h: @(..)
-  2258:23 self: Snap<Grants<T, a, n, f>>
-  2258:41 i: Nat
-  2259:13 s: Snap<Slot<T>>
-  2263:23 self: Snap<Grants<T, a, n, f>>
-  2263:41 i: Nat
-  2263:49 r: @(..)
-  2264:13 full: @(..)
-  2268:23 self: Snap<Grants<T, a, n, f>>
-  2268:41 i: Nat
-  2268:49 r: @(..)
-  2271:13 full: @(..)
-  2275:22 self: Snap<Grants<T, a, n, f>>
-  2275:40 i: Nat
-  2275:48 r: @(..)
-  2275:79 b: @(..)
-  2276:9 x: Snap<T>
-  2276:21 eq: @(..)
-  2282:28 self: Snap<Grants<T, a, n, f>>
-  2282:46 i: Nat
-  2282:54 r: @(..)
-  2282:85 x: Snap<T>
-  2283:9 eq: @(..)
-  2290:26 self: Snap<Grants<T, a, n, f>>
-  2290:44 i: Nat
-  2290:52 r: @(..)
-  2293:13 full: @(..)
-  2294:13 s: Snap<Slot<T>>
-  2295:13 h: @(..)
-  2296:13 v: Snap<T>
-  2297:13 val: @(..)
-  2304:25 self: Snap<Grants<T, a, n, f>>
-  2304:43 i: Nat
-  2304:51 r: @(..)
-  2314:24 self: Snap<Grants<T, a, n, FULL>>
-  2314:42 i: Nat
-  2318:24 self: Snap<Grants<T, a, n, FULL>>
-  2320:23 self: Snap<Grants<T, a, n, FULL>>
-  2320:41 i: Nat
-  2320:49 v: Snap<T>
-  2321:9 r: @(..)
-  2324:13 b: @(..)
-  2325:13 y: Snap<Slot<T>>
-  2326:13 xs: List<Snap<Slot<T>>>
-  2327:13 ys: List<Snap<Slot<T>>>
-  2328:13 same: @(..)
-  2329:13 after: @(..)
-  2330:13 val: @(..)
-  2331:13 current: @(..)
-  2337:26 self: Snap<Grants<T, a, n, FULL>>
-  2337:44 i: Nat
-  2337:52 v: Snap<T>
-  2337:64 r: @(..)
-  2348:21 self: Snap<Grants<T, a, n, FULL>>
-  2348:39 i: Nat
-  2348:47 v: Snap<T>
-  2348:59 r: @(..)
-  2349:13 size: @(..)
-  2351:13 counted: @(..)
-  2355:25 self: Snap<Grants<T, a, n, FULL>>
-  2355:43 i: Nat
-  2355:51 v: Snap<T>
-  2355:63 b: @(..)
-  2356:9 sv: @(..)
-  2358:13 bound: @(..)
-  2362:13 held: @(..)
-  2366:27 self: Snap<Grants<T, a, n, FULL>>
-  2366:45 i: Nat
-  2366:53 v: Snap<T>
-  2366:65 r: @(..)
-  2369:13 b: @(..)
-  2373:26 self: Snap<Grants<T, a, n, FULL>>
-  2373:44 i: Nat
-  2373:52 v: Snap<T>
-  2374:9 r: @(..)
-  2374:40 sv: @(..)
-  2377:13 x: Snap<Slot<T>>
-  2378:13 t: @(..)
-  2379:13 answer: @(..)
-  2384:29 self: Snap<Grants<T, a, n, FULL>>
-  2384:47 i: Nat
-  2384:55 v: Snap<T>
-  2384:67 r: @(..)
-  2391:23 self: Snap<Grants<T, a, n, FULL>>
-  2393:27 self: Snap<Grants<T, a, n, FULL>>
-  2393:45 i: Nat
-  2393:53 v: Snap<T>
-  2393:65 r: @(..)
-  2401:27 self: Snap<Grants<T, a, n, FULL>>
-  2401:45 i: Nat
-  2401:53 v: Snap<T>
-  2401:65 r: @(..)
-  2430:40 self: Ptr<T>
-  2430:46 g: Grants<T, a, n, f>, held by `&`
-  2430:70 i: usize
-  2430:84 e: T
-  2434:13 old: Snap<Grants<T, a, n, f>>
-  2435:13 r: @(..)
-  2436:13 inside: @(..)
-  2437:13 q: Ptr<T>
-  2438:13 at: @(..)
-  2439:13 out: T, held by `&`
-  2440:13 eq: @(..)
-  2441:13 picked: @(..)
-  2445:35 self: Ptr<T>
-  2445:41 g: Grants<T, a, n, FULL>, held by `&mut`
-  2445:72 i: usize
-  2445:86 e: T
-  2452:13 old: Snap<Grants<T, a, n, FULL>>
-  2453:13 r: @(..)
-  2454:13 inside: @(..)
-  2455:13 q: Ptr<T>
-  2456:13 at: @(..)
-  2457:13 out: T, held by `&mut`
-  2458:13 eq: @(..)
-  2459:13 picked: @(..)
-  2473:19 a: Snap<Heap>
-  2473:34 b: Snap<Heap>
-  2482:19 a: BlkPart
-  2482:31 b: BlkPart
-  2486:26 _n: Nat
-  2486:30 _al: Nat
-  2486:35 _r: Carve
-  2492:20 a: BlkPart
-  2493:19 a: BlkPart
-  2493:31 b: BlkPart
-  2497:79 _n: Nat
-  2497:83 _al: Nat
-  2497:88 _r: Carve
-  2498:75 _n: Nat
-  2498:79 _al: Nat
-  2498:84 _r: Carve
-  2499:26 _n: Nat
-  2499:30 _al: Nat
-  2499:35 _r: Carve
-  2499:88 _n: Nat
-  2499:92 _al: Nat
-  2499:97 _r: Carve
-  2502:20 a: BlkPart
-  2502:32 b: BlkPart
-  2502:44 c: BlkPart
-  2506:115 _n3: Nat
-  2506:120 _al3: Nat
-  2506:126 _r3: Carve
-  2506:171 _n2: Nat
-  2506:176 _al2: Nat
-  2506:182 _r2: Carve
-  2506:236 _n3: Nat
-  2506:241 _al3: Nat
-  2506:247 _r3: Carve
-  2506:341 _n3: Nat
-  2506:346 _al3: Nat
-  2506:352 _r3: Carve
-  2506:399 _n1: Nat
-  2506:404 _al1: Nat
-  2506:410 _r1: Carve
-  2506:494 _n3: Nat
-  2506:499 _al3: Nat
-  2506:505 _r3: Carve
-  2506:550 _n2: Nat
-  2506:555 _al2: Nat
-  2506:561 _r2: Carve
-  2506:615 _n3: Nat
-  2506:620 _al3: Nat
-  2506:626 _r3: Carve
-  2506:720 _n3: Nat
-  2506:725 _al3: Nat
-  2506:731 _r3: Carve
-  2506:857 _n3: Nat
-  2506:862 _al3: Nat
-  2506:868 _r3: Carve
-  2506:913 _n2: Nat
-  2506:918 _al2: Nat
-  2506:924 _r2: Carve
-  2506:978 _n3: Nat
-  2506:983 _al3: Nat
-  2506:989 _r3: Carve
-  2506:1083 _n3: Nat
-  2506:1088 _al3: Nat
-  2506:1094 _r3: Carve
-  2507:19 a: BlkPart
-  2508:55 _n1: Nat
-  2508:60 _al1: Nat
-  2508:66 _r1: Carve
-  2509:25 a: BlkPart
-  2509:37 b: BlkPart
-  2509:49 v: @(..)
-  2513:10 e: @(..)
-  2519:321 _e: _
-  2525:19 a: CellPart
-  2525:32 b: CellPart
-  2529:29 _n: Nat
-  2529:33 _al: Nat
-  2529:38 _r: Option<Rec>
-  2535:20 a: CellPart
-  2536:19 a: CellPart
-  2536:32 b: CellPart
-  2540:84 _n: Nat
-  2540:88 _al: Nat
-  2540:93 _r: Option<Rec>
-  2541:80 _n: Nat
-  2541:84 _al: Nat
-  2541:89 _r: Option<Rec>
-  2542:29 _n: Nat
-  2542:33 _al: Nat
-  2542:38 _r: Option<Rec>
-  2542:95 _n: Nat
-  2542:99 _al: Nat
-  2542:104 _r: Option<Rec>
-  2545:20 a: CellPart
-  2545:33 b: CellPart
-  2545:46 c: CellPart
-  2549:121 _n3: Nat
-  2549:126 _al3: Nat
-  2549:132 _r3: Option<Rec>
-  2549:181 _n2: Nat
-  2549:186 _al2: Nat
-  2549:192 _r2: Option<Rec>
-  2549:250 _n3: Nat
-  2549:255 _al3: Nat
-  2549:261 _r3: Option<Rec>
-  2549:361 _n3: Nat
-  2549:366 _al3: Nat
-  2549:372 _r3: Option<Rec>
-  2549:423 _n1: Nat
-  2549:428 _al1: Nat
-  2549:434 _r1: Option<Rec>
-  2549:523 _n3: Nat
-  2549:528 _al3: Nat
-  2549:534 _r3: Option<Rec>
-  2549:583 _n2: Nat
-  2549:588 _al2: Nat
-  2549:594 _r2: Option<Rec>
-  2549:652 _n3: Nat
-  2549:657 _al3: Nat
-  2549:663 _r3: Option<Rec>
-  2549:763 _n3: Nat
-  2549:768 _al3: Nat
-  2549:774 _r3: Option<Rec>
-  2549:907 _n3: Nat
-  2549:912 _al3: Nat
-  2549:918 _r3: Option<Rec>
-  2549:967 _n2: Nat
-  2549:972 _al2: Nat
-  2549:978 _r2: Option<Rec>
-  2549:1036 _n3: Nat
-  2549:1041 _al3: Nat
-  2549:1047 _r3: Option<Rec>
-  2549:1147 _n3: Nat
-  2549:1152 _al3: Nat
-  2549:1158 _r3: Option<Rec>
-  2550:19 a: CellPart
-  2551:59 _n1: Nat
-  2551:64 _al1: Nat
-  2551:70 _r1: Option<Rec>
-  2552:25 a: CellPart
-  2552:38 b: CellPart
-  2552:51 v: @(..)
-  2556:10 e: @(..)
-  2562:327 _e: _
-  2572:14 s: HeapStake
-  2573:32 _blk: Nat -> BlkPart
-  2573:44 _cell: Loc -> CellPart
-  2576:16 a: Nat -> BlkPart
-  2576:35 b: Nat -> BlkPart
-  2576:54 c: Loc -> CellPart
-  2576:74 d: Loc -> CellPart
-  2576:94 e1: @(..)
-  2576:110 e2: @(..)
-  2584:15 s: HeapStake
-  2584:29 t: HeapStake
-  2585:5 hb: @(..)
-  2585:19 i: Nat
-  2586:5 hc: @(..)
-  2586:19 l: Loc
-  2588:9 e1: @(..)
-  2589:9 e2: @(..)
-  2590:9 m: @(..)
-  2597:16 x: HeapStake
-  2597:30 y: HeapStake
-  2599:15 i: Nat
-  2600:16 l: Loc
-  2604:15 x: HeapStake
-  2604:29 y: HeapStake
-  2604:43 i: Nat
-  2609:16 x: HeapStake
-  2609:30 y: HeapStake
-  2609:44 l: Loc
-  2614:16 x: HeapStake
-  2614:30 y: HeapStake
-  2616:10 i: Nat
-  2621:10 l: Loc
-  2628:17 x: HeapStake
-  2628:31 y: HeapStake
-  2628:45 z: HeapStake
-  2630:10 i: Nat
-  2637:10 l: Loc
-  2647:23 _i: Nat
-  2647:57 _l: Loc
-  2650:21 i: Nat
-  2655:22 l: Loc
-  2660:16 x: HeapStake
-  2662:10 i: Nat
-  2667:10 l: Loc
-  2674:17 x: HeapStake
-  2675:14 i: Nat
-  2675:62 l: Loc
-  2678:22 x: HeapStake
-  2678:36 y: HeapStake
-  2678:50 v: @(..)
-  2681:9 vb: @(..)
-  2681:23 i: Nat
-  2682:9 vc: @(..)
-  2682:23 l: Loc
-  2683:9 ob: @(..)
-  2683:23 i: Nat
-  2683:62 i: Nat
-  2684:13 w: @(..)
-  2688:9 oc: @(..)
-  2688:23 l: Loc
-  2688:64 l: Loc
-  2689:13 w: @(..)
-  2698:9 ob: @(..)
-  2698:23 i: Nat
-  2698:69 i: Nat
-  2702:9 oc: @(..)
-  2702:23 l: Loc
-  2702:71 l: Loc
-  2711:19 x: HeapStake
-  2711:33 y: HeapStake
-  2712:20 x: HeapStake
-  2713:19 x: HeapStake
-  2713:33 y: HeapStake
-  2718:20 x: HeapStake
-  2718:34 y: HeapStake
-  2718:48 z: HeapStake
-  2725:19 x: HeapStake
-  2730:25 x: HeapStake
-  2730:39 y: HeapStake
-  2730:53 v: @(..)
-  2749:17 recs: Loc -> Option<Rec>
-  2749:43 l: Loc
-  2752:18 blocks: Nat -> Option<Block>
-  2752:48 i: Nat
-  2752:56 n: Nat
-  2752:64 al: Nat
-  2754:22 b: Block
-  2760:18 blocks: Nat -> Option<Block>
-  2760:48 l: Loc
-  2760:56 sz: Nat
-  2762:22 b: Block
-  2768:17 l: Loc
-  2768:25 i: Nat
-  2768:33 sz: Nat
-  2768:42 count: Nat
-  2773:17 l: Loc
-  2773:25 i: Nat
-  2773:33 sz: Nat
-  2773:42 count: Nat
-  2777:22 l: Loc
-  2777:30 i: Nat
-  2777:38 sz: Nat
-  2777:47 count: Nat
-  2784:13 at: @(..)
-  2787:13 different: @(..)
-  2788:13 neq: @(..)
-  2788:55 e: @(..)
-  2790:17 refl: @(..)
-  2797:23 l: Loc
-  2797:31 i: Nat
-  2797:39 sz: Nat
-  2797:48 count: Nat
-  2797:60 h: @(..)
-  2801:9 at: @(..)
-  2806:19 k: Nat
-  2806:27 count: Nat
-  2806:39 sz: Nat
-  2806:48 h: @(..)
-  2809:9 bound: @(..)
-  2810:9 step: @(..)
-  2811:9 next: @(..)
-  2812:9 total: @(..)
-  2816:23 l: Loc
-  2816:31 i: Nat
-  2816:39 sz: Nat
-  2816:48 count: Nat
-  2816:60 n: Nat
-  2817:5 h: @(..)
-  2817:36 size: @(..)
-  2821:9 at: @(..)
-  2822:9 index: @(..)
-  2823:9 off: @(..)
-  2824:13 real: @(..)
-  2835:19 recs: Loc -> Option<Rec>
-  2835:45 cells: Loc -> CellPart
-  2835:69 i: Nat
-  2835:77 n: Nat
-  2835:85 c: Carve
-  2837:31 l: Loc
-  2838:22 sz: Nat
-  2838:26 count: Nat
-  2838:65 l: Loc
-  2844:17 v: View
-  2844:26 cells: Loc -> CellPart
-  2844:50 i: Nat
-  2844:58 p: BlkPart
-  2847:22 n: Nat
-  2847:25 al: Nat
-  2847:29 c: Carve
-  2853:18 v: View
-  2853:27 l: Loc
-  2853:35 p: CellPart
-  2856:25 sz: Nat
-  2856:29 _al: Nat
-  2856:34 s: Option<Rec>
-  2863:17 v: View
-  2863:26 x: HeapStake
-  2865:17 l: Loc
-  2866:17 k: Nat
-  2867:17 l: Loc
-  2872:22 a: CellPart
-  2872:35 b: CellPart
-  2874:35 h: @(..)
-  2875:29 sz: Nat
-  2875:33 al: Nat
-  2875:37 s: Option<Rec>
-  2876:39 h: @(..)
-  2877:25 k: @(..)
-  2881:33 sz2: Nat
-  2881:38 al2: Nat
-  2881:43 s2: Option<Rec>
-  2881:51 h: @(..)
-  2882:25 k: @(..)
-  2886:35 h: @(..)
-  2887:25 k: @(..)
-  2892:31 h: @(..)
-  2893:21 k: @(..)
-  2902:21 recs: Loc -> Option<Rec>
-  2902:47 xc: Loc -> CellPart
-  2902:68 jc: Loc -> CellPart
-  2902:89 i: Nat
-  2902:97 n: Nat
-  2902:105 c: Carve
-  2902:115 hc: @(..)
-  2902:129 l: Loc
-  2906:24 h: @(..)
-  2907:17 k: @(..)
-  2908:70 l: Loc
-  2909:70 l: Loc
-  2910:17 all: @(..)
-  2910:32 l: Loc
-  2911:14 l: Loc
-  2911:23 e: @(..)
-  2912:21 e2: @(..)
-  2913:21 k1: @(..)
-  2914:21 m: @(..)
-  2915:21 q: @(..)
-  2916:21 h1: @(..)
-  2917:21 r: @(..)
-  2921:22 sz: Nat
-  2921:26 count: Nat
-  2921:37 h: @(..)
-  2922:17 k: @(..)
-  2923:104 l: Loc
-  2924:104 l: Loc
-  2925:17 sizes: @(..)
-  2926:17 all: @(..)
-  2926:32 l: Loc
-  2927:17 each: @(..)
-  2927:33 l: Loc
-  2928:18 l: Loc
-  2928:27 e: @(..)
-  2928:54 nc: @(..)
-  2929:25 e2: @(..)
-  2930:25 nc2: @(..)
-  2931:25 k1: @(..)
-  2932:25 k2: @(..)
-  2933:25 m: @(..)
-  2934:25 q: @(..)
-  2935:25 h1: @(..)
-  2936:25 r: @(..)
-  2946:22 v: View
-  2946:31 l: Loc
-  2946:39 a: CellPart
-  2946:52 b: CellPart
-  2948:35 h: @(..)
-  2952:29 sz: Nat
-  2952:33 al: Nat
-  2952:37 s: Option<Rec>
-  2953:39 h: @(..)
-  2954:25 k: @(..)
-  2958:33 sz2: Nat
-  2958:38 al2: Nat
-  2958:43 s2: Option<Rec>
-  2958:51 h: @(..)
-  2959:25 k: @(..)
-  2964:35 h: @(..)
-  2965:25 k: @(..)
-  2971:31 h: @(..)
-  2972:21 k: @(..)
-  2983:22 v: View
-  2983:31 xc: Loc -> CellPart
-  2983:52 jc: Loc -> CellPart
-  2983:73 i: Nat
-  2983:81 a: BlkPart
-  2983:93 b: BlkPart
-  2983:105 hc: @(..)
-  2983:119 l: Loc
-  2987:34 h: @(..)
-  2991:26 n: Nat
-  2991:29 al: Nat
-  2991:33 c: Carve
-  2992:38 h: @(..)
+  737:17 size: @(..)
+  738:17 first: @(..)
+  739:21 here: @(..)
+  743:17 later: @(..)
+  743:34 j: Nat
+  744:18 j: Nat
+  744:27 inside: @(..)
+  748:17 p: CellPart
+  749:17 tail: HeapStake
+  750:17 head: @(..)
+  761:34 a: Loc
+  761:42 slots: List<Snap<Slot<T>>>
+  761:70 k: Nat
+  761:78 y: Snap<Slot<T>>
+  768:14 all: @(..)
+  768:62 inside: @(..)
+  770:20 x: Snap<Slot<T>>
+  770:23 xs: List<Snap<Slot<T>>>
+  770:31 all: @(..)
+  770:72 inside: @(..)
+  771:17 parts: @(..)
+  772:17 equal: @(..)
+  773:17 rest: @(..)
+  774:17 size: @(..)
+  775:17 bound: @(..)
+  776:17 p: CellPart
+  777:17 tail: HeapStake
+  778:17 head: @(..)
+  784:21 zero: @(..)
+  785:21 off: @(..)
+  785:36 j: Nat
+  786:22 j: Nat
+  786:31 within: @(..)
+  788:65 e: @(..)
+  794:21 pos: @(..)
+  795:21 prev: @(..)
+  796:21 within: @(..)
+  797:21 step: @(..)
+  798:21 off: @(..)
+  801:21 pos_eq: @(..)
+  815:32 i: Nat
+  815:40 n: Nat
+  815:48 slots: List<Snap<Slot<T>>>
+  815:76 l: Loc
+  816:5 outside: @(..)
+  819:9 off: @(..)
+  819:24 j: Nat
+  820:10 j: Nat
+  820:19 inside: @(..)
+  822:68 e: @(..)
+  823:21 hit: @(..)
+  829:21 deny: @(..)
+  837:31 i: Nat
+  837:39 n: Nat
+  837:47 slots: List<Snap<Slot<T>>>
+  837:75 l: Loc
+  838:5 empty: @(..)
+  838:46 within: @(..)
+  842:9 at: @(..)
+  843:9 bound: @(..)
+  844:9 target: @(..)
+  848:9 hit: @(..)
+  852:9 none: @(..)
+  861:31 a: Loc
+  861:39 x: Snap<Slot<T>>
+  862:9 e: @(..)
+  863:9 n: @(..)
+  870:30 a: Loc
+  870:38 s: List<Snap<Slot<T>>>
+  870:62 t: List<Snap<Slot<T>>>
+  870:86 e: @(..)
+  876:21 x: HeapStake
+  881:34 a: Loc
+  881:42 l: List<Snap<Slot<T>>>
+  881:66 r: List<Snap<Slot<T>>>
+  892:20 x: Snap<Slot<T>>
+  892:23 rest: List<Snap<Slot<T>>>
+  893:17 ih: @(..)
+  906:17 c: @(..)
+  915:35 a: Loc
+  915:43 left: List<Snap<Slot<T>>>
+  915:70 right: List<Snap<Slot<T>>>
+  919:21 l: HeapStake
+  919:35 x: HeapStake
+  919:49 r: HeapStake
+  928:33 a: Loc
+  928:41 left: List<Snap<Slot<T>>>
+  928:68 x: Snap<Slot<T>>
+  928:86 right: List<Snap<Slot<T>>>
+  942:34 a: Loc
+  942:42 left: List<Snap<Slot<T>>>
+  942:69 old: Snap<T>
+  942:83 right: List<Snap<Slot<T>>>
+  949:9 b: Loc
+  950:9 frame: HeapStake
+  951:9 x: HeapStake
+  952:9 clear: HeapStake
+  958:35 a: Loc
+  958:43 left: List<Snap<Slot<T>>>
+  958:70 old: Snap<T>
+  958:84 v: Snap<T>
+  958:96 right: List<Snap<Slot<T>>>
+  968:9 b: Loc
+  969:9 frame: HeapStake
+  970:9 x: HeapStake
+  971:9 y: HeapStake
+  972:9 clear: HeapStake
+  979:43 xs: List<A>
+  979:56 i: Nat
+  979:64 x: A
+  979:70 h: @(..)
+  979:89 at: @(..)
+  986:39 xs: List<A>
+  986:52 i: Nat
+  986:60 x: A
+  986:66 v: A
+  986:72 left: List<A>
+  986:87 right: List<A>
+  987:5 shape: @(..)
+  987:58 length: @(..)
+  995:36 a: Loc
+  995:44 slots: List<Snap<Slot<T>>>
+  995:72 i: Nat
+  995:80 old: Snap<T>
+  996:5 bound: @(..)
+  996:31 at: @(..)
+  999:9 left: List<Snap<Slot<T>>>
+  1000:9 right: List<Snap<Slot<T>>>
+  1001:9 shape: @(..)
+  1003:9 length: @(..)
+  1010:37 a: Loc
+  1010:45 slots: List<Snap<Slot<T>>>
+  1010:73 i: Nat
+  1010:81 old: Snap<T>
+  1010:95 v: Snap<T>
+  1011:5 bound: @(..)
+  1011:31 at: @(..)
+  1015:9 left: List<Snap<Slot<T>>>
+  1016:9 right: List<Snap<Slot<T>>>
+  1017:9 shape: @(..)
+  1019:9 length: @(..)
+  1020:9 after: @(..)
+  1031:33 a: Loc
+  1031:41 s: List<Snap<Slot<T>>>
+  1031:65 k: Nat
+  1031:73 h: @(..)
+  1034:9 ra: @(..)
+  1037:9 lt: @(..)
+  1038:9 rk: @(..)
+  1047:31 a: Loc
+  1047:39 i: Nat
+  1047:47 j: Nat
+  1047:55 e: @(..)
+  1053:51 g: Grants<T, a, n, f>
+  1053:74 k: Nat
+  1054:5 b: Loc
+  1055:5 m: Nat
+  1056:5 l: Grants<T, a, k, f>
+  1057:5 r: Grants<T, a tuple component, a tuple component, f>
+  1066:9 g0: Snap<Grants<T, a, n, f>>
+  1067:18 slots: List<Snap<Slot<T>>>
+  1067:25 count: @(..)
+  1067:32 claim: Holding<HeapStake, Heap, _>
+  1068:9 link: @(..)
+  1069:9 c: @(..)
+  1070:9 kn: @(..)
+  1071:9 h: @(..)
+  1072:9 lc: @(..)
+  1073:9 rk: @(..)
+  1074:9 m: Nat
+  1075:9 rc: @(..)
+  1076:9 total: @(..)
+  1077:9 b: Loc
+  1078:9 whole: @(..)
+  1085:10 lh: Holding<HeapStake, Heap, run_of<T>(a, logical::take(slots, k))>
+  1085:14 rh: Holding<HeapStake, Heap, run_of<T>(b, skip(slots, k))>
+  1089:63 l: Grants<T, a, n, f>
+  1089:86 r: Grants<T, b, m, f>
+  1090:5 k: Nat
+  1091:5 g: Grants<T, a, a tuple component, f>
+  1096:9 l0: Snap<Grants<T, a, n, f>>
+  1097:9 r0: Snap<Grants<T, b, m, f>>
+  1098:25 ls: List<Snap<Slot<T>>>
+  1098:36 lc: @(..)
+  1098:47 lh: Holding<HeapStake, Heap, _>
+  1099:25 rs: List<Snap<Slot<T>>>
+  1099:36 rc: @(..)
+  1099:47 rh: Holding<HeapStake, Heap, _>
+  1100:9 ll: @(..)
+  1101:9 rl: @(..)
+  1102:9 bn: @(..)
+  1103:10 j: HeapStake
+  1103:13 jt: @(..)
+  1103:17 both: Holding<HeapStake, Heap, j>
+  1104:9 whole: @(..)
+  1117:10 g: Holding<HeapStake, Heap, run_of<T>(a, append(ls, rs))>
+  1117:13 _none: Holding<HeapStake, Heap, hempty()>
+  1118:9 k: Nat
+  1119:9 la: @(..)
+  1120:9 ln: @(..)
+  1121:9 rm: @(..)
+  1122:9 count: @(..)
+  1126:41 g: Grants<T, a, 1, f>
+  1126:68 c: Grant<T, a, f>
+  1129:9 g0: Snap<Grants<T, a, 1, f>>
+  1130:18 slots: List<Snap<Slot<T>>>
+  1130:25 count: @(..)
+  1130:32 claim: Holding<HeapStake, Heap, _>
+  1131:9 link: @(..)
+  1132:9 x: Snap<Slot<T>>
+  1133:9 one: @(..)
+  1134:9 r: @(..)
+  1135:9 whole: @(..)
+  1143:10 cell: Holding<HeapStake, Heap, cell_of<T>(a, x)>
+  1143:16 _none: Holding<HeapStake, Heap, hempty()>
+  1147:40 c: Grant<T, a, f>
+  1147:63 g: Grants<T, a, 1, f>
+  1150:9 c0: Snap<Grant<T, a, f>>
+  1151:17 slot: Snap<Slot<T>>
+  1151:23 claim: Holding<HeapStake, Heap, _>
+  1152:9 link: @(..)
+  1153:9 count: @(..)
+  1154:9 r: @(..)
+  1155:9 whole: @(..)
+  1164:10 run: Holding<HeapStake, Heap, run_of<T>(a, List::Cons(slot, List::Nil))>
+  1164:15 _none: Holding<HeapStake, Heap, hempty()>
+  1184:26 i: Nat
+  1184:34 n: Nat
+  1184:42 al: Nat
+  1194:23 n: Nat
+  1195:26 n: Nat
+  1200:12 origin: AllocId
+  1200:29 align: usize
+  1200:47 a: Loc
+  1200:55 p: Ptr<u8>
+  1200:67 b: Bytes<a tuple component, 0>
+  1200:83 ticket: Receipt<a tuple component, 0>
+  1205:9 al: Nat
+  1206:9 eq: @(..)
+  1207:10 a: Loc
+  1207:13 p: Ptr<u8>
+  1207:16 born: Born<Heap, _, 0, al>
+  1207:22 claim: Holding<HeapStake, Heap, _>
+  1208:9 at: @(..)
+  1209:9 b: Bytes<a, 0>
+  1210:9 facts: @(..)
+  1211:9 ticket: Receipt<a, 0>
+  1212:9 issue: @(..)
+  1216:35 b: Bytes<a, n>
+  1216:51 ticket: Receipt<a, n>
+  1217:26 _owner: AllocId
+  1217:43 _backing: Nat
+  1218:17 al: Nat
+  1218:21 born: Born<Heap, _, n, al>
+  1218:33 _from: AllocId
+  1218:40 at: @(..)
+  1218:44 claim: Holding<HeapStake, Heap, _>
+  1223:24 self: Snap<Receipt<a, n>>
+  1223:42 h: @(..)
+  1233:32 l: List<Snap<Slot<T>>>
+  1236:20 s: Snap<Slot<T>>
+  1236:23 more: List<Snap<Slot<T>>>
+  1240:33 s: Snap<Slot<T>>
+  1240:51 rest: List<Snap<Slot<T>>>
+  1241:5 h: @(..)
+  1243:9 step: @(..)
+  1249:50 g: Grants<T, a, k, f>
+  1249:73 n: Nat
+  1250:9 out: Grants<T, a, n, f>
+  1254:18 slots: List<Snap<Slot<T>>>
+  1254:25 count: @(..)
+  1254:32 claim: Holding<HeapStake, Heap, _>
+  1255:9 before: @(..)
+  1256:9 after: @(..)
+  1262:40 xs: List<A>
+  1265:20 x: A
+  1265:23 rest: List<A>
+  1269:36 xs: List<Snap<Slot<T>>>
+  1270:5 free: @(..)
+  1279:34 xs: List<Snap<Slot<T>>>
+  1279:59 ys: List<Snap<Slot<T>>>
+  1279:84 i: Nat
+  1279:92 count: Nat
+  1280:5 zero: @(..)
+  1280:23 live: @(..)
+  1280:46 free: @(..)
+  1293:9 empty: @(..)
+  1299:40 xs: List<A>
+  1299:53 first: List<A>
+  1299:69 x: A
+  1299:75 rest: List<A>
+  1300:5 front: @(..)
+  1300:47 back: @(..)
+  1301:5 one: @(..)
+  1303:9 whole: @(..)
+  1314:33 xs: List<Snap<Slot<T>>>
+  1314:58 x: Snap<Slot<T>>
+  1314:76 rest: List<Snap<Slot<T>>>
+  1315:5 whole: @(..)
+  1315:43 live: @(..)
+  1318:9 h: @(..)
+  1325:39 xs: List<A>
+  1325:52 x: A
+  1325:58 rest: List<A>
+  1325:73 v: A
+  1326:5 whole: @(..)
+  1326:43 free: @(..)
+  1329:9 h: @(..)
+  1338:40 xs: List<X>
+  1338:53 ys: List<X>
+  1345:17 a: @(..)
+  1346:17 b: @(..)
+  1349:20 x: X
+  1349:23 rest: List<X>
+  1350:17 ih: @(..)
+  1352:17 front: @(..)
+  1370:45 xs: List<X>
+  1370:58 i: Nat
+  1370:66 left: List<X>
+  1370:81 x: X
+  1370:87 right: List<X>
+  1371:5 parts: @(..)
+  1371:58 length: @(..)
+  1376:9 cuts: @(..)
+  1380:42 xs: List<X>
+  1380:55 i: Nat
+  1380:63 v: X
+  1380:69 bound: @(..)
+  1383:9 left: List<X>
+  1384:9 right: List<X>
+  1385:9 shape: @(..)
+  1386:9 update: @(..)
+  1387:9 length: @(..)
+  1388:9 suffix: @(..)
+  1396:44 xs: List<X>
+  1396:57 i: Nat
+  1396:65 v: X
+  1396:71 bound: @(..)
+  1397:5 after: @(..)
+  1399:9 left: List<X>
+  1400:9 right: List<X>
+  1401:9 shape: @(..)
+  1402:9 update: @(..)
+  1403:9 ys: List<X>
+  1404:9 suffix: @(..)
+  1408:41 xs: List<X>
+  1408:54 ys: List<X>
+  1408:67 v: X
+  1409:5 left: @(..)
+  1409:31 right: @(..)
+  1417:20 x: X
+  1417:23 rest: List<X>
+  1418:17 head: @(..)
+  1419:17 ih: @(..)
+  1428:40 xs: List<X>
+  1428:53 ys: List<X>
+  1428:66 v: X
+  1429:5 free: @(..)
+  1434:17 right: @(..)
+  1438:17 left: @(..)
+  1441:20 x: X
+  1441:23 rest: List<X>
+  1442:17 step: @(..)
+  1447:17 head: @(..)
+  1449:17 ih: @(..)
+  1450:17 left: @(..)
+  1457:40 all: List<X>
+  1457:54 front: List<X>
+  1457:70 back: List<X>
+  1457:85 k: Nat
+  1457:93 v: X
+  1458:5 left: @(..)
+  1458:47 right: @(..)
+  1458:80 free: @(..)
+  1461:9 joined: @(..)
+  1470:43 xs: List<A>
+  1470:56 x: A
+  1470:62 ys: List<A>
+  1470:75 h: @(..)
+  1481:20 y: A
+  1481:23 t: List<A>
+  1482:17 step: @(..)
+  1483:17 same: @(..)
+  1484:17 ih: @(..)
+  1497:36 l: List<A>
+  1497:48 xs: List<A>
+  1497:61 k: Nat
+  1497:69 i: Nat
+  1498:5 at_k: @(..)
+  1498:33 current: @(..)
+  1503:35 l: List<Snap<Slot<T>>>
+  1503:59 xs: List<Snap<Slot<T>>>
+  1503:84 k: Nat
+  1503:92 i: Nat
+  1504:5 at_k: @(..)
+  1504:33 current: @(..)
+  1504:54 old: @(..)
+  1510:41 l: List<A>
+  1510:53 xs: List<A>
+  1510:66 k: Nat
+  1510:74 i: Nat
+  1510:82 x: A
+  1511:5 at_k: @(..)
+  1511:33 current: @(..)
+  1511:54 old: @(..)
+  1519:31 p: Loc
+  1519:39 q: Loc
+  1519:47 a: Loc
+  1519:55 b: Loc
+  1519:63 k: Nat
+  1519:71 i: Nat
+  1520:5 base: @(..)
+  1520:23 cell: @(..)
+  1520:52 index: @(..)
+  1520:71 add: @(..)
+  1532:44 xs: List<A>
+  1532:57 x: A
+  1532:63 ys: List<A>
+  1532:76 zs: List<A>
+  1548:20 h: A
+  1548:23 t: List<A>
+  1549:17 ih: @(..)
+  1571:25 k: Nat
+  1571:33 rest: Nat
+  1571:44 tail: Nat
+  1571:55 back: Nat
+  1571:66 whole: Nat
+  1571:78 n: Nat
+  1572:5 first: @(..)
+  1572:31 second: @(..)
+  1573:5 inner: @(..)
+  1573:34 outer: @(..)
+  1575:42 one: List<A>
+  1575:56 y: A
+  1575:62 x: A
+  1576:5 shape: @(..)
+  1576:49 same: @(..)
+  1583:40 l: List<A>
+  1583:52 x: A
+  1583:58 r: List<A>
+  1583:70 one: List<A>
+  1583:84 back: List<A>
+  1583:99 run: List<A>
+  1583:113 result: List<A>
+  1584:5 a: @(..)
+  1584:45 b: @(..)
+  1584:76 c: @(..)
+  1584:107 same: @(..)
+  1597:41 xs: List<A>
+  1597:54 l: List<A>
+  1597:66 i: Nat
+  1597:74 k: Nat
+  1597:82 v: A
+  1598:5 front: @(..)
+  1598:43 same: @(..)
+  1598:61 empty: @(..)
+  1606:40 xs: List<A>
+  1606:53 ys: List<A>
+  1606:66 i: Nat
+  1606:74 k: Nat
+  1606:82 l: List<A>
+  1606:94 s: List<A>
+  1607:5 x: A
+  1607:11 r: List<A>
+  1607:23 original: List<A>
+  1607:42 same: @(..)
+  1607:60 front: @(..)
+  1608:5 suffix: @(..)
+  1608:35 parts: @(..)
+  1609:5 old: @(..)
+  1619:18 i: Nat
+  1619:26 k: Nat
+  1619:34 n: Nat
+  1619:42 step: @(..)
+  1619:64 length: @(..)
+  1622:33 xs: List<Snap<Slot<T>>>
+  1622:58 ys: List<Snap<Slot<T>>>
+  1622:83 i: Nat
+  1622:91 count: Nat
+  1623:5 original: List<Snap<Slot<T>>>
+  1623:36 l: List<Snap<Slot<T>>>
+  1623:60 d: List<Snap<Slot<T>>>
+  1623:84 x: Snap<Slot<T>>
+  1624:5 r: List<Snap<Slot<T>>>
+  1624:29 t: List<Snap<Slot<T>>>
+  1625:5 bound: @(..)
+  1625:27 a: @(..)
+  1625:51 b: @(..)
+  1626:5 src: @(..)
+  1627:5 dst: @(..)
+  1628:5 empty: @(..)
+  1628:49 live: @(..)
+  1629:5 vacant: @(..)
+  1629:50 order: @(..)
+  1636:9 sr: @(..)
+  1641:9 dt: @(..)
+  1646:9 cleared: @(..)
+  1651:9 moved: @(..)
+  1664:38 xs: List<A>
+  1664:51 n: Nat
+  1664:59 h: @(..)
+  1667:9 size: @(..)
+  1671:40 xs: List<A>
+  1674:20 x: A
+  1674:23 rest: List<A>
+  1675:17 ih: @(..)
+  1684:38 xs: List<A>
+  1684:51 n: Nat
+  1684:59 h: @(..)
+  1687:9 joined: @(..)
+  1688:9 right: @(..)
+  1689:9 whole: @(..)
+  1696:38 xs: List<A>
+  1696:51 ys: List<A>
+  1696:64 i: Nat
+  1696:72 v: A
+  1696:78 original: List<A>
+  1697:5 source: @(..)
+  1697:31 target: @(..)
+  1698:5 empty: @(..)
+  1699:5 moved: @(..)
+  1702:9 whole: @(..)
+  1703:9 taken: @(..)
+  1704:9 clear: @(..)
+  1705:9 full: @(..)
+  1714:58 g: Snap<Grants<T, a, n, f>>
+  1717:20 i: Nat
+  1719:17 i: Nat
+  1725:5 src: Ptr<T>
+  1726:5 dst: Ptr<T>
+  1727:5 count: usize
+  1728:5 from: Grants<T, a, n, FULL>
+  1729:5 to: Grants<T, b, n, FULL>
+  1730:7 emptied: Grants<T, a, n, FULL>
+  1730:39 filled: Grants<T, b, n, FULL>
+  1740:9 original: Snap<Grants<T, a, n, FULL>>
+  1741:13 source: Grants<T, a, n, FULL>
+  1742:13 target: Grants<T, b, n, FULL>
+  1743:13 i: usize
+  1746:13 progress: @(..)
+  1754:13 next: usize
+  1755:13 bounded: @(..)
+  1756:13 k: Nat
+  1757:13 current: @(..)
+  1758:13 inside: @(..)
+  1759:13 fits: @(..)
+  1760:13 advanced: @(..)
+  1761:13 p: Ptr<T>
+  1762:13 q: Ptr<T>
+  1763:13 before: Snap<Grants<T, a, n, FULL>>
+  1764:13 after: Snap<Grants<T, b, n, FULL>>
+  1765:13 old_empty: @(..)
+  1766:13 old_order: @(..)
+  1767:13 old_live: @(..)
+  1768:13 old_free: @(..)
+  1769:14 _sa: Loc
+  1769:19 _sn: Nat
+  1769:24 left: Grants<T, a, k, FULL>
+  1769:30 suffix: Grants<T, _sa, _sn, FULL>
+  1770:13 live: Snap<Grants<T, _sa, _sn, FULL>>
+  1771:13 at_src: @(..)
+  1772:13 src_live: @(..)
+  1774:13 left_count: @(..)
+  1775:13 left_room: @(..)
+  1776:14 _sb: Loc
+  1776:19 _sm: Nat
+  1776:24 one: Grants<T, _sa, 1, FULL>
+  1776:29 right: Grants<T, _sb, _sm, FULL>
+  1777:14 _da: Loc
+  1777:19 _dn: Nat
+  1777:24 done: Grants<T, b, k, FULL>
+  1777:30 spare: Grants<T, _da, _dn, FULL>
+  1778:13 free: Snap<Grants<T, _da, _dn, FULL>>
+  1779:13 at_dst: @(..)
+  1780:13 dst_free: @(..)
+  1782:13 right_count: @(..)
+  1783:13 right_room: @(..)
+  1784:14 _db: Loc
+  1784:19 _dm: Nat
+  1784:24 hole: Grants<T, _da, 1, FULL>
+  1784:30 tail: Grants<T, _db, _dm, FULL>
+  1786:13 first: Snap<Grants<T, _sa, 1, FULL>>
+  1787:13 blank: Snap<Grants<T, _da, 1, FULL>>
+  1788:13 input: Grant<T, _sa, FULL>
+  1789:13 output: Grant<T, _da, FULL>
+  1790:13 src_parts: @(..)
+  1792:13 dst_parts: @(..)
+  1794:13 ready: @(..)
+  1796:13 vacant: @(..)
+  1798:13 read_at: @(..)
+  1800:13 write_at: @(..)
+  1802:13 l: Snap<Grants<T, a, k, FULL>>
+  1803:13 d: Snap<Grants<T, b, k, FULL>>
+  1804:13 r: Snap<Grants<T, _sb, _sm, FULL>>
+  1805:13 t: Snap<Grants<T, _db, _dm, FULL>>
+  1806:13 x: Snap<Grant<T, _sa, FULL>>
+  1807:13 nl: @(..)
+  1808:13 nd: @(..)
+  1809:13 cleared: @(..)
+  1811:13 order: @(..)
+  1814:14 value: T
+  1814:21 input: Grant<T, _sa, FULL>
+  1815:13 v: Snap<T>
+  1816:13 output: Grant<T, _da, FULL>
+  1817:13 empty_cell: Snap<Grant<T, _sa, FULL>>
+  1818:13 full_cell: Snap<Grant<T, _da, FULL>>
+  1819:13 taken: @(..)
+  1820:13 placed: @(..)
+  1821:13 same: @(..)
+  1822:13 single_src: Grants<T, _sa, 1, FULL>
+  1823:13 single_dst: Grants<T, _da, 1, FULL>
+  1824:13 s1: Snap<Grants<T, _sa, 1, FULL>>
+  1825:13 d1: Snap<Grants<T, _da, 1, FULL>>
+  1826:13 erased: @(..)
+  1828:13 saved: @(..)
+  1830:14 _src_back_count: Nat
+  1830:31 src_back: Grants<T, _sa, _src_back_count, FULL>
+  1831:14 _dst_back_count: Nat
+  1831:31 dst_back: Grants<T, _da, _dst_back_count, FULL>
+  1832:13 sb: Snap<Grants<T, _sa, _src_back_count, FULL>>
+  1833:13 db: Snap<Grants<T, _da, _dst_back_count, FULL>>
+  1834:14 _src_run_count: Nat
+  1834:30 src_run: Grants<T, a, _src_run_count, FULL>
+  1835:14 _dst_run_count: Nat
+  1835:30 dst_run: Grants<T, b, _dst_run_count, FULL>
+  1836:13 sr: Snap<Grants<T, a, _src_run_count, FULL>>
+  1837:13 dr: Snap<Grants<T, b, _dst_run_count, FULL>>
+  1838:13 src_size: @(..)
+  1840:13 dst_size: @(..)
+  1844:13 rebuilt: @(..)
+  1846:13 transferred: @(..)
+  1848:13 advance_src: @(..)
+  1849:13 advance_dst: @(..)
+  1854:9 size_src: @(..)
+  1855:9 size_dst: @(..)
+  1856:9 complete: @(..)
+  1862:38 xs: List<X>
+  1862:51 x: X
+  1862:57 rest: List<X>
+  1865:9 cut: List<X>
+  1866:9 moved: @(..)
+  1868:9 end: @(..)
+  1872:33 xs: List<Snap<Slot<T>>>
+  1872:58 x: Snap<Slot<T>>
+  1873:5 live: @(..)
+  1873:28 ready: @(..)
+  1881:17 empty: @(..)
+  1887:20 s: Snap<Slot<T>>
+  1887:23 rest: List<Snap<Slot<T>>>
+  1888:17 head: @(..)
+  1889:17 ih: @(..)
+  1900:32 xs: List<Snap<Slot<T>>>
+  1900:57 x: Snap<Slot<T>>
+  1901:5 live: @(..)
+  1906:17 one: @(..)
+  1911:17 head: @(..)
+  1912:17 empty: @(..)
+  1918:20 s: Snap<Slot<T>>
+  1918:23 rest: List<Snap<Slot<T>>>
+  1919:17 step: @(..)
+  1925:17 head: @(..)
+  1926:17 ih: @(..)
+  1933:41 xs: List<X>
+  1933:54 x: X
+  1933:60 tail: List<X>
+  1933:75 all: List<X>
+  1933:89 k: Nat
+  1934:5 length: @(..)
+  1934:31 shape: @(..)
+  1942:40 xs: List<X>
+  1942:53 x: X
+  1942:59 tail: List<X>
+  1942:74 all: List<X>
+  1942:88 k: Nat
+  1943:5 length: @(..)
+  1943:31 shape: @(..)
+  1948:9 front: @(..)
+  1949:9 back: @(..)
+  1953:37 xs: List<X>
+  1953:50 x: X
+  1953:56 tail: List<X>
+  1953:71 all: List<X>
+  1953:85 k: Nat
+  1954:5 left: @(..)
+  1954:44 right: @(..)
+  1964:43 g: Grants<T, a, n, FULL>
+  1964:69 k: Nat
+  1965:9 b: Loc
+  1965:17 d: Loc
+  1965:25 m: Nat
+  1965:33 left: Grants<T, a, k, FULL>
+  1965:62 one: Grant<T, a tuple component, FULL>
+  1965:86 right: Grants<T, a tuple component, a tuple component, FULL>
+  1974:9 original: Snap<Grants<T, a, n, FULL>>
+  1975:10 b: Loc
+  1975:13 remaining: Nat
+  1975:24 left: Grants<T, a, k, FULL>
+  1975:30 rest: Grants<T, b, remaining, FULL>
+  1976:9 back: Snap<Grants<T, b, remaining, FULL>>
+  1977:9 room: @(..)
+  1978:10 d: Loc
+  1978:13 m: Nat
+  1978:16 first: Grants<T, b, 1, FULL>
+  1978:23 right: Grants<T, d, m, FULL>
+  1979:9 unit: Snap<Grants<T, b, 1, FULL>>
+  1980:9 one: Grant<T, b, FULL>
+  1981:9 before: @(..)
+  1982:9 parts: @(..)
+  1984:9 shape: @(..)
+  1989:5 left: Grants<T, a, k, FULL>
+  1989:34 one: Grant<T, b, FULL>
+  1989:58 right: Grants<T, d, m, FULL>
+  1989:88 n: Nat
+  1990:7 out: Grants<T, a, n, FULL>
+  1997:9 l: Snap<Grants<T, a, k, FULL>>
+  1998:9 r: Snap<Grants<T, d, m, FULL>>
+  1999:9 x: Snap<Grant<T, b, FULL>>
+  2000:9 length: @(..)
+  2001:9 first: Grants<T, b, 1, FULL>
+  2002:9 unit: Snap<Grants<T, b, 1, FULL>>
+  2003:10 _j: Nat
+  2003:14 back: Grants<T, b, _j, FULL>
+  2004:9 suffix: Snap<Grants<T, b, _j, FULL>>
+  2005:10 _i: Nat
+  2005:14 run: Grants<T, a, _i, FULL>
+  2006:9 both: Snap<Grants<T, a, _i, FULL>>
+  2007:9 out: Grants<T, a, n, FULL>
+  2008:9 shape: @(..)
+  2009:9 before: @(..)
+  2013:33 v: Snap<T>
+  2018:33 s: Snap<Slot<T>>
+  2018:51 v: Snap<T>
+  2018:63 h: @(..)
+  2025:35 xs: List<Snap<Slot<T>>>
+  2025:60 l: List<Snap<Slot<T>>>
+  2025:84 s: Snap<Slot<T>>
+  2026:5 old: List<Snap<Slot<T>>>
+  2026:31 v: Snap<T>
+  2026:43 shape: @(..)
+  2027:5 front: @(..)
+  2027:26 last: @(..)
+  2037:40 xs: List<X>
+  2037:53 x: X
+  2037:59 tail: List<X>
+  2037:74 v: X
+  2038:5 shape: @(..)
+  2038:43 eq: @(..)
+  2038:59 spare: @(..)
+  2048:5 p: Ptr<T>
+  2048:16 g: Grants<T, a, n, FULL>
+  2048:42 i: usize
+  2048:52 k: Nat
+  2048:60 x: T
+  2049:7 out: Grants<T, a, n, FULL>
+  2062:9 old: Snap<Grants<T, a, n, FULL>>
+  2063:9 ptr: Ptr<T>
+  2064:10 b: Loc
+  2064:13 _d: Loc
+  2064:17 _m: Nat
+  2064:21 left: Grants<T, a, k, FULL>
+  2064:27 one: Grant<T, b, FULL>
+  2064:32 right: Grants<T, _d, _m, FULL>
+  2065:9 l: Snap<Grants<T, a, k, FULL>>
+  2066:9 r: Snap<Grants<T, _d, _m, FULL>>
+  2067:9 free: @(..)
+  2068:9 front: @(..)
+  2069:9 live: @(..)
+  2070:9 at: @(..)
+  2071:9 v: Snap<T>
+  2072:9 one: Grant<T, b, FULL>
+  2073:9 cell: Snap<Grant<T, b, FULL>>
+  2074:9 put: @(..)
+  2075:9 out: Grants<T, a, n, FULL>
+  2076:9 kept_left: @(..)
+  2077:9 shape: @(..)
+  2078:9 after: @(..)
+  2079:9 full: @(..)
+  2080:9 kept: @(..)
+  2082:9 spare: @(..)
+  2083:9 order: @(..)
+  2090:5 p: Ptr<T>
+  2090:16 g: Grants<T, a, n, FULL>
+  2090:42 i: usize
+  2090:52 k: Nat
+  2091:7 x: T
+  2091:13 out: Grants<T, a, n, FULL>
+  2104:9 old: Snap<Grants<T, a, n, FULL>>
+  2105:9 ptr: Ptr<T>
+  2106:10 b: Loc
+  2106:13 _d: Loc
+  2106:17 _m: Nat
+  2106:21 left: Grants<T, a, k, FULL>
+  2106:27 one: Grant<T, b, FULL>
+  2106:32 right: Grants<T, _d, _m, FULL>
+  2107:9 l: Snap<Grants<T, a, k, FULL>>
+  2108:9 r: Snap<Grants<T, _d, _m, FULL>>
+  2109:9 cell: Snap<Grant<T, b, FULL>>
+  2110:9 shape: @(..)
+  2111:9 after: @(..)
+  2112:9 seq: @(..)
+  2113:9 live: @(..)
+  2115:9 ready: @(..)
+  2116:9 back: @(..)
+  2117:9 spare: @(..)
+  2118:9 at: @(..)
+  2119:10 x: T
+  2119:13 one: Grant<T, b, FULL>
+  2120:9 empty: Snap<Grant<T, b, FULL>>
+  2121:9 out: Grants<T, a, n, FULL>
+  2122:9 front: @(..)
+  2123:9 full: @(..)
+  2124:9 clear: @(..)
+  2125:9 order: @(..)
+  2130:36 source: List<Snap<Slot<T>>>
+  2130:65 result: List<Snap<Slot<T>>>
+  2130:94 k: Nat
+  2131:5 prefix: List<Snap<Slot<T>>>
+  2131:34 back: List<Snap<Slot<T>>>
+  2132:5 size: @(..)
+  2132:33 same: @(..)
+  2133:5 spare: @(..)
+  2133:52 joined: @(..)
+  2137:9 cuts: @(..)
+  2139:9 front: @(..)
+  2143:9 tail: @(..)
+  2153:40 xs: List<X>
+  2153:53 ys: List<X>
+  2153:66 all: List<X>
+  2153:80 v: X
+  2154:5 left: @(..)
+  2154:31 right: @(..)
+  2154:58 joined: @(..)
+  2161:37 xs: List<X>
+  2161:50 ys: List<X>
+  2161:63 v: X
+  2162:5 same: @(..)
+  2162:25 free: @(..)
+  2168:38 xs: List<Snap<Slot<T>>>
+  2168:63 ys: List<Snap<Slot<T>>>
+  2169:5 same: @(..)
+  2169:25 live: @(..)
+  2177:5 src: Ptr<T>
+  2177:18 dst: Ptr<T>
+  2177:31 count: usize
+  2177:45 k: Nat
+  2178:5 from: Grants<T, a, n, FULL>
+  2178:34 to: Grants<T, b, m, FULL>
+  2179:7 empty: Grants<T, a, n, FULL>
+  2179:37 filled: Grants<T, b, m, FULL>
+  2193:9 original: Snap<Grants<T, a, n, FULL>>
+  2194:9 fresh: Snap<Grants<T, b, m, FULL>>
+  2195:10 _src: Loc
+  2195:16 _remaining: Nat
+  2195:28 old: Grants<T, a, k, FULL>
+  2195:33 spare: Grants<T, _src, _remaining, FULL>
+  2196:10 _dst: Loc
+  2196:16 _extra: Nat
+  2196:24 new: Grants<T, b, k, FULL>
+  2196:29 more: Grants<T, _dst, _extra, FULL>
+  2197:9 prev: Snap<Grants<T, a, k, FULL>>
+  2198:9 s: Snap<Grants<T, _src, _remaining, FULL>>
+  2199:9 t: Snap<Grants<T, _dst, _extra, FULL>>
+  2200:9 live: @(..)
+  2201:9 free: @(..)
+  2202:9 blank: @(..)
+  2203:10 old: Grants<T, a, k, FULL>
+  2203:15 new: Grants<T, b, k, FULL>
+  2204:9 gone: Snap<Grants<T, a, k, FULL>>
+  2205:9 moved: Snap<Grants<T, b, k, FULL>>
+  2206:9 same: @(..)
+  2207:9 before: @(..)
+  2208:9 order: @(..)
+  2209:9 length: @(..)
+  2210:10 l: Nat
+  2210:13 left: Grants<T, a, l, FULL>
+  2211:10 r: Nat
+  2211:13 right: Grants<T, b, r, FULL>
+  2212:9 old_count: @(..)
+  2213:9 new_count: @(..)
+  2214:9 x: Snap<Grants<T, a, l, FULL>>
+  2215:9 y: Snap<Grants<T, b, r, FULL>>
+  2216:9 clear: @(..)
+  2217:9 empty: Grants<T, a, n, FULL>
+  2218:9 filled: Grants<T, b, m, FULL>
+  2219:9 erased: @(..)
+  2220:9 joined: @(..)
+  2221:9 equal: @(..)
+  2222:9 kept: @(..)
+  2228:31 xs: List<Snap<Slot<T>>>
+  2228:56 i: Nat
+  2231:20 x: Snap<Slot<T>>
+  2235:32 xs: List<Snap<Slot<T>>>
+  2235:57 i: Nat
+  2235:65 bound: @(..)
+  2238:9 x: Snap<Slot<T>>
+  2239:9 right: List<Snap<Slot<T>>>
+  2240:9 suffix: @(..)
+  2247:25 i: Nat
+  2247:33 x: Nat
+  2247:41 y: Nat
+  2247:49 bound: @(..)
+  2247:66 same: @(..)
+  2252:31 s: Snap<Slot<T>>
+  2252:49 fallback: Snap<T>
+  2255:20 x: Snap<T>
+  2259:34 s: Snap<Slot<T>>
+  2259:52 x: Snap<T>
+  2259:64 v: Snap<T>
+  2260:5 h: @(..)
+  2266:33 s: Snap<Slot<T>>
+  2266:51 v: Snap<T>
+  2266:63 t: @(..)
+  2267:5 sv: @(..)
+  2269:9 left: @(..)
+  2275:26 self: Snap<Grants<T, a, n, f>>
+  2275:44 i: Nat
+  2275:52 b: @(..)
+  2276:9 h: @(..)
+  2278:13 full: @(..)
+  2285:26 self: Snap<Grants<T, a, n, f>>
+  2285:44 i: Nat
+  2285:52 b: @(..)
+  2286:9 h: @(..)
+  2292:23 self: Snap<Grants<T, a, n, f>>
+  2292:41 i: Nat
+  2293:13 s: Snap<Slot<T>>
+  2297:23 self: Snap<Grants<T, a, n, f>>
+  2297:41 i: Nat
+  2297:49 r: @(..)
+  2298:13 full: @(..)
+  2302:23 self: Snap<Grants<T, a, n, f>>
+  2302:41 i: Nat
+  2302:49 r: @(..)
+  2305:13 full: @(..)
+  2309:22 self: Snap<Grants<T, a, n, f>>
+  2309:40 i: Nat
+  2309:48 r: @(..)
+  2309:79 b: @(..)
+  2310:9 x: Snap<T>
+  2310:21 eq: @(..)
+  2316:28 self: Snap<Grants<T, a, n, f>>
+  2316:46 i: Nat
+  2316:54 r: @(..)
+  2316:85 x: Snap<T>
+  2317:9 eq: @(..)
+  2324:26 self: Snap<Grants<T, a, n, f>>
+  2324:44 i: Nat
+  2324:52 r: @(..)
+  2327:13 full: @(..)
+  2328:13 s: Snap<Slot<T>>
+  2329:13 h: @(..)
+  2330:13 v: Snap<T>
+  2331:13 val: @(..)
+  2338:25 self: Snap<Grants<T, a, n, f>>
+  2338:43 i: Nat
+  2338:51 r: @(..)
+  2348:24 self: Snap<Grants<T, a, n, FULL>>
+  2348:42 i: Nat
+  2352:24 self: Snap<Grants<T, a, n, FULL>>
+  2354:23 self: Snap<Grants<T, a, n, FULL>>
+  2354:41 i: Nat
+  2354:49 v: Snap<T>
+  2355:9 r: @(..)
+  2358:13 b: @(..)
+  2359:13 y: Snap<Slot<T>>
+  2360:13 xs: List<Snap<Slot<T>>>
+  2361:13 ys: List<Snap<Slot<T>>>
+  2362:13 same: @(..)
+  2363:13 after: @(..)
+  2364:13 val: @(..)
+  2365:13 current: @(..)
+  2371:26 self: Snap<Grants<T, a, n, FULL>>
+  2371:44 i: Nat
+  2371:52 v: Snap<T>
+  2371:64 r: @(..)
+  2382:21 self: Snap<Grants<T, a, n, FULL>>
+  2382:39 i: Nat
+  2382:47 v: Snap<T>
+  2382:59 r: @(..)
+  2383:13 size: @(..)
+  2385:13 counted: @(..)
+  2389:25 self: Snap<Grants<T, a, n, FULL>>
+  2389:43 i: Nat
+  2389:51 v: Snap<T>
+  2389:63 b: @(..)
+  2390:9 sv: @(..)
+  2392:13 bound: @(..)
+  2396:13 held: @(..)
+  2400:27 self: Snap<Grants<T, a, n, FULL>>
+  2400:45 i: Nat
+  2400:53 v: Snap<T>
+  2400:65 r: @(..)
+  2403:13 b: @(..)
+  2407:26 self: Snap<Grants<T, a, n, FULL>>
+  2407:44 i: Nat
+  2407:52 v: Snap<T>
+  2408:9 r: @(..)
+  2408:40 sv: @(..)
+  2411:13 x: Snap<Slot<T>>
+  2412:13 t: @(..)
+  2413:13 answer: @(..)
+  2418:29 self: Snap<Grants<T, a, n, FULL>>
+  2418:47 i: Nat
+  2418:55 v: Snap<T>
+  2418:67 r: @(..)
+  2425:23 self: Snap<Grants<T, a, n, FULL>>
+  2427:27 self: Snap<Grants<T, a, n, FULL>>
+  2427:45 i: Nat
+  2427:53 v: Snap<T>
+  2427:65 r: @(..)
+  2435:27 self: Snap<Grants<T, a, n, FULL>>
+  2435:45 i: Nat
+  2435:53 v: Snap<T>
+  2435:65 r: @(..)
+  2464:40 self: Ptr<T>
+  2464:46 g: Grants<T, a, n, f>, held by `&`
+  2464:70 i: usize
+  2464:84 e: T
+  2468:13 old: Snap<Grants<T, a, n, f>>
+  2469:13 r: @(..)
+  2470:13 inside: @(..)
+  2471:13 q: Ptr<T>
+  2472:13 at: @(..)
+  2473:13 out: T, held by `&`
+  2474:13 eq: @(..)
+  2475:13 picked: @(..)
+  2479:35 self: Ptr<T>
+  2479:41 g: Grants<T, a, n, FULL>, held by `&mut`
+  2479:72 i: usize
+  2479:86 e: T
+  2486:13 old: Snap<Grants<T, a, n, FULL>>
+  2487:13 r: @(..)
+  2488:13 inside: @(..)
+  2489:13 q: Ptr<T>
+  2490:13 at: @(..)
+  2491:13 out: T, held by `&mut`
+  2492:13 eq: @(..)
+  2493:13 picked: @(..)
+  2507:19 a: Snap<Heap>
+  2507:34 b: Snap<Heap>
+  2516:19 a: BlkPart
+  2516:31 b: BlkPart
+  2520:26 _n: Nat
+  2520:30 _al: Nat
+  2520:35 _r: Carve
+  2526:20 a: BlkPart
+  2527:19 a: BlkPart
+  2527:31 b: BlkPart
+  2531:79 _n: Nat
+  2531:83 _al: Nat
+  2531:88 _r: Carve
+  2532:75 _n: Nat
+  2532:79 _al: Nat
+  2532:84 _r: Carve
+  2533:26 _n: Nat
+  2533:30 _al: Nat
+  2533:35 _r: Carve
+  2533:88 _n: Nat
+  2533:92 _al: Nat
+  2533:97 _r: Carve
+  2536:20 a: BlkPart
+  2536:32 b: BlkPart
+  2536:44 c: BlkPart
+  2540:115 _n3: Nat
+  2540:120 _al3: Nat
+  2540:126 _r3: Carve
+  2540:171 _n2: Nat
+  2540:176 _al2: Nat
+  2540:182 _r2: Carve
+  2540:236 _n3: Nat
+  2540:241 _al3: Nat
+  2540:247 _r3: Carve
+  2540:341 _n3: Nat
+  2540:346 _al3: Nat
+  2540:352 _r3: Carve
+  2540:399 _n1: Nat
+  2540:404 _al1: Nat
+  2540:410 _r1: Carve
+  2540:494 _n3: Nat
+  2540:499 _al3: Nat
+  2540:505 _r3: Carve
+  2540:550 _n2: Nat
+  2540:555 _al2: Nat
+  2540:561 _r2: Carve
+  2540:615 _n3: Nat
+  2540:620 _al3: Nat
+  2540:626 _r3: Carve
+  2540:720 _n3: Nat
+  2540:725 _al3: Nat
+  2540:731 _r3: Carve
+  2540:857 _n3: Nat
+  2540:862 _al3: Nat
+  2540:868 _r3: Carve
+  2540:913 _n2: Nat
+  2540:918 _al2: Nat
+  2540:924 _r2: Carve
+  2540:978 _n3: Nat
+  2540:983 _al3: Nat
+  2540:989 _r3: Carve
+  2540:1083 _n3: Nat
+  2540:1088 _al3: Nat
+  2540:1094 _r3: Carve
+  2541:19 a: BlkPart
+  2542:55 _n1: Nat
+  2542:60 _al1: Nat
+  2542:66 _r1: Carve
+  2543:25 a: BlkPart
+  2543:37 b: BlkPart
+  2543:49 v: @(..)
+  2547:10 e: @(..)
+  2553:321 _e: _
+  2559:19 a: CellPart
+  2559:32 b: CellPart
+  2563:29 _n: Nat
+  2563:33 _al: Nat
+  2563:38 _r: Option<Rec>
+  2569:20 a: CellPart
+  2570:19 a: CellPart
+  2570:32 b: CellPart
+  2574:84 _n: Nat
+  2574:88 _al: Nat
+  2574:93 _r: Option<Rec>
+  2575:80 _n: Nat
+  2575:84 _al: Nat
+  2575:89 _r: Option<Rec>
+  2576:29 _n: Nat
+  2576:33 _al: Nat
+  2576:38 _r: Option<Rec>
+  2576:95 _n: Nat
+  2576:99 _al: Nat
+  2576:104 _r: Option<Rec>
+  2579:20 a: CellPart
+  2579:33 b: CellPart
+  2579:46 c: CellPart
+  2583:121 _n3: Nat
+  2583:126 _al3: Nat
+  2583:132 _r3: Option<Rec>
+  2583:181 _n2: Nat
+  2583:186 _al2: Nat
+  2583:192 _r2: Option<Rec>
+  2583:250 _n3: Nat
+  2583:255 _al3: Nat
+  2583:261 _r3: Option<Rec>
+  2583:361 _n3: Nat
+  2583:366 _al3: Nat
+  2583:372 _r3: Option<Rec>
+  2583:423 _n1: Nat
+  2583:428 _al1: Nat
+  2583:434 _r1: Option<Rec>
+  2583:523 _n3: Nat
+  2583:528 _al3: Nat
+  2583:534 _r3: Option<Rec>
+  2583:583 _n2: Nat
+  2583:588 _al2: Nat
+  2583:594 _r2: Option<Rec>
+  2583:652 _n3: Nat
+  2583:657 _al3: Nat
+  2583:663 _r3: Option<Rec>
+  2583:763 _n3: Nat
+  2583:768 _al3: Nat
+  2583:774 _r3: Option<Rec>
+  2583:907 _n3: Nat
+  2583:912 _al3: Nat
+  2583:918 _r3: Option<Rec>
+  2583:967 _n2: Nat
+  2583:972 _al2: Nat
+  2583:978 _r2: Option<Rec>
+  2583:1036 _n3: Nat
+  2583:1041 _al3: Nat
+  2583:1047 _r3: Option<Rec>
+  2583:1147 _n3: Nat
+  2583:1152 _al3: Nat
+  2583:1158 _r3: Option<Rec>
+  2584:19 a: CellPart
+  2585:59 _n1: Nat
+  2585:64 _al1: Nat
+  2585:70 _r1: Option<Rec>
+  2586:25 a: CellPart
+  2586:38 b: CellPart
+  2586:51 v: @(..)
+  2590:10 e: @(..)
+  2596:327 _e: _
+  2606:14 s: HeapStake
+  2607:32 _blk: Nat -> BlkPart
+  2607:44 _cell: Loc -> CellPart
+  2610:16 a: Nat -> BlkPart
+  2610:35 b: Nat -> BlkPart
+  2610:54 c: Loc -> CellPart
+  2610:74 d: Loc -> CellPart
+  2610:94 e1: @(..)
+  2610:110 e2: @(..)
+  2618:15 s: HeapStake
+  2618:29 t: HeapStake
+  2619:5 hb: @(..)
+  2619:19 i: Nat
+  2620:5 hc: @(..)
+  2620:19 l: Loc
+  2622:9 e1: @(..)
+  2623:9 e2: @(..)
+  2624:9 m: @(..)
+  2631:16 x: HeapStake
+  2631:30 y: HeapStake
+  2633:15 i: Nat
+  2634:16 l: Loc
+  2638:15 x: HeapStake
+  2638:29 y: HeapStake
+  2638:43 i: Nat
+  2643:16 x: HeapStake
+  2643:30 y: HeapStake
+  2643:44 l: Loc
+  2648:16 x: HeapStake
+  2648:30 y: HeapStake
+  2650:10 i: Nat
+  2655:10 l: Loc
+  2662:17 x: HeapStake
+  2662:31 y: HeapStake
+  2662:45 z: HeapStake
+  2664:10 i: Nat
+  2671:10 l: Loc
+  2681:23 _i: Nat
+  2681:57 _l: Loc
+  2684:21 i: Nat
+  2689:22 l: Loc
+  2694:16 x: HeapStake
+  2696:10 i: Nat
+  2701:10 l: Loc
+  2708:17 x: HeapStake
+  2709:14 i: Nat
+  2709:62 l: Loc
+  2712:22 x: HeapStake
+  2712:36 y: HeapStake
+  2712:50 v: @(..)
+  2715:9 vb: @(..)
+  2715:23 i: Nat
+  2716:9 vc: @(..)
+  2716:23 l: Loc
+  2717:9 ob: @(..)
+  2717:23 i: Nat
+  2717:62 i: Nat
+  2718:13 w: @(..)
+  2722:9 oc: @(..)
+  2722:23 l: Loc
+  2722:64 l: Loc
+  2723:13 w: @(..)
+  2732:9 ob: @(..)
+  2732:23 i: Nat
+  2732:69 i: Nat
+  2736:9 oc: @(..)
+  2736:23 l: Loc
+  2736:71 l: Loc
+  2745:19 x: HeapStake
+  2745:33 y: HeapStake
+  2746:20 x: HeapStake
+  2747:19 x: HeapStake
+  2747:33 y: HeapStake
+  2752:20 x: HeapStake
+  2752:34 y: HeapStake
+  2752:48 z: HeapStake
+  2759:19 x: HeapStake
+  2764:25 x: HeapStake
+  2764:39 y: HeapStake
+  2764:53 v: @(..)
+  2783:17 recs: Loc -> Option<Rec>
+  2783:43 l: Loc
+  2786:18 blocks: Nat -> Option<Block>
+  2786:48 i: Nat
+  2786:56 n: Nat
+  2786:64 al: Nat
+  2788:22 b: Block
+  2794:18 blocks: Nat -> Option<Block>
+  2794:48 l: Loc
+  2794:56 sz: Nat
+  2796:22 b: Block
+  2802:17 l: Loc
+  2802:25 i: Nat
+  2802:33 sz: Nat
+  2802:42 count: Nat
+  2807:17 l: Loc
+  2807:25 i: Nat
+  2807:33 sz: Nat
+  2807:42 count: Nat
+  2811:22 l: Loc
+  2811:30 i: Nat
+  2811:38 sz: Nat
+  2811:47 count: Nat
+  2818:13 at: @(..)
+  2821:13 different: @(..)
+  2822:13 neq: @(..)
+  2822:55 e: @(..)
+  2824:17 refl: @(..)
+  2831:23 l: Loc
+  2831:31 i: Nat
+  2831:39 sz: Nat
+  2831:48 count: Nat
+  2831:60 h: @(..)
+  2835:9 at: @(..)
+  2840:19 k: Nat
+  2840:27 count: Nat
+  2840:39 sz: Nat
+  2840:48 h: @(..)
+  2843:9 bound: @(..)
+  2844:9 step: @(..)
+  2845:9 next: @(..)
+  2846:9 total: @(..)
+  2850:23 l: Loc
+  2850:31 i: Nat
+  2850:39 sz: Nat
+  2850:48 count: Nat
+  2850:60 n: Nat
+  2851:5 h: @(..)
+  2851:36 size: @(..)
+  2855:9 at: @(..)
+  2856:9 index: @(..)
+  2857:9 off: @(..)
+  2858:13 real: @(..)
+  2869:19 recs: Loc -> Option<Rec>
+  2869:45 cells: Loc -> CellPart
+  2869:69 i: Nat
+  2869:77 n: Nat
+  2869:85 c: Carve
+  2871:31 l: Loc
+  2872:22 sz: Nat
+  2872:26 count: Nat
+  2872:65 l: Loc
+  2878:17 v: View
+  2878:26 cells: Loc -> CellPart
+  2878:50 i: Nat
+  2878:58 p: BlkPart
+  2881:22 n: Nat
+  2881:25 al: Nat
+  2881:29 c: Carve
+  2887:18 v: View
+  2887:27 l: Loc
+  2887:35 p: CellPart
+  2890:25 sz: Nat
+  2890:29 _al: Nat
+  2890:34 s: Option<Rec>
+  2897:17 v: View
+  2897:26 x: HeapStake
+  2899:17 l: Loc
+  2900:17 k: Nat
+  2901:17 l: Loc
+  2906:22 a: CellPart
+  2906:35 b: CellPart
+  2908:35 h: @(..)
+  2909:29 sz: Nat
+  2909:33 al: Nat
+  2909:37 s: Option<Rec>
+  2910:39 h: @(..)
+  2911:25 k: @(..)
+  2915:33 sz2: Nat
+  2915:38 al2: Nat
+  2915:43 s2: Option<Rec>
+  2915:51 h: @(..)
+  2916:25 k: @(..)
+  2920:35 h: @(..)
+  2921:25 k: @(..)
+  2926:31 h: @(..)
+  2927:21 k: @(..)
+  2936:21 recs: Loc -> Option<Rec>
+  2936:47 xc: Loc -> CellPart
+  2936:68 jc: Loc -> CellPart
+  2936:89 i: Nat
+  2936:97 n: Nat
+  2936:105 c: Carve
+  2936:115 hc: @(..)
+  2936:129 l: Loc
+  2940:24 h: @(..)
+  2941:17 k: @(..)
+  2942:70 l: Loc
+  2943:70 l: Loc
+  2944:17 all: @(..)
+  2944:32 l: Loc
+  2945:14 l: Loc
+  2945:23 e: @(..)
+  2946:21 e2: @(..)
+  2947:21 k1: @(..)
+  2948:21 m: @(..)
+  2949:21 q: @(..)
+  2950:21 h1: @(..)
+  2951:21 r: @(..)
+  2955:22 sz: Nat
+  2955:26 count: Nat
+  2955:37 h: @(..)
+  2956:17 k: @(..)
+  2957:104 l: Loc
+  2958:104 l: Loc
+  2959:17 sizes: @(..)
+  2960:17 all: @(..)
+  2960:32 l: Loc
+  2961:17 each: @(..)
+  2961:33 l: Loc
+  2962:18 l: Loc
+  2962:27 e: @(..)
+  2962:54 nc: @(..)
+  2963:25 e2: @(..)
+  2964:25 nc2: @(..)
+  2965:25 k1: @(..)
+  2966:25 k2: @(..)
+  2967:25 m: @(..)
+  2968:25 q: @(..)
+  2969:25 h1: @(..)
+  2970:25 r: @(..)
+  2980:22 v: View
+  2980:31 l: Loc
+  2980:39 a: CellPart
+  2980:52 b: CellPart
+  2982:35 h: @(..)
+  2986:29 sz: Nat
+  2986:33 al: Nat
+  2986:37 s: Option<Rec>
+  2987:39 h: @(..)
+  2988:25 k: @(..)
+  2992:33 sz2: Nat
+  2992:38 al2: Nat
+  2992:43 s2: Option<Rec>
+  2992:51 h: @(..)
   2993:25 k: @(..)
-  2997:25 lv: @(..)
-  2998:25 cj: @(..)
-  2999:25 d: @(..)
-  3000:25 cx: @(..)
-  3003:30 n2: Nat
-  3003:34 al2: Nat
-  3003:39 c2: Carve
-  3003:47 h: @(..)
-  3004:25 k: @(..)
-  3009:34 h: @(..)
-  3010:25 k: @(..)
-  3016:30 h: @(..)
-  3017:21 k: @(..)
-  3027:22 v: View
-  3027:31 x: HeapStake
-  3027:45 y: HeapStake
-  3027:59 h: @(..)
-  3028:72 l: Loc
-  3028:157 k: Nat
-  3028:231 l: Loc
-  3029:52 l: Loc
-  3029:137 k: Nat
-  3029:191 l: Loc
-  3030:9 hv: @(..)
-  3031:9 rs: @(..)
-  3031:23 l: Loc
-  3032:9 bs: @(..)
-  3032:23 i: Nat
-  3033:9 cs: @(..)
-  3033:23 l: Loc
-  3034:9 hvx: @(..)
-  3035:9 hc: @(..)
-  3035:23 l: Loc
-  3035:117 l: Loc
-  3039:9 bx: @(..)
-  3039:23 i: Nat
-  3039:68 i: Nat
-  3040:13 b1: @(..)
-  3042:13 d: @(..)
-  3046:9 cx: @(..)
-  3046:23 l: Loc
-  3046:62 l: Loc
-  3047:13 c1: @(..)
-  3049:13 d: @(..)
-  3061:16 i: Nat
-  3061:24 n: Nat
-  3061:32 al: Nat
-  3063:15 j: Nat
-  3064:16 _l: Loc
-  3068:21 i: Nat
-  3068:29 n: Nat
-  3068:37 al: Nat
-  3076:22 i: Nat
-  3076:30 n: Nat
-  3076:38 al: Nat
-  3076:47 j: Nat
-  3076:55 d: @(..)
-  3084:21 i: Nat
-  3084:29 n: Nat
-  3084:37 al: Nat
-  3084:46 l: Loc
-  3091:27 b: BlkPart
-  3095:27 a: BlkPart
-  3096:13 u: @(..)
-  3103:27 b: CellPart
-  3107:27 a: CellPart
-  3108:13 u: @(..)
-  3117:22 r1: Loc -> Option<Rec>
-  3117:46 r2: Loc -> Option<Rec>
-  3117:70 c: Loc -> CellPart
-  3117:90 i: Nat
-  3117:98 n: Nat
-  3117:106 cv: Carve
-  3118:5 er: @(..)
-  3118:19 l: Loc
-  3121:24 h: @(..)
-  3122:17 k: @(..)
-  3123:67 l: Loc
-  3124:67 l: Loc
-  3125:17 all: @(..)
-  3125:32 l: Loc
-  3126:14 l: Loc
-  3126:23 e: @(..)
-  3127:21 e2: @(..)
-  3128:21 a1: @(..)
-  3129:21 m: @(..)
-  3130:21 q1: @(..)
-  3131:21 q: @(..)
-  3138:22 sz: Nat
-  3138:26 count: Nat
-  3138:37 h: @(..)
-  3139:17 k: @(..)
-  3140:101 l: Loc
-  3141:101 l: Loc
-  3142:17 sizes: @(..)
-  3143:17 all: @(..)
-  3143:32 l: Loc
-  3144:17 each: @(..)
-  3144:33 l: Loc
-  3145:18 l: Loc
-  3145:27 e: @(..)
-  3145:54 nc: @(..)
-  3146:25 e2: @(..)
-  3147:25 nc2: @(..)
-  3148:25 a1: @(..)
-  3149:25 a2: @(..)
-  3150:25 m: @(..)
-  3151:25 q1: @(..)
-  3152:25 q: @(..)
-  3163:20 blocks: Nat -> Option<Block>
-  3163:50 l: Loc
-  3163:58 sz: Nat
-  3163:67 e: @(..)
-  3166:6 f: @(..)
-  3167:13 f2: @(..)
-  3170:13 bad: @(..)
-  3175:20 blocks: Nat -> Option<Block>
-  3175:50 i: Nat
-  3175:58 n: Nat
-  3175:66 al: Nat
-  3175:75 e: @(..)
-  3178:6 f: @(..)
-  3179:13 f2: @(..)
-  3182:13 bad: @(..)
-  3188:18 b1: Nat -> Option<Block>
-  3188:44 b2: Nat -> Option<Block>
-  3188:70 i: Nat
-  3188:78 n: Nat
-  3188:86 al: Nat
-  3188:95 e: @(..)
-  3191:6 f: @(..)
-  3192:13 f2: @(..)
-  3200:18 b1: Nat -> Option<Block>
-  3200:44 b2: Nat -> Option<Block>
-  3200:70 l: Loc
-  3200:78 sz: Nat
-  3200:87 e: @(..)
-  3203:6 f: @(..)
-  3204:13 f2: @(..)
-  3213:21 v: View
-  3213:30 i: Nat
-  3213:38 n: Nat
-  3213:46 al: Nat
-  3222:19 v: View
-  3222:28 l: Loc
-  3222:36 p: CellPart
-  3222:49 e: @(..)
-  3226:35 h: @(..)
-  3227:29 sz: Nat
-  3227:33 al: Nat
-  3227:37 s: Option<Rec>
-  3227:44 h: @(..)
-  3228:21 k: @(..)
-  3230:21 f: @(..)
-  3231:21 g: @(..)
-  3232:21 bad: @(..)
-  3235:31 h: @(..)
-  3236:21 k: @(..)
-  3244:20 v: View
-  3244:29 w: View
-  3244:38 l: Loc
-  3244:46 p: CellPart
-  3245:9 eb: @(..)
-  3245:71 er: @(..)
-  3249:35 h: @(..)
-  3253:29 sz: Nat
-  3253:33 al: Nat
-  3253:37 s: Option<Rec>
-  3253:44 h: @(..)
-  3254:21 k: @(..)
-  3257:21 f: @(..)
-  3258:21 r: @(..)
-  3259:21 t: @(..)
-  3260:21 fw: @(..)
-  3264:31 h: @(..)
-  3265:21 k: @(..)
-  3275:19 v: View
-  3275:28 c: Loc -> CellPart
-  3275:48 i: Nat
-  3275:56 p: BlkPart
-  3275:68 e: @(..)
-  3279:34 h: @(..)
-  3280:26 n: Nat
-  3280:29 al: Nat
-  3280:33 cv: Carve
-  3280:41 h: @(..)
-  3281:21 k: @(..)
-  3283:21 f: @(..)
-  3284:21 g: @(..)
-  3285:21 bad: @(..)
-  3288:30 h: @(..)
-  3289:21 k: @(..)
-  3297:20 v: View
-  3297:29 w: View
-  3297:38 c: Loc -> CellPart
-  3297:58 i: Nat
-  3297:66 p: BlkPart
-  3298:9 eb: @(..)
-  3298:49 er: @(..)
-  3298:63 l: Loc
-  3302:34 h: @(..)
-  3306:26 n: Nat
-  3306:29 al: Nat
-  3306:33 cv: Carve
-  3306:41 h: @(..)
-  3307:21 k: @(..)
-  3310:21 f: @(..)
-  3311:21 cr: @(..)
-  3312:21 t: @(..)
-  3313:21 fw: @(..)
-  3314:21 cm: @(..)
-  3315:21 cw: @(..)
-  3318:30 h: @(..)
-  3319:21 k: @(..)
-  3329:21 a: Loc -> Option<Rec>
-  3329:44 b: Loc -> Option<Rec>
-  3329:67 e: @(..)
-  3334:21 a: Option<Rec>
-  3334:37 b: Option<Rec>
-  3334:53 e: @(..)
-  3339:22 a: Mem
-  3339:30 b: Mem
-  3339:38 e: @(..)
-  3344:34 a: T
-  3344:40 b: T
-  3344:46 e: @(..)
-  3350:24 n: Nat
-  3350:32 al: Nat
-  3350:41 c: Carve
-  3352:10 e: @(..)
-  3353:17 k: @(..)
-  3360:19 v: View
-  3360:28 x: HeapStake
-  3360:42 i: Nat
-  3360:50 n: Nat
-  3360:58 al: Nat
-  3361:5 h: @(..)
-  3361:25 f: @(..)
-  3363:52 l: Loc
-  3363:137 k: Nat
-  3363:191 l: Loc
-  3364:121 l: Loc
-  3364:248 k: Nat
-  3364:371 l: Loc
-  3365:9 hv: @(..)
-  3366:9 rs: @(..)
-  3366:23 l: Loc
-  3367:9 bs: @(..)
-  3367:23 j: Nat
-  3368:9 cs: @(..)
-  3368:23 l: Loc
-  3369:9 pointwise: @(..)
-  3369:30 l: Loc
-  3369:94 l: Loc
-  3374:9 xc: @(..)
-  3375:9 vr: @(..)
-  3376:9 rv: @(..)
-  3377:9 xi: @(..)
-  3378:13 b: @(..)
-  3379:13 g: @(..)
-  3382:9 xbi: @(..)
-  3388:9 xbo: @(..)
-  3388:24 j: Nat
-  3388:98 j: Nat
-  3388:107 d: @(..)
-  3389:13 d2: @(..)
-  3395:36 j: Nat
-  3395:97 l: Loc
-  3396:9 vb: @(..)
-  3396:23 j: Nat
-  3397:9 vc: @(..)
-  3397:23 l: Loc
-  3398:9 vx: @(..)
-  3399:64 j: Nat
-  3399:149 l: Loc
-  3401:13 ob: @(..)
-  3401:27 j: Nat
-  3401:103 j: Nat
-  3403:21 e: @(..)
-  3408:21 d: @(..)
-  3409:21 t: @(..)
-  3417:9 orec: @(..)
-  3417:25 l: Loc
-  3418:10 l: Loc
-  3418:19 e: @(..)
-  3419:17 e2: @(..)
-  3422:21 q: @(..)
-  3428:21 d: @(..)
-  3430:21 t: @(..)
-  3435:9 ob: @(..)
-  3435:23 j: Nat
-  3435:137 j: Nat
-  3438:17 e: @(..)
-  3443:17 lv: @(..)
-  3444:76 l: Loc
-  3445:17 cr: @(..)
-  3445:31 l: Loc
-  3446:18 l: Loc
-  3446:27 e2: @(..)
-  3447:25 e3: @(..)
-  3448:25 nb: @(..)
-  3452:25 t: @(..)
-  3453:25 nr: @(..)
-  3454:25 g: @(..)
-  3455:25 cn: @(..)
-  3460:17 d: @(..)
-  3461:17 d2: @(..)
-  3462:17 t: @(..)
-  3464:17 eb0: @(..)
-  3465:17 eb: @(..)
-  3466:17 er: @(..)
-  3466:31 l: Loc
-  3466:115 l: Loc
-  3466:124 q: @(..)
-  3470:17 m: @(..)
-  3476:9 oc: @(..)
-  3476:23 l: Loc
-  3476:107 l: Loc
-  3479:17 q: @(..)
-  3480:17 nb: @(..)
-  3484:17 g: @(..)
-  3489:17 d: @(..)
-  3490:17 eb0: @(..)
-  3491:17 eb: @(..)
-  3492:17 er: @(..)
-  3496:17 m: @(..)
-  3507:25 a: BlkPart
-  3507:37 n: Nat
-  3507:45 al: Nat
-  3507:54 c: Carve
-  3511:34 h: @(..)
-  3512:26 n2: Nat
-  3512:30 al2: Nat
-  3512:35 c2: Carve
-  3512:43 h: @(..)
-  3513:21 k: @(..)
-  3516:21 k2: @(..)
-  3519:30 h: @(..)
-  3520:21 k: @(..)
-  3523:21 k2: @(..)
-  3544:22 v: View
-  3544:31 x: HeapStake
-  3544:45 i: Nat
-  3544:53 n: Nat
-  3544:61 al: Nat
-  3544:70 h: @(..)
-  3547:21 l: Loc
-  3549:100 l: Loc
-  3549:185 k: Nat
-  3549:287 l: Loc
-  3550:9 hv: @(..)
-  3551:9 bs: @(..)
-  3551:23 k: Nat
-  3552:60 j: Nat
-  3552:145 l: Loc
-  3553:9 vb: @(..)
-  3553:23 j: Nat
-  3554:9 ji: @(..)
-  3559:9 v1: @(..)
-  3560:9 b1: @(..)
-  3562:9 t: @(..)
-  3563:9 xi: @(..)
-  3567:9 lv: @(..)
-  3568:9 cr: @(..)
-  3569:92 l: Loc
-  3570:9 all: @(..)
-  3570:24 l: Loc
-  3571:9 ox: @(..)
-  3571:23 l: Loc
-  3572:10 l: Loc
-  3572:19 e: @(..)
-  3573:17 e2: @(..)
-  3574:17 a1: @(..)
-  3575:17 m: @(..)
-  3576:17 q: @(..)
-  3578:17 w: @(..)
-  3580:17 xn: @(..)
-  3587:21 v: View
-  3587:30 x: HeapStake
-  3587:44 i: Nat
-  3587:52 n: Nat
-  3587:60 al: Nat
-  3587:69 h: @(..)
-  3588:9 parts: @(..)
-  3590:21 l: Loc
-  3591:9 xi: @(..)
-  3592:9 inb: @(..)
-  3592:24 l: Loc
-  3593:9 hx: @(..)
-  3594:52 l: Loc
-  3594:137 k: Nat
-  3594:191 l: Loc
-  3595:67 l: Loc
-  3595:182 k: Nat
-  3595:251 l: Loc
-  3596:9 hv: @(..)
-  3597:9 rs: @(..)
-  3597:23 l: Loc
-  3598:9 bs: @(..)
-  3598:23 k: Nat
-  3599:9 cs: @(..)
-  3599:23 l: Loc
-  3600:9 orec: @(..)
-  3600:25 l: Loc
-  3601:10 l: Loc
-  3601:19 e: @(..)
-  3602:17 e2: @(..)
-  3605:21 q: @(..)
-  3608:21 d: @(..)
-  3609:21 d2: @(..)
-  3612:21 t: @(..)
-  3613:21 nr: @(..)
-  3618:9 ob: @(..)
-  3618:23 k: Nat
-  3618:83 k: Nat
-  3620:17 e: @(..)
-  3626:17 d: @(..)
-  3627:17 eb0: @(..)
-  3628:17 eb: @(..)
-  3629:17 er: @(..)
-  3629:31 l: Loc
-  3629:109 l: Loc
-  3629:118 q: @(..)
-  3630:21 q2: @(..)
-  3631:21 dl: @(..)
-  3635:21 r0: @(..)
-  3638:17 m: @(..)
-  3643:9 oc: @(..)
-  3643:23 l: Loc
-  3643:77 l: Loc
-  3645:17 q: @(..)
-  3646:17 a1: @(..)
-  3647:17 m: @(..)
-  3648:17 xn: @(..)
-  3653:17 d: @(..)
-  3654:17 d2: @(..)
-  3655:17 eb0: @(..)
-  3656:17 eb: @(..)
-  3657:17 r0: @(..)
-  3658:17 er: @(..)
-  3659:17 m: @(..)
-  3668:18 o: Option<Block>
-  3668:36 n: Nat
-  3668:44 al: Nat
-  3669:34 b: Block
-  3672:22 b: Block
-  3672:29 h: @(..)
-  3673:26 h: @(..)
-  3674:17 k: @(..)
-  3681:21 v: View
-  3681:30 x: HeapStake
-  3681:44 i: Nat
-  3681:52 n: Nat
-  3681:60 al: Nat
-  3681:69 h: @(..)
-  3684:9 parts: @(..)
-  3686:21 l: Loc
-  3687:9 lv: @(..)
-  3689:9 s: @(..)
-  3689:50 b: Block
-  3696:80 l: Loc
-  3696:193 k: Nat
-  3696:275 l: Loc
-  3697:9 a1: @(..)
-  3698:9 a2: @(..)
-  3698:23 l: Loc
-  3699:10 l: Loc
-  3699:19 e: @(..)
-  3703:9 a3: @(..)
-  3703:23 k: Nat
-  3703:96 k: Nat
-  3709:9 a4: @(..)
-  3709:23 l: Loc
-  3709:83 l: Loc
-  3720:22 x: HeapStake
-  3720:36 y: HeapStake
-  3728:23 x: HeapStake
-  3739:17 i: Nat
-  3739:25 n: Nat
-  3739:33 al: Nat
-  3739:42 sz: Nat
-  3739:51 cnt: Nat
-  3741:15 j: Nat
-  3742:16 _l: Loc
-  3746:22 i: Nat
-  3746:30 n: Nat
-  3746:38 al: Nat
-  3746:47 sz: Nat
-  3746:56 cnt: Nat
-  3754:23 i: Nat
-  3754:31 n: Nat
-  3754:39 al: Nat
-  3754:48 sz: Nat
-  3754:57 cnt: Nat
-  3754:67 j: Nat
-  3754:75 d: @(..)
-  3762:22 i: Nat
-  3762:30 n: Nat
-  3762:38 al: Nat
-  3762:47 sz: Nat
-  3762:56 cnt: Nat
-  3762:66 l: Loc
-  3770:24 n: Nat
-  3770:32 al: Nat
-  3770:41 c: Carve
-  3770:51 b: BlkPart
-  3774:34 h: @(..)
-  3775:26 n2: Nat
-  3775:30 al2: Nat
-  3775:35 c2: Carve
-  3775:43 h: @(..)
-  3776:21 k: @(..)
-  3781:30 h: @(..)
-  3782:21 k: @(..)
-  3793:22 recs: Loc -> Option<Rec>
-  3793:48 c0: Loc -> CellPart
-  3793:69 c1: Loc -> CellPart
-  3793:90 k: Nat
-  3793:98 n: Nat
-  3793:106 c: Carve
-  3794:5 hl: @(..)
-  3794:19 l: Loc
-  3798:24 h: @(..)
-  3799:17 h2: @(..)
-  3800:70 l: Loc
-  3801:70 l: Loc
-  3802:17 all: @(..)
-  3802:32 l: Loc
-  3803:14 l: Loc
-  3803:23 e: @(..)
-  3804:21 e2: @(..)
-  3805:21 m: @(..)
-  3810:22 z: Nat
-  3810:25 count: Nat
-  3810:36 h: @(..)
-  3811:17 h2: @(..)
-  3812:102 l: Loc
-  3813:102 l: Loc
-  3814:17 sizes: @(..)
-  3815:17 all: @(..)
-  3815:32 l: Loc
-  3816:17 each: @(..)
-  3816:33 l: Loc
-  3817:18 l: Loc
-  3817:27 e: @(..)
-  3817:54 nc: @(..)
-  3818:25 e2: @(..)
-  3819:25 nc2: @(..)
-  3820:25 m: @(..)
-  3830:20 v: View
-  3830:29 c0: Loc -> CellPart
-  3830:50 c1: Loc -> CellPart
-  3830:71 k: Nat
-  3830:79 p: BlkPart
-  3831:5 hl: @(..)
-  3831:19 l: Loc
-  3835:30 h: @(..)
-  3839:22 n: Nat
-  3839:25 al2: Nat
-  3839:30 c: Carve
-  3839:37 h: @(..)
-  3840:17 h2: @(..)
-  3843:17 cv: @(..)
-  3844:17 cw: @(..)
-  3847:26 h: @(..)
-  3848:17 h2: @(..)
-  3856:23 ob: Option<Block>
-  3856:42 n: Nat
-  3856:50 al: Nat
-  3856:59 off: Nat
-  3856:69 sz: Nat
-  3856:78 bound: @(..)
-  3857:35 b: Block
-  3858:38 b: Block
-  3861:22 bk: Block
-  3861:30 f: @(..)
-  3862:17 f2: @(..)
-  3863:17 g: @(..)
-  3866:26 f: @(..)
-  3867:17 f2: @(..)
-  3873:20 blocks: Nat -> Option<Block>
-  3873:50 i: Nat
-  3873:58 n: Nat
-  3873:66 al: Nat
-  3873:75 l: Loc
-  3874:5 b: @(..)
-  3874:31 sz: Nat
-  3874:40 bound: @(..)
-  3874:74 h: @(..)
-  3877:9 h2: @(..)
-  3886:17 v: View
-  3886:26 rest: HeapStake
-  3886:43 i: Nat
-  3886:51 n: Nat
-  3886:59 al: Nat
-  3886:68 alt: Nat
-  3887:5 sz: Nat
-  3887:14 cnt: Nat
-  3887:24 r: HeapStake
-  3887:38 fits: @(..)
-  3888:5 blocks: @(..)
-  3888:23 k: Nat
-  3889:5 hit: @(..)
-  3889:20 l: Loc
-  3890:5 miss: @(..)
-  3890:21 l: Loc
-  3891:5 h: @(..)
-  3894:9 h2: @(..)
-  3895:106 l: Loc
-  3895:191 k: Nat
-  3895:299 l: Loc
-  3896:9 vo: @(..)
-  3897:9 oo: @(..)
-  3897:23 l: Loc
-  3898:9 bo: @(..)
-  3898:23 k: Nat
-  3899:9 co: @(..)
-  3899:23 l: Loc
-  3900:63 j: Nat
-  3900:151 l: Loc
-  3901:9 vbo: @(..)
-  3901:24 j: Nat
-  3902:9 vco: @(..)
-  3902:24 l: Loc
-  3904:9 ob: @(..)
-  3909:9 vi: @(..)
-  3910:9 vi2: @(..)
-  3914:9 ri: @(..)
-  3915:9 oi: @(..)
-  3921:9 bi: @(..)
-  3922:13 b1: @(..)
-  3927:9 live: @(..)
-  3928:9 raw0: @(..)
-  3929:95 l: Loc
-  3930:9 raw: @(..)
-  3930:24 l: Loc
-  3932:9 oc: @(..)
-  3932:23 l: Loc
-  3932:93 l: Loc
-  3937:9 sc: @(..)
-  3937:23 l: Loc
-  3937:103 l: Loc
-  3942:9 xat: @(..)
-  3942:24 l: Loc
-  3943:10 l: Loc
-  3943:19 t: @(..)
-  3944:17 old: @(..)
-  3946:17 none: @(..)
-  3953:9 xoff: @(..)
-  3953:25 l: Loc
-  3954:10 l: Loc
-  3954:19 d: @(..)
-  3961:9 block: @(..)
-  3961:26 k: Nat
-  3961:148 k: Nat
-  3967:9 xbi: @(..)
-  3974:9 xbo: @(..)
-  3974:24 j: Nat
-  3975:10 j: Nat
-  3975:19 d: @(..)
-  3984:9 xv: @(..)
-  3985:87 j: Nat
-  3985:195 l: Loc
-  3986:13 vb: @(..)
-  3986:27 j: Nat
-  3986:126 j: Nat
-  3988:21 e: @(..)
-  3993:21 d: @(..)
-  3998:13 vc: @(..)
-  3998:27 l: Loc
-  3998:128 l: Loc
-  3999:17 member: @(..)
-  4001:21 t: @(..)
-  4005:21 d: @(..)
-  4012:9 xb: @(..)
-  4012:23 k: Nat
-  4012:162 k: Nat
-  4014:17 e: @(..)
-  4018:153 l: Loc
-  4019:17 sizes: @(..)
-  4020:17 outside: @(..)
-  4020:36 l: Loc
-  4021:18 l: Loc
-  4021:27 e2: @(..)
-  4021:55 nc: @(..)
-  4022:25 e3: @(..)
-  4023:25 nc2: @(..)
-  4024:25 m: @(..)
-  4030:17 d: @(..)
-  4032:17 frame: @(..)
-  4032:34 l: Loc
-  4033:18 l: Loc
-  4033:27 e2: @(..)
-  4034:25 e3: @(..)
-  4035:25 away: @(..)
-  4035:60 t: @(..)
-  4036:29 inside: @(..)
-  4044:9 xc: @(..)
-  4044:23 l: Loc
-  4044:109 l: Loc
-  4045:13 member: @(..)
-  4047:17 t: @(..)
-  4048:17 here: @(..)
-  4049:17 bound: @(..)
-  4050:17 old: @(..)
-  4051:17 ok: @(..)
-  4057:17 d: @(..)
-  4062:146 l: Loc
-  4062:231 k: Nat
-  4062:379 l: Loc
-  4067:21 i: Nat
-  4067:29 n: Nat
-  4067:37 p: CellPart
-  4067:50 l: Loc
-  4067:58 t: @(..)
-  4070:9 inside: @(..)
-  4072:9 zero: @(..)
-  4074:9 at: @(..)
-  4079:22 i: Nat
-  4079:30 n: Nat
-  4079:38 p: CellPart
-  4079:51 l: Loc
-  4079:59 d: @(..)
-  4082:9 off: @(..)
-  4082:55 e: @(..)
-  4083:13 no: @(..)
-  4084:13 yes: @(..)
-  4096:21 v: View
-  4096:30 rest: HeapStake
-  4096:47 i: Nat
-  4096:55 n: Nat
-  4096:63 al: Nat
-  4096:72 alt: Nat
-  4097:5 h: @(..)
-  4100:9 p: CellPart
-  4102:10 k: Nat
-  4103:10 l: Loc
-  4103:19 t: @(..)
-  4104:10 l: Loc
-  4104:19 d: @(..)
-  4108:20 v: View
-  4108:29 x: HeapStake
-  4110:19 a: Addr
-  4110:28 n: Nat
-  4110:36 al: Nat
-  4118:26 v: View
-  4118:35 x: HeapStake
-  4118:49 h: @(..)
-  4121:56 l: Loc
-  4121:141 k: Nat
-  4121:195 l: Loc
-  4125:25 v: View
-  4125:34 x: HeapStake
-  4125:48 y: HeapStake
-  4125:62 h: @(..)
-  4132:22 v: View
-  4132:31 x: HeapStake
-  4132:45 i: Nat
-  4132:53 n: Nat
-  4132:61 al: Nat
-  4133:9 h: @(..)
-  4133:34 f: @(..)
-  4143:24 v: View
-  4143:33 x: HeapStake
-  4143:47 i: Nat
-  4143:55 n: Nat
-  4143:63 al: Nat
-  4144:9 h: @(..)
-  4154:24 v: View
-  4154:33 x: HeapStake
-  4154:47 i: Nat
-  4154:55 n: Nat
-  4154:63 al: Nat
-  4155:9 h: @(..)
-  4170:19 a: Loc
-  4170:27 p: CellPart
-  4171:23 _i: Nat
-  4171:57 l: Loc
-  4174:23 a: Loc
-  4174:31 p: CellPart
-  4174:44 i: Nat
-  4179:25 a: Loc
-  4179:33 p: CellPart
-  4179:76 l: Loc
-  4184:22 a: Loc
-  4184:30 p: CellPart
-  4185:37 l: Loc
-  4186:15 l: Loc
-  4187:21 l: Loc
-  4192:23 a: Loc
-  4192:31 p: CellPart
-  4192:44 l: Loc
-  4192:52 d: @(..)
-  4193:37 c: Loc
-  4194:15 c: Loc
-  4195:21 c: Loc
-  4201:16 a: Loc
-  4201:24 p: CellPart
-  4201:37 r: HeapStake
-  4209:21 a: Loc
-  4209:29 p: CellPart
-  4209:42 r: HeapStake
-  4209:56 i: Nat
-  4218:21 a: Loc
-  4218:29 p: CellPart
-  4218:42 r: HeapStake
-  4218:56 l: Loc
-  4218:64 d: @(..)
-  4225:26 sz: Nat
-  4225:35 al: Nat
-  4225:44 r: Option<Rec>
-  4225:60 b: CellPart
-  4229:35 h: @(..)
-  4230:29 sz2: Nat
-  4230:34 al2: Nat
-  4230:39 r2: Option<Rec>
-  4230:47 h: @(..)
-  4231:21 k: @(..)
-  4236:31 h: @(..)
-  4237:21 k: @(..)
-  4249:22 a: Loc
-  4249:30 p: CellPart
-  4249:43 r: HeapStake
-  4249:57 l: Loc
-  4249:65 t: @(..)
-  4249:92 e: @(..)
+  2998:35 h: @(..)
+  2999:25 k: @(..)
+  3005:31 h: @(..)
+  3006:21 k: @(..)
+  3017:22 v: View
+  3017:31 xc: Loc -> CellPart
+  3017:52 jc: Loc -> CellPart
+  3017:73 i: Nat
+  3017:81 a: BlkPart
+  3017:93 b: BlkPart
+  3017:105 hc: @(..)
+  3017:119 l: Loc
+  3021:34 h: @(..)
+  3025:26 n: Nat
+  3025:29 al: Nat
+  3025:33 c: Carve
+  3026:38 h: @(..)
+  3027:25 k: @(..)
+  3031:25 lv: @(..)
+  3032:25 cj: @(..)
+  3033:25 d: @(..)
+  3034:25 cx: @(..)
+  3037:30 n2: Nat
+  3037:34 al2: Nat
+  3037:39 c2: Carve
+  3037:47 h: @(..)
+  3038:25 k: @(..)
+  3043:34 h: @(..)
+  3044:25 k: @(..)
+  3050:30 h: @(..)
+  3051:21 k: @(..)
+  3061:22 v: View
+  3061:31 x: HeapStake
+  3061:45 y: HeapStake
+  3061:59 h: @(..)
+  3062:72 l: Loc
+  3062:157 k: Nat
+  3062:231 l: Loc
+  3063:52 l: Loc
+  3063:137 k: Nat
+  3063:191 l: Loc
+  3064:9 hv: @(..)
+  3065:9 rs: @(..)
+  3065:23 l: Loc
+  3066:9 bs: @(..)
+  3066:23 i: Nat
+  3067:9 cs: @(..)
+  3067:23 l: Loc
+  3068:9 hvx: @(..)
+  3069:9 hc: @(..)
+  3069:23 l: Loc
+  3069:117 l: Loc
+  3073:9 bx: @(..)
+  3073:23 i: Nat
+  3073:68 i: Nat
+  3074:13 b1: @(..)
+  3076:13 d: @(..)
+  3080:9 cx: @(..)
+  3080:23 l: Loc
+  3080:62 l: Loc
+  3081:13 c1: @(..)
+  3083:13 d: @(..)
+  3095:16 i: Nat
+  3095:24 n: Nat
+  3095:32 al: Nat
+  3097:15 j: Nat
+  3098:16 _l: Loc
+  3102:21 i: Nat
+  3102:29 n: Nat
+  3102:37 al: Nat
+  3110:22 i: Nat
+  3110:30 n: Nat
+  3110:38 al: Nat
+  3110:47 j: Nat
+  3110:55 d: @(..)
+  3118:21 i: Nat
+  3118:29 n: Nat
+  3118:37 al: Nat
+  3118:46 l: Loc
+  3125:27 b: BlkPart
+  3129:27 a: BlkPart
+  3130:13 u: @(..)
+  3137:27 b: CellPart
+  3141:27 a: CellPart
+  3142:13 u: @(..)
+  3151:22 r1: Loc -> Option<Rec>
+  3151:46 r2: Loc -> Option<Rec>
+  3151:70 c: Loc -> CellPart
+  3151:90 i: Nat
+  3151:98 n: Nat
+  3151:106 cv: Carve
+  3152:5 er: @(..)
+  3152:19 l: Loc
+  3155:24 h: @(..)
+  3156:17 k: @(..)
+  3157:67 l: Loc
+  3158:67 l: Loc
+  3159:17 all: @(..)
+  3159:32 l: Loc
+  3160:14 l: Loc
+  3160:23 e: @(..)
+  3161:21 e2: @(..)
+  3162:21 a1: @(..)
+  3163:21 m: @(..)
+  3164:21 q1: @(..)
+  3165:21 q: @(..)
+  3172:22 sz: Nat
+  3172:26 count: Nat
+  3172:37 h: @(..)
+  3173:17 k: @(..)
+  3174:101 l: Loc
+  3175:101 l: Loc
+  3176:17 sizes: @(..)
+  3177:17 all: @(..)
+  3177:32 l: Loc
+  3178:17 each: @(..)
+  3178:33 l: Loc
+  3179:18 l: Loc
+  3179:27 e: @(..)
+  3179:54 nc: @(..)
+  3180:25 e2: @(..)
+  3181:25 nc2: @(..)
+  3182:25 a1: @(..)
+  3183:25 a2: @(..)
+  3184:25 m: @(..)
+  3185:25 q1: @(..)
+  3186:25 q: @(..)
+  3197:20 blocks: Nat -> Option<Block>
+  3197:50 l: Loc
+  3197:58 sz: Nat
+  3197:67 e: @(..)
+  3200:6 f: @(..)
+  3201:13 f2: @(..)
+  3204:13 bad: @(..)
+  3209:20 blocks: Nat -> Option<Block>
+  3209:50 i: Nat
+  3209:58 n: Nat
+  3209:66 al: Nat
+  3209:75 e: @(..)
+  3212:6 f: @(..)
+  3213:13 f2: @(..)
+  3216:13 bad: @(..)
+  3222:18 b1: Nat -> Option<Block>
+  3222:44 b2: Nat -> Option<Block>
+  3222:70 i: Nat
+  3222:78 n: Nat
+  3222:86 al: Nat
+  3222:95 e: @(..)
+  3225:6 f: @(..)
+  3226:13 f2: @(..)
+  3234:18 b1: Nat -> Option<Block>
+  3234:44 b2: Nat -> Option<Block>
+  3234:70 l: Loc
+  3234:78 sz: Nat
+  3234:87 e: @(..)
+  3237:6 f: @(..)
+  3238:13 f2: @(..)
+  3247:21 v: View
+  3247:30 i: Nat
+  3247:38 n: Nat
+  3247:46 al: Nat
+  3256:19 v: View
+  3256:28 l: Loc
+  3256:36 p: CellPart
+  3256:49 e: @(..)
+  3260:35 h: @(..)
+  3261:29 sz: Nat
+  3261:33 al: Nat
+  3261:37 s: Option<Rec>
+  3261:44 h: @(..)
+  3262:21 k: @(..)
+  3264:21 f: @(..)
+  3265:21 g: @(..)
+  3266:21 bad: @(..)
+  3269:31 h: @(..)
+  3270:21 k: @(..)
+  3278:20 v: View
+  3278:29 w: View
+  3278:38 l: Loc
+  3278:46 p: CellPart
+  3279:9 eb: @(..)
+  3279:71 er: @(..)
+  3283:35 h: @(..)
+  3287:29 sz: Nat
+  3287:33 al: Nat
+  3287:37 s: Option<Rec>
+  3287:44 h: @(..)
+  3288:21 k: @(..)
+  3291:21 f: @(..)
+  3292:21 r: @(..)
+  3293:21 t: @(..)
+  3294:21 fw: @(..)
+  3298:31 h: @(..)
+  3299:21 k: @(..)
+  3309:19 v: View
+  3309:28 c: Loc -> CellPart
+  3309:48 i: Nat
+  3309:56 p: BlkPart
+  3309:68 e: @(..)
+  3313:34 h: @(..)
+  3314:26 n: Nat
+  3314:29 al: Nat
+  3314:33 cv: Carve
+  3314:41 h: @(..)
+  3315:21 k: @(..)
+  3317:21 f: @(..)
+  3318:21 g: @(..)
+  3319:21 bad: @(..)
+  3322:30 h: @(..)
+  3323:21 k: @(..)
+  3331:20 v: View
+  3331:29 w: View
+  3331:38 c: Loc -> CellPart
+  3331:58 i: Nat
+  3331:66 p: BlkPart
+  3332:9 eb: @(..)
+  3332:49 er: @(..)
+  3332:63 l: Loc
+  3336:34 h: @(..)
+  3340:26 n: Nat
+  3340:29 al: Nat
+  3340:33 cv: Carve
+  3340:41 h: @(..)
+  3341:21 k: @(..)
+  3344:21 f: @(..)
+  3345:21 cr: @(..)
+  3346:21 t: @(..)
+  3347:21 fw: @(..)
+  3348:21 cm: @(..)
+  3349:21 cw: @(..)
+  3352:30 h: @(..)
+  3353:21 k: @(..)
+  3363:21 a: Loc -> Option<Rec>
+  3363:44 b: Loc -> Option<Rec>
+  3363:67 e: @(..)
+  3368:21 a: Option<Rec>
+  3368:37 b: Option<Rec>
+  3368:53 e: @(..)
+  3373:22 a: Mem
+  3373:30 b: Mem
+  3373:38 e: @(..)
+  3378:34 a: T
+  3378:40 b: T
+  3378:46 e: @(..)
+  3384:24 n: Nat
+  3384:32 al: Nat
+  3384:41 c: Carve
+  3386:10 e: @(..)
+  3387:17 k: @(..)
+  3394:19 v: View
+  3394:28 x: HeapStake
+  3394:42 i: Nat
+  3394:50 n: Nat
+  3394:58 al: Nat
+  3395:5 h: @(..)
+  3395:25 f: @(..)
+  3397:52 l: Loc
+  3397:137 k: Nat
+  3397:191 l: Loc
+  3398:121 l: Loc
+  3398:248 k: Nat
+  3398:371 l: Loc
+  3399:9 hv: @(..)
+  3400:9 rs: @(..)
+  3400:23 l: Loc
+  3401:9 bs: @(..)
+  3401:23 j: Nat
+  3402:9 cs: @(..)
+  3402:23 l: Loc
+  3403:9 pointwise: @(..)
+  3403:30 l: Loc
+  3403:94 l: Loc
+  3408:9 xc: @(..)
+  3409:9 vr: @(..)
+  3410:9 rv: @(..)
+  3411:9 xi: @(..)
+  3412:13 b: @(..)
+  3413:13 g: @(..)
+  3416:9 xbi: @(..)
+  3422:9 xbo: @(..)
+  3422:24 j: Nat
+  3422:98 j: Nat
+  3422:107 d: @(..)
+  3423:13 d2: @(..)
+  3429:36 j: Nat
+  3429:97 l: Loc
+  3430:9 vb: @(..)
+  3430:23 j: Nat
+  3431:9 vc: @(..)
+  3431:23 l: Loc
+  3432:9 vx: @(..)
+  3433:64 j: Nat
+  3433:149 l: Loc
+  3435:13 ob: @(..)
+  3435:27 j: Nat
+  3435:103 j: Nat
+  3437:21 e: @(..)
+  3442:21 d: @(..)
+  3443:21 t: @(..)
+  3451:9 orec: @(..)
+  3451:25 l: Loc
+  3452:10 l: Loc
+  3452:19 e: @(..)
+  3453:17 e2: @(..)
+  3456:21 q: @(..)
+  3462:21 d: @(..)
+  3464:21 t: @(..)
+  3469:9 ob: @(..)
+  3469:23 j: Nat
+  3469:137 j: Nat
+  3472:17 e: @(..)
+  3477:17 lv: @(..)
+  3478:76 l: Loc
+  3479:17 cr: @(..)
+  3479:31 l: Loc
+  3480:18 l: Loc
+  3480:27 e2: @(..)
+  3481:25 e3: @(..)
+  3482:25 nb: @(..)
+  3486:25 t: @(..)
+  3487:25 nr: @(..)
+  3488:25 g: @(..)
+  3489:25 cn: @(..)
+  3494:17 d: @(..)
+  3495:17 d2: @(..)
+  3496:17 t: @(..)
+  3498:17 eb0: @(..)
+  3499:17 eb: @(..)
+  3500:17 er: @(..)
+  3500:31 l: Loc
+  3500:115 l: Loc
+  3500:124 q: @(..)
+  3504:17 m: @(..)
+  3510:9 oc: @(..)
+  3510:23 l: Loc
+  3510:107 l: Loc
+  3513:17 q: @(..)
+  3514:17 nb: @(..)
+  3518:17 g: @(..)
+  3523:17 d: @(..)
+  3524:17 eb0: @(..)
+  3525:17 eb: @(..)
+  3526:17 er: @(..)
+  3530:17 m: @(..)
+  3541:25 a: BlkPart
+  3541:37 n: Nat
+  3541:45 al: Nat
+  3541:54 c: Carve
+  3545:34 h: @(..)
+  3546:26 n2: Nat
+  3546:30 al2: Nat
+  3546:35 c2: Carve
+  3546:43 h: @(..)
+  3547:21 k: @(..)
+  3550:21 k2: @(..)
+  3553:30 h: @(..)
+  3554:21 k: @(..)
+  3557:21 k2: @(..)
+  3578:22 v: View
+  3578:31 x: HeapStake
+  3578:45 i: Nat
+  3578:53 n: Nat
+  3578:61 al: Nat
+  3578:70 h: @(..)
+  3581:21 l: Loc
+  3583:100 l: Loc
+  3583:185 k: Nat
+  3583:287 l: Loc
+  3584:9 hv: @(..)
+  3585:9 bs: @(..)
+  3585:23 k: Nat
+  3586:60 j: Nat
+  3586:145 l: Loc
+  3587:9 vb: @(..)
+  3587:23 j: Nat
+  3588:9 ji: @(..)
+  3593:9 v1: @(..)
+  3594:9 b1: @(..)
+  3596:9 t: @(..)
+  3597:9 xi: @(..)
+  3601:9 lv: @(..)
+  3602:9 cr: @(..)
+  3603:92 l: Loc
+  3604:9 all: @(..)
+  3604:24 l: Loc
+  3605:9 ox: @(..)
+  3605:23 l: Loc
+  3606:10 l: Loc
+  3606:19 e: @(..)
+  3607:17 e2: @(..)
+  3608:17 a1: @(..)
+  3609:17 m: @(..)
+  3610:17 q: @(..)
+  3612:17 w: @(..)
+  3614:17 xn: @(..)
+  3621:21 v: View
+  3621:30 x: HeapStake
+  3621:44 i: Nat
+  3621:52 n: Nat
+  3621:60 al: Nat
+  3621:69 h: @(..)
+  3622:9 parts: @(..)
+  3624:21 l: Loc
+  3625:9 xi: @(..)
+  3626:9 inb: @(..)
+  3626:24 l: Loc
+  3627:9 hx: @(..)
+  3628:52 l: Loc
+  3628:137 k: Nat
+  3628:191 l: Loc
+  3629:67 l: Loc
+  3629:182 k: Nat
+  3629:251 l: Loc
+  3630:9 hv: @(..)
+  3631:9 rs: @(..)
+  3631:23 l: Loc
+  3632:9 bs: @(..)
+  3632:23 k: Nat
+  3633:9 cs: @(..)
+  3633:23 l: Loc
+  3634:9 orec: @(..)
+  3634:25 l: Loc
+  3635:10 l: Loc
+  3635:19 e: @(..)
+  3636:17 e2: @(..)
+  3639:21 q: @(..)
+  3642:21 d: @(..)
+  3643:21 d2: @(..)
+  3646:21 t: @(..)
+  3647:21 nr: @(..)
+  3652:9 ob: @(..)
+  3652:23 k: Nat
+  3652:83 k: Nat
+  3654:17 e: @(..)
+  3660:17 d: @(..)
+  3661:17 eb0: @(..)
+  3662:17 eb: @(..)
+  3663:17 er: @(..)
+  3663:31 l: Loc
+  3663:109 l: Loc
+  3663:118 q: @(..)
+  3664:21 q2: @(..)
+  3665:21 dl: @(..)
+  3669:21 r0: @(..)
+  3672:17 m: @(..)
+  3677:9 oc: @(..)
+  3677:23 l: Loc
+  3677:77 l: Loc
+  3679:17 q: @(..)
+  3680:17 a1: @(..)
+  3681:17 m: @(..)
+  3682:17 xn: @(..)
+  3687:17 d: @(..)
+  3688:17 d2: @(..)
+  3689:17 eb0: @(..)
+  3690:17 eb: @(..)
+  3691:17 r0: @(..)
+  3692:17 er: @(..)
+  3693:17 m: @(..)
+  3702:18 o: Option<Block>
+  3702:36 n: Nat
+  3702:44 al: Nat
+  3703:34 b: Block
+  3706:22 b: Block
+  3706:29 h: @(..)
+  3707:26 h: @(..)
+  3708:17 k: @(..)
+  3715:21 v: View
+  3715:30 x: HeapStake
+  3715:44 i: Nat
+  3715:52 n: Nat
+  3715:60 al: Nat
+  3715:69 h: @(..)
+  3718:9 parts: @(..)
+  3720:21 l: Loc
+  3721:9 lv: @(..)
+  3723:9 s: @(..)
+  3723:50 b: Block
+  3730:80 l: Loc
+  3730:193 k: Nat
+  3730:275 l: Loc
+  3731:9 a1: @(..)
+  3732:9 a2: @(..)
+  3732:23 l: Loc
+  3733:10 l: Loc
+  3733:19 e: @(..)
+  3737:9 a3: @(..)
+  3737:23 k: Nat
+  3737:96 k: Nat
+  3743:9 a4: @(..)
+  3743:23 l: Loc
+  3743:83 l: Loc
+  3754:22 x: HeapStake
+  3754:36 y: HeapStake
+  3762:23 x: HeapStake
+  3773:17 i: Nat
+  3773:25 n: Nat
+  3773:33 al: Nat
+  3773:42 sz: Nat
+  3773:51 cnt: Nat
+  3775:15 j: Nat
+  3776:16 _l: Loc
+  3780:22 i: Nat
+  3780:30 n: Nat
+  3780:38 al: Nat
+  3780:47 sz: Nat
+  3780:56 cnt: Nat
+  3788:23 i: Nat
+  3788:31 n: Nat
+  3788:39 al: Nat
+  3788:48 sz: Nat
+  3788:57 cnt: Nat
+  3788:67 j: Nat
+  3788:75 d: @(..)
+  3796:22 i: Nat
+  3796:30 n: Nat
+  3796:38 al: Nat
+  3796:47 sz: Nat
+  3796:56 cnt: Nat
+  3796:66 l: Loc
+  3804:24 n: Nat
+  3804:32 al: Nat
+  3804:41 c: Carve
+  3804:51 b: BlkPart
+  3808:34 h: @(..)
+  3809:26 n2: Nat
+  3809:30 al2: Nat
+  3809:35 c2: Carve
+  3809:43 h: @(..)
+  3810:21 k: @(..)
+  3815:30 h: @(..)
+  3816:21 k: @(..)
+  3827:22 recs: Loc -> Option<Rec>
+  3827:48 c0: Loc -> CellPart
+  3827:69 c1: Loc -> CellPart
+  3827:90 k: Nat
+  3827:98 n: Nat
+  3827:106 c: Carve
+  3828:5 hl: @(..)
+  3828:19 l: Loc
+  3832:24 h: @(..)
+  3833:17 h2: @(..)
+  3834:70 l: Loc
+  3835:70 l: Loc
+  3836:17 all: @(..)
+  3836:32 l: Loc
+  3837:14 l: Loc
+  3837:23 e: @(..)
+  3838:21 e2: @(..)
+  3839:21 m: @(..)
+  3844:22 z: Nat
+  3844:25 count: Nat
+  3844:36 h: @(..)
+  3845:17 h2: @(..)
+  3846:102 l: Loc
+  3847:102 l: Loc
+  3848:17 sizes: @(..)
+  3849:17 all: @(..)
+  3849:32 l: Loc
+  3850:17 each: @(..)
+  3850:33 l: Loc
+  3851:18 l: Loc
+  3851:27 e: @(..)
+  3851:54 nc: @(..)
+  3852:25 e2: @(..)
+  3853:25 nc2: @(..)
+  3854:25 m: @(..)
+  3864:20 v: View
+  3864:29 c0: Loc -> CellPart
+  3864:50 c1: Loc -> CellPart
+  3864:71 k: Nat
+  3864:79 p: BlkPart
+  3865:5 hl: @(..)
+  3865:19 l: Loc
+  3869:30 h: @(..)
+  3873:22 n: Nat
+  3873:25 al2: Nat
+  3873:30 c: Carve
+  3873:37 h: @(..)
+  3874:17 h2: @(..)
+  3877:17 cv: @(..)
+  3878:17 cw: @(..)
+  3881:26 h: @(..)
+  3882:17 h2: @(..)
+  3890:23 ob: Option<Block>
+  3890:42 n: Nat
+  3890:50 al: Nat
+  3890:59 off: Nat
+  3890:69 sz: Nat
+  3890:78 bound: @(..)
+  3891:35 b: Block
+  3892:38 b: Block
+  3895:22 bk: Block
+  3895:30 f: @(..)
+  3896:17 f2: @(..)
+  3897:17 g: @(..)
+  3900:26 f: @(..)
+  3901:17 f2: @(..)
+  3907:20 blocks: Nat -> Option<Block>
+  3907:50 i: Nat
+  3907:58 n: Nat
+  3907:66 al: Nat
+  3907:75 l: Loc
+  3908:5 b: @(..)
+  3908:31 sz: Nat
+  3908:40 bound: @(..)
+  3908:74 h: @(..)
+  3911:9 h2: @(..)
+  3920:17 v: View
+  3920:26 rest: HeapStake
+  3920:43 i: Nat
+  3920:51 n: Nat
+  3920:59 al: Nat
+  3920:68 alt: Nat
+  3921:5 sz: Nat
+  3921:14 cnt: Nat
+  3921:24 r: HeapStake
+  3921:38 fits: @(..)
+  3922:5 blocks: @(..)
+  3922:23 k: Nat
+  3923:5 hit: @(..)
+  3923:20 l: Loc
+  3924:5 miss: @(..)
+  3924:21 l: Loc
+  3925:5 h: @(..)
+  3928:9 h2: @(..)
+  3929:106 l: Loc
+  3929:191 k: Nat
+  3929:299 l: Loc
+  3930:9 vo: @(..)
+  3931:9 oo: @(..)
+  3931:23 l: Loc
+  3932:9 bo: @(..)
+  3932:23 k: Nat
+  3933:9 co: @(..)
+  3933:23 l: Loc
+  3934:63 j: Nat
+  3934:151 l: Loc
+  3935:9 vbo: @(..)
+  3935:24 j: Nat
+  3936:9 vco: @(..)
+  3936:24 l: Loc
+  3938:9 ob: @(..)
+  3943:9 vi: @(..)
+  3944:9 vi2: @(..)
+  3948:9 ri: @(..)
+  3949:9 oi: @(..)
+  3955:9 bi: @(..)
+  3956:13 b1: @(..)
+  3961:9 live: @(..)
+  3962:9 raw0: @(..)
+  3963:95 l: Loc
+  3964:9 raw: @(..)
+  3964:24 l: Loc
+  3966:9 oc: @(..)
+  3966:23 l: Loc
+  3966:93 l: Loc
+  3971:9 sc: @(..)
+  3971:23 l: Loc
+  3971:103 l: Loc
+  3976:9 xat: @(..)
+  3976:24 l: Loc
+  3977:10 l: Loc
+  3977:19 t: @(..)
+  3978:17 old: @(..)
+  3980:17 none: @(..)
+  3987:9 xoff: @(..)
+  3987:25 l: Loc
+  3988:10 l: Loc
+  3988:19 d: @(..)
+  3995:9 block: @(..)
+  3995:26 k: Nat
+  3995:148 k: Nat
+  4001:9 xbi: @(..)
+  4008:9 xbo: @(..)
+  4008:24 j: Nat
+  4009:10 j: Nat
+  4009:19 d: @(..)
+  4018:9 xv: @(..)
+  4019:87 j: Nat
+  4019:195 l: Loc
+  4020:13 vb: @(..)
+  4020:27 j: Nat
+  4020:126 j: Nat
+  4022:21 e: @(..)
+  4027:21 d: @(..)
+  4032:13 vc: @(..)
+  4032:27 l: Loc
+  4032:128 l: Loc
+  4033:17 member: @(..)
+  4035:21 t: @(..)
+  4039:21 d: @(..)
+  4046:9 xb: @(..)
+  4046:23 k: Nat
+  4046:162 k: Nat
+  4048:17 e: @(..)
+  4052:153 l: Loc
+  4053:17 sizes: @(..)
+  4054:17 outside: @(..)
+  4054:36 l: Loc
+  4055:18 l: Loc
+  4055:27 e2: @(..)
+  4055:55 nc: @(..)
+  4056:25 e3: @(..)
+  4057:25 nc2: @(..)
+  4058:25 m: @(..)
+  4064:17 d: @(..)
+  4066:17 frame: @(..)
+  4066:34 l: Loc
+  4067:18 l: Loc
+  4067:27 e2: @(..)
+  4068:25 e3: @(..)
+  4069:25 away: @(..)
+  4069:60 t: @(..)
+  4070:29 inside: @(..)
+  4078:9 xc: @(..)
+  4078:23 l: Loc
+  4078:109 l: Loc
+  4079:13 member: @(..)
+  4081:17 t: @(..)
+  4082:17 here: @(..)
+  4083:17 bound: @(..)
+  4084:17 old: @(..)
+  4085:17 ok: @(..)
+  4091:17 d: @(..)
+  4096:146 l: Loc
+  4096:231 k: Nat
+  4096:379 l: Loc
+  4101:21 i: Nat
+  4101:29 n: Nat
+  4101:37 p: CellPart
+  4101:50 l: Loc
+  4101:58 t: @(..)
+  4104:9 inside: @(..)
+  4106:9 zero: @(..)
+  4108:9 at: @(..)
+  4113:22 i: Nat
+  4113:30 n: Nat
+  4113:38 p: CellPart
+  4113:51 l: Loc
+  4113:59 d: @(..)
+  4116:9 off: @(..)
+  4116:55 e: @(..)
+  4117:13 no: @(..)
+  4118:13 yes: @(..)
+  4130:21 v: View
+  4130:30 rest: HeapStake
+  4130:47 i: Nat
+  4130:55 n: Nat
+  4130:63 al: Nat
+  4130:72 alt: Nat
+  4131:5 h: @(..)
+  4134:9 p: CellPart
+  4136:10 k: Nat
+  4137:10 l: Loc
+  4137:19 t: @(..)
+  4138:10 l: Loc
+  4138:19 d: @(..)
+  4142:20 v: View
+  4142:29 x: HeapStake
+  4144:19 a: Addr
+  4144:28 n: Nat
+  4144:36 al: Nat
+  4152:26 v: View
+  4152:35 x: HeapStake
+  4152:49 h: @(..)
+  4155:56 l: Loc
+  4155:141 k: Nat
+  4155:195 l: Loc
+  4159:25 v: View
+  4159:34 x: HeapStake
+  4159:48 y: HeapStake
+  4159:62 h: @(..)
+  4166:22 v: View
+  4166:31 x: HeapStake
+  4166:45 i: Nat
+  4166:53 n: Nat
+  4166:61 al: Nat
+  4167:9 h: @(..)
+  4167:34 f: @(..)
+  4177:24 v: View
+  4177:33 x: HeapStake
+  4177:47 i: Nat
+  4177:55 n: Nat
+  4177:63 al: Nat
+  4178:9 h: @(..)
+  4188:24 v: View
+  4188:33 x: HeapStake
+  4188:47 i: Nat
+  4188:55 n: Nat
+  4188:63 al: Nat
+  4189:9 h: @(..)
+  4204:19 a: Loc
+  4204:27 p: CellPart
+  4205:23 _i: Nat
+  4205:57 l: Loc
+  4208:23 a: Loc
+  4208:31 p: CellPart
+  4208:44 i: Nat
+  4213:25 a: Loc
+  4213:33 p: CellPart
+  4213:76 l: Loc
+  4218:22 a: Loc
+  4218:30 p: CellPart
+  4219:37 l: Loc
+  4220:15 l: Loc
+  4221:21 l: Loc
+  4226:23 a: Loc
+  4226:31 p: CellPart
+  4226:44 l: Loc
+  4226:52 d: @(..)
+  4227:37 c: Loc
+  4228:15 c: Loc
+  4229:21 c: Loc
+  4235:16 a: Loc
+  4235:24 p: CellPart
+  4235:37 r: HeapStake
+  4243:21 a: Loc
+  4243:29 p: CellPart
+  4243:42 r: HeapStake
+  4243:56 i: Nat
+  4252:21 a: Loc
+  4252:29 p: CellPart
+  4252:42 r: HeapStake
+  4252:56 l: Loc
+  4252:64 d: @(..)
   4259:26 sz: Nat
   4259:35 al: Nat
-  4259:44 q: Option<Rec>
-  4261:10 e: @(..)
-  4267:10 e: @(..)
-  4271:23 a: Loc
-  4271:31 sz: Nat
-  4271:40 al: Nat
-  4271:49 s0: Option<Rec>
-  4271:66 rest: HeapStake
-  4271:83 v: @(..)
-  4274:92 i: Nat
-  4274:205 l: Loc
-  4275:13 vc: @(..)
-  4275:27 l: Loc
-  4276:13 va: @(..)
-  4278:13 w: @(..)
-  4284:23 a: Loc
-  4284:31 p: CellPart
-  4284:44 q: CellPart
-  4284:57 rest: HeapStake
-  4284:74 l: Loc
-  4284:82 d: @(..)
-  4293:23 a: Loc
-  4293:31 p: CellPart
-  4293:44 q: CellPart
-  4293:57 rest: HeapStake
-  4293:74 k: Nat
-  4302:18 f: Loc -> CellPart
-  4302:38 a: Loc
-  4302:46 l: Loc
-  4302:54 t: @(..)
-  4302:81 x: CellPart
-  4302:94 h: @(..)
-  4309:20 v: View
-  4309:29 w: View
-  4309:38 l: Loc
-  4309:46 q: CellPart
-  4309:59 eb: @(..)
-  4309:89 el: @(..)
-  4313:31 h: @(..)
-  4317:25 z: Nat
-  4317:28 al2: Nat
-  4317:33 r2: Option<Rec>
-  4317:41 h: @(..)
-  4318:17 k: @(..)
-  4325:27 h: @(..)
-  4326:17 k: @(..)
-  4336:21 v: View
-  4336:30 w: View
-  4336:39 c0: Loc -> CellPart
-  4336:60 c1: Loc -> CellPart
-  4336:81 a: Loc
-  4336:89 x: CellPart
-  4336:102 k: Nat
-  4336:110 n: Nat
-  4336:118 c: Carve
-  4337:5 hx: @(..)
-  4337:37 ha: @(..)
-  4338:5 er: @(..)
-  4338:19 l: Loc
-  4339:5 hl: @(..)
-  4339:19 l: Loc
-  4343:24 h: @(..)
-  4344:17 h2: @(..)
-  4345:72 l: Loc
-  4346:72 l: Loc
-  4347:17 all: @(..)
-  4347:33 l: Loc
-  4348:14 l: Loc
-  4348:23 e: @(..)
-  4349:21 e2: @(..)
-  4350:21 m: @(..)
-  4352:25 t: @(..)
-  4353:25 y: @(..)
-  4354:25 q: @(..)
-  4358:25 d: @(..)
-  4367:22 z: Nat
-  4367:25 count: Nat
-  4367:36 h: @(..)
-  4368:17 h2: @(..)
-  4369:104 l: Loc
-  4370:104 l: Loc
-  4371:17 sizes: @(..)
-  4372:17 all: @(..)
-  4372:32 l: Loc
-  4373:17 each: @(..)
-  4373:33 l: Loc
-  4374:18 l: Loc
-  4374:27 e: @(..)
-  4374:54 nc: @(..)
-  4375:25 e2: @(..)
-  4376:25 nc2: @(..)
-  4377:25 m: @(..)
-  4379:29 t: @(..)
-  4380:29 y: @(..)
-  4381:29 q: @(..)
-  4385:29 d: @(..)
-  4400:19 v: View
-  4400:28 w: View
-  4400:37 c0: Loc -> CellPart
-  4400:58 c1: Loc -> CellPart
-  4400:79 a: Loc
-  4400:87 x: CellPart
-  4400:100 k: Nat
-  4400:108 p: BlkPart
-  4401:5 hx: @(..)
-  4401:37 ha: @(..)
-  4401:57 eb: @(..)
-  4402:5 er: @(..)
-  4402:19 l: Loc
-  4403:5 hl: @(..)
-  4403:19 l: Loc
-  4407:30 h: @(..)
-  4411:22 n: Nat
-  4411:25 al2: Nat
-  4411:30 c: Carve
-  4411:37 h: @(..)
-  4412:17 h2: @(..)
-  4416:17 cv: @(..)
-  4417:17 cw: @(..)
-  4420:26 h: @(..)
-  4421:17 h2: @(..)
-  4430:21 v: View
-  4430:30 w: View
-  4430:39 a: Loc
-  4430:47 sz: Nat
-  4430:56 al: Nat
-  4430:65 s0: Option<Rec>
-  4430:82 s1: Option<Rec>
-  4430:99 rest: HeapStake
-  4431:5 hb: @(..)
-  4432:5 eb: @(..)
-  4433:5 er: @(..)
-  4433:19 l: Loc
-  4434:5 ea: @(..)
-  4437:9 hb2: @(..)
-  4438:156 l: Loc
-  4438:241 k: Nat
-  4438:399 l: Loc
-  4439:9 v0: @(..)
-  4440:9 o0: @(..)
-  4440:23 l: Loc
-  4441:9 b0: @(..)
-  4441:23 k: Nat
-  4442:9 c0: @(..)
-  4442:23 l: Loc
-  4443:9 ra: @(..)
-  4444:9 j0a: @(..)
-  4445:9 j1a: @(..)
-  4446:9 hl: @(..)
-  4446:23 l: Loc
-  4447:10 l: Loc
-  4447:19 d: @(..)
-  4448:9 hx: @(..)
-  4448:69 e: @(..)
-  4450:9 ca: @(..)
-  4451:9 fa: @(..)
-  4456:156 l: Loc
-  4456:241 k: Nat
-  4456:399 l: Loc
-  4458:9 gv: @(..)
-  4459:92 i: Nat
-  4459:205 l: Loc
-  4460:92 i: Nat
-  4460:205 l: Loc
-  4461:13 vb: @(..)
-  4461:27 i: Nat
-  4462:13 vc: @(..)
-  4462:27 l: Loc
-  4463:13 pb: @(..)
-  4463:27 i: Nat
-  4463:131 i: Nat
-  4467:13 pc: @(..)
-  4467:27 l: Loc
-  4467:133 l: Loc
-  4469:21 t: @(..)
-  4473:21 d: @(..)
-  4481:9 go: @(..)
-  4481:23 l: Loc
-  4482:10 l: Loc
-  4482:19 e: @(..)
-  4483:17 e2: @(..)
-  4486:21 t: @(..)
-  4487:21 z: @(..)
-  4490:21 d: @(..)
-  4493:21 n0: @(..)
-  4499:9 gb: @(..)
-  4499:23 k: Nat
-  4499:172 k: Nat
-  4504:9 gc: @(..)
-  4504:23 l: Loc
-  4504:114 l: Loc
-  4506:17 t: @(..)
-  4509:17 d: @(..)
-  4519:20 v: View
-  4519:29 w: View
-  4519:38 a: Loc
-  4519:46 l: Loc
-  4519:54 t: @(..)
-  4519:81 sz: Nat
-  4519:90 al: Nat
-  4519:99 s1: Option<Rec>
-  4520:5 c1: Loc -> CellPart
-  4520:26 j1a: @(..)
-  4521:5 eb: @(..)
-  4521:35 ea: @(..)
-  4521:62 fa: @(..)
-  4532:23 bl: Nat -> Option<Block>
-  4532:49 a: Loc
-  4532:57 l: Loc
-  4532:65 sz: Nat
-  4532:74 t: @(..)
-  4533:5 f: @(..)
-  4533:31 e: @(..)
-  4535:9 e2: @(..)
-  4536:9 f2: @(..)
-  4542:21 v: View
-  4542:30 a: Loc
-  4542:38 sz: Nat
-  4542:47 al: Nat
-  4542:56 s0: Option<Rec>
-  4542:73 rest: HeapStake
-  4542:90 hb: @(..)
-  4545:9 hb2: @(..)
-  4546:156 l: Loc
-  4546:241 k: Nat
-  4546:399 l: Loc
-  4547:9 v0: @(..)
-  4548:9 c0: @(..)
-  4548:23 l: Loc
-  4549:9 ra: @(..)
-  4550:9 j0a: @(..)
-  4551:9 ca: @(..)
-  4558:19 m: Mem
-  4558:27 t: TypeId
-  4558:38 a: Loc
-  4558:46 sz: Nat
-  4558:55 g: @(..)
-  4558:91 f: @(..)
-  4561:9 f2: @(..)
-  4562:105 b: Block
-  4563:95 b: Block
-  4569:24 m: Mem
-  4569:32 a: Loc
-  4569:40 sz: Nat
-  4569:49 ob: Option<Block>
-  4570:75 b: Block
-  4573:22 b: Block
-  4573:29 e: @(..)
-  4573:86 k: @(..)
-  4574:17 e2: @(..)
-  4575:17 k2: @(..)
-  4576:17 lv: @(..)
-  4579:26 e: @(..)
-  4579:80 k: @(..)
-  4580:17 k2: @(..)
-  4586:21 m: Mem
-  4586:29 a: Loc
-  4586:37 sz: Nat
-  4586:46 f: @(..)
-  4587:9 f2: @(..)
-  4588:95 b: Block
-  4593:19 x: Mem
-  4593:27 y: Mem
-  4593:35 e: @(..)
-  4594:9 k: @(..)
-  4603:18 o: Option<Mem>
-  4603:34 d: Mem
-  4605:22 z: Mem
-  4611:23 v: View
-  4611:32 x: HeapStake
-  4617:49 m: Mem
-  4617:57 m2: Mem
-  4617:66 a: Loc
-  4617:74 sz: Nat
-  4617:83 al: Nat
-  4617:92 v: T
-  4617:98 cp: bool
-  4617:108 rest: HeapStake
-  4618:9 g: @(..)
-  4619:9 hv: @(..)
-  4620:9 st: @(..)
-  4621:9 e: @(..)
-  4624:13 e2: @(..)
-  4626:13 q: @(..)
-  4630:13 er: @(..)
-  4630:27 l: Loc
-  4631:14 l: Loc
-  4631:23 d: @(..)
-  4639:49 a: Loc
-  4639:57 sz: Nat
-  4639:66 al: Nat
-  4639:75 v: T
-  4639:81 cp: bool
-  4639:91 m: Mem
-  4639:99 rest: HeapStake
-  4640:9 h: @(..)
-  4643:24 m2: Mem
-  4645:13 h2: @(..)
-  4648:13 cf: @(..)
-  4649:13 fa: @(..)
-  4650:13 ra: @(..)
-  4652:17 g: @(..)
-  4653:17 al1: @(..)
-  4655:17 st: @(..)
-  4656:17 some: @(..)
-  4660:17 post: @(..)
-  4660:33 m2: Mem
-  4661:18 m2: Mem
-  4661:28 e: @(..)
-  4664:17 d: @(..)
-  4665:17 n: @(..)
-  4666:17 z: @(..)
-  4672:45 a: Loc
-  4672:53 sz: Nat
-  4672:62 al: Nat
-  4672:71 v: T
-  4672:77 cp: bool
-  4676:14 m: Mem
-  4676:23 rest: HeapStake
-  4676:41 h: @(..)
-  4682:48 a: Loc
-  4682:56 sz: Nat
-  4682:65 al: Nat
-  4682:74 v: T
-  4682:80 cp: bool
-  4682:90 m: Mem
-  4682:98 rest: HeapStake
-  4683:9 h: @(..)
-  4688:13 h2: @(..)
-  4691:13 cf: @(..)
-  4692:13 fa: @(..)
-  4693:13 ra: @(..)
-  4695:17 g: @(..)
-  4696:17 al1: @(..)
-  4698:17 st: @(..)
-  4701:17 er: @(..)
-  4701:31 l: Loc
-  4702:18 l: Loc
-  4702:27 d: @(..)
-  4703:17 b: @(..)
-  4707:17 d: @(..)
-  4708:17 n: @(..)
-  4709:17 z: @(..)
-  4715:44 a: Loc
-  4715:52 sz: Nat
-  4715:61 al: Nat
-  4715:70 v: T
-  4715:76 cp: bool
-  4719:14 m: Mem
-  4719:23 rest: HeapStake
-  4719:41 h: @(..)
-  4726:25 i: Nat
-  4726:33 n: Nat
-  4726:41 al: Nat
-  4726:50 alt: Nat
-  4732:6 v: View
-  4732:16 rest: HeapStake
-  4732:34 h: @(..)
-  4733:13 g: @(..)
-  4735:13 g2: @(..)
-  4747:42 a: Loc
-  4747:50 i: Nat
-  4747:58 n: Nat
-  4747:66 al: Nat
-  4747:75 count: Nat
-  4747:87 slots: List<Snap<Slot<T>>>
-  4748:5 base: @(..)
-  4748:38 size: @(..)
-  4749:5 length: @(..)
-  4749:38 empty: @(..)
-  4752:9 fits: @(..)
-  4758:9 r: HeapStake
-  4759:9 token: HeapStake
-  4761:10 v: View
-  4761:20 rest: HeapStake
-  4761:38 h: @(..)
-  4762:17 new_books: @(..)
-  4764:22 k: Nat
-  4765:22 l: Loc
-  4765:31 inside: @(..)
-  4766:22 l: Loc
-  4766:31 outside: @(..)
-  4768:17 joined: @(..)
-  4777:19 v: View
-  4777:28 rest: HeapStake
-  4777:45 i: Nat
-  4777:53 n: Nat
-  4777:61 al: Nat
-  4777:70 alt: Nat
-  4778:5 sz: Nat
-  4778:14 cnt: Nat
-  4778:24 r: HeapStake
-  4779:5 blocks: @(..)
-  4779:23 k: Nat
-  4780:5 hit: @(..)
-  4780:20 l: Loc
-  4781:5 miss: @(..)
-  4781:21 l: Loc
-  4782:5 h: @(..)
-  4785:9 h2: @(..)
-  4786:146 l: Loc
-  4786:231 k: Nat
-  4786:379 l: Loc
-  4787:9 vn: @(..)
-  4788:9 oo: @(..)
-  4788:23 l: Loc
-  4789:9 bn: @(..)
-  4789:23 k: Nat
-  4790:9 cn: @(..)
-  4790:23 l: Loc
-  4791:9 sc: @(..)
-  4791:23 l: Loc
-  4791:103 l: Loc
-  4796:9 oc: @(..)
-  4796:23 l: Loc
-  4796:93 l: Loc
-  4801:83 j: Nat
-  4801:191 l: Loc
-  4802:9 vbn: @(..)
-  4802:24 j: Nat
-  4803:9 vcn: @(..)
-  4803:24 l: Loc
-  4804:9 block: @(..)
-  4804:26 k: Nat
-  4804:148 k: Nat
-  4810:9 nb: @(..)
-  4816:9 vi: @(..)
-  4817:9 vi2: @(..)
-  4821:9 ri: @(..)
-  4822:9 xbi: @(..)
-  4827:9 obi: @(..)
-  4833:9 xbo: @(..)
-  4833:24 j: Nat
-  4834:10 j: Nat
-  4834:19 d: @(..)
-  4843:9 bi: @(..)
-  4844:13 b1: @(..)
-  4849:9 live: @(..)
-  4850:9 cut0: @(..)
-  4851:145 l: Loc
-  4852:9 outside: @(..)
-  4852:28 l: Loc
-  4854:9 alone: @(..)
-  4854:26 l: Loc
-  4855:10 l: Loc
-  4855:19 t: @(..)
-  4856:17 valid: @(..)
-  4861:9 oat: @(..)
-  4861:24 l: Loc
-  4862:10 l: Loc
-  4862:19 t: @(..)
-  4867:9 nr: @(..)
-  4867:23 l: Loc
-  4868:10 l: Loc
-  4868:19 t: @(..)
-  4869:17 ok: @(..)
-  4878:9 xoff: @(..)
-  4878:25 l: Loc
-  4879:10 l: Loc
-  4879:19 d: @(..)
-  4887:9 ov: @(..)
-  4888:67 j: Nat
-  4888:155 l: Loc
-  4889:13 vb: @(..)
-  4889:27 j: Nat
-  4889:106 j: Nat
-  4891:21 e: @(..)
-  4896:21 d: @(..)
-  4901:13 vc: @(..)
-  4901:27 l: Loc
-  4901:108 l: Loc
-  4902:17 member: @(..)
-  4904:21 t: @(..)
-  4908:21 d: @(..)
-  4915:9 ob: @(..)
-  4915:23 k: Nat
-  4915:122 k: Nat
-  4917:17 e: @(..)
-  4921:103 l: Loc
-  4922:17 raw: @(..)
-  4922:32 l: Loc
-  4923:18 l: Loc
-  4923:27 e2: @(..)
-  4924:25 e3: @(..)
-  4925:25 member: @(..)
-  4927:29 t: @(..)
-  4929:29 clear: @(..)
-  4932:29 d: @(..)
-  4933:29 m: @(..)
-  4940:17 d: @(..)
-  4942:17 frame: @(..)
-  4942:34 l: Loc
-  4943:18 l: Loc
-  4943:27 e2: @(..)
-  4944:25 e3: @(..)
-  4945:25 away: @(..)
-  4945:60 t: @(..)
-  4946:29 inside: @(..)
-  4954:9 oc2: @(..)
-  4954:24 l: Loc
-  4954:90 l: Loc
-  4955:13 member: @(..)
-  4957:17 t: @(..)
-  4962:17 d: @(..)
-  4967:106 l: Loc
-  4967:191 k: Nat
-  4967:299 l: Loc
-  4971:23 v: View
-  4971:32 rest: HeapStake
-  4971:49 i: Nat
-  4971:57 n: Nat
-  4971:65 al: Nat
-  4971:74 alt: Nat
-  4972:5 h: @(..)
-  4975:9 p: CellPart
-  4977:10 k: Nat
-  4978:10 l: Loc
-  4978:19 t: @(..)
-  4979:10 l: Loc
-  4979:19 d: @(..)
-  4984:44 j: HeapStake
-  4984:58 a: Loc
-  4984:66 i: Nat
-  4984:74 n: Nat
-  4984:82 al: Nat
-  4984:91 sz: Nat
-  4984:100 cnt: Nat
-  4985:5 count: Nat
-  4985:17 slots: List<Snap<Slot<T>>>
-  4985:45 base: @(..)
-  4985:78 size: @(..)
-  4986:5 number: @(..)
-  4986:31 length: @(..)
-  4986:64 empty: @(..)
-  4987:5 joined: @(..)
-  4998:9 r: HeapStake
-  4999:9 token: HeapStake
-  5001:10 v: View
-  5001:20 rest: HeapStake
-  5001:38 h: @(..)
-  5002:17 books: @(..)
-  5005:18 k: Nat
-  5006:18 l: Loc
-  5006:27 inside: @(..)
-  5007:18 l: Loc
-  5007:27 outside: @(..)
-  5012:25 j: HeapStake
-  5012:39 i: Nat
-  5012:47 n: Nat
-  5012:55 al: Nat
-  5012:64 alt: Nat
-  5013:5 h: @(..)
-  5020:27 i: Nat
-  5020:35 n: Nat
-  5020:43 al: Nat
-  5020:52 alt: Nat
-  5021:140 v: View
-  5021:150 rest: HeapStake
-  5021:168 h: @(..)
-  5022:13 h2: @(..)
-  5031:22 a: Loc
-  5031:30 sz: Nat
-  5031:39 al: Nat
-  5031:48 rec: Option<Rec>
-  5034:9 x: HeapStake
-  5035:38 v: View
-  5035:48 rest: HeapStake
-  5036:10 h: @(..)
-  5037:17 books: @(..)
-  5044:17 facts: @(..)
-  5045:17 fits: @(..)
-  5046:17 extent: @(..)
-  5051:35 a: Loc
-  5051:43 s: Snap<Slot<T>>
-  5058:36 a: Loc
-  5058:44 left: List<Snap<Slot<T>>>
-  5058:71 s: Snap<Slot<T>>
-  5058:89 right: List<Snap<Slot<T>>>
-  5061:9 b: Loc
-  5068:38 a: Loc
-  5068:46 slots: List<Snap<Slot<T>>>
-  5068:74 i: Nat
-  5068:82 bound: @(..)
-  5071:9 left: List<Snap<Slot<T>>>
-  5072:9 right: List<Snap<Slot<T>>>
-  5073:9 s: Snap<Slot<T>>
-  5074:9 length: @(..)
-  5075:9 shape: @(..)
-  5083:24 self: Snap<Grants<T, a, n, f>>
-  5083:42 i: Nat
-  5083:50 bound: @(..)
-  5092:20 i: Nat
-  5092:28 n: Nat
-  5092:36 al: Nat
-  5093:9 x: HeapStake
-  5094:43 v: View
-  5094:53 rest: HeapStake
-  5095:10 h: @(..)
-  5096:17 books: @(..)
-  5103:17 parts: @(..)
-  5104:17 clean: @(..)
-  5104:34 l: Loc
-  5106:14 l: Loc
-  5106:23 same: @(..)
-  5107:21 both: @(..)
-  5108:21 empty: @(..)
-  5109:21 unrolled: @(..)
-  5147:21 self: Snap<Receipt<a, n>>
-  5147:39 h: @(..)
-  5156:17 size: usize
-  5156:30 align: usize
-  5157:5 a: Loc
-  5157:13 n: Nat
-  5157:21 raw: Raw<a, n>
-  5158:5 h: @(..)
-  5164:15 a: Loc
-  5164:18 n: Nat
-  5164:21 al: Nat
-  5164:25 ptr: Ptr<u8>
-  5164:30 fresh: SystemFresh<a, n, al>
-  5164:37 h: @(..)
-  5165:17 at: @(..)
-  5166:18 born: Born<Heap, _, n, al>
-  5166:24 claim: Holding<HeapStake, Heap, _>
-  5167:17 origin: AllocId
-  5168:17 bytes: Bytes<a, n>
-  5169:17 facts: @(..)
-  5170:17 ticket: Receipt<a, n>
-  5171:17 issue: @(..)
-  5172:17 raw: Raw<a, n>
-  5173:17 size_eq: @(..)
-  5174:17 al_eq: @(..)
-  5175:17 aligned_at: @(..)
-  5176:17 owner: @(..)
-  5177:17 ok: @(..)
-  5178:17 proof: @(..)
-  5179:17 got: (Loc, Nat, Raw<a tuple component, a tuple component>, @(..))
-  5180:17 a: Loc
-  5180:25 n: Nat
-  5180:33 raw: Raw<a, n>
-  5181:17 h: @(..)
-  5188:32 raw: Raw<a, n>
-  5189:15 ptr: Ptr<u8>
-  5189:24 base: @(..)
-  5189:30 bytes: Bytes<a, n>
-  5189:37 ticket: Receipt<a, n>
-  5190:26 _owner: AllocId
-  5190:43 _backing: Nat
-  5191:17 al: Nat
-  5191:21 born: Born<Heap, _, n, al>
-  5191:33 _from: AllocId
-  5191:40 at: @(..)
-  5191:44 claim: Holding<HeapStake, Heap, _>
-  5192:9 f: SystemFresh<a, n, al>
-  5196:33 s: Snap<Slot<T>>
-  5196:51 ok: @(..)
-  5196:86 rest: List<Snap<Slot<T>>>
-  5196:113 full: @(..)
+  4259:44 r: Option<Rec>
+  4259:60 b: CellPart
+  4263:35 h: @(..)
+  4264:29 sz2: Nat
+  4264:34 al2: Nat
+  4264:39 r2: Option<Rec>
+  4264:47 h: @(..)
+  4265:21 k: @(..)
+  4270:31 h: @(..)
+  4271:21 k: @(..)
+  4283:22 a: Loc
+  4283:30 p: CellPart
+  4283:43 r: HeapStake
+  4283:57 l: Loc
+  4283:65 t: @(..)
+  4283:92 e: @(..)
+  4293:26 sz: Nat
+  4293:35 al: Nat
+  4293:44 q: Option<Rec>
+  4295:10 e: @(..)
+  4301:10 e: @(..)
+  4305:23 a: Loc
+  4305:31 sz: Nat
+  4305:40 al: Nat
+  4305:49 s0: Option<Rec>
+  4305:66 rest: HeapStake
+  4305:83 v: @(..)
+  4308:92 i: Nat
+  4308:205 l: Loc
+  4309:13 vc: @(..)
+  4309:27 l: Loc
+  4310:13 va: @(..)
+  4312:13 w: @(..)
+  4318:23 a: Loc
+  4318:31 p: CellPart
+  4318:44 q: CellPart
+  4318:57 rest: HeapStake
+  4318:74 l: Loc
+  4318:82 d: @(..)
+  4327:23 a: Loc
+  4327:31 p: CellPart
+  4327:44 q: CellPart
+  4327:57 rest: HeapStake
+  4327:74 k: Nat
+  4336:18 f: Loc -> CellPart
+  4336:38 a: Loc
+  4336:46 l: Loc
+  4336:54 t: @(..)
+  4336:81 x: CellPart
+  4336:94 h: @(..)
+  4343:20 v: View
+  4343:29 w: View
+  4343:38 l: Loc
+  4343:46 q: CellPart
+  4343:59 eb: @(..)
+  4343:89 el: @(..)
+  4347:31 h: @(..)
+  4351:25 z: Nat
+  4351:28 al2: Nat
+  4351:33 r2: Option<Rec>
+  4351:41 h: @(..)
+  4352:17 k: @(..)
+  4359:27 h: @(..)
+  4360:17 k: @(..)
+  4370:21 v: View
+  4370:30 w: View
+  4370:39 c0: Loc -> CellPart
+  4370:60 c1: Loc -> CellPart
+  4370:81 a: Loc
+  4370:89 x: CellPart
+  4370:102 k: Nat
+  4370:110 n: Nat
+  4370:118 c: Carve
+  4371:5 hx: @(..)
+  4371:37 ha: @(..)
+  4372:5 er: @(..)
+  4372:19 l: Loc
+  4373:5 hl: @(..)
+  4373:19 l: Loc
+  4377:24 h: @(..)
+  4378:17 h2: @(..)
+  4379:72 l: Loc
+  4380:72 l: Loc
+  4381:17 all: @(..)
+  4381:33 l: Loc
+  4382:14 l: Loc
+  4382:23 e: @(..)
+  4383:21 e2: @(..)
+  4384:21 m: @(..)
+  4386:25 t: @(..)
+  4387:25 y: @(..)
+  4388:25 q: @(..)
+  4392:25 d: @(..)
+  4401:22 z: Nat
+  4401:25 count: Nat
+  4401:36 h: @(..)
+  4402:17 h2: @(..)
+  4403:104 l: Loc
+  4404:104 l: Loc
+  4405:17 sizes: @(..)
+  4406:17 all: @(..)
+  4406:32 l: Loc
+  4407:17 each: @(..)
+  4407:33 l: Loc
+  4408:18 l: Loc
+  4408:27 e: @(..)
+  4408:54 nc: @(..)
+  4409:25 e2: @(..)
+  4410:25 nc2: @(..)
+  4411:25 m: @(..)
+  4413:29 t: @(..)
+  4414:29 y: @(..)
+  4415:29 q: @(..)
+  4419:29 d: @(..)
+  4434:19 v: View
+  4434:28 w: View
+  4434:37 c0: Loc -> CellPart
+  4434:58 c1: Loc -> CellPart
+  4434:79 a: Loc
+  4434:87 x: CellPart
+  4434:100 k: Nat
+  4434:108 p: BlkPart
+  4435:5 hx: @(..)
+  4435:37 ha: @(..)
+  4435:57 eb: @(..)
+  4436:5 er: @(..)
+  4436:19 l: Loc
+  4437:5 hl: @(..)
+  4437:19 l: Loc
+  4441:30 h: @(..)
+  4445:22 n: Nat
+  4445:25 al2: Nat
+  4445:30 c: Carve
+  4445:37 h: @(..)
+  4446:17 h2: @(..)
+  4450:17 cv: @(..)
+  4451:17 cw: @(..)
+  4454:26 h: @(..)
+  4455:17 h2: @(..)
+  4464:21 v: View
+  4464:30 w: View
+  4464:39 a: Loc
+  4464:47 sz: Nat
+  4464:56 al: Nat
+  4464:65 s0: Option<Rec>
+  4464:82 s1: Option<Rec>
+  4464:99 rest: HeapStake
+  4465:5 hb: @(..)
+  4466:5 eb: @(..)
+  4467:5 er: @(..)
+  4467:19 l: Loc
+  4468:5 ea: @(..)
+  4471:9 hb2: @(..)
+  4472:156 l: Loc
+  4472:241 k: Nat
+  4472:399 l: Loc
+  4473:9 v0: @(..)
+  4474:9 o0: @(..)
+  4474:23 l: Loc
+  4475:9 b0: @(..)
+  4475:23 k: Nat
+  4476:9 c0: @(..)
+  4476:23 l: Loc
+  4477:9 ra: @(..)
+  4478:9 j0a: @(..)
+  4479:9 j1a: @(..)
+  4480:9 hl: @(..)
+  4480:23 l: Loc
+  4481:10 l: Loc
+  4481:19 d: @(..)
+  4482:9 hx: @(..)
+  4482:69 e: @(..)
+  4484:9 ca: @(..)
+  4485:9 fa: @(..)
+  4490:156 l: Loc
+  4490:241 k: Nat
+  4490:399 l: Loc
+  4492:9 gv: @(..)
+  4493:92 i: Nat
+  4493:205 l: Loc
+  4494:92 i: Nat
+  4494:205 l: Loc
+  4495:13 vb: @(..)
+  4495:27 i: Nat
+  4496:13 vc: @(..)
+  4496:27 l: Loc
+  4497:13 pb: @(..)
+  4497:27 i: Nat
+  4497:131 i: Nat
+  4501:13 pc: @(..)
+  4501:27 l: Loc
+  4501:133 l: Loc
+  4503:21 t: @(..)
+  4507:21 d: @(..)
+  4515:9 go: @(..)
+  4515:23 l: Loc
+  4516:10 l: Loc
+  4516:19 e: @(..)
+  4517:17 e2: @(..)
+  4520:21 t: @(..)
+  4521:21 z: @(..)
+  4524:21 d: @(..)
+  4527:21 n0: @(..)
+  4533:9 gb: @(..)
+  4533:23 k: Nat
+  4533:172 k: Nat
+  4538:9 gc: @(..)
+  4538:23 l: Loc
+  4538:114 l: Loc
+  4540:17 t: @(..)
+  4543:17 d: @(..)
+  4553:20 v: View
+  4553:29 w: View
+  4553:38 a: Loc
+  4553:46 l: Loc
+  4553:54 t: @(..)
+  4553:81 sz: Nat
+  4553:90 al: Nat
+  4553:99 s1: Option<Rec>
+  4554:5 c1: Loc -> CellPart
+  4554:26 j1a: @(..)
+  4555:5 eb: @(..)
+  4555:35 ea: @(..)
+  4555:62 fa: @(..)
+  4566:23 bl: Nat -> Option<Block>
+  4566:49 a: Loc
+  4566:57 l: Loc
+  4566:65 sz: Nat
+  4566:74 t: @(..)
+  4567:5 f: @(..)
+  4567:31 e: @(..)
+  4569:9 e2: @(..)
+  4570:9 f2: @(..)
+  4576:21 v: View
+  4576:30 a: Loc
+  4576:38 sz: Nat
+  4576:47 al: Nat
+  4576:56 s0: Option<Rec>
+  4576:73 rest: HeapStake
+  4576:90 hb: @(..)
+  4579:9 hb2: @(..)
+  4580:156 l: Loc
+  4580:241 k: Nat
+  4580:399 l: Loc
+  4581:9 v0: @(..)
+  4582:9 c0: @(..)
+  4582:23 l: Loc
+  4583:9 ra: @(..)
+  4584:9 j0a: @(..)
+  4585:9 ca: @(..)
+  4592:19 m: Mem
+  4592:27 t: TypeId
+  4592:38 a: Loc
+  4592:46 sz: Nat
+  4592:55 g: @(..)
+  4592:91 f: @(..)
+  4595:9 f2: @(..)
+  4596:105 b: Block
+  4597:95 b: Block
+  4603:24 m: Mem
+  4603:32 a: Loc
+  4603:40 sz: Nat
+  4603:49 ob: Option<Block>
+  4604:75 b: Block
+  4607:22 b: Block
+  4607:29 e: @(..)
+  4607:86 k: @(..)
+  4608:17 e2: @(..)
+  4609:17 k2: @(..)
+  4610:17 lv: @(..)
+  4613:26 e: @(..)
+  4613:80 k: @(..)
+  4614:17 k2: @(..)
+  4620:21 m: Mem
+  4620:29 a: Loc
+  4620:37 sz: Nat
+  4620:46 f: @(..)
+  4621:9 f2: @(..)
+  4622:95 b: Block
+  4627:19 x: Mem
+  4627:27 y: Mem
+  4627:35 e: @(..)
+  4628:9 k: @(..)
+  4637:18 o: Option<Mem>
+  4637:34 d: Mem
+  4639:22 z: Mem
+  4645:23 v: View
+  4645:32 x: HeapStake
+  4651:49 m: Mem
+  4651:57 m2: Mem
+  4651:66 a: Loc
+  4651:74 sz: Nat
+  4651:83 al: Nat
+  4651:92 v: T
+  4651:98 cp: bool
+  4651:108 rest: HeapStake
+  4652:9 g: @(..)
+  4653:9 hv: @(..)
+  4654:9 st: @(..)
+  4655:9 e: @(..)
+  4658:13 e2: @(..)
+  4660:13 q: @(..)
+  4664:13 er: @(..)
+  4664:27 l: Loc
+  4665:14 l: Loc
+  4665:23 d: @(..)
+  4673:49 a: Loc
+  4673:57 sz: Nat
+  4673:66 al: Nat
+  4673:75 v: T
+  4673:81 cp: bool
+  4673:91 m: Mem
+  4673:99 rest: HeapStake
+  4674:9 h: @(..)
+  4677:24 m2: Mem
+  4679:13 h2: @(..)
+  4682:13 cf: @(..)
+  4683:13 fa: @(..)
+  4684:13 ra: @(..)
+  4686:17 g: @(..)
+  4687:17 al1: @(..)
+  4689:17 st: @(..)
+  4690:17 some: @(..)
+  4694:17 post: @(..)
+  4694:33 m2: Mem
+  4695:18 m2: Mem
+  4695:28 e: @(..)
+  4698:17 d: @(..)
+  4699:17 n: @(..)
+  4700:17 z: @(..)
+  4706:45 a: Loc
+  4706:53 sz: Nat
+  4706:62 al: Nat
+  4706:71 v: T
+  4706:77 cp: bool
+  4710:14 m: Mem
+  4710:23 rest: HeapStake
+  4710:41 h: @(..)
+  4716:48 a: Loc
+  4716:56 sz: Nat
+  4716:65 al: Nat
+  4716:74 v: T
+  4716:80 cp: bool
+  4716:90 m: Mem
+  4716:98 rest: HeapStake
+  4717:9 h: @(..)
+  4722:13 h2: @(..)
+  4725:13 cf: @(..)
+  4726:13 fa: @(..)
+  4727:13 ra: @(..)
+  4729:17 g: @(..)
+  4730:17 al1: @(..)
+  4732:17 st: @(..)
+  4735:17 er: @(..)
+  4735:31 l: Loc
+  4736:18 l: Loc
+  4736:27 d: @(..)
+  4737:17 b: @(..)
+  4741:17 d: @(..)
+  4742:17 n: @(..)
+  4743:17 z: @(..)
+  4749:44 a: Loc
+  4749:52 sz: Nat
+  4749:61 al: Nat
+  4749:70 v: T
+  4749:76 cp: bool
+  4753:14 m: Mem
+  4753:23 rest: HeapStake
+  4753:41 h: @(..)
+  4760:25 i: Nat
+  4760:33 n: Nat
+  4760:41 al: Nat
+  4760:50 alt: Nat
+  4766:6 v: View
+  4766:16 rest: HeapStake
+  4766:34 h: @(..)
+  4767:13 g: @(..)
+  4769:13 g2: @(..)
+  4781:42 a: Loc
+  4781:50 i: Nat
+  4781:58 n: Nat
+  4781:66 al: Nat
+  4781:75 count: Nat
+  4781:87 slots: List<Snap<Slot<T>>>
+  4782:5 base: @(..)
+  4782:38 size: @(..)
+  4783:5 length: @(..)
+  4783:38 empty: @(..)
+  4786:9 fits: @(..)
+  4792:9 r: HeapStake
+  4793:9 token: HeapStake
+  4795:10 v: View
+  4795:20 rest: HeapStake
+  4795:38 h: @(..)
+  4796:17 new_books: @(..)
+  4798:22 k: Nat
+  4799:22 l: Loc
+  4799:31 inside: @(..)
+  4800:22 l: Loc
+  4800:31 outside: @(..)
+  4802:17 joined: @(..)
+  4811:19 v: View
+  4811:28 rest: HeapStake
+  4811:45 i: Nat
+  4811:53 n: Nat
+  4811:61 al: Nat
+  4811:70 alt: Nat
+  4812:5 sz: Nat
+  4812:14 cnt: Nat
+  4812:24 r: HeapStake
+  4813:5 blocks: @(..)
+  4813:23 k: Nat
+  4814:5 hit: @(..)
+  4814:20 l: Loc
+  4815:5 miss: @(..)
+  4815:21 l: Loc
+  4816:5 h: @(..)
+  4819:9 h2: @(..)
+  4820:146 l: Loc
+  4820:231 k: Nat
+  4820:379 l: Loc
+  4821:9 vn: @(..)
+  4822:9 oo: @(..)
+  4822:23 l: Loc
+  4823:9 bn: @(..)
+  4823:23 k: Nat
+  4824:9 cn: @(..)
+  4824:23 l: Loc
+  4825:9 sc: @(..)
+  4825:23 l: Loc
+  4825:103 l: Loc
+  4830:9 oc: @(..)
+  4830:23 l: Loc
+  4830:93 l: Loc
+  4835:83 j: Nat
+  4835:191 l: Loc
+  4836:9 vbn: @(..)
+  4836:24 j: Nat
+  4837:9 vcn: @(..)
+  4837:24 l: Loc
+  4838:9 block: @(..)
+  4838:26 k: Nat
+  4838:148 k: Nat
+  4844:9 nb: @(..)
+  4850:9 vi: @(..)
+  4851:9 vi2: @(..)
+  4855:9 ri: @(..)
+  4856:9 xbi: @(..)
+  4861:9 obi: @(..)
+  4867:9 xbo: @(..)
+  4867:24 j: Nat
+  4868:10 j: Nat
+  4868:19 d: @(..)
+  4877:9 bi: @(..)
+  4878:13 b1: @(..)
+  4883:9 live: @(..)
+  4884:9 cut0: @(..)
+  4885:145 l: Loc
+  4886:9 outside: @(..)
+  4886:28 l: Loc
+  4888:9 alone: @(..)
+  4888:26 l: Loc
+  4889:10 l: Loc
+  4889:19 t: @(..)
+  4890:17 valid: @(..)
+  4895:9 oat: @(..)
+  4895:24 l: Loc
+  4896:10 l: Loc
+  4896:19 t: @(..)
+  4901:9 nr: @(..)
+  4901:23 l: Loc
+  4902:10 l: Loc
+  4902:19 t: @(..)
+  4903:17 ok: @(..)
+  4912:9 xoff: @(..)
+  4912:25 l: Loc
+  4913:10 l: Loc
+  4913:19 d: @(..)
+  4921:9 ov: @(..)
+  4922:67 j: Nat
+  4922:155 l: Loc
+  4923:13 vb: @(..)
+  4923:27 j: Nat
+  4923:106 j: Nat
+  4925:21 e: @(..)
+  4930:21 d: @(..)
+  4935:13 vc: @(..)
+  4935:27 l: Loc
+  4935:108 l: Loc
+  4936:17 member: @(..)
+  4938:21 t: @(..)
+  4942:21 d: @(..)
+  4949:9 ob: @(..)
+  4949:23 k: Nat
+  4949:122 k: Nat
+  4951:17 e: @(..)
+  4955:103 l: Loc
+  4956:17 raw: @(..)
+  4956:32 l: Loc
+  4957:18 l: Loc
+  4957:27 e2: @(..)
+  4958:25 e3: @(..)
+  4959:25 member: @(..)
+  4961:29 t: @(..)
+  4963:29 clear: @(..)
+  4966:29 d: @(..)
+  4967:29 m: @(..)
+  4974:17 d: @(..)
+  4976:17 frame: @(..)
+  4976:34 l: Loc
+  4977:18 l: Loc
+  4977:27 e2: @(..)
+  4978:25 e3: @(..)
+  4979:25 away: @(..)
+  4979:60 t: @(..)
+  4980:29 inside: @(..)
+  4988:9 oc2: @(..)
+  4988:24 l: Loc
+  4988:90 l: Loc
+  4989:13 member: @(..)
+  4991:17 t: @(..)
+  4996:17 d: @(..)
+  5001:106 l: Loc
+  5001:191 k: Nat
+  5001:299 l: Loc
+  5005:23 v: View
+  5005:32 rest: HeapStake
+  5005:49 i: Nat
+  5005:57 n: Nat
+  5005:65 al: Nat
+  5005:74 alt: Nat
+  5006:5 h: @(..)
+  5009:9 p: CellPart
+  5011:10 k: Nat
+  5012:10 l: Loc
+  5012:19 t: @(..)
+  5013:10 l: Loc
+  5013:19 d: @(..)
+  5018:44 j: HeapStake
+  5018:58 a: Loc
+  5018:66 i: Nat
+  5018:74 n: Nat
+  5018:82 al: Nat
+  5018:91 sz: Nat
+  5018:100 cnt: Nat
+  5019:5 count: Nat
+  5019:17 slots: List<Snap<Slot<T>>>
+  5019:45 base: @(..)
+  5019:78 size: @(..)
+  5020:5 number: @(..)
+  5020:31 length: @(..)
+  5020:64 empty: @(..)
+  5021:5 joined: @(..)
+  5032:9 r: HeapStake
+  5033:9 token: HeapStake
+  5035:10 v: View
+  5035:20 rest: HeapStake
+  5035:38 h: @(..)
+  5036:17 books: @(..)
+  5039:18 k: Nat
+  5040:18 l: Loc
+  5040:27 inside: @(..)
+  5041:18 l: Loc
+  5041:27 outside: @(..)
+  5046:25 j: HeapStake
+  5046:39 i: Nat
+  5046:47 n: Nat
+  5046:55 al: Nat
+  5046:64 alt: Nat
+  5047:5 h: @(..)
+  5054:27 i: Nat
+  5054:35 n: Nat
+  5054:43 al: Nat
+  5054:52 alt: Nat
+  5055:140 v: View
+  5055:150 rest: HeapStake
+  5055:168 h: @(..)
+  5056:13 h2: @(..)
+  5065:22 a: Loc
+  5065:30 sz: Nat
+  5065:39 al: Nat
+  5065:48 rec: Option<Rec>
+  5068:9 x: HeapStake
+  5069:38 v: View
+  5069:48 rest: HeapStake
+  5070:10 h: @(..)
+  5071:17 books: @(..)
+  5078:17 facts: @(..)
+  5079:17 fits: @(..)
+  5080:17 extent: @(..)
+  5085:35 a: Loc
+  5085:43 s: Snap<Slot<T>>
+  5092:36 a: Loc
+  5092:44 left: List<Snap<Slot<T>>>
+  5092:71 s: Snap<Slot<T>>
+  5092:89 right: List<Snap<Slot<T>>>
+  5095:9 b: Loc
+  5102:38 a: Loc
+  5102:46 slots: List<Snap<Slot<T>>>
+  5102:74 i: Nat
+  5102:82 bound: @(..)
+  5105:9 left: List<Snap<Slot<T>>>
+  5106:9 right: List<Snap<Slot<T>>>
+  5107:9 s: Snap<Slot<T>>
+  5108:9 length: @(..)
+  5109:9 shape: @(..)
+  5117:24 self: Snap<Grants<T, a, n, f>>
+  5117:42 i: Nat
+  5117:50 bound: @(..)
+  5126:20 i: Nat
+  5126:28 n: Nat
+  5126:36 al: Nat
+  5127:9 x: HeapStake
+  5128:43 v: View
+  5128:53 rest: HeapStake
+  5129:10 h: @(..)
+  5130:17 books: @(..)
+  5137:17 parts: @(..)
+  5138:17 clean: @(..)
+  5138:34 l: Loc
+  5140:14 l: Loc
+  5140:23 same: @(..)
+  5141:21 both: @(..)
+  5142:21 empty: @(..)
+  5143:21 unrolled: @(..)
+  5181:21 self: Snap<Receipt<a, n>>
+  5181:39 h: @(..)
+  5190:17 size: usize
+  5190:30 align: usize
+  5191:5 a: Loc
+  5191:13 n: Nat
+  5191:21 raw: Raw<a, n>
+  5192:5 h: @(..)
+  5198:15 a: Loc
+  5198:18 n: Nat
+  5198:21 al: Nat
+  5198:25 ptr: Ptr<u8>
+  5198:30 fresh: SystemFresh<a, n, al>
+  5198:37 h: @(..)
+  5199:17 at: @(..)
+  5200:18 born: Born<Heap, _, n, al>
+  5200:24 claim: Holding<HeapStake, Heap, _>
+  5201:17 origin: AllocId
+  5202:17 bytes: Bytes<a, n>
+  5203:17 facts: @(..)
+  5204:17 ticket: Receipt<a, n>
+  5205:17 issue: @(..)
+  5206:17 raw: Raw<a, n>
+  5207:17 size_eq: @(..)
+  5208:17 al_eq: @(..)
+  5209:17 aligned_at: @(..)
+  5210:17 owner: @(..)
+  5211:17 ok: @(..)
+  5212:17 proof: @(..)
+  5213:17 got: (Loc, Nat, Raw<a tuple component, a tuple component>, @(..))
+  5214:17 a: Loc
+  5214:25 n: Nat
+  5214:33 raw: Raw<a, n>
+  5215:17 h: @(..)
+  5222:32 raw: Raw<a, n>
+  5223:15 ptr: Ptr<u8>
+  5223:24 base: @(..)
+  5223:30 bytes: Bytes<a, n>
+  5223:37 ticket: Receipt<a, n>
+  5224:26 _owner: AllocId
+  5224:43 _backing: Nat
+  5225:17 al: Nat
+  5225:21 born: Born<Heap, _, n, al>
+  5225:33 _from: AllocId
+  5225:40 at: @(..)
+  5225:44 claim: Holding<HeapStake, Heap, _>
+  5226:9 f: SystemFresh<a, n, al>
+  5230:33 s: Snap<Slot<T>>
+  5230:51 ok: @(..)
+  5230:86 rest: List<Snap<Slot<T>>>
+  5230:113 full: @(..)
 std/iter/body.prvb:
   5:12 x: A
   9:20 x: A

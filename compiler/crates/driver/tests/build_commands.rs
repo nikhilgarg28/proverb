@@ -8959,58 +8959,10 @@ fn restore_a_refinement_while_moving_two_foreign_holdings() {
     fs::create_dir(w.0.join("empty")).unwrap();
     w.write("empty/lib.prvb", "");
     let std = w.0.join("empty");
-    let source = r#"use foundation::corp::{Corp, Holding};
-use foundation::perm::Charter;
-
-#[derive(!Discard)]
-struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
-    bits: u32,
-    permission: Holding<S, K, x>,
-    lease: Holding<U, L, y>,
-    history: S -> U -> Prop,
-}
-
-#[derive(!Discard)]
-struct Live<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
-    bits: u32,
-    permission: Holding<S, K, x>,
-    lease: Holding<U, L, y>,
-    history: S -> U -> Prop,
-    valid: @(bits !== 0),
-}
-
-fn restore<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    input: Ticket<S, K, U, L, x, y>
-) -> (out: Live<S, K, U, L, x, y>)
-    needs(valid: @(input.bits !== 0))
-    gives(@(out.bits === input.bits), @(out.history === input.history))
-{
-    let Ticket { bits, permission, lease, history } = input;
-    Live { bits, permission, lease, history, valid }
-}
-
-#[derive(!Discard)]
-struct LiveWord<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U> {
-    word: f32,
-    permission: Holding<S, K, x>,
-    lease: Holding<U, L, y>,
-    history: S -> U -> Prop,
-    valid: @(word.to_bits() !== 0),
-}
-
-fn restore_word<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    input: Ticket<S, K, U, L, x, y>
-) -> (out: LiveWord<S, K, U, L, x, y>)
-    needs(valid: @(input.bits !== 0))
-    gives(@(out.word.to_bits() === input.bits), @(out.history === input.history))
-{
-    let Ticket { bits, permission, lease, history } = input;
-    let word = f32::from_bits(bits);
-    LiveWord { word, permission, lease, history, valid: _ }
-}
-
-fn main() {}
-"#;
+    let source = concat!(
+        include_str!("../../testkit/tests/two-holdings.prvb"),
+        "\nfn main() {}\n"
+    );
     w.write("main.prvb", source);
     success(w.run(&[
         "check",
@@ -10038,5 +9990,37 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
         !check.status.success() && text(&check).contains("P0211"),
         "{}",
         text(&check)
+    );
+}
+
+#[test]
+fn changing_the_type_of_an_empty_cell_requires_the_whole_grant() {
+    let w = Workspace::new();
+    let source = r#"use std::heap::{Grant, Slot};
+use foundation::mem::{Loc, Frac, FULL, layout_size, layout_align};
+
+fn retype<T: ?Discard, U: ?Discard, a: Loc>(empty: Grant<T, a, FULL>)
+    -> (out: Grant<U, a, FULL>)
+    needs(@(empty.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()))
+    gives(@(out.slot === Slot::Uninit))
+{
+    empty.retype_empty<U>()
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["typecheck", "--loose", "main.prvb"]));
+    let fractional = source
+        .replace("a: Loc>", "a: Loc, f: Frac>")
+        .replace("empty: Grant<T, a, FULL>", "empty: Grant<T, a, f>");
+    w.write("main.prvb", fractional);
+    let bad = w.run(&["typecheck", "--loose", "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("expected `Grant<T, a, FULL>`, found `Grant<T, a, f>`"),
+        "{}",
+        text(&bad)
     );
 }

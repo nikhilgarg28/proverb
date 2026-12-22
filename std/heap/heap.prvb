@@ -218,6 +218,14 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
     pub logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
         -> @(corp::writes<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r),
             v, copyable<T>(), Self::owned(<Self as PlaceMut<T, a>>::set(self, v))));
+
+    // An empty cell has no record. If its layout is unchanged we can
+    // reuse its exact claim without dismantling the run it belongs to.
+    pub fn retype_empty<U: ?Discard>(self: Grant<T, a, FULL>)
+        -> (out: Grant<U, a, FULL>)
+        needs(@(self.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()))
+        gives(@(out.slot === Slot::Uninit));
 }
 
 // Puts `x` in an empty cell.
