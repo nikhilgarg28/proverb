@@ -13,8 +13,10 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
+use proverb_syntax::hash::{FastHasher, FastMap};
 use std::sync::Arc;
 
+type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
 type Result<T> = std::result::Result<T, String>;
 trait ReadTypes {
     fn read_kind(&self, t: Ty) -> Kind;
@@ -125,7 +127,7 @@ impl Dependency {
 /// across the whole package, not only within one program.
 #[derive(Default)]
 pub(crate) struct CheckedPrograms(
-    std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
+    std::sync::Mutex<FastSet<Vec<Dependency>>>,
     std::sync::Mutex<CheckedParts>,
 );
 
@@ -134,11 +136,11 @@ pub(crate) struct CheckedPrograms(
 pub(crate) struct CheckedParts {
     /// The same complete candidate set can be needed by many different
     /// callers. Only declaration metadata belongs here, never their evidence.
-    large: std::collections::HashMap<ItemId, Arc<CheckedTrait>>,
+    large: FastMap<ItemId, Arc<CheckedTrait>>,
     /// each implementation's own check, by its name
-    impls: std::collections::HashMap<String, std::result::Result<(), String>>,
+    impls: FastMap<String, std::result::Result<(), String>>,
     /// the traits whose implementations, these names, do not overlap
-    coherent: std::collections::HashSet<(String, Vec<String>)>,
+    coherent: FastSet<(String, Vec<String>)>,
 }
 
 impl Clone for CheckedPrograms {
@@ -172,9 +174,9 @@ struct CheckedTrait {
 
 struct Shared {
     program: model::Declarations,
-    closure: std::collections::HashSet<Dependency>,
-    structs: std::collections::HashMap<String, usize>,
-    by_receiver: std::collections::HashMap<String, Vec<usize>>,
+    closure: FastSet<Dependency>,
+    structs: FastMap<String, usize>,
+    by_receiver: FastMap<String, Vec<usize>>,
 }
 
 // Amortize recording and indexing only for high fan-out queries.
@@ -865,7 +867,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .is_some_and(|v| v.len() >= SHARE_AT)
     }
     fn assemble(&mut self, share: bool) -> Result<()> {
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = FastSet::default();
         while let Some(d) = self.pending.pop() {
             if self
                 .program
@@ -1000,7 +1002,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect();
         // Only nominal heads admit this index. If even one candidate
         // has another shape, keep the full selection path.
-        let mut by_receiver = std::collections::HashMap::<_, Vec<usize>>::new();
+        let mut by_receiver = FastMap::<_, Vec<usize>>::default();
         for (i, d) in b.program.impls.iter().enumerate() {
             let model::Ty::Apply(name, ..) = &d.application.receiver else {
                 by_receiver.clear();
@@ -1462,7 +1464,7 @@ pub(crate) fn extend_method_bounds(
     // Only trait headers determine which members are in scope. An unrelated
     // concrete implementation or its associated definitions cannot affect lookup.
     let mut pending: Vec<_> = available.iter().map(|b| b.interface).collect();
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = FastSet::default();
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
