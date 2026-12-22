@@ -479,6 +479,9 @@ private partial def methodHeaders (w : World) (pending seen : List String) : Bui
   let sc : TyScope := {
     file := fi, generics := #[selfParam] ++ gs
     selfTy := some (.param 0), traitContext := some selfApp}
+  -- Logical indices cannot pass through the type-only query. Keep the
+  -- source applications for the entire chain, including the Self bound.
+  if gs.any (·.kind != .type) then return false
   if (f.child n "WhereClause").isSome then return false
   for g in sc.generics do
     for b in g.boundNodes do
