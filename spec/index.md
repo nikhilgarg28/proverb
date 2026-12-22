@@ -108,7 +108,9 @@ of models used by the indexing traits. `project_length` transports the
 bound between those lists. `project_read` relates the two observations
 at that position, even when distinct snapshots share a model.
 
-`modified_length`, `written` and `kept` are recursive Proverb proofs.
+`modified_length`, `restore_at`, `written` and `kept` are recursive Proverb proofs.
+For an in-bounds index, `restore_at` proves that writing back the entry
+snapshot preserves the entire list.
 The caller supplies a bound for each observation. For `kept`, the caller
 also proves that the observed index differs from the edited one.
 The proofs apply to any logical element type, including `Snap<T>`.
@@ -124,6 +126,10 @@ pub logic fn snapshots<T: ?Discard>(s: Snap<[T]>) -> List<Snap<T>>;
 
 pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
     length(modify(xs, i, f)) === length(xs)
+);
+
+pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
 );
 
 pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(

@@ -181,7 +181,11 @@ destination range. A short input leaves the remaining positions unchanged.
 unchanged in that case. `replace` moves the old element out of an
 exclusive loan and restores it with the supplied value before release.
 The old element is returned to the caller, including for a linear type.
-`swap` currently requires `Copy`.
+For distinct indices, `swap` moves both elements through the disjoint
+loans returned by `get_two_mut`. The loans expose the entry snapshots and
+describe both replacements on release. Equal indices leave the slice
+unchanged, as proved by applying `restore_at` twice. Neither case requires
+`Copy` or `Discard`.
 `set` and `replace` preserve length, establish the new value at the
 written index and preserve every other element. Both indices of
 `swap` refer to the entry slice and may be equal.
@@ -279,11 +283,22 @@ pub fn split_around_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (
     )
 
 pub fn get_two_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
-    needs(@(i < s.len()), @(j < s.len()), @(!(i === j)))
+    needs(hi: @(i < s.len()), hj: @(j < s.len()), @(!(i === j)))
     gives(
         @(a === s[i]),
         @(b === s[j]),
+        @(final!(s).len() === s.len()),
         @(final!(s) === s.update(i, final!(a)).update(j, final!(b))),
+        @(snap!(a) === read_at(snapshots<T>(snap!(s)), i, hi)),
+        @(snap!(b) === read_at(snapshots<T>(snap!(s)), j, hj)),
+        @(
+            snapshots<T>(snap!(final!(s)))
+                === modify(
+                    modify(snapshots<T>(snap!(s)), i, |_x: Snap<T>| snap!(final!(a))),
+                    j,
+                    |_x: Snap<T>| snap!(final!(b)),
+                )
+        ),
     )
 
 pub fn get_three_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize, k: usize) -> (
@@ -369,7 +384,7 @@ pub fn replace<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
         @(forall |j: Nat| j < s.len() ==> !(j === i) ==> final!(s)[j] === s[j]),
     )
 
-pub fn swap<T: Copy + Model>(s: &mut [T], i: usize, j: usize)
+pub fn swap<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     needs(hi: @(i < s.len()), hj: @(j < s.len()))
     gives(
         @(final!(s) === s.update(i, s[j]).update(j, s[i])),
@@ -687,8 +702,9 @@ pub fn index_bound<T: Model>(s: &[T], i: usize)
 ## Reversal, traversal and exact lengths
 
 Reversal preserves length and maps every entry to its mirror, including
-the middle of odd lengths. The implementation uses Copy swaps and tracks
-the untouched middle separately from the two finished ends.
+the middle of odd lengths. The implementation moves pairs through
+exclusive loans and tracks the untouched middle separately from the
+two finished ends.
 
 For positions use the half-open range `0usize..s.len()`. The range
 owns no loan. Pass a slice to a reference step and prove its bounds
@@ -701,7 +717,7 @@ result is a slice with a checked length. Rust's fixed-size array reference
 would additionally require an array projection and compatible layout.
 
 ```
-pub fn reverse<T: Copy + Model>(s: &mut [T])
+pub fn reverse<T: ?Discard + Model>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(
@@ -819,8 +835,8 @@ Both ranges must fit. The source in the contract is the entry snapshot,
 including when the destination overlaps it. Higher destinations copy
 backward, lower or equal destinations copy forward. All four operations
 use constant auxiliary storage. The exchange moves each pair through
-two exclusive loans. Rotations and copying still require copyable
-elements.
+two exclusive loans. Rotations move elements through the same loans as reversal.
+Only `copy_within` requires copyable elements among these four operations.
 
 ```
 pub fn swap_with_slice<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
@@ -832,7 +848,7 @@ pub fn swap_with_slice<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
         @(forall |k: Nat| k < a.len() ==> final!(b)[k] === a[k]),
     )
 
-pub fn rotate_left<T: Copy + Model>(s: &mut [T], left: usize)
+pub fn rotate_left<T: ?Discard + Model>(s: &mut [T], left: usize)
     needs(@(left <= s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -846,7 +862,7 @@ pub fn rotate_left<T: Copy + Model>(s: &mut [T], left: usize)
         ),
     )
 
-pub fn rotate_right<T: Copy + Model>(s: &mut [T], right: usize)
+pub fn rotate_right<T: ?Discard + Model>(s: &mut [T], right: usize)
     needs(@(right <= s.len()))
     gives(
         @(final!(s).len() === s.len()),
@@ -983,6 +999,7 @@ currently reuse the same algorithm and make no stability promise.
 All use constant auxiliary storage, linear comparisons on sorted input
 and quadratic work in the worst case. No allocator is required.
 
+The natural and comparator sorts move elements without copying them.
 The comparator takes two borrowed elements. A key extractor implements
 `Mapper` and receives a copy. The implementation can extract a key more
 than once. The sort contracts guarantee length and permutation even when
@@ -1026,13 +1043,13 @@ pub logic fn preserve_permutation<X: Logical + Copy>(
 ```
 
 ```
-pub fn sort<T: Copy + Model + Ord>(s: &mut [T])
+pub fn sort<T: Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 
-pub fn sort_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+pub fn sort_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -1047,13 +1064,13 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 
-pub fn sort_unstable<T: Copy + Model + Ord>(s: &mut [T])
+pub fn sort_unstable<T: Model + Ord>(s: &mut [T])
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 
-pub fn sort_unstable_by<T: Copy + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
+pub fn sort_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
     gives(
         @(final!(s).len() === s.len()),
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
@@ -1101,7 +1118,7 @@ capability.
 | `get_mut`, `first_mut`, `last_mut` | Use a bounds guard and borrow with `at_mut`, `first_mut` or `last_mut`. |
 | `split_first_mut`, `split_last_mut` | Borrow the endpoint and remainder together. Supply the last index for the latter. |
 | `get_disjoint_mut` (fixed arities) | `get_two_mut` and `get_three_mut` take pairwise distinct indices. `get_two_ranges_mut` takes separated ranges in either order. `get_element_range_mut` pairs one index with a range excluding it. |
-| `swap`, `mem::replace` | Both require bounds proofs. Only `swap` requires copyable elements. |
+| `swap`, `replace` | Both require bounds proofs and can move non-Copy elements. |
 | `split_at_mut_checked` | Guard the cut and use `split_at_mut`. Both parts share the parent hold. |
 | `fill`, `copy_from_slice` | Copyable elements. Supply an equal-length proof for the copy. |
 | `get(lo..hi)` | Guard with `has_range` and call `range` or `range_mut`. |
@@ -1129,8 +1146,11 @@ four mutable chunk operations and compares all five cells after release.
 The proof tests check length and restoration at a generic call site and
 reject a claim that an exclusive prefix cannot change its parent.
 
-The permutation reference checks 21 swaps and 112 rotations. The
-overlap reference covers all 91 valid source, count and destination
+The permutation reference checks 21 exchanges between slices and 112
+rotations of copyable elements. For non-Copy records it checks six
+exchanges between slices, nine pairs of indices, eight rotations, a
+reversal and two comparator sorts. The overlap reference covers all
+91 valid source, count and destination
 triples for length five. The fixed-width reference compares 21 views
 with Rust array borrows, including empty views. Generic proof clients
 derive selected output values directly from the public contracts.
@@ -1138,10 +1158,11 @@ derive selected output values directly from the public contracts.
 ### Parity inventory
 
 Of 96 stable safe general-purpose methods defined in Rust's core slice
-sources, 71 have equivalents under the conventions above. This includes
-Copy-only swaps, fill, reverse and rotations. Eight return slices with
-exact lengths. Two more support whole-slice fixed widths through
-logical arguments. The other 15 are outstanding.
+sources, 71 have equivalents under the conventions above. Swaps, reversal
+and rotations accept non-Copy elements. Filling still requires `Copy`.
+Eight return slices with exact lengths. Two more support whole-slice fixed
+widths through logical arguments.
+The other 15 are outstanding.
 Count each method once, regardless of overloads or Proverb helpers.
 
 | Coverage or missing family | Count | Rust methods |

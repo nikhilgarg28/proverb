@@ -476,3 +476,19 @@ The exchange loop in `swap_with_slice` takes snapshots of both old
 values for the proof. It moves the values through two exclusive element
 loans, releases both loans, then reuses the prefix and suffix proofs.
 Neither element needs to implement `Copy` or `Discard`.
+
+### Moving two elements of one slice
+
+The two-index accessor now exposes both entry snapshots and the exact
+list of snapshots after release. For distinct indices, move the first
+cell into a temporary, move the second into the first, and refill the
+second from the temporary. Rewriting each final cell with the entry
+snapshot of its partner connects the release equation to the caller's
+swap contract. A model may discard information, so the proof works on
+snapshots before projecting to element models.
+
+Equal indices require no loans. The recursive list proof `restore_at`
+establishes the whole-list identity for writing back the original cell.
+Two applications justify the same public postcondition as the distinct
+case. Reversal, rotations and sorting reuse the snapshot equation.
+Key extraction through `Mapper` still takes its argument by value.
