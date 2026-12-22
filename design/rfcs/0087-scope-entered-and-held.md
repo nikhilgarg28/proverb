@@ -26,14 +26,16 @@ trait Scope {
 }
 
 let mut n = 5u32;
-using n.lend_mut() as r {
+using n.lend_mut() as mut r {
     prove!(model!(r) === 5u32);   // a RefMut's model is the place's when the lend began (S3)
-    *r += 2;                      // after this, nothing relates model!(r) to the place;
+    r.deref_mut() = 7u32;         // after this, nothing relates model!(r) to the place;
 }                                 // final!(r) is the value at the end
 ```
 
 Accepting this RFC authorizes:
 
+- a second trait, `ScopeMut`, for scopes that need their place
+  exclusively (S8). `LendingMut<T>` implements it and not `Scope`;
 - the chapter text of design PR #228: RFC 0030's rules moved into the
   chapters, worded for RFC 0080;
 - `Scope::entered`, with the `enter` contract above. `Lending<T>` and
@@ -94,6 +96,44 @@ implementation defines `entered` and may restate `enter` with it unfolded
 holds the unfolded fact, and elaboration calls that implementation's own
 `enter`.
 
+### Scopes that need their place exclusively
+
+RFC 0030 has one trait whose `enter` takes `&self`, and `LendingMut`
+implemented it. That is unsound. `lend_mut` gives a `LendingMut` place,
+and a shared hold of that place does not stop a second one:
+
+```proverb
+let mut x = 1u32;
+let v = &mut x.lend_mut();
+using v as mut a {
+    using v as mut b {            // accepted under RFC 0030
+        let p = &mut a.deref_mut();
+        let q = &mut b.deref_mut();
+        p = 1u32;
+        q = 2u32;
+        prove!(p === 1u32);       // accepted, and false
+    }
+}
+```
+
+An early build of #307 accepted this program. The owner chose a second
+trait on 2026-12-22 (S8). `ScopeMut` has `Scope`'s members with
+`enter(&mut self)` and `exit(&mut self)`. A `using` block holds the place
+of such a scope by `&mut` and enters through that hold, so a second entry
+is an ordinary borrow conflict (`ops.using.exclusive`). The core rule is
+`core.check.enter.exclusive`: the entered hold is itself held until the
+exit, and the place's content is replaced at the entry and at the exit,
+so no fact about it survives the block.
+
+A head of several places enters each by its own trait, so
+`using (a.lend_mut(), b.lend()) as (mut x, y)` lends one exclusively and
+one shared (`ops.using.head`). The built-in tuple scope stays a `Scope`
+of `Scope`s; no tuple is a `ScopeMut`. Generic code asks for `S: Scope`
+or `S: ScopeMut`.
+
+A type may implement both traits. A head written `&mut p` then picks
+`ScopeMut` and any other head picks `Scope` (S9, the agent's choice).
+
 ### `Held<k>`
 
 RFC 0080 renamed the permission struct `Deed` to `Share`. `Scope`'s
@@ -136,8 +176,9 @@ reference holds no value of its referent's type, so `RefMut<k, T>` is
 
 ### Core
 
-No new core judgement is added beyond RFC 0030's `core.check.enter.tuple`.
-The core text states two things that the build relies on:
+`core.check.enter.exclusive` is new, for `ScopeMut`. Beyond it and RFC
+0030's `core.check.enter.tuple`, no core judgement is added. The core text
+states two things that the build relies on:
 
 - an associated permission type in `gives`, as `Self::Held<k>`, settles
   when the type is known, as a `needs` entry already does;
@@ -150,6 +191,9 @@ The core text states two things that the build relies on:
 |---|---|
 | `gen.assoc` | `litmus/gen-assoc/index-arguments-are-identity.accept.prvb`, `litmus/gen-assoc/index-arguments-are-identity.reject.prvb` |
 | `ops.using` | `litmus/ops-using/entered-of-generic-scope.accept.prvb`, `litmus/ops-using/entered-is-all-a-generic-scope-knows.reject.prvb` |
+| `ops.using.exclusive` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-entered-twice.reject.prvb`, `litmus/ops-using/exclusive-of-shared-place.reject.prvb` |
+| `ops.using.head` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-same-place.reject.prvb` |
+| `core.check.enter.exclusive` | `litmus/ops-using/exclusive-and-shared-head.accept.prvb`, `litmus/ops-using/exclusive-entered-twice.reject.prvb` |
 | `gen.scope.tuple` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/ops-using/tuple-of-values-is-no-scope.reject.prvb` |
 | `life.lend` | `litmus/ops-using/tuple-entered.accept.prvb`, `litmus/life-lend/mut-starting-model.accept.prvb`, `litmus/life-lend/mut-lend-fact-after-block.reject.prvb` |
 | `life.rules` | `litmus/life-lend/mut-starting-model.accept.prvb`, `litmus/life-lend/mut-model-after-write.reject.prvb` |
@@ -174,7 +218,7 @@ RFC 0080:
 | Rule |
 |---|
 | `ops.using.as` |
-| `ops.using.head` |
+| `ops.using.only` |
 | `ops.using.key` |
 | `ops.using.deed` |
 | `ops.using.order` |
@@ -218,6 +262,10 @@ now cites `ops.using`.
   contract exactly (`gen.trait.contract`).
 - Leave the fact out. Then the RFC 0010 example above would no longer
   prove, so this is a regression from the statement form.
+- One `Scope` trait with an associated borrow mode, or exclusive entry only
+  for a `lend_mut` call written in the head (S8, options b and c). The first
+  needs borrow modes in the language; the second makes lending a special
+  case that user scopes cannot have.
 - A `Seen<k>` associated type instead of `RefMut`'s model (S3, option b).
   It costs one more associated type on every scope, and `lend_mut` would
   state nothing.
@@ -248,6 +296,9 @@ review. The build (#307) has these gaps:
 - `Lent` and reclaim wait for RFC 0061.
 
 ## Review
+
+The `ScopeMut` text was added on 2026-12-22, after the review below, and
+has not been reviewed.
 
 A fresh review agent read this RFC, its issue and the chapter diff on
 2026-12-19. It found a model claim that no contract carried (writes

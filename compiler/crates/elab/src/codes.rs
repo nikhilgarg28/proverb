@@ -3,12 +3,6 @@
 use proverb_syntax::Code;
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
-/// A logic fn calls no runtime function, erased ones included
-/// (`logic.fn`, RFC 0080 D23).
-pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
-/// A permission step used as a term: the same code until permission
-/// steps go (RFC 0080 slice 5).
-pub const CHARTER_STEP_TERM: Code = RUNTIME_CALL_IN_LOGIC;
 pub const GROWING_RECURSION: Code = Code(237);
 pub const NOT_YET: Code = Code(300);
 /// What P0300 asks of the programmer: it marks a limit of the compiler,
@@ -47,7 +41,6 @@ pub const NOT_AN_EQUALITY: Code = Code(267);
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
-    CHARTER_STEP_TERM,
     GROWING_RECURSION,
     NOT_YET,
     COMPILER_BUG,

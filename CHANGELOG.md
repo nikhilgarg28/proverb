@@ -3,7 +3,37 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-22
+
+### Scopes entered exclusively (RFC 0087, proposed)
+
+- `std::lifetime::ScopeMut` is a second scope trait whose `enter` and
+  `exit` take `&mut self`. `LendingMut` implements it, not `Scope`, so one
+  exclusive loan cannot be entered twice at once (`ops.using.exclusive`,
+  `core.check.enter.exclusive`). A head of several places enters each by
+  its own trait (`ops.using.head`).
+
+## 2026-12-20
+
+### Explicit lending and iterator loop heads (RFC 0092)
+
+- Write `using` around shared and exclusive loans. The proposed implicit
+  receiver adjustment is withdrawn. Collection loops now require a
+  written iterator or conversion. Existing iterator places can still be
+  stepped in place (`ops.for.consume`, `ops.for.lend`, `ops.for.place`).
+
 ## 2026-12-19
+
+### A rewrite takes its proof after `by` (RFC 0086, accepted, being built)
+
+- `rewrite t => u by p;` replaces `rewrite t => u using p;`, so `by`
+  always introduces a proof and `using` always enters a scope
+  (`logic.rewrite`, `logic.rewrite.by`, `syntax.stmt`). The proof has the
+  form of `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
+  `linear`. A `by` after the right side is the rewrite's, even when the
+  right side ends in a `prove!`, a quantifier or a closure.
+- `rewrite .. using p;` is a syntax error, P0017 (a spelling Proverb no longer has), whose fix-it writes `by`.
+  There is no period in which both are accepted.
 
 ### Equivalence laws as checked members, and `ExactEquiv` (RFC 0084, accepted, not yet built)
 

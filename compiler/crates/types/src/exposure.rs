@@ -5,7 +5,7 @@ use crate::{FileTypes, FnId, Sigs, codes, ty::FastMap};
 use proverb_resolve::{ItemId, Resolved};
 use proverb_syntax::Diagnostic;
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
     Opening(u32, FnId),
     Field(ItemId, usize),

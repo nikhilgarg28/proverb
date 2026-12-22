@@ -42,6 +42,7 @@ fn corpus() -> Vec<PackageSource> {
         .chunks(37)
         .enumerate()
         .map(|(i, chunk)| PackageSource {
+            layout: Default::default(),
             name: format!("corpus{i}"),
             standard: false,
             shown_under: String::new(),

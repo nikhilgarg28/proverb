@@ -112,10 +112,11 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
             t: go(t),
             value: *value,
         },
-        c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+        c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
             s: shape(s),
             t: go(t),
             r: go(r),
+            u: *u,
             arms: all(arms),
         },
         c::TmTree::Model { t, r } => c::TmTree::Model { t: go(t), r: go(r) },
@@ -255,7 +256,18 @@ pub(super) fn fill_in(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> Result<c::TmTree, Unfilled> {
+    fill_with(&super::FactSearch, k, st, l, t)
+}
+
+pub(super) fn fill_with(
+    search: &search::ProofSearch,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Result<c::TmTree, Unfilled> {
     Walk {
+        search,
         k,
         st,
         l: l.to_vec(),
@@ -266,6 +278,7 @@ pub(super) fn fill_in(
 }
 
 struct Walk<'a, 'p> {
+    search: &'a search::ProofSearch,
     k: &'a c::kernel::Kernel<'p>,
     st: &'a mut Store,
     l: Vec<(String, c::LogicalTy)>,
@@ -343,10 +356,11 @@ impl Walk<'_, '_> {
                 t: go(self, t)?,
                 value: *value,
             },
-            c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+            c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
                 s: s.clone(),
                 t: go(self, t)?,
                 r: go(self, r)?,
+                u: *u,
                 arms: self.all(arms)?,
             },
             c::TmTree::Model { t, r } => c::TmTree::Model {
@@ -385,7 +399,7 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let proof = search::solve_hole(id, self.k, self.st, &l, &goal)?;
+        let proof = self.search.solution(id, self.k, self.st, &l, &goal)?;
         super::binding::lets(proof, facts)
     }
 

@@ -42,28 +42,36 @@ def applyFields (fields : List Term) (arm p : Term) : Except String Term := do
     out := .app out (← RuntimeModel.project fields unit p i)
   return out
 
-/-- Case analysis of the enum payload `v` into the type `R` (of `Type`):
-each arm, in variant order, is a function of its variant's components to
-`R`. The tag is eliminated with `Bool.rec` at the motive `b ↦ family b → R`
-and applied to the payload, so the kernel reduces it on a value built by
-`payloadValue`. -/
-def cases : List (List Term) → Term → List Term → Term → Except String Term
-  | [], R, [], v =>
-    pure (apps (.constant "False.elim" [1]) [R, apps (.constant "PSigma.fst" [0,1]) [c "False",.lam (c "False") unit,v]])
-  | fields::rest, R, arm::arms, v => do
+/-- Case analysis of the enum payload `v` into `M`, a function of the
+payloads to types of `Sort u`: each arm, in variant order, is a function of
+its variant's components to `M` at the payload made of them, and the whole
+is of type `M v`. The tag is eliminated with `Bool.rec` at the motive
+`b ↦ (p : family b) → M ⟨b, p⟩` and applied to the payload, so the kernel
+reduces it on a value built by `payloadValue`; an arm's type agrees with
+its case's by the eta rules of pairs and of the unit. -/
+def cases : List (List Term) → Term → Nat → List Term → Term → Except String Term
+  | [], M, u, [], v =>
+    pure (apps (.constant "False.elim" [u]) [.app M v, apps (.constant "PSigma.fst" [0,1]) [c "False",.lam (c "False") unit,v]])
+  | fields::rest, M, u, arm::arms, v => do
     let first := RuntimeModel.productType fields unit
     let fam := family first (payloadType rest)
     let fst := apps (.constant "PSigma.fst" [1,1]) [c "Bool",fam,v]
     let snd := apps (.constant "PSigma.snd" [1,1]) [c "Bool",fam,v]
-    let motive := .lam (c "Bool") (.pi (.app (RuntimeModel.shift 1 fam) (.bound 0)) (RuntimeModel.shift 2 R))
+    let mk (b p : Term) (k : Nat) :=
+      apps (.constant "PSigma.mk" [1,1]) [c "Bool",RuntimeModel.shift k fam,b,p]
+    let motive := .lam (c "Bool") (.pi (.app (RuntimeModel.shift 1 fam) (.bound 0))
+      (.app (RuntimeModel.shift 2 M) (mk (.bound 1) (.bound 0) 2)))
     -- Under each arm's binder the payload types, which may name outer
     -- binders, are shifted with everything else.
     let under := List.map (RuntimeModel.shift 1)
     let onFirst := .lam first (← applyFields (under fields) (RuntimeModel.shift 1 arm) (.bound 0))
+    -- the rest at `fun w => M ⟨true, w⟩`
+    let restM := .lam (payloadType rest)
+      (.app (RuntimeModel.shift 1 M) (mk (c "Bool.true") (.bound 0) 1))
     let onRest := .lam (payloadType rest)
-      (← cases (rest.map under) (RuntimeModel.shift 1 R) (arms.map (RuntimeModel.shift 1)) (.bound 0))
-    return apps (.constant "Bool.rec" [1]) [motive,onFirst,onRest,fst,snd]
-  | _, _, _, _ => throw "enum cases: the arms and the variants differ in number"
+      (← cases (rest.map under) (RuntimeModel.shift 1 restM) u (arms.map (RuntimeModel.shift 1)) (.bound 0))
+    return apps (.constant "Bool.rec" [u]) [motive,onFirst,onRest,fst,snd]
+  | _, _, _, _, _ => throw "enum cases: the arms and the variants differ in number"
 termination_by vs => vs.length
 decreasing_by simp [List.length_map]
 
@@ -168,7 +176,7 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
     for ((f, r), i) in (fields.zip rs).zipIdx do
       parts := parts ++ [← modelTerm inds f (← RuntimeModel.project types tail v i) r]
     return apps (.constant ctor []) parts
-  | .enum _ variants, v, r => do
+  | .enum ty variants, v, r => do
     let (ctors, args) ← ctorsAt inds r
     unless ctors.length == variants.length do
       throw "the model of an enum at a type with other constructors"
@@ -184,6 +192,6 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
       for (f, j) in fields.zipIdx.reverse do
         arm := .lam (RuntimeModel.shift j f.ty) arm
       arms := arms ++ [arm]
-    cases (variants.map (·.map (·.ty))) r arms v
+    cases (variants.map (·.map (·.ty))) (.lam ty (RuntimeModel.shift 1 r)) 1 arms v
 
 end Proverb.EnumModel

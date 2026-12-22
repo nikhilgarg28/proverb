@@ -1,0 +1,16 @@
+{
+  "question": "Does Iterator alone supply a conversion?",
+  "spec": [
+    "std.iter.into"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn require_conversion<C: std::IntoIterator>(_x: C) {}\nfn test<T: Iterator>(x: T) { require_conversion(x); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "require_conversion"
+  }
+}

@@ -63,7 +63,7 @@ fn width_includes_indentation_and_brace() {
 #[test]
 fn permissions_and_logic() {
     golden("logic fn sorted(s:Seq<Int>)->Prop{forall |i:Nat,j:Nat|0<=i<j&&j<s.len()==>s[i]<=s[j]}
-fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b using h;using <k> x as z{take Alive(k);}}",
+fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b by h;using <k> x as z{take Alive(k);}}",
 "logic fn sorted(s: Seq<Int>) -> Prop {
     forall |i: Nat, j: Nat| 0 <= i < j && j < s.len() ==> s[i] <= s[j]
 }
@@ -71,12 +71,31 @@ fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b usin
 fn f() {
     let x # (a, b) = foo(1, 2) # { a: b, c: d };
     prove!(1 === 1) by compute;
-    rewrite a => b using h;
+    rewrite a => b by h;
     using <k> x as z {
         take Alive(k);
     }
 }
 ");
+}
+
+/// A rewrite that fits stays on one line; one that does not breaks before
+/// `=>` and before the `by` of its proof (`logic.rewrite.by`).
+#[test]
+fn rewrite_proof_after_by() {
+    golden(
+        "fn f(){rewrite a=>b by h;}",
+        "fn f() {\n    rewrite a => b by h;\n}\n",
+    );
+    golden(
+        "fn f(){rewrite State::join(State::Conflict, State::Ended)=>State::Conflict by State::conflict_left(State::Ended, a, a);}",
+        "fn f() {
+    rewrite State::join(State::Conflict, State::Ended)
+        => State::Conflict
+        by State::conflict_left(State::Ended, a, a);
+}
+",
+    );
 }
 
 #[test]
@@ -247,6 +266,18 @@ fn signature_reserves_the_return_type() {
         item: ModelOf<Option<Self::Item>>,
         after: ModelOf<Self>,
     ) -> Prop;
+}
+",
+    );
+}
+
+#[test]
+fn capture_headers_and_parenthesized_array_pipe_expressions() {
+    golden(
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;}",
+        "fn test() {
+    let a = [x] |y| z;
+    let b = ([x]) | y | z;
 }
 ",
     );

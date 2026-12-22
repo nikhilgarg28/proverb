@@ -457,7 +457,11 @@ fn enum_cases_reduce_on_a_variant() {
     let cases = |t: Tm| Tm::Cases {
         s: shape.clone(),
         t: Box::new(t),
-        r: Box::new(nat.clone()),
+        r: Box::new(Tm::Lam {
+            domain: Box::new(Tm::ShapeTy { s: shape.clone() }),
+            body: Box::new(nat.clone()),
+        }),
+        u: 1,
         arms: vec![
             num("0"),
             Tm::Lam {
@@ -488,6 +492,37 @@ fn enum_cases_reduce_on_a_variant() {
     let l = vec![("o".to_string(), snap(&mut st, &shape))];
     let on_var = cases(Tm::Var { x: "o".into() });
     assert_eq!(check(&k, &mut st, &l, &on_var, &nat), Ok(()));
+
+    // The motive mentions the scrutinee. Each arm must prove the
+    // proposition at its own constructor, even for an unknown value.
+    let ty = Tm::ShapeTy { s: shape.clone() };
+    let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
+    let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
+    let o = Tm::Var { x: "o".into() };
+    let proof = |u, some| Tm::Cases {
+        s: shape.clone(),
+        t: Box::new(o.clone()),
+        r: Box::new(Tm::Lam {
+            domain: Box::new(ty.clone()),
+            body: Box::new(at(Tm::Bound { i: 0 })),
+        }),
+        u,
+        arms: vec![
+            witness(variant("None", vec![])),
+            Tm::Lam {
+                domain: Box::new(nat.clone()),
+                body: Box::new(witness(some)),
+            },
+        ],
+    };
+    let right = variant("Some", vec![Tm::Bound { i: 0 }]);
+    let goal = at(o.clone());
+    assert_eq!(
+        check(&k, &mut st, &l, &proof(0, right.clone()), &goal),
+        Ok(())
+    );
+    assert!(check(&k, &mut st, &l, &proof(0, variant("None", vec![])), &goal).is_err());
+    assert!(check(&k, &mut st, &l, &proof(1, right), &goal).is_err());
 }
 
 /// `model t : r` of a struct or enum value reduces to the constructor of
@@ -1304,20 +1339,27 @@ fn scope_program(
     st: &mut Store,
     between: impl FnOnce(serde_json::Value) -> serde_json::Value,
     exit: &str,
+    exclusive: bool,
+    mutable_entry: bool,
 ) -> Program {
     let a = |i: &str| named_json("A", i);
     let unit = serde_json::json!({"tuple": {"elems": []}});
     let part = |f: &str| serde_json::json!({"field": {"p": {"loc": {"x": "v"}}, "f": f}});
+    let exit_arg = if exclusive {
+        serde_json::json!({"mut": {"p": {"loc": {"x": "held"}}}})
+    } else {
+        serde_json::json!({"shr": {"p": {"loc": {"x": "held"}}}})
+    };
     let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
         "p": {"loc": {"x": "r"}},
         "r": {"call": {
             "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
-            "args": [{"shr": {"p": {"loc": {"x": "held"}}}}, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "args": [exit_arg, {"val": {"o": {"move": {"p": part(exit)}}}}],
             "largs": [], "binds": [], "apart": []}},
         "rest": {"release": {"x": "held", "binds": [],
                              "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
     }}}});
-    let body = serde_json::json!({"hold": {"x": "held", "exclusive": false, "p": {"loc": {"x": "x"}},
+    let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
             "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
@@ -1329,15 +1371,17 @@ fn scope_program(
             "cAbi": false, "dropDef": false, "erased": false,
         })
     };
+    let entry_mode = if mutable_entry { "mut" } else { "shr" };
+    let exit_mode = if exclusive { "mut" } else { "shr" };
     let mut begin = sig(
-        serde_json::json!([["x", ["shr", "bool"]]]),
+        serde_json::json!([["x", [entry_mode, "bool"]]]),
         serde_json::json!({"tuple": {"elems": ["bool", a("key")]}}),
     );
     begin["gives"] = serde_json::json!([["key", {"ty": {"type": nat_json()}}]]);
     begin["results"] = serde_json::json!(1);
     begin["scopeEnter"] = serde_json::json!("end");
     let mut end = sig(
-        serde_json::json!([["x", ["shr", "bool"]], ["a", ["val", a("k")]]]),
+        serde_json::json!([["x", [exit_mode, "bool"]], ["a", ["val", a("k")]]]),
         unit.clone(),
     );
     end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
@@ -1359,7 +1403,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
     use super::error::Rule;
     let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
         let mut st = super::new_store();
-        let p = scope_program(&mut st, between, exit);
+        let p = scope_program(&mut st, between, exit, false, false);
         super::check::check_program(&mut st, &p)
     };
     assert_eq!(check(|after| after, "1"), Ok(()));
@@ -1383,6 +1427,20 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
     // exit moves another place than the pinned one
     let e = check(|after| after, "0").unwrap_err();
     assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
+}
+
+#[test]
+fn scope_entry_must_match_the_hold_mode() {
+    for (exclusive, mutable_entry) in [(true, true), (true, false), (false, true)] {
+        let mut st = super::new_store();
+        let p = scope_program(&mut st, |after| after, "1", exclusive, mutable_entry);
+        let result = super::check::check_program(&mut st, &p);
+        if exclusive == mutable_entry {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_eq!(result.unwrap_err().rule, super::error::Rule::CheckEnter);
+        }
+    }
 }
 
 // -- RFC 0081: dependent tuples ----------------------------------------------
@@ -1417,7 +1475,17 @@ fn tuple_program(st: &mut Store, proof: bool, given: &str, ty: bool) -> Program 
 
 /// [`tuple_program`], `take` moving the second component to `moved<; k>`.
 fn tuple_program_with(st: &mut Store, proof: bool, given: &str, ty: bool, moved: &str) -> Program {
-    let tup = dep_tuple_json(proof);
+    tuple_program_at(st, proof, given, ty, moved, dep_tuple_json(proof))
+}
+
+fn tuple_program_at(
+    st: &mut Store,
+    proof: bool,
+    given: &str,
+    ty: bool,
+    moved: &str,
+    tup: serde_json::Value,
+) -> Program {
     let tag_k = named_json(moved, "k");
     let refl = |x: &str| {
         serde_json::json!({"app": {"f": {"app": {"f": {"const": {"levels": [1], "name": "Eq.refl"}},
@@ -1483,6 +1551,124 @@ fn a_dependent_tuple_is_built_and_opened() {
 }
 
 #[test]
+fn select_by_value_preserves_following_types_and_openings() {
+    use serde_json::json;
+    let mut st = super::new_store();
+    let mut input: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../litmus-chapter13/unions-a-union-s-payload-moved-out-by-a-select-by-value.accept.json"
+    )).unwrap();
+    let main = input["program"]["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry[0] == "main")
+        .unwrap();
+    let rest = &mut main[1]["selectVal"]["rest"];
+    let ret = rest.take();
+    *rest = json!({"var": {
+        "x": "bad", "ty": {"tuple": {"elems": ["bool"], "proofs": [0]}}, "rest": ret
+    }});
+    let p = from_json::<Program>(&mut st, input["program"].take()).after(super::prelude());
+    let result = super::check::check_program(&mut st, &p);
+    assert_eq!(
+        result.as_ref().err().map(|e| &e.rule),
+        Some(&super::error::Rule::TypesTupleDependent),
+        "{result:?}"
+    );
+
+    let sig = &p.fns.iter().find(|(name, _)| name == "main").unwrap().1;
+    let body = from_json(
+        &mut st,
+        json!({"selectVal": {
+            "o": {"move": {"p": {"loc": {"x": "s"}}}}, "v": "Full", "binds": ["x"],
+            "proof": {"var": {"x":"h"}}, "h": "g",
+            "rest": {"openAny": {"p": {"loc": {"x": "w"}}, "types": ["S"], "logicals": [],
+                "ty": {"any": {"binders": [[[],false]], "body": "bool", "logicals": []}},
+                "body": ret}}
+        }}),
+    );
+    let scope = super::any::fn_scope(&mut st, sig, &body);
+    assert_eq!(scope.last().map(|p| p.name.as_str()), Some("S"));
+}
+
+#[test]
+fn an_unused_tuple_parameter_checks_its_proof_positions() {
+    let plain = || serde_json::json!({"tuple": {"elems": ["bool"]}});
+    for (mut tup, positions, valid) in [
+        (plain(), vec![], true),
+        (plain(), vec![0], false),
+        (plain(), vec![1], false),
+        (dep_tuple_json(true), vec![2], true),
+        (dep_tuple_json(true), vec![], false),
+        (dep_tuple_json(true), vec![0], false),
+        (dep_tuple_json(true), vec![0, 2], false),
+    ] {
+        let mut st = super::new_store();
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
+        let mut p = tuple_program_at(&mut st, false, "a", true, "Tag", tup);
+        p.fns.retain(|(name, _)| name != "make");
+        p.bodies.retain(|(name, _)| name != "make");
+        let (_, body) = p
+            .bodies
+            .iter_mut()
+            .find(|(name, _)| name == "take")
+            .unwrap();
+        *body = from_json(
+            &mut st,
+            serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+        );
+        let result = super::check::check_program(&mut st, &p);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            (!valid).then_some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dependent_tuple_result_is_checked_without_a_constructor() {
+    for positions in [vec![2], vec![], vec![0, 2]] {
+        let mut st = super::new_store();
+        let mut tup = dep_tuple_json(true);
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
+        let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
+        p.fns.retain(|(name, _)| name != "take");
+        p.bodies
+            .retain(|(name, _)| name != "take" && name != "make");
+        let result = super::check::check_program(&mut st, &p);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            (positions != [2]).then_some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dependent_tuple_literal_checks_its_proof_positions() {
+    // Only the third component is a proof. The first holds a Nat and
+    // the second a runtime tag. Change every occurrence of the type so
+    // that comparison against the destination cannot catch the error.
+    for positions in [vec![], vec![0, 2], vec![1, 2], vec![2, 2], vec![2, 3]] {
+        let mut st = super::new_store();
+        let mut tup = dep_tuple_json(true);
+        tup["tuple"]["proofs"] = serde_json::json!(positions);
+        let p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
+        // Exercise the constructor even when admission would reject the signature.
+        let k = super::kernel::Kernel::new(&mut st, &p);
+        let (_, sig) = p.fns.iter().find(|(n, _)| n == "make").unwrap();
+        let (_, body) = p.bodies.iter().find(|(n, _)| n == "make").unwrap();
+        let result = super::check::check_fn(&k, &mut st, sig, body);
+        assert_eq!(
+            result.as_ref().err().map(|e| &e.rule),
+            Some(&super::error::Rule::TypesTupleDependent),
+            "{positions:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn a_dependent_tuple_literal_checks_its_components() {
     use super::error::Rule;
     // the tag's index is not the logical component given
@@ -1535,6 +1721,21 @@ fn a_dependent_tuple_model_leaves_out_proofs() {
         a.map(|t| terms::unfold(&st, t)),
         b.map(|t| terms::unfold(&st, t))
     );
+}
+
+#[test]
+fn stored_integer_types_match_the_tree_at_every_width() {
+    let mut st = super::new_store();
+    for width in [0, 7, 8, 16, 32, 64, 128, 129] {
+        for signed in [false, true] {
+            let ty = super::kernel::int_ty(&mut st, width, signed);
+            let expected = super::tree::int_ty(width, signed);
+            assert_eq!(ty, super::tree::id(&mut st, &expected));
+            let parts = super::kernel::int_parts(width, signed).map(|(d, _)| d);
+            let definition = crate::runtime_model::integer_snapshot(width, signed).map(|(d, _)| d);
+            assert_eq!(parts, definition);
+        }
+    }
 }
 
 #[test]
@@ -1599,4 +1800,31 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         };
         assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
     }
+}
+
+#[test]
+fn shared_tuple_shapes_use_each_leaf_once_in_order() {
+    let group = |shape: &[usize], leaves: &[&str]| {
+        super::group_places(shape, leaves.iter().map(|s| s.to_string()), |xs| {
+            format!("({})", xs.join(","))
+        })
+    };
+    let leaves = ["a", "b", "a"];
+    assert_eq!(
+        group(&[0, 0, 2, 0, 2], &leaves).as_deref(),
+        Some("((a,b),a)")
+    );
+    assert_eq!(
+        group(&[0, 0, 0, 2, 2], &leaves).as_deref(),
+        Some("(a,(b,a))")
+    );
+    for shape in [
+        &[0, 0, 2][..],
+        &[0, 0, 0, 4],
+        &[0, 0, 0, 0, 4],
+        &[0, 0, 0, 2],
+    ] {
+        assert_eq!(group(shape, &leaves), None);
+    }
+    assert_eq!(group(&[0], &["x"]), None);
 }

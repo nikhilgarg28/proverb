@@ -22,8 +22,17 @@ review.
 | S5 | What does an indexed associated type of a type parameter range over in the core? | its indices' model types, as the interface takes them | the agent's choice, logged |
 | S6 | How is `lend`'s run time chosen? | by its declaration in `std::lifetime`, never by the caller's syntax | the agent's choice, logged |
 | S7 | Are an associated type's logical arguments part of its type, so that `S::Inside<{k}>` and `S::Inside<{j}>` differ? | (a) Yes, in the type checker as in the core. (b) Ship without it: a generic scope works only with a fixed `Inside`. (c) Fill in the key for a `using` block's own types only | (a), chosen by the owner |
+| S8 | How does a scope say that entering it needs exclusive access? | (a) A second trait, `ScopeMut`, whose `enter` takes `&mut self`. (b) One `Scope` with an associated borrow mode. (c) Only `x.lend_mut()` written in the head | (a), chosen by the owner |
+| S9 | Which trait does a head use when its type implements both? | `ScopeMut` for a head written `&mut p`, and `Scope` otherwise | the agent's choice, logged |
 
 ## Log
+
+### 2026-12-22
+
+Entering a stored `LendingMut` twice gave two live `RefMut`s to one place
+in the build. The owner chose S8 (a) on a decision card in the same
+thread: `design/decisions/scope-mut-second-trait.md`. This also answers
+[scope-parent-mode](scope-parent-mode.md).
 
 ### 2026-12-19
 

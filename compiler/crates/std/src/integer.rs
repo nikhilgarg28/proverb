@@ -1,7 +1,77 @@
 //! Shared template expansion for on-disk defaults and selected targets.
 /// The file for one type, made from the template.
 pub fn integer_instance(template: &str, name: &str, width: u32, signed: bool) -> String {
-    integer_for_target(template, name, width, signed, true)
+    integer_for_target(template, name, width, signed, true, 64)
+}
+
+/// The integer types, with their widths at this pointer width, and whether
+/// they are signed.
+pub(crate) fn integers(pointer_width: u32) -> [(&'static str, u32, bool); 12] {
+    [
+        ("u8", 8, false),
+        ("u16", 16, false),
+        ("u32", 32, false),
+        ("u64", 64, false),
+        ("u128", 128, false),
+        ("usize", pointer_width, false),
+        ("i8", 8, true),
+        ("i16", 16, true),
+        ("i32", 32, true),
+        ("i64", 64, true),
+        ("i128", 128, true),
+        ("isize", pointer_width, true),
+    ]
+}
+
+/// 2^e as a numeral: 2^128 does not fit a `u128`.
+fn pow2(e: u32) -> String {
+    if e == 128 {
+        "340282366920938463463374607431768211456".to_string()
+    } else {
+        (1u128 << e).to_string()
+    }
+}
+
+/// The `#truncate` line: `impl Truncate<S> for T` from every integer type
+/// `S` (`ops.int.convert`, T20). Each contract is written in the shape
+/// Core states the conversion in, so that the body's value meets it: `x`
+/// where every value of `S` is one of `T`, else the value modulo 2^W read
+/// as a `T`, with 2^W and 2^(W-1) as numerals. Widths depend on the
+/// pointer width, through `usize` and `isize`.
+fn truncate_impls(name: &str, width: u32, signed: bool, pointer_width: u32) -> String {
+    let (m, h) = (pow2(width), pow2(width - 1));
+    let model = if signed { "Int" } else { "Nat" };
+    let mut out = String::new();
+    for (source, from, from_signed) in integers(pointer_width) {
+        let lossless = if from_signed == signed {
+            from <= width
+        } else {
+            !from_signed && from < width
+        };
+        let value = match (lossless, from_signed, signed) {
+            (true, _, _) => "x".to_string(),
+            (false, false, false) => format!("x % {m}"),
+            (false, true, false) => format!("integer_bits({}, x) % {m}", pow2(from.max(width))),
+            (false, _, true) => {
+                // Select Int arithmetic before the addition and remainders.
+                let x = if from_signed {
+                    "x"
+                } else {
+                    "widen<Nat, Int>(x)"
+                };
+                format!("(({x} + {h}) % {m} + {m}) % {m} - {h}")
+            }
+        };
+        out.push_str(&format!(
+            "impl Truncate<{source}> for {name} {{\n\
+             \x20   logic fn truncated(x: ModelOf<{source}>) -> {model} {{ {value} }}\n\
+             \x20   #[attr(Lang {{ item: \"intrinsic.convert.wrapping.{source}.{name}\" }})]\n\
+             \x20   fn truncate(x: {source}) -> (r: {name})\n\
+             \x20       gives(@(r === {value}));\n\
+             }}\n\n"
+        ));
+    }
+    out
 }
 
 pub fn integer_for_target(
@@ -10,6 +80,7 @@ pub fn integer_for_target(
     width: u32,
     signed: bool,
     little_endian: bool,
+    pointer_width: u32,
 ) -> String {
     let (unsigned_of, signed_of) = match name {
         "usize" | "isize" => ("usize".to_string(), "isize".to_string()),
@@ -34,6 +105,9 @@ pub fn integer_for_target(
             "#signed" => keep = signed,
             "#unsigned" => keep = !signed,
             "#end" => keep = true,
+            "#truncate" if keep => {
+                out.push_str(&truncate_impls(name, width, signed, pointer_width))
+            }
             t if t.starts_with("//#") => {}
             _ if keep => {
                 let line = line
@@ -77,4 +151,42 @@ pub fn integer_for_target(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncation_uses_both_target_widths() {
+        for bits in [32, 64] {
+            for (dest, width, signed) in integers(bits) {
+                let text = truncate_impls(dest, width, signed, bits);
+                assert_eq!(text.matches("impl Truncate<").count(), 12);
+                for (source, _, _) in integers(bits) {
+                    assert_eq!(
+                        text.matches(&format!("intrinsic.convert.wrapping.{source}.{dest}\""))
+                            .count(),
+                        1
+                    );
+                }
+            }
+        }
+        let contract = |bits| {
+            truncate_impls("usize", bits, false, bits)
+                .split("impl Truncate<u64>")
+                .nth(1)
+                .unwrap()
+                .split("impl Truncate")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(contract(32).contains("r === x % 4294967296"));
+        assert!(contract(64).contains("r === x)"));
+        assert!(
+            truncate_impls("u128", 128, false, 64)
+                .contains("integer_bits(340282366920938463463374607431768211456, x)")
+        );
+    }
 }

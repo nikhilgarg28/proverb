@@ -77,9 +77,12 @@ permission type and never mentions a permission variable, except to read
 its snapshot.
 
 Two terms are the core's own, because they read the snapshot encoding.
-`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
-type `R`: each arm `ai`, in variant order, is a function of the variant's
-payload components to `R`. `model t : R` is the structural model
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into
+`R`, a function of the enum's snapshots to types: each arm `ai`, in
+variant order, is a function of the variant's payload components to `R`
+at the snapshot made of them, and the case analysis is of type `R t`. A
+result of one type for every value is `fun _ => A`; a proof by cases on a
+run-time value is one where `R` is a proposition about it. `model t : R` is the structural model
 ([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
 struct or enum, as a value of `R`, an inductive type whose constructors
 are the variants in order (one for a struct), each taking the models of
@@ -710,14 +713,27 @@ by [core.check.release](#checking-statements).
 r[core.check.enter]
 `enter v := f(&x) -> (ys)` calls `f`, which must be the function an
 implementation of the trait `Scope` ([ops.using](06-operations.md))
-names for `enter`, for the type of `x`. `x` must be a name bound by a hold
-of mode `&`, and the hold must not have been entered before. `v` is bound to
+names for `enter`, for the type of `x`; for the trait `ScopeMut` it is
+written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)).
+`x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`,
+and the hold must not have been entered before. `v` is bound to
 the runtime result, and `ys` to the key and the share, as for a call. A
-function that implements `Scope::enter` is called only by `enter`. That the
+function that implements `enter` of either trait is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`. The
 built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is
 checked by `core.check.enter.tuple`.
+
+r[core.check.enter.exclusive]
+`enter v := f(&mut x) -> (ys)`, with `f` an implementation's
+`ScopeMut::enter`, passes `x` by `&mut`: its content becomes a fresh
+variable, which is the `final` value the entry's `gives` may mention
+([core.check.call](#checking-statements)). From the entry to the exit, `x`
+is itself held by `&mut`, so no statement reads, writes, holds or enters
+it or a place that overlaps it. The exit is called with `&mut x`, which
+gives `x` another fresh content: the scope may have written the place at
+any time before. `release x` then gives the held place that content, as
+for any hold of mode `&mut`.
 
 r[core.check.enter.tuple]
 The implementation of [gen.scope.tuple](07-generics.md) is built in: its
@@ -736,8 +752,9 @@ equivalent.
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
 by `&` or `&mut`. It is passed by value only to the function the same
-implementation names for `exit`, called with `&x`, and that is the only way
-a function implementing `Scope::exit` is called. It is never an argument of
+implementation names for `exit`, called with `&x`, or `&mut x` where the entry was
+exclusive, and that is the only way
+a function implementing `exit` of `Scope` or `ScopeMut` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 

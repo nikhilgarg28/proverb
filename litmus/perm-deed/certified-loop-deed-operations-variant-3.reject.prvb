@@ -27,12 +27,12 @@ impl Charter for Piece {
     }
     logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
         -> @(Self::valid(a)) {
-        rewrite Self::valid(Self::join(a, b)) => (0 === 0) using prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
-        rewrite Self::valid(a) => (0 === 0) using prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
         v
     }
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
-        rewrite Self::valid(Self::empty()) => (0 === 0) using prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
         _
     }
 }
@@ -44,7 +44,7 @@ logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>()
 use std::perm::Share;
 logic fn stake<R: ?Discard + Charter>(at: Snap<u32>) -> R { R::empty() }
 logic fn valid_at<R: ?Discard + Charter>(at: Snap<u32>) -> @(R::valid(stake<R>(at))) {
-    rewrite stake<R>(at) => R::empty() using prove!(stake<R>(at) === unfold!(stake<R>(at)));
+    rewrite stake<R>(at) => R::empty() by prove!(stake<R>(at) === unfold!(stake<R>(at)));
     R::valid_empty()
 }
 

@@ -1,0 +1,6 @@
+use std::lifetime::{Alive, Lifetime};
+
+fn relay<k: Lifetime>() -> Alive<k> needs(own: Alive<k>) {
+    let saved = own;
+    saved
+}

@@ -110,7 +110,7 @@ impl<'a> Emit<'a> {
                 args.push(term?);
             }
         }
-        let prop = self.path(super::item_path(self.resolved, item));
+        let prop = self.path(super::item_path(self.resolved, self.sigs, item));
         let ty = self.intern(t::Ty::Prop);
         Ok(t::Expr {
             node: t::NodeId(path.index()),
@@ -168,6 +168,7 @@ impl<'a> Emit<'a> {
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        let syntax = syntax.unparenthesized_type();
         if syntax.kind() == K::ProofType {
             return self.proof_ty(syntax);
         }
@@ -263,7 +264,7 @@ impl<'a> Emit<'a> {
                     .zip(parts)
                     .map(|(w, p)| self.written_ty(w, p))
                     .collect::<R<Vec<_>>>()?;
-                let path = self.path(super::item_path(self.resolved, item));
+                let path = self.path(super::item_path(self.resolved, self.sigs, item));
                 return Ok(self.intern(t::Ty::Adt {
                     path,
                     args,
@@ -375,7 +376,7 @@ impl<'a> Emit<'a> {
                 indices.push(self.index_arg(w, part)?);
             }
         }
-        let path = self.path(super::item_path(self.resolved, item));
+        let path = self.path(super::item_path(self.resolved, self.sigs, item));
         Ok(Some(self.intern(t::Ty::Adt {
             path,
             args: types,
@@ -552,6 +553,7 @@ impl<'a> Emit<'a> {
                     types: Vec::new(),
                     logical: Vec::new(),
                     impls: Vec::new(),
+                    agree: Vec::new(),
                 },
                 args: vec![e],
                 needs: vec![t::Entry::Hole],
@@ -596,6 +598,7 @@ impl<'a> Emit<'a> {
                     types: vec![elem],
                     logical: Vec::new(),
                     impls: Vec::new(),
+                    agree: Vec::new(),
                 },
                 args: vec![list, index],
                 needs: vec![t::Entry::Hole],
@@ -1338,7 +1341,7 @@ impl<'a> Emit<'a> {
             return unsupported(at, "a value whose model the compiler does not compute");
         };
         Ok(t::Ty::Adt {
-            path: self.path(super::item_path(self.resolved, list)),
+            path: self.path(super::item_path(self.resolved, self.sigs, list)),
             args: vec![elem],
             indices: Vec::new(),
         })
@@ -1446,7 +1449,7 @@ impl<'a> Emit<'a> {
         let Some(name) = name else {
             return Ok(None);
         };
-        let path = self.path(super::item_path(self.resolved, id));
+        let path = self.path(super::item_path(self.resolved, self.sigs, id));
         let arg = self.ty(at, ty)?;
         Ok(Some(t::Ty::Assoc {
             r#trait: path,
@@ -1511,10 +1514,11 @@ impl<'a> Emit<'a> {
         }
         // `unreachable(p)` is the one run-time function logical code calls
         // (`logic.unreachable.logic`): its type is the expected one
-        let unreachable = self.body.calls.get(&n.index()).is_some_and(|c| {
-            let lang = self.sigs.unreachable;
-            lang.and_then(|id| self.sigs.fn_of_item.get(&id)) == Some(&c.function)
-        });
+        let unreachable = self
+            .body
+            .calls
+            .get(&n.index())
+            .is_some_and(|c| self.sigs.is_unreachable(c.function));
         if !sig.logic && !unreachable {
             let mut error =
                 super::Unsupported::new(n.index(), "a call of a runtime function in logical code");
@@ -1959,7 +1963,11 @@ pub(super) fn dependent_tuple(n: Node<'_>) -> bool {
     if n.kind() != K::TupleType {
         return false;
     }
-    let parts = || n.children().filter(|c| c.kind().is_type_node());
+    let parts = || {
+        n.children()
+            .filter(|c| c.kind().is_type_node())
+            .map(Node::unparenthesized_type)
+    };
     n.child(K::Param).is_some()
         || (parts().any(|c| c.kind() == K::ProofType) && parts().any(|c| c.kind() != K::ProofType))
 }

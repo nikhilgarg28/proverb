@@ -92,7 +92,7 @@ fn t_closed(t: &TTm) -> bool {
             shape_closed(s) && values.iter().all(t_closed)
         }
         TTm::ShapeTy { s } => shape_closed(s),
-        TTm::Cases { s, t, r, arms } => {
+        TTm::Cases { s, t, r, arms, .. } => {
             shape_closed(s) && t_closed(t) && t_closed(r) && arms.iter().all(t_closed)
         }
         TTm::Model { t, r } => t_closed(t) && t_closed(r),
@@ -148,10 +148,15 @@ fn t_raw(t: &TTm) -> String {
         }
         TTm::IsBool { t, value } => format!("@({} === {value})", t_term(t)),
         TTm::ShapeTy { s } => format!("Snap({})", t_shape(s)),
-        TTm::Cases { t, r, arms, .. } => format!(
-            "cases {} : {} {{{}}}",
+        TTm::Cases { t, r, u, arms, .. } => format!(
+            "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
+            if *u == 1 {
+                String::new()
+            } else {
+                format!(" in Sort {u}")
+            },
             commas(arms.iter().map(t_term))
         ),
         TTm::Model { t, r } => format!("model {} : {}", t_atom(t), t_atom(r)),
@@ -450,6 +455,14 @@ fn arg(st: &Store, a: &Arg) -> String {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
+        Arg::Group { ps, shape } => format!(
+            "&{}",
+            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
+                "({})",
+                commas(xs.into_iter())
+            ))
+            .unwrap_or_else(|| "?".into())
+        ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
     }

@@ -282,7 +282,9 @@ the matching parts of `s` and `x`. Its `enter` enters each component in order
 and gives what each holds and states; its `exit` exits each in reverse order with
 what it holds. A program does not declare this implementation and cannot declare
 another. It may be used wherever a `Scope` bound is required, including by
-a generic function whose body enters a scope of its type parameter.
+a generic function whose body enters a scope of its type parameter. No
+tuple implements `ScopeMut`; a `using` head of several places enters each
+by its own trait ([ops.using.head](06-operations.md)).
 
 r[gen.std.iter]
 The traits of iteration, which `for` uses

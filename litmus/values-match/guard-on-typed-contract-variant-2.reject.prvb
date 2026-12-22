@@ -2,4 +2,4 @@
 //~ spec: ops.match.facts, fn.contract
 
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n)) if false) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n } //~ error[P0300]: the compiler cannot translate a conditional typed contract yet
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n)) if false) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n } //~ error[P0300]: the compiler cannot translate a conditional typed contract yet

@@ -37,10 +37,12 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const DIRECT_SCOPE_CALL: Code = Code(229);
+/// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
+pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
 /// (`trust.abi.call`)
-/// a runtime function called from logical code, erased ones included
-pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);
@@ -80,12 +82,19 @@ pub const PHANTOM_FIELD: Code = Code(264);
 /// RFC 0080 `fn.erase`: a function marked erased that the compiled program
 /// would need
 pub const NOT_ERASABLE: Code = Code(265);
+/// RFC 0080 `fn.contract.entries`: a contract value must be interchangeable
+pub const NOT_FUNGIBLE: Code = Code(266);
+/// RFC 0080 `logic.fn.signature`: a logic fn with a borrowed receiver
+pub const LOGIC_REFERENCE: Code = Code(269);
 /// RFC 0081 `types.tuple.dependent`: a dependent tuple type that names a
 /// value which may change
 pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
 /// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
 /// type a proof (nothing is inferred at a join)
 pub const HOLE_NOT_PROOF: Code = Code(270);
+/// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
+/// determines, in a logic body
+pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -132,6 +141,8 @@ pub const ALL: &[Code] = &[
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    DIRECT_SCOPE_CALL,
+    RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
@@ -157,7 +168,10 @@ pub const ALL: &[Code] = &[
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     NOT_ERASABLE,
+    NOT_FUNGIBLE,
+    LOGIC_REFERENCE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
+    UNDETERMINED_PARAMETER,
     DROP_HEAD,
 ];

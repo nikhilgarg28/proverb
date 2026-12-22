@@ -1,5 +1,28 @@
 # Examples
 
+[Iterator integration tests](iterators/tests/std_chain.prvb) use the bundled
+standard library directly. This example returns 42.
+
+```proverb
+fn main() -> u32 needs(Abort) {
+    let x = 1u32..7u32;
+    x.iter().map(|x| x.wrapping_add(x)).sum()
+}
+```
+
+Integer ranges copy their remaining bounds into an independent iterator.
+The mapper runs when a consumer requests an item. The reduction checks
+every prefix and needs Abort. Use `checked_sum()` for an `Option` result.
+See [combinators](iterators/tests/combinators.prvb) for short-circuiting and
+[iterator sources](iterators/tests/sources.prvb) for explicit captures,
+type-changing maps, collection, and loans. The
+[std guide](../std/iter/README.md) lists the current limits.
+
+The [teaching library](iterators/src/lib.prvb) separately implements lazy
+`Take` and `Map` with a named `Scale` mapper and a wrapping reduction.
+Run `proverb test --manifest-path examples/iterators/Proverb.toml` from the
+repository root. Add `--release` for the optimized build.
+
 [code-organization](code-organization/) is a runnable manifest package. Its
 library re-exports a type from a private file module, groups unit tests under
 an inline `#[cfg(test)]` module and has a separate integration-test crate.

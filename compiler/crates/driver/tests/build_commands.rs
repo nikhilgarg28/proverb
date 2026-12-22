@@ -209,8 +209,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
     for profile in ["dev", "release"] {
         success(w.run(&[
             "build",
-            ".",
-            "--loose",
+            "main.prvb",
             "--profile",
             profile,
             "--backend",
@@ -247,7 +246,7 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
             Some(42)
         );
     }
-    let collision = w.run(&["check", ".", "--loose", "--trust-report", "main.prvb"]);
+    let collision = w.run(&["check", "main.prvb", "--trust-report", "main.prvb"]);
     assert_eq!(collision.status.code(), Some(1));
     assert!(text(&collision).contains("would overwrite an input"));
     assert_eq!(fs::read_to_string(w.0.join("main.prvb")).unwrap(), source);
@@ -297,6 +296,25 @@ fn warm_lending_build_preserves_borrows_after_a_callee_body_edit() {
         "{}",
         text(&edited)
     );
+}
+
+#[test]
+fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"moved_scope\"\n");
+    for expr in ["41u32", "40u32.wrapping_add(2u32)"] {
+        w.write("src/main.prvb", format!(
+            "fn seed() -> u32 {{ {expr} }} fn main() -> u32 {{ let x = seed(); using x.lend() as r {{ r.get() }} }}"
+        ));
+        let out = w.run(&["run", "--backend", "c", "--timings"]);
+        assert_eq!(
+            out.status.code(),
+            Some(if expr == "41u32" { 41 } else { 42 }),
+            "{}",
+            text(&out)
+        );
+    }
 }
 
 #[test]
@@ -524,32 +542,23 @@ fn outputs_cannot_replace_inputs_or_each_other_even_on_failure() {
         "old executable"
     );
     fs::create_dir(w.0.join("package")).unwrap();
-    w.write("package/main.prvb", "fn broken(");
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
-    w.write("package/bad.prvb", [0xff]);
-    let out = w.run(&[
-        "check",
-        "--loose",
-        "package",
-        "--timings-json",
-        "package/main.prvb",
-    ]);
-    assert!(!out.status.success());
-    assert_eq!(
-        fs::read_to_string(w.0.join("package/main.prvb")).unwrap(),
-        "fn broken("
-    );
+    fs::create_dir(w.0.join("package/src")).unwrap();
+    w.write("package/Proverb.toml", "[package]\nname = \"app\"\n");
+    for source in ["fn broken(", "mod bad; fn main() {}"] {
+        w.write("package/src/main.prvb", source);
+        w.write("package/src/bad.prvb", [0xff]);
+        let out = w.run(&[
+            "check",
+            "package",
+            "--timings-json",
+            "package/src/main.prvb",
+        ]);
+        assert!(!out.status.success());
+        assert_eq!(
+            fs::read_to_string(w.0.join("package/src/main.prvb")).unwrap(),
+            source
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -629,25 +638,28 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
 }
 
 #[test]
-fn package_discovery_is_distinct_from_explicit_loose_and_core_inputs() {
+fn package_discovery_is_distinct_from_script_and_core_inputs() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() -> u32 { 7u32 }");
     let no_manifest = w.run(&["check"]);
     assert!(!no_manifest.status.success() && text(&no_manifest).contains("no Proverb.toml found"));
-    success(w.run(&["check", "--loose", "."]));
+    for command in ["check", "build", "run", "parse", "fmt", "resolve"] {
+        let out = w.run(&[command, "--loose", "main.prvb"]);
+        assert!(!out.status.success(), "{command} accepted --loose");
+    }
+    fs::create_dir(w.0.join("other")).unwrap();
+    for paths in [
+        &["check", ".", "other"][..],
+        &["check", "--std", "other", "."],
+    ] {
+        let out = w.run(paths);
+        assert!(!out.status.success(), "{paths:?}");
+    }
+    w.write("unused.prvb", "fn broken(");
+    success(w.run(&["check", "main.prvb"]));
     for backend in backends() {
-        success(w.run(&["build", "--loose", "--backend", backend]));
-        assert_eq!(
-            Command::new(w.0.join("target/dev/app"))
-                .status()
-                .unwrap()
-                .code(),
-            Some(7)
-        );
-        let implicit = w.run(&["run", "--loose", "--backend", backend]);
         let explicit = w.run(&["run", "main.prvb", "--backend", backend]);
-        assert_eq!(implicit.status.code(), Some(7), "{}", text(&implicit));
-        assert_eq!(implicit.status.code(), explicit.status.code());
+        assert_eq!(explicit.status.code(), Some(7), "{}", text(&explicit));
     }
     for command in ["build", "check", "run"] {
         let out = w.run(&[command, "--core"]);
@@ -2479,14 +2491,42 @@ fn warm_source_replay_keeps_shifted_functions_and_other_module_signatures() {
         "src/other.prvb",
         "pub fn value() -> u32 { let value = 170u32; value }",
     );
-    // a module's signatures are filed by its text (RFC 0056): an edited
-    // body collects its own module again, and only that one
+    // Changed tree positions invalidate only the edited file's signatures.
     assert_reuse(
         &success(check()),
         "module-signatures",
         modules_already_cached + modules_recomputed - 1,
         1,
     );
+}
+
+#[test]
+fn warm_signatures_reuse_only_body_edits_that_preserve_positions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
+    let check = |source: &str| {
+        w.write("src/lib.prvb", source);
+        success(w.run(&["check", "--verify-incremental", "--timings"]))
+    };
+    let first = check("fn value() -> u32 { 1u32 } fn next() {}");
+    assert_reuse(&first, "module-signatures", 0, 1);
+    let edited = check("fn value() -> u32 { 2u32 } fn next() {}");
+    assert_reuse(&edited, "module-signatures", 1, 0);
+    assert_reuse(&edited, "typed-body", 1, 1);
+    for source in [
+        "fn value() -> u32 { 22u32 } fn next() {}",
+        "fn value() -> u64 { 22u64 } fn next() {}",
+        "fn outer() -> u32 { fn nested() -> u32 { 1u32 } nested() }",
+        "fn outer() -> u32 { fn nested() -> u32 { 2u32 } nested() }",
+    ] {
+        assert_reuse(&check(source), "module-signatures", 0, 1);
+    }
+    w.write("src/lib.prvb", "fn value() -> u32 { 2u64 } fn next() {}");
+    let bad = w.run(&["check", "--verify-incremental", "--timings"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0200"), "{}", text(&bad));
+    assert_reuse(&bad, "module-signatures", 1, 0);
 }
 
 #[test]
@@ -2577,7 +2617,7 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
                 "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
                  logic fn law(n: Nat) -> @(same(n) === n) {{ prove!(same(n) === unfold!(same(n))) }}\n\
                  fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
-                     rewrite same(n) => (n) using prove!(same(n) === unfold!(same(n))); n\n\
+                     rewrite same(n) => (n) by prove!(same(n) === unfold!(same(n))); n\n\
                  }}"
             ),
         );
@@ -2855,6 +2895,53 @@ chmod +x "$2"
 }
 
 #[test]
+fn into_iterator_preserves_progress_and_count_requires_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"range_count\"\n");
+    let source = r#"
+use std::IntoIterator;
+fn convert<I: IntoIterator>(x: I) -> I::IntoIter {
+    <I as std::IntoIterator>::into_iter(x)
+}
+fn main() -> u32 {
+    let mut it = 2u32..6u32;
+    let _ = it.next();
+    match convert(it).checked_count() {
+        Some(3usize) => {},
+        _ => return 1,
+    }
+    match (4u8..4u8).checked_count() {
+        Some(0usize) => 42,
+        _ => 2,
+    }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+
+    w.write(
+        "src/main.prvb",
+        "fn f() -> usize { (0u32..8u32).count() } fn main() {}",
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("Abort"),
+        "{}",
+        text(&bad)
+    );
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) {
+            if (1u32..5u32).count() == 4usize { 42 } else { 1 }
+        }",
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
 fn into_iterator_is_a_public_name_for_the_same_owning_conversion() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -2884,7 +2971,7 @@ impl IntoIterator for Values {
     fn into_iter(self) -> Cursor { Cursor {} }
 }
 fn convert(v: Values) -> Cursor { <Values as Consume>::into_iter(v) }
-fn visit(v: Values) { for n in v { let item: u32 = n; } }
+fn visit(v: Values) { for n in v.into_iter() { let item: u32 = n; } }
 fn main() -> u32 { 42 }
 "#;
     w.write("src/main.prvb", source);
@@ -4510,44 +4597,87 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
-#[test]
-fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
-    fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let e = entry.unwrap();
-            let dest = to.join(e.file_name());
-            if e.path().is_dir() {
-                copy_sources(&e.path(), &dest);
-            } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
-                fs::copy(e.path(), dest).unwrap();
-            }
+fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let e = entry.unwrap();
+        let dest = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_sources(&e.path(), &dest);
+        } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
+            fs::copy(e.path(), dest).unwrap();
         }
     }
+}
+
+#[test]
+fn std_tests_select_checkout_sources_and_propagate_failures() {
+    let w = Workspace::new();
+    assert!(!w.run(&["test", "--std"]).status.success());
+    copy_sources(&root().join("std"), &w.0.join("std"));
+    let file = "std/test/tests.prvb";
+    // Change only the on-disk test module. The installed compiler has
+    // neither this test nor even the original test source.
+    w.write(
+        file,
+        r#"
+use std::test::{expect, TestResult};
+#[test]
+fn fails() -> TestResult { expect(false) }
+#[test]
+fn passes() -> TestResult { expect(true) }
+"#,
+    );
+    let list = success(w.run(&["test", "--std", "--", "--list"]));
+    assert!(
+        String::from_utf8_lossy(&list.stdout).contains("test::tests::fails: test"),
+        "{}",
+        String::from_utf8_lossy(&list.stdout)
+    );
+    success(w.run(&[
+        "test",
+        "--std",
+        "test::tests::passes",
+        "--",
+        "--exact",
+        "--require-match",
+    ]));
+    let fail = w.run(&["test", "--std", "test::tests::fails"]);
+    assert!(!fail.status.success());
+    assert!(
+        String::from_utf8_lossy(&fail.stdout).contains("test::tests::fails"),
+        "{}",
+        String::from_utf8_lossy(&fail.stdout)
+    );
+    let conflict = w.run(&["test", "--std", "--lib"]);
+    assert_eq!(conflict.status.code(), Some(2));
+}
+
+#[test]
+fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
     let src = Workspace::new();
     let library = Workspace::new();
     copy_sources(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../std"),
         &library.0,
     );
-    let ops = fs::read_to_string(library.0.join("ops/ops.prvb")).unwrap();
+    let ops = fs::read_to_string(library.0.join("ops.prvb")).unwrap();
     src.write(
         "main.prvb",
         "use std::ops::revision; fn main() -> u32 { revision() }",
     );
     for expected in [17, 23] {
         library.write(
-            "ops/ops.prvb",
+            "ops.prvb",
             format!("{ops}\npub fn revision() -> u32 {{ {expected}u32 }}\n"),
         );
         let out = src.run(&[
             "run",
-            "--loose",
             "--backend",
             "c",
             "--std",
             library.0.to_str().unwrap(),
-            ".",
+            "main.prvb",
         ]);
         assert_eq!(
             out.status.code(),
@@ -4563,9 +4693,9 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     let w = Workspace::new();
     let main = "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }";
     w.write("main.prvb", main);
-    let run = w.run(&["run", "--loose", "--backend", "c", "."]);
+    let run = w.run(&["run", "--backend", "c", "main.prvb"]);
     assert_eq!(run.status.code(), Some(42), "{}", text(&run));
-    let check = ["check", "--executable", "--loose", "."];
+    let check = ["check", "--executable", "main.prvb"];
     success(w.run(&check));
     w.write("main.prvb", main.replace("needs(Abort)", "needs(&Abort)"));
     let out = w.run(&check);
@@ -4587,7 +4717,7 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "main.prvb",
         "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }",
     );
-    let args = ["check", "--loose", "--trust-report", "proofs.json", "."];
+    let args = ["check", "--trust-report", "proofs.json", "main.prvb"];
     success(w.run(&args));
     let read = || -> Value {
         serde_json::from_slice(&fs::read(w.0.join("proofs.json")).unwrap()).unwrap()
@@ -4627,9 +4757,47 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         "{report}"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
-    let out = w.run(&["check", "--loose", "--trust-report", "main.prvb", "."]);
+    let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out).contains("would overwrite an input"));
+}
+
+#[test]
+fn chapter13_checks_generic_addresses_passed_to_accessors() {
+    let w = Workspace::new();
+    for (ty, callback, grows) in [
+        ("T", "deep", false),
+        ("Wrap<T>", "deep", true),
+        ("Wrap<T>", "callback", true),
+    ] {
+        let local = if callback == "callback" {
+            "let callback: fn(Wrap<T>) -> u32 = deep;"
+        } else {
+            ""
+        };
+        w.write(
+            "main.prvb",
+            format!(
+                "struct Wrap<T> {{ v: T }}
+             fn pick<U>(x: &u32, _f: fn(U) -> u32) -> &u32 {{ x }}
+             fn deep<T>(_value: T) -> u32 {{
+                 let n = 42u32;
+                 {local}
+                 let held = &pick<{ty}>(&n, {callback});
+                 held
+             }}"
+            ),
+        );
+        for profile in ["dev", "release"] {
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
+            if grows {
+                assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+                assert!(text(&out).contains("P0237"), "{}", text(&out));
+            } else {
+                success(out);
+            }
+        }
+    }
 }
 
 #[test]
@@ -4643,7 +4811,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
         }
         w.write("main.prvb", fs::read(&path).unwrap());
         for profile in ["dev", "release"] {
-            let out = w.run(&["check", "--loose", "--profile", profile, "."]);
+            let out = w.run(&["check", "--profile", profile, "main.prvb"]);
             if path.to_string_lossy().ends_with(".reject.prvb") {
                 assert_eq!(
                     out.status.code(),
@@ -4666,7 +4834,7 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
 #[test]
 fn chapter13_accounts_for_declarations_before_export() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("fn unused() -> u32;", "P0115"),
         ("fn claim() -> u32 gives(@(false));", "P0115"),
@@ -4762,7 +4930,7 @@ fn test_build_json_includes_diagnostics_and_never_runs_a_guest() {
 #[test]
 fn chapter13_checks_unused_initializers() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
@@ -4801,7 +4969,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
                  fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
             ),
         );
-        w.command(&["check", "--loose", "."])
+        w.command(&["check", "main.prvb"])
             .env("PROVERB_KV_DIR", w.0.join(cache))
             .output()
             .unwrap()
@@ -4832,7 +5000,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}, h: @(a < 10)) -> {ty} {{ a {op} b by h }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -4845,7 +5013,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
             "main.prvb",
             format!("fn f(a: {ty}, b: {ty}) -> {ty} {{ a {op} b }}"),
         );
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let msg = text(&out);
         assert!(
             !out.status.success()
@@ -4871,7 +5039,7 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
                 fn next(i: {ty}, h: @(i + 1 < pow2({bits}))) -> {ty} {{ i + 1 by h }}"
                 ),
             );
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(check("usize", "usize::BITS"));
         success(check("usize", "isize::BITS"));
@@ -4879,13 +5047,13 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
         w.write("main.prvb", "use std::logical::pow2;
             logic fn same(i: Nat, h: @(i + 1 < pow2(usize::BITS))) -> @(i + 1 < pow2(usize::BITS)) { h }
             fn next(i: usize, h: @(i + 1 < pow2(usize::BITS))) -> usize { i + 1 by same(i, h) }");
-        success(w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"]));
+        success(w.run(&["check", "--pointer-width", width, "main.prvb"]));
         let signed = |exp: &str| {
             w.write("main.prvb", format!("use std::logical::pow2;
               fn sum(a: isize, b: isize, h: @(-pow2({exp}) <= a + b && a + b < pow2({exp}))) -> isize {{
                 a + b by h
               }}"));
-            w.run(&["check", "--loose", "--pointer-width", width, "main.prvb"])
+            w.run(&["check", "--pointer-width", width, "main.prvb"])
         };
         success(signed("usize::BITS - 1"));
         for exponent in [(bits - 1).to_string(), format!("{width} - 1")] {
@@ -4933,7 +5101,7 @@ fn chapter13_named_let_preserves_only_nonmoving_scrutinees() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("x"));
     let wrong = check("match m { Some(y) => y, None => x }");
@@ -4960,7 +5128,7 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
                  }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(255));
     let wrong = check(254);
@@ -4970,6 +5138,90 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
             && text(&wrong).contains("expected logical type"),
         "{}",
         text(&wrong)
+    );
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
+    let check = |bound: &str, cache: &str, goal: &str, procedure: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn trans(a: u32, b: u32, c: u32) needs(@(a < b), @({bound})) {{
+                let _h = prove!({goal}){procedure};
+            }}"
+            ),
+        );
+        w.command(&["check", "--timings", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join(cache))
+            .output()
+            .unwrap()
+    };
+    let first = success(check("b < c", "plans", "a < c", " by linear"));
+    assert_reuse(&first, "linear-plan", 0, 1);
+    let script = success(
+        w.command(&["check", "--timings", "src/lib.prvb"])
+            .env("PROVERB_KV_DIR", w.0.join("plans"))
+            .output()
+            .unwrap(),
+    );
+    assert!(!text(&script).contains("linear-plan"));
+    let second = success(check("b < c", "plans", "a < c", " by linear"));
+    assert_reuse(&second, "linear-plan", 1, 0);
+    // Natural-number order already handles transitivity. A stored plan
+    // must not displace the earlier rule.
+    let direct = success(check("b < c", "plans", "a < c", ""));
+    assert!(!text(&direct).contains("linear-plan"));
+    // Two strict inequalities imply a gap of at least two. Both forms
+    // now reach arithmetic with the same rows.
+    let gap = |bound, cache, procedure| check(bound, cache, "a + 2 <= c", procedure);
+    for (cache, first, second) in [("plans", " by linear", ""), ("auto", "", " by linear")] {
+        assert_reuse(&success(gap("b < c", cache, first)), "linear-plan", 0, 1);
+        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
+        for store in [cache, "fresh"] {
+            let bad = gap("c < b", store, second);
+            assert!(
+                !bad.status.success() && text(&bad).contains("P0312"),
+                "{}",
+                text(&bad)
+            );
+        }
+        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
+    }
+    // A required conjunct shares the standalone plan. The other one
+    // uses an existing premise without reading the store.
+    let both = "a < b && a + 2 <= c";
+    assert_reuse(
+        &success(check("b < c", "plans", both, "")),
+        "linear-plan",
+        1,
+        0,
+    );
+    for cache in ["plans", "fresh"] {
+        let bad = check("c < b", cache, both, "");
+        assert!(
+            !bad.status.success() && text(&bad).contains("P0312"),
+            "{}",
+            text(&bad)
+        );
+    }
+    for cache in ["plans", "fresh"] {
+        let bad = check("c < b", cache, "a < c", " by linear");
+        assert!(
+            !bad.status.success() && text(&bad).contains("P0312"),
+            "{}",
+            text(&bad)
+        );
+    }
+    assert_reuse(
+        &success(check("b < c", "plans", "a < c", " by linear")),
+        "linear-plan",
+        1,
+        0,
     );
 }
 
@@ -4996,7 +5248,7 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("a <= 4294967295u32 - b"));
     let wrong = check("a <= 4294967295u32");
@@ -5026,7 +5278,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
              }}"
             ),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check(32));
     let wrong = check(3);
@@ -5040,7 +5292,7 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 #[test]
 fn chapter13_generic_length_proofs_distinguish_const_binders() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], _ys: [u32; M], i: usize, h: @(i < N)) -> u32 {
             xs[i] by h
         }";
@@ -5076,7 +5328,7 @@ fn index_and_range_need_bounds_proofs() {
         ),
     ] {
         w.write("main.prvb", source);
-        let out = w.run(&["check", "--loose", "main.prvb"]);
+        let out = w.run(&["check", "main.prvb"]);
         let rendered = text(&out);
         assert!(
             !out.status.success() && rendered.contains("P0312"),
@@ -5102,7 +5354,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
     // i < len entails 0 < len. The only missing proof is now the addition.
     let w = Workspace::new();
     w.write("main.prvb", "fn f(a: &[u32], i: usize) -> u32 needs(@(i < a.len())) { let x = a[i]; let y = a[0]; x + y }");
-    let out = w.run(&["check", "--loose", "main.prvb"]);
+    let out = w.run(&["check", "main.prvb"]);
     let rendered = text(&out);
     assert!(
         !out.status.success() && rendered.contains("P0312"),
@@ -5118,7 +5370,7 @@ fn a_bounds_failure_does_not_label_other_accesses() {
 #[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {
             &(xs[a..b] by h)
         }
@@ -5150,7 +5402,7 @@ fn chapter13_slice_ranges_check_the_written_bounds() {
 #[test]
 fn chapter13_proof_tuple_projection_uses_the_selected_component() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn sum(a: u32, b: u32, hs: (@(a + b < pow2(32)), @(a < 10))) -> u32 {
             a + b by hs.0
@@ -5178,7 +5430,7 @@ fn chapter13_proof_tuple_projection_uses_the_selected_component() {
 #[test]
 fn chapter13_compound_assignment_uses_the_proved_element_snapshot() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     let src = "use std::logical::pow2;
         fn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {
             (xs[i] by hi) += 1 by ha;
@@ -5213,7 +5465,7 @@ fn chapter13_compound_assignment_evaluates_the_place_once() {
          }",
     );
     for backend in backends() {
-        let run = w.run(&["run", "--loose", "--backend", backend, "main.prvb"]);
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
         assert_eq!(run.status.code(), Some(42), "{}", text(&run));
     }
 }
@@ -5228,23 +5480,23 @@ fn chapter13_preserves_the_proved_operand_across_comparison_links() {
              lo <= (i + 1 by h) < n
          }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
 fn chapter13_derived_records_use_only_the_selected_component_contracts() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     w.write(
         "main.prvb",
         "use std::cmp::PartialEq as Equal;
         use std::logical::PartialEquiv;
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Bits { enabled: bool, count: u32 }
         impl Bits { fn eq(&self, _other: &Self) -> bool { false } }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         struct Outer { first: Bits, second: Bits }
-        #[derive(Model, Equal)] #[model(derive(PartialEquiv))]
+        #[derive(Model(derive(PartialEquiv)), Equal)]
         enum Maybe { Empty, Value(u32) }
         fn same(a: Maybe, b: Maybe) -> bool { a == b }",
     );
@@ -5286,7 +5538,7 @@ fn chapter13_generic_comparisons_receive_inherited_evidence() {
          logic fn direct<T: Logical + Copy + Equiv + PartialEquiv>(a:T,b:T) -> Prop { generic(a,b) }
          logic fn concrete(a:Nat,b:Nat) -> Prop { through(a,b) }",
     );
-    success(w.run(&["check", "--loose", "main.prvb"]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5301,7 +5553,7 @@ fn chapter13_checks_the_implementation_of_a_derived_relation() {
         struct Tagged { tag: u32 }
         logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}";
     w.write("main.prvb", source);
-    let args = ["check", "--loose", "main.prvb"];
+    let args = ["check", "main.prvb"];
     success(w.run(&args));
     w.write(
         "main.prvb",
@@ -5339,7 +5591,7 @@ fn chapter13_model_comparisons_keep_selected_evidence() {
          logic fn mixed<T: Logical + Copy + PartialEquiv>(a:T, b:T, c:T) -> Prop { a === b == c }
          fn array(a: &[u32; 2], b: &[u32; 2]) needs(h: @(a == b)) { prove!(a == b); }",
     );
-    success(w.run(&["check", "--loose", "."]));
+    success(w.run(&["check", "main.prvb"]));
 }
 
 #[test]
@@ -5347,7 +5599,7 @@ fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
     let w = Workspace::new();
     let pair = "struct Pair { x: u32, y: u32 }";
     let slot = "enum Slot { Empty, Full(u32) }";
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     for (decl, src, accepted) in [
         (
             pair,
@@ -5405,7 +5657,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
         ("let x; loop { x = 1u32; if flag { break; } } x", false),
     ] {
         w.write("main.prvb", format!("fn f(flag: bool) -> u32 {{ {body} }}"));
-        let out = w.run(&["check", "--loose", "."]);
+        let out = w.run(&["check", "main.prvb"]);
         if allowed {
             success(out);
         } else {
@@ -5421,7 +5673,7 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
 #[test]
 fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let w = Workspace::new();
-    let args = ["check", "--loose", "."];
+    let args = ["check", "main.prvb"];
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
@@ -5517,6 +5769,54 @@ fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
         assert!(text(&out).contains("P0200"), "{}", text(&out));
     }
     assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"proof_replay\"\n");
+        let check = |prefix: &str, value: &str, ty: &str| {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "{prefix}logic fn zero() -> {ty} {{ {value} }}
+                     logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}"
+                ),
+            );
+            let mut args = vec!["check", "--timings"];
+            if verify {
+                args.push("--verify-incremental");
+            }
+            w.command(&args)
+                .env("PROVERB_KV_DIR", w.0.join("db"))
+                .output()
+                .unwrap()
+        };
+        let cold = success(check("", "0", "Nat"));
+        assert_reuse(&cold, "typed-body", 0, 2);
+        let prefix = "fn before() {}\n";
+        let moved = success(check(prefix, "0", "Nat"));
+        assert_reuse(&moved, "typed-body", 2, 1);
+        assert_reuse(&moved, "typed-export", 0, 3);
+        let stale = check(prefix, "1", "Nat");
+        assert_reuse(&stale, "typed-body", 2, 1);
+        assert!(
+            !stale.status.success() && text(&stale).contains("P0312"),
+            "{}",
+            text(&stale)
+        );
+        let invalid = check(prefix, "true", "bool");
+        assert!(
+            !invalid.status.success() && text(&invalid).contains("P0200"),
+            "{}",
+            text(&invalid)
+        );
+        assert_reuse(&invalid, "typed-body", 1, 2);
+        assert_reuse(&success(check(prefix, "0", "Nat")), "typed-body", 3, 0);
+    }
 }
 
 #[cfg(feature = "kv")]
@@ -5925,6 +6225,30 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let src =
+        include_str!("../../../../litmus/perm-record/shared-permission-tuples-erase.accept.prvb");
+    w.write(
+        "src/lib.prvb",
+        format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
+    );
+    let (cold, lazy) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
+    let (hits, emitted) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(emitted > 0);
+    let (warm, cached) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert_reuse(&warm, "jitter-object", emitted, 0);
+    assert_eq!(cached, lazy);
+    let (_, eager) = failing_reports(&w, &[]);
+    assert_eq!(eager, lazy);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6181,6 +6505,10 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         let (out, rows) = failing_reports(&w, opts);
         let log = text(&out);
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
+        let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
+        assert_eq!(counts.len(), 2, "{log}");
+        assert_eq!(counts[0].0, 0);
+        assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
@@ -6190,7 +6518,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         shared_log.contains("jitter-object") && !shared_log.contains("jitter-fallback"),
         "{shared_log}"
     );
-    let (_, eager) = run(&["-j", "1"]);
+    let (verified, eager) = run(&["-j", "1", "--verify-incremental"]);
+    assert!(verified.contains("verify-erasure"), "{verified}");
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
 
@@ -6345,6 +6674,658 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
+#[test]
+fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shifted\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (i, ty) in ["u32", "[u32; 773]", "u32"].iter().enumerate() {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn first(_a:{ty}) -> u32 {{ 1u32 }}
+             fn later(_a:[u32; 792]) -> u32 {{ 2u32 }}
+             #[test] fn report() -> Result<(),u32> {{ Err(42u32) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], 42);
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            let erased = revision_counts(stages, "erased-instance");
+            let linked = revision_counts(stages, "linked-instance");
+            assert_eq!(
+                revision_counts(stages, "verified-type-table"),
+                [(0, 1), (0, 1)]
+            );
+            // Only first changes. Later keeps the local body but must
+            // use the new dense type slot on both edit and revert.
+            assert_eq!(erased[0].1, 1);
+            assert!(linked[0].0 > 0 && linked[0].1 >= 2, "{linked:?}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"signatures\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (ty, arg, code) in [
+        ("u32", "42u32", 10),
+        ("bool", "true", 11),
+        ("u32", "42u32", 12),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 7u32 }}
+             fn leaf(_x:{ty}) -> u32 {{ {code}u32 }}
+             #[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], code);
+        let stages = done["stages"].as_array().unwrap();
+        let checks = revision_counts(stages, "verified-ir-body");
+        assert_eq!(checks.len(), 2);
+        if code != 10 {
+            let linked = revision_counts(stages, "linked-instance");
+            assert_eq!(linked, revision_counts(stages, "erased-instance"));
+            assert_eq!((linked[0].1, linked[1].1), (1, 2));
+            assert_eq!(
+                revision_counts(stages, "verified-type-table"),
+                [(1, 0), (1, 0)]
+            );
+            assert_eq!(
+                revision_counts(stages, "verified-foreign"),
+                [(0, 1), (0, 1)]
+            );
+            assert_eq!(revision_counts(stages, "runtime-bridge-index"), [(1, 0)]);
+            // The production target publishes directly. The test target
+            // additionally changes the caller and republishes its bridge.
+            assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
+            assert!(checks[1].0 > 0 && checks[1].1 >= 2, "{checks:?}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_second_generic_caller_relocates_only_itself() {
+    for jitter in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"edges\"\n");
+        let mut args = vec!["test", "--session", "--timings", "--verify-incremental"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        for code in 10..14 {
+            let expr = if code % 2 == 1 {
+                format!("identity({code}u32)")
+            } else {
+                format!("{code}u32")
+            };
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn identity<T>(x:T)->T {{ x }}
+                fn anchor()->u32 {{ identity(1u32) }}
+                fn leaf()->u32 {{ {expr} }}
+                #[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(stages.iter().any(|s| s["stage"] == "jitter-unit"), jitter);
+            let factory = revision_counts(stages, "jitter-factory");
+            if jitter {
+                assert_eq!(factory, [(u64::from(code > 10), u64::from(code == 10))]);
+            } else {
+                assert!(factory.is_empty());
+            }
+            if code > 10 {
+                for name in ["erased-instance", "linked-instance"] {
+                    let counts = revision_counts(stages, name);
+                    assert_eq!(counts.len(), 2);
+                    assert!(
+                        counts.iter().all(|&(hits, work)| hits > 0 && work == 1),
+                        "{name} {counts:?}"
+                    );
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_logical_exports_still_require_current_proofs() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"logical_exports\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (code, value) in [(1, 0), (2, 0), (3, 1), (4, 0)] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "logic fn zero() -> Nat {{ {value} }}
+                 logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
+                 fn edit() -> u32 {{ {code}u32 }}
+                 #[test] fn report() {{}}"
+                ),
+            );
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(done["success"], value == 0, "edit {code}: {events:?}");
+            if code == 2 {
+                let counts = revision_counts(stages, "typed-export");
+                assert_eq!(counts.len(), 2);
+                assert!(
+                    counts.iter().all(|&(hits, work)| hits >= 2 && work == 1),
+                    "{counts:?}"
+                );
+            }
+            if value != 0 {
+                // A retained type derivation for law cannot prove it under
+                // the changed equation. No erasure or guest may run.
+                assert_eq!(revision_counts(stages, "typed-export"), [(1, 2)]);
+                assert!(revision_counts(stages, "erased-instance").is_empty());
+                assert!(!events.iter().any(|e| e["event"] == "finished"));
+                assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_exports_track_alternating_edits_in_one_file() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"edits\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        // Same positions and token kinds throughout. Reverting a literal
+        // can hit portable storage but must replace the last live tree.
+        let mut retained = None;
+        for (one, two, call, expected, misses, signature_hit) in [
+            (11, 21, "one", 11, None, 0),
+            (12, 21, "one", 12, Some(1), 1),
+            (12, 22, "one", 12, Some(1), 1),
+            (11, 22, "one", 11, Some(1), 1),
+            (11, 22, "two", 22, None, 0),
+            (11, 21, "two", 21, Some(1), 1),
+            (11, 21, "two", 21, Some(0), 1),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn one() -> u32 {{ {one}u32 }}
+                 fn two() -> u32 {{ {two}u32 }}
+                 fn pick() -> u32 {{ {call}() }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], expected);
+            let bytes: Vec<_> = done["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["stage"] == "resident-bodies")
+                .inspect(|s| {
+                    // Fresh collection already populated the live file.
+                    // A same-width call edit changes a resolved binding.
+                    assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
+                })
+                .map(|s| s["source_bytes"].as_u64().unwrap())
+                .collect();
+            assert_eq!(bytes.len(), 2);
+            assert!(bytes.iter().all(|&n| n > 0));
+            if let Some(previous) = retained.replace(bytes.clone()) {
+                assert_eq!(bytes, previous);
+            }
+            let counts = revision_counts(done["stages"].as_array().unwrap(), "typed-export");
+            assert_eq!(counts.len(), 2);
+            for (hits, rebuilt) in counts {
+                if let Some(n) = misses {
+                    assert_eq!(rebuilt, n, "{one} {two} {call}");
+                } else {
+                    // A changed binding invalidates the numbered namespace.
+                    assert_eq!(hits, 0, "{one} {two} {call}");
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_exports_require_current_positions_and_headers() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"exports\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (code, arg, pad, retain) in [
+            (11, "x", "", false),
+            (12, "x", "", true),
+            (13, "y", "", false),
+            (14, "y", "", true),
+            (15, "y", "  ", false),
+            (16, "y", "  ", true),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "{pad}fn edit() -> u32 {{ {code}u32 }}
+                 fn relay({arg}: u32) -> u32 {{ {arg} }}
+                 fn caller() -> u32 {{ relay(relay(relay(relay(edit())))) }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            let counts = revision_counts(stages, "typed-export");
+            assert_eq!(counts.len(), 2);
+            for (hits, misses) in counts {
+                if retain {
+                    assert!(
+                        hits >= 2 && misses == 1,
+                        "edit {code}: {hits} hits, {misses} misses"
+                    );
+                } else {
+                    assert_eq!(hits, 0, "edit {code}");
+                }
+            }
+            if code == 15 {
+                // Body replay can remap a declaration even if its tree moved.
+                assert!(
+                    revision_counts(stages, "typed-body")
+                        .iter()
+                        .all(|&(hits, _)| hits >= 2)
+                );
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stream\"\n");
+    let mut command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--timings",
+        "-j",
+        "1",
+        "report",
+    ]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for code in 11..=15 {
+        let need = code != 13;
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn edit() -> u32 {{ relay({code}u32, true) }}
+             fn relay(n: u32, x: bool) -> u32 needs(@(x === {need})) {{ n }}
+             #[test] fn report() -> Result<(),u32> {{ Err(edit()) }}"
+            ),
+        );
+        let (events, done) = request();
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        if need {
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+        } else {
+            assert!(reports.is_empty(), "{events:?}");
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+        }
+        let fresh: Vec<_> = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "elaboration-ready")
+            .map(|s| s["fresh"].as_u64().unwrap())
+            .collect();
+        match code {
+            11 => assert_eq!(fresh, [0, 0]),
+            12 | 15 => assert_eq!(fresh, [1, 1], "edit {code}"),
+            13 => assert_eq!(fresh, [0]),
+            _ => {}
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--timings",
+        "report",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (arg, code, expected) in [
+        ("x", 1, Some((0, 1))),
+        ("x", 2, Some((1, 0))),
+        ("Wrap { v: x }", 3, None),
+        ("x", 4, Some((1, 0))),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "struct Wrap<T> {{ v: T }}
+             fn deep<T>(again: bool, x: T) -> u32 {{
+                 if again {{ deep(again, {arg}) }} else {{ 0 }}
+             }}
+             #[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"
+            ),
+        );
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "finite-instantiation");
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        if let Some(pair) = expected {
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["code"], code);
+            assert_eq!(counts, [pair, (1, 0)]);
+            assert_eq!(
+                stages
+                    .iter()
+                    .filter(|s| s["stage"] == "verify-growth")
+                    .count(),
+                1 + pair.0 as usize
+            );
+        } else {
+            assert!(reports.is_empty(), "{events:?}");
+            assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
+            assert_eq!(counts, [(0, 1)]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let command = w.command(&args);
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        // Keep the accessor and its type arguments fixed across the
+        // bad edit. Only the callback introduces the growing cycle.
+        for (ty, callback, code, expected) in [
+            ("T", "deep", 41, Some((0, 1))),
+            ("T", "deep", 42, Some((1, 0))),
+            ("Wrap<T>", "other", 43, Some((0, 1))),
+            ("Wrap<T>", "deep", 43, None),
+            ("Wrap<T>", "other", 44, Some((1, 0))),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "struct Wrap<T> {{ v: T }}
+                     fn pick<U>(x: &u32, _f: fn(U) -> u32) -> &u32 {{ x }}
+                     fn other<T>(_value: T) -> u32 {{ 0u32 }}
+                     fn deep<T>(_value: T) -> u32 {{
+                         let n = {code}u32;
+                         let held = &pick<{ty}>(&n, {callback});
+                         held
+                     }}
+                     #[test] fn report() -> Result<(),u32> {{ Err(deep(true)) }}"
+                ),
+            );
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            let counts = revision_counts(stages, "finite-instantiation");
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            if let Some(pair) = expected {
+                assert_eq!(reports.len(), 1, "{events:?}");
+                assert_eq!(reports[0]["code"], code);
+                assert_eq!(counts, [pair, (1, 0)]);
+            } else {
+                assert!(reports.is_empty(), "{events:?}");
+                assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
+                assert_eq!(counts, [(0, 1)]);
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
+    for (extra, expected) in [
+        ("", (1, 0)),
+        ("#[cfg(test)] fn deep<T>(x: T) -> u32 { 0 }", (0, 1)),
+        (
+            "#[cfg(test)] fn deep<T>(x: T) -> u32 { deep(Wrap { v: x }) }",
+            (0, 1),
+        ),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("struct Wrap<T> {{ v: T }} {extra} #[test] fn report() {{}}"),
+        );
+        let out = w
+            .command(&["test", "--timings", "--verify-incremental", "unselected"])
+            .output()
+            .unwrap();
+        let log = text(&out);
+        let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
+        assert_eq!(counts, [(0, 1), expected], "{log}");
+        if extra.contains("Wrap") {
+            assert!(!out.status.success() && log.contains("P0237"), "{log}");
+        } else {
+            assert!(out.status.success(), "{log}");
+            assert_eq!(log.contains("verify-growth"), expected.0 == 1, "{log}");
+        }
+    }
+}
+
+/// Counterpart to lean/ReplayTests.lean. The caller, imports and original
+/// method never change. Only the available implementations do.
+#[test]
+fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
+        w.write(
+            "src/lib.prvb",
+            r#"
+            mod values;
+            use crate::values::{A as _, B as _};
+            fn read(d: &values::Data) -> u32 { d.n() }
+            #[test] fn report() -> Result<(),u32> {
+                let d = values::Data {};
+                Err(read(&d))
+            }
+        "#,
+        );
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let base = "pub struct Data {}
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+            impl A for Data { fn n(&self) -> u32 { 1u32 } }";
+        let second = "impl B for Data { fn n(&self) -> u32 { 2u32 } }";
+        let inherent = "impl Data { pub fn n(&self) -> u32 { 3u32 } }";
+        for (b, direct, expected) in [
+            ("", "", Some(1)),
+            ("", inherent, Some(3)),
+            (second, inherent, Some(3)),
+            (second, "", None),
+            ("", "", Some(1)),
+        ] {
+            w.write("src/values.prvb", format!("{base}\n{b}\n{direct}"));
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert!(!events.iter().any(|e| e["code"] == "P0906"), "{events:?}");
+            if let Some(code) = expected {
+                assert_eq!(reports.len(), 1, "{events:?}");
+                assert_eq!(reports[0]["code"], code);
+                let stages = done["stages"].as_array().unwrap();
+                assert_eq!(stages.iter().any(|s| s["stage"] == "jitter-unit"), jitter);
+            } else {
+                assert!(reports.is_empty(), "{events:?}");
+                assert!(events.iter().any(|e| e["code"] == "P0219"), "{events:?}");
+            }
+        }
+        drop(request);
+        // The last test deliberately reports Err(1).
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+fn chapter13_live_bridge_slots_follow_relocated_tests() {
+    for jitter in [false, true]
+        .into_iter()
+        .filter(|j| !j || cfg!(feature = "jitter"))
+    {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"bridges\"\n");
+        let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
+        if jitter {
+            args.push("--jitter");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
+        for (prefix, code, hit) in [
+            ("", 11, false),
+            ("", 12, true),
+            (extra, 13, false),
+            (extra, 14, true),
+            ("", 15, false),
+        ] {
+            w.write(
+                "src/lib.prvb",
+                format!("{prefix}\n#[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"),
+            );
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{events:?}");
+            assert_eq!(reports[0]["name"], "report");
+            assert_eq!(reports[0]["code"], code);
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(
+                revision_counts(stages, "runtime-bridge-index"),
+                [(u64::from(hit), u64::from(!hit))],
+                "report {code}"
+            );
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
 fn live_session(
     mut command: Command,
     log: PathBuf,
@@ -6434,7 +7415,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     let mut objects = 0;
     // A changed signature invalidates the proof in an uncalled function.
     // A repair by revert should see the last good judgments, even though
-    // the previous request could not run. The final request passes.
+    // the previous request could not run. The final two requests pass.
+    // The last changes just the contract and its uncalled reader.
     for (i, (value, needs, arg)) in [
         (37, true, true),
         (37, true, true),
@@ -6443,11 +7425,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         (42, true, true),
         (37, true, true),
         (37, false, false),
+        (37, true, true),
     ]
     .into_iter()
     .enumerate()
     {
-        let result = if i == 6 { "Ok(())" } else { "Err(caller())" };
+        let result = if i >= 6 { "Ok(())" } else { "Err(caller())" };
         w.write(
             "src/lib.prvb",
             format!(
@@ -6460,7 +7443,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         );
         let (events, done) = request();
         assert_eq!(done["revision"], i + 1);
-        assert_eq!(done["success"], i == 6, "{events:?}");
+        assert_eq!(done["success"], i >= 6, "{events:?}");
         let stages = done["stages"].as_array().unwrap();
         if i == 3 {
             comparisons(stages, 1, 1, 0);
@@ -6468,6 +7451,28 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             comparisons(stages, 2, 2, 2);
         }
         let counts = |name| counts(stages, name);
+        let memory: Vec<_> = stages
+            .iter()
+            .filter(|s| s["stage"] == "resident-bodies")
+            .collect();
+        if persistent {
+            assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
+            for (entry, (hits, misses)) in memory.iter().zip(counts("typed-body")) {
+                assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
+                if i == 0 {
+                    assert_eq!(entry["hits"], 0);
+                } else if i == 1 {
+                    assert!(hits > 0);
+                    assert_eq!(entry["hits"], hits);
+                } else if i == 2 {
+                    // Both targets lose the edited leaf in memory. The test
+                    // target can still find the new result on disk.
+                    assert_eq!(entry["hits"], hits + misses - 1);
+                }
+            }
+        } else {
+            assert!(memory.is_empty());
+        }
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
         // reverting it rebuilds one raw declaration there and none in tests.
@@ -6477,24 +7482,48 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .iter()
             .find(|s| s["stage"] == "priority-dispatch");
         if persistent && i != 3 {
-            // Every request types or replays the selected test. The cold
-            // request also dispatches elaboration, proof checking and erasure.
+            // The report and bridge start with priority. Resolving
+            // report adds caller, but does not transitively add leaf.
             let stage = dispatch.unwrap();
             let jobs = stage["jobs"].as_u64().unwrap();
-            assert!(jobs >= 1);
+            assert!(jobs >= 2);
             if i == 0 {
-                assert_eq!(stage["erasure"], 1);
-                assert_eq!(jobs, 4);
+                assert_eq!(stage["identity_index_built"], true);
+                assert_eq!(stage["erasure"], 3);
+                // Caller can already be typing when report resolves.
+                // All three subsequent passes see its request.
+                assert!((11..=12).contains(&jobs), "{stage}");
             } else if i == 1 {
+                assert_eq!(stage["identity_index_built"], false);
                 assert_eq!(stage["erasure"], 0);
             }
         } else {
             assert!(dispatch.is_none());
         }
         let raw = counts("elaborated-decl");
-        // Only the filtered test target has launch requests. Production,
-        // an unfiltered run and an edit rejected in production pay no
-        // worker preparation cost.
+        // Both targets stream declarations independent of scheduling.
+        // A rejected production edit never reaches the test target.
+        let environments: Vec<_> = stages
+            .iter()
+            .filter(|e| e["stage"] == "elaboration-ready")
+            .map(|e| e["environment_reused"].as_bool().unwrap())
+            .collect();
+        // On revert the test headers still match. Production last
+        // elaborated the rejected contract and must rebuild its view.
+        let mut expected = vec![matches!(i, 1 | 2 | 5)];
+        if i != 3 {
+            expected.push(i != 0 && i < 6);
+        }
+        assert_eq!(environments, expected, "request {i}");
+        // The leaf has no other paths. Both live targets can elaborate it
+        // on the typing worker on edit and revert, before global admission.
+        for stage in stages.iter().filter(|e| e["stage"] == "elaboration-ready") {
+            assert_eq!(
+                stage["fresh"],
+                usize::from(matches!(i, 2 | 5)),
+                "request {i}"
+            );
+        }
         let prepared = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")
@@ -6502,10 +7531,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .collect::<Vec<_>>();
         assert_eq!(
             prepared,
-            raw.iter()
-                .enumerate()
-                .map(|(target, &(hits, _))| { if persistent && target == 1 { hits } else { 0 } })
-                .collect::<Vec<_>>(),
+            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
             "request {i}"
         );
         match i {
@@ -6514,6 +7540,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
             3 => assert_eq!(raw, [(3, 1)]),
             4 => assert_eq!(raw, [(3, 1), (6, 0)]),
+            7 => assert_eq!(raw, [(2, 2), (4, 2)]),
             6 => assert_eq!(raw, [(2, 2), (2, 4)]),
             _ => unreachable!(),
         }
@@ -6527,7 +7554,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             );
             continue;
         }
-        if i != 6 {
+        if i < 6 {
             assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
         }
         // Even the last edit only changes runtime signatures and bodies.
@@ -6540,18 +7567,26 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(copies.len(), 2);
         assert_eq!(copies[0].1, 0);
         match i {
-            0 | 6 => assert_eq!(copies[1].0, 0),
+            0 => assert_eq!(copies[1].0, 0),
+            6 => assert!(copies[1].0 > 0 && copies[1].1 == 2, "{copies:?}"),
+            7 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
             1 | 4 => assert_eq!(copies[1].1, 0),
             2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
             _ => unreachable!(),
         }
+        // Even header edits in this sequence relocate into the existing
+        // type namespace. Verification must still visit the changed bodies.
+        let table = if i == 0 { (0, 1) } else { (1, 0) };
+        assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
+        assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
+        assert_eq!(counts("runtime-bridge-index"), [table], "revision {i}");
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {
             match i {
                 0 => assert!(hits == 0 && work > 0),
                 1 | 4 => assert!(hits > 0 && work == 0),
-                2 | 5 => assert!(hits > 0 && work == 1),
+                2 | 5 | 7 => assert!(hits > 0 && work == 1),
                 _ => {}
             }
         }
@@ -6563,26 +7598,75 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
-            for (hits, work) in both {
+            for (expected, (hits, work)) in [1, 2].into_iter().zip(both) {
                 match i {
-                    6 if name == "checked-body" => {
+                    6 if matches!(name, "erased-instance" | "linked-instance") => {
+                        // The proof changed, but the ABI did not. Only the
+                        // caller and the test's report function changed code.
+                        assert!(hits > 0 && work == expected, "{i} {name} {hits} {work}");
+                    }
+                    6 | 7 if name == "checked-body" => {
                         // The edited requirement invalidates its own body
                         // and its caller. The independent leaf still hits.
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
-                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
+                    0 if name == "erased-instance" && expected == 2 => {
+                        // The test target shares the same admitted library
+                        // as production. Its own roots still have to lower.
+                        assert!(hits > 0 && work > 0, "{i} {name} {hits} {work}");
+                    }
+                    0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
                 }
             }
         }
+        // AOT can skip preparation entirely on an executable cache hit.
+        let closure = counts("runtime-closure");
+        if jitter || !closure.is_empty() {
+            assert_eq!(
+                closure,
+                [if matches!(i, 0 | 6) { (0, 1) } else { (1, 0) }],
+                "request {i}"
+            );
+        }
         if jitter {
             let native = counts("jitter-object");
+            assert_eq!(
+                counts("jitter-directory"),
+                closure,
+                "directory at revision {i}"
+            );
+            let qualification = counts("jitter-qualification");
+            assert_eq!(qualification.len(), 1);
+            let (saved, scanned) = qualification[0];
+            match i {
+                0 => assert!(saved == 0 && scanned > 0),
+                1 | 4 | 7 => assert!(saved > 0 && scanned == 0, "{i} {qualification:?}"),
+                2 | 5 => assert!(saved > 0 && scanned == 1, "{i} {qualification:?}"),
+                6 => assert!(scanned > 0),
+                _ => unreachable!(),
+            }
             let plans = counts("jitter-plan");
             assert_eq!(plans.len(), 1);
+            let units = stages.iter().find(|s| s["stage"] == "jitter-unit").unwrap();
+            assert_eq!(units["resolved"], plans[0].0 + plans[0].1);
+            // An unchanged native hit needs only the old fingerprint.
+            // An edited function may hit a historical object after fresh
+            // localization, so compare against plan reuse, not object hits.
+            assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
-                1 | 4 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
-                _ => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
+                0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
+                1 | 4 | 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
+                2 | 5 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
+                // The new report also reaches the success path for the
+                // first time. Both its new plans require native objects.
+                6 => {
+                    assert!(plans[0].0 > 0 && plans[0].1 == 2, "{i} {plans:?}");
+                    assert_eq!(plans, native);
+                }
+                _ => unreachable!(),
             }
             match i {
                 0 => {
@@ -6625,7 +7709,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         w.write(
             "src/lib.prvb",
             format!(
-                "logic fn p(n: Nat) -> Prop {{ n < {bound} }}
+                "logic fn fixed(n: Nat) -> Prop {{ n < 99 }}
+                 logic fn p(n: Nat) -> Prop {{ n < {bound} }}
                  fn open_p(n: u32) -> u32 needs(h: @(p(n))) {{
                      let _k: @(unfold!(p(n))) = h;
                      n
@@ -6645,6 +7730,15 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // the final request has the same definitions as its predecessor.
         let admission = if i == 3 { (1, 0) } else { (0, 1) };
         assert_eq!(counts(stages, "admitted-logic"), [admission; 2]);
+        let definitions = counts(stages, "admitted-definition");
+        assert_eq!(definitions.len(), 2);
+        for (retained, checked) in definitions {
+            assert!(
+                retained > 0 || i == 0,
+                "revision {i} lost the fixed predicate"
+            );
+            assert_eq!(checked == 0, i == 3, "revision {i}");
+        }
         if i == 0 {
             continue;
         }
@@ -6672,6 +7766,14 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             });
         }
         if jitter {
+            let recipes = counts(stages, "jitter-data");
+            assert_eq!(recipes.len(), 1);
+            let (hits, checked) = recipes[0];
+            if i == 2 {
+                assert!(hits == 0 && checked > 0, "new initializer {recipes:?}");
+            } else {
+                assert!(hits > 0 && checked == 0, "unchanged data {recipes:?}");
+            }
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1);
             // The image owns VALUE. Its reader imports the same symbol
@@ -6714,6 +7816,14 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(events.iter().any(|e| e["code"] == expected), "{events:?}");
         }
         if i == 0 {
+            // The client static is new to both targets. Neither target
+            // should lower unrelated frozen library roots again.
+            let both = counts(stages, "erased-instance");
+            assert_eq!(both.len(), 2);
+            assert!(
+                both.iter().all(|&(hits, work)| hits > 0 && work > 0),
+                "{both:?}"
+            );
             continue;
         }
         assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
@@ -6771,8 +7881,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
 /// library check does not ask the launcher to grant any permissions.
 #[test]
 fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
-    let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
     for (name, executable, code) in [
         (
             "impl-termination/derive-field-without.reject",
@@ -6820,44 +7928,238 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0250"),
         ),
     ] {
-        let w = Workspace::new();
-        let fixture: Value =
-            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
-                .unwrap();
-        let entry = proverb_testkit::package_fixture::materialize(
-            &w.0.join("case"),
-            fixture["entry"].as_str().unwrap(),
-            &serde_json::from_value(fixture["files"].clone()).unwrap(),
-        )
-        .unwrap();
-        let mut command = w.command(&["check", "--threads", "1", "--json"]);
-        command.current_dir(entry);
-        if executable {
-            command.arg("--executable");
-        }
-        let out = command.output().unwrap();
-        let Some(code) = code else {
-            assert!(out.status.success(), "{name}: {}", text(&out));
-            continue;
-        };
-        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
-        let diagnostic: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
-        let expected = &fixture["error"];
-        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
-        assert!(
-            std::path::Path::new(diagnostic["file"].as_str().unwrap())
-                .ends_with(expected["path"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
-        assert!(
-            diagnostic["message"]
-                .as_str()
-                .unwrap()
-                .contains(expected["contains"].as_str().unwrap()),
-            "{name}: {diagnostic}"
-        );
+        check_package_case(name, executable, code);
     }
+}
+
+/// Keep the proposed accept and reject cases executable at the source
+/// boundary. A missing method must never count as an escape or conflict.
+#[test]
+fn receiver_lending_litmus() {
+    for (case, code) in [
+        ("implicit-shared.reject", Some("P0203")),
+        ("implicit-exclusive.reject", Some("P0203")),
+        ("borrowed-head.reject", Some("P0225")),
+        ("mutable-head.reject", Some("P0225")),
+        ("implicit-conversion.reject", Some("P0225")),
+        ("shared.accept", None),
+        ("exclusive.accept", None),
+        ("chain.accept", None),
+        ("immutable.reject", Some("P0210")),
+        ("escape.reject", Some("P0234")),
+        ("later-conflict.reject", Some("P0307")),
+        ("capture-free.accept", None),
+        ("direct-wins.accept", None),
+        ("earlier.accept", None),
+        ("siblings.accept", None),
+        ("no-retry.reject", Some("P0201")),
+        ("argument.reject", Some("P0200")),
+    ] {
+        check_package_case(&format!("receiver-lending/{case}"), false, code);
+    }
+}
+
+#[test]
+fn exclusive_lending_restores_the_place_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"loan\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut};
+fn read<T: Lend + Copy>(x: T) -> T { using x.lend() as r { r.get() } }
+fn set<T: LendMut + Copy>(x: &mut T, v: T) {
+    using x.lend_mut() as mut r { r.deref_mut() = v; }
+}
+fn main() -> u32 {
+    let mut x = 0u32;
+    set(&mut x, 21u32);
+    let n = using x.lend_mut() as r { r.freeze().get() };
+    n.wrapping_add(read(x))
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn exclusive_lending_invalidates_facts_about_the_owner() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stale\"\n");
+    w.write(
+        "src/lib.prvb",
+        "fn stale() { let mut x = 1u32; using x.lend_mut() as mut r { r.deref_mut() = 42u32; } prove(x === 1u32); }",
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("cannot prove"),
+        "{log}"
+    );
+}
+
+/// Explicit entry still checks the handle method’s Copy bound.
+#[test]
+fn explicit_lending_requires_copy_for_get() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_get\"\n");
+    let source = r#"
+struct Item { n: u32 }
+fn read(item: Item) -> Item { using item.lend() as r { r.get() } }
+"#;
+    w.write("src/lib.prvb", format!("#[derive(Copy)]{source}"));
+    success(w.run(&["check"]));
+
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0225") && log.contains("Copy") && log.contains("get"),
+        "{log}"
+    );
+    assert_eq!(log.matches("error[").count(), 1, "{log}");
+}
+
+#[test]
+fn exclusive_lending_blocks_conflicting_access_even_without_a_binding() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conflicts\"\n");
+    for body in [
+        "using x.lend_mut() { x = 2u32; }",
+        "using x.lend_mut() as _ { x = 2u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = &mut r.deref_mut(); a = 2u32; b = 3u32; }",
+        "using x.lend_mut() as mut r { let a = &mut r.deref_mut(); let b = r.freeze(); a = 2u32; let _n = b.get(); }",
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("fn bad() -> u32 {{ let mut x = 1u32; {body} x }}"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{body}: {log}");
+        assert!(log.contains("P0307"), "{body}: {log}");
+    }
+}
+
+#[test]
+fn in_place_cursor_cannot_be_replaced_while_stepping_the_field() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cursor\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"fn conflict() {
+            let mut pair = (40u32..43u32, 1u32);
+            for n in &mut pair.0 {
+                pair.0 = n..43u32;
+                break;
+            }
+        }"#,
+    );
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(log.contains("P0307") && log.contains("pair.0 ="), "{log}");
+}
+
+// Check the contract independently of Iterator's step and within laws.
+// The callee sees an abstract parameter, the caller a concrete own model.
+#[test]
+fn nested_item_model_survives_a_generic_postcondition() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"model_relay\"\n");
+    let source = r#"
+use std::logical::{Model, Snap};
+struct Flag { value: bool, ignored: bool }
+impl Model for Flag {
+    type M = bool;
+    logic fn model(s: Snap<Self>) -> bool { s.value }
+}
+fn relay<T>(x: Option<T>) -> (y: Option<T>)
+    gives(@(model!(x) === model!(y))) { x }
+fn check(x: Option<Flag>) -> (y: Option<Flag>)
+    gives(@(model!(x) === model!(y))) { relay(x) }
+"#;
+    w.write("src/lib.prvb", source);
+    success(w.run(&["check"]));
+    w.write("src/lib.prvb", source.replace("relay(x)", "relay(None)"));
+    let out = w.run(&["check"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("P0312") && log.contains("relay(None)"),
+        "{log}"
+    );
+}
+
+#[test]
+fn direct_scope_calls_are_reserved_for_using() {
+    check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
+}
+
+fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    let w = Workspace::new();
+    let fixture: Value =
+        serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap()).unwrap();
+    let entry = proverb_testkit::package_fixture::materialize(
+        &w.0.join("case"),
+        fixture["entry"].as_str().unwrap(),
+        &serde_json::from_value(fixture["files"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut command = w.command(&["check", "--threads", "1", "--json"]);
+    command.current_dir(entry);
+    if executable {
+        command.arg("--executable");
+    }
+    let out = command.output().unwrap();
+    let Some(code) = code else {
+        assert!(out.status.success(), "{name}: {}", text(&out));
+        return;
+    };
+    assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+    // A fixture may also warn about an unused argument.
+    let errors: Vec<_> = serde_json::Deserializer::from_slice(&out.stdout)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    let [diagnostic] = errors.as_slice() else {
+        panic!("{name}: expected exactly one error, got {errors:?}");
+    };
+    let expected = &fixture["error"];
+    assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+    assert!(
+        std::path::Path::new(diagnostic["file"].as_str().unwrap())
+            .ends_with(expected["path"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains(expected["contains"].as_str().unwrap()),
+        "{name}: {diagnostic}"
+    );
 }
 
 #[test]
@@ -6865,7 +8167,7 @@ fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
     let w = Workspace::new();
     let check = |source: &str| {
         w.write("main.prvb", source);
-        w.run(&["check", "--loose", ".", "--json"])
+        w.run(&["check", "main.prvb", "--json"])
     };
     success(check(
         "fn abort() -> u32 { 7 } fn ordinary() -> u32 { abort() }",
@@ -6904,7 +8206,7 @@ fn chapter13_locates_false_computations_in_logical_definitions() {
 }
 fn main() {}",
     );
-    let out = w.run(&["check", "--loose", ".", "--json"]);
+    let out = w.run(&["check", "main.prvb", "--json"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let d: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(d["code"], "P0312", "{d}");
@@ -6917,7 +8219,7 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
     let w = Workspace::new();
     let check = |src: &str| {
         w.write("example.prvb", src);
-        w.run(&["check", "--loose", "--json", "example.prvb"])
+        w.run(&["check", "--json", "example.prvb"])
     };
     let opt = include_str!("../../../../litmus/logic-hole/constructor-facts.accept.prvb");
     // Owner decision 8 (M1-134): the example states its model relation and
@@ -6941,7 +8243,15 @@ fn chapter13_decided_examples_with_current_model_and_move_rules() {
             );
         }
     };
-    let underived = opt.replace("#[model(derive(PartialEquiv))]\n", "");
+    let migrated = opt.replace(
+        "#[model(derive(PartialEquiv))]",
+        "#[derive(Model(derive(PartialEquiv)))]",
+    );
+    let migrated = format!("use std::logical::PartialEquiv;\n{migrated}");
+    let opt = migrated.as_str();
+    let underived = opt
+        .trim_start_matches("use std::logical::PartialEquiv;\n")
+        .replace("#[derive(Model(derive(PartialEquiv)))]\n", "");
     let unbounded = opt.replace("impl<T: PartialEq>", "impl<T: ?Discard + PartialEq>");
     assert_ne!(underived, opt);
     assert_ne!(unbounded, opt);
@@ -6972,7 +8282,7 @@ fn chapter13_anonymous_call_facts_end_at_the_block() {
             "main.prvb",
             format!("fn keep(n:u32)->(r:u32) gives(@(r === n)) {{ n }}\nfn main() {{\n{body}\n}}"),
         );
-        w.run(&["check", "--loose", "--json", "main.prvb"])
+        w.run(&["check", "--json", "main.prvb"])
     };
     success(check(
         "let x = keep(7); { prove!(x === 7); }; prove!(x === 7);",
@@ -7041,7 +8351,7 @@ fn logical_reads_observe_exclusive_reborrows() {
     let w = Workspace::new();
     let check = |body: &str| {
         w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut outer; inner = 42u32; {body} }}"));
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(old === old); prove!(inner === 42);"));
     for held in ["outer", "n"] {
@@ -7059,7 +8369,7 @@ fn nested_explicit_proofs_must_establish_the_outer_proposition() {
             "main.prvb",
             format!("fn f(n: u32) {{ prove!(n === n) by {proof}; }}"),
         );
-        w.run(&["check", "--loose", "main.prvb"])
+        w.run(&["check", "main.prvb"])
     };
     success(check("prove!(n === n)"));
     let wrong = check("prove!(0 === 0)");
@@ -7090,7 +8400,7 @@ fn partial_move_diagnostics_identify_the_failed_obligation() {
         for (kind, reject) in [(format!("reject {code}"), true), ("check".into(), false)] {
             let (_, block) = page.split_once(&format!("```proverb {kind}\n")).unwrap();
             w.write("case.prvb", block.split_once("```").unwrap().0);
-            let out = w.run(&["check", "--loose", "case.prvb"]);
+            let out = w.run(&["check", "case.prvb"]);
             if reject {
                 assert_eq!(out.status.code(), Some(1), "{code}: {}", text(&out));
                 assert!(
@@ -7222,4 +8532,974 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
     let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failures.is_empty(), "{failures:#?}");
     assert_eq!(results.len(), 42);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"warm\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(), u32> { Err(42u32) }",
+    );
+    let (_, expected) = failing_reports(&w, &[]);
+    let (warm, _) = failing_reports(&w, &["--jitter"]);
+    assert_reuse(&warm, "test-executable", 1, 0);
+    let (lazy, actual) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    assert_eq!(actual, expected);
+    assert!(text(&lazy).contains("jitter-object"), "{}", text(&lazy));
+    let (again, _) = failing_reports(&w, &[]);
+    assert_reuse(&again, "test-executable", 1, 0);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unselected_code() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projection\"\n");
+    let source = |other: &str| {
+        format!(
+            r#"
+        fn shared<T>(x: T) -> T {{ x }}
+        #[test] fn pick_a() -> Result<(), u32> {{ Err(shared(42u32)) }}
+        #[test] fn pick_b() -> Result<(), u32> {{ Err(shared(43u32)) }}
+        #[test(ignore)] fn pick_ignored() {{}}
+        #[test] fn unrelated() {{ {other} }}
+    "#
+        )
+    };
+    w.write("src/lib.prvb", source(""));
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--jitter",
+            "--verify-incremental",
+            "--timings",
+            "pick",
+        ]),
+        w.0.join("stderr"),
+    );
+    let (events, done) = request();
+    let stages = done["stages"].as_array().unwrap();
+    let sizes: Vec<_> = stages
+        .iter()
+        .filter(|s| s["stage"] == "projection-size")
+        .collect();
+    assert_eq!(sizes.len(), 1, "{done} {events:?}");
+    let size = sizes[0];
+    assert_eq!(size["roots"], 2);
+    assert_eq!(size["native"], true);
+    assert!(size["projected"].as_u64().unwrap() < size["batch"].as_u64().unwrap());
+    assert!(stages.iter().any(|s| s["stage"] == "jitter-object"));
+    let mut codes: Vec<_> = events
+        .iter()
+        .filter(|e| e["event"] == "finished")
+        .filter_map(|e| e["code"].as_u64())
+        .collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [42, 43]);
+    w.write("src/lib.prvb", source("let a = [1u32]; let n = a[5usize];"));
+    let (events, done) = request();
+    assert_eq!(done["success"], false);
+    assert!(!events.iter().any(|e| e["event"] == "finished"));
+    assert!(
+        !done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stage"] == "verify-projection")
+    );
+    assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
+    let ws = Workspace::new();
+    ws.write(
+        "sample.prvb",
+        include_str!("../../testkit/tests/source-runs/repeated-trait-proof.prvb"),
+    );
+    let accepted = success(ws.run(&["elab", "--core", "sample.prvb"]));
+    ws.write("checked.json", &accepted.stdout);
+    success(ws.run(&["check", "--core", "checked.json"]));
+
+    // Reorder just the formal bounds. The stored guarantee now names
+    // Read<u32>, while the body still forwards Read<u64>. Both model as Nat.
+    let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    let both = program["program"]["fns"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| {
+            f[0].as_str()
+                .is_some_and(|s| s.ends_with("::both") || s == "both")
+        })
+        .unwrap();
+    let bounds = both[1]["typeParams"][0]["bounds"].as_array_mut().unwrap();
+    assert_eq!(bounds.len(), 2);
+    bounds.reverse();
+    ws.write("changed.json", serde_json::to_vec(&program).unwrap());
+    let rejected = ws.run(&["check", "--core", "changed.json"]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(
+        text(&rejected).contains("core.check.join"),
+        "{}",
+        text(&rejected)
+    );
+}
+
+#[test]
+fn std_callback_chains_recheck_types_permissions_and_free_variables() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_test\"\n");
+    w.write(
+        "src/main.prvb",
+        "fn main() -> u32 needs(Abort) { let r = 1u32..7u32; r.iter().map(|x| x.wrapping_add(x)).sum() }",
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+    for (permission, body, diagnostic) in [
+        // Discard this adapter to isolate the capture failure from the
+        // unknown associated output a subsequent reduction would see.
+        (
+            "needs(Abort)",
+            "let _ = r.iter().map(|x| x.wrapping_add(offset)); 0u32",
+            "error[P0209]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| true).sum()",
+            "error[P0225]",
+        ),
+        (
+            "needs(Abort)",
+            "r.iter().map(|x| -> u32 true).sum()",
+            "error[P0200]",
+        ),
+        ("", "r.iter().map(|x| x).sum()", "error[P0224]"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn main() -> u32 {permission} {{ let offset = 1u32; let r = 1u32..7u32; {body} }}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(diagnostic),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn spec_compares_associated_bindings_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bindings\"\n");
+    for item in ["u32", "u8"] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"
+spec mod api {{
+    pub trait Slot {{ type Item; }}
+    pub fn accept<T: Slot<Item = u32>>(_t: T);
+}}
+impl mod api {{
+    fn accept<T: Slot<Item = {item}>>(_t: T) {{}}
+}}
+fn main() {{}}
+"#
+            ),
+        );
+        let result = w.run(&["check"]);
+        if item == "u32" {
+            success(result);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("error[P0251]"),
+                "{}",
+                text(&result)
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_methods_and_explicit_lending_are_independent() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shared_receivers\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self) -> u32 { self.x } }
+fn main() -> u32 {
+    let owner = Owner { x: 21u32 };
+    owner.get().wrapping_add(using owner.x.lend() as r { r.get() })
+}
+"#,
+    );
+    let out = w.run(&["run", "--backend", "c"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        r#"
+struct Owner { x: u32 }
+impl Owner { fn get(&self, x: u32) -> u32 { x } }
+fn main() { let owner = Owner { x: 21u32 }; let _ = owner.get(); }
+"#,
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("argument"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn projected_callback_bounds_follow_the_selected_source() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_calls\"\n");
+    let source = r#"
+pub trait Op<A> {
+    type Output;
+    fn eval(&self, x: A) -> Self::Output;
+}
+pub trait Source {
+    type Value;
+    fn read(&self) -> Self::Value;
+    fn transform<F: Op<Self::Value>>(&self, f: F) -> F::Output {
+        f.eval(self.read())
+    }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn read(&self) -> u32 { 21 }
+}
+pub struct Times {}
+impl Op<u32> for Times {
+    type Output = u32;
+    fn eval(&self, x: u32) -> u32 { x.wrapping_add(x) }
+}
+fn apply<S: Source, F: Op<S::Value>>(s: S, f: F) -> F::Output {
+    s.transform(f)
+}
+fn main() -> u32 {
+    let n = Number {};
+    let a = n.transform(|x| x.wrapping_add(x));
+    let b = apply(Number {}, Times {});
+    if a == b { b } else { 0 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+
+    // Keep both implementations valid, but change the input required by
+    // Source. The unrelated Op<u32> dictionary must no longer apply.
+    w.write(
+        "src/main.prvb",
+        source
+            .replace("type Value = u32", "type Value = u8")
+            .replace("fn read(&self) -> u32", "fn read(&self) -> u8")
+            .replace(
+                "let a = n.transform(|x| x.wrapping_add(x));",
+                "let a = 42u32;",
+            ),
+    );
+    let result = w.run(&["check"]);
+    assert!(
+        !result.status.success()
+            && text(&result).contains("Op")
+            && !text(&result).contains("P0907"),
+        "{}",
+        text(&result)
+    );
+}
+
+#[test]
+fn projected_where_bounds_belong_to_the_method_and_follow_generic_calls() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"projected_where\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Source {
+    type Value;
+    fn get(self) -> Self::Value;
+    fn pair(self) -> (Self::Value, Self::Value) where Self::Value: Copy {
+        let x = self.get();
+        (x, x)
+    }
+    fn greatest(self, other: Self::Value) -> Self::Value where Self::Value: Ord {
+        choose(self.get(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Source for Number {
+    type Value = u32;
+    fn get(self) -> u32 { 42 }
+}
+pub struct Unordered {}
+impl Source for Unordered {
+    type Value = Unordered;
+    fn get(self) -> Unordered { self }
+    fn greatest(self, other: Unordered) -> Unordered { other }
+}
+fn relay<S: Source>(s: S, x: S::Value) -> S::Value where S::Value: Ord {
+    s.greatest(x)
+}
+fn main() -> u32 {
+    let _unused = Unordered {}.get();
+    let pair = Number {}.pair();
+    relay(Number {}, pair.1)
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    for (invalid, bound) in [
+        (source.replace("where S::Value: Ord", ""), "Ord"),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.greatest(Unordered {})"),
+            "Ord",
+        ),
+        (
+            source.replace("Unordered {}.get()", "Unordered {}.pair()"),
+            "Copy",
+        ),
+    ] {
+        w.write("src/main.prvb", &invalid);
+        let result = w.run(&["check"]);
+        let log = text(&result);
+        assert!(
+            !result.status.success()
+                && log.contains(bound)
+                && !log.contains("P0907")
+                && !log.contains("P0300"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn nested_projected_bounds_dispatch_constrained_defaults() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_bounds\"\n");
+    let source = r#"
+use std::cmp::{Ord, Ordering};
+pub trait Boxed {
+    type Value;
+    fn open(self) -> Self::Value;
+}
+pub trait Source {
+    type Part;
+    fn get(self) -> Self::Part;
+    fn greater(self, other: <Self::Part as Boxed>::Value) -> <Self::Part as Boxed>::Value
+    where <Self::Part as Boxed>::Value: Ord, Self::Part: Boxed {
+        choose(self.get().open(), other)
+    }
+}
+fn choose<A: Ord>(x: A, y: A) -> A {
+    match x.cmp(&y) { Ordering::Greater => x, _ => y, }
+}
+pub struct Number {}
+impl Boxed for Number {
+    type Value = u32;
+    fn open(self) -> u32 { 42 }
+}
+pub struct Outer {}
+impl Source for Outer {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+}
+fn relay<S: Source>(s: S, x: <S::Part as Boxed>::Value) -> <S::Part as Boxed>::Value
+where S::Part: Boxed, <S::Part as Boxed>::Value: Ord { s.greater(x) }
+pub struct Custom {}
+impl Source for Custom {
+    type Part = Number;
+    fn get(self) -> Number { Number {} }
+    fn greater(self, other: u32) -> u32 { other }
+}
+fn main() -> u32 {
+    if relay(Outer {}, 2u32) == 42u32 && (Custom {}).greater(3u32) == 3u32 {
+        relay(Custom {}, 2u32)
+    } else { 0u32 }
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace(", <S::Part as Boxed>::Value: Ord", ""),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Ord"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn constrained_defaults_require_receiver_evidence_only_when_called() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"receiver_bound\"\n");
+    let source = r#"
+pub trait Extra {
+    fn value(self) -> u32;
+}
+pub trait Source {
+    fn get(self) -> u32;
+    fn special(self) -> u32 where Self: Extra { self.value() }
+}
+pub struct Plain {}
+impl Source for Plain {
+    fn get(self) -> u32 { 1 }
+}
+pub struct Inherited {}
+impl Source for Inherited {
+    fn get(self) -> u32 { 0 }
+}
+impl Extra for Inherited {
+    fn value(self) -> u32 { 2 }
+}
+pub struct Custom {}
+impl Source for Custom {
+    fn get(self) -> u32 { 0 }
+    fn special(self) -> u32 { 39 }
+}
+impl Extra for Custom {
+    fn value(self) -> u32 { 0 }
+}
+fn relay<S: Source>(s: S) -> u32 where S: Extra { s.special() }
+fn read<S: Source>(s: S) -> u32 { s.get() }
+fn main() -> u32 {
+    read(Plain {}).wrapping_add(relay(Custom {})).wrapping_add(relay(Inherited {}))
+}
+"#;
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        let output = w.run(&["run", "--backend", backend]);
+        assert_eq!(output.status.code(), Some(42), "{}", text(&output));
+    }
+    w.write(
+        "src/main.prvb",
+        source.replace("read(Plain {})", "Plain {}.special()"),
+    );
+    let output = w.run(&["check"]);
+    assert!(
+        !output.status.success() && text(&output).contains("Extra"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn direct_capture_call_and_storage() {
+    for case in [
+        "caller", "direct", "empty", "mixed", "private", "stable", "stored",
+    ] {
+        check_package_case(&format!("direct-captures/{case}.accept"), false, None);
+    }
+    for (case, code) in [
+        ("duplicate", "P0202"),
+        ("absent", "P0209"),
+        ("shared", "P0210"),
+        ("immutable", "P0210"),
+        ("lent", "P0211"),
+        ("initializer", "P0010"),
+        ("rest", "P0010"),
+        ("later-write", "P0307"),
+    ] {
+        check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
+    }
+    check_package_case("direct-captures/stale.reject", false, Some("P0312"));
+    check_package_case("direct-captures/move-prefix.reject", false, Some("P0010"));
+}
+
+#[test]
+fn callback_loans_follow_argument_order() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_order\"\n");
+    let functions = r#"
+fn update(x: &mut u32) -> u32 { x = 21u32; x }
+fn earlier(x: u32, f: || -> u32) -> u32 { x.wrapping_add(f()) }
+fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
+"#;
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; earlier(update(&mut x), [&x] || x) }}"
+        ),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
+        ),
+    );
+    let bad = w.run(&["check"]);
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0307"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn direct_capture_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"cross_callback\"\n");
+    w.write(
+        "src/calls.prvb",
+        r#"
+pub fn twice(f: ||) { f(); f(); }
+pub fn apply(f: |u32| -> u32) -> u32 { f(1u32) }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod calls;
+fn main() -> u32 {
+    let mut x = 36u32;
+    calls::twice([&mut x] || { x=x.wrapping_add(2u32); });
+    let inc=|v| v.wrapping_add(1u32);
+    calls::apply(inc).wrapping_add(x)
+}"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn direct_capture_local_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"capture_errors\"\n");
+    for (body, code) in [
+        ("let mut n=1u32;let f=[&n] || n;n=42u32;f()", "P0307"),
+        ("let mut n=1u32;let f=[&mut n] || {n=42u32;};f();n", "P0307"),
+        (
+            "let v=2u32;let f=[v] |x| x.wrapping_add(v);let _a=f(38u32);f(true)",
+            "P0200",
+        ),
+        ("let n=2u32;let f=[&n] || n;let _s=Stage{f:f};0u32", "P0211"),
+        ("let n=2u32;let f=|| n;f()", "P0209"),
+        ("let n=2u32;let f=[n] |n| n;f(1u32)", "P0202"),
+        ("let x=X{n:1u32};let f=[x] || x.n;let _n=x.n;f()", "P0310"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("struct X{{ n:u32 }} struct Stage<T>{{ f:T }} fn main()->u32 {{ {body} }}"),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_reject_escape_and_overlap() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_loans\"\n");
+    let api = r#"
+trait Act { fn run(&mut self) -> bool; }
+fn change(n: &mut u32) -> u32 { n = 1u32; n }
+fn generic<F: Act>(mut f: F) -> bool { f.run() }
+fn call(f: || -> bool, _n: u32) -> bool { f() }
+fn escape<F: Act>(mut f: F) -> F { let _b = f.run(); f }
+fn relay<F: Act>(f: F) -> F { escape(f) }
+struct Saved<F> { f: F }
+fn store<F: Act>(f: F) -> Saved<F> { Saved { f: f } }
+fn save<F: Act>(f: F) -> Saved<F> { store(f) }
+fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
+"#;
+    for (body, code) in [
+        ("let _b=generic([&k] || k==1u32);", "P0211"),
+        ("let f=[&k] || k==1u32; let _b=generic(f);", "P0211"),
+        ("let _m=r.map([&k] |x| x.wrapping_add(k));", "P0211"),
+        ("let _m=escape([&k] || k==1u32);", "P0211"),
+        ("let _m=relay([&k] || k==1u32);", "P0211"),
+        ("let _m=save([&k] || k==1u32);", "P0211"),
+        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
+        ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
+        ("let _b=call([&k] || k,0u32);", "P0200"),
+        ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
+        ("let _b=r.any([&k] |x| x==k || x==z);", "P0209"),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "{api}fn main()->u32 {{let mut k=4u32;let z=5u32;let mut r=1u32..4u32;{body}0u32}}"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_preserve_callee_names() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"module_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+fn adjust(v: u32) -> u32 { v.wrapping_add(1u32) }
+fn main() -> u32 {
+    let x = 42u32;
+    if source::consume(40u32, [&x] |a| a == x) { 42u32 } else { 1u32 }
+}
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn check(&self, v: u32) -> bool; }
+pub fn adjust(v: u32) -> u32 { v.wrapping_add(2u32) }
+pub fn consume(v: u32, f: |u32| -> bool) -> bool { finish(f, v) }
+pub fn finish(f: |u32| -> bool, v: u32) -> bool { f(adjust(v)) }
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_dispatch_across_modules() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_dispatch\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+mod source;
+use source::Ask;
+struct S {}
+impl Ask for S {
+    fn ask(&self, f: |u32| -> u32) -> u32 { source::run(f, 41u32) }
+}
+fn through<A: Ask>(s: A) -> u32 {
+    let k = 1u32;
+    s.ask([&k] |x| x.wrapping_add(k))
+}
+fn main() -> u32 { through(S {}) }
+"#,
+    );
+    w.write(
+        "src/source.prvb",
+        r#"
+pub trait Test { fn test(&self, x: u32) -> u32; }
+pub fn run(f: |u32| -> u32, x: u32) -> u32 { f(x) }
+pub trait Ask {
+    fn ask(&self, f: |u32| -> u32) -> u32 { run(f, 40u32) }
+}
+"#,
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn callback_loans_enforce_contracts_and_storage() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_contracts\"\n");
+    let api = r#"
+use std::perm::Fungible;
+trait Action {
+    type Power: ?Discard + Fungible;
+    fn run(&mut self, x: u32) -> u32 needs(&Self::Power);
+}
+fn run<F: Action>(mut f: F) -> u32 needs(&F::Power) { f.run(41u32) }
+fn pass<T>(x: T, f: |x: T| -> u32) -> u32 { f(x) }
+struct Saved<F> { f: F }
+fn save<F: Action>(f: F) -> Saved<F> { let alias = f; Saved { f: alias } }
+"#;
+    for (body, code) in [
+        (
+            "run([k] |x| { assert(x > 0u32); x.wrapping_add(k) })",
+            "P0224",
+        ),
+        ("pass<bool>(41u32, [&k] |x| x.wrapping_add(k))", "P0200"),
+        (
+            "let f: fn(u32) -> u32 = [k] |x| x.wrapping_add(k); f(41u32)",
+            "P0226",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| x.wrapping_add(k); f(41u32)",
+            "P0209",
+        ),
+        (
+            "let f: fn(u32) -> u32 = |x| { assert(x > 0u32); x }; f(41u32)",
+            "P0224",
+        ),
+        ("let _s = save([&k] |x| x.wrapping_add(k)); 0u32", "P0211"),
+        (
+            "let f = [&k] |x| x.wrapping_add(k); let g = f; let _s = save(g); 0u32",
+            "P0211",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!("{api} fn main() -> u32 {{ let k = 1u32; {body} }}"),
+        );
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{body}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_accessor_keeps_implicit_permissions_until_release() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+struct Cell { n: u32 }
+impl Cell {
+    fn view(&mut self) -> &u32 needs(&((), ((), ()))) { &self.n }
+}
+fn main() -> u32 {
+    let mut x = Cell { n: 41u32 };
+    let n = { let slot = &x.view(); slot };
+    x.n = n.wrapping_add(1u32);
+    x.n
+}
+"#,
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn callback_loans_exclusive_group_requires_a_single_place() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
+    let source = r#"
+fn borrow() needs(_g: &mut ((), ((), ()))) {}
+fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn main() -> u32 {
+    let mut group = ((), ((), ()));
+    forward() # (&mut group);
+    42u32
+}
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        format!(
+            "{source}
+        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
+        ),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0224"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn callback_loans_nested_groups_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"nested_loans\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+fn read(x: &((u32, bool), u32)) -> u32 {
+    if (x.0).1 { (x.0).0.wrapping_add(x.1) } else { 0u32 }
+}
+fn forward(f: fn(&((u32, bool), u32)) -> u32, x: &((u32, bool), u32)) -> u32 { f(&x) }
+fn main() -> u32 needs(Abort) {
+    let inputs = ((10u32, true), 9u32);
+    let a = forward(read, &inputs);
+    let b = 20u32;
+    using a.lend() as r {
+        using b.lend() as s {
+            (3u32..4u32).map([r,s] |x| -> u32 x.wrapping_add(r.get()).wrapping_add(s.get()))
+                .map(|x| x).rev().sum()
+        }
+    }
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scoped_mapper\"\n");
+    for (source, code) in [
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    (1u32..4u32).filter([r] |x| x < r.get()).rev().sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    std::iter::from_fn([r] || Some(r.get())).take(1).sum()
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+fn main() -> u32 needs(Abort) {
+    let n = 20u32;
+    let mapped = using n.lend() as r {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get()))
+    };
+    mapped.sum()
+}
+"#,
+            "P0234",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let other = 1u32;
+    using other.lend() as _ {
+        (0u32..2u32).map([r] |x| x.wrapping_add(r.get())).sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+        (
+            r#"
+use std::lifetime::{Lifetime, Ref};
+fn missing<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(Abort) {
+    let n = 1u32;
+    using n.lend() as s {
+        (1u32..3u32).map([r,s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()))
+            .map(|x| x).rev().sum()
+    }
+}
+fn main() -> u32 { 0u32 }
+"#,
+            "P0224",
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let check = w.run(&["check"]);
+        assert!(
+            !check.status.success() && text(&check).contains(code),
+            "{source}: {}",
+            text(&check)
+        );
+    }
+}
+
+#[test]
+fn callback_loans_use_public_spec_and_check_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"callback_spec\"\n");
+    let api = r#"
+spec mod api { pub fn apply(x:u32,f:|u32|->u32)->u32; }
+impl mod api {
+    fn private(x:u32)->u32{x.wrapping_add(1u32)}
+    fn apply(x:u32,f:|u32|->u32)->u32{f(private(x))}
+}
+fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x);k})}
+"#;
+    w.write("src/main.prvb", api);
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32", "|&u32|->u32")
+            .replace("f(private(x))", "let v=private(x);f(&v)"),
+    );
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write(
+        "src/main.prvb",
+        api.replace("|u32|->u32)->u32{", "|bool|->u32)->u32{"),
+    );
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0251"),
+        "{}",
+        text(&check)
+    );
+    w.write("src/main.prvb", "struct Box<F>{f:F} fn bad(f:|u32|->u32)->u32 {let _b=Box{f:f};42u32} fn main()->u32 {42u32}");
+    let check = w.run(&["check"]);
+    assert!(
+        !check.status.success() && text(&check).contains("P0211"),
+        "{}",
+        text(&check)
+    );
 }

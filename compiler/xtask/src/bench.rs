@@ -211,8 +211,8 @@ pub fn one(args: &[String]) -> bool {
     if which == "imports" {
         return one_imports(Path::new(file), threads, runs);
     }
-    if which == "elab" {
-        return one_elab(Path::new(file), threads, runs);
+    if matches!(which.as_str(), "elab" | "fill") {
+        return one_elab(Path::new(file), threads, runs, which == "fill");
     }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
@@ -385,10 +385,21 @@ fn measured_resolve(
     proverb_resolve::resolve_parsed(sources, parsed, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if !path.is_dir() {
+        return proverb_resolve::PackageSource::read_file(path);
+    }
+    if path.join("sources.txt").try_exists()? {
+        crate::fixture::read(path)
+    } else {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    }
+}
+
 /// One measurement of name resolution on the package in `dir`. Parsing is
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -622,7 +633,7 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// One measurement of type checking on the package in `dir`. Parsing and
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -658,10 +669,9 @@ fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
 
 /// Use valid source for elaboration. The mixed litmus package includes
 /// deliberate errors and would only measure time to first rejection.
-fn elab_package(dir: &Path) -> (PathBuf, usize, usize) {
-    let spec = &SPECS[1];
-    let text = source_program(spec.fns, spec);
-    let path = dir.join("elaboration");
+fn elab_package(dir: &Path, functions: usize) -> (PathBuf, usize, usize) {
+    let text = source_program(functions, &SPECS[1]);
+    let path = dir.join(format!("elaboration-{functions}"));
     fs::create_dir_all(&path).expect("target/bench is writable");
     fs::write(path.join("main.prvb"), &text).expect("benchmark source");
     (path, text.lines().count(), 1)
@@ -687,8 +697,16 @@ fn measured_elab(
     .map_err(|e| e.why)
 }
 
-fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
-    let source = match proverb_resolve::PackageSource::read(dir) {
+// Gate the work between elaboration and checking an already filled program.
+// The driver uses the same filling path for fresh bodies.
+#[inline(never)]
+fn measured_fill(st: &mut Store, p: &mut Program, threads: usize) -> Result<(), String> {
+    c::check::check_and_fill(st, p, &proverb_elab::from_typed::FactSearch, None, threads)
+        .map_err(|e| e.to_string())
+}
+
+fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
+    let source = match benchmark_source(dir) {
         Ok(source) => source,
         Err(e) => {
             eprintln!("error: {e}");
@@ -709,13 +727,22 @@ fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
             eprintln!("{}{}", resolved.render(), checked.render(&resolved));
             return false;
         }
-        let start = Instant::now();
-        let result = measured_elab(&resolved, checked, threads);
-        best = best.min(start.elapsed().as_secs_f64());
-        if let Err(e) = result {
-            eprintln!("error: {e}");
-            return false;
+        let mut start = Instant::now();
+        let (mut st, mut program) = match measured_elab(&resolved, checked, threads) {
+            Ok(input) => input,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        };
+        if fill {
+            start = Instant::now();
+            if let Err(e) = measured_fill(&mut st, &mut program, threads) {
+                eprintln!("error: {e}");
+                return false;
+            }
         }
+        best = best.min(start.elapsed().as_secs_f64());
         if best >= 1.0 {
             break;
         }
@@ -733,32 +760,39 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     let out = dir.join("package");
     let _ = fs::remove_dir_all(&out);
     let litmus = root.join("litmus");
-    let (mut lines, mut files) = (0, 0);
+    let mut lines = 0;
+    let mut files = Vec::new();
     for copy in 0..copies {
         for path in crate::repo::files(&litmus, "prvb") {
             let rel = path.strip_prefix(&litmus).unwrap_or(&path);
-            // a directory is a module, so its name is one a module can have
+            // Use valid module names even when the test filename contains punctuation.
             let module: Vec<String> = rel
                 .with_extension("")
                 .iter()
                 .map(|p| p.to_string_lossy().replace(['-', '.'], "_"))
                 .collect();
-            let at = out.join(format!("c{copy}")).join(module.join("/"));
+            let relative = format!("c{copy}/{}", module.join("/"));
+            let at = out.join(&relative);
             let _ = fs::create_dir_all(&at);
             let text = fs::read_to_string(&path).unwrap_or_default();
             lines += text.lines().count();
-            files += 1;
+            files.push(format!(
+                "{} {relative}/main.prvb",
+                relative.replace('/', "::")
+            ));
             fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
         }
     }
-    (out, lines, files)
+    files.sort();
+    fs::write(out.join("sources.txt"), files.join("\n")).expect("benchmark file list");
+    (out, lines, files.len())
 }
 
 /// Measure name resolution and type checking on one package, print their
 /// lines of the table, and give the entries for the log.
 fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     let mixed = package(root, dir, 200);
-    let valid = elab_package(dir);
+    let valid = elab_package(dir, SPECS[1].fns);
     let mut entries = Vec::new();
     for (stage, threads) in [
         ("resolve", 1),
@@ -767,8 +801,14 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
         ("types", 0),
         ("elab", 1),
         ("elab", 0),
+        ("fill", 1),
+        ("fill", 0),
     ] {
-        let &(ref package, lines, files) = if stage == "elab" { &valid } else { &mixed };
+        let &(ref package, lines, files) = if matches!(stage, "elab" | "fill") {
+            &valid
+        } else {
+            &mixed
+        };
         let out = Command::new(exe)
             .arg("bench-one")
             .arg(package)
@@ -892,7 +932,12 @@ fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64>
             "--callgrind-out-file={}",
             dir.join("callgrind.out").display()
         ))
-        .arg("--toggle-collect=*bench*measured*")
+        // Filling prepares its input with measured_elab outside the timer.
+        .arg(if which == "fill" {
+            "--toggle-collect=*bench*measured_fill*"
+        } else {
+            "--toggle-collect=*bench*measured*"
+        })
         .arg(exe)
         .arg("bench-one")
         .arg(file)
@@ -1140,7 +1185,10 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let (package, _, _) = package(root, &dir, 20);
     files.push(("package", package.clone(), "resolve"));
     files.push(("types", package, "types"));
-    files.push(("elab", elab_package(&dir).0, "elab"));
+    files.push(("elab", elab_package(&dir, SPECS[1].fns).0, "elab"));
+    // Count one complete rotation of the templates. Proof search on
+    // 1,000 functions under Callgrind would dominate the entire gate.
+    files.push(("fill", elab_package(&dir, UNITS.len()).0, "fill"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
         .map(|(_, f, which)| instructions(&exe, &dir, f, which))
@@ -1217,15 +1265,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_benchmark_reads_every_generated_module() {
+        let dir = std::env::temp_dir().join(format!("proverb-mixed-bench-{}", std::process::id()));
+        fs::create_dir_all(dir.join("litmus/topic")).unwrap();
+        fs::write(
+            dir.join("litmus/topic/case.accept.prvb"),
+            "pub fn same() {}",
+        )
+        .unwrap();
+        let (input, _, count) = package(&dir, &dir, 2);
+        assert_eq!(count, 2);
+        let source = benchmark_source(&input).unwrap();
+        assert_eq!(source.files.len(), count);
+        let resolved = proverb_resolve::resolve(vec![source]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn generated_workloads_resolve_language_names_in_the_package_runner() {
         let dir = std::env::temp_dir().join(format!("proverb-elab-bench-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.prvb");
         fs::write(&path, source_program(1, &SPECS[0])).unwrap();
-        let ok = one_elab(&dir, 2, 1);
+        let ok = one_elab(&dir, 2, 1, false) && one_elab(&dir, 2, 1, true);
+        fs::write(&path, "fn bad(n: u32) { prove(n === 7); }").unwrap();
+        let rejects = one_elab(&dir, 1, 1, false) && !one_elab(&dir, 1, 1, true);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
-        assert!(ok);
+        assert!(ok && rejects);
     }
 
     #[test]

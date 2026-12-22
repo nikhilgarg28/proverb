@@ -52,11 +52,11 @@ private def payloadShape : Shape :=
     ("Full", .record "Slot::Full" (.ofList [("0", u32s)]))])
 
 #guard withPayload payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
-  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+  .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.var "n"]))])
 #guard withPayload payloadShape (.var "p") "Empty" id ==
-  .cases payloadShape (.var "p") (.shapeTy payloadShape) (.ofList
+  .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
 #guard partOf (.setField (.var "r") "0" (.var "n")) (.field "0") == .var "n"
@@ -80,6 +80,40 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let P := withDecls base
   let mut bad := 0
+  -- A nested shared loan keeps each original place in the overlap check.
+  -- The postcondition observes the second leaf inside the first component.
+  let nested : Sig := { params := [("t", .shr, .tuple [boolPair, .bool])], ret := .owned .bool
+                        gives := [("pf", .ty (eq boolTy (v "result") (.field (.field (v "t") "0") "1")))] }
+  let grouped := { P with fns := ("nested", nested) :: P.fns }
+  for (shape, expected) in [([0,0,2,0,2], "ok"), ([0,0,0,2,2], "core.check.call"),
+                            ([0,0,2], "core.check.place-tuple"), ([0,0,4], "core.check.place-tuple")] do
+    let arg := Arg.group [loc "a", loc "b", loc "a"] shape
+    let got := match checkFn grouped (tupleMainSig (v "y")) (tupleMainBody "nested" arg "r") with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    unless got == expected do
+      IO.println s!"FAIL nested shared places {shape}: expected {expected}, got {got}"
+      bad := bad + 1
+  -- The grouped places remain distinct through execution and erasure.
+  let nestedRead : Sig := { params := [("g", .shr, .tuple [boolPair, .bool])], ret := .owned .bool }
+  let leaf : S := .ret (.copy (.field (.field (loc "g") "0") "1")) []
+  let entry : Sig := { ret := .owned .bool }
+  let entryBody : S :=
+    .var "a" .bool <| .var "b" .bool <| .var "r" .bool <|
+    .assign (loc "a") (.use (.const (.bool false))) <|
+    .assign (loc "b") (.use (.const (.bool true))) <|
+    .assign (loc "r") (.call { callee := .fn "nested" }
+      [.group [loc "a", loc "b", loc "a"] [0,0,2,0,2]] [] [] []) <|
+    .ret (.copy (loc "r")) []
+  let sample : Program := { env, fns := [("main",entry), ("nested",nestedRead)]
+                            bodies := [("main",entryBody), ("nested",leaf)] }
+  let good : Run.Outcome → Bool
+    | .returned [.bool true] => true
+    | _ => false
+  unless sample.check.isOk && good (Run.run sample "main") &&
+      (match Erase.link sample with | .ok ir => good (IRRun.run ir) | .error _ => false) do
+    IO.println "FAIL nested shared tuple execution"
+    bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
   let canOpen := access.destructible (.named "Locked" [] [])
@@ -123,6 +157,35 @@ def main : IO UInt32 := do
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} erasure, {name}"
+  -- Mutate all uses of the tuple type together so ordinary type equality
+  -- cannot detect an omitted, misclassified, duplicate or out-of-range position.
+  for ps in [[], [0, 2], [1, 2], [2, 2], [2, 3]] do
+    let some t := (depTupleCasesAt ps)[1]? | throw (IO.userError "missing tuple proof case")
+    let ok := match Kernel.checkFn (traitProgram P t) t.sig t.body with
+      | .error e => e.rule == "types.tuple.dependent"
+      | .ok _ => false
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple proof positions {ps}"
+  -- The body never inspects p. Its signature alone must be checked.
+  for ps in [[], [0], [1]] do
+    let t : TraitCase := { name := "tuple parameter", expect := if ps.isEmpty then "ok" else "types.tuple.dependent"
+                           sig := { params := [("p", .val, .tuple [.bool] ps)] }
+                           body := .ret (.const .unit) [] }
+    let rule := match (traitProgram P t).check with
+      | .error e => e.rule
+      | .ok _ => "ok"
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} tuple parameter proof positions {ps}: {rule}"
+  for ps in [[2], [], [0], [0, 2]] do
+    let some t := (depTupleCasesAt ps)[5]? | throw (IO.userError "missing tuple parameter case")
+    let t := { t with body := .ret (.const .unit) [] }
+    let rule := match (traitProgram P t).check with
+      | .error e => e.rule
+      | .ok _ => "ok"
+    let ok := rule == (if ps == [2] then "ok" else "types.tuple.dependent")
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} unused dependent tuple {ps}: {rule}"
   for t in traitCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
@@ -162,6 +225,40 @@ def main : IO UInt32 := do
       | .ok fs => s!"fills {fs.map fun (e : Nat × KTm) => (e.1, toString (Lean.toJson e.2))}"
       | .error e => toString e
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
+  -- A substituted method bound can still contain a projection. Only
+  -- the implementation at the projected argument supplies evidence.
+  let srcTy : Ty := .named "Origin" [] []
+  let worker : Ty := .named "Worker" [] []
+  let proj : Ty := .assoc "Source" "Value" [srcTy] []
+  for width in [8, 16, 32, 64] do
+    let value : Ty := .int width false false
+    let program := { P with impls := [
+      { ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
+      { ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
+    -- A caller cannot supply an unrelated type for a projection, even
+    -- if that type satisfies all of the method's own bounds.
+    let source : TraitDecl := { name := "Source", interface := .var "source", assocs := ["Value"], defaults := [("get", "defaultGet")] }
+    let get : FnSig KTm KTy := { typeParams := [
+      { name := "Self", maybeLinear := true, bounds := [
+        { trait := "Source", bindings := [("Value", .param "$where0")] }] },
+      { name := "$where0" }] }
+    let refined := { program with traits := [source], fns := [("defaultGet", get)] }
+    for actual in [value, worker] do
+      let target := { callee := .member "Source" [srcTy] "get" [], types := [actual] : Target KTm KTy }
+      unless (oracle refined).memberBounds target == (actual == value) do
+        IO.println s!"FAIL receiver equality at width {width}"
+        bad := bad + 1
+    let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
+      { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] []] }] }] }
+    let applied := substSig program [("Self", srcTy)] [] member
+    unless (applied.typeParams.flatMap (·.bounds) |>.flatMap (·.args)) == [value] do
+      IO.println s!"FAIL member substitution at width {width}"
+      bad := bad + 1
+    for arg in [proj, .int width true false] do
+      let accepted := (oracle program).implements worker { trait := "Operation", args := [arg] }
+      unless accepted == (arg == proj) do
+        IO.println s!"FAIL projected method bound at width {width}"
+        bad := bad + 1
   -- termination by form (RFC 0044) and finite types (RFC 0045), each
   -- check on its own: not exported, since the compiler's chapter 13
   -- checker does not run them yet
@@ -202,7 +299,7 @@ def main : IO UInt32 := do
   let nat := KTm.const "Nat" []
   let opt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
     (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar nat) .nil)) .nil))
-  let casesOf (t : KTm) := KTm.cases opt t nat
+  let casesOf (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) nat) 1
     (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
   let eqTy (a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) nat) a) b)
   let refl (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) nat) a
@@ -282,10 +379,34 @@ def main : IO UInt32 := do
       (check P [("r", .snap checked)] (.app (.app (.const "Eq.refl" [1]) (.shapeTy checked)) r)
         (.ty (.app (.app (.app (.const "Eq" [1]) (.shapeTy checked)) r)
           (.record checked (.cons (.field r "count") (.cons (.field r "check") .nil)))))).toBool)]
+  -- `cases` into a family over the value: a proof by cases on a run-time
+  -- value, each arm proving the proposition at its variant.
+  let boolT := KTm.const "Bool" []
+  let tt := KTm.const "Bool.true" []
+  let ff := KTm.const "Bool.false" []
+  let eqB (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) boolT) a) b
+  let reflB (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) boolT) a
+  let isSome (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) boolT) 1
+    (.cons ff (.cons (.lam nat tt) .nil))
+  let either (b : KTm) := KTm.app (.app (.const "Or" []) (eqB b tt)) (eqB b ff)
+  let orIn (side : String) (b : KTm) (h : KTm) :=
+    KTm.app (.app (.app (.const side []) (eqB b tt)) (eqB b ff)) h
+  let byCases (noneArm someArm : KTm) (u : Nat) (t : KTm) :=
+    KTm.cases opt t (.lam (.shapeTy opt) (either (isSome (.bound 0)))) u
+      (.cons noneArm (.cons someArm .nil))
+  let noneArm := orIn "Or.inr" ff (reflB ff)
+  let someArm := KTm.lam nat (orIn "Or.inl" tt (reflB tt))
+  let casesChecks := casesChecks ++ [
+    ("cases into a family over the value proves a proposition at each variant",
+      (check P [("o", .snap opt)] (byCases noneArm someArm 0 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool),
+    ("cases into a family over the value: an arm proving another variant's case",
+      !(check P [("o", .snap opt)] (byCases (orIn "Or.inl" tt (reflB tt)) someArm 0 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool),
+    ("cases into a family of propositions at the sort of types",
+      !(check P [("o", .snap opt)] (byCases noneArm someArm 1 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool)]
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

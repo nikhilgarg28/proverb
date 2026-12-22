@@ -31,9 +31,10 @@
 
 mod body;
 mod data;
+mod functions;
 mod link;
 mod live;
-pub use live::{LinkedPatch, LiveSession, PendingRevision, Revision};
+pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -154,7 +155,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    functions: c::Functions<'p>,
+    // Positions are meaningful only within a Core-validated ordered namespace.
+    functions: functions::Functions,
+    track_reads: bool,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -175,10 +178,12 @@ pub(crate) struct RuntimeStatic<'p> {
 
 impl<'p> Cx<'p> {
     fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
-        Some(self.functions.runtime(name)?.0)
+        self.runtime_signature(self.fn_id(name)?)
     }
-    fn body(&self, name: &str) -> Option<&'p c::Stmt> {
-        self.functions.runtime(name)?.1
+
+    fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[i].1;
+        (!sig.erased).then_some(sig)
     }
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
@@ -206,6 +211,7 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
+        prior: Option<functions::Rows>,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
@@ -213,7 +219,8 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            functions: c::Functions::new(p),
+            track_reads: false,
+            functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
@@ -354,8 +361,9 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 
 /// The bounds whose member tables a shared body takes for the type
 /// parameter `p`, as [`bound_tables`] lists them, each with its trait's
-/// arguments over the declaration's type parameters, once per trait
-/// (`Kernel.Program.broughtAt`).
+/// arguments over the declaration's type parameters. Multiple paths to the
+/// same runtime application share one slot. Logical indices and associated
+/// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls {
         program: cx.p,
@@ -367,7 +375,11 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
-            if !out.iter().any(|o| o.r#trait == j.r#trait) {
+            let j = bound_at(cx, &j, &vec![]);
+            if !out
+                .iter()
+                .any(|o| o.r#trait == j.r#trait && o.args == j.args)
+            {
                 out.push(j);
             }
         }
@@ -378,14 +390,20 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
 /// The bound `b` with the type parameters of `s` replaced in its arguments,
 /// each normalized as [`Cx::close`] does.
 pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
+    bound_at_in(cx, b, s, &[])
+}
+
+/// Resolve associated arguments fixed by the caller's bounds before
+/// selecting a dictionary, just as for value types under close_in.
+fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close(t, s)))
+            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
             .collect(),
     }
 }

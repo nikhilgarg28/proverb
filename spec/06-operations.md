@@ -379,16 +379,17 @@ r[ops.for.iter]
 ```
 
 r[ops.for.consume]
-If the type of `e` does not implement `Iterator`, it must implement
-`Consume`, and the loop is over `e.into_iter()`.
+The value of a by-value loop head must implement `Iterator`. A collection
+with a by-value conversion requires an explicit call, for example
+`for x in xs.into_iter() { body }`. The compiler never inserts that call.
 
 r[ops.for.lend]
-`for x in &p { body }` means
-`using p.lend() as r { for x in r.iter() { body } }`, and
-`for x in &mut p { body }` means
-`using p.lend_mut() as r { for x in r.iter_mut() { body } }`
-([ops.using](#scopes), [life.lend](10-lifetimes.md)). `&p` has this meaning
-only as the whole head of a `for`.
+A loop head never enters a lending scope. A shared head `&p` is invalid.
+The in-place form `&mut it` requires a writable iterator place
+([`ops.for.place`](40-proposed-loop-exits.md)). For a borrowing collection
+iterator, write `using p.lend() as r { for x in r.iter() { body } }`
+or `using p.lend_mut() as mut r { for x in r.iter_mut() { body } }`
+when the handle provides the corresponding method.
 
 r[ops.for.facts]
 What the body knows about `x` is what the contract of `next` gives. A loop
@@ -398,12 +399,14 @@ that must keep a fact about its position is written over a range.
 
 r[ops.using]
 `using [<K>] HEAD [as PAT] { body }` enters a scope for `body`. `HEAD` is
-an expression that names a place of a type that implements `Scope`; an
+an expression that names a place of a type that implements `Scope`, or
+`ScopeMut` ([ops.using.exclusive](#scopes)); an
 expression of type `&S` or `&mut S` names the place it refers to, of type
 `S`. The block
 
 1. evaluates `HEAD` to its place;
-2. holds the place shared for `body`, as `let _ = &e;` would
+2. holds the place for `body`: shared for a `Scope`, as `let _ = &e;`
+   would, and exclusively for a `ScopeMut`, as `let _ = &mut e;` would
    ([values.alias](03-values-and-places.md));
 3. calls `enter` on it, binds `PAT` to the value `enter` returns, and
    brings the key, the permission and the fact `enter` gives into scope;
@@ -437,6 +440,26 @@ defines `entered` and may restate `enter`'s contract with it unfolded
 ([gen.trait.contract.restate](41-proposed-range-loops.md)); a block over a scope of known type
 then knows the unfolded fact, as `x === n` for a lend of `n`.
 
+r[ops.using.exclusive]
+`std::lifetime::ScopeMut` is the trait of a scope that needs its place
+exclusively. It has the members of `Scope`, except that `enter` and `exit`
+take `&mut self`. A place entered through `ScopeMut` is one that may be
+borrowed by `&mut`, and until the exit no other use of it, or of a place
+that overlaps it, is allowed, a second entry included. What was known of
+the place's value before the block does not hold after it.
+
+A type that implements only one of the two traits is entered through that
+one. For a type that implements both, a head written `&mut p` is entered
+through `ScopeMut`, and any other head through `Scope`. A head written
+`&p` is never entered through `ScopeMut`.
+
+```
+let v = &mut x.lend_mut();        // v: LendingMut<u32>, a ScopeMut
+using v as mut a {
+    using v as mut b { .. }       // error: v is held exclusively
+}
+```
+
 r[ops.using.as]
 In the head of a `using` block, an `as` that is not inside parentheses,
 brackets or braces begins the pattern; it is never a cast. A cast in the
@@ -446,9 +469,11 @@ r[ops.using.head]
 A parenthesized list of two or more expressions as the head of a `using`
 block is a tuple of places (`core.check.place-tuple`): each component is
 evaluated, left to right, to its place, the components must be apart, and
-the tuple of them is held shared, never moved. Its type is the tuple of
-the components' types, which must each implement `Scope`; the tuple is
-then a scope under [gen.scope.tuple](07-generics.md). Only the outer
+each is held as [ops.using](#scopes) says for its own type, never moved.
+Each component's type implements `Scope` or `ScopeMut`, so one head may
+enter some places shared and others exclusively. Where every component
+implements `Scope`, this is the scope of
+[gen.scope.tuple](07-generics.md). Only the outer
 parentheses make a tuple of places: a parenthesized list inside a
 component is an ordinary tuple value. The pattern is matched against the
 tuple of the values the components' `enter` returns, with `_` binding
@@ -457,7 +482,7 @@ nothing for its component. A pattern of another arity is rejected.
 one-tuple are not scopes.
 
 r[ops.using.only]
-`enter` and `exit` of `Scope` are called only by `using`. A program cannot
+`enter` and `exit` of `Scope` and `ScopeMut` are called only by `using`. A program cannot
 call them, as it cannot call a destructor.
 
 r[ops.using.key]

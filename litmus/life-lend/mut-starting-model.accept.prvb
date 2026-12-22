@@ -4,9 +4,9 @@
 
 fn starting() -> u32 {
     let mut n = 5u32;
-    using n.lend_mut() as r {
+    using n.lend_mut() as mut r {
         prove!(model!(r) === 5u32);
-        *r += 2;
+        r.deref_mut() = 7u32;
     }
     n
 }

@@ -151,14 +151,14 @@ impl<T: ?Discard> Scope for Lending<T> {
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
 }
 
-impl<T: ?Discard> Scope for LendingMut<T> {
+impl<T: ?Discard> ScopeMut for LendingMut<T> {
     type Key = Lifetime;
     type Inside<k> = RefMut<k, T>;
     type Held<k> = Alive(k);
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, r: ModelOf<RefMut<k, T>>) -> Prop { r === s.value }
 
-    fn enter(&self) -> (k: Lifetime, r: RefMut<k, T>) gives(Alive(k), @(r === self.value));
-    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
+    fn enter(&mut self) -> (k: Lifetime, r: RefMut<k, T>) gives(Alive(k), @(r === self.value));
+    fn exit<k: Lifetime>(&mut self) needs(alive: Alive(k)) { end(alive); }
 }
 
 let mut n = 5u32;
