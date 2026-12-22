@@ -599,6 +599,7 @@ fn load(
         configuration: cfg,
         out: OrganizedCrate {
             source: PackageSource {
+                layout: Default::default(),
                 name: name.into(),
                 standard: embedded.is_some(),
                 shown_under: String::new(),

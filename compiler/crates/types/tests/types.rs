@@ -352,6 +352,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
         .iter()
         .enumerate()
         .map(|(i, text)| PackageSource {
+            layout: Default::default(),
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
@@ -656,6 +657,44 @@ fn sibling_targets_share_library_signatures_and_own_their_client_rows() {
     assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
     assert_eq!(a.sigs.fns.iter().next_back().unwrap().name, "left");
     assert_eq!(b.sigs.fns.iter().next_back().unwrap().name, "right");
+}
+
+#[test]
+fn folding_client_specs_keeps_the_library_shared() {
+    let (std, types) = prefix();
+    let client = proverb_resolve::organization::read_embedded_script(
+        "client",
+        "spec mod api {
+            pub struct Number { pub n: u32 }
+            impl Number { pub fn get(self) -> u32; }
+        }
+        impl mod api {
+            impl Number { fn get(self) -> u32 { self.n } }
+        }
+        fn read(x: api::Number) -> u32 { x.get() }",
+        &Default::default(),
+    )
+    .unwrap();
+    let resolved = proverb_resolve::resolve_organized_beside(
+        std,
+        vec![client.source],
+        client.parsed,
+        client.modules.into_iter().map(Some).collect(),
+        vec![Default::default()],
+        1,
+    );
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let a = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        false,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(a.errors(), 0, "{}", a.render(&resolved));
+    let (_, b) = after_prefix(PackageSource::from_example("fn other() {}"));
+    assert!(std::ptr::eq(&a.sigs.fns[0], &b.sigs.fns[0]));
+    assert!(std::ptr::eq(&a.sigs.impls[0], &b.sigs.impls[0]));
 }
 
 /// A program checked after the standard library's prefix (its resolution,
@@ -1266,6 +1305,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         let added = if extra { "fn added() {}" } else { "" };
         let first = format!("pub(mod) type Word = {word}; {added}");
         let sources = vec![PackageSource {
+            layout: Default::default(),
             name: "example".into(),
             standard: false,
             shown_under: String::new(),

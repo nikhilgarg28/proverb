@@ -389,18 +389,10 @@ fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSour
     if !path.is_dir() {
         return proverb_resolve::PackageSource::read_file(path);
     }
-    // The mixed benchmark enumerates all generated modules up front.
-    // The elaboration benchmark has just one root.
-    match fs::read_to_string(path.join("sources.txt")) {
-        Ok(list) => proverb_resolve::PackageSource::read_files(
-            path,
-            "package",
-            &list.lines().collect::<Vec<_>>(),
-        ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
-        }
-        Err(e) => Err(e),
+    if path.join("sources.txt").try_exists()? {
+        crate::fixture::read(path)
+    } else {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
     }
 }
 
@@ -773,7 +765,7 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     for copy in 0..copies {
         for path in crate::repo::files(&litmus, "prvb") {
             let rel = path.strip_prefix(&litmus).unwrap_or(&path);
-            // a directory is a module, so its name is one a module can have
+            // Use valid module names even when the test filename contains punctuation.
             let module: Vec<String> = rel
                 .with_extension("")
                 .iter()
@@ -784,7 +776,10 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
             let _ = fs::create_dir_all(&at);
             let text = fs::read_to_string(&path).unwrap_or_default();
             lines += text.lines().count();
-            files.push(format!("{relative}/main.prvb"));
+            files.push(format!(
+                "{} {relative}/main.prvb",
+                relative.replace('/', "::")
+            ));
             fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
         }
     }
@@ -1273,7 +1268,11 @@ mod tests {
     fn mixed_benchmark_reads_every_generated_module() {
         let dir = std::env::temp_dir().join(format!("proverb-mixed-bench-{}", std::process::id()));
         fs::create_dir_all(dir.join("litmus/topic")).unwrap();
-        fs::write(dir.join("litmus/topic/case.accept.prvb"), "fn same() {}").unwrap();
+        fs::write(
+            dir.join("litmus/topic/case.accept.prvb"),
+            "pub fn same() {}",
+        )
+        .unwrap();
         let (input, _, count) = package(&dir, &dir, 2);
         assert_eq!(count, 2);
         let source = benchmark_source(&input).unwrap();

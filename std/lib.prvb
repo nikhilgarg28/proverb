@@ -52,8 +52,7 @@ pub mod mem;
 #[path = "ops/ops.prvb"]
 pub mod ops;
 
-// In this layout `ops` is one file, so its ranges are a module of their
-// own; as a package, `std/ops/` is one module and `Range` is `std::ops::Range`.
+// The range module shares the ops directory with the operator traits.
 #[path = "ops/range.prvb"]
 pub mod range;
 

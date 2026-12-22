@@ -6,7 +6,8 @@ crate roots, dependency edges and module declarations. A file's position
 on disk does not declare a module. Stage tests use `PackageSource::read_files`
 with a fixture name and an explicit ordered list of inputs. A UI fixture
 defaults to `main.prvb`. List any other selection in `sources.txt`, one
-relative file per line. Raw parser benchmarks may select a single file.
+relative file per line. Prefix a nested member with the logical module
+path and a space, as in `geo::point geo/coordinates.prvb`. Raw parser benchmarks may select a single file.
 
 The output says, for every name used, what it refers to:
 

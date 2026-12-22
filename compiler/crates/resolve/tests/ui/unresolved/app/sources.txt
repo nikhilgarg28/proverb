@@ -1,2 +1,2 @@
 main.prvb
-parts/widget.prvb
+parts parts/widget.prvb

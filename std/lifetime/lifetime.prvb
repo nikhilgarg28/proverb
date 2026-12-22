@@ -1,7 +1,7 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::marker::{Copy, Logical, Phantom};
-use std::logical::{False, Model, ModelOf, Snap, sym};
+use std::logical::{False, Model, ModelOf, Snap};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Share, Fungible};
 
