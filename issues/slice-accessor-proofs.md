@@ -435,3 +435,24 @@ model. A forwarded call passes the snapshot, retaining the width proof.
 The array snapshot size and `take_length` prove that each view has the
 original length. The generic callers exercise these guarantees without
 asserting a length at the call site.
+
+### Mixed and nonadjacent loans
+
+The accessor rule checks separation evidence in the logical context.
+For the prefix and suffix of `split_element_mut`, the gap follows from
+`i <= i + 1`. Supplying the full disjunction with `prove!` lets the
+existing rule check this pair as well as the two adjacent pairs. The
+same argument applies at two ordered cuts. For independent elements or
+ranges, callers supply pairwise facts in the accessor's needs. A caller
+can write through three loans and prove the three updates on release.
+
+Logical splices now accept ranges as replacements and check their
+bounds separately. The specification of a split describes the parent
+in terms of all three final results. For a client that edits only the
+pivot, automatically replacing the two released views with the original
+ranges in this equation still fails with P0312. The range equations on
+element models do not establish equality of snapshots in general.
+
+The six accessors have a fixed number of results. A dynamically
+sized collection of separate loans still needs a representation with
+its own release contract.

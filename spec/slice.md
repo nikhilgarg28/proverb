@@ -237,6 +237,104 @@ pub fn split_last_mut<T: ?Discard>(s: &mut [T], i: usize) -> (a: &mut T, b: &mut
         @(final!(s) === s.update(i, final!(a)).splice(0, i, final!(b))),
     )
 
+pub fn split_element_mut<T: ?Discard>(s: &mut [T], i: usize) -> (
+    a: &mut [T],
+    x: &mut T,
+    b: &mut [T],
+)
+    needs(@(i < s.len()))
+    gives(
+        @(a === s[..i]),
+        @(x === s[i]),
+        @(b === s[i + 1..]),
+        @(
+            final!(s)
+                === s.splice(0, i, final!(a)).update(i, final!(x)).splice(i + 1, s.len(), final!(b))
+        ),
+        @(a.len() === i),
+        @(b.len() + (i + 1) === s.len()),
+    )
+
+pub fn split_around_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (
+    a: &mut [T],
+    b: &mut [T],
+    c: &mut [T],
+)
+    needs(@(lo <= hi && hi <= s.len()))
+    gives(
+        @(a === s[..lo]),
+        @(b === s[lo..hi]),
+        @(c === s[hi..]),
+        @(
+            final!(s)
+                === s.splice(0, lo, final!(a)).splice(lo, hi, final!(b))
+                    .splice(hi, s.len(), final!(c))
+        ),
+        @(a.len() === lo),
+        @(b.len() + lo === hi),
+        @(c.len() + hi === s.len()),
+    )
+
+pub fn get_two_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
+    needs(@(i < s.len()), @(j < s.len()), @(!(i === j)))
+    gives(
+        @(a === s[i]),
+        @(b === s[j]),
+        @(final!(s) === s.update(i, final!(a)).update(j, final!(b))),
+    )
+
+pub fn get_three_mut<T: ?Discard>(s: &mut [T], i: usize, j: usize, k: usize) -> (
+    a: &mut T,
+    b: &mut T,
+    c: &mut T,
+)
+    needs(
+        @(i < s.len()),
+        @(j < s.len()),
+        @(k < s.len()),
+        @(!(i === j)),
+        @(!(i === k)),
+        @(!(j === k)),
+    )
+    gives(
+        @(a === s[i]),
+        @(b === s[j]),
+        @(c === s[k]),
+        @(final!(s) === s.update(i, final!(a)).update(j, final!(b)).update(k, final!(c))),
+    )
+
+pub fn get_two_ranges_mut<T: ?Discard>(
+    s: &mut [T],
+    lo: usize,
+    hi: usize,
+    start: usize,
+    end: usize,
+) -> (a: &mut [T], b: &mut [T])
+    needs(
+        @(lo <= hi && hi <= s.len()),
+        @(start <= end && end <= s.len()),
+        @(hi <= start || end <= lo),
+    )
+    gives(
+        @(a === s[lo..hi]),
+        @(b === s[start..end]),
+        @(final!(s) === s.splice(lo, hi, final!(a)).splice(start, end, final!(b))),
+        @(a.len() + lo === hi),
+        @(b.len() + start === end),
+    )
+
+pub fn get_element_range_mut<T: ?Discard>(s: &mut [T], i: usize, lo: usize, hi: usize) -> (
+    x: &mut T,
+    a: &mut [T],
+)
+    needs(@(i < s.len()), @(lo <= hi && hi <= s.len()), @(i < lo || hi <= i))
+    gives(
+        @(x === s[i]),
+        @(a === s[lo..hi]),
+        @(final!(s) === s.update(i, final!(x)).splice(lo, hi, final!(a))),
+        @(a.len() + lo === hi),
+    )
+
 pub fn set<T>(s: &mut [T], i: usize, x: T)
     needs(@(i < s.len()))
     gives(
@@ -968,6 +1066,19 @@ pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Ne
 
 ## Rust coverage and implementation order
 
+The split accessors `split_element_mut` and `split_around_mut` yield
+three loans in slice order. The former isolates one element. The latter
+isolates a half-open range, which may be empty. All three parts may be
+edited before the parent is restored.
+
+The fixed-arity disjoint accessors preserve argument order. An index
+must be strictly below the lower bound or at least the upper bound of
+each range it accompanies. For two ranges the end of either must be
+at or before the start of the other. This permits touching endpoints
+and empty ranges at those endpoints. On release the parent is the
+sequence of updates and splices shown in each contract. No element
+requires copying.
+
 The comparison uses the Rust 1.100.1 [slice methods](https://doc.rust-lang.org/1.100.1/std/primitive.slice.html)
 and [module functions](https://doc.rust-lang.org/1.100.1/std/slice/index.html).
 These are behavior comparisons. Proverb exposes free functions. A caller
@@ -984,6 +1095,7 @@ capability.
 | `split_at`, `split_at_checked` | `split_at` takes a proved cut. `has_range(&s, 0, mid)` supplies the checked branch. |
 | `get_mut`, `first_mut`, `last_mut` | Use a bounds guard and borrow with `at_mut`, `first_mut` or `last_mut`. |
 | `split_first_mut`, `split_last_mut` | Borrow the endpoint and remainder together. Supply the last index for the latter. |
+| `get_disjoint_mut` (fixed arities) | `get_two_mut` and `get_three_mut` take pairwise distinct indices. `get_two_ranges_mut` takes separated ranges in either order. `get_element_range_mut` pairs one index with a range excluding it. |
 | `swap`, `mem::replace` | Use `swap` and `replace` with bounds proofs and copyable elements. |
 | `split_at_mut_checked` | Guard the cut and use `split_at_mut`. Both parts share the parent hold. |
 | `fill`, `copy_from_slice` | Copyable elements. Supply an equal-length proof for the copy. |
@@ -1082,7 +1194,7 @@ allocation-library methods. The latter include `sort`, `sort_by`,
 
 | Priority | Family | Next capability or proof |
 | --- | --- | --- |
-| P0 | Arbitrary disjoint mutable selections | Establish separation for each returned pair and preserve the unselected remainder. |
+| P0 | Arbitrary disjoint mutable selections | Generalize the checked pairs and triples to a collection of arbitrary length with pairwise separation and restoration. |
 | P0 | Stronger iterator contracts | Relate yielded groups and the remaining view to the original contents. Express progress and restoration through the iterator interface. |
 | P1 | `from_ref`, `from_mut`, array views, fixed-size chunks and flattening | Borrow conversion, shape equality, stable returned descriptors and write-back for mutable views. |
 | P1 | Generated fill, clone | Track initialization and ownership of each replaced value. |
