@@ -6,6 +6,8 @@ mod chapter13_corpus;
 mod configuration_reference;
 mod core_input;
 mod decisions;
+#[path = "../../crates/resolve/tests/common/fixture.rs"]
+mod fixture;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -153,7 +155,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
-         \x20 package-matrix <compiler> [--loose|--test] [prefix]   compare checks and errors\n\
+         \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\

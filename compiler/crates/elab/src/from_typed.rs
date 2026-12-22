@@ -187,6 +187,8 @@ pub struct Env {
     /// which a `using` block enters (`core.check.enter`).
     #[serde(default)]
     pub scope_trait: Option<String>,
+    /// The trait that is the language item "scope_mut", `ScopeMut`.
+    pub scope_trait_mut: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -648,6 +650,7 @@ impl Env {
             list_get: None,
             fungible: None,
             scope_trait: None,
+            scope_trait_mut: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
@@ -814,6 +817,7 @@ impl Env {
                     match d.lang.as_deref() {
                         Some("fungible") => env.fungible = Some(path.to_string()),
                         Some("scope") => env.scope_trait = Some(path.to_string()),
+                        Some("scope_mut") => env.scope_trait_mut = Some(path.to_string()),
                         _ => {}
                     }
                     traits.push((d, tr));
@@ -2539,6 +2543,7 @@ fn elaborate_program_over(
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         scope_trait: env.scope_trait.clone(),
+        scope_trait_mut: env.scope_trait_mut.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -2819,6 +2824,7 @@ fn fill_definitions(
         bound: p.bound.clone(),
         reserved: p.reserved.clone(),
         scope_trait: p.scope_trait.clone(),
+        scope_trait_mut: p.scope_trait_mut.clone(),
     }
     .linked_after(base);
     search.fns.clear();
@@ -4457,7 +4463,15 @@ impl Types<'_> {
             Some(item) if item == UNREACHABLE => None,
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
-            Some(item) if item == "ref.deref" && f.attrs.trusted && f.body.is_none() => None,
+            Some(item)
+                if matches!(
+                    item.as_str(),
+                    "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                ) && f.attrs.trusted
+                    && f.body.is_none() =>
+            {
+                None
+            }
             Some(item) => match intrinsic_of_lang_item(item, self.d.ty(f.ret)) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -5781,6 +5795,7 @@ enum Exit {
 
 #[derive(Clone)]
 struct ScopeExit {
+    exclusive: bool,
     target: c::Target,
     /// The place `enter` pinned, which the exit call moves.
     pin: c::Place,
@@ -5846,7 +5861,7 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
-    /// Temporaries an alias's place reads (a frozen index): they live to
+    /// Temporaries held by aliases (frozen indices and permissions) live to
     /// the end of the block, as the alias does, not to the end of the
     /// statement.
     alias_temps: BTreeSet<String>,
@@ -6672,7 +6687,13 @@ impl<'a> Body<'a> {
             });
         }
         let mut args = self.args(&args)?;
+        // Omitted unit permissions (including leaves of shared groups)
+        // materialize as temporaries. A named result keeps the call held
+        // past the let statement, so its backing places must survive too.
+        let start = self.seg.flow.scope.len();
         args.extend(self.value_args(e.node, needs)?);
+        self.alias_temps
+            .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
@@ -7171,6 +7192,28 @@ impl<'a> Body<'a> {
                 internal: false,
                 file: None,
             });
+        }
+        // A caller cannot unpack a sealed aggregate to drop its fields.
+        // Pass the intact value to the ordinary checked drop operation.
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(owner) = self
+                .tys
+                .env
+                .adts
+                .0
+                .iter()
+                .find(|d| &d.name == name)
+                .and_then(|d| d.sealed.as_deref())
+            && (owner.is_empty()
+                || (self.tys.d.module != owner
+                    && !self
+                        .tys
+                        .d
+                        .module
+                        .strip_prefix(owner)
+                        .is_some_and(|rest| rest.starts_with("::"))))
+        {
+            return self.drop_call(p, ty);
         }
         match ty {
             // The checker validates Discard on the projection under
@@ -8031,15 +8074,12 @@ impl<'a> Body<'a> {
         body: &t::Block,
         dest: Dest,
     ) -> R<()> {
-        let Some(scope_trait) = self.tys.env.scope_trait.clone() else {
-            return unsupported(self.at, "a `using` block with no `Scope` trait");
-        };
         let depth = self.seg.flow.scope.len();
         let outer = self.contract.len();
         let level = self.level + 1;
         let mut entered = Vec::with_capacity(heads.len());
         for head in heads {
-            entered.push(self.enter(&scope_trait, head, level)?);
+            entered.push(self.enter(head, level)?);
             if self.ended() {
                 return Ok(());
             }
@@ -8103,7 +8143,17 @@ impl<'a> Body<'a> {
     /// moves it (`core.check.enter.pinned`). The hold is listed at block
     /// depth `level`, to be exited and released on each way out. Returns
     /// the local bound to what `enter` yields.
-    fn enter(&mut self, scope_trait: &str, head: &t::UsingHead, level: usize) -> R<String> {
+    fn enter(&mut self, head: &t::UsingHead, level: usize) -> R<String> {
+        let env = self.tys.env;
+        let item = if head.exclusive {
+            &env.scope_trait_mut
+        } else {
+            &env.scope_trait
+        };
+        let Some(scope_trait) = item.clone() else {
+            return unsupported(self.at, "a `using` block with no scope trait");
+        };
+        let scope_trait = scope_trait.as_str();
         let at = mem::replace(&mut self.at, head.place.node);
         let held = self.holds.len();
         let p = self.place(&head.place)?;
@@ -8119,12 +8169,7 @@ impl<'a> Body<'a> {
             self.alias_holds.push((level, x));
         }
         let scope = self.scope_ty(&head.place)?;
-        let x = self.fresh(&HELD[1..]);
-        self.push(Frame::Hold {
-            x: x.clone(),
-            exclusive: false,
-            p,
-        });
+        let x = self.hold_place(p, head.exclusive);
         // the key is a logical local of the body from here on
         let key = self.local(head.key);
         self.contract.push(head.key);
@@ -8196,6 +8241,7 @@ impl<'a> Body<'a> {
         self.exits.insert(
             x,
             ScopeExit {
+                exclusive: head.exclusive,
                 target: c::Target {
                     callee: exit,
                     types,
@@ -8235,8 +8281,14 @@ impl<'a> Body<'a> {
             c::RVal::Call {
                 f: exit.target,
                 args: vec![
-                    c::Arg::Shr {
-                        p: c::Place::Loc { x: x.into() },
+                    if exit.exclusive {
+                        c::Arg::Mut {
+                            p: c::Place::Loc { x: x.into() },
+                        }
+                    } else {
+                        c::Arg::Shr {
+                            p: c::Place::Loc { x: x.into() },
+                        }
                     },
                     c::Arg::Val {
                         o: c::Operand::Move { p: exit.pin },
@@ -9674,7 +9726,7 @@ impl<'a> Body<'a> {
             // every pass's `within` speaks of the same origin and proofs
             // in the body see what it was
             let now = self.now(it);
-            let entry = self.tys.model_at(node, ty, now)?;
+            let entry = self.tys.model_of(node, ty, now)?;
             let origin = self.fresh("origin");
             self.let_fact(origin.clone(), &model_ty, &entry);
             let at_origin = || c::TmTree::Var { x: origin.clone() };
@@ -9751,7 +9803,7 @@ impl<'a> Body<'a> {
         let before = match facts {
             Some(p) => {
                 let at = c::TmTree::Var { x: p.head.clone() };
-                Some(self.tys.model_at(node, ty, at)?)
+                Some(self.tys.model_of(node, ty, at)?)
             }
             None => None,
         };
@@ -9775,11 +9827,11 @@ impl<'a> Body<'a> {
                 return unsupported(f.next.node, "an iterator whose `next` gives no step");
             };
             let now = self.now(&p.it);
-            let after = self.tys.model_at(node, ty, now)?;
+            let after = self.tys.model_of(node, ty, now)?;
             let now = self.now(&p.it);
-            let after_again = self.tys.model_at(node, ty, now)?;
+            let after_again = self.tys.model_of(node, ty, now)?;
             let now = self.now(&x);
-            let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
+            let item = self.tys.model_of(f.next.node, f.next.ty, now)?;
             let w = self.fresh("within");
             let origin = c::TmTree::Var {
                 x: p.origin.clone(),
@@ -9976,10 +10028,23 @@ impl<'a> Body<'a> {
         self.seg.written.extend(written.iter().cloned());
         // the carried iterator's value at the head has the name its
         // passes already use
-        let listed: Vec<(String, String)> = base
+        // As at a join, a named hold carries its updated snapshot into
+        // the next pass. The hold is released by its enclosing block.
+        let holds = self
+            .alias_holds
+            .iter()
+            .map(|(_, h)| h)
+            .chain(&self.holds)
+            .filter(|h| !base.scope.contains(h));
+        let changed: Vec<_> = base
             .scope
             .iter()
+            .chain(holds)
             .filter(|x| head.whole.contains(*x) && written.contains(*x))
+            .cloned()
+            .collect();
+        let listed: Vec<(String, String)> = changed
+            .iter()
             .map(|x| match &carried {
                 Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
                 _ => (x.clone(), self.fresh("v")),
@@ -10015,7 +10080,7 @@ impl<'a> Body<'a> {
                 }
                 let m = self
                     .tys
-                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
+                    .model_of(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
                 let origin = c::TmTree::Var {
                     x: cr.origin.clone(),
                 };
@@ -10866,6 +10931,17 @@ impl<'a> Body<'a> {
                 Some(x) => written[slot].then_some(*x),
                 None => self.find_entry(node, *ty, *m, &used)?,
             };
+            // A shared permission group lends its components for this
+            // call. Only declared needs participate, never arbitrary fields.
+            if local.is_none()
+                && explicit.is_none()
+                && *m == t::Mode::Shr
+                && let Some((root, p)) = self.shared_component(*ty, &used)
+            {
+                used.push((root, t::Mode::Shr));
+                out[slot] = Some(c::Arg::Shr { p });
+                continue;
+            }
             // Prefer a whole place. Only an omitted shared entry may
             // borrow separate components, including the same place twice.
             if local.is_none()
@@ -10874,19 +10950,46 @@ impl<'a> Body<'a> {
                 && let t::Ty::Tuple(parts) = self.tys.d.ty(*ty)
                 && !parts.is_empty()
             {
+                enum Step {
+                    Find(t::TyId),
+                    Join(usize),
+                }
                 let mut ps = Vec::with_capacity(parts.len());
-                for part in parts.clone() {
-                    if self.tys.unit_entry(part) {
-                        ps.push(self.unit_place());
-                    } else {
-                        let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? else {
-                            return Err(self.tys.missing_entry(node, *ty));
-                        };
+                let mut shape = vec![];
+                let mut pending = vec![Step::Join(parts.len())];
+                pending.extend(parts.iter().rev().copied().map(Step::Find));
+                while let Some(step) = pending.pop() {
+                    let part = match step {
+                        Step::Join(arity) => {
+                            shape.push(arity);
+                            continue;
+                        }
+                        Step::Find(ty) => ty,
+                    };
+                    // A group can itself be available as a single shared
+                    // place. Only decompose when lookup of that place fails.
+                    if let Some(x) = self.find_entry(node, part, t::Mode::Shr, &used)? {
                         used.push((x, t::Mode::Shr));
                         ps.push(self.entry_place(x));
+                    } else if let Some((root, p)) = self.shared_component(part, &used) {
+                        used.push((root, t::Mode::Shr));
+                        ps.push(p);
+                    } else if self.tys.unit_entry(part) {
+                        ps.push(self.unit_place());
+                    } else if let t::Ty::Tuple(children) = self.tys.d.ty(part) {
+                        pending.push(Step::Join(children.len()));
+                        pending.extend(children.iter().rev().copied().map(Step::Find));
+                        continue;
+                    } else {
+                        return Err(self.tys.missing_entry(node, *ty));
                     }
+                    shape.push(0);
                 }
-                out[slot] = Some(c::Arg::Shrs { ps });
+                out[slot] = Some(if shape.len() == ps.len() + 1 {
+                    c::Arg::Shrs { ps }
+                } else {
+                    c::Arg::Group { ps, shape }
+                });
                 continue;
             }
             // an omitted unit entry: `()` by value, or a fresh unit
@@ -10937,6 +11040,43 @@ impl<'a> Body<'a> {
         Ok(out.into_iter().flatten().collect())
     }
 
+    fn shared_component(
+        &self,
+        wanted: t::TyId,
+        used: &[(t::LocalId, t::Mode)],
+    ) -> Option<(t::LocalId, c::Place)> {
+        let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
+            return None;
+        };
+        for root in self.usable_entries(t::Mode::Shr, used) {
+            if !f
+                .needs
+                .iter()
+                .any(|n| n.local == root && n.mode == t::Mode::Shr)
+            {
+                continue;
+            }
+            let mut pending = vec![(self.f_local_ty(root), self.entry_place(root))];
+            while let Some((ty, p)) = pending.pop() {
+                if self.tys.same_ty(ty, wanted) {
+                    return Some((root, p));
+                }
+                if let t::Ty::Tuple(parts) = self.tys.d.ty(ty) {
+                    for (i, &part) in parts.iter().enumerate().rev() {
+                        pending.push((
+                            part,
+                            c::Place::Field {
+                                p: Box::new(p.clone()),
+                                f: i.to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn entry_place(&self, local: t::LocalId) -> c::Place {
         self.aliases
             .get(&local)
@@ -10979,6 +11119,15 @@ impl<'a> Body<'a> {
             .copied())
     }
 
+    fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
+        let ty = self.body_ty(node, ty)?;
+        Ok(c::kernel::Impls {
+            program: &c::Program::default(),
+            scope: &self.scope,
+        }
+        .norm_ty(self.st, &ty))
+    }
+
     /// The locals [`Self::find_entry`] may take, latest first. The type is
     /// exact once the body's logical `let`s stand for their values, as
     /// they do in every Core type of the body (`let e: Piece = ..` names
@@ -10996,13 +11145,17 @@ impl<'a> Body<'a> {
         for local in candidates {
             let lty = self.locals[local.0 as usize].ty;
             let same = self.tys.same_ty(lty, ty)
-                || !self.let_values.is_empty() && {
-                    if wanted.is_none() {
-                        wanted = Some(self.body_ty(node, ty)?);
-                    }
-                    // a type Core cannot hold is no entry's
-                    self.body_ty(node, lty).ok() == wanted
-                };
+                || (!self.let_values.is_empty()
+                    || matches!(self.tys.d.ty(ty), t::Ty::Assoc { .. })
+                    || matches!(self.tys.d.ty(lty), t::Ty::Assoc { .. }))
+                    && {
+                        // A nested trait argument can be written as either a
+                        // projection or its binding. Use only the caller's bounds.
+                        if wanted.is_none() {
+                            wanted = Some(self.entry_type(node, ty)?);
+                        }
+                        self.entry_type(node, lty).ok() == wanted
+                    };
             if same {
                 out.push(local);
             }
@@ -12690,7 +12843,7 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+    fn hold_place(&mut self, place: c::Place, exclusive: bool) -> String {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
         if exclusive && let Some(parent) = root(&place) {
@@ -12702,6 +12855,11 @@ impl<'a> Body<'a> {
             exclusive,
             p: place,
         });
+        x
+    }
+
+    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        let x = self.hold_place(place, exclusive);
         self.aliases.insert(local, c::Place::Loc { x: x.clone() });
         x
     }
@@ -14301,7 +14459,9 @@ fn apart_pairs(args: &[c::Arg]) -> usize {
             c::Arg::Val { .. } => {}
             c::Arg::Shr { p } => uses.push((p, false)),
             c::Arg::Mut { p } => uses.push((p, true)),
-            c::Arg::Shrs { ps } => uses.extend(ps.iter().map(|p| (p, false))),
+            c::Arg::Group { ps, .. } | c::Arg::Shrs { ps } => {
+                uses.extend(ps.iter().map(|p| (p, false)))
+            }
             c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
         }
     }

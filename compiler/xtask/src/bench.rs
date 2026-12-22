@@ -385,10 +385,21 @@ fn measured_resolve(
     proverb_resolve::resolve_parsed(sources, parsed, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if !path.is_dir() {
+        return proverb_resolve::PackageSource::read_file(path);
+    }
+    if path.join("sources.txt").try_exists()? {
+        crate::fixture::read(path)
+    } else {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    }
+}
+
 /// One measurement of name resolution on the package in `dir`. Parsing is
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -622,7 +633,7 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// One measurement of type checking on the package in `dir`. Parsing and
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -695,7 +706,7 @@ fn measured_fill(st: &mut Store, p: &mut Program, threads: usize) -> Result<(), 
 }
 
 fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
-    let source = match proverb_resolve::PackageSource::read(dir) {
+    let source = match benchmark_source(dir) {
         Ok(source) => source,
         Err(e) => {
             eprintln!("error: {e}");
@@ -749,25 +760,32 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     let out = dir.join("package");
     let _ = fs::remove_dir_all(&out);
     let litmus = root.join("litmus");
-    let (mut lines, mut files) = (0, 0);
+    let mut lines = 0;
+    let mut files = Vec::new();
     for copy in 0..copies {
         for path in crate::repo::files(&litmus, "prvb") {
             let rel = path.strip_prefix(&litmus).unwrap_or(&path);
-            // a directory is a module, so its name is one a module can have
+            // Use valid module names even when the test filename contains punctuation.
             let module: Vec<String> = rel
                 .with_extension("")
                 .iter()
                 .map(|p| p.to_string_lossy().replace(['-', '.'], "_"))
                 .collect();
-            let at = out.join(format!("c{copy}")).join(module.join("/"));
+            let relative = format!("c{copy}/{}", module.join("/"));
+            let at = out.join(&relative);
             let _ = fs::create_dir_all(&at);
             let text = fs::read_to_string(&path).unwrap_or_default();
             lines += text.lines().count();
-            files += 1;
+            files.push(format!(
+                "{} {relative}/main.prvb",
+                relative.replace('/', "::")
+            ));
             fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
         }
     }
-    (out, lines, files)
+    files.sort();
+    fs::write(out.join("sources.txt"), files.join("\n")).expect("benchmark file list");
+    (out, lines, files.len())
 }
 
 /// Measure name resolution and type checking on one package, print their
@@ -1245,6 +1263,24 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_benchmark_reads_every_generated_module() {
+        let dir = std::env::temp_dir().join(format!("proverb-mixed-bench-{}", std::process::id()));
+        fs::create_dir_all(dir.join("litmus/topic")).unwrap();
+        fs::write(
+            dir.join("litmus/topic/case.accept.prvb"),
+            "pub fn same() {}",
+        )
+        .unwrap();
+        let (input, _, count) = package(&dir, &dir, 2);
+        assert_eq!(count, 2);
+        let source = benchmark_source(&input).unwrap();
+        assert_eq!(source.files.len(), count);
+        let resolved = proverb_resolve::resolve(vec![source]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn generated_workloads_resolve_language_names_in_the_package_runner() {

@@ -219,6 +219,9 @@ impl<T: Clone, K: Keyed<Key = usize>> Table<T, K> {
     pub fn freeze(&mut self) {
         self.entries.freeze();
     }
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.entries.retain(keep);
+    }
     pub fn clients_mut(&mut self) -> std::slice::IterMut<'_, T> {
         self.entries.suffix_mut().iter_mut()
     }

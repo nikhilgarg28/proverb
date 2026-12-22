@@ -119,11 +119,7 @@ Other rules:
   shared only."
 - `core.check.enter`: a built-in implementation of `Scope` is checked by
   `core.check.enter.tuple`.
-- `ops.for.lend`: "`for x in &p { body }` means
-  `using p.lend() as r { for x in r.iter() { body } }`, and
-  `for x in &mut p { body }` means
-  `using p.lend_mut() as r { for x in r.iter_mut() { body } }`". Source
-  programs do not change.
+- `ops.for.lend`: write the lending block around the loop explicitly.
 - `life.lend` and `life.lend.several`: their examples spelled with the
   block form.
 - `elab.hold`: "An alias is a hold from the statement that binds it to the

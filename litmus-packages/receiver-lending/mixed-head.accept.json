@@ -1,0 +1,11 @@
+{
+  "question": "Can one head mix exclusive and shared loans?",
+  "spec": [
+    "elab.receiver.order"
+  ],
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn copy(to: &mut u32, from: &u32) {\n    using (to.lend_mut(), from.lend()) as (mut a, b) {\n        a.deref_mut() = b.get();\n    }\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}

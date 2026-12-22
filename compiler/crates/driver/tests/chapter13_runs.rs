@@ -27,6 +27,7 @@ fn runtime_workspaces_do_not_share_sources_or_cleanup() {
 fn proverb(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_proverb"))
         .current_dir(dir)
+        .env("PROVERB_CACHE_DIR", dir.join(".cache"))
         .args(args)
         .output()
         .unwrap()
@@ -82,8 +83,11 @@ fn run_source(name: &str, text: &str, expected: u8, scratch: &Path) -> Vec<Strin
 fn run_files(name: &str, files: &[(&str, &str)], expected: u8, scratch: &Path) -> Vec<String> {
     let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(dir.join("Proverb.toml"), "[package]\nname = \"fixture\"\n").unwrap();
     for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
+        std::fs::write(src.join(file), text).unwrap();
     }
     let mut failures = Vec::new();
     // Dev builds go through shared bodies, release builds specialize.
@@ -95,15 +99,7 @@ fn run_files(name: &str, files: &[(&str, &str)], expected: u8, scratch: &Path) -
     ] {
         let output = proverb(
             &dir,
-            &[
-                "run",
-                "--profile",
-                profile,
-                "--loose",
-                "--backend",
-                backend,
-                ".",
-            ],
+            &["run", "--profile", profile, "--backend", backend, "."],
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         let at = format!("{name} ({backend} {profile})");
@@ -281,7 +277,7 @@ fn mixed_value_match_migration() {
         let dir = scratch.join(format!("{id}-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.prvb"), text).unwrap();
-        let output = proverb(&dir, &["check", "--loose", "."]);
+        let output = proverb(&dir, &["check", "main.prvb"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
         assert_eq!(stderr.matches("error[").count(), 1, "{name}: {stderr}");
@@ -370,7 +366,7 @@ fn sensor_source() -> String {
 fn a_missing_header_is_reported_at_its_import() {
     let scratch = &Workspace::new().0;
     std::fs::write(scratch.join("main.prvb"), sensor_source()).unwrap();
-    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "main.prvb"]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
@@ -386,7 +382,7 @@ fn an_incompatible_header_is_reported_at_the_declaration() {
     std::fs::write(scratch.join("main.prvb"), sensor_source()).unwrap();
     // `u32` is `uint32_t`, which is not C's `int`
     std::fs::write(scratch.join("sensor.h"), "int read_sensor(int n);\n").unwrap();
-    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "main.prvb"]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
@@ -399,7 +395,7 @@ fn an_incompatible_header_is_reported_at_the_declaration() {
         "#include <stdint.h>\nuint32_t read_sensor(uint32_t n);\n",
     )
     .unwrap();
-    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "main.prvb"]);
     assert!(
         output.status.success(),
         "{}",
@@ -425,7 +421,7 @@ fn c_type_names_are_checked_as_c_spells_them() {
         )
     };
     std::fs::write(scratch.join("main.prvb"), source("c_longlong")).unwrap();
-    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "main.prvb"]);
     assert!(
         output.status.success(),
         "{}",
@@ -433,7 +429,7 @@ fn c_type_names_are_checked_as_c_spells_them() {
     );
     // the near miss: `i64` is `int64_t`, which is `long` on the target
     std::fs::write(scratch.join("main.prvb"), source("i64")).unwrap();
-    let output = proverb(scratch, &["check", "--loose", "main.prvb"]);
+    let output = proverb(scratch, &["check", "main.prvb"]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{error}");
     assert!(
@@ -455,10 +451,7 @@ fn c_type_names_follow_the_target_triple() {
     std::fs::write(scratch.join("h.h"), "long f(long n);\n").unwrap();
     let check = |source: &str, triple: &str| {
         std::fs::write(scratch.join("main.prvb"), source).unwrap();
-        let output = proverb(
-            scratch,
-            &["check", "--loose", "--target", triple, "main.prvb"],
-        );
+        let output = proverb(scratch, &["check", "--target", triple, "main.prvb"]);
         (
             output.status.success(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -505,10 +498,7 @@ fn a_valid_header_without_a_definition_fails_to_link() {
     )
     .unwrap();
     for backend in ["c", "cranelift"] {
-        let output = proverb(
-            scratch,
-            &["build", "--loose", "--backend", backend, "main.prvb"],
-        );
+        let output = proverb(scratch, &["build", "--backend", backend, "main.prvb"]);
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{backend}: {error}");
         assert!(
@@ -553,7 +543,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
         let dir = scratch.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.prvb"), wrong).unwrap();
-        let output = proverb(&dir, &["check", "--loose", "main.prvb"]);
+        let output = proverb(&dir, &["check", "main.prvb"]);
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {error}");
         assert!(
@@ -748,7 +738,7 @@ fn private_types_in_sibling_files_have_distinct_paths() {
         ),
         (
             "main.prvb",
-            "fn main() -> u32 { if a() == b() { 42 } else { 0 } }\n",
+            "mod a; mod b; fn main() -> u32 { if a::a() == b::b() { 42 } else { 0 } }\n",
         ),
     ];
     let failures = run_files("private_types", &files, 42, &Workspace::new().0);
@@ -775,7 +765,12 @@ fn named_logical_functions_erase_across_files() {
         .unwrap()
         .replacen("fn main() -> u32 needs(Abort)", "fn main() -> u32", 1);
     assert_eq!(without_grant, after);
-    let files = [("definitions.prvb", defs), ("client.prvb", client)];
+    let root = format!(
+        "mod definitions; use self::definitions::{{IdentityLaw, logical_identity, identity_law, \
+         keep_proof, generic_identity, generic_law, generic_apply, apply_law, snapshot_identity, \
+         branch_identity, bounded_law}};\n{client}"
+    );
+    let files = [("definitions.prvb", defs), ("main.prvb", root.as_str())];
     let scratch = &Workspace::new().0;
     let failures = run_files(id, &files, 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

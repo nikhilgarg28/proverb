@@ -4030,6 +4030,18 @@ impl<'w> R<'w> {
                 let scope = self.locals.len();
                 for c in n.children() {
                     match c.kind() {
+                        Kind::CaptureList => {
+                            // Capture names refer to the environment before parameters bind.
+                            for entry in c.children().filter(|e| e.kind() == Kind::Capture) {
+                                if let Some(name) = entry
+                                    .child(Kind::Ident)
+                                    .or_else(|| entry.child(Kind::SelfLower))
+                                {
+                                    let def = self.lookup(name);
+                                    self.used(name, def);
+                                }
+                            }
+                        }
                         Kind::Params => self.params(c, LocalKind::Param),
                         Kind::Param | Kind::ClosureParam => {
                             if n.kind() == Kind::ClosureType && entry_has_bounds(c) {

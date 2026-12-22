@@ -440,6 +440,34 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
+    /// Nested shared places. The shape records leaf markers and tuple
+    /// arities in postfix order, preserving the type of a whole subtree.
+    Group {
+        ps: Vec<Place>,
+        shape: Vec<usize>,
+    },
+}
+
+/// Interpret a shared tuple shape. No leaf can be skipped or used twice
+/// by the encoding. Repeated loans are separate checked places.
+fn group_places<T>(
+    shape: &[usize],
+    mut leaves: impl Iterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -1468,6 +1496,10 @@ pub struct Program {
     /// if the program has it.
     #[serde(default)]
     pub scope_trait: Option<String>,
+    /// The trait that is `std`'s language item `scope_mut`: a scope entered
+    /// through an exclusive hold (`core.check.enter`), if the program has it.
+    #[serde(default)]
+    pub scope_trait_mut: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1581,10 +1613,13 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
-            // the `scope` item is declared once, in the library or the program
+            // each scope item is declared once, in the library or the program
             scope_trait: self
                 .scope_trait
                 .filter(|i| base.scope_trait.as_ref() != Some(i)),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
         })
     }
 
@@ -1650,8 +1685,11 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
-            // the `scope` item is declared once, in the prelude or the program
+            // each scope item is declared once, in the prelude or the program
             scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .or_else(|| prelude.scope_trait_mut.clone()),
         }
     }
 }

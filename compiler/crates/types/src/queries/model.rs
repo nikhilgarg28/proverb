@@ -60,6 +60,7 @@ pub struct AssociatedDefinition {
     pub value: Ty,
 }
 pub struct TraitDecl {
+    pub fungible: bool,
     pub name: String,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<String>,

@@ -59,6 +59,10 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
       PartsOk excl S qs rps Ts ts →
       PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
+def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
+  let T := CTy.tuple (xs.map Prod.fst)
+  (T, K.tuple T (xs.map Prod.snd))
+
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
@@ -95,6 +99,13 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+        (rps.map (·, .shr) ++ held)
+  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+      PartsOk K D false S qs rps Ts ts →
+      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
+      K.convTy S.logic [] T (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content. -/
@@ -370,23 +381,28 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` moves the pinned place, with `&x`
-  for the hold it is pinned to, and only the function the same
-  implementation names for `exit`. -/
-  | exitCall {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used} :
+  for the hold it is pinned to, or `&mut x` for an exclusive one, and only
+  the function the same implementation names for `exit`. An exclusive exit
+  is passed a new value, since the scope may have written the place, and
+  writes back another. -/
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f fs x q rq Tq cq h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true →
       PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
+      h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
+      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
+      arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
       Passes K D
-        { S with holds := S.holds.map fun h' =>
-            if h'.name = x then { h' with pinned := none, exited := true } else h' }
-        f [.shr (.loc x), .val (.move q)] [] us fs σ S2 ws used →
+        { Sx with holds := Sx.holds.map fun h' =>
+            if h'.name = x then { h' with pinned := none, own := none, exited := true } else h' }
+        f [arg, .val (.move q)] [] us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [.shr (.loc x), .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f [arg, .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
@@ -550,7 +566,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true
@@ -1055,20 +1071,24 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | release {J S S1 x zs s} :
       Releases K D S x zs S1 → Checks J S1 s →
       Checks J S (.release x zs s)
-  /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
-  before; `v` is the runtime result; the key and the facts are bound as for
+  /-- `core.check.enter`: `x` is bound by a hold not entered before, of the
+  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope; `v` is the runtime result; the key and the facts are bound as for
   a call, and the place `pin` of the result, `v` or one of its fields, is
   pinned to the hold: held by `&` until the exit call moves it. A pinned
-  field leaves `v` open one level. -/
-  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts target σ1 h l t self P R σ0 σ' s} :
+  field leaves `v` open one level. An `enter` that takes `&mut` may write
+  the place, whose content is new after it, and the place is held by `&mut`
+  until the exit (`core.check.enter.exclusive`). -/
+  | enter {exclusive : Bool} {J S Sx S0 S1 S2 v f fs x key pin rq Tq cq facts target σ1 h l t self P R σ0 σx σ' w s} :
       D.sig f.callee = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
-      S.lookup x = some l → l.access = .lent false → l.content = .whole t →
-      fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      fs.needs = [] → fs.ret = .owned R →
-      GivesOk K S (σ0.bind self t) [key] (fs.gives.take 1) S0 σ1 →
+      S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
+      fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
+      fs.needs = [] → fs.ret = .owned R → S.fresh w →
+      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
+      σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
+      GivesOk K Sx σx [key] (fs.gives.take 1) S0 σ1 →
       S0.fresh v →
       GivesOk K
         { S0 with
@@ -1082,7 +1102,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         { S2 with
           holds := S2.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some rq, exitFn := some target }
+              { h' with entered := true, pinned := some rq, exitFn := some target
+                        own := if exclusive then some { root := .loc x } else none }
             else h' } s →
       Checks J S (.enter v f x key pin facts s)
 

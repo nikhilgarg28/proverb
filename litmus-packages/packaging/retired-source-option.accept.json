@@ -1,0 +1,12 @@
+{
+  "question": "Does option validation reject the retired source flag before discovery?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0095",
+  "entry": "demo",
+  "files": {
+    "demo/main.prvb": "fn main() {}\n",
+    "demo/scenario.txt": "In an isolated directory with no ancestor manifest, run proverb check --loose demo. Require a nonzero exit with an unknown option diagnostic for --loose, never a missing-manifest diagnostic. Then run proverb check demo and require a missing-manifest diagnostic. Finally run proverb check demo/main.prvb and require success as a single-file package. This paper case accepts exactly that sequence of outcomes.\n"
+  }
+}
