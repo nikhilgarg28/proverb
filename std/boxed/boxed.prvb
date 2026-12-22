@@ -4,7 +4,7 @@
 // A `Box<T, A>` owns one cell of `T` in the Heap, made from a block that
 // the allocator `A` handed out. It does not store its allocator: a call
 // that allocates or frees takes it through `needs(&mut A)`. Over `Global`
-// nothing is written at the call once ambient entries are built.
+// the caller can omit the allocator. Heap and Abort still come from the caller.
 
 use std::alloc::{Allocator, Global};
 use std::perm::{Abort, Heap};

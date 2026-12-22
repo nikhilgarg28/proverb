@@ -7,11 +7,12 @@
 // allocator is `Fungible` and its identity is a property of its type.
 //
 // System reserves and returns storage through the Heap protocol.
-// Global still waits for ambient entries (`fn.contract.ambient`).
+// Global is an ambient entry (`fn.contract.ambient`).
 
 use foundation::logical::{Nat, Snap};
 use foundation::mem::{Loc, aligned};
 use foundation::perm::Fungible;
+use foundation::marker::Ambient;
 use std::heap::{Bytes, Receipt};
 use std::perm::Heap;
 
@@ -76,9 +77,9 @@ impl Allocator for System {
 }
 
 // The program's allocator (D168): `System` unless the program names
-// another. Containers default to it. It is zero-sized and public, so a
-// call that needs it and finds none in scope makes one (RFC 0090
-// `fn.contract.ambient`; PENDING: not built, so today a caller holds one).
+// another. Containers default to it. A call without a suitable Global
+// in scope constructs one for the duration of the call.
+#[derive(Ambient)]
 pub struct Global {}
 
 impl Fungible for Global {

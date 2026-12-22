@@ -8789,6 +8789,55 @@ fn main() {}
 }
 
 #[test]
+fn ambient_entries_are_checked_empty_constructors() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("empty")).unwrap();
+    w.write("empty/lib.prvb", "");
+    let std = w.0.join("empty");
+    let std = std.to_str().unwrap();
+    for invalid in [
+        "#[derive(Ambient)] struct Key {}",
+        "#[derive(Ambient)] pub struct Key { value: u32 }",
+        "#[derive(Ambient)] pub struct Key { witness: @(false) }",
+        "#[derive(Ambient)] pub enum Key { K }",
+        "fn bad<T: Ambient>(_x: T) {}",
+        "#[derive(Ambient, !Discard)] pub struct Key {}",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+    ] {
+        w.write(
+            "main.prvb",
+            format!("use foundation::marker::Ambient;\n{invalid}\nfn main() {{}}"),
+        );
+        let bad = w.run(&["typecheck", "--std", std, "--loose", "main.prvb"]);
+        assert!(!bad.status.success());
+        assert!(text(&bad).contains("P0282"), "{}", text(&bad));
+    }
+    let source = r#"
+use foundation::marker::Ambient;
+use foundation::perm::Fungible;
+
+#[derive(Ambient)]
+pub struct Context {}
+
+impl Fungible for Context {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+fn shared() needs(&Context) {}
+fn exclusive() needs(&mut Context) {}
+fn owned() needs(Context) {}
+
+fn main() {
+    shared();
+    exclusive();
+    owned();
+}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["check", "--std", std, "--loose", "main.prvb"]));
+}
+
+#[test]
 fn recarving_requires_exclusive_storage_from_the_same_block() {
     let w = Workspace::new();
     let source = r#"use foundation::mem::{Loc, FULL, layout_size, layout_align};

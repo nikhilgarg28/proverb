@@ -1696,6 +1696,23 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
         out.extend(phantom_parts(reader, sigs, adt));
+        // The caller must be able to write the empty constructor and
+        // discard the temporary. Even proof fields would need evidence.
+        if adt.ambient
+            && (adt.kind != AdtKind::Struct
+                || adt.foreign
+                || !matches!(reader.item(adt.item).vis, proverb_resolve::Vis::Public)
+                || !adt.fields.is_empty()
+                || !adt.indices.is_empty()
+                || adt.logical
+                || adt.not_discard
+                || sigs.drop_impl(adt.item).is_some())
+        {
+            out.push((adt.file, Diagnostic::new(codes::INVALID_AMBIENT,
+                format!("cannot derive `Ambient` for `{}`", adt.name), adt.class_span,
+                "expected a public, fieldless runtime struct without indices, `!Discard` or `Drop`")
+                .help("pass the permission through the caller's `needs` instead")));
+        }
         if adt.logical || adt.kind == AdtKind::Union {
             continue;
         }

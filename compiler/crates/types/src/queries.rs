@@ -809,10 +809,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| self.reader.def(class_file, n.index()));
-            // `Phantom` is a structural class the typer checks on the
-            // declaration itself (`types.class.phantom`); it asks nothing of
+            // `Phantom` and `Ambient` are structural classes checked on the
+            // declaration itself. Neither asks anything of
             // the data's other classes
-            if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
+            if matches!(std_name(def), Some(("Phantom" | "Ambient", _, _)))
+                && b.child(K::Bang).is_none()
+            {
                 continue;
             }
             // Validate the marker's spelling even when this declaration

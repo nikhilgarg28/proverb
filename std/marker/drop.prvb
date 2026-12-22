@@ -1,5 +1,5 @@
 // `std::marker` re-exports `foundation::marker` (RFC 0085
-// `mod.foundation.basics`). `Copy`, `Discard`, `Logical`, `Phantom` and
+// `mod.foundation.basics`). `Copy`, `Discard`, `Logical`, `Phantom`, `Ambient` and
 // `Closed` are declared by `mod.std.builtin` and have no source.
 
 pub use foundation::marker::Drop;

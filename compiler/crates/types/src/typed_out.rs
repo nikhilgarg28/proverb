@@ -6559,6 +6559,7 @@ pub fn emit_adt(
             let fields = out;
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
+                ambient: adt.ambient,
                 c_abi: decl.child(K::Extern).is_some(),
                 type_params,
                 indices,

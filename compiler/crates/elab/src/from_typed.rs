@@ -86,6 +86,8 @@ pub struct Member {
 /// A struct's fields in declaration order, with whether each is logical.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
+    #[serde(default)]
+    ambient: bool,
     /// Its index parameters not typed by an opaque index type, which
     /// only a written annotation can supply.
     #[serde(default)]
@@ -1401,6 +1403,7 @@ impl Env {
                     env.structs.insert(
                         path,
                         StructFields {
+                            ambient: s.ambient,
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             indices: s.indices.len(),
                             fields,
@@ -12455,6 +12458,43 @@ impl<'a> Body<'a> {
                 continue;
             }
             let Some(local) = local else {
+                // Only omitted arguments may use the ambient fallback.
+                // Lower to a normal temporary so the kernel still checks
+                // construction, ownership and each loan at the call.
+                if explicit.is_none()
+                    && let t::Ty::Adt { path, .. } = self.tys.d.ty(*ty)
+                    && self
+                        .tys
+                        .env
+                        .structs
+                        .get(self.tys.d.path_of(*path))
+                        .is_some_and(|s| s.ambient)
+                {
+                    let ty = self.tys.ty(self.st, node, *ty)?;
+                    let p = c::Place::Loc {
+                        x: self.temp(ty.clone()),
+                    };
+                    let copy = self.copy(&ty);
+                    self.write(
+                        p.clone(),
+                        c::RVal::Struct {
+                            ty,
+                            fields: vec![],
+                            logical: vec![],
+                        },
+                    );
+                    out[slot] = Some(match m {
+                        t::Mode::Shr => c::Arg::Shr { p },
+                        t::Mode::Mut => c::Arg::Mut { p },
+                        t::Mode::Val if copy => c::Arg::Val {
+                            o: c::Operand::Copy { p },
+                        },
+                        t::Mode::Val => c::Arg::Val {
+                            o: c::Operand::Move { p },
+                        },
+                    });
+                    continue;
+                }
                 return Err(self.tys.missing_entry(node, *ty));
             };
             used.push((local, *m));

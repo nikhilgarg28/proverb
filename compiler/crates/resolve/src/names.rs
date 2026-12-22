@@ -117,6 +117,7 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     (ANY.0, ANY.1, Standing::TypeAndConstructor),
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
+    ("Ambient", "marker", Standing::Trait),
 ];
 
 /// The trait value type former and the module of `std` that declares it.

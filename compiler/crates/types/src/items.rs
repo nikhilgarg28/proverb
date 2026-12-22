@@ -120,6 +120,9 @@ pub struct AdtSig {
     /// (`types.class.phantom`)
     #[serde(default)]
     pub phantom: bool,
+    /// May be constructed for an omitted contract entry.
+    #[serde(default)]
+    pub ambient: bool,
     /// where the class is written, or the name if it is not
     pub class_span: Span,
     /// The type of each logical parameter that is not an opaque key
@@ -2812,6 +2815,8 @@ pub(crate) struct DeclaredClass {
     pub logical: bool,
     /// `#[derive(Phantom)]` (`types.class.phantom`)
     pub phantom: bool,
+    /// May be constructed for an omitted contract entry.
+    pub ambient: bool,
     pub span: Option<Span>,
 }
 
@@ -2847,6 +2852,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
             Some("Discard") if bang => class.not_discard = true,
             Some("Logical") => class.logical = true,
             Some("Phantom") => class.phantom = true,
+            Some("Ambient") if !bang => class.ambient = true,
             _ => {}
         }
     }
@@ -3493,7 +3499,29 @@ fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) 
         let class = last_segment(path)
             .and_then(|t| reader.def(file_id, t.index()))
             .and_then(|d| std_name(Some(d)));
-        if !matches!(class, Some(("Copy" | "Discard", _, _))) {
+        if matches!(class, Some(("Ambient", _, _))) {
+            // A generic bound would need a constructor dictionary at
+            // the call. Never silently drop such a requirement.
+            let derive = reader
+                .tree(file_id)
+                .root()
+                .children()
+                .filter(|d| matches!(d.kind(), K::StructItem | K::EnumItem | K::UnionItem))
+                .filter_map(|d| d.child(K::Bounds))
+                .any(|bs| bs.children().any(|b| b.index() == bound.index()));
+            if !derive || bound.child(K::Bang).is_some() || bound.child(K::Question).is_some() {
+                sigs.diags.push((
+                    file_id,
+                    Diagnostic::new(
+                        codes::INVALID_AMBIENT,
+                        "`Ambient` can only be derived",
+                        bound.span(),
+                        "use `#[derive(Ambient)]` on a public empty struct",
+                    ),
+                ));
+            }
+        }
+        if !matches!(class, Some(("Copy" | "Discard" | "Ambient", _, _))) {
             continue;
         }
         for args in path
@@ -3665,6 +3693,7 @@ fn collect_file(
             not_discard,
             logical,
             phantom,
+            ambient,
             span: class_span,
         } = declared_class(&reader, id);
         let (class_file, class_node) = world.attributed(id);
@@ -3821,6 +3850,7 @@ fn collect_file(
                 not_discard,
                 logical,
                 phantom,
+                ambient,
                 class_span: class_span.unwrap_or(item.name_span),
                 logical_tys,
             },
@@ -4582,7 +4612,7 @@ fn implementation(
         && let Some((class, _, _)) = interface
             .as_ref()
             .and_then(|(d, _)| std_name(Some(*d)))
-            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical"))
+            .filter(|(name, _, _)| matches!(*name, "Copy" | "Discard" | "Logical" | "Ambient"))
     {
         let help = if class == "Discard" {
             "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()

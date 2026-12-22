@@ -288,6 +288,9 @@ pub struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    /// A checked, public empty constructor for missing contract entries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
     pub type_params: Vec<TyParam>,
