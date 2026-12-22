@@ -52,6 +52,8 @@ structure Mem where
   /-- The slot stack's block, once a slot is made, and its top. The block
   grows as slots need it, up to `SLOT_STACK_BYTES`. -/
   slotBlock : Option Nat := none
+  /-- Synthetic pointers can coincide at runtime. They name no writable byte. -/
+  emptyBlock : Option Nat := none
   slotTop : Nat := 0
   fuel : Nat
 
@@ -482,6 +484,14 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let l ← slot size align
     pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .slotMark => do pure (scalar (.int (← get).slotTop) (ptrBytes P))
+  | .emptyPtr => do
+    let b ← match (← get).emptyBlock with
+      | some b => pure b
+      | none => do
+        let l ← alloc 0
+        modify fun h => { h with emptyBlock := some l.block }
+        pure l.block
+    pure (scalar (.ptr b 0) (ptrBytes P))
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)

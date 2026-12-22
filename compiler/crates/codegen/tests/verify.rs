@@ -145,6 +145,10 @@ fn diagnoses_statement_graph_and_loop_scope() {
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
     statement(
+        Stmt::Assign(Place::local(LocalId(0)), Value::EmptyPtr),
+        "an empty pointer requires an object pointer destination",
+    );
+    statement(
         Stmt::Assign(
             Place::local(LocalId(1)),
             Value::PointerCast(Operand::U32(0), TypeId(4)),

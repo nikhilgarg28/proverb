@@ -730,6 +730,7 @@ fn eligible_body(
                     // need not appear in any signature or local.
                     Value::Convert(_, o, to) if scalar(&p.types[to.0]) => operand(o)?,
                     Value::Address(_) | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
+                    Value::EmptyPtr => {}
                     Value::SlotMark => uses_slots = true,
                     Value::Slot(size, align) => {
                         uses_slots = true;

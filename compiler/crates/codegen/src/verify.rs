@@ -771,6 +771,12 @@ impl Verify<'_> {
                 }
                 Ok(expected)
             }
+            Value::EmptyPtr => {
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("an empty pointer requires an object pointer destination".into());
+                }
+                Ok(expected)
+            }
             Value::SlotMark => self.word(),
             Value::Offset(base, bytes) => {
                 self.pointer(base)?;

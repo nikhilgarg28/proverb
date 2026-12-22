@@ -324,13 +324,17 @@ impl Emit<'_> {
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
             }
+            Value::EmptyPtr => "((void *)0)".into(),
             Value::SlotMark => "pv_slot_top".into(),
-            // `void *` converts to the destination's pointer type.
-            Value::Offset(base, bytes) => format!(
-                "((void *)((unsigned char *)({}) + ({})))",
-                self.operand(base),
-                self.operand(bytes)
-            ),
+            // Even adding zero to a null pointer is undefined in C. A
+            // synthetic run can have many cells with byte stride zero.
+            Value::Offset(base, bytes) => {
+                let base = self.operand(base);
+                let bytes = self.operand(bytes);
+                format!(
+                    "(({bytes}) == 0 ? (void *)({base}) : (void *)((unsigned char *)({base}) + ({bytes})))"
+                )
+            }
         }
     }
     fn operand_ty(&self, o: &Operand) -> TypeId {

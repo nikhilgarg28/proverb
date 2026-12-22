@@ -408,6 +408,9 @@ pub enum Value {
     Range(Place, Index, Index),
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
+    /// Runtime representation of a synthetic zero-byte region. All identity
+    /// is logical. No byte may be accessed through this pointer.
+    EmptyPtr,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Arm {
@@ -545,7 +548,7 @@ macro_rules! globals {
                         Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
-                        Value::SlotMark | Value::Load(_) => {}
+                        Value::EmptyPtr | Value::SlotMark | Value::Load(_) => {}
                     }
                 }
                 Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
@@ -608,6 +611,7 @@ impl Stmt {
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
+                | Value::EmptyPtr
                 | Value::SlotMark => {}
             },
             Stmt::If(o, ..)

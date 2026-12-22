@@ -385,6 +385,10 @@ impl Lower<'_> {
                     v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
                 }
             }
+            Value::EmptyPtr => Val {
+                ty: expected,
+                v: "null".into(),
+            },
             Value::SlotMark => Val {
                 // the host's `usize`: this backend builds for the host
                 ty: self.type_id(self.p.usize_type()),

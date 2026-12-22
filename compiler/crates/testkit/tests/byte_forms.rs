@@ -75,6 +75,13 @@ fn program() -> Program {
         Stmt::Assign(local(1), Value::Struct(0, vec![int(8, 0), int(64, 0)])),
         Stmt::Assign(local(2), Value::Address(local(0))),
         Stmt::Assign(local(3), Value::Address(local(1))),
+        // Logical cells in a synthetic allocation advance by zero bytes.
+        // None of the byte operations may touch the absent storage.
+        Stmt::Assign(local(7), Value::EmptyPtr),
+        Stmt::Assign(local(4), Value::Offset(read(7), int(64, 0))),
+        Stmt::CopyBytes(read(3), read(4), int(64, 0)),
+        Stmt::MoveBytes(read(4), read(2), int(64, 0)),
+        Stmt::SetBytes(read(4), int(8, 0), int(64, 0)),
         // A slot of Pair's size: p's bytes go through it into q.
         Stmt::Assign(local(6), Value::SlotMark),
         Stmt::Assign(

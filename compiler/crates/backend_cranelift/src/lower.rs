@@ -1211,6 +1211,10 @@ impl Lower<'_, '_> {
                     value: self.b.ins().iadd(base, at),
                 }
             }
+            proverb_erase::Value::EmptyPtr => Value {
+                ty: expected,
+                value: self.b.ins().iconst(types::I64, 0),
+            },
             proverb_erase::Value::SlotMark => {
                 let (_, top) = self.slot_stack();
                 Value {

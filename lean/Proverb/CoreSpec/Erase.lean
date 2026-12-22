@@ -290,6 +290,7 @@ inductive IValue where
   | slot (size align : IOperand)
   /-- The slot stack's top, a `u64`. -/
   | slotMark
+  | emptyPtr
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
   deriving Inhabited
@@ -3725,6 +3726,7 @@ def IValue.json : IValue → Json
   | .offset a b => tagged "offset" (arr [a.json, b.json])
   | .slot a b => tagged "slot" (arr [a.json, b.json])
   | .slotMark => "slotMark"
+  | .emptyPtr => "emptyPtr"
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 
 partial def IStmt.json : IStmt → Json

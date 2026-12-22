@@ -198,12 +198,33 @@ private def offsetRun (base : Program) (i : Int) : Program :=
     fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
     bodies := ("advance", step) :: P.bodies }
 
+-- Distinct synthetic regions can erase to the same pointer. The shared
+-- address permits empty transfers but never a single byte of storage.
+private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
+  let ir : Erase.IProgram := {word, statics := [], structs := [], enums := [], functions := []}
+  let ptr : IRRun.M Run.Loc := do
+    let img ← IRRun.value ir ⟨#[], #[]⟩ (.ptr (.int 8 false)) .emptyPtr
+    IRRun.asLoc (← IRRun.scalarOf img)
+  let a ← ptr
+  let b ← ptr
+  unless a.block == b.block && a.off == 0 && b.off == 0 do
+    IRRun.stuck "inconsistent synthetic pointer"
+  IRRun.writeImage a (← IRRun.readImage b bytes)
+
+private def emptyChecks (word : Nat) : Bool :=
+  let mem : IRRun.Mem := {fuel := 100}
+  (emptyTransfer word 0 mem matches .ok _) &&
+  (emptyTransfer word 1 mem matches .error (.stuck "a read outside its block"))
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  unless emptyChecks 32 && emptyChecks 64 do
+    IO.println "FAIL synthetic zero-byte region"
+    bad := bad + 1
   let displaced := offsetRun base 1
   let first : Run.Outcome → Bool
     | .returned [.int 3] => true
