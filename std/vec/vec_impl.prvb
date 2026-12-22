@@ -388,6 +388,25 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             logical::take(before.cells.slots, before.l), x, step, before.full)
     }
 
+    // Keep the capacity fact across the two paths to the write.
+    fn reserve_one(&mut self) -> (ok: bool)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(ok ==> snap!(final!(self)).l < snap!(final!(self)).c),
+        )
+    {
+        if self.len == self.cap {
+            return self.grow();
+        }
+        let me = snap!(self);
+        let fits: @(self.len <= self.cap) = carry(me.fits);
+        let counted: @(me.l === self.len) = carry(me.counted);
+        let capped: @(me.c === self.cap) = carry(me.capped);
+        let room: @(me.l < me.c) = _;
+        true
+    }
+
     fn try_push(&mut self, x: T) -> (r: Result<(), T>)
         needs(&Heap, alloc: &mut A)
         gives(
@@ -401,14 +420,16 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             ),
         )
     {
-        if self.len == self.cap {
-            if !self.grow() {
-                return Err(x);
-            }
+        if !self.reserve_one() {
+            return Err(x);
         }
         let me = snap!(self);
         let v = snap!(x);
         let i = self.len;
+        let room: @(me.l < me.c) = _;
+        let counted: @(me.l === i) = carry(me.counted);
+        let capped: @(me.c === self.cap) = carry(me.capped);
+        let fits: @(i < self.cap) = _;
         let len = i + 1;
         let l: Nat = me.l + 1;
         let c: Nat = self.c;
@@ -479,11 +500,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let me = snap!(self);
         let zero = zero_length(Self::elems(me), me.l, Self::elems_len(me), _);
         let free = empty_slots(me.cells.slots, me.l, snap!(Slot::Uninit), zero, me.empty);
-        let capped = carry(me.capped);
-        let sized = carry(me.sized);
-        let carved = carry(me.carved);
-        let from = carry(me.from);
-        Self::give_back(self.ptr, me.at, self.cap, self.cells, self.rest, self.ticket)
+        let Vec { ptr, a: _a, at, cap, c: _c, capped, cells, n: _n,
+            sized, rest, carved, ticket, from, .. } = self;
+        Self::give_back(ptr, at, cap, cells, rest, ticket, capped, sized, from, carved, free)
     }
 
     // Doubles the capacity: a new block, the elements moved into it, and
@@ -548,7 +567,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let (old, cells) = relocate(self.ptr, ptr, len, l, self.cells, fresh);
         let same: @(logical::take(cells.slots, l) === logical::take(me.cells.slots, l)) = _;
         let full = same_live<T>(logical::take(cells.slots, l), logical::take(me.cells.slots, l), same, me.full);
-        Self::give_back(self.ptr, me.at, self.cap, old, self.rest, self.ticket);
+        Self::give_back(self.ptr, me.at, self.cap, old, self.rest, self.ticket, me.capped, me.sized, me.from, me.carved, _);
         let sized = logical::sym(bytes_fit);
         let v = Vec {
             ptr, a, at, len, cap, fits: _,
@@ -564,13 +583,11 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
 
     // Gives back a block whose `cap` cells are all empty: to the allocator,
     // or, for a block of no bytes, nowhere.
-    fn give_back<a: Loc, c: Nat, n: Nat>(ptr: Ptr<T>, at: @(ptr.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>, ticket: Receipt<a, n>)
-        needs(
-            alloc: &mut A,
-            @(c === cap && n === c * layout_size<T>() && ticket.issuer() === A::id()),
-            @(rest.size() === layout_size<T>() && rest.count() === c),
-            @(every_is(cells.slots, snap!(Slot::Uninit))),
-        )
+    fn give_back<a: Loc, c: Nat, n: Nat>(ptr: Ptr<T>, at: @(ptr.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>, ticket: Receipt<a, n>,
+        capped: @(c === cap), sized: @(n === c * layout_size<T>()), from: @(ticket.issuer() === A::id()),
+        carved: @(rest.size() === layout_size<T>() && rest.count() === c),
+        empty: @(every_is(cells.slots, snap!(Slot::Uninit))),
+    ) needs(alloc: &mut A)
     {
         let bytes = Bytes::from_grants(cells, rest);
         if cap == 0 {
@@ -610,5 +627,8 @@ impl<T, A: Allocator> Vec<T, A> {
         while self.len > 0 {
             self.pop();
         }
+        let me = snap!(self);
+        let length = Self::length_is(me, self.len, me.counted);
+        let empty = logical::len_zero(Self::elems(me), _);
     }
 }
