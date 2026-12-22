@@ -243,6 +243,32 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- A uniform replacement model can be read directly, even when its
+receiver carries logical indices the ordinary trait query cannot encode.
+Require a unique head, every binder in declaration order, no where clause
+and no class or trait prerequisites on its type parameters. -/
+private def uniformModel (w : World) (goal : TraitApplication) (member : String) : Option Ty := do
+  guard (w.lang.get? "model" == some goal.key && goal.arguments.isEmpty)
+  let .adt key args := goal.receiver | none
+  let a ← w.adts[key]?
+  let #[i] := w.instances.filter (fun i => i.application.key == goal.key &&
+    modelHead i.application.receiver == modelHead goal.receiver) | none
+  let f := w.files[i.file]!.src
+  guard ((f.child i.node "WhereClause").isNone && i.application.arguments.isEmpty)
+  guard (i.generics.size == args.length && a.generics.size == args.length)
+  guard (i.application.receiver == .adt key ((List.range args.length).map Ty.param))
+  for g in i.generics, formal in a.generics do
+    guard (g.kind == formal.kind)
+    if g.kind == .logical then continue
+    let #[b] := g.boundNodes | none
+    let path ← f.child b "PathType"
+    let tok ← (segments f path).1.back?
+    guard (f.has b "Question")
+    match w.files[i.file]!.names[tok]? with
+    | some (.builtin _ "Discard") | some (.planned _ "Discard") => pure ()
+    | _ => none
+  return (← implAssociatedValue w i member).subst args.toArray
+
 mutual
 /-- Each projection in a type whose implementation is a single
 non-generic one, or the one the function is in, replaced by the value
@@ -264,6 +290,7 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
+          | [] => uniformModel w goal member
           | _ => none
         -- a type no `Model` implementation replaces has its structural model
         let value := value.orElse fun _ =>

@@ -161,6 +161,26 @@ private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := f
     {p with name := parameter traitScope i, discard}
   return (ps, indices.toList)
 
+/-- A type argument may itself be an indexed nominal. Match each slot
+against the declaration before constructing the query type. In particular
+a lifetime variable belongs to the index list, never the type list. -/
+private partial def encodeArgument (w : World) (gs : Array Generic) (traitScope : Bool)
+    (t : Ty) : Build Proverb.Ty := do
+  let .adt key args := t | return ← encode traitScope t
+  let some a := w.adts[key]? | throw "missing indexed declaration"
+  if args.length != a.generics.size then return ← encode traitScope t
+  let mut types := #[]
+  let mut indices := #[]
+  for g in a.generics, arg in args do
+    if g.kind == .logical then
+      let .param i := arg | throw "unrepresented index expression"
+      unless gs[i]?.any (·.kind == .logical) do throw "missing logical binder"
+      indices := indices.push (Proverb.Term.var (parameter traitScope i))
+    else
+      types := types.push (← encodeArgument w gs traitScope arg)
+  require (.data key)
+  return .apply (dataName key) types.toList indices.toList
+
 /-- A direct nominal implementation head may bind value indices. Only
 named logical binders have an exact term representation here. -/
 private def implementationHead (w : World) (gs : Array Generic) (app : TraitApplication) :
@@ -169,18 +189,8 @@ private def implementationHead (w : World) (gs : Array Generic) (app : TraitAppl
   let .adt key args := app.receiver | throw "unrepresented indexed implementation"
   let some a := w.adts[key]? | throw "missing indexed declaration"
   if args.length != a.generics.size then throw "indexed implementation arity"
-  let mut types := #[]
-  let mut indices := #[]
-  for g in a.generics, arg in args do
-    if g.kind == .logical then
-      let .param i := arg | throw "unrepresented index expression"
-      unless gs[i]?.any (·.kind == .logical) do throw "missing logical binder"
-      indices := indices.push (Proverb.Term.var (parameter false i))
-    else
-      types := types.push (← encode false arg)
   require (.trait app.key)
-  require (.data key)
-  return {name := traitName app.key, receiver := .apply (dataName key) types.toList indices.toList
+  return {name := traitName app.key, receiver := ← encodeArgument w gs false app.receiver
           types := ← app.arguments.toList.mapM (encode false)}
 
 private def readTrait (w : World) (key : String) : Build Unit := do
@@ -374,7 +384,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   else if scope.generics.any (·.kind == .logical) then
     throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
-    let args ← types.mapM (encode traitScope)
+    let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
     unless omitDeclared do discard <| genericBounds w scope traitScope

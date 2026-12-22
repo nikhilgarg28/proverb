@@ -37,6 +37,44 @@ private def world (extra : List Tree := []) : World × String × String := Id.ru
 def run : IO Unit := do
   let (w,family,wrap) := world
   let scope : TyScope := {file := 0,generics := #[],selfTy := none}
+  -- A nested nominal passes a logical binder and a runtime parameter
+  -- in different slots. The type slot must retain its original number.
+  let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics" [
+    node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]],
+    node "GenericParam" [tok "Ident" "T"]]]
+  let outer := node "StructItem" [tok "Ident" "Outer", node "Generics" [
+    node "GenericParam" [tok "Ident" "U"]]]
+  let input := sourceFile [indexed, outer]
+  let sample := keyOf input (input.src.nodes 0)[0]!
+  let container := keyOf input (input.src.nodes 0)[1]!
+  let iw := prepare (build #[input])
+  let ctx := {scope with generics := iw.adts[sample]!.generics}
+  let query := fun i j => Queries.checkRequirements iw ctx #[]
+    [(.adt container [.adt sample [.param i, .param j]], false, false)] #[]
+  assertThat "nominal argument preserves the logical index" ((query 0 1).toOption == some none)
+  assertThat "a type parameter is not an index" (!(query 1 1).isOk)
+  assertThat "a logical index is not a type" ((query 0 0).toOption.any Option.isSome)
+  -- A replacement model under a named index must substitute T, not k.
+  let modelTrait := node "TraitItem" [tok "Ident" "Model",
+    node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
+  let relaxed := node "Bound" [tok "Question" "?", ty "Discard"]
+  let impl := node "ImplItem" [tok "Impl" "impl", node "Generics" [
+    node "GenericParam" [tok "Ident" "j", node "Bounds" [node "Bound" [ty "Nat"]]],
+    node "GenericParam" [tok "Ident" "V", node "Bounds" [relaxed]]],
+    ty "Model", tok "For" "for", applied "Sample" [ty "j", ty "V"],
+    node "ItemList" [node "TypeItem" [tok "Ident" "M", tok "Eq" "=", ty "V"]]]
+  let mut mf := named (sourceFile [indexed, modelTrait, impl]) "Discard" (.builtin "marker" "Discard")
+  let implNode := (mf.src.nodes 0)[2]!
+  for g in mf.src.nodes (mf.src.child implNode "Generics").get! do
+    let tok := (mf.src.child g "Ident").get!
+    mf := named mf (mf.src.text tok) (.loc tok "generic")
+  let mk := keyOf mf (mf.src.nodes 0)[1]!
+  let mw := build #[mf]
+  let mw := {mw with lang := mw.lang.insert "model" mk}
+  let proj := Ty.assoc mk "M" [.adt sample [.param 0, .bool]]
+  assertThat "uniform replacement at a nested type argument" (directProjection mw default 16 proj == .bool)
+  let ambiguous := {mw with instances := mw.instances ++ mw.instances}
+  assertThat "ambiguous model remains abstract" (directProjection ambiguous default 16 proj == proj)
   -- The associated type can be selected only if all implementations
   -- meet the trait's Logical requirement, including unselected heads.
   let logical := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",
@@ -107,8 +145,13 @@ def run : IO Unit := do
     ((Queries.checkRequirements w scope #[] [(.param 0,false,true)] #[]).toOption == some none)
   let dropImpl := node "ImplItem" [tok "Impl" "impl",node "Generics" [node "GenericParam" [tok "Ident" "D"]],
     ty "Drop",tok "For" "for",applied "Wrap" [ty "bool"],node "ItemList" []]
-  let (dropWorld,_,dropWrap) := world [dropImpl]
-  let dropWorld := {dropWorld with files := dropWorld.files.map fun f => named f "Drop" (.builtin "marker" "Drop")}
+  -- Drop is resolved as a language item. Build the implementation
+  -- table with the trait present, then register its key as in std.
+  let dropTrait := node "TraitItem" [tok "Trait" "trait", tok "Ident" "Drop", node "ItemList" []]
+  let (dropWorld,_,dropWrap) := world [dropTrait, dropImpl]
+  let file := dropWorld.files[0]!
+  let drop := keyOf file (file.src.nodes 0)[6]!
+  let dropWorld := {dropWorld with lang := dropWorld.lang.insert "drop" drop}
   assertThat "custom Drop is an explicit unsupported query, not missing Discard"
     (match Queries.checkRequirements dropWorld plainScope #[] [(.adt dropWrap [.bool],false,true)] #[] with
       | .error "unrepresented Drop implementation" => true
