@@ -8062,8 +8062,8 @@ impl<'a> Body<'a> {
         self.released(held)
     }
 
-    /// `using H as P { body }` (`ops.using`): each scope of the head held
-    /// and entered in turn, left to right, what is inside bound to `P`, the
+    /// `using H as P { body }` (`ops.using`): each place of the head held,
+    /// then each scope entered, left to right, what is inside bound to `P`, the
     /// body's value put in `dest`, and on every way out of the block the
     /// scopes exited and their holds released, right to left
     /// (`ops.using.order`).
@@ -8077,12 +8077,17 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let outer = self.contract.len();
         let level = self.level + 1;
-        let mut entered = Vec::with_capacity(heads.len());
+        // every place is held before the first scope is entered
+        let mut places = Vec::with_capacity(heads.len());
         for head in heads {
-            entered.push(self.enter(head, level)?);
+            places.push(self.hold_scope(head, level)?);
             if self.ended() {
                 return Ok(());
             }
+        }
+        let mut entered = Vec::with_capacity(heads.len());
+        for (head, x) in heads.iter().zip(places) {
+            entered.push(self.enter(head, x)?);
         }
         // what is inside: the one scope's, or a tuple of each one's
         let inside = |v: &String| c::Place::Field {
@@ -8137,23 +8142,10 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// Hold the place of one scope of a `using` head and enter it
-    /// (`core.check.enter`): `enter` yields what is inside and the deed as
-    /// one tuple, and the deed is pinned to the hold until the exit call
-    /// moves it (`core.check.enter.pinned`). The hold is listed at block
-    /// depth `level`, to be exited and released on each way out. Returns
-    /// the local bound to what `enter` yields.
-    fn enter(&mut self, head: &t::UsingHead, level: usize) -> R<String> {
-        let env = self.tys.env;
-        let item = if head.exclusive {
-            &env.scope_trait_mut
-        } else {
-            &env.scope_trait
-        };
-        let Some(scope_trait) = item.clone() else {
-            return unsupported(self.at, "a `using` block with no scope trait");
-        };
-        let scope_trait = scope_trait.as_str();
+    /// Hold the place of one scope of a `using` head, `&` or `&mut` by its
+    /// trait (`ops.using.exclusive`). The hold, which is returned, is
+    /// listed at block depth `level`, to be released on each way out.
+    fn hold_scope(&mut self, head: &t::UsingHead, level: usize) -> R<String> {
         let at = mem::replace(&mut self.at, head.place.node);
         let held = self.holds.len();
         let p = self.place(&head.place)?;
@@ -8168,8 +8160,31 @@ impl<'a> Body<'a> {
             }
             self.alias_holds.push((level, x));
         }
-        let scope = self.scope_ty(&head.place)?;
         let x = self.hold_place(p, head.exclusive);
+        self.alias_holds.push((level, x.clone()));
+        self.at = at;
+        Ok(x)
+    }
+
+    /// Enter one scope of a `using` head through the hold `x` of its place
+    /// (`core.check.enter`): `enter` yields what is inside and the deed as
+    /// one tuple, and the deed is pinned to the hold until the exit call
+    /// moves it (`core.check.enter.pinned`). The scope is exited on each
+    /// way out, before the hold is released. Returns the local bound to
+    /// what `enter` yields.
+    fn enter(&mut self, head: &t::UsingHead, x: String) -> R<String> {
+        let env = self.tys.env;
+        let item = if head.exclusive {
+            &env.scope_trait_mut
+        } else {
+            &env.scope_trait
+        };
+        let Some(scope_trait) = item.clone() else {
+            return unsupported(self.at, "a `using` block with no scope trait");
+        };
+        let scope_trait = scope_trait.as_str();
+        let at = mem::replace(&mut self.at, head.place.node);
+        let scope = self.scope_ty(&head.place)?;
         // the key is a logical local of the body from here on
         let key = self.local(head.key);
         self.contract.push(head.key);
@@ -8235,7 +8250,6 @@ impl<'a> Body<'a> {
         // the deed is held inside: a call that needs it is passed the
         // pinned part (`ops.using.deed`)
         self.aliases.insert(head.pin, pin.clone());
-        self.alias_holds.push((level, x.clone()));
         let key_id = self.id(&c::TmTree::Var { x: key });
         let (exit, types) = member("exit");
         self.exits.insert(

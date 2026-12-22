@@ -1769,6 +1769,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let [(self, mode, P)] := fs.params | throw (err "core.check.enter" "enter takes &self alone")
     need (mode != .val) (err "core.check.enter" "enter takes &self alone")
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
+    let own : RPlace Tm := { root := .loc x }
+    need (if exclusive then canWrite K S own else canRead K S own)
+      (err "core.check.hold" s!"the place {x} entered is itself held")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")
     -- `enter(&mut self)` may write the place it holds

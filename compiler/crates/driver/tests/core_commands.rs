@@ -293,3 +293,59 @@ fn main() -> u32 { field() }
         assert_eq!(order, ["replace", "drop", "drop"], "{name}");
     }
 }
+
+/// Every place of a `using` head is held before the first scope is
+/// entered, and the scopes are exited right to left (`ops.using.order`).
+#[test]
+fn a_using_head_is_held_whole_before_it_is_entered() {
+    let core = export(
+        &Workspace::new(),
+        "fn main() -> u32 {
+            let mut a = 1u32;
+            let b = 7u32;
+            using (a.lend_mut(), b.lend()) as (mut x, y) { x.deref_mut() = y.get(); }
+            a
+        }",
+    );
+    // the scopes' own statements, in the order they are written
+    fn steps(v: &Value, entered: &mut Vec<String>, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                for (key, inner) in o {
+                    match key.as_str() {
+                        "enter" => {
+                            let x = inner["x"].as_str().unwrap().to_owned();
+                            out.push(format!("enter {x}"));
+                            entered.push(x);
+                        }
+                        "hold" => out.push(format!("hold {}", inner["x"].as_str().unwrap())),
+                        "release" => out.push(format!("release {}", inner["x"].as_str().unwrap())),
+                        _ => {}
+                    }
+                    steps(inner, entered, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| steps(v, entered, out)),
+            _ => {}
+        }
+    }
+    let bodies = core["program"]["bodies"].as_array().unwrap();
+    let mut entered = vec![];
+    let mut out = vec![];
+    bodies.iter().for_each(|f| steps(f, &mut entered, &mut out));
+    out.retain(|s| entered.iter().any(|x| s.split(' ').nth(1) == Some(x)));
+    let [first, second] = entered.as_slice() else {
+        panic!("two scopes are entered: {out:?}")
+    };
+    assert_eq!(
+        out,
+        [
+            format!("hold {first}"),
+            format!("hold {second}"),
+            format!("enter {first}"),
+            format!("enter {second}"),
+            format!("release {second}"),
+            format!("release {first}"),
+        ]
+    );
+}
