@@ -56,3 +56,34 @@ The shared and mutable iterators now check with `enumerate()` and a
 destructuring loop head. Tuples nested inside `Option` use the model
 of each component, including the model of a reference. The permission
 issue with generic `from_fn` above remains open.
+
+### Symbolic end parameters and generator permissions
+
+For a shared slice the entry end of a range now connects to a separate
+parameter. Both equality and an upper bound suffice. No automatic bound
+is available if the parameter is unrelated or may exceed the length.
+
+```
+fn prefix(s: &[u32], n: usize) needs(@(n <= s.len())) {
+    for i in 0usize..n {
+        let _item = s[i];
+    }
+}
+```
+
+The two projections of a constructed pair reduce during arithmetic proof
+search. This exposes the original end even when it is the second field.
+Core checks the reduction by conversion.
+
+For `from_fn`, an implementation of `Generate` supplies its associated
+types even when its witness carries no logical methods. Instantiating
+`Iterator::Needs` from the selected generator now checks a loop using
+`Alive<k>`. Giving the caller only `Alive<j>` for a distinct lifetime
+still fails. This also works with a generator requiring only `()`.
+
+Keep the separate question of iterator contracts open. Neither the
+generic adapter nor `Scoped` proves an element relation or a decreasing
+count from the present `Generate` signature. The exact-chunk remainder
+methods also access the cursor inside `Scoped` directly. A common adapter
+must preserve that access without exposing the cursor to arbitrary
+mutation by clients.
