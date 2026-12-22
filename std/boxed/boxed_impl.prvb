@@ -67,7 +67,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let bytes: Bytes<a, n> = bytes;
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
-        let grant = init(ptr, grant, x);
+        let mut grant = grant;
+        init(ptr, &mut grant, x);
         Ok(Box { ptr, a, at: _, grant, full: _, n, sized: _, rest, raw, raw_at, from: _ })
     }
 
@@ -76,7 +77,8 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let Box { ptr, a, grant, n, rest, raw, raw_at, .. } = self;
-        let (x, grant) = take(ptr, grant);
+        let mut grant = grant;
+        let x = take(ptr, &mut grant);
         let bytes = Bytes::from_grant(grant, rest);
         if size_of<T>() == 0 {
             forget_nothing(bytes);
