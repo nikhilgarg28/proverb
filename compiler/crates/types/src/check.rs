@@ -7582,6 +7582,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 }
                             }),
                         kind @ (Kind::Int(_)
+                        | Kind::Nat
+                        | Kind::LogicInt
                         | Kind::Bool
                         | Kind::Char
                         | Kind::Float(_)
@@ -7629,23 +7631,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     return self.mk(Kind::Float(width));
                 }
-                if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                if let Some((shown, kind)) = std_name(base).and_then(|(shown, _, _)| {
+                    let kind = match shown {
+                        "Nat" => Kind::Nat,
+                        "Int" => Kind::LogicInt,
+                        _ => Kind::Int(IntTy::from_name(shown)?),
+                    };
+                    Some((shown, kind))
+                }) {
                     let own = self
                         .cx
                         .sigs
                         .primitive_methods
-                        .get(&Kind::Int(t))
+                        .get(&kind)
                         .is_some_and(|m| m.contains_key(name.as_str()));
                     if !own && let Some(fid) = self.model_member(&name) {
-                        let receiver = self.mk(Kind::Int(t));
+                        let receiver = self.mk(kind);
                         return self.call_trait_member(n, last, fid, &args, &[receiver]);
                     }
-                    return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
+                    return match self.find_primitive_method(kind, shown, &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
                         Method::Member(fid) => {
-                            let receiver = self.mk(Kind::Int(t));
+                            let receiver = self.mk(kind);
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
                         Method::Unknown => self.unchecked_args(&args),

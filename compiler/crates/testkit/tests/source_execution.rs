@@ -353,3 +353,21 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
 }
+
+#[test]
+fn logical_integer_order_proofs_erase_from_generic_comparisons() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/logical-order-client.prvb"),
+        r#"
+        fn main() -> u32 {
+            let x = 0u8;
+            let y = 255u8;
+            if ordered_pair(&x, &y) && ordered_pair(&y, &y) && !ordered_pair(&y, &x) {
+                42
+            } else {
+                0
+            }
+        }
+        "#
+    ));
+}

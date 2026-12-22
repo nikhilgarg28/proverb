@@ -2897,3 +2897,22 @@ fn logical_law_and_caller_share_the_models_equivalence() {
     let error = report.all().next().expect("accepted a false law");
     assert_eq!(error.code, "P0312", "{}", error.rendered);
 }
+
+#[test]
+fn total_order_proves_equivalence_without_assuming_identity() {
+    let source = include_str!("../../elab/tests/logical-order-client.prvb");
+    expect_accepted(source);
+    for invalid in [
+        source.replace("    a == b\n", "    a === b\n"),
+        source.replace("h: @(a <= b)", "h: @(b <= a)"),
+        source.replace("Ordering::Less\n", "Ordering::Greater\n"),
+    ] {
+        assert_ne!(invalid, source);
+        let report = litmus::report(&invalid);
+        let error = report
+            .all()
+            .next()
+            .expect("accepted an invalid order claim");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}
