@@ -6,6 +6,8 @@
 // body `drop` will have; until then a box is linear, as its Grant is.
 
 use std::alloc::Raw;
+use foundation::corp;
+use foundation::typed::copyable;
 use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
 use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use std::ops::abort;
@@ -72,6 +74,24 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Initialized<T, a> {
         Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
     ) {
         Grant::set_value(self.grant, v)
+    }
+}
+
+// Delegate access to the nested grant. On write the returned stake must
+// describe the grant in the reconstructed wrapper, including its new slot.
+impl<T: ?Discard, a: Loc> Initialized<T, a> {
+    logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::reads<Heap, Snap<T>>(Grant::owned(self.grant), a,
+            <Self as Place<T, a>>::value(self, r), copyable<T>()))
+    {
+        Grant::load_ok(self.grant, Grant::ready_of(self.grant, self.full))
+    }
+
+    logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::writes<Heap, Snap<T>>(Grant::owned(self.grant), a, <Self as Place<T, a>>::value(self, r),
+            v, copyable<T>(), Grant::owned(<Self as PlaceMut<T, a>>::set(self, v).grant)))
+    {
+        Grant::store_ok(self.grant, v, Grant::ready_of(self.grant, self.full))
     }
 }
 

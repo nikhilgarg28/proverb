@@ -180,6 +180,12 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
 // What `Place` says of a cell, in terms of its slot, for code outside this
 // module, which cannot open the Place members.
 impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    // The stake described by this snapshot. Observing it confers no holding.
+    pub logic fn owned(self: Snap<Self>) -> HeapStake;
+
+    pub logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::reads<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r), copyable<T>()));
+
     // A cell that holds a value is ready.
     pub logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
         -> @(<Self as Place<T, a>>::ready(self));
@@ -206,6 +212,13 @@ impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Grant<T, a, FULL> {
     logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
         Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
     );
+}
+
+// A wrapper can use the store law only with the full grant.
+impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
+    pub logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::writes<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r),
+            v, copyable<T>(), Self::owned(<Self as PlaceMut<T, a>>::set(self, v))));
 }
 
 // Puts `x` in an empty cell.

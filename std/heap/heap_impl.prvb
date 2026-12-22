@@ -64,6 +64,27 @@ impl<T: ?Discard, a: Loc, f: Frac> Place<T, a> for Grant<T, a, f> {
 }
 
 impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
+    logic fn owned(self: Snap<Self>) -> HeapStake { cell_of<T>(a, self.slot) }
+
+    // The exact value selected by Place, including all erased fields.
+    logic fn selected(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)))
+    {
+        let held = Self::full_of(self, r);
+        let v = contents<T>(self.slot, held);
+        let at: @(self.slot === Slot::Init(v)) = init_contents<T>(self.slot, held);
+        rewrite <Self as Place<T, a>>::value(self, r) => v by Self::value_of(self, v, at, r);
+        at
+    }
+
+    logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::reads<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r), copyable<T>()))
+    {
+        let old = <Self as Place<T, a>>::value(self, r);
+        corp::reads_from_take<Heap, Snap<T>>(Self::owned(self), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit),
+            take_cell_ok<T>(a, self.slot, old, Self::selected(self, r)))
+    }
+
     logic fn ready_of(self: Snap<Self>, h: @(matches!(self.slot, Slot::Init(_))))
         -> @(<Self as Place<T, a>>::ready(self))
     {
@@ -146,32 +167,9 @@ logic fn store_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, v: Snap<T>, at:
     Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
 }
 
-impl<T: ?Discard, a: Loc, f: Frac> Grant<T, a, f> {
-    logic fn owned(self: Snap<Self>) -> HeapStake { cell_of<T>(a, self.slot) }
-
-    // The exact value selected by Place, including all erased fields.
-    logic fn selected(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
-        -> @(self.slot === Slot::Init(<Self as Place<T, a>>::value(self, r)))
-    {
-        let held = Self::full_of(self, r);
-        let v = contents<T>(self.slot, held);
-        let at: @(self.slot === Slot::Init(v)) = init_contents<T>(self.slot, held);
-        rewrite <Self as Place<T, a>>::value(self, r) => v by Self::value_of(self, v, at, r);
-        at
-    }
-
-    logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
-        -> @(corp::reads<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, <Self as Place<T, a>>::value(self, r), copyable<T>()))
-    {
-        let old = <Self as Place<T, a>>::value(self, r);
-        corp::reads_from_take<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit),
-            take_cell_ok<T>(a, self.slot, old, Self::selected(self, r)))
-    }
-}
-
 impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
     logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
-        -> @(corp::writes<Heap, Snap<T>>(cell_of<T>(a, self.slot), a, <Self as Place<T, a>>::value(self, r),
+        -> @(corp::writes<Heap, Snap<T>>(Self::owned(self), a, <Self as Place<T, a>>::value(self, r),
             v, copyable<T>(), Self::owned(<Self as PlaceMut<T, a>>::set(self, v))))
     {
         let old = <Self as Place<T, a>>::value(self, r);
