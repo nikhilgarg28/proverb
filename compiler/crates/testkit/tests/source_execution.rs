@@ -13,6 +13,16 @@ fn checked_capacity_products_reject_overflow() {
 }
 
 #[test]
+fn a_whole_empty_run_can_change_stride_and_count() {
+    proverb_testkit::checked::with_program(
+        include_str!("recarve-run.prvb"),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap();
+}
+
+#[test]
 fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
     assert_source_returns_42(include_str!("source-runs/refill-box.prvb"));
 }

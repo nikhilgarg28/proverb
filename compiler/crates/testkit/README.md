@@ -86,3 +86,39 @@ charter inputs and 80 recorded litmus positives from 81091682. The capture
 includes inputs reached before the shared-reference model test failed.
 Hand-built Core is outside this sample. Agreement on rejection does not
 establish a matching cause. Keep diagnostic and execution tests separately.
+
+## Checking conversions with logical fields
+
+The [Box round trip](tests/source-runs/refill-box.prvb) checks the payload
+bits of a NaN. Floating-point equality would miss the property of interest.
+Run it from `compiler` with
+`cargo test -p proverb-testkit --test source_execution -- reusing_a_box`.
+The harness exercises both generic policies and both optimization settings
+on C, Cranelift and LLVM.
+
+The [two-Corp client](tests/two-holdings.prvb) shows the extra obligations
+for a refined destination. The generic function is checked even though
+the test supplies no runtime instance of either Corp.
+
+1. The caller establishes `input.bits !== 0`. For a boxed input the
+   precondition uses `Box::value(snap!(b)).bits.as_nat() !== 0`.
+   [The caller](tests/source_execution.rs) uses the equality from
+   `into_parts` and `logical::subst` to transport that fact to the value.
+2. The constructor moves both holdings and the history into the result.
+   The contract of `f32::from_bits` proves the new word has the old bits,
+   so the checker can fill `valid: _`. No claim can be obtained from a
+   snapshot. The history equality uses `logical::congr` on the snapshots
+   before and after the moves.
+3. Reusing the allocation through `VacantBox::fill` needs equal sizes and
+   equal alignments. The vacant box retains the empty cell and receipt.
+   To end the allocation instead, call `release` with the original
+   allocator. A [whole empty run](tests/recarve-run.prvb) can also change
+   stride when the new cells cover the block exactly and fit its alignment.
+
+These operations take and store real values. Reinterpreting an initialized
+cell without writing it has stronger obligations in the
+[Lean model](../../../lean/Proverb/Machine/GhostCast.lean). A successful
+decode with the old ghost data must reproduce the exact bytes on
+re-encoding. Padding makes that last condition significant. Retagging
+requires exclusive ownership, and a writable borrowed view must remain
+valid for every permitted replacement.
