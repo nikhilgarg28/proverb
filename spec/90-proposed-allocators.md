@@ -76,8 +76,10 @@ needs every cell empty and a matching carve count and element size. `split_at(g,
 `join` needs the second range to start where the first ends, and
 concatenates. `single` and `range` turn a range of one into a `Grant` and
 back. `Bytes::split_at(k)` needs `0 < k && k < n`. The right part starts at
-`a.byte(k)`, with alignment the largest power of two dividing both the
-block's alignment and `k`. Byte join requires adjacent positive intervals
+`a.byte(k)`, with alignment `self.align_at(k)`, the largest power of two
+dividing both the backing block's alignment and the absolute byte offset
+`a.offset + k`. The left part keeps `self.align_at(0)`, the current
+alignment. Byte join requires adjacent positive intervals
 of one backing block and restores the left alignment and common origin.
 
 For two disjoint whole runs of equal length, `move_cells` requires

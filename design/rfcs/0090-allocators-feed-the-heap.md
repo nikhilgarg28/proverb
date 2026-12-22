@@ -190,6 +190,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
 }
 impl<a: Loc, n: Nat> Bytes<a, n> {
     pub logic fn align(self: Snap<Self>) -> Nat;
+    pub logic fn align_at(self: Snap<Self>, k: Nat) -> Nat;
     pub logic fn origin(self: Snap<Self>) -> AllocId;
 }
 
@@ -476,7 +477,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         needs(@(0 < k && k < n))
         gives(@(l.origin() === self.origin() && r.origin() === self.origin()),
               @(b === a.byte(k) && m === n - k && l.align() === self.align()
-                && r.align() === align_after(self.align(), k)));
+                && r.align() === self.align_at(k)));
     pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (k: Nat, j: Bytes<a, k>)
         needs(@(b === a.byte(n) && l.origin() === r.origin() && n > 0 && m > 0))
         gives(@(k === n + m && j.origin() === l.origin() && j.align() === l.align()));
@@ -556,8 +557,15 @@ Cell `i` is at `a.elem<T>(i)`, the machine model's `Loc.elem`
 results' address and count are bound by name and tied by a fact, since
 RFC 0080 allows only variables, constants and literals as logical type
 arguments. `Bytes::split_at` keeps the left part's alignment and gives
-the right part `align_after(al, k)`, the largest power of two dividing
-both `al` and `k`, so an arena can carve aligned pieces from one block.
+the right part `self.align_at(k)`. This is the largest power of two
+dividing both the backing block's alignment and `a.offset + k`.
+Thus `self.align_at(0)` is `self.align()`. The interval retains the
+backing alignment through carving and restoration.
+
+For example, split a 16-byte block aligned to 8 at byte 2. The suffix
+has alignment 2. Splitting that suffix at 6 starts the next interval
+at byte 8 of the backing block, so it has alignment 8. Using only the
+suffix alignment and the second split distance would give 2.
 
 With the allocator
 naming its Corp as an associated type (`type Corp: Corp = Heap`,
