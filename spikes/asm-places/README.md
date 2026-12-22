@@ -24,6 +24,8 @@ import or change `lean/`.
 | `check_bytes.py` | Assembles the code printed by Lean and compares it with the two libraries. |
 | `cpu_cases.c`, `CheckCpu.lean` | Runs 15 of the modelled x86-64 instructions on a real processor and replays the results on the model. |
 | `registers/` | The same rules on today's compiler (main at 56646dc0b), with ordinary functions standing in for instructions. Check each with `proverb check`; the name says whether it is accepted. |
+| `closures/` | A library function that lends the `Cpu` to a closure, on the same compiler. Registers can't be returned or stored. `ordinary_function` and `second_cpu` are accepted today and show what the "asm code calls only `asm fn`s" rule must stop. `memory_fact` and `call_as_closure_fact` show what the caller can no longer prove. |
+| `needs/` | Registers found through `needs`. Today's compiler rejects all four, because a register is not `Fungible` (P0266). The names say what happens with that one check turned off in `crates/types/src/lib.rs`. |
 
 To check it:
 
@@ -44,6 +46,10 @@ Yes for the rules, with a few extensions for the last third of real code.
   for byte (14 on x86-64, 18 on RISC-V), ignoring padding and where jumps are
   encoded relative to it.
 - The x86-64 model agreed with the processor on 15,000 of 15,000 runs.
+- An `asm` block should be a language form, not a library function that takes a
+  closure: the caller of a closure learns only what it returns.
+- Calls can find registers through `needs`, by type, if `needs` accepts types
+  that have only one value at a time.
 - Of 4,064 hand-written functions in shipping libraries (glibc, OpenSSL, GMP,
   LuaJIT, x264 and others), the core rules cover 64% on x86-64 and 66% on ARM. Four extensions take that to 98% and 99%.
 

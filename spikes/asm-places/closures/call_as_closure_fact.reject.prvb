@@ -1,0 +1,24 @@
+// `Cpu` holds the only one of each register. Ordinary functions stand in for
+// instructions, so only their contracts matter.
+mod cpu {
+    pub struct Rax { pub(crate) n: Nat }
+    pub struct Rbx { pub(crate) n: Nat }
+    pub struct Cpu { pub rax: Rax, pub rbx: Rbx }
+
+    pub fn mov(d: &mut Rax, s: &Rbx) gives(@(final!(d).n === s.n)) { loop {} }
+    pub fn load(d: &mut Rax, s: &u32) gives(@(final!(d).n === s)) { loop {} }
+    pub fn out(s: &Rax) -> (r: u32) gives(@(r === s.n)) { loop {} }
+
+    // Runs the closure once and is the only source of a `Cpu`.
+    pub fn run<R>(f: |&mut Cpu| -> R) -> R { loop {} }
+}
+use self::cpu::{Cpu, mov};
+
+// The same call as in call_direct, but the closure hides what it did.
+fn call<R>(f: || -> R) -> R { f() }
+
+fn test(cpu: &mut Cpu) gives(@(final!(cpu).rax.n === cpu.rbx.n)) {
+    let _done: u32 = call([&mut cpu] || -> u32 { mov(&mut cpu.rax, &cpu.rbx); 0u32 });
+}
+
+fn main() {}
