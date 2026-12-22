@@ -108,7 +108,7 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
-    from: @(ticket.issuer() === A::id()),
+    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
 }
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
@@ -146,7 +146,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         // a zero-sized value takes no memory and never fails
         if size == 0 {
             let (a, p, b, ticket) = nothing(A::id(), align);
-            let raw: Raw<a, 0> = Raw { ptr: p, at: _, bytes: b, ticket };
+            let raw: Raw<a, 0> = Raw { ptr: p, at: _, bytes: b, ticket, paired: _ };
             Ok(Self::initialize(x, a, 0, raw))
         } else {
             match alloc.alloc(size, align) {
@@ -163,7 +163,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
             @(block.ticket.issuer() === A::id()))
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
-        let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
+        let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
         let (grant, rest) = bytes.into_grant<T>();
         let ptr: Ptr<T> = raw.cast();
         // the cast keeps the location
@@ -239,7 +239,7 @@ struct VacantBox<T: ?Discard, A: Allocator = Global> {
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
-    from: @(ticket.issuer() === A::id()),
+    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
 }
 
 impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
@@ -271,7 +271,7 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
         } else {
             let raw: Ptr<u8> = ptr.cast();
             let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
-            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket, paired: _ });
         }
     }
 }

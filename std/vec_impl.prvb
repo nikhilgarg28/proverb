@@ -297,7 +297,7 @@ struct Vec<T: ?Discard, A: Allocator = Global> {
     carved: @(rest.size() === layout_size<T>() && rest.count() === c),
     aligned: @(layout_align<T>() <= rest.align()),
     ticket: Receipt<a, n>,
-    from: @(ticket.issuer() === A::id()),
+    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
 }
 
 // The values the cells hold, in order.
@@ -481,7 +481,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
         let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
         let aligned: @(layout_align<T>() <= rest.align()) = _;
-        let from: @(ticket.issuer() === A::id()) = _;
+        let from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()) = _;
         let run = pack_run(cells, 0, full, empty);
         let v = Vec {
             ptr, a, at, len: 0, cap, l: 0, counted: _, fits: _,
@@ -666,7 +666,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         carved: @(prev.size() === layout_size<T>() && prev.count() === c),
         free: @(every_is(old.slots, snap!(Slot::Uninit))),
         size: @(n === c * layout_size<U>()), enough: @(layout_align<U>() <= prev.align()),
-        ticket: Receipt<a, n>, from: @(ticket.issuer() === A::id()),
+        ticket: Receipt<a, n>, from: @(ticket.issuer() === A::id() && ticket.align() === prev.align()),
     ) -> (v: Vec<U, A>)
         gives(@(Vec::elems(snap!(v)) === List::Nil))
     {
@@ -679,6 +679,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let empty: @(every_is(skip(cells.slots, 0), snap!(Slot::Uninit))) = _;
         let carved: @(rest.size() === layout_size<U>() && rest.count() === c) = _;
         let aligned: @(layout_align<U>() <= rest.align()) = _;
+        let from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()) = _;
         let run = pack_run(cells, 0, full, empty);
         let v: Vec<U, A> = Vec {
             ptr, a, at, len: 0, cap, l: 0, counted: _, fits: _,
@@ -772,7 +773,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(snap!(final!(self)).l < snap!(final!(self)).c),
         )
     {
-        let Raw { ptr: raw, at: raw_at, bytes, ticket } = block;
+        let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
         let ptr: Ptr<T> = raw.cast();
         let capacity: Nat = as_count(cap);
         let capped: @(capacity === cap) = count_eq(cap);
@@ -802,7 +803,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     // Gives back a block whose `cap` cells are all empty: to the allocator,
     // or, for a block of no bytes, nowhere.
     fn give_back<a: Loc, c: Nat, n: Nat>(ptr: Ptr<T>, at: @(ptr.loc() === a), cap: usize, cells: Grants<T, a, c, FULL>, rest: Spent<a, n>, ticket: Receipt<a, n>,
-        capped: @(c === cap), sized: @(n === c * layout_size<T>()), from: @(ticket.issuer() === A::id()),
+        capped: @(c === cap), sized: @(n === c * layout_size<T>()), from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
         carved: @(rest.size() === layout_size<T>() && rest.count() === c),
         empty: @(every_is(cells.slots, snap!(Slot::Uninit))),
     ) needs(alloc: &mut A)
@@ -818,7 +819,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             let positive = positive_block(c, layout_size<T>(), n, _, _, _);
             let raw: Ptr<u8> = ptr.cast();
             let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
-            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket });
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket, paired: _ });
         }
     }
 }

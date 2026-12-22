@@ -112,14 +112,14 @@ fn exercise<T: TestCell + ?Discard>(x: T, a: Loc, n: Nat, block: Raw<a, n>, syst
     needs(@(n > 0), @(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
         @(block.ticket.issuer() === System::id()))
 {
-    let Raw { ptr: raw, at, bytes, ticket } = block;
+    let Raw { ptr: raw, at, bytes, ticket, paired } = block;
     let (g, rest) = bytes.into_grant<T>();
     let p: Ptr<T> = raw.cast();
     let cast: @(p.loc() === raw.loc()) = _;
     let addr: @(p.loc() === a) = trans(cast, at);
     let (answer, empty) = x.test_cell(p, g);
     let returned = Bytes::from_grant(empty, rest);
-    system.free(Raw { ptr: raw, at, bytes: returned, ticket });
+    system.free(Raw { ptr: raw, at, bytes: returned, ticket, paired: _ });
     answer
 }
 

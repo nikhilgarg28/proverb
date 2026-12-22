@@ -34,6 +34,30 @@ fn two_readers_rejoin_before_the_cell_changes_type() {
 }
 
 #[test]
+fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
+    let source = r#"
+use foundation::mem::Loc;
+use std::alloc::Raw;
+use std::heap::{Bytes, Receipt};
+
+fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
+    needs(@(ptr.loc() === a), @(ticket.align() === bytes.align()))
+{
+    Raw { ptr, at: _, bytes, ticket, paired: _ }
+}
+
+fn main() {}
+"#;
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    let missing = source.replace(", @(ticket.align() === bytes.align())", "");
+    let error = check(&missing).unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
 fn retagging_requires_each_of_the_five_proofs() {
     let text = include_str!("retag.prvb");
     let check = |src: &str| {

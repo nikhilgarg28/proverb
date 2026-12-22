@@ -410,15 +410,18 @@ logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Ini
     }
 }
 
-// The allocator receipt is separate from the machine's birth evidence
-// in Bytes. An indirect zero-byte receipt cannot authorize a C free.
+// Only the receipt carries the linear machine birth evidence. Carving
+// bytes never opens it. A synthetic zero-byte receipt cannot free a C block.
 struct Receipt<a: Loc, n: Nat> {
     owner: AllocId,
     backing: Nat,
+    al: Nat,
+    born: Born<Heap, {a.addr().blk}, n, al>,
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
     logic fn issuer(self: Snap<Self>) -> AllocId { self.owner }
+    logic fn align(self: Snap<Self>) -> Nat { self.al }
     logic fn direct(self: Snap<Self>) -> Prop { self.backing === 1 }
 }
 
@@ -428,7 +431,6 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
 // keep putting the term for `a` in place of `a` inside it.
 struct Bytes<a: Loc, n: Nat> {
     al: Nat,
-    born: Born<Heap, {a.addr().blk}, n, al>,
     from: AllocId,
     at: @(same(cell_at(a.addr().blk, n, 0), a) === true),
     claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>,
@@ -437,7 +439,6 @@ struct Bytes<a: Loc, n: Nat> {
 // What a cell made from `Bytes` leaves: the rest of the block's token.
 struct Spent<a: Loc, n: Nat> {
     al: Nat,
-    born: Born<Heap, {a.addr().blk}, n, al>,
     from: AllocId,
     // the carve: `cnt` cells of `sz` bytes, filling the block.
     sz: Nat,
@@ -474,7 +475,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, born, from, at, claim } = self;
+        let Bytes { al, from, at, claim } = self;
         let link: @(from === s0.from && al === s0.al) = _;
         let start: @(cell_at(a.addr().blk, n, 0) === a) = same_eq(cell_at(a.addr().blk, n, 0), a, at);
         let cut = Holding::exchange(
@@ -498,7 +499,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let slot: Snap<Slot<T>> = emptied<T>();
         let none: @(slot === Slot::Uninit) = prove!(emptied<T>() === unfold!(emptied<T>()));
         let one: @(n * 1 === n) = _;
-        let rest = Spent { al, born, from, sz: n, cnt: 1, fits: one, at, claim: left };
+        let rest = Spent { al, from, sz: n, cnt: 1, fits: one, at, claim: left };
         let o: @(rest.origin() === from && rest.align() === al) = Spent::parts(snap!(rest));
         let c: @(rest.size() === n && rest.count() === 1) = Spent::carve(snap!(rest));
         let c1: @(rest.size() === n) = _;
@@ -536,7 +537,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let r0 = snap!(rest);
         let g0 = snap!(g);
         let Grant { side: _side, slot, claim: cell } = g;
-        let Spent { al, born, from, sz, cnt, fits, at, claim: left } = rest;
+        let Spent { al, from, sz, cnt, fits, at, claim: left } = rest;
         let link: @(from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt && slot === g0.slot) = _;
         let c: @(Spent::size(r0) === r0.sz && Spent::count(r0) === r0.cnt) = Spent::carve(r0);
         let k1: @(r0.sz === layout_size<T>()) = _;
@@ -585,7 +586,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             hspent(a.addr().blk, n, r0.al, n, 1))) = stake_trans(jt2, whole);
         let ok = restore_joined(j, a.addr().blk, n, r0.al, layout_align<T>(), joined);
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
-        let b = Bytes { al, born, from, at, claim };
+        let b = Bytes { al, from, at, claim };
         let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
         let p0: @(Spent::origin(r0) === r0.from && Spent::align(r0) === r0.al) = Spent::parts(r0);
         let f2: @(b.origin() === from) = _;
@@ -615,7 +616,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, born, from, at, claim } = self;
+        let Bytes { al, from, at, claim } = self;
         let link: @(from === s0.from && al === s0.al) = _;
         let start = same_eq(cell_at(a.addr().blk, n, 0), a, at);
         let fits: @(layout_size<T>() * total === n) = {
@@ -633,7 +634,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         );
         let whole = HeapStake::join_is(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total));
         let (cells, left) = Holding::split(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total), cut);
-        let rest = Spent { al, born, from, sz: layout_size<T>(), cnt: total, fits, at, claim: left };
+        let rest = Spent { al, from, sz: layout_size<T>(), cnt: total, fits, at, claim: left };
         let o: @(rest.origin() === from && rest.align() === al) = Spent::parts(snap!(rest));
         let c: @(rest.size() === layout_size<T>() && rest.count() === total) = Spent::carve(snap!(rest));
         let p0: @(Bytes::origin(s0) === s0.from && Bytes::align(s0) === s0.al) = Bytes::parts(s0);
@@ -668,7 +669,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let r0 = snap!(rest);
         let g0 = snap!(g);
         let Grants { slots, count: length, sides: _marks, side_count: _length, claim: cells } = g;
-        let Spent { al, born, from, sz, cnt, fits, at, claim: left } = rest;
+        let Spent { al, from, sz, cnt, fits, at, claim: left } = rest;
         let link: @(from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt && slots === g0.slots) = _;
         let c = Spent::carve(r0);
         let size: @(r0.sz === layout_size<T>()) = _;
@@ -684,7 +685,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let ok = restore_run_exchange<T>(j, a, a.addr().blk, n, r0.al, r0.sz, r0.cnt, total, g0.slots,
             start, size, number, len0, empty, joined);
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
-        let b = Bytes { al, born, from, at, claim };
+        let b = Bytes { al, from, at, claim };
         let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
         let p0: @(Spent::origin(r0) === r0.from && Spent::align(r0) === r0.al) = Spent::parts(r0);
         let f2: @(b.origin() === from) = _;
@@ -1099,6 +1100,24 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
         Grants { slots: skip(slots, k), count: rc, sides: right_marks, side_count: right_count, claim: rh })
 }
 
+// Change the index of a claim using the unit law. This leaves a
+// discardable empty claim and keeps the entire original stake.
+logic fn with_unit(x: HeapStake, y: HeapStake, e: @(x === y))
+    -> @(x === <HeapStake as Charter>::join(y, hempty()))
+{
+    stake_trans(e, stake_sym(stake_trans(HeapStake::join_is(y, hempty()), hunit(y))))
+}
+
+logic fn adjacent_parts<T: ?Discard>(a: Loc, b: Loc, ls: List<Snap<Slot<T>>>, lm: List<Side>,
+    rs: List<Snap<Slot<T>>>, rm: List<Side>, f: Frac, at: @(b === a.elem<T>(len(ls))),
+    count: @(len(lm) === len(ls)))
+    -> @(hjoin(run_part<T>(a, ls, lm, f), run_part<T>(b, rs, rm, f)) ===
+        run_part<T>(a, append(ls, rs), append(lm, rm), f))
+{
+    rewrite b => a.elem<T>(len(ls)) by at;
+    stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, count))
+}
+
 fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (
     k: Nat,
     g: Grants<T, a, k, f>,
@@ -1120,14 +1139,9 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(l: Grants<T, a, n,
     let z = run_part<T>(a, append(ls, rs), marks, f);
     let step: @(a.elem<T>(len(ls)) === a.elem<T>(n)) = elem_eq<T>(a, len(ls), n, lc);
     let at: @(b === a.elem<T>(len(ls))) = logical::trans(bn, sym(step));
-    let whole: @(j === <HeapStake as Charter>::join(z, hempty())) = {
-        rewrite <HeapStake as Charter>::join(z, hempty()) => hjoin(z, hempty()) by HeapStake::join_is(z, hempty());
-        rewrite hjoin(z, hempty()) => z by hunit(z);
-        rewrite j => <HeapStake as Charter>::join(x, y) by jt;
-        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
-        rewrite b => a.elem<T>(len(ls)) by at;
-        stake_sym(marked_append<T>(a, ls, lm, rs, rm, f, _))
-    };
+    let adjacent = adjacent_parts<T>(a, b, ls, lm, rs, rm, f, at, _);
+    let combined: @(j === hjoin(x, y)) = stake_trans(jt, HeapStake::join_is(x, y));
+    let whole = with_unit(j, z, stake_trans(combined, adjacent));
     let (g, _none) = Holding::split(z, hempty(), both);
     let k: Nat = n + m;
     let la: @(len(append(ls, rs)) === len(ls) + len(rs)) = len_append(ls, rs);
@@ -1148,12 +1162,10 @@ fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a
     let side = head_or(sides, Side { first: true });
     let marks: @(sides === List::Cons(side, List::Nil)) = one_list(sides, Side { first: true }, side_count);
     let xpart = portion<T>(a, x, f, side);
-    let whole: @(run_part<T>(a, slots, sides, f) === <HeapStake as Charter>::join(xpart, hempty())) = {
-        rewrite <HeapStake as Charter>::join(xpart, hempty()) => hjoin(xpart, hempty()) by HeapStake::join_is(xpart, hempty());
-        rewrite hjoin(xpart, hempty()) => xpart by hunit(xpart);
-        stake_trans(marked_eq<T>(a, f, slots, List::Cons(x, List::Nil), sides,
-            List::Cons(side, List::Nil), one, marks), marked_one<T>(a, x, side, f))
-    };
+    let same = marked_eq<T>(a, f, slots, List::Cons(x, List::Nil), sides,
+        List::Cons(side, List::Nil), one, marks);
+    let whole = with_unit(run_part<T>(a, slots, sides, f), xpart,
+        stake_trans(same, marked_one<T>(a, x, side, f)));
     let (cell, _none) = Holding::split(xpart, hempty(), claim);
     Grant { slot: x, side, claim: cell }
 }
@@ -1167,11 +1179,7 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
     let side_count = len_one(side);
     let z = run_part<T>(a, List::Cons(slot, List::Nil), List::Cons(side, List::Nil), f);
-    let whole: @(portion<T>(a, slot, f, side) === <HeapStake as Charter>::join(z, hempty())) = {
-        rewrite <HeapStake as Charter>::join(z, hempty()) => hjoin(z, hempty()) by HeapStake::join_is(z, hempty());
-        rewrite hjoin(z, hempty()) => z by hunit(z);
-        stake_sym(marked_one<T>(a, slot, side, f))
-    };
+    let whole = with_unit(portion<T>(a, slot, f, side), z, stake_sym(marked_one<T>(a, slot, side, f)));
     let (run, _none) = Holding::split(z, hempty(), claim);
     Grants { slots: List::Cons(slot, List::Nil), count, sides: List::Cons(side, List::Nil), side_count, claim: run }
 }
@@ -1210,31 +1218,49 @@ logic fn as_alignment_eq(n: Nat) -> @(as_alignment(n) === n) {
 
 fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(ticket.issuer() === origin && !ticket.direct()),
+    gives(@(ticket.issuer() === origin && !ticket.direct() && ticket.align() === b.align()),
           @(p.loc() === a && b.origin() === origin && b.align() === align))
 {
     let al: Nat = as_alignment(align);
     let eq = as_alignment_eq(align);
     let (a, p, born, claim) = birth_empty(al);
     let at: @(same(cell_at(a.addr().blk, 0, 0), a) === true) = _;
-    let b: Bytes<a, 0> = Bytes { al, born, from: origin, at, claim };
+    let b: Bytes<a, 0> = Bytes { al, from: origin, at, claim };
     let facts = Bytes::parts(snap!(b));
-    let ticket: Receipt<a, 0> = Receipt { owner: origin, backing: 0 };
+    let ticket: Receipt<a, 0> = Receipt { owner: origin, backing: 0, al, born };
     let issue = Receipt::synthetic(snap!(ticket), _);
     (a, p, b, ticket)
 }
 
-fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0)) {
-    let Receipt { owner: _owner, backing: _backing } = ticket;
-    let Bytes { al, born, from: _from, at, claim } = b;
+logic fn raw_alignment(i: Nat, n: Nat, x: Nat, y: Nat, e: @(x === y))
+    -> @(exchanges<Heap>(hborn(i, n, x), hborn(i, n, y)))
+{
+    rewrite x => y by e;
+    exchanges_by<Heap>(hborn(i, n, y), hborn(i, n, y),
+        |v: View| |r: HeapStake| |ok: @(Heap::books(v, <HeapStake as Charter>::join(hborn(i, n, y), r)))| ok)
+}
+
+fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0), @(ticket.align() === b.align())) {
+    let t = snap!(ticket);
+    let b0 = snap!(b);
+    let fields = Bytes::parts(b0);
+    let same_al: @(t.al === b0.al) = {
+        let t_al: @(t.align() === t.al) = Receipt::alignment(t);
+        _
+    };
+    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
+    let Bytes { al: original, from: _from, at, claim } = b;
+    let exact: @(original === al) = _;
+    let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
     retire_empty(a.addr().blk, n, al, born, claim) # (_, raw_clean(a.addr().blk, n, al))
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
     logic fn synthetic(self: Snap<Self>, h: @(self.backing === 0))
-        -> @(Self::issuer(self) === self.owner && !Self::direct(self))
+        -> @(Self::issuer(self) === self.owner && Self::align(self) === self.al && !Self::direct(self))
     {
         rewrite Self::issuer(self) => unfold!(Self::issuer(self));
+        rewrite Self::align(self) => unfold!(Self::align(self));
         rewrite Self::direct(self) => unfold!(Self::direct(self));
         _
     }
@@ -5414,10 +5440,16 @@ fn return_system<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: SystemFresh<a, n, al>)
     needs(@(p.loc() === a));
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
+    logic fn alignment(self: Snap<Self>) -> @(Self::align(self) === self.al) {
+        rewrite Self::align(self) => unfold!(Self::align(self));
+        _
+    }
+
     logic fn issued(self: Snap<Self>, h: @(self.backing === 1))
-        -> @(Self::issuer(self) === self.owner && Self::direct(self))
+        -> @(Self::issuer(self) === self.owner && Self::align(self) === self.al && Self::direct(self))
     {
         rewrite Self::issuer(self) => unfold!(Self::issuer(self));
+        rewrite Self::align(self) => unfold!(Self::align(self));
         rewrite Self::direct(self) => unfold!(Self::direct(self));
         _
     }
@@ -5435,11 +5467,11 @@ fn system_alloc(size: usize, align: usize) -> Option<(
             let at: @(same(cell_at(a.addr().blk, n, 0), a) === true) = _;
             let (born, claim) = adopt_system(a, n, al, fresh);
             let origin = <System as Allocator>::id();
-            let bytes: Bytes<a, n> = Bytes { al, born, from: origin, at, claim };
+            let bytes: Bytes<a, n> = Bytes { al, from: origin, at, claim };
             let facts = Bytes::parts(snap!(bytes));
-            let ticket: Receipt<a, n> = Receipt { owner: origin, backing: 1 };
+            let ticket: Receipt<a, n> = Receipt { owner: origin, backing: 1, al, born };
             let issue = Receipt::issued(snap!(ticket), _);
-            let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket };
+            let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
             let size_eq: @(n === size) = _;
             let al_eq: @(al === align) = _;
             let aligned_at: @(aligned(a, align)) = _;
@@ -5456,9 +5488,18 @@ fn system_alloc(size: usize, align: usize) -> Option<(
 }
 
 fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === System::id())) {
-    let Raw { ptr, at: base, bytes, ticket } = raw;
-    let Receipt { owner: _owner, backing: _backing } = ticket;
-    let Bytes { al, born, from: _from, at, claim } = bytes;
+    let Raw { ptr, at: base, bytes, ticket, paired } = raw;
+    let t = snap!(ticket);
+    let b0 = snap!(bytes);
+    let fields = Bytes::parts(b0);
+    let same_al: @(t.al === b0.al) = {
+        let t_al: @(t.align() === t.al) = Receipt::alignment(t);
+        _
+    };
+    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
+    let Bytes { al: original, from: _from, at, claim } = bytes;
+    let exact: @(original === al) = _;
+    let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
     let f = release_system(a, n, al, born, claim) # (_, at, raw_clean(a.addr().blk, n, al));
     return_system(ptr, f) # (base)
 }
@@ -5612,6 +5653,14 @@ fn halves<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>) -> (l: Grant<T, a, HALF>, r
     (Grant { slot, side: Side { first: true }, claim: l }, Grant { slot, side: Side { first: false }, claim: r })
 }
 
+logic fn joining_halves<T: ?Discard>(j: HeapStake, a: Loc, l: Snap<Slot<T>>, r: Snap<Slot<T>>, x: Side, y: Side,
+    same: @(l === r), joined: @(j === <HeapStake as Charter>::join(portion<T>(a, l, HALF, x), portion<T>(a, r, HALF, y))))
+    -> @(exchanges<Heap>(j, cell_of<T>(a, l)))
+{
+    rewrite j => <HeapStake as Charter>::join(portion<T>(a, l, HALF, x), portion<T>(a, r, HALF, y)) by joined;
+    reassemble<T>(a, l, r, x, y, same)
+}
+
 fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g: Grant<T, a, FULL>)
     needs(same: @(l.slot === r.slot))
     gives(@(g.slot === l.slot))
@@ -5624,10 +5673,7 @@ fn whole<T: ?Discard, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, HALF>) -> (g:
     let rr: @(other === after.slot) = _;
     let agree: @(slot === other) = _;
     let (j, jt, h) = Holding::join(x, y);
-    let ok = reassemble<T>(a, slot, other, a1, a2, agree);
-    let change = corp::exchanges_from<Heap>(j,
-        <HeapStake as Charter>::join(portion<T>(a, slot, HALF, a1), portion<T>(a, other, HALF, a2)),
-        cell_of<T>(a, slot), jt, ok);
+    let change = joining_halves<T>(j, a, slot, other, a1, a2, agree, jt);
     let claim = Holding::exchange(h, cell_of<T>(a, slot), change);
     Grant { slot, side: Side { first: true }, claim }
 }

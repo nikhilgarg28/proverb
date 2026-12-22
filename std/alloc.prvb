@@ -26,13 +26,14 @@ pub struct AllocId {
 // `n` is a power of two (foundation's).
 pub use foundation::mem::is_pow2;
 
-// What an allocator hands out: the block's pointer and its bytes.
+// The indices pair the base and size. The erased proof pairs the alignment.
 #[derive(!Discard)]
 pub struct Raw<a: Loc, n: Nat> {
     pub ptr: Ptr<u8>,
     pub at: @(ptr.loc() === a),
     pub bytes: Bytes<a, n>,
     pub ticket: Receipt<a, n>,
+    pub paired: @(ticket.align() === bytes.align()),
 }
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one

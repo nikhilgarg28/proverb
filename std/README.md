@@ -89,6 +89,21 @@ a destination alignment no stricter than the original. Both paths keep
 the original allocator receipt private. Neither requires a new allocation
 to change the type.
 
+## Returning storage to an allocator
+
+`Raw<a, n>` keeps the pointer, its location proof, the bytes, a linear
+receipt and the proof `paired` that the receipt and bytes agree on alignment.
+The indices already require the same base and length. The receipt holds
+the machine's original birth record. Keep it while carving the bytes into
+cells. A full set of empty cells and the matching `Spent` recover the bytes.
+
+When unpacking a raw allocation, keep `paired` in scope. Reconstruct it
+with `Raw { ptr, at, bytes, ticket, paired: _ }` after proving the returned
+bytes kept their alignment. The standard carving and return operations
+give this equality. The proof and receipt are erased. Box and Vec carry
+both internally. Callers of those containers need no additional arguments.
+An empty synthetic allocation returns through `forget_nothing`.
+
 ## Sharing a Heap cell and changing its type
 
 `halves(grant)` gives two read grants for the same slot. Each works with
