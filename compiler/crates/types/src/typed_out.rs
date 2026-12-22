@@ -2228,16 +2228,11 @@ impl<'a> Emit<'a> {
                 .get(i)
                 .is_some_and(|g| matches!(g.kind, GenericKind::Logical | GenericKind::Const))
         };
-        if sig
-            .generics
-            .iter()
-            .skip(sig.inherited_generics)
-            .any(|g| g.kind == GenericKind::Const)
-            || (call.arguments.len()
-                != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
-                && sig.generics.iter().any(|g| g.kind != GenericKind::Type))
+        if call.arguments.len()
+            != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
+            && sig.generics.iter().any(|g| g.kind != GenericKind::Type)
         {
-            return unsupported(n, "a call of a function with a const parameter");
+            return unsupported(n, "an incomplete generic argument list");
         }
         let mut types = Vec::new();
         let mut all = Vec::new();
@@ -2254,6 +2249,11 @@ impl<'a> Emit<'a> {
         let mut logical_at_generic = Vec::new();
         let free = self.free_generics(sig);
         for (i, g) in sig.generics.iter().enumerate() {
+            if g.kind == GenericKind::Const && i >= sig.inherited_generics {
+                logical_at_generic.push(i);
+                logical.push(self.index_expr(n, call.arguments[i])?);
+                continue;
+            }
             if g.kind != GenericKind::Logical || free.contains(&i) {
                 continue;
             }

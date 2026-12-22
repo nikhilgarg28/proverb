@@ -530,7 +530,7 @@ impl Fx<'_, '_> {
     /// at them, or nothing for an erased function.
     fn target(&mut self, f: &c::Target) -> Result<Option<(String, Vec<Ty>, c::FnSig)>> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
-        let (g, types) = match &f.callee {
+        let (g, mut types) = match &f.callee {
             Callee::Fn { g } => (g.clone(), types),
             Callee::Member {
                 r#trait, args, m, ..
@@ -542,6 +542,36 @@ impl Fx<'_, '_> {
         let Some(sig) = self.read_sig(&g) else {
             return Ok(None);
         };
+        if matches!(f.callee, Callee::Fn { .. }) && !f.indices.is_empty() {
+            // Retain only indices that affect the layout. The checked
+            // signature determines their order, independently of how many
+            // proof arguments the caller also supplies.
+            for ((name, _), &index) in sig.generic.iter().zip(&f.indices) {
+                let Some(elem) = sig.params.iter().find_map(|(_, (_, t))| match t {
+                    Ty::Array {
+                        elem,
+                        len: c::Len::Param { name: x },
+                    } if x == name => Some(elem),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let len = c::Len::from_index(self.cx.st, index)
+                    .ok_or_else(|| unsupported("a computed array length"))?;
+                let subst = bind(
+                    &sig.type_params,
+                    types
+                        .get(..sig.type_params.len())
+                        .ok_or_else(|| unsupported("missing type arguments"))?,
+                )?;
+                let array = Ty::Array {
+                    elem: Box::new(self.cx.close(elem, &subst)),
+                    len,
+                };
+                let array = self.close(&array);
+                types.push(array);
+            }
+        }
         let s = bind_member(sig, &types)?;
         let sig = close_sig_in(self.cx, sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
@@ -2174,42 +2204,37 @@ pub(crate) fn member_fn(
     Ok((g.clone(), all))
 }
 
-/// The receiver fixes the length of a direct array parameter. It is
-/// carried after the ordinary type arguments (Erase.bindMember).
+/// Lengths affecting the ABI follow the ordinary type arguments. A
+/// repeated length binder contributes exactly one specialization key.
 fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
-    if args.len() != sig.type_params.len() + 1 {
+    if args.len() <= sig.type_params.len() {
         return bind(&sig.type_params, args);
     }
-    let Some((
-        _,
-        (
-            _,
-            Ty::Array {
-                len: c::Len::Word { name, .. },
+    let (types, arrays) = args.split_at(sig.type_params.len());
+    let mut subst = bind(&sig.type_params, types)?;
+    let mut arrays = arrays.iter();
+    for (name, _) in &sig.generic {
+        if !sig.params.iter().any(|(_, (_, t))|
+            matches!(t, Ty::Array { len: c::Len::Param { name: x } | c::Len::Word { name: x, .. }, .. } if x == name)) {
+            continue;
+        }
+        let Some(
+            actual @ Ty::Array {
+                len: c::Len::Lit { .. },
                 ..
             },
-        ),
-    )) = sig.params.first()
-    else {
-        return Err(unsupported("a missing array receiver"));
-    };
-    let Some((
-        actual @ Ty::Array {
-            len: c::Len::Lit { .. },
-            ..
-        },
-        types,
-    )) = args.split_last()
-    else {
-        return Err(unsupported("an open array receiver"));
-    };
-    if !sig.generic.iter().any(|(x, _)| x == name)
-        || sig.type_params.iter().any(|p| p.name == *name)
-    {
-        return Err(unsupported("an invalid array length binder"));
+        ) = arrays.next()
+        else {
+            return Err(unsupported("an open array length"));
+        };
+        if sig.type_params.iter().any(|p| p.name == *name) {
+            return Err(unsupported("an invalid array length binder"));
+        }
+        subst.push((name.clone(), actual.clone()));
     }
-    let mut subst = bind(&sig.type_params, types)?;
-    subst.push((name.clone(), actual.clone()));
+    if arrays.next().is_some() {
+        return Err(unsupported("an extra array length"));
+    }
     Ok(subst)
 }
 

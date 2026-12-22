@@ -1023,6 +1023,43 @@ def patternsIn (f : SFile) (p : Nat) : Array Nat :=
 def isRestPart (f : SFile) (s : Nat) : Bool :=
   f.kind s == "RestPat" || (f.kind s == "BindPat" && (f.children s).any (fun c => f.kind c == "RestPat"))
 
+/-- Length arguments use the callee's binder positions as keys and
+the caller's length names as values. -/
+abbrev CallLengths := List (Nat × ArrayLen)
+
+def writtenLengths (n : Nat) (s : FnSig) : B CallLengths := do
+  let f ← file
+  let some a := writtenCallArgs f n | return []
+  let cx ← read
+  let own := (genericsIn cx.w.files[s.file]!.src s.node).size
+  let mut out := []
+  for g in f.nodes a, i in [s.generics.size - own:s.generics.size] do
+    if s.generics[i]!.kind != .const || f.kind g == "Hole" then continue
+    if let some tok := f.child g "Int" then
+      if let some v := intValue (f.text tok) then
+        if f.has g "Minus" || v >= 2^cx.w.pointerBits || (suffix (f.text tok)).getD "usize" != "usize" then
+          report "P0200" g
+          continue
+        out := (i, ArrayLen.lit v) :: out
+        continue
+    if let some tok := (segments f g).1.back? then
+      if let .loc d "generic" ← nameOf tok then
+        if let some j := (← scope).generics.findIdx? (fun q => q.kind == .const && q.decl == d) then
+          out := (i, ArrayLen.param j) :: out
+          continue
+    report "P0200" g
+  return out
+
+def applyLengths (ls : CallLengths) : Ty → Ty
+  | .array e (some (.param i)) => .array e (ls.lookup i)
+  | t => t
+
+def inferLength (ls : CallLengths) (formal actual : Ty) : CallLengths :=
+  match formal, actual with
+  | .array _ (some (.param i)), .array _ (some n) =>
+      if (ls.lookup i).isSome then ls else (i, n) :: ls
+  | _, _ => ls
+
 mutual
 /-- A pattern of a value of type `t`, as usefulness reads it; `true` with
 it when the pattern is opaque. -/
@@ -3336,7 +3373,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
 
 /-- One argument against a parameter of mode `m` and type `t`
 (`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Ty := do
   let f ← file
   let (written, inner) :=
     if f.kind g == "RefExpr" then
@@ -3346,22 +3383,30 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
     else (.val, g)
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
-  let _ ← expr inner (some t)
+  expr inner (some t)
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
-partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+partial def lengthArgs (n : Nat) (params : Array (Mode × Ty)) (initial : Option CallLengths) : B CallLengths := do
+  let mut ls := initial.getD []
   let f ← file
-  let some a := f.child n "Args" | return
+  let some a := f.child n "Args" | return ls
   let given := f.nodes a
   if given.size != params.size then report "P0201" n
   for i in [0:given.size] do
     let g := given[i]!
     match params[i]? with
-    | some (m, t) => paramArg g m t
+    | some (m, t) =>
+      let actual ← paramArg g m (if initial.isSome then applyLengths ls t else t)
+      if initial.isSome then ls := inferLength ls t (← zonk actual)
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
+
+  return ls
+
+partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+  let _ ← lengthArgs n params none
 
 /-- A type with no parameter or unknown part: one a declaration fixes
 whatever its caller. -/
@@ -3410,7 +3455,7 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
       let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
       let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
       let (m, t) := modeTy (← read).w sc annotation
-      paramArg g m (t.subst vs)
+      let _ ← paramArg g m (t.subst vs)
       continue
     if !(proofAnnotation df entry).isSome then continue
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
@@ -3448,10 +3493,12 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  args n ps
+  let ls ← if s.generics.any (·.kind == .const) then
+      lengthArgs n ps (some (← writtenLengths n s))
+    else lengthArgs n ps none
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
-  let t := s.ret.subst vs
+  let t := (applyLengths ls s.ret).subst vs
   expect n t exp
   return t
 

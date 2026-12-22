@@ -35,6 +35,21 @@ pub struct Inst {
     pub params: Vec<TyParam>,
 }
 
+impl Len {
+    /// Array lengths can represent a natural literal or a caller's binder.
+    pub fn from_index(st: &Store, t: Tm) -> Option<Self> {
+        match st.tm_view(t) {
+            View::Nat { n } => Some(Self::Lit {
+                n: st.name(n).parse().ok()?,
+            }),
+            View::Var { x } => Some(Self::Param {
+                name: st.name(x).to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl Inst {
     /// The newest binding of a name shadows older ones.
     pub fn bind(&self, x: &str, t: Tm) -> Inst {
@@ -3851,7 +3866,18 @@ impl<'p> Kernel<'p> {
 
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
         let terms = self.terms_of(st, s);
-        t.subst(st, &s.types, &terms)
+        let mut out = t.subst(st, &s.types, &terms);
+        if let Ty::Array {
+            len: Len::Param { name },
+            ..
+        } = t
+            && let Some(&arg) = lookup(&s.terms, name.as_str())
+            && let Some(size) = Len::from_index(st, arg)
+            && let Ty::Array { len, .. } = &mut out
+        {
+            *len = size;
+        }
+        out
     }
 
     pub fn mentions_final(&self, st: &mut Store, a: &LogicalTy) -> bool {

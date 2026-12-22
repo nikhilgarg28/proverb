@@ -2598,6 +2598,10 @@ def logic (P : Program) : Logic KTm KTy where
     | some (E, R, _, _) => listLen E (seqList E R t)
     | none => .unrepresented "the length of text"
   lenOf := lenTm
+  indexLen := fun
+    | .var x => some (.param x)
+    | .nat n => if n < 2^64 then some (.lit n) else none
+    | _ => none
   elem T t i h :=
     match seqParts P T with
     | some (E, R, _, n) =>

@@ -2742,11 +2742,11 @@ enum Requirement {
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     let sig = cx.signature(name)?;
-    if sig.type_params.is_empty() || sig.intrinsic.is_some() {
-        return None;
-    }
     if super::super::request::has_open_length(sig) {
         return Some(Requirement::Concrete);
+    }
+    if sig.type_params.is_empty() || sig.intrinsic.is_some() {
+        return None;
     }
     // The shared table ABI only has entries for owned results. Even
     // forwarding a table needs a representable entry for every accessor.

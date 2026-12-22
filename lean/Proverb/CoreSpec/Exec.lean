@@ -441,6 +441,10 @@ def tmClosed (S : State Tm LT) (t : Tm) : Bool := (openNames S).all fun x => !K.
 
 /-- `ClosedArgs`. -/
 def closedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Chk Unit := do
+  for (_, _, ty) in fs.params do
+    if let .array _ (.param x) := ty then
+      need ((fs.generic.zip f.indices).any fun e => e.1.1 == x && (K.indexLen e.2).isSome)
+        (err "core.check.call" "the length is not a literal or a parameter")
   need ((fs.typeParams.zip f.types).all fun e => !fs.closed.contains e.1.name || tyClosed K S e.2)
     (err "core.any.witness" "the type argument for a Closed parameter is not closed")
   need ((fs.generic.zip f.indices).all fun e => !fs.closed.contains e.1.1 || tmClosed K S e.2)

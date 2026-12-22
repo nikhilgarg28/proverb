@@ -426,3 +426,48 @@ fn logical_tuple_fields_check_literals_and_reject_wrong_types() {
         }
     }
 }
+
+#[test]
+fn array_calls_infer_one_length_per_const_binder() {
+    let decl = "fn pair<T, const N: usize>(a: &[T; N], b: &[T; N]) -> &[T; N] { a }";
+    for call in ["pair(&a, &a)", "pair<u32, 2>(&a, &a)"] {
+        let src = format!("{decl} fn take(a: &[u32; 2]) -> &[u32; 2] {{ {call} }}");
+        let resolved = resolve(PackageSource::from_example(&src));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+        assert_eq!(trees.len(), 2);
+        for (_, tree) in trees {
+            tree.unwrap();
+        }
+    }
+    for call in [
+        "pair(&a, &b)",
+        "pair<u32, 3>(&a, &a)",
+        "pair<u32, -2>(&a, &a)",
+        "pair<u32, true>(&a, &a)",
+    ] {
+        let src = format!("{decl} fn bad(a: &[u32; 2], b: &[u32; 3]) {{ let _x = &{call}; }}");
+        assert!(errors(&src).contains("P0200"), "{src}");
+    }
+}
+
+#[test]
+fn array_call_lengths_keep_distinct_caller_binders() {
+    let decl =
+        "fn first<T, const N: usize, const M: usize>(a: &[T; N], b: &[T; M]) -> &[T; N] { a }";
+    for call in ["first(&b, &a)", "first<u32, B, A>(&b, &a)"] {
+        let src = format!(
+            "{decl} fn take<const A: usize, const B: usize>(a: &[u32; A], b: &[u32; B]) -> &[u32; B] {{ {call} }}"
+        );
+        let r = resolve(PackageSource::from_example(&src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let c = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        for (_, tree) in proverb_types::typed_out::emit_all(&r, &c) {
+            tree.unwrap();
+        }
+        assert!(errors(&src.replace("-> &[u32; B]", "-> &[u32; A]")).contains("P0200"));
+    }
+}

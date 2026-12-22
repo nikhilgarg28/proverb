@@ -773,6 +773,14 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
+                let n = match n {
+                    Some(ArrayLen::Param(i)) => match args.get(i as usize).map(|&a| self.kind(a)) {
+                        Some(Kind::Numeral(n)) => Some(ArrayLen::Lit(n)),
+                        Some(Kind::Param(j)) => Some(ArrayLen::Param(j)),
+                        _ => n,
+                    },
+                    _ => n,
+                };
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {

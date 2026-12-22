@@ -176,7 +176,7 @@ impl Cx<'_> {
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
         let mut closed = t.subst_types(s);
         if let Ty::Array {
-            len: Len::Word { name, .. },
+            len: Len::Word { name, .. } | Len::Param { name },
             ..
         } = t
             && let Some(Ty::Array {

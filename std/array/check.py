@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as folder:
     subprocess.run(["rustc", "--edition=2024", HERE / "parity.rs", "-o", oracle], check=True)
     values = subprocess.check_output([oracle], text=True).split()
     program = (HERE / "client.prvb.in").read_text()
-    for key, value in zip(["FRONT", "BACK", "LEFT", "SUM"], values, strict=True):
+    for key, value in zip(["PAIR_LAST", "TRIPLE_LAST", "FRONT", "BACK", "LEFT", "SUM"], values, strict=True):
         program = program.replace(key, value)
     subprocess.run(["rustc", "--edition=2024", HERE / "references.rs",
                     "-o", oracle], check=True)

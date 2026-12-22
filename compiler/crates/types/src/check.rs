@@ -7039,6 +7039,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The runtime shape can determine an opaque index in the same
     /// unification pass that determines its ordinary type arguments.
+    // Only bind an unfixed length. Later arguments must check against the
+    // first length, including when it is a parameter of the caller.
+    fn array_length_slot(&self, f: &FnSig, formal: Ty, args: &[Ty]) -> Option<usize> {
+        let Kind::Array(_, Some(crate::ArrayLen::Param(i))) = self.tys.kind(formal) else {
+            return None;
+        };
+        let i = i as usize;
+        (f.generics.get(i)?.kind == GenericKind::Const
+            && matches!(self.tys.kind(*args.get(i)?), Kind::Unknown))
+        .then_some(i)
+    }
+
+    fn infer_array_length(&mut self, slot: &mut Ty, actual: Ty) {
+        if let Kind::Array(_, Some(len)) = self.kind(actual) {
+            *slot = self.mk(match len {
+                crate::ArrayLen::Lit(n) => Kind::Numeral(n),
+                crate::ArrayLen::Param(i) => Kind::Param(i),
+            });
+        }
+    }
+
     fn instantiate(&mut self, f: &FnSig) -> Vec<Ty> {
         f.generics
             .iter()
@@ -7105,6 +7126,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     self.type_lowerer()
                         .index_argument_with_binding(given, expected, binding)
+                };
+            } else if f.generics[offset + i].kind == GenericKind::Const && given.kind() != K::Hole {
+                arguments[offset + i] = if given.kind() == K::Lit
+                    && given.child(K::Minus).is_none()
+                    && let Some(tok) = given.child(K::Int)
+                    && let Some((len, None | Some(Suffix::Int(IntTy::Usize)))) =
+                        int_value(tok.text(self.text))
+                    && len < (1u128 << IntTy::Usize.bits(self.cx.sigs.target))
+                {
+                    self.mk(Kind::Numeral(len as u64))
+                } else if let Some(decl) = index_binding(&self.cx.reader, self.file, given)
+                    && let Some(j) = self
+                        .f
+                        .generics
+                        .iter()
+                        .position(|g| g.decl == decl && g.kind == GenericKind::Const)
+                {
+                    self.mk(Kind::Param(j as u32))
+                } else {
+                    self.report(Diagnostic::new(
+                        codes::MISMATCH,
+                        "expected a constant array length",
+                        given.span(),
+                        "use an integer literal or a const parameter",
+                    ));
+                    self.error_ty()
                 };
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
@@ -8343,6 +8390,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some((rty, rnode)) = receiver
             && let Some(formal) = f.written_receiver.or(f.self_ty)
         {
+            if let Some(i) = self.array_length_slot(f, formal, &targs) {
+                self.infer_array_length(&mut targs[i], rty);
+            }
             let formal = self.tys.subst(formal, &targs);
             if f.written_receiver.is_some() {
                 let why = f.receiver.map(|(_, tok)| Why {
@@ -8384,7 +8434,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && let (Some((mode, tok)), Some(self_ty)) =
                 (f.receiver, f.written_receiver.or(f.self_ty))
         {
-            let self_ty = self.tys.subst(self_ty, &targs);
             let span = self.cx.reader.node(f.file, tok).span();
             params.push(("self", mode, self_ty, span, f.file));
         }
@@ -8399,9 +8448,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.call_values.insert(n.index(), values.clone());
         }
         for p in &f.params {
-            let ty = self.tys.subst(p.ty, &targs);
-            let ty = self.tys.subst_values(ty, &values);
-            params.push((&p.name, p.mode, ty, p.span, f.file));
+            params.push((&p.name, p.mode, p.ty, p.span, f.file));
         }
         if args.len() != params.len() {
             let given = args.len();
@@ -8420,8 +8467,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, f.file, f.name_span, "declared here".to_string());
             self.report(d);
         }
-        for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
-            if let Some(rhs) = checked_rhs {
+        for (pos, (&argument, &(name, mode, formal, span, file))) in
+            args.iter().zip(&params).enumerate()
+        {
+            let slot = self.array_length_slot(f, formal, &targs);
+            let mut ty = self.tys.subst(formal, &targs);
+            if pos >= first {
+                ty = self.tys.subst_values(ty, &values);
+            }
+            if slot.is_some()
+                && let Kind::Array(elem, _) = self.tys.kind(ty)
+            {
+                ty = self.mk(Kind::Array(elem, None));
+            }
+            let actual = if let Some(rhs) = checked_rhs {
                 debug_assert_eq!(args.len(), 1);
                 self.expect(
                     argument,
@@ -8435,8 +8494,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }),
                     }),
                 );
+                rhs
             } else {
-                self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+                self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file))
+            };
+            if let Some(i) = slot {
+                self.infer_array_length(&mut targs[i], actual);
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
@@ -8924,7 +8987,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         a: Node<'r>,
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
-    ) {
+    ) -> Ty {
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -8963,7 +9026,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
                 );
             }
-            self.check_place(e, Some(&exp), written == Mode::Mut);
+            let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
             // Contract names have no `mut` syntax. An owned permission
             // may be lent exclusively, just as in implicit lookup. This
             // does not allow reassignment or upgrading a shared loan.
@@ -8976,6 +9039,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 self.require_mutable(e, "borrowed by `&mut`");
             }
+            actual
+        } else {
+            self.unknown()
         }
     }
 

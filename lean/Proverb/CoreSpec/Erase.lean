@@ -601,19 +601,23 @@ on the closed receiver in addition to its ordinary type arguments.
 Only a direct array parameter in the ABI can introduce this binding. -/
 def bindMember (sig : FnSig KTm KTy) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) := do
-  if args.length == sig.typeParams.length + 1 then
-    let (_, _, .array _ (.word x _)) :: _ := sig.params
-      | throw (unsupported "a missing array receiver")
-    let some (t@(.array _ (.lit _))) := args.getLast?
-      | throw (unsupported "an open array receiver")
-    if !(sig.generic.any (·.1 == x)) || sig.typeParams.any (·.name == x) then
-      throw (unsupported "an invalid array length binder")
-    return (x, t) :: (← bindTypes' sig.typeParams args.dropLast)
-  bindTypes' sig.typeParams args
+  let mut subst ← bindTypes' sig.typeParams (args.take sig.typeParams.length)
+  let mut arrays := args.drop sig.typeParams.length
+  if arrays.isEmpty then return subst
+  for (x, _) in sig.generic do
+    if sig.params.any (fun (_, _, t) => match t with
+      | .array _ (.param y) | .array _ (.word y _) => x == y
+      | _ => false) then
+      let t@(.array _ (.lit _)) :: rest := arrays | throw (unsupported "an open array length")
+      if sig.typeParams.any (·.name == x) then throw (unsupported "an invalid array length binder")
+      subst := subst ++ [(x, t)]
+      arrays := rest
+  if !arrays.isEmpty then throw (unsupported "an extra array length")
+  return subst
 
 def closeReceiver (t : Kernel.Ty) (s : List (String × Kernel.Ty)) : Kernel.Ty :=
   match t with
-  | .array e (.word x _) =>
+  | .array e (.word x _) | .array e (.param x) =>
     match s.lookup x with
     | some (.array _ (.lit n)) => .array e (.lit n)
     | _ => t
@@ -964,8 +968,10 @@ partial def forcedSpecialize : List String :=
       if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
-    if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if hasOpenLength sig || hasAccessorTable P sig || returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    if sig.erased || sig.intrinsic.isSome then none
+    else if hasOpenLength sig then some n
+    else if sig.typeParams.isEmpty then none
+    else if hasAccessorTable P sig || returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1751,6 +1757,20 @@ def target (f : Target KTm KTy) :
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
+  let mut keys := types
+  if let .fn _ := f.callee then
+    for ((x, _), idx) in sig.generic.zip f.indices do
+      let some elem := sig.params.findSome? (fun (_, _, t) => match t with
+        | .array e (.param y) => if x == y then some e else none
+        | _ => none) | continue
+      let s ← liftE (bindTypes' sig.typeParams types)
+      let len ← match idx with
+        | .nat n => pure (Len.lit n)
+        | .var y => pure (Len.param y)
+        | _ => liftE (.error (unsupported "a computed array length"))
+      let key ← liftM (closeTy P (.array (elem.subst s id id) len))
+      keys := keys ++ [key]
+  let types := keys
   let s ← liftE (bindMember sig types)
   let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))

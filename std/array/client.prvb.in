@@ -1,8 +1,19 @@
 use std::array::{next, next_back, next_mut, next_back_mut, remaining, advance};
 
+fn same<T: ?Discard, const N: usize>(a: &[T; N]) -> &[T; N] { a }
+
+fn forward<const M: usize>(a: &[u32; M]) -> &[u32; M] { same(&a) }
+
 fn main() -> u32 needs(Abort) {
     let e: [u32; 0] = [];
-    let empty = &e[..];
+    let z = &same(&e);
+    let empty = &z[..];
+    let two = [5u32, 6u32];
+    let three = [7u32, 8u32, 9u32];
+    let pair = &forward(&two);
+    let triple = &same<u32, 3>(&three);
+    assert(pair[1] == PAIR_LAST);
+    assert(triple[2] == TRIPLE_LAST);
     assert(empty.len() == 0);
     let none = &advance(&empty, 0);
     assert(remaining(&none) == 0);
