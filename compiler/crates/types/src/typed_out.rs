@@ -6117,7 +6117,7 @@ fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
     };
     let mut start = None;
     let mut end = None;
-    for part in range.children().filter(|c| is_expr(c.kind())) {
+    for part in range.children().filter(|c| !c.is_token()) {
         if part.span().start < dots.span().start {
             start = Some(part);
         } else {

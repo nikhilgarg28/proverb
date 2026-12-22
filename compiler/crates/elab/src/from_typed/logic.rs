@@ -3154,6 +3154,51 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
+            // Match Kernel::range on snapshot contents *before* taking
+            // the element models. Keep the bounds proof in the checked term.
+            K::IndexRange {
+                base,
+                start,
+                end,
+                proof: None,
+            } => {
+                let (base_ty, at) = match &base.kind {
+                    K::Model(place) => (place.ty, self.snapshot(place, s)?),
+                    K::Final(id) => self.final_snapshot(base, *id, s)?,
+                    _ => return unsupported(e.node, "a range of a logical list"),
+                };
+                let (elem, len) = match self.d.ty(base_ty) {
+                    t::Ty::Array { elem, len } => (*elem, Some(len_tm(len))),
+                    t::Ty::Slice(elem) => (*elem, None),
+                    _ => return unsupported(e.node, "a logical range of a non-sequence"),
+                };
+                let ty = self.snapshot_type(e.node, elem)?;
+                let xs = match &len {
+                    Some(n) => t_::array_list(ty.clone(), n.clone(), at),
+                    None => t_::slice_list(self.env.pointer_width, ty.clone(), at),
+                };
+                let n = len.unwrap_or_else(|| t_::list_len(ty.clone(), xs.clone()));
+                let lo = match start {
+                    Some(v) => self.term(v, s)?,
+                    None => t_::nat(0),
+                };
+                let hi = match end {
+                    Some(v) => self.term(v, s)?,
+                    None => n.clone(),
+                };
+                let goal = t_::and_prop(
+                    t_::nat_le(lo.clone(), hi.clone()),
+                    t_::nat_le(hi.clone(), n),
+                );
+                let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+                let taken = t_::apps(t_::c("List.take", &[]), [ty.clone(), hi, xs]);
+                let sub = t_::apps(t_::c("List.drop", &[]), [ty.clone(), lo, taken]);
+                let checked = t_::apps(
+                    t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
+                    [proof, sub],
+                );
+                self.element_models(e.node, elem, ty, checked)
+            }
             // `p.len()`: the number of elements of an array or a slice, a
             // `Nat`, as Core states a slice's `len` (`core.check.len`)
             K::Len { base } => {
@@ -4085,19 +4130,25 @@ impl Types<'_> {
                     t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
                     _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
                 };
-                let m = self.model_type(node, *elem)?;
-                if m == e {
-                    list
-                } else {
-                    let f = c::TmTree::Lam {
-                        domain: Box::new(e.clone()),
-                        body: Box::new(self.model_of(node, *elem, c::TmTree::Bound { i: 0 })?),
-                    };
-                    t_::list_map(e, m, f, list)
-                }
+                self.element_models(node, *elem, e, list)?
             }
             _ => return unsupported(node, "the model of a value of this type"),
         })
+    }
+
+    fn element_models(
+        &self,
+        node: t::NodeId,
+        elem: t::TyId,
+        e: c::TmTree,
+        list: c::TmTree,
+    ) -> R<c::TmTree> {
+        let m = self.model_type(node, elem)?;
+        if m == e {
+            return Ok(list);
+        }
+        let f = t_::lam(e.clone(), self.model_of(node, elem, t_::bound(0))?);
+        Ok(t_::list_map(e, m, f, list))
     }
 
     /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the

@@ -35,8 +35,9 @@ fn main() -> u32 needs(Abort) {
 #[test]
 fn adjacent_mutable_results_update_the_original_subslice() {
     let text = r#"
-fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T])
+fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [T])
     needs(@(mid <= s.len()))
+    gives(@(a === s[..mid]), @(b === s[mid..]))
 {
     (s[..mid], s[mid..])
 }
@@ -115,4 +116,39 @@ fn early(s: &mut [u32]) -> usize {
         let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
         assert_eq!(errors, [expected], "{text}");
     }
+}
+
+#[test]
+fn logical_ranges_require_both_bounds_even_for_reflexivity() {
+    use proverb_testkit::litmus;
+
+    for premise in ["lo <= hi && hi <= s.len()", "lo <= hi", "hi <= s.len()"] {
+        let text = format!(
+            "fn bounds(s: &[u32], lo: usize, hi: usize) -> (x: bool)
+             needs(@({premise}))
+             gives(@(s[lo..hi] === s[lo..hi])) {{ true }}"
+        );
+        let report = litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        if premise.contains("&&") {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert!(errors.contains(&"P0312"), "{text}: {errors:?}");
+        }
+    }
+}
+
+#[test]
+fn exchanged_slice_models_are_rejected() {
+    let report = proverb_testkit::litmus::report(
+        r#"
+fn wrong<T: ?Discard>(s: &[T], mid: usize) -> (a: &[T], b: &[T])
+    needs(@(mid <= s.len()))
+    gives(@(a === s[mid..]), @(b === s[..mid]))
+{
+    (s[..mid], s[mid..])
+}
+"#,
+    );
+    assert!(report.all().any(|e| e.code == "P0312"));
 }
