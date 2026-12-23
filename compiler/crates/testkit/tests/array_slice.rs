@@ -1074,3 +1074,33 @@ fn main() -> u32 {
         false,
     );
 }
+
+#[test]
+fn a_range_is_borrowed_beside_a_held_or_moved_part_of_its_parent() {
+    // the length of `p.x[1..3]` is known only where `p` can be read whole,
+    // and the borrow itself never needs that
+    for text in [
+        "fn f(p: &mut P) -> usize { let y = &mut p.y; let k = n(&p.x[1..3]); y.k = 3; k }",
+        "fn f(p: &mut P) -> usize {
+             match &mut p.z { Some(z) => { z = 3; n(&p.x[1..3]) }, None => 0 }
+         }",
+        "fn f(p: P) -> usize { let _y = p.y; n(&p.x[1..3]) }",
+        "fn at(q: &mut Q) -> (k: &mut u32) { q.k }
+         fn f(p: &mut P) -> usize {
+             let k = &mut at(&mut p.y);
+             let r = n(&p.x[1..3]);
+             k = 3;
+             r
+         }",
+    ] {
+        let text = format!(
+            "struct Q {{ k: u32 }}
+             struct P {{ x: [u32; 4], y: Q, z: Option<u32> }}
+             fn n(s: &[u32]) -> usize {{ s.len() }}
+             {text}"
+        );
+        let report = proverb_testkit::litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(errors.is_empty(), "{text}: {errors:?}");
+    }
+}

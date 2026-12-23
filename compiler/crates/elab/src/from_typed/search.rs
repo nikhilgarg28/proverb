@@ -410,21 +410,33 @@ impl c::check::Search for ProofSearch {
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         value: &c::Tm,
-    ) -> Option<(c::Tm, c::Tm)> {
+    ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
         let l = visible(l);
         match st.tm_view(*value) {
             View::Hole { id } if super::holes::is_written(id) => {
                 let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
-                Some((c::tree::id(st, &prop), c::tree::id(st, &proof)))
+                let proof = c::tree::id(st, &proof);
+                Some((c::tree::id(st, &prop), vec![(id, proof)]))
             }
             View::Hole { .. } => None,
             View::Var { x } => {
                 let ty = c::kernel::lookup(l.iter(), st.name(x))?;
-                Some((prop_id(ty)?, *value))
+                Some((prop_id(ty)?, vec![]))
             }
             _ => {
-                let (prop, sort) = context.kernel.type_of(st, &l, value)?;
-                (sort == 0).then_some((prop, *value))
+                let mut fills = vec![];
+                let mut value = *value;
+                if !value.holes(st).is_empty() {
+                    let t = c::tree::tree(st, value);
+                    for (i, f) in
+                        complete_holes(self, context.kernel, st, &l, &t, &c::LogicalTy::None)?
+                    {
+                        fills.push((i, c::tree::id(st, &f)));
+                    }
+                    value = value.fill(st, &fills);
+                }
+                let (prop, sort) = context.kernel.type_of(st, &l, &value)?;
+                (sort == 0).then_some((prop, fills))
             }
         }
     }
@@ -527,20 +539,17 @@ fn proofs(
             let goal = ty.fill(fills);
             proofs(search, k, st, l, &goal, depth, fills)?;
             let goal = goal.fill(fills);
-            if !goal.holes().is_empty() {
-                return None;
-            }
-            let goal = prop(st, &goal);
-            // what the search proposes is checked before it is taken
-            let p = search.solution(id, k, st, l, &goal)?;
-            if !has_type(k, st, l, &p, &goal) {
-                return None;
-            }
-            fills.push((id, p));
-            Some(())
+            proof(search, k, st, l, id, &goal, fills)
         }
         c::TmTree::App { f, a } => {
             proofs(search, k, st, l, f, depth, fills)?;
+            if let c::TmTree::Hole { id } = **a {
+                if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
+                    return Some(());
+                }
+                let goal = super::holes::premise(k, st, l, &f.fill(fills))?;
+                return proof(search, k, st, l, id, &goal, fills);
+            }
             proofs(search, k, st, l, a, depth, fills)
         }
         c::TmTree::LetE { ty, value, body } => {
@@ -554,6 +563,29 @@ fn proofs(
         }
         _ => Some(()),
     }
+}
+
+/// The search's proof of the hole `id` at `goal`, added to `fills`.
+fn proof(
+    search: &ProofSearch,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    id: u32,
+    goal: &c::TmTree,
+    fills: &mut Vec<(u32, c::TmTree)>,
+) -> Option<()> {
+    if !goal.holes().is_empty() {
+        return None;
+    }
+    let goal = prop(st, goal);
+    // what the search proposes is checked before it is taken
+    let p = search.solution(id, k, st, l, &goal)?;
+    if !has_type(k, st, l, &p, &goal) {
+        return None;
+    }
+    fills.push((id, p));
+    Some(())
 }
 
 /// The newest fact in `l` whose type converts to `a`.

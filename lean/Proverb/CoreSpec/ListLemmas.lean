@@ -129,6 +129,40 @@ theorem range_le (T : Type) (lo hi : Nat) (l : PList T) :
     Nat.le (length (drop lo (take hi l))) hi :=
   le_trans _ _ _ (drop_le lo (take hi l)) (take_le l hi)
 
+/-- `length (take n l) = n` where `l` has as many. -/
+theorem length_take {T : Type} (l : PList T) :
+    (n : Nat) → Nat.le n (length l) → length (take n l) = n := by
+  induction l with
+  | Nil =>
+    intro n h
+    cases n with
+    | zero => exact Eq.refl _
+    | succ j => exact (not_succ_le_zero' j h).elim
+  | Cons x r ih =>
+    intro n h
+    cases n with
+    | zero => exact Eq.refl _
+    | succ j => exact congrArg (fun n => Nat.add n 1) (ih j (le_of_succ_le_succ' _ _ h))
+
+/-- `length (drop n l) + n = length l` where `l` has `n`. -/
+theorem length_drop {T : Type} (n : Nat) :
+    (l : PList T) → Nat.le n (length l) → Nat.add (length (drop n l)) n = length l := by
+  induction n with
+  | zero => intro l _; exact Eq.refl _
+  | succ k ih =>
+    intro l h
+    cases l with
+    | Nil => exact (not_succ_le_zero' k h).elim
+    | Cons x r => exact congrArg (fun n => Nat.add n 1) (ih r (le_of_succ_le_succ' _ _ h))
+
+/-- The range `lo..hi` of a list of length `n` is `hi - lo` long, as the
+bounds proof of a range place gives it: a fact of every range borrowed. -/
+theorem length_range (T : Type) (l : PList T) (lo hi n : Nat)
+    (h : And (Nat.le lo hi) (Nat.le hi n)) (e : length l = n) :
+    Nat.add (length (drop lo (take hi l))) lo = hi :=
+  have k : length (take hi l) = hi := length_take l hi (Eq.rec (motive := fun m _ => Nat.le hi m) h.right e.symm)
+  (length_drop lo (take hi l) (Eq.rec (motive := fun m _ => Nat.le lo m) h.left k.symm)).trans k
+
 /-- `i < n` and `length l = n` give `i < length l`: an index in an array's
 bounds is in its list's. -/
 theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n) (e : length l = n) :
@@ -140,7 +174,9 @@ theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
   "List.overwrite", overwrite; "List.length_overwrite", length_overwrite;
   "List.splice", splice; "List.splice_keeps", splice_keeps;
-  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt]
+  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le;
+  "List.length_take", length_take; "List.length_drop", length_drop; "List.length_range", length_range;
+  "List.index_lt", index_lt]
 
 /-- The exported operations and lemmas, each after the library constants
 it uses. -/

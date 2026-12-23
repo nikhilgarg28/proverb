@@ -440,15 +440,16 @@ pub trait Search: Sync {
         None
     }
 
-    /// The proposition of a `let` that elaboration leaves a hole for, and
-    /// the proof of it that `value`, the term it binds, stands for.
+    /// The proposition of a `let` that elaboration leaves a hole for, read
+    /// from `value`, the term it binds, and the proofs of the holes of
+    /// `value` found on the way.
     fn stated(
         &self,
         _context: SearchContext<'_, '_>,
         _st: &mut Store,
         _l: &[(String, LogicalTy)],
         _value: &Tm,
-    ) -> Option<(Tm, Tm)> {
+    ) -> Option<(Tm, Vec<(u32, Tm)>)> {
         None
     }
 
@@ -698,18 +699,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     /// The type of a `let` of `value`, with the proposition elaboration left
-    /// a hole for filled by the search ([`Search::stated`]), and `value`
-    /// too where it is a hole. The caller checks the value at the type.
-    fn stated_here(&mut self, s: &State, ty: LogicalTy, value: &Tm) -> Chk<LogicalTy> {
+    /// a hole for filled by the search ([`Search::stated`]), and the holes
+    /// of `value` too. The caller checks the value at the type.
+    fn stated_here(&mut self, s: &State, ty: &LogicalTy, value: &Tm) -> Chk<LogicalTy> {
         let LogicalTy::Ty { r#type } = ty else {
-            return Ok(ty);
+            return Ok(ty.clone());
         };
-        let View::Hole { id } = self.st.tm_view(r#type) else {
-            return Ok(ty);
+        let View::Hole { id } = self.st.tm_view(*r#type) else {
+            return Ok(ty.clone());
         };
         let prop = match self.fills.iter().find(|(i, _)| *i == id) {
             Some((_, prop)) => *prop,
             None => {
+                let mut open = r#type.holes(self.st);
+                open.extend(value.holes(self.st));
+                let vs = self.nows_here(s, open)?;
+                let value = value.fill(self.st, &vs);
                 let context = SearchContext {
                     hole: Some(id),
                     kernel: self.k,
@@ -717,8 +722,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let found = self
                     .search
-                    .and_then(|f| f.stated(context, self.st, &s.logic, value));
-                let Some((prop, proof)) = found else {
+                    .and_then(|f| f.stated(context, self.st, &s.logic, &value));
+                let Some((prop, proofs)) = found else {
                     fail!(
                         Rule::ElabHole,
                         Cause::BindingType,
@@ -726,9 +731,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                 };
                 self.fills.push((id, prop));
-                if let View::Hole { id } = self.st.tm_view(*value) {
-                    self.fills.push((id, proof));
-                }
+                self.fills.extend(proofs);
                 prop
             }
         };
@@ -3844,8 +3847,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::SyntaxStatements,
                     "the name {x} is not fresh"
                 );
-                let ty = self.ty_here(&s, ty)?;
                 let ty = self.stated_here(&s, ty, value)?;
+                let ty = self.ty_here(&s, &ty)?;
                 let value = self.term_here(&s, value, &ty)?;
                 need!(
                     k.has_type(self.st, &s.logic, &value, &ty),
