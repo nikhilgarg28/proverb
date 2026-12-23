@@ -4,6 +4,7 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
 use proverb_types::typed_out;
@@ -266,13 +267,14 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
 /// (`core.syntax.decls`). `threads` workers elaborate and check bodies
-/// (0 uses every core). The library does not depend on how many.
+/// (0 uses every core). The library does not depend on how many. The
+/// admitted logic is for [`c::Program::stored_library`].
 pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     threads: usize,
-) -> Result<(c::Program, Env), String> {
+) -> Result<(c::Program, Env, CheckedLogicEnv), String> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
@@ -281,7 +283,7 @@ pub fn std_library(
         let source = f.source();
         proverb_syntax::render_text(&source, &diagnostic)
     };
-    let (program, origins) = elaborate_program_over(
+    let (program, origins, logic) = elaborate_program_over(
         st,
         &env,
         &std,
@@ -299,16 +301,17 @@ pub fn std_library(
     })?;
     let mut program = program.after(c::prelude());
     let search = crate::from_typed::FactSearch;
-    c::check::check_and_fill(st, &mut program, &search, None, threads).map_err(|e| {
-        let detail = crate::diagnostics::rejection(&e, &origins, |file| {
-            let f = resolved.world.files.get(file as usize)?;
-            Some((&f.parsed.tree, &f.text))
-        })
-        .map(render)
-        .unwrap_or_else(|_| e.to_string());
-        format!("the standard library does not check: {detail}")
-    })?;
-    Ok((program, env))
+    let logic = c::check::check_and_fill_library(st, &mut program, &search, threads, logic)
+        .map_err(|e| {
+            let detail = crate::diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            })
+            .map(render)
+            .unwrap_or_else(|_| e.to_string());
+            format!("the standard library does not check: {detail}")
+        })?;
+    Ok((program, env, logic))
 }
 
 /// [`chapter13_program`] against the library and view made by

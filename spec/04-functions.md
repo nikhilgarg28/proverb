@@ -27,6 +27,49 @@ A function may return a logical value beside runtime ones, as in
 block, may mention it. This is how a function hands its caller a witness:
 the value as a result, and the proof about it in `gives`.
 
+A result list of several names is one dependent tuple
+([types.tuple.dependent](81-proposed-dependent-tuples.md)): a later
+result's type, and every `gives` entry, may name an earlier result. This
+holds in every function, trusted or with a body, in `std` or not, and for
+a result of any logical type, including an opaque one such as `Lifetime`
+and an associated type such as `Self::Key`. So a body returns the whole
+tuple, each part checked with the earlier parts' values in place of their
+names, or ends in a call whose result is that tuple:
+
+```
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
+}
+
+fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
+    m.mint()
+}
+
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
+    (k, r)
+}
+```
+
+A caller takes the tuple apart as it does any other, `let (k, r) # alive =
+m.mint();`, and `r` and `alive` then have types that name `k`. A part it
+does not name is still a value of its own: two calls give two keys, and a
+part of one call never has the type of a part of the other.
+
+What `gives` states is about the parts of the call's result, so a caller
+that uses it takes the tuple apart at the call. The tuple may be kept whole
+or returned, and its type then says only that there is such a key. So a key
+of a `using` block may leave the block as a part of a tuple, where a value
+whose type names the key may not ([ops.using.key](06-operations.md)). The
+permission held at the key stays behind.
+
+An implementation's method has the parts its trait's declaration has, in
+the same order, each at the type the implementation gives the trait's
+associated types. Its names for them, and for its logical parameters, are
+its own, and stand for the trait's by position.
+
+A function with a logical result has no function pointer, and an accessor
+has no logical result ([fn.accessor.one](#declarations)).
+
 ## Contracts
 
 r[fn.contract]
@@ -77,8 +120,10 @@ available for later calls to find.
 
 r[fn.contract.return]
 When a function returns, each proof in `gives` is discharged as a hole and
-each permission is found by exact type. An explicit proof is attached to the
-returned expression with `#`.
+each permission is found by exact type, with each named result
+([fn.result.logical](#declarations)) replaced by the value the return
+gives for it. An explicit proof is attached to the returned expression
+with `#`.
 
 r[fn.contract.final]
 In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`
@@ -311,8 +356,9 @@ permission requires `F::Needs = ()`.
 ```
 trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }
 
-using allowed = allowed.lend();                    // Alive(k) is in the context
-let keep = move |id: &Id| allowed.contains(id);    // Needs = (Alive(k))
+using allowed.lend() as allowed {                  // Alive(k) is in the context
+    let keep = move |id: &Id| allowed.contains(id); // Needs = (Alive(k))
+}
 ```
 
 r[fn.closure.move.unnamed]

@@ -1,0 +1,17 @@
+{
+  "question": "Are two parameters that are only bound to each other's associated types fixed?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show {}\n\nstruct Wrap<T> { value: T }\nimpl<T, A: Source<Item = B>, B: Source<Item = A>> Show for Wrap<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "does not name"
+  }
+}

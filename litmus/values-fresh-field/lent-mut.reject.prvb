@@ -1,0 +1,12 @@
+//~ question: Can a field of a value that no local holds be borrowed by `&mut`?
+//~ spec: values.place.fresh
+//~ rfc: 0100
+
+struct Count { n: u32 }
+
+fn make(k: u32) -> Count { Count { n: k } }
+fn raise(n: &mut u32) { n = 4; }
+
+fn f(k: u32) {
+    raise(&mut make(k).n); //~ error[P0220]: a field of a call's result is not a place
+}
