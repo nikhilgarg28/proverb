@@ -194,6 +194,9 @@ named views, nor any Lean.
 - **Examples.** 21 of the 23 have the outcome this RFC proposes. The other
   two, `fact-after-hold` and `named-length`, need the rule for named views
   and are still refused. Seven that are refused today check.
+  `fact-after-hold` first ended its block with `sort(&mut v);`, which no
+  rule for arrays could accept: a fact made by a statement ends with its
+  block, for a slice as well. It now calls `sort` as the block's tail.
 - **What is lost.** std checks without a change. No program changed from
   accepted to refused among 107 probes and the 15 litmus files that use a
   range. The last review then wrote four programs that did, all of the kind
