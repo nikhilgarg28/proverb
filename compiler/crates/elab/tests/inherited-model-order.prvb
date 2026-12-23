@@ -1,6 +1,6 @@
 use std::logical::{PartialEquiv, Equiv};
 
-#[model(derive(PartialEquiv, Equiv))]
+#[derive(Model(derive(PartialEquiv, Equiv)))]
 struct Entry<T: ?Discard> {
     value: T,
 }

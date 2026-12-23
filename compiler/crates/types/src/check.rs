@@ -13,6 +13,7 @@ use crate::queries::ScopeEntry;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+pub(crate) mod props;
 mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
@@ -240,6 +241,8 @@ enum LoopKind {
 
 struct LoopCx<'r> {
     kind: LoopKind,
+    /// where the loop starts, for a value that a `break` takes out of it
+    start: u32,
     /// what a `break` gives: what the loop is expected to be, or what its
     /// first `break` gave
     value: Option<Exp<'r>>,
@@ -352,6 +355,9 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The type arguments of each declared proposition applied in logical
+    /// code, by the application's node.
+    pub prop_types: FastMap<u32, Vec<Ty>>,
     /// The `needs` entries and the names of proofs that nothing in the
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
@@ -381,22 +387,30 @@ pub struct BodyOpened {
 impl CallImpl {
     /// Each implementation it selects, nested ones too.
     fn collect_impls(&self, into: &mut Vec<ImplId>) {
-        if let CallImpl::Impl { id, nested, .. } = self {
-            into.push(*id);
-            for n in nested {
-                n.collect_impls(into);
+        let nested = match self {
+            CallImpl::Bound(_) => return,
+            CallImpl::Impl { id, nested, .. } => {
+                into.push(*id);
+                nested
             }
+            CallImpl::Builtin { nested, .. } => nested,
+        };
+        for n in nested {
+            n.collect_impls(into);
         }
     }
 
     /// The same, with every type mapped; `None` if one does not map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<CallImpl> {
         Some(match self {
-            CallImpl::Bound(a) => CallImpl::Bound(TraitApplication {
-                interface: a.interface,
-                receiver: f(a.receiver)?,
-                arguments: a.arguments.iter().map(|t| f(*t)).collect::<Option<_>>()?,
-            }),
+            CallImpl::Bound(a) => CallImpl::Bound(a.map_types(f)?),
+            CallImpl::Builtin { goal, nested } => CallImpl::Builtin {
+                goal: goal.map_types(f)?,
+                nested: nested
+                    .iter()
+                    .map(|c| c.map_types(f))
+                    .collect::<Option<_>>()?,
+            },
             CallImpl::Impl { id, args, nested } => CallImpl::Impl {
                 id: *id,
                 args: args.iter().map(|t| f(*t)).collect::<Option<_>>()?,
@@ -421,6 +435,17 @@ impl CallImpl {
                 receiver: a.receiver,
                 arguments: a.arguments.clone(),
             }),
+            CallImpl::Builtin { goal, nested } => CallImpl::Builtin {
+                goal: TraitApplication {
+                    interface: trait_of(goal.interface)?,
+                    receiver: goal.receiver,
+                    arguments: goal.arguments.clone(),
+                },
+                nested: nested
+                    .iter()
+                    .map(|c| c.map_names(trait_of, impl_of))
+                    .collect::<Option<_>>()?,
+            },
             CallImpl::Impl { id, args, nested } => CallImpl::Impl {
                 id: impl_of(*id)?,
                 args: args.clone(),
@@ -527,6 +552,13 @@ pub enum CallImpl {
     Impl {
         id: ImplId,
         args: Vec<Ty>,
+        nested: Vec<CallImpl>,
+    },
+    /// The implementation the compiler provides for a tuple
+    /// (`gen.scope.tuple`, `perm.fungible.builtin`): the requirement, with
+    /// what gives each component the same trait.
+    Builtin {
+        goal: TraitApplication,
         nested: Vec<CallImpl>,
     },
 }
@@ -658,12 +690,23 @@ struct Fcx<'c, 'r> {
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    /// `Body::prop_types`
+    prop_types: Vec<(u32, Vec<Ty>)>,
+    /// the declared proposition whose arms are being checked
+    declaring: Option<props::Declaring<'r>>,
+    /// what the pattern being checked takes apart, where it is written
+    matched: Option<Node<'r>>,
     lending_blocks: FastMap<u32, Span>,
-    named_scope_keys: FastMap<u32, (u32, ItemId)>,
+    /// what each name `using<k>` gives a key is as an index: the block's
+    /// `ScopedIndex` or `ScopeKey`
+    named_scope_keys: FastMap<u32, Ty>,
     lexical_block: Option<Span>,
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// the types of the parameters written without one of each proof closure
+    /// being checked (`logic.prop.forall`)
+    hypotheses: Vec<Ty>,
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
@@ -883,6 +926,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
+    fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -996,6 +1040,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             builtins: FastMap::default(),
             props: Vec::new(),
             to_nat: Vec::new(),
+            prop_types: Vec::new(),
+            declaring: None,
+            matched: None,
             lending_blocks: FastMap::default(),
             named_scope_keys: FastMap::default(),
             lexical_block: None,
@@ -1004,6 +1051,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_defaults: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
             by_operands: false,
@@ -1134,13 +1182,10 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         vis: Vis::File,
         visibility_file: imp.file,
         generics: imp.generics.clone(),
-        logical_results: Vec::new(),
-        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
-        unit_needs: Vec::new(),
         needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
@@ -1198,13 +1243,10 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         vis: Vis::File,
         visibility_file: item.file,
         generics: Vec::new(),
-        logical_results: Vec::new(),
-        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
         params: Vec::new(),
-        unit_needs: Vec::new(),
         needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
@@ -2043,27 +2085,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .generics
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
-            // a key of a type that is not opaque is never written
-            Kind::ScopeKey(_) => "_".to_string(),
             // the name `using<k>` gave the key, if it gave one
-            Kind::ScopedIndex(scope, item) => {
-                let mut named: Vec<u32> = self
-                    .named_scope_keys
-                    .iter()
-                    .filter(|(_, key)| **key == (scope, item))
-                    .map(|(token, _)| *token)
-                    .collect();
-                named.sort_unstable();
-                match named.first() {
-                    Some(&token) => self
-                        .cx
-                        .reader
-                        .node(self.file, token)
-                        .text(self.text)
-                        .to_string(),
-                    None => "the key of a `using` block".into(),
+            Kind::ScopedIndex(..) | Kind::ScopeKey(_) => self
+                .key_name(t)
+                .unwrap_or_else(|| "the key of a `using` block".into()),
+            Kind::KeyPart(key, i) => match self.kind(key) {
+                _ if let Some(name) = self.key_name(t) => name,
+                // a block's key with no name has parts with none
+                Kind::ScopeKey(_) if !self.named_scope_keys.values().any(|&k| k == key) => {
+                    "the key of a `using` block".into()
                 }
-            }
+                _ => format!("{}.{i}", self.show_at(key, level)),
+            },
             Kind::LocalIndex(decl, _) => self
                 .locals
                 .get(&decl)
@@ -2090,6 +2123,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 .fields
                                 .get(field as usize)
                                 .map(|f| f.name.clone()),
+                            Kind::Tuple(_) => Some(field.to_string()),
                             _ => None,
                         },
                     );
@@ -2498,9 +2532,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(name) = entry.child(K::Ident) else {
                 continue;
             };
-            let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
-                (mode, self.common.unit)
-            } else if entry.proof_annotation().is_some() {
+            let (mode, ty) = if entry.proof_annotation().is_some() {
                 (Mode::Val, self.mk(Kind::Proof))
             } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
                 // any other typed entry is a parameter of its type
@@ -2518,9 +2550,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: if entry.proof_annotation().is_none()
-                        && crate::items::unit_need(entry).is_none()
-                    {
+                    origin: if entry.proof_annotation().is_none() && ty != self.common.unit {
                         Origin::ContractPermission
                     } else {
                         Origin::Need
@@ -2528,6 +2558,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
+    }
+
+    /// A result is a value or a place, or a tuple all of one of them
+    /// (`fn.accessor.one`).
+    fn result_modes(&mut self, decl: Node<'r>) {
+        let Some(result) = decl.child(K::Ret) else {
+            return;
+        };
+        let parts: Vec<Node<'r>> = match (result.child(K::NamedRet), result.child(K::TupleType)) {
+            (Some(named), _) => named
+                .children()
+                .filter(|c| c.kind() == K::Param)
+                .filter_map(|p| p.children().find(|c| is_type_node(c.kind())))
+                .collect(),
+            (None, Some(tuple)) => tuple.children().filter(|c| !c.is_token()).collect(),
+            (None, None) => return,
+        };
+        let places = parts.iter().filter(|p| p.kind() == K::RefType).count();
+        if places == 0 || places == parts.len() {
+            return;
+        }
+        let Some(place) = parts.iter().find(|p| p.kind() == K::RefType) else {
+            return;
+        };
+        self.report(
+            Diagnostic::new(
+                codes::BORROW_AS_VALUE,
+                "a function returns values or places, not both",
+                place.span(),
+                "a place, beside a value",
+            )
+            .help("return the value from a second function, or the part by value"),
+        );
     }
 
     /// The logical code of the signature: each proposition, with the
@@ -2539,48 +2602,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) {
-            // each named result has its part of the signature's result type
-            // a logical result (`key: Lifetime` of a trusted std fn) is a
-            // binder of the signature, not a part of its result type
-            // a logical result of a logical associated type of the trait
-            // (`k: Self::Key`) is a value of that type in the logic; an
-            // opaque one is a binder of its index type
-            for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
-                // an opaque one is a value of its index type too, so a
-                // contract can pass it as a logical argument (`{k}`)
-                let ty = match (
-                    g.opaque_index,
-                    self.f.logical_result_tys.get(j).copied().flatten(),
-                ) {
-                    (None, Some(ty)) => ty,
-                    (Some(item), _) => {
-                        let none = self.tys.mk_list(&[]);
-                        self.mk(Kind::Adt(item, none))
-                    }
-                    (None, None) => continue,
-                };
-                let span = self.cx.reader.node(self.file, g.decl).span();
-                self.locals.insert(
-                    g.decl,
-                    Local {
-                        name: g.name.clone(),
-                        ty,
-                        mutable: false,
-                        mode: Mode::Val,
-                        span,
-                        deferred: false,
-                        origin: Origin::Result,
-                    },
-                );
-            }
-            let logical = &self.f.logical_results;
+            // each named result has its part of the signature's result type;
             // each part, named or not, keeps its position
             // (`types.tuple.dependent`)
             let names: Vec<Option<Node<'r>>> = named
                 .children()
                 .filter(|c| c.kind() == K::Param)
                 .map(|p| p.child(K::Ident))
-                .filter(|n| !n.is_some_and(|n| logical.iter().any(|g| g.decl == n.index())))
                 .collect();
             let ret = self.f.ret;
             let parts: Vec<Ty> = match self.tys.kind(ret) {
@@ -2790,14 +2818,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn value_indices(&mut self, path: Node<'r>) {
         // `@Dead(k)`: a declared proposition's arguments are logical code,
         // each of its parameter's type (`logic.prop.decl`)
-        if let Some(prop) = last_segment(path)
-            .and_then(|name| self.cx.reader.def(self.file, name.index()))
-            .and_then(|d| match d {
-                Def::Item(id) if self.cx.reader.item(id).kind == ItemKind::Prop => Some(id),
-                _ => None,
-            })
-        {
-            self.prop_arguments(path, prop);
+        let def = last_segment(path).and_then(|name| self.cx.reader.def(self.file, name.index()));
+        if let Some((prop, _)) = self.prop_of(def) {
+            let args: Vec<Node<'r>> = path
+                .child(K::ValueArgs)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token())
+                .collect();
+            self.apply_prop(path, path, prop, &args);
             return;
         }
         // the type's own errors are reported where it is lowered
@@ -2827,45 +2856,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 self.logical(|s| s.check(term, Some(&exp)));
             }
-        }
-    }
-
-    /// `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
-    /// parameter's type.
-    fn prop_arguments(&mut self, path: Node<'r>, prop: ItemId) {
-        let item = self.cx.reader.item(prop);
-        let file = item.file;
-        let decl = self.cx.reader.tree(file).node(item.node);
-        let params: Vec<(Span, Ty)> = match (
-            crate::items::prop_parameters(decl),
-            self.cx.sigs.props.get(&prop),
-        ) {
-            (Some(names), Some(tys)) => names
-                .iter()
-                .zip(tys)
-                .map(|(&(name, _), &ty)| (name.span(), ty))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let Some(args) = path.child(K::ValueArgs) else {
-            return;
-        };
-        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
-        for (i, &term) in terms.iter().enumerate() {
-            let exp = params
-                .get(i)
-                .filter(|_| params.len() == terms.len())
-                .map(|&(span, ty)| Exp {
-                    ty,
-                    why: Some(Why {
-                        file,
-                        span,
-                        reason: Reason::Param(
-                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
-                        ),
-                    }),
-                });
-            self.logical(|s| s.check(term, exp.as_ref()));
         }
     }
 
@@ -4273,8 +4263,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let found = std::mem::take(&mut self.scopes);
             scopes = found
                 .into_iter()
-                .map(|(n, e)| (n, e.map(|t| self.final_type(t))))
+                .map(|(n, e)| {
+                    let e = e.map_types(&mut |t| Some(self.final_type(t)));
+                    (n, e.expect("every type has a final form"))
+                })
                 .collect();
+            let mut selected = Vec::new();
+            for found in scopes.values().filter_map(|e| e.evidence.as_ref()) {
+                found.collect_impls(&mut selected);
+            }
+            retain_implementations(&mut implementations, selected);
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
             let locals = all
                 .into_iter()
@@ -4304,6 +4302,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
+        let prop_types: FastMap<u32, Vec<Ty>> = std::mem::take(&mut self.prop_types)
+            .into_iter()
+            .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
+            .collect();
         FnResult {
             diags: self.diags,
             locals,
@@ -4331,6 +4333,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.dedup();
                     to_nat
                 },
+                prop_types,
                 unwritten: {
                     let mut unwritten = self.unwritten;
                     unwritten.sort_unstable();
@@ -4370,9 +4373,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     continue;
                 }
                 crate::queries::Picked::Impl(id) => *id,
-                // evidence a built-in implementation gives is not
-                // represented in a call yet
-                crate::queries::Picked::Builtin => return None,
+                crate::queries::Picked::Builtin => {
+                    let goal = TraitApplication {
+                        interface: goal.interface,
+                        receiver: self.final_type(goal.receiver),
+                        arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+                    };
+                    let Kind::Tuple(parts) = self.kind(goal.receiver) else {
+                        return None;
+                    };
+                    let parts: Vec<TraitApplication> = self
+                        .tys
+                        .list(parts)
+                        .iter()
+                        .map(|&receiver| TraitApplication {
+                            interface: goal.interface,
+                            receiver,
+                            arguments: goal.arguments.clone(),
+                        })
+                        .collect();
+                    let nested = self.nested_impls((self.f.file, &[]), &[], &parts, depth)?;
+                    out.push(CallImpl::Builtin { goal, nested });
+                    continue;
+                }
             };
             let imp = &sigs.impls[id.0 as usize];
             let fresh = self.fresh_args(imp.generics.len());
@@ -4441,31 +4464,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            let nested = if own.is_empty() {
-                Vec::new()
-            } else {
-                match crate::queries::parameter_requirements(
-                    &self.cx.reader,
-                    sigs,
-                    &self.tys,
-                    &self.f,
-                    (imp.file, &imp.generics),
-                    &args,
-                    &own,
-                ) {
-                    Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
-                        self.call_impls(&own, &picked, depth + 1)?
-                    }
-                    Err(_) => {
-                        let picked = self.direct_evidence(&own, depth + 1)?;
-                        self.call_impls(&own, &picked, depth + 1)?
-                    }
-                    _ => return None,
-                }
-            };
+            let nested = self.nested_impls((imp.file, &imp.generics), &args, &own, depth)?;
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// What meets each requirement `own` of an implementation whose
+    /// parameters are `generics`, at the arguments `args`.
+    fn nested_impls(
+        &mut self,
+        generics: (FileId, &[Generic]),
+        args: &[Ty],
+        own: &[TraitApplication],
+        depth: usize,
+    ) -> Option<Vec<CallImpl>> {
+        if own.is_empty() {
+            return Some(Vec::new());
+        }
+        let picked = match crate::queries::parameter_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            &self.f,
+            generics,
+            args,
+            own,
+        ) {
+            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => picked,
+            Err(_) => self.direct_evidence(own, depth + 1)?,
+            _ => return None,
+        };
+        self.call_impls(own, &picked, depth + 1)
     }
 
     /// Evidence for `required` that needs no search: each requirement is
@@ -4697,8 +4727,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
     fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
         for c in found {
-            let CallImpl::Impl { id, args, nested } = c else {
-                continue;
+            let (id, args, nested) = match c {
+                CallImpl::Bound(_) => continue,
+                CallImpl::Builtin { nested, .. } => {
+                    self.impl_equalities(span, nested);
+                    continue;
+                }
+                CallImpl::Impl { id, args, nested } => (id, args, nested),
             };
             self.impl_equalities(span, nested);
             let imp = &self.cx.sigs.impls[id.0 as usize];
@@ -4839,6 +4874,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
+        // (`logic.prop.match.proof`)
+        if n.children().any(|c| {
+            c.kind() == K::LetStmt
+                && c.children()
+                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+        }) {
+            let tail = n.children().filter(|c| !c.is_token()).last();
+            self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
+        }
         if self.reject_escaping_index(t, n.span().start, body, n.span()) {
             t = self.error_ty();
         }
@@ -4862,6 +4907,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     f.lending_blocks.get(&key).is_some_and(|span| {
                         returning || destination <= span.start || destination >= span.end
                     })
+                }
+                Kind::KeyPart(key, _) => escapes(f, key, destination, returning),
+                // a term, by the names of keys it uses
+                Kind::ArgTerm(n) | Kind::FieldOf(n, ..) => {
+                    let mut nodes = vec![f.cx.reader.node(f.file, n)];
+                    while let Some(n) = nodes.pop() {
+                        if let Some(Def::Local(local)) = f.cx.reader.def(f.file, n.index())
+                            && let Some(&key) = f.named_scope_keys.get(&local.decl)
+                            && escapes(f, key, destination, returning)
+                        {
+                            return true;
+                        }
+                        nodes.extend(n.children());
+                    }
+                    false
                 }
                 // a projection at a block's key mentions it (`gen.assoc`)
                 Kind::Associated(_, _, args, own) => f
@@ -5060,6 +5120,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the logical checker's to find, from where the proof stands; a
     /// parameter not written with its type takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
             .into_iter()
@@ -5068,7 +5129,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => self.lower(t),
-                None => self.fresh(VarKind::Any),
+                None => {
+                    let ty = self.fresh(VarKind::Any);
+                    self.hypotheses.push(ty);
+                    ty
+                }
             };
             if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
                 self.pattern(pat, ty, Mode::Val);
@@ -5085,6 +5150,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(body, Some(&exp));
         }
+        self.hypotheses.truncate(outer);
         proof
     }
 
@@ -5169,8 +5235,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let mut keys = Vec::with_capacity(components.len());
         let mut insides = Vec::with_capacity(components.len());
+        let mut names = Vec::with_capacity(components.len());
         for &c in &components {
             let (key, inside) = self.scope_component(statement, c, components.len() > 1);
+            // as an index, a key of a type that is not opaque is the
+            // block's; `key` is then its type
+            names.push(match self.kind(key) {
+                Kind::ScopedIndex(..) => key,
+                _ => {
+                    let id = if components.len() == 1 { statement } else { c };
+                    self.mk(Kind::ScopeKey(id.index()))
+                }
+            });
             keys.push(key);
             insides.push(inside);
         }
@@ -5192,8 +5268,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .child(K::UsingKey)
             .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
         {
-            self.scope_key_names(pattern, key);
-            self.pattern(pattern, key, Mode::Val);
+            self.scope_key_names(pattern, &names);
+            let ty = self.key_type(key);
+            self.pattern(pattern, ty, Mode::Val);
         }
         if let Some(pattern) = statement.children().find(|c| is_pattern(c.kind())) {
             self.pattern(pattern, inside, Mode::Val);
@@ -5309,32 +5386,85 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a key of an opaque logical type is the block's own index
         // (`ops.using.key`); another stays the projection it is
         entry.key = match self.kind(entry.key) {
-            Kind::Adt(item, l) if self.tys.list(l).is_empty() => {
+            Kind::Adt(item, l)
+                if self.tys.list(l).is_empty()
+                    && crate::items::opaque_type(&self.cx.reader, item) =>
+            {
                 self.mk(Kind::ScopedIndex(id, item))
             }
             _ => entry.key,
         };
         let bound = (entry.key, entry.inside);
+        entry.evidence = self.scope_evidence(receiver, entry.exclusive);
         self.scopes.push((id, entry));
         bound
     }
 
+    /// What makes `receiver` a scope, or an exclusive one.
+    fn scope_evidence(&mut self, receiver: Ty, exclusive: bool) -> Option<CallImpl> {
+        let item = if exclusive { "scope_mut" } else { "scope" };
+        let goal = TraitApplication {
+            interface: self.cx.reader.resolved().world.lang_item(item)?,
+            receiver,
+            arguments: Vec::new(),
+        };
+        self.nested_impls((self.f.file, &[]), &[], &[goal], 0)?
+            .pop()
+    }
+
+    /// The type of a value that is the key `key`: of an opaque key, which
+    /// stands for itself in types, the logical type it is of.
+    fn key_type(&mut self, key: Ty) -> Ty {
+        match self.kind(key) {
+            Kind::ScopedIndex(_, item) => {
+                let none = self.tys.mk_list(&[]);
+                self.mk(Kind::Adt(item, none))
+            }
+            Kind::Tuple(l) => {
+                let parts: Vec<Ty> = self.tys.list(l).to_vec();
+                let parts: Vec<Ty> = parts.into_iter().map(|k| self.key_type(k)).collect();
+                let l = self.tys.mk_list(&parts);
+                self.mk(Kind::Tuple(l))
+            }
+            _ => key,
+        }
+    }
+
+    /// The first name `<K>` gives the key, or the part of one, `key`.
+    fn key_name(&self, key: Ty) -> Option<String> {
+        let (&token, _) = (self.named_scope_keys.iter())
+            .filter(|&(_, k)| *k == key)
+            .min_by_key(|&(token, _)| *token)?;
+        let node = self.cx.reader.node(self.file, token);
+        Some(node.text(self.text).to_string())
+    }
+
     /// The names `<K>` gives the keys, for the types written in the block.
-    fn scope_key_names(&mut self, pattern: Node<'r>, key: Ty) {
-        match (pattern.kind(), self.kind(key)) {
-            (K::IdentPat, Kind::ScopedIndex(scope, item)) => {
+    fn scope_key_names(&mut self, pattern: Node<'r>, keys: &[Ty]) {
+        match (pattern.kind(), keys) {
+            (K::IdentPat, &[key]) => {
                 if let Some(token) = pattern.child(K::Ident) {
-                    self.named_scope_keys.insert(token.index(), (scope, item));
+                    self.named_scope_keys.insert(token.index(), key);
                 }
             }
-            (K::TuplePat, Kind::Tuple(l)) => {
-                let parts = self.tys.list(l).to_vec();
-                let subs: Vec<Node<'r>> = pattern
-                    .children()
+            (K::ParenPat, _) => {
+                for p in pattern.children().filter(|c| is_pattern(c.kind())) {
+                    self.scope_key_names(p, keys);
+                }
+            }
+            (K::TuplePat, _) => {
+                let subs: Vec<_> = (pattern.children())
                     .filter(|c| is_pattern(c.kind()))
                     .collect();
-                for (p, k) in subs.into_iter().zip(parts) {
-                    self.scope_key_names(p, k);
+                // of one scope, the parts of its key
+                let parts: Vec<Ty> = match *keys {
+                    [key] => (0..subs.len() as u32)
+                        .map(|i| self.mk(Kind::KeyPart(key, i)))
+                        .collect(),
+                    _ => keys.to_vec(),
+                };
+                for (p, key) in subs.into_iter().zip(parts) {
+                    self.scope_key_names(p, &[key]);
                 }
             }
             _ => {}
@@ -5467,7 +5597,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         if let Some(p) = pat {
+            let of = std::mem::replace(&mut self.matched, init);
             self.pattern(p, ty, mode);
+            self.matched = of;
             if mode != Mode::Val
                 && let Some(name) = p.child(K::Ident)
                 && let Some(local) = self.locals.get_mut(&name.index())
@@ -5623,7 +5755,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some((position, name, ty))
             })
             .collect::<Vec<_>>();
+        // a result the entry's type names is what the binding calls it
+        // (`fn.result.logical`)
+        let names = self.bound_results(list, crate::items::result_names(declaration).len());
         for (position, name, ty) in locals {
+            let ty = ty.map(|ty| self.tys.open_tuple(&[ty], &names)[0]);
             self.call_output_names
                 .entry(call.index())
                 .or_default()
@@ -5638,6 +5774,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.origin = Origin::ContractPermission;
             }
         }
+    }
+
+    /// The `count` named results of the call that the binding around `list`
+    /// takes as logical type arguments: the names the pattern that takes the result binds them
+    /// to, and each other one left to inference.
+    fn bound_results(&mut self, list: Node<'r>, count: usize) -> Vec<Ty> {
+        let pattern = list
+            .parent()
+            .and_then(|binding| binding.children().find(|c| is_pattern(c.kind())));
+        let parts: Vec<Node<'r>> = match pattern {
+            Some(p) if p.kind() == K::TuplePat && count > 1 => {
+                p.children().filter(|c| is_pattern(c.kind())).collect()
+            }
+            Some(p) => vec![p],
+            None => Vec::new(),
+        };
+        (0..count)
+            .map(|i| match parts.get(i) {
+                Some(p) if parts.len() == count => self.named_part(*p),
+                _ => self.fresh(VarKind::Any),
+            })
+            .collect()
     }
 
     /// `let y # (a, b) = f(x);` with more names than `f`, the `owner`, gives
@@ -6224,6 +6382,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.result = result;
                 self.block(body, exp, false)
             }
+            K::WithPerms
+                if let Some(at) = self.return_tails.iter().position(|&t| t == n.index()) =>
+            {
+                // `v # (p)` returning `v`: the entries of the function's
+                // `gives` (`fn.contract.return`)
+                self.return_tails.swap_remove(at);
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, exp),
+                    None => self.unknown(),
+                };
+                self.return_entries(n);
+                t
+            }
+            K::WithPerms
+                if let Some(at) = self.exit_tails.iter().position(|t| t.0 == n.index()) =>
+            {
+                // `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
+                let (_, gives) = self.exit_tails.swap_remove(at);
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, exp),
+                    None => self.unknown(),
+                };
+                self.exit_entries(n, gives, "`else` block");
+                t
+            }
             K::IfExpr => self.if_expr(n, exp, result),
             K::LetExpr => self.let_link(n, exp),
             K::MatchExpr => self.match_expr(n, exp, result),
@@ -6741,8 +6924,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     Some(_) => {
                         let prev = self.loops.last().and_then(|l| l.value.clone());
+                        let start = self.loops.last().map_or(0, |l| l.start);
                         let ty = match (value, &prev) {
-                            (Some(v), _) => self.check(v, prev.as_ref()),
+                            (Some(v), _) => {
+                                let ty = self.check(v, prev.as_ref());
+                                if self.reject_escaping_index(ty, start, false, v.span()) {
+                                    self.error_ty()
+                                } else {
+                                    ty
+                                }
+                            }
                             (None, Some(exp)) => {
                                 let unit = self.unit();
                                 self.expect(n, unit, Some(exp));
@@ -6776,12 +6967,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `abort!()` calls std's `abort`, whose `needs` is the
             // caller's `&Abort` (`ops.abort`)
             K::AbortExpr => {
-                if let Some(id) = self.cx.reader.std().lang_item("abort")
-                    && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
-                {
-                    self.calls.push((n.index(), fid, Vec::new()));
-                }
+                self.calls_abort(n);
                 self.never()
+            }
+            // `assert!(c)` is `if c {} else { abort!() }`, so what follows
+            // knows what the condition came to (`builtin.assert`)
+            K::AssertExpr if !self.logic && exprs(n).len() == 1 => {
+                let why = Reason::Said("the condition of `assert!` is a `bool`");
+                let cexp = Exp {
+                    ty: self.bool(),
+                    why: self.why(n.span(), why),
+                };
+                self.check(exprs(n)[0], Some(&cexp));
+                self.calls_abort(n);
+                self.unit()
             }
             K::ReturnExpr => {
                 let f = self.sig;
@@ -6826,32 +7025,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 self.error_ty()
             }
-            K::WithPerms
-                if let Some(at) = self.exit_tails.iter().position(|t| t.0 == n.index()) =>
-            {
-                // `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
-                let (_, gives) = self.exit_tails.swap_remove(at);
-                let t = match first_expr(n) {
-                    Some(e) => self.check(e, None),
-                    None => self.unknown(),
-                };
-                self.exit_entries(n, gives, "`else` block");
-                t
-            }
             K::TryExpr => self.try_expr(n, None),
             K::TryBlockExpr => self.try_block(n, None),
-            K::WithPerms | K::WitnessExpr => {
+            K::WitnessExpr => self.build_proof(n),
+            K::WithPerms => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
-                    let was = std::mem::replace(
-                        &mut self.contract_call,
-                        (n.kind() == K::WithPerms).then_some((e.index(), n)),
-                    );
+                    let was = self.contract_call.replace((e.index(), n));
                     let t = self.check(e, None);
                     self.contract_call = was;
-                    if n.kind() == K::WithPerms
-                        && let Some((_, target, types)) =
-                            self.calls.last().filter(|c| c.0 == e.index())
+                    if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
                         if !signature.needs.is_empty() {
@@ -7137,6 +7320,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let expected = exp.is_some();
         self.loops.push(LoopCx {
             kind,
+            start: n.span().start,
             value: exp.cloned(),
             breaks: false,
             gives,
@@ -7520,6 +7704,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.function_address(n);
                         self.unknown()
                     }
+                    // a declared proposition with no arguments
+                    ItemKind::Prop if self.cx.sigs.props.contains_key(&id) => {
+                        self.apply_prop(n, n, id, &[]);
+                        self.mk(Kind::Prop)
+                    }
                     // a logical item
                     ItemKind::Perm | ItemKind::Prop => self.unknown(),
                     // a tuple struct's constructor as a function
@@ -7722,14 +7911,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some(expected) = f.generics[offset + i].opaque_index {
                 let binding = index_binding(&self.cx.reader, self.file, given);
                 // Preserve the local value's declaration for type inference.
-                // Elaboration must supply the checked value at the call.
+                // Elaboration must supply the checked value at the call. A
+                // name of a block's key is that key (`ops.using.key`).
                 arguments[offset + i] = if let Some(decl) = binding
+                    && !self.named_scope_keys.contains_key(&decl)
                     && self.locals.get(&decl).is_some_and(|local| {
                         !local.mutable
                             && !local.deferred
                             && matches!(self.kind(local.ty), Kind::Adt(item, _) if item == expected)
                     }) {
-                    self.mk(Kind::LocalIndex(decl, expected))
+                    self.mk(Kind::LocalTerm(decl))
                 } else {
                     self.type_lowerer()
                         .index_argument_with_binding(given, expected, binding)
@@ -8006,6 +8197,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    // `P(e, ..)`: a declared proposition at its arguments
+                    (ItemKind::Prop, _) if self.cx.sigs.props.contains_key(&id) => {
+                        self.apply_prop(n, callee, id, &args);
+                        self.mk(Kind::Prop)
+                    }
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
@@ -8708,15 +8904,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
         let t = self.check(callee, None);
+        // a parameter of a proof closure, written without its type, is a
+        // hypothesis where it is applied: a function would need its type
+        if self.logic
+            && matches!(self.kind(t), Kind::Var(_))
+            && self
+                .hypotheses
+                .iter()
+                .any(|&h| self.shallow(h) == self.shallow(t))
+        {
+            let proof = self.mk(Kind::Proof);
+            self.unify(t, proof);
+        }
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
-        if self.tys.kind(t) == Kind::Proof {
+        if self.kind(t) == Kind::Proof {
             // each argument is a term, its type as found: a number nothing
             // fixes is a `Nat` (`types.logical`)
-            // `_` is a proof, of a premise (`logic.hole`)
+            // `_` is a proof, of a premise (`logic.hole`), and so is a
+            // closure that is no function of the logic
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                if a.kind() == K::Hole {
+                if a.kind() == K::Hole || proves(*a) {
                     let proof = self.mk(Kind::Proof);
                     let exp = Exp {
                         ty: proof,
@@ -9172,12 +9381,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
-        if self.cx.locals
-            || self.logic
-            || !f.generics.is_empty()
-            || self.f.ret_mode != Mode::Val
-            || !f.unit_needs.is_empty()
-        {
+        if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -9494,6 +9698,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 return self.mk(Kind::Param(i as u32));
             }
+            // a name `using<k>` gave the block's key is that key
+            if let Some(&key) = self.named_scope_keys.get(&decl) {
+                return key;
+            }
             if self.locals.contains_key(&decl) {
                 return self.mk(Kind::LocalTerm(decl));
             }
@@ -9529,8 +9737,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 tys.list(l).iter().any(|&t| Self::mentions(tys, t, named))
             }
+            Kind::Associated(_, _, args, own) => [args, own]
+                .into_iter()
+                .flat_map(|l| tys.list(l))
+                .any(|&t| Self::mentions(tys, t, named)),
             Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => Self::mentions(tys, e, named),
             _ => false,
+        }
+    }
+
+    /// What part `p` of a tuple pattern is in the types of the parts after
+    /// it: the local it binds, or for `_` that part, which has no name.
+    fn named_part(&mut self, p: Node<'r>) -> Ty {
+        match (p.kind(), p.child(K::Ident)) {
+            (K::IdentPat, Some(name)) => self.mk(Kind::LocalTerm(name.index())),
+            (K::WildPat, _) => self.mk(Kind::LocalTerm(p.index())),
+            _ => self.fresh(VarKind::Any),
         }
     }
 
@@ -9539,7 +9761,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let mut fixed = Vec::new();
             for (i, (parameter, &ty)) in f.generics.iter().zip(types).enumerate() {
                 if parameter.opaque_index.is_some()
-                    && matches!(self.kind(ty), Kind::Param(_) | Kind::ScopedIndex(..))
+                    && matches!(
+                        self.kind(ty),
+                        Kind::Param(_) | Kind::ScopedIndex(..) | Kind::LocalTerm(_)
+                    )
                 {
                     fixed.push(i);
                 }
@@ -9598,18 +9823,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 arg,
                 &f.name,
                 (label, Mode::Val, proof, entry.span, f.file),
-            );
-        }
-        for need in &f.unit_needs {
-            let Some(arg) = arguments[need.position] else {
-                continue;
-            };
-            let entry = &f.needs[need.position];
-            let label = entry.label.as_deref().unwrap_or("()");
-            self.check_parameter_argument(
-                arg,
-                &f.name,
-                (label, need.mode, self.common.unit, entry.span, f.file),
             );
         }
         for need in f
@@ -10723,12 +10936,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let parts = self.tys.list(l).to_vec();
                 match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
                     // a component an earlier one's value is written in
-                    // (`types.tuple.dependent`): that value has no name
-                    // here, so it is left to inference; Core checks the
-                    // read with the earlier components substituted
+                    // (`types.tuple.dependent`): that component of this
+                    // value
                     Some(&t) if Self::mentions(&self.tys, t, Named::Component) => {
-                        let values: Vec<Ty> =
-                            parts.iter().map(|_| self.fresh(VarKind::Any)).collect();
+                        let mut values = Vec::with_capacity(parts.len());
+                        for (j, &part) in parts.iter().enumerate() {
+                            let ty = self.tys.open_tuple(&[part], &values)[0];
+                            values.push(self.mk(Kind::FieldOf(base.index(), j as u32, ty)));
+                        }
                         self.tys.open_tuple(&[t], &values)[0]
                     }
                     Some(t) => *t,
@@ -11150,6 +11365,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..)
             | Kind::ScopeKey(_)
+            | Kind::KeyPart(..)
             | Kind::LocalIndex(..)
             | Kind::Numeral(_)
             | Kind::ValueParam(_)
@@ -12239,6 +12455,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     out.push((t, g.kind != crate::items::GenericKind::Logical));
                 }
             }
+            Kind::KeyPart(key, _) => self.open_names(key, out),
             Kind::ScopedIndex(..) | Kind::ScopeKey(_) | Kind::LocalIndex(..) => {
                 if !out.iter().any(|(n, _)| *n == t) {
                     out.push((t, false));
@@ -12275,26 +12492,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// A logical name as the program writes it: a scope's key by the
-    /// name its `using` gives it.
-    fn index_name(&mut self, t: Ty) -> String {
-        if let Kind::ScopedIndex(key, _) = self.kind(t)
-            && let Some(decl) = self
-                .named_scope_keys
-                .iter()
-                .find(|(_, (k, _))| *k == key)
-                .map(|(d, _)| *d)
-        {
-            return self
-                .cx
-                .reader
-                .node(self.file, decl)
-                .text(self.text)
-                .to_string();
-        }
-        self.show(t)
-    }
-
     /// What a witness may hide (`gen.any.closed`, `gen.any.keys`): a type
     /// witness mentions no open type parameter, and every open logical
     /// name it mentions is mentioned by the trait value type; a logical
@@ -12315,7 +12512,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.open_names(w, &mut open);
             if matches!(self.kind(h), Kind::HiddenValue(_)) {
                 if !open.is_empty() {
-                    let shown = self.index_name(w);
+                    let shown = self.show(w);
                     self.report(
                         Diagnostic::new(
                             codes::GENERIC_REQUIREMENT,
@@ -12354,7 +12551,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if visible.contains(&(k, false)) {
                     continue;
                 }
-                let (shown, key, any_shown) = (self.show(w), self.index_name(k), self.show(any));
+                let (shown, key, any_shown) = (self.show(w), self.show(k), self.show(any));
                 self.report(
                     Diagnostic::new(
                         codes::GENERIC_REQUIREMENT,
@@ -12384,11 +12581,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             };
             let shown = if open.len() == 1 && p == self.final_type(a) {
-                self.index_name(p)
+                self.show(p)
             } else {
                 self.show(a)
             };
-            let param = self.index_name(p);
+            let param = self.show(p);
             let d = Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
                 format!(
@@ -12692,6 +12889,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Record that `n` calls std's `abort`.
+    fn calls_abort(&mut self, n: Node<'r>) {
+        if let Some(id) = self.cx.reader.std().lang_item("abort")
+            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+        {
+            self.calls.push((n.index(), fid, Vec::new()));
+        }
+    }
+
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
         let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
@@ -12844,7 +13050,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let pat = arm.children().find(|c| is_pattern(c.kind()));
             if let Some(p) = pat {
                 let outer = self.arm_scope.replace(arm.span());
+                let of = std::mem::replace(&mut self.matched, scrut);
                 self.pattern(p, sty, mode);
+                self.matched = of;
                 self.arm_scope = outer;
             }
             // `h: p =>` (`ops.match.named`)
@@ -12893,6 +13101,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 result = Some((t, self.why(body.span(), Reason::FirstArm)));
             }
             self.end_opened(arm.span(), t, body.span());
+            if pat.is_some_and(|p| self.takes_proof(p)) {
+                self.proof_gives_value(body.span(), t);
+            }
             out = Some(match out {
                 None => t,
                 Some(o) => self.join(o, t),
@@ -12947,6 +13158,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.cx.locals {
             self.pats.push((p.index(), ty));
         }
+        if matches!(
+            p.kind(),
+            K::WitnessPat | K::BindPat | K::TupleStructPat | K::PathPat
+        ) && self.proof_pattern(p, ty)
+        {
+            return;
+        }
         let shown = |s: &mut Self, t: Ty| s.show(t);
         match p.kind() {
             K::WildPat | K::RestPat => {}
@@ -12997,15 +13215,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // (`types.tuple.dependent`)
                 let ty = self.shallow(ty);
                 let ty = if Self::mentions(&self.tys, ty, Named::Component) {
-                    let values: Vec<Ty> = subs
-                        .iter()
-                        .map(|s| match s.child(K::Ident) {
-                            Some(name) if s.kind() == K::IdentPat => {
-                                self.mk(Kind::LocalTerm(name.index()))
-                            }
-                            _ => self.fresh(VarKind::Any),
-                        })
-                        .collect();
+                    let values: Vec<Ty> = subs.iter().map(|s| self.named_part(*s)).collect();
                     self.tys.subst_components(ty, &values)
                 } else {
                     ty
@@ -13109,12 +13319,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         }
-        // a constructor of a proposition, then the proof's name
+        // a pattern of an arm of a proposition is taken apart by
+        // `proof_pattern`; anything else is not a name to bind
         self.pattern(first, ty, mode);
-        if let Some(h) = subs.get(1).and_then(|s| s.child(K::Ident)) {
-            let proof = self.mk(Kind::Proof);
-            self.bind(h, proof, false, Mode::Val);
-        }
     }
 
     /// `a..=b` and the other ranges (`ops.pat.range`): integers or
@@ -13555,6 +13762,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("returns a place, not a value")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
             Some("has a logical or const parameter, which a pointer cannot leave open")
+        } else if Self::mentions(&self.tys, f.ret, Named::Component)
+            || decl
+                .child(K::Ret)
+                .and_then(|r| r.child(K::NamedRet))
+                .is_some_and(|named| {
+                    let parts: Vec<_> = (named.children())
+                        .filter(|c| c.kind() == K::Param)
+                        .collect();
+                    parts.len() > 1
+                        && parts.iter().any(|p| {
+                            p.children()
+                                .find(|c| is_type_node(c.kind()))
+                                .is_some_and(|ty| {
+                                    crate::items::logical_type_node(&self.cx.reader, f.file, ty)
+                                })
+                        })
+                })
+        {
+            Some("names a logical result, which a pointer has no place for")
         } else {
             None
         };
@@ -13717,7 +13943,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut carried = Vec::new();
         self.open_names(o.any, &mut carried);
         if let Some(&(k, _)) = carried.iter().find(|n| !visible.contains(n)) {
-            let (key, from) = (self.index_name(k), self.show(o.any));
+            let (key, from) = (self.show(k), self.show(o.any));
             self.report(
                 Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
@@ -13920,8 +14146,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return;
             }
         };
-        let exp = Exp { ty, why: None };
-        self.expect(p, made, Some(&exp));
+        // a pattern takes the value apart as it is: unlike an expression, no
+        // value here is read as its model
+        if !self.unify(made, ty) {
+            self.mismatch(p, &Exp { ty, why: None }, made);
+        }
         let rest = subs.iter().any(|s| s.kind() == K::RestPat);
         let named = subs.len() - usize::from(rest);
         let tuple_struct = matches!(def, Some(Def::Item(_)));
@@ -14224,4 +14453,20 @@ fn unparen(mut e: Node<'_>) -> Node<'_> {
         e = inner;
     }
     e
+}
+
+/// Whether the closure `n`, where nothing says what is expected, is a proof
+/// of a `forall` or an implication: a function of the logic there has each
+/// parameter written with its type, and takes no proof.
+fn proves(n: Node<'_>) -> bool {
+    n.kind() == K::ClosureExpr
+        && n.child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+            .any(|p| {
+                p.children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .is_none_or(|t| t.kind() == K::ProofType)
+            })
 }

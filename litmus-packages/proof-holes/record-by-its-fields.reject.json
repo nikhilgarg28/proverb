@@ -1,0 +1,16 @@
+{
+  "question": "Are two variables of a struct type left alone where only their fields are known to be equal?",
+  "spec": [
+    "logic.hole.goal"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Logical)]\nstruct Pair { pub a: Nat, pub b: Nat }\nlogic fn same(p: Pair, q: Pair, h: @(p.a === q.a), k: @(p.b === q.b)) -> @(p === q) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

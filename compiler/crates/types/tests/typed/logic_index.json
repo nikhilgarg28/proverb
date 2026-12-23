@@ -490,7 +490,7 @@
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "move",
+              "mode": "copy",
               "place": {
                 "node": 223,
                 "ty": 0,

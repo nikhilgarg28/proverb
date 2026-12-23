@@ -86,17 +86,25 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
 }
 
-/// LLVM's text for the `kernel` of `source` and what it calls, in a build of
-/// the given kind. `kernel` is kept as an export, whose arguments LLVM knows
-/// nothing about. A development build keeps every function it is given, so
-/// the standard library's would otherwise be in the text too.
+/// [`llvm_text`] of `kernel` alone.
 fn llvm_kernel(source: &str, optimize: bool) -> String {
+    llvm_text(source, &["kernel"], optimize)
+}
+
+/// LLVM's text for the named functions of `source` and what they call, in a
+/// build of the given kind. `kernel` must be one of them, and is kept as an
+/// export, whose arguments LLVM knows nothing about. A development build
+/// keeps every function it is given, so the standard library's would
+/// otherwise be in the text too.
+fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     let target = Target::host();
     let mut ir = checked::with_program(source, target, |checked, main| {
-        let kernel = format!("{}kernel", main.strip_suffix("main").unwrap());
+        let module = main.strip_suffix("main").unwrap();
+        let roots: Vec<String> = roots.iter().map(|f| format!("{module}{f}")).collect();
+        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
-            .collect_roots(&[&kernel], 1)
+            .collect_roots(&roots, 1)
             .unwrap()
     })
     .unwrap();
@@ -218,12 +226,13 @@ fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
         ("i32", "@(0 <= n && n <= 4096)", None),
     ] {
         // `limited` is never called, so no value has to meet its `needs`.
-        let text = llvm_kernel(
+        let text = llvm_text(
             &format!(
                 "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
 pub fn kernel(n: u32) -> u32 {{ n }}
 pub fn main() -> u32 {{ kernel(7) }}"
             ),
+            &["kernel", "limited"],
             false,
         );
         let found: Vec<&str> = text

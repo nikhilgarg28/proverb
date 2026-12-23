@@ -1,0 +1,8 @@
+logic fn f(h: @R(1, 2)) -> @(1 <= 2) {
+    match h {
+        R::Same @ (e) => _,
+        R::Via(m) @ (step, _) => _,
+        R::Via(m) @ () => _,
+        R::Via(m) @ (step, 1) => _,
+    }
+}

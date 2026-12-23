@@ -1,0 +1,88 @@
+//~ exit 42
+// Scopes a program declares itself, of each kind of key and permission
+// (`ops.using`, `ops.using.deed`).
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+use std::marker::{Copy, Logical, Phantom};
+use std::perm::Fungible;
+
+// A key that is a logical struct, a permission that names it, and a view of
+// what is inside that names it too.
+#[derive(Logical, Copy)]
+pub struct Turn { n: Nat }
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<t: Turn> { _s: () }
+
+impl<t: Turn> Fungible for Pass<t> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+pub struct View<t: Turn> { v: u32 }
+
+pub struct Lock { v: u32 }
+
+impl Scope for Lock {
+    type Key = Turn;
+    type Inside<t: Turn> = View<t>;
+    type Held<t: Turn> = Pass<t>;
+    logic fn entered<t: Turn>(s: ModelOf<Self>, x: ModelOf<View<t>>) -> Prop { x.v === s.v }
+    fn enter(&self) -> (t: Turn, x: View<t>) gives(Pass<t>, @(x.v === self.v)) {
+        let t = Turn { n: 0 };
+        let pass: Pass<t> = Pass { _s: () };
+        (t, View { v: self.v }) # (pass, _)
+    }
+    fn exit<t: Turn>(&self) needs(pass: Pass<t>) { let Pass { _s } = pass; }
+}
+
+// Only a view of the visit whose pass is held can be read.
+fn read<t: Turn>(x: &View<t>) -> (r: u32) needs(_pass: &Pass<t>) gives(@(r === x.v)) { x.v }
+
+fn locked(l: &Lock) -> (r: u32) gives(@(r === l.v)) {
+    using l as x { read(&x) }
+}
+
+// A numeral key, and nothing held.
+pub struct Cell { v: u32 }
+
+impl Scope for Cell {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: ()) {}
+}
+
+// The unit key, and a scope that counts while it is held.
+pub struct Depth { now: u32, seen: u32 }
+
+impl ScopeMut for Depth {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) {
+        let was = self.now;
+        self.now = was.wrapping_add(1u32);
+        self.seen = self.seen.wrapping_add(1u32);
+        ((), was)
+    }
+    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_sub(1u32); }
+}
+
+// A block left early runs `exit` too.
+fn visit(d: &mut Depth, n: u32) -> u32 {
+    using d as x { if n == 0u32 { return x; } }
+    n
+}
+
+fn main() -> u32 {
+    let l = Lock { v: 20u32 };
+    let a = locked(&l);
+    let c = Cell { v: 15u32 };
+    let b = using c as x { prove!(x === c.v); x };
+    let mut d = Depth { now: 0u32, seen: 0u32 };
+    let e = visit(&mut d, 0u32).wrapping_add(visit(&mut d, 5u32));
+    if d.now == 0u32 { a.wrapping_add(b).wrapping_add(e).wrapping_add(d.seen) } else { 0u32 }
+}
