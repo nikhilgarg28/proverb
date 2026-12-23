@@ -1,5 +1,5 @@
 //~ question: Can a field of a value whose type implements `Drop` be copied out, borrowed, or moved out and put back?
-//~ spec: values.open.owned, values.open.close
+//~ spec: values.open.owned, values.open.close, core.check.end, core.check.return
 
 struct Name { len: u32 }
 struct File { name: Name, fd: u32 }

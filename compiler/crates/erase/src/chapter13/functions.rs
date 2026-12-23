@@ -73,7 +73,7 @@ impl<'p> super::Cx<'p> {
         Some(self.functions.rows.get(self.p, name)?.signature)
     }
 
-    pub(super) fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+    pub(super) fn declared_body(&self, name: &str) -> Option<&'p c::Stmt> {
         let p = self.p;
         let index = &self.functions;
         let slot = index.rows.get(p, name)?.body?;

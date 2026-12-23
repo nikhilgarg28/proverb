@@ -1,0 +1,120 @@
+// Each branch of an `if` whose condition has `&&`, `||` or `!` knows what
+// the whole condition came to, and the one that a single path reaches knows
+// each test (`logic.facts.flow`). A branch that several paths reach is
+// written once, whatever it declares or assigns.
+//~ exit 42
+struct Pair { a: u32, b: u32 }
+
+fn either(a: bool, b: bool) -> u32 {
+    let mut r = 0u32;
+    if a || b { prove!(a || b); r = 1u32; } else { prove!(!a); prove!(!b); r = 2u32; }
+    r
+}
+
+fn both(x: u32, y: u32) -> u32 {
+    if x > 3u32 && y < x { let d = x - y; d } else { prove!(!(x > 3u32 && y < x)); let z = 0u32; z }
+}
+
+fn named(x: u32, y: u32) -> u32 {
+    if h: x > 3u32 && y < 3u32 {
+        prove!(x > 3u32 && y < 3u32) by h;
+        x - y
+    } else if g: x == 1u32 || y == 1u32 {
+        prove!(x == 1u32 || y == 1u32) by g;
+        let z = 1u32; z
+    } else {
+        prove!(!(x == 1u32 || y == 1u32)) by g;
+        prove!(x != 1u32);
+        let z = 0u32; z
+    }
+}
+
+fn fields(p: &Pair, q: &Pair) -> u32 {
+    if p.a < q.a || p.b < q.b {
+        prove!(p.a < q.a || p.b < q.b);
+        let z = 1u32; z
+    } else {
+        prove!(q.a <= p.a); prove!(q.b <= p.b);
+        (p.a - q.a).wrapping_add(p.b - q.b)
+    }
+}
+
+fn signed(x: i32, y: i32) -> i32 {
+    if x < 0i32 || y < -5i32 || x == y {
+        prove!(x < 0i32 || y < -5i32 || x == y);
+        let z = 0i32; z
+    } else { prove!(x >= 0i32); prove!(x != y); x }
+}
+
+fn deep(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    let mut n = 0u32;
+    if (a > 1u32 || b > 1u32) && (c > 1u32 || d > 1u32) && !(a > 5u32 && d > 5u32) {
+        prove!(a > 1u32 || b > 1u32);
+        prove!(c > 1u32 || d > 1u32);
+        prove!(!(a > 5u32 && d > 5u32));
+        n = 1u32;
+    } else {
+        prove!(!((a > 1u32 || b > 1u32) && (c > 1u32 || d > 1u32) && !(a > 5u32 && d > 5u32)));
+        n = 2u32;
+    }
+    n
+}
+
+fn value(a: u32, b: u32) -> u32 {
+    let v = if a > b && a > 4u32 { let t = a - b; t } else { let t = b; t };
+    v
+}
+
+// The code after an `if` one branch of which returns knows the other's
+// outcome.
+fn leaves(a: u32, b: u32) -> u32 {
+    if a > 9u32 || b > 9u32 { let z = a; return z; }
+    let p: @(a <= 9u32) = _;
+    let q: @(b <= 9u32) = _;
+    a + b
+}
+
+fn leaves_and(a: u32, b: u32) -> u32 {
+    if a > 9u32 && b > 9u32 { let z = a; return z; }
+    prove!(!(a > 9u32 && b > 9u32));
+    b
+}
+
+fn leaves_else(a: u32, b: u32) -> u32 {
+    let mut r = 0u32;
+    if a > 9u32 || b > 9u32 { r = r.wrapping_add(3u32); } else { let z = a; return z; }
+    prove!(a > 9u32 || b > 9u32);
+    r
+}
+
+// a kept proof assigned in one branch of a compound condition
+fn kept(x: u32, y: u32, n: u32) -> u32 needs(@(n > 0u32)) {
+    let mut m = n;
+    let mut p: @(m > 0u32) = _;
+    if x > 3u32 && y > 3u32 {
+        m = x;
+        p = _;
+    } else {
+        m = m;
+        p = _;
+    }
+    let k: @(m > 0u32) = p;
+    m
+}
+
+fn main() -> u32 {
+    if either(false, true) != 1u32 || either(false, false) != 2u32 { return 1u32; }
+    if both(5u32, 2u32) != 3u32 || both(5u32, 6u32) != 0u32 || both(3u32, 1u32) != 0u32 { return 2u32; }
+    if named(5u32, 2u32) != 3u32 || named(1u32, 9u32) != 1u32 || named(5u32, 9u32) != 0u32 { return 3u32; }
+    let p = Pair { a: 3u32, b: 4u32 };
+    let q = Pair { a: 1u32, b: 1u32 };
+    if fields(&p, &q) != 5u32 || fields(&q, &p) != 1u32 { return 4u32; }
+    if signed(4i32, 3i32) != 4i32 || signed(-1i32, 3i32) != 0i32 || signed(1i32, -6i32) != 0i32 { return 5u32; }
+    if deep(2u32, 0u32, 0u32, 6u32) != 1u32 || deep(6u32, 0u32, 0u32, 6u32) != 2u32 || deep(0u32, 0u32, 3u32, 3u32) != 2u32 { return 6u32; }
+    if value(7u32, 2u32) != 5u32 || value(3u32, 2u32) != 2u32 { return 7u32; }
+    if leaves(3u32, 4u32) != 7u32 || leaves(30u32, 4u32) != 30u32 || leaves(3u32, 40u32) != 3u32 { return 8u32; }
+    if leaves_and(30u32, 4u32) != 4u32 || leaves_and(30u32, 40u32) != 30u32 { return 9u32; }
+    if leaves_else(1u32, 2u32) != 1u32 || leaves_else(1u32, 20u32) != 3u32 { return 10u32; }
+    if kept(5u32, 6u32, 1u32) != 5u32 || kept(5u32, 1u32, 1u32) != 1u32 { return 11u32; }
+    42u32
+}
