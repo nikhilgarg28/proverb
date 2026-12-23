@@ -92,7 +92,6 @@ ops-int/left-shift-overflow.accept.prvb P0312
 ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0201
-ops-using/entered-of-generic-scope.accept.prvb P0907
 ops-using/using-block-value.accept.prvb P0300
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0300

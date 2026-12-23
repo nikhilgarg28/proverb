@@ -3,6 +3,26 @@
 use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Std, Store, Ty};
 
+/// Whether an equality written on projection `written` fixes the type `t`:
+/// when `t` is that projection, or the same member at index arguments the
+/// equality does not write. `S: Scope<Inside = u32>` fixes `S::Inside` at
+/// every key (`gen.assoc`).
+pub(crate) fn equality_fixes(store: &impl Store, written: Ty, t: Ty) -> bool {
+    if written == t {
+        return true;
+    }
+    match (store.kind(written), store.kind(t)) {
+        (Kind::Associated(i, m, x, none), Kind::Associated(j, n, y, _)) => {
+            i == j
+                && m == n
+                && store.len(none) == 0
+                && store.len(x) == store.len(y)
+                && (0..store.len(x)).all(|k| store.at(x, k) == store.at(y, k))
+        }
+        _ => false,
+    }
+}
+
 /// Resolve only by the complete head. The implementation being checked
 /// may be generic in its own parameter space. A sibling implementing a
 /// supertrait with the same head can use the same parameter positions.
@@ -116,7 +136,7 @@ pub(crate) fn call_output(
     evidence: &[crate::check::CallImpl],
     contract: bool,
 ) -> Ty {
-    let Kind::Associated(id, member, parts) = store.kind(t) else {
+    let Kind::Associated(id, member, parts, _) = store.kind(t) else {
         return t;
     };
     let Some(tr) = sigs.traits.get(&id) else {
@@ -169,7 +189,8 @@ pub(crate) fn model_projection(sigs: &Sigs, store: &mut impl Store, t: Ty) -> Op
     let model = sigs.model_trait?;
     let member = sigs.traits.get(&model)?.associated.first()?.token;
     let args = store.mk_list(&[t]);
-    Some(store.mk(Kind::Associated(model, member, args)))
+    let none = store.mk_list(&[]);
+    Some(store.mk(Kind::Associated(model, member, args, none)))
 }
 
 /// Reduce projections with a single non-generic implementation, a
@@ -202,11 +223,15 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         store.mk_list(&ts)
     }
     match store.kind(t) {
-        Kind::Associated(id, member, l) => {
+        Kind::Associated(id, member, l, indices) => {
             let l = each(sigs, store, own, l, depth);
+            let indices = each(sigs, store, own, indices, depth);
             let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+            let at: Vec<Ty> = (0..store.len(indices))
+                .map(|i| store.at(indices, i))
+                .collect();
             let Some((&receiver, arguments)) = parts.split_first() else {
-                return store.mk(Kind::Associated(id, member, l));
+                return store.mk(Kind::Associated(id, member, l, indices));
             };
             let value = exact(sigs, own, id, receiver, arguments).and_then(|imp| {
                 let a = sigs
@@ -215,7 +240,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                     .associated
                     .iter()
                     .find(|a| a.token == member)?;
-                imp.associated_value(&a.name)
+                imp.associated_value_at(store, &a.name, &at)
             });
             let value = value.or_else(|| {
                 if Some(id) != sigs.model_trait || !arguments.is_empty() {
@@ -229,7 +254,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
-                None => store.mk(Kind::Associated(id, member, l)),
+                None => store.mk(Kind::Associated(id, member, l, indices)),
             }
         }
         Kind::Tuple(l) => {
@@ -392,7 +417,9 @@ fn structural_model(
         Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
         // A nominal structural model is already logical (RFC 0044 T6).
         // Do not collapse an arbitrary projection or a replacement model.
-        Kind::Associated(_, m, _) if m == member && structural_source(sigs, store, t).is_some() => {
+        Kind::Associated(_, m, ..)
+            if m == member && structural_source(sigs, store, t).is_some() =>
+        {
             Some(t)
         }
         k if k.logical() => Some(t),
@@ -412,7 +439,8 @@ fn model_of(
 ) -> Option<Ty> {
     let model = sigs.model_trait?;
     let args = store.mk_list(&[t]);
-    let projection = store.mk(Kind::Associated(model, member, args));
+    let none = store.mk_list(&[]);
+    let projection = store.mk(Kind::Associated(model, member, args, none));
     if replaced_model(sigs, store, t) {
         return Some(walk(sigs, store, own, projection, depth + 1));
     }
@@ -425,7 +453,7 @@ fn model_of(
 /// Its parameters determine the model and can be recovered from it.
 /// A user-supplied replacement is an ordinary, opaque projection.
 pub(crate) fn structural_source(sigs: &Sigs, store: &impl Store, t: Ty) -> Option<Ty> {
-    let Kind::Associated(tr, _, args) = store.kind(t) else {
+    let Kind::Associated(tr, _, args, _) = store.kind(t) else {
         return None;
     };
     if Some(tr) != sigs.model_trait || store.len(args) != 1 {
