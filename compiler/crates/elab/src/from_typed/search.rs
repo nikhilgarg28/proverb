@@ -817,19 +817,10 @@ fn equal_models(
     let (to, from) = model_of(ty, at, x.clone())?;
     let (_, image) = model_of(ty, at, c::TmTree::Bound { i: 1 })?;
     let (_, there) = model_of(ty, at, y.clone())?;
-    let motive = c::tree::lam(
-        ty.clone(),
-        c::tree::lam(
-            c::tree::eq(ty.clone(), x.clone(), c::TmTree::Bound { i: 0 }),
-            c::tree::eq(to.clone(), from.clone(), image),
-        ),
-    );
+    let body = c::tree::eq(to.clone(), from.clone(), image);
     let refl = apps(c::tree::c("Eq.refl", &[1]), [to.clone(), from.clone()]);
     Some((
-        apps(
-            c::tree::c("Eq.rec", &[0, 1]),
-            [ty.clone(), x.clone(), motive, refl, y.clone(), h.clone()],
-        ),
+        forward(ty, x, y, h, body, refl),
         c::tree::eq(to, from, there),
     ))
 }
@@ -845,9 +836,127 @@ fn scalar_snapshot(t: &c::TmTree) -> bool {
     }
 }
 
-/// [`equal_models`] for every other snapshot, at the type of the goal. A
-/// struct's model type is known only from there, and nothing but an equation
-/// of models at that type uses the fact.
+/// Whether `t` is the model of `v`, a snapshot of type `ty`, as
+/// `Tys::model_of` writes it. A type with its own model has no other
+/// record of its model function here: the snapshot's type names none.
+fn is_model(k: &c::kernel::Kernel<'_>, t: &c::TmTree, v: &c::TmTree, ty: &c::TmTree) -> bool {
+    let fields =
+        |args: &[&c::TmTree], of: &[(String, c::ShapeTree)], at: &dyn Fn(usize) -> c::TmTree| {
+            // the constructor's type arguments come first
+            args.len().checked_sub(of.len()).is_some_and(|params| {
+                of.iter()
+                    .enumerate()
+                    .all(|(i, (_, s))| is_model(k, args[params + i], &at(i), &field_type(s)))
+            })
+        };
+    match t {
+        _ if t == v => true,
+        c::TmTree::Model { t, .. } => **t == *v,
+        c::TmTree::App { f, a } if matches!(&**f, c::TmTree::Var { x } if c::kernel::is_model_fn_name(x)) => {
+            **a == *v
+        }
+        // an enum's, where an argument of its type has its own model
+        c::TmTree::Cases { t, arms, s, .. } if **t == *v => {
+            let c::ShapeTree::Enum { variants, .. } = s else {
+                return false;
+            };
+            variants.len() == arms.len()
+                && variants.iter().zip(arms).all(|((_, payload), arm)| {
+                    let c::ShapeTree::Record { fields: of, .. } = payload else {
+                        return false;
+                    };
+                    let mut body = arm;
+                    for _ in of {
+                        let c::TmTree::Lam { body: b, .. } = body else {
+                            return false;
+                        };
+                        body = b;
+                    }
+                    spine(body).is_some_and(|(_, _, args)| {
+                        fields(&args, of, &|i| c::TmTree::Bound {
+                            i: (of.len() - i - 1) as u32,
+                        })
+                    })
+                })
+        }
+        _ => match spine(t) {
+            Some(("PSigma.fst", _, args)) => args.len() == 3 && *args[2] == *v,
+            Some(("List.rec", _, args)) => {
+                let [elem, _, _, step, xs] = args[..] else {
+                    return false;
+                };
+                let Some((to, f)) = mapped(step) else {
+                    return false;
+                };
+                let c::TmTree::Lam { body, .. } = f else {
+                    return false;
+                };
+                *t == c::tree::list_map(elem.clone(), to.clone(), f.clone(), xs.clone())
+                    && is_model(k, xs, v, ty)
+                    && is_model(k, body, &c::TmTree::Bound { i: 0 }, elem)
+            }
+            Some((name, _, args)) if args.last() == Some(&v) => k.is_own_model(name),
+            Some((_, _, args)) => {
+                let c::TmTree::ShapeTy { s } = ty else {
+                    return false;
+                };
+                let c::ShapeTree::Record { fields: of, .. } = s else {
+                    return false;
+                };
+                fields(&args, &of[..], &|i| c::TmTree::Field {
+                    t: Box::new(v.clone()),
+                    f: of[i].0.clone(),
+                })
+            }
+            None => false,
+        },
+    }
+}
+
+/// `M` and `f` of `step`, the step of `c::tree::list_map`.
+fn mapped(step: &c::TmTree) -> Option<(&c::TmTree, &c::TmTree)> {
+    let mut body = step;
+    for _ in 0..3 {
+        let c::TmTree::Lam { body: b, .. } = body else {
+            return None;
+        };
+        body = b;
+    }
+    match spine(body)? {
+        ("List.Cons", _, args) => match args[..] {
+            [to, c::TmTree::App { f, .. }, _] => Some((to, f)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The equation of the models of `x` and `y`, for a fact `h : x === y`
+/// about snapshots, where the goal is that equation: `from` and `to` are its
+/// two sides, and `from` is the model of `x` as written.
+fn models_as_written(
+    k: &c::kernel::Kernel<'_>,
+    h: &c::TmTree,
+    t: &c::TmTree,
+    goal: [&c::TmTree; 3],
+) -> Option<(c::TmTree, c::TmTree)> {
+    let [ty, x, y] = equation_of(t)?;
+    let [r, from, _] = goal;
+    if from == x || !is_model(k, from, x, ty) {
+        return None;
+    }
+    let there = super::holes::instantiate(&abstract_term(from, x, 0)?, y);
+    let body = c::tree::eq(r.clone(), from.clone(), abstract_term(from, x, 1)?);
+    let refl = apps(c::tree::c("Eq.refl", &[1]), [r.clone(), from.clone()]);
+    Some((
+        forward(ty, x, y, h, body, refl),
+        c::tree::eq(r.clone(), from.clone(), there),
+    ))
+}
+
+/// [`equal_models`] for every other snapshot, at the goal. A struct's model
+/// is known only from there, and nothing but an equation of models at the
+/// goal's type uses the fact.
 fn models_at_goal(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -855,12 +964,12 @@ fn models_at_goal(
     goal: &c::TmTree,
     known: &Facts,
 ) -> Option<c::TmTree> {
-    let [r, ..] = equation_of(goal)?;
-    let models: Vec<_> = known
-        .iter()
-        .filter(|(_, t)| !scalar_snapshot(t))
-        .filter_map(|(h, t)| equal_models(h, t, Some(r)))
-        .collect();
+    let sides @ [r, ..] = equation_of(goal)?;
+    let mut models = vec![];
+    for (h, t) in known.iter().filter(|(_, t)| !scalar_snapshot(t)) {
+        models.extend(models_as_written(k, h, t, sides));
+        models.extend(equal_models(h, t, Some(r)));
+    }
     let props: Vec<_> = models.iter().map(|(_, t)| t).collect();
     let i = first_same(k, st, l, goal, &props)?;
     let a = prop(st, goal);
