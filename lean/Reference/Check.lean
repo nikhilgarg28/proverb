@@ -5727,6 +5727,17 @@ partial def impliedWhereBounds : B Unit := do
       else implied := implied.push app
   modify fun st => { st with implied }
 
+/-- The first place of a result that has both places and values: a result is
+one or the other, or a tuple all of one of them (`fn.accessor.one`). -/
+def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
+  let result ← f.child decl "Ret"
+  let parts ← match f.child result "NamedRet" with
+    | some named => some (((f.nodes named).filter (f.kind · == "Param")).filterMap fun p =>
+        (f.nodes p).find? (isType <| f.kind ·))
+    | none => (f.child result "TupleType").map f.nodes
+  if parts.all (f.kind · == "RefType") then none
+  parts.find? (f.kind · == "RefType")
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -5741,6 +5752,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
+  if let some place := mixedResult f s.node then
+    return .ok { errors := #[("P0211", f.line place)] }
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
@@ -5774,17 +5787,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
-        let written (p : Nat) := (f.nodes p).find? (fun c => isType (f.kind c))
-        let logicalPart (p : Nat) := (written p).any (memberResult w s.file s.node ·)
-        let results := (f.nodes named).filter (f.kind · == "Param")
-        -- a logical result is a value of its written type, and no part of
-        -- the function's result type (`fn.result.logical`)
-        for p in results.filter logicalPart do
-          let some name := f.child p "Ident" | continue
-          let some t := written p | continue
-          let ty := (modeTy w sc t).2
-          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
-        let names := (results.filter (!logicalPart ·)).map (f.child · "Ident")
+        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]

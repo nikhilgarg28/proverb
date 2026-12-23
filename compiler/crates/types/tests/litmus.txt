@@ -30,23 +30,11 @@ fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
-fn-result/key-as-tuple.accept.prvb: P0200
-fn-result/key-bound-by-tuple.accept.prvb: P0200 P0200 P0200
-fn-result/key-from-tail-call.accept.prvb: P0200 P0200 P0200 P0200
-fn-result/key-function-pointer.reject.prvb: P0200
-fn-result/key-gives-not-held.reject.prvb: P0200 P0200
-fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0234 P0200 P0200 P0200
-fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0234 P0200 P0200
-fn-result/key-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-later-call.accept.prvb: P0200 P0200 P0200 P0200 P0200
-fn-result/key-of-member-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-member.accept.prvb: P0200
-fn-result/key-of-other-call.reject.prvb: P0200 P0200 P0200
-fn-result/key-of-own-type.accept.prvb: P0200
-fn-result/key-per-arm.accept.prvb: P0200 P0200 P0200 P0200
-fn-result/scope-mut-own-key.accept.prvb: P0201 P0200 P0201
-fn-result/scope-own-false-fact.reject.prvb: P0200
-fn-result/scope-own-key.accept.prvb: P0200
+fn-result/key-beside-place.reject.prvb: P0211
+fn-result/key-function-pointer.reject.prvb: P0226
+fn-result/key-left-out.reject.prvb: P0200
+fn-result/key-of-member-left-out.reject.prvb: P0200
+fn-result/key-of-other-call.reject.prvb: P0200 P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
@@ -264,11 +252,7 @@ perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: P0200 P0200
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0200
 perm-fungible/concrete-fungible-law-records.reject.prvb: P0200 P0200
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266 P0200
-perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0200
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0200
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0200
-perm-fungible/opaque-permission-contract.accept.prvb: P0200
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0266
@@ -283,9 +267,7 @@ perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0210
 perm-record/indexed-permission-live-key.reject.prvb: P0200
 perm-record/nominal-permission-carrier-bound.reject.prvb: P0200
 perm-record/owned-wrapper-identity-variant-4.reject.prvb: P0200
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index.accept.prvb: P0200 P0200
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0202
 perm-record/shared-permission-tuples-variant-3.reject.prvb: P0266
 perm-record/struct-with-indices.reject.prvb: P0201

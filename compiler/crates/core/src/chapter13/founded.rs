@@ -62,6 +62,12 @@ impl<'a> Measure<'a> {
     }
 }
 
+pub(super) fn names_assoc(t: &Ty) -> bool {
+    let mut measure = Measure::default();
+    measure.add(t);
+    measure.associated
+}
+
 /// Compare receivers first. Only a tie in size requires comparing
 /// the complete goals. Both comparisons count parameter multiplicity.
 struct Goal<'a> {

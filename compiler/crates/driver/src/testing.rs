@@ -301,13 +301,10 @@ fn marked<'a>(file: &'a proverb_resolve::File) -> impl Iterator<Item = Node<'a>>
         n.kind() == Kind::Attr
             && (n.child(Kind::Ident)).is_some_and(|n| n.text(&file.text) == "test")
     };
-    // The attributes of a declaration are among its first parts.
-    let owner = |attr: Node<'a>| {
-        let before = (0..attr.index()).rev().map(|i| tree.node(i));
-        before.into_iter().find(|n| n.end_index() > attr.index())
-    };
     let mut last = None;
-    let owners = tree.all().filter(mark).filter_map(owner);
+    // The attributes of a declaration are among its first parts, so its
+    // node is a few steps back.
+    let owners = tree.all().filter(mark).filter_map(Node::parent);
     owners.filter(move |n| last.replace(n.index()) != Some(n.index()))
 }
 

@@ -217,7 +217,6 @@ impl Env {
         std::mem::take(&mut header.logic_fns).write(&mut tables)?;
         std::mem::take(&mut header.logic_types).write(&mut tables)?;
         std::mem::take(&mut header.impl_members).write(&mut tables)?;
-        std::mem::take(&mut header.impl_heads).write(&mut tables)?;
         std::mem::take(&mut header.witnesses).write(&mut tables)?;
         std::mem::take(&mut header.logic_generics).write(&mut tables)?;
         let mut out = vec![0; 32];
@@ -240,7 +239,6 @@ impl Env {
         env.logic_fns.open(bytes, &mut at, end)?;
         env.logic_types.open(bytes, &mut at, end)?;
         env.impl_members.open(bytes, &mut at, end)?;
-        env.impl_heads.open(bytes, &mut at, end)?;
         env.witnesses.open(bytes, &mut at, end)?;
         env.logic_generics.open(bytes, &mut at, end)?;
         (at == end).then_some(env)
@@ -251,7 +249,6 @@ impl Env {
             self.logic_fns.work(),
             self.logic_types.work(),
             self.impl_members.work(),
-            self.impl_heads.work(),
             self.witnesses.work(),
             self.logic_generics.work(),
         ]

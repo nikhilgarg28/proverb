@@ -1370,6 +1370,29 @@ impl<'t> Node<'t> {
             .filter(|c| c.kind() == Kind::ProofType)
     }
 
+    /// Whether a parameter's bound can only be a type, never a trait:
+    /// `<S as Scope>::Key`, or a tuple type such as `()`. The parameter is
+    /// a logical value of that type (`types.param.logical`).
+    pub fn is_type_bound(self) -> bool {
+        self.children().any(|c| {
+            c.kind() == Kind::QualifiedType
+                || c.kind() == Kind::TupleType && c.unparenthesized_type().kind() != Kind::PathType
+        })
+    }
+
+    /// The type a parameter's bound names where the parameter is a logical
+    /// value: `k: Lifetime`, `k: <S as Scope>::Key`, `k: ()`.
+    pub fn bound_type(self) -> Option<Node<'t>> {
+        self.children()
+            .find(|c| {
+                matches!(
+                    c.kind(),
+                    Kind::PathType | Kind::QualifiedType | Kind::TupleType
+                )
+            })
+            .map(Node::unparenthesized_type)
+    }
+
     /// The type a parenthesized type `(T)` stands for: a tuple type with
     /// one unnamed component and no comma. `(T,)` is a tuple of one
     /// (`syntax.type.tuple.dependent`).
@@ -1414,6 +1437,14 @@ impl<'t> Node<'t> {
     pub fn members(self) -> Option<Self> {
         matches!(self.kind(), Kind::ImplItem | Kind::TraitItem)
             .then(|| self.child(Kind::ItemList))?
+    }
+
+    /// The node directly around this one.
+    pub fn parent(self) -> Option<Node<'t>> {
+        let tree = self.tree;
+        let around = |i: &u32| tree.read(*i, |e| e.next) > self.index;
+        let parent = (0..self.index).rev().find(around)?;
+        Some(tree.node(tree.address(parent)))
     }
 
     /// The nodes and tokens directly inside this node.
@@ -1542,6 +1573,12 @@ mod tests {
                 assert!(n.children().all(|c| c.end_index() <= n.end_index()));
             }
             assert_eq!(tree.len(), fresh.len());
+            assert!(tree.root().parent().is_none());
+            // the nodes around names, which are few and stand everywhere
+            for n in tree.all().filter(|n| n.kind() == crate::Kind::Ident) {
+                let around = n.parent().unwrap();
+                assert!(around.children().any(|c| c.index() == n.index()));
+            }
             let at = text.find(body).unwrap() as u32;
             let inside = |len: usize| crate::Span::new(at, at + len as u32);
             assert_eq!(

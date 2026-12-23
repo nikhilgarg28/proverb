@@ -17,6 +17,8 @@ pub enum Param {
     /// The key of the `using` block at a node, when that key is of a
     /// logical type that is not opaque.
     Key(u32),
+    /// a numeral written as a logical argument
+    Numeral(u64),
     /// an index argument that is no term here, which is only itself
     Unnamed(crate::ty::Ty),
 }

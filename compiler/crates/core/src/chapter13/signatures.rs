@@ -511,7 +511,8 @@ mod tests {
         let expected = check_program(&mut st, &dense).unwrap_err();
         assert_eq!(expected.detail, "more logical results than gives");
         assert_eq!(check_program(&mut st, &mapped).unwrap_err(), expected);
-        assert_eq!(mapped.fns.image_work(), (2, 1, 1));
+        // that a signature binds each name once is asked of both
+        assert_eq!(mapped.fns.image_work(), (2, 1, 2));
         mapped.fns[1].1.results = 0;
         check_program(&mut st, &mapped).unwrap();
     }

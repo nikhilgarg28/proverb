@@ -3723,14 +3723,14 @@ std/lifetime.prvb:
   250:53 x: <Ref<k, T> as Model>::M
   256:15 self: Lending<T>, held by `&`
   256:25 k: Lifetime
-  256:38 x: Ref<_, T>
+  256:38 x: Ref<a tuple component, T>
   260:27 self: Lending<T>, held by `&`
   260:39 alive: Alive<k>
   273:35 s: <LendingMut<T> as Model>::M
   273:53 x: <RefMut<k, T> as Model>::M
   277:19 self: LendingMut<T>, held by `&mut`
   277:29 k: Lifetime
-  277:42 x: RefMut<_, T>
+  277:42 x: RefMut<a tuple component, T>
   281:31 self: LendingMut<T>, held by `&mut`
   281:43 alive: Alive<k>
   321:9 a: State
