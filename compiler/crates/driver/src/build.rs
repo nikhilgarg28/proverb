@@ -811,6 +811,7 @@ pub(crate) fn cranelift_objects(
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
     let by_name: BTreeMap<_, _> = loaded
+        .declarations
         .locations
         .iter()
         .map(|location| (location.name.as_str(), location.file))

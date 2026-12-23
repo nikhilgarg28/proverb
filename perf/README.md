@@ -900,3 +900,17 @@ median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
 The script fails if any edit checks or lowers other than one client body
 in each of the production and test targets. The two counts measure work,
 while report time also includes the remaining full-program passes.
+
+
+The fixed-width gate also checks that each warm edit reuses both root
+projections, package interfaces and source bridge indices. The filtered
+test must keep its scheduling index. One file is reparsed at declaration
+granularity and the second target reads that same raw revision.
+
+To exercise byte position changes run
+`python3 perf/session.py /path/to/proverb --edit-width --functions 10000 --samples 10 --jobs 2`.
+This alternately grows and shrinks an integer in the first function.
+Every following source position moves. Inspect `resident-bodies` for
+`relocated_exports` alongside `visited`. A single typing job can still
+require validation of all the other exports. The same-width work gates
+do not apply to this workload.

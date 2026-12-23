@@ -413,9 +413,11 @@ hints and play no role in cache validation.
 The `priority-dispatch` timing entry counts jobs dispatched
 with this priority across the four passes. Its `erasure` field counts
 the subset in erasure, including instances discovered while lowering.
-The `identity_index_built` flag records whether Core or erasure needed
-the shared mapping from body names to declaration identities. Each request
-builds it at most once, on the first lookup. A reused proof or an
+The `identity_index_built` flag records whether Core or erasure built
+the mapping from names to declaration identities on first use.
+`identity_index_retained` reports whether an earlier mapping was
+available under the current origin layout. Synthesizing a host entry
+that renames origins requires a local mapping. A reused proof or an
 unchanged linked image needs no dispatch. The filter
 cannot remove a checking obligation or change which diagnostic appears first.
 
@@ -437,8 +439,13 @@ passes without requests allocate neither index.
 The session shares raw module parses across targets by path and exact
 text, before configuration or wrapper generation. A single edit inside
 a top-level function may reparse that declaration alone and shift the
-remaining syntax. Other edits use the file parser. The flat tree still
-requires copying. With `--verify-incremental` the driver compares clean
+remaining syntax. Other edits use the file parser. For an integer
+expression edit that keeps all tokens, spans and nesting in place,
+the parser shares the immutable element array. A target may then reuse
+a single physical root's selected syntax, dependency declaration and
+test bridges under the same configuration and package identity. The
+loader checks canonical paths and nested package boundaries on every
+request. Additional modules still require ordinary discovery. With `--verify-incremental` the driver compares clean
 raw syntax with a fresh parse, including comments and offsets.
 
 For eligible position-preserving runtime literal edits, each producer
@@ -450,9 +457,18 @@ derives its own changed rows from the program, compares admission inputs
 and checks replacement bodies before advancing. Any failed guard falls
 back to the ordinary path. No parent chain is needed to find edits.
 
+A change to the width of a single integer expression can preserve the
+selected node numbers. Resolution and signature collection refresh byte
+positions. The typer can retain diagnostic-free exports after comparing
+the ordered jobs, identities, relative content and dependency answers.
+Any retained summary with absolute local positions prevents that reuse.
+The driver rebuilds the interface and source locations when positions
+move. Header probes always use current directories. `relocated_exports`
+counts the retained exports validated individually on this path.
+
 The `resident-bodies` and `elaboration-ready` timing records count
 `visited` jobs. `admission-work` counts `body_jobs`. Their `sparse`
-flag distinguishes a page update from a scan that found cache hits.
+flag indicates a page update, which can also require a validation scan.
 `module-revisions` reports file hits and successful single-function
 reparses. `parse-files` also counts full file parses among misses.
 

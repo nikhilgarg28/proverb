@@ -6995,6 +6995,39 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"relocated\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, value) in [11, 1234, 1235, 9, 11].into_iter().enumerate() {
+        w.write("src/lib.prvb",format!("fn leaf() -> u32 {{ {value}u32 }} fn caller() -> u32 {{ leaf() }} #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"));
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], value);
+        if i == 0 {
+            continue;
+        }
+        let shifted = i != 2;
+        let stages = done["stages"].as_array().unwrap();
+        let meta = if shifted { (0, 1) } else { (1, 0) };
+        assert_eq!(revision_counts(stages, "interface-revisions"), [meta; 2]);
+        assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+        assert_eq!(revision_counts(stages, "elaborated-decl"), [(1, 1), (3, 1)]);
+        for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+            assert_eq!(stage["declarations_reused"], !shifted);
+            assert_eq!(stage["visited"], 1);
+            assert_eq!(stage["relocated_exports"].as_u64().unwrap() > 0, shifted);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -7035,6 +7068,15 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if !verify {
+                let projected = matches!(misses, Some(0 | 1));
+                let expected = if projected { (1, 0) } else { (0, 1) };
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "root-projections"),
+                    [expected; 2],
+                    "{one} {two} {call}"
+                );
+            }
             if misses == Some(1) {
                 assert_eq!(
                     revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),

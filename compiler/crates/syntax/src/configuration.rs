@@ -21,7 +21,7 @@ pub enum Predicate {
     Not(Box<Predicate>),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Configuration {
     pub declared: BTreeSet<Atom>,
     pub enabled: BTreeSet<Atom>,
@@ -766,7 +766,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
         tree: Tree {
-            elems: selector.elems,
+            elems: selector.elems.into(),
         },
         diags: selector.diags,
         comments: parsed.comments,

@@ -203,7 +203,7 @@ pub fn expand_expressions(
     edits.sort_by_key(|e| e.0);
     let mut source = String::new();
     let mut suffix = Tokens::default();
-    let mut tree = Tree { elems: Vec::new() };
+    let mut elems = Vec::new();
     let mut shifts = vec![(0, 0i64)];
     let mut indices = vec![0; parsed.tree.len() + 1];
     let mut retained = Vec::new();
@@ -211,11 +211,11 @@ pub fn expand_expressions(
     let mut edits = edits.into_iter().peekable();
     let mut i = 0;
     while i < parsed.tree.len() {
-        indices[i] = tree.len() as u32;
+        indices[i] = elems.len() as u32;
         let node = parsed.tree.node(i as u32);
         let Some((_, mut replacement, decl)) = edits.next_if(|e| e.0 == i as u32) else {
             retained.push(i);
-            tree.elems.push(parsed.tree.elems[i]);
+            elems.push(parsed.tree.elems[i]);
             i += 1;
             continue;
         };
@@ -257,12 +257,12 @@ pub fn expand_expressions(
         if !errors.is_empty() {
             return false;
         }
-        let base = tree.len() as u32;
-        for mut elem in expr.elems {
+        let base = elems.len() as u32;
+        for mut elem in expr.elems.iter().copied() {
             elem.next += base;
             elem.start += source.len() as u32;
             elem.end += source.len() as u32;
-            tree.elems.push(elem);
+            elems.push(elem);
         }
         source.push_str(&replacement.spellings);
         source.extend(text[span.start as usize..span.end as usize].matches('\n'));
@@ -274,19 +274,22 @@ pub fn expand_expressions(
     if edits.next().is_some() {
         return false;
     }
-    indices[i] = tree.len() as u32;
+    indices[i] = elems.len() as u32;
     let translate = |at: u32| {
         let k = shifts.partition_point(|s| s.0 <= at);
         (i64::from(at) + shifts[k - 1].1) as u32
     };
     for i in retained {
         let old = parsed.tree.elems[i];
-        let elem = &mut tree.elems[indices[i] as usize];
+        let elem = &mut elems[indices[i] as usize];
         elem.start = translate(old.start);
         elem.end = translate(old.end);
         elem.next = indices[old.next as usize];
     }
     source.push_str(&text[prev as usize..]);
+    let mut tree = Tree {
+        elems: elems.into(),
+    };
     if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
         return false;
     }

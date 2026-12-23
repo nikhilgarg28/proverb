@@ -115,16 +115,23 @@ ordinary checking. A cache miss is always allowed outside that workload.
 - M12. Reparse one top-level function, including changes in length.
   Require exact agreement of encoded syntax with a fresh parse and test
   malformed input, comments, changed headers and multi-item edits.
-  Full source-delta support still needs explicit ranges and relative
-  positions through selection, resolution and diagnostics.
+  The fixed-width integer benchmark must reuse root selection twice.
+  The width-change test must refresh absolute positions, revalidate
+  node-based exports and execute the current value after growth,
+  contraction and reversion. Full source-delta support still needs
+  explicit ranges and relative positions through selection, resolution
+  and diagnostics.
 - M13. Share raw syntax across test and production, keeping distinct
   configuration and acceptance. Preserve checked generic growth and
   declaration locations on eligible edits. Require a single erasure per
-  target and correct execution. Remaining work includes sharing semantic
+  target and correct execution. The fixed-width benchmark must retain
+  interface preparation, source bridge indices and the scheduling index.
+  Configuration and package boundary changes must invalidate affected
+  results. Remaining work includes sharing semantic
   results across compatible configurations and bounding end-to-end
   publication and runner preparation independent of unrelated functions.
 
-Run `perf/scale.py` to enforce M9–M11 work counts. The counts exclude
+Run `perf/scale.py` to enforce M9–M13 fixed-width work counts. The counts exclude
 comparisons inside a changed page, file reads, configuration selection,
 metadata collection, scheduling, publication and runner preparation.
 Keep reporting cold time, warm median and p95, and memory at all sizes.
