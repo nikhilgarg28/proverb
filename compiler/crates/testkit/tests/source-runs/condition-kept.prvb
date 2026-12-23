@@ -86,12 +86,19 @@ fn found(xs: &[u32], a: u32, b: u32) -> u32 needs(@(xs.len() > 2)) {
     xs[at]
 }
 
+// `_` takes no cases of an `||`, so each arm splits its own.
 fn chained(xs: &[u32], to: Option<usize>, b: bool) -> u32 needs(@(xs.len() > 4)) {
     let mut at = 1usize;
     let mut inside: @(at < xs.len()) = _;
-    if let Option::Some(i) = to && (i < 3 || i == 4) && b { at = i; inside = _; }
+    if let Option::Some(i) = to && (i < 3 || i == 4) && b {
+        at = i;
+        if i < 3 { inside = _; } else { inside = _; }
+    }
     match to {
-        Option::Some(i) if i == 3 || b && i == 2 => { at = i; inside = _; },
+        Option::Some(i) if i == 3 || b && i == 2 => {
+            at = i;
+            if i == 3 { inside = _; } else { inside = _; }
+        },
         _ => {},
     }
     let now: @(at < xs.len()) = inside;

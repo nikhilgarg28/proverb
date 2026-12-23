@@ -1,0 +1,13 @@
+{
+  "question": "Does an operation find its proof by `linear` with nothing written?",
+  "spec": [
+    "logic.hole.principle",
+    "logic.hole"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(a: u32, b: u32) -> u32 needs(@(a < 1000), @(b < 1000)) { a + b }\n"
+  }
+}
