@@ -1,0 +1,46 @@
+exit: 1
+warning[W0003]: `spare` is never used
+ --> src/main.prvb:4:9
+  |
+4 |     let spare = n;
+  |         ^^^^^ unused name
+help: begin the name with `_`, or remove it
+  |
+4 |     let _spare = n;
+
+error[P0201]: `f` takes 1 argument, and 2 are given
+ --> src/main.prvb:5:6
+  |
+3 | fn twice(f: |u32| -> u32, n: u32) -> u32 {
+  |             ------------ declared here
+...
+5 |     f(f(n), n)
+  |      ^^^^^^^^^ 2 given
+
+error[P0203]: `Cell` has no field `m`
+  --> src/main.prvb:18:18
+   |
+18 |             self.m
+   |                  ^ not a field
+   |
+   = its fields are `n`
+
+error[P0200]: expected `u32`, found `bool`
+  --> src/main.prvb:20:43
+   |
+ 8 | fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+   |                   --- the parameter `b` is `u32`
+...
+20 |         twice([&self, by] |x| add(self.n, x == by), by)
+   |                                           ^^^^^^^ this is `bool`
+
+error[P0200]: expected `u32`, found `char`
+  --> src/main.prvb:31:56
+   |
+ 3 | fn twice(f: |u32| -> u32, n: u32) -> u32 {
+   |                              --- the parameter `n` is `u32`
+...
+31 |     let _b = twice([&k, &limit] |x| x.wrapping_add(k), 'x');
+   |                                                        ^^^ this is `char`
+
+1 warning

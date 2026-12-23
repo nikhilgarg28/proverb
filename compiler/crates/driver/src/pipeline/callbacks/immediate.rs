@@ -3,7 +3,7 @@
 //! Ordinary checking then sees each loan at every step of the call chain.
 use super::{Edit, K, Node, Tokens, item_path};
 use proverb_resolve::{Def, FileId, Resolved};
-use proverb_syntax::quote;
+use proverb_syntax::{expansion::Input, quote};
 use proverb_types::{Body, BodyCall, Checked, FnId, Kind, Mode};
 use std::collections::{HashMap, HashSet};
 
@@ -273,6 +273,10 @@ struct Chain<'a> {
     reborrow: &'a Tokens,
     interface: &'a Tokens,
     target: proverb_resolve::ItemId,
+    /// The literal, and the name that its call gives the function called.
+    literal: Node<'a>,
+    callee: Node<'a>,
+    src: &'a Input<'a>,
     queue: Vec<(FnId, usize)>,
     names: HashMap<(FnId, usize), usize>,
     site: FileId,
@@ -291,12 +295,22 @@ pub(crate) struct Expansion {
 }
 
 impl Chain<'_> {
-    fn enqueue(&mut self, id: FnId, pos: usize) -> Tokens {
-        let i = self.names.entry((id, pos)).or_insert_with(|| {
+    fn made(&self, part: &str) -> Tokens {
+        Tokens::invented(format!("{}{part}", self.prefix), self.literal, self.src)
+    }
+
+    fn enqueue(&mut self, r: &Resolved, checked: &Checked, id: FnId, pos: usize) -> Tokens {
+        let i = *self.names.entry((id, pos)).or_insert_with(|| {
             self.queue.push((id, pos));
             self.queue.len() - 1
         });
-        Tokens::ident(format!("{}Call{i}", self.prefix))
+        let name = format!("{}Call{i}", self.prefix);
+        let f = &checked.sigs.fns[id.0 as usize];
+        let file = r.world.file(f.file);
+        match file.parsed.tree.node(f.node).child(K::Ident) {
+            Some(written) if i > 0 => Tokens::invented(name, written, &file.input(f.file)),
+            _ => Tokens::invented(name, self.callee, self.src),
+        }
     }
 
     fn redirects(
@@ -312,7 +326,7 @@ impl Chain<'_> {
         let f = &sigs.fns[id.0 as usize];
         let file = r.world.file(f.file);
         let tree = &file.parsed.tree;
-        let text = &file.text;
+        let text = &file.input(f.file);
         let reborrow = self.reborrow;
         let mut redirects = HashMap::new();
         if !uses.forwarded.is_empty() {
@@ -333,12 +347,8 @@ impl Chain<'_> {
                 let sig = &sigs.fns[call.function.0 as usize];
                 let next = sig.restated_by.unwrap_or(call.function);
                 let target = &sigs.fns[next.0 as usize];
-                let mut helper = self.enqueue(next, arg_pos);
-                let marker = Tokens::ident(format!(
-                    "{}Types{}",
-                    self.prefix,
-                    self.names[&(next, arg_pos)]
-                ));
+                let mut helper = self.enqueue(r, checked, next, arg_pos);
+                let marker = self.made(&format!("Types{}", self.names[&(next, arg_pos)]));
                 let mut first = Tokens::default();
                 let base = node.children().next()?;
                 let dispatch = !overrides(checked, next).is_empty();
@@ -423,22 +433,21 @@ impl Chain<'_> {
         body: &Body,
     ) -> Option<Tokens> {
         let (id, pos) = self.queue[index];
-        let name = self.enqueue(id, pos);
+        let name = self.enqueue(r, checked, id, pos);
         let Self {
             types,
             places,
             forwards,
             interface,
-            prefix,
             ..
         } = *self;
-        let this = Tokens::ident(format!("{prefix}Receiver"));
-        let owner = Tokens::ident(format!("{prefix}Self"));
+        let this = self.made("Receiver");
+        let owner = self.made("Self");
         let sigs = &checked.sigs;
         let f = &sigs.fns[id.0 as usize];
         let file = r.world.file(f.file);
         let tree = &file.parsed.tree;
-        let text = &file.text;
+        let text = &file.input(f.file);
         let item = tree.node(f.node);
         let block = item.child(K::Block)?;
         let params = item.child(K::Params)?;
@@ -479,7 +488,7 @@ impl Chain<'_> {
                 let entry = &sigs.fns[entry_id.0 as usize];
                 let source = r.world.file(entry.file);
                 let tree = &source.parsed.tree;
-                let text = &source.text;
+                let text = &source.input(entry.file);
                 let qualifier = super::module_prefix(r, entry.file, site)?;
                 let interface = quote!([qualifier][interface]);
                 let decl = tree.node(entry.node);
@@ -555,7 +564,7 @@ impl Chain<'_> {
                 if let Some(ps) = decl.child(K::Generics) {
                     let imports = paths(r, site, imp.file, ps)?;
                     for p in parameters(ps) {
-                        let p = Tokens::capture_with(p, &file.text, |i| {
+                        let p = Tokens::capture_with(p, &file.input(imp.file), |i| {
                             imports.get(&i).map(|p| quote!([p]))
                         });
                         function_params.splice(&quote!([p] ","));
@@ -574,22 +583,24 @@ impl Chain<'_> {
                 let id = f.trait_owner?;
                 let tr = r.world.item(id);
                 let source = r.world.file(tr.file);
+                let text = &source.input(tr.file);
                 let mut path = item_path(r, site, id)?;
                 let mut inherited = Tokens::default();
                 if let Some(params) = source.parsed.tree.node(tr.node).child(K::Generics) {
                     let names = paths(r, site, tr.file, params)?;
                     let mut arguments = Tokens::default();
                     for p in parameters(params) {
-                        let arg = Tokens::capture(p.child(K::Ident)?, &source.text);
+                        let arg = Tokens::capture(p.child(K::Ident)?, text);
                         arguments.splice(&quote!([arg] ","));
-                        let param = Tokens::capture_with(p, &source.text, |i| {
+                        let param = Tokens::capture_with(p, text, |i| {
                             names.get(&i).map(|path| quote!([path]))
                         });
                         inherited.splice(&quote!([param] ","));
                     }
                     path.splice(&quote!("<"[arguments] ">"));
-                    let marker = Tokens::ident(format!("{prefix}Types{index}"));
-                    let witness = Tokens::ident(format!("_{prefix}Evidence"));
+                    let marker = self.made(&format!("Types{index}"));
+                    let witness = format!("_{}Evidence", self.prefix);
+                    let witness = Tokens::invented(witness, self.literal, self.src);
                     decl = quote!("struct" [marker] "<" [arguments] "> {}");
                     evidence = quote!("," [witness] ":" [marker] "<" [arguments] ">");
                 }
@@ -674,7 +685,7 @@ pub(super) fn expand(
     let owner = &sigs.fns[id.0 as usize];
     let site = owner.file;
     let caller = r.world.file(site);
-    let src = &caller.text;
+    let src = &caller.input(site);
     let node = caller.parsed.tree.node(at);
     let args = node.child(K::Args)?;
     let literal = args.children().filter(|n| !n.is_token()).nth(pos)?;
@@ -703,6 +714,7 @@ pub(super) fn expand(
     let bound = f.bounds.iter().find(|b| b.receiver == formal.ty)?;
     let trait_item = r.world.item(bound.interface);
     let tf = r.world.file(trait_item.file);
+    let trait_src = &tf.input(trait_item.file);
     let tr = tf.parsed.tree.node(trait_item.node);
     let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
         return None;
@@ -717,15 +729,10 @@ pub(super) fn expand(
         .node(method.node)
         .child(K::Params)?
         .child(K::SelfParam)?;
-    let mut prefix = format!("ProverbBorrow{}_{}", site.0, names.site(owner, at));
-    while src.contains(&prefix)
-        || r.world.file(f.file).text.contains(&prefix)
-        || tf.text.contains(&prefix)
-    {
-        prefix.push('_');
-    }
-    let interface = Tokens::ident(format!("{prefix}Target"));
-    let this = Tokens::ident(format!("{prefix}Receiver"));
+    let prefix = names.fresh("ProverbBorrow", owner, at);
+    let made = |part: String, node| Tokens::invented(format!("{prefix}{part}"), node, src);
+    let interface = made("Target".into(), literal);
+    let this = made("Receiver".into(), node.children().next()?);
     let mut types = Tokens::default();
     let mut places = Tokens::default();
     let mut forwards = Tokens::default();
@@ -746,9 +753,9 @@ pub(super) fn expand(
             .child(K::Ident)
             .or_else(|| entry.child(K::SelfLower))?;
         receiver_loan |= ident.kind() == K::SelfLower;
-        let arg = super::capture_name(ident, src);
-        let t = Tokens::ident(format!("{prefix}T{}", entry.index() - at));
-        let p = Tokens::ident(format!("{prefix}Place{}", entry.index() - at));
+        let arg = super::capture_name(ident, src, &prefix);
+        let t = made(format!("T{}", entry.index() - at), ident);
+        let p = made(format!("Place{}", entry.index() - at), ident);
         let mode = if entry.child(K::Mut).is_some() {
             quote!("&mut")
         } else {
@@ -759,7 +766,7 @@ pub(super) fn expand(
         reborrow.splice(&quote!(","[mode][p]));
         forwards.splice(&quote!([mode] [p] ","));
         loans.splice(&quote!([arg] ","));
-        let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index() - at));
+        let alias = made(format!("Alias{}", entry.index() - at), entry);
         holds.splice(&quote!("let" [alias] "=" [capture] ";"));
         arguments.splice(&quote!(","[mode][alias]));
     }
@@ -768,12 +775,12 @@ pub(super) fn expand(
     let mut trait_params = quote!([types]);
     if let Some(ps) = tr.child(K::Generics) {
         for p in parameters(ps) {
-            let p = Tokens::capture_with(p, &tf.text, qualify_trait);
+            let p = Tokens::capture_with(p, trait_src, qualify_trait);
             trait_params.splice(&quote!([p] ","));
         }
     }
     let target = tr.child(K::Ident)?;
-    let new_trait = Tokens::capture_with(tr, &tf.text, |i| {
+    let new_trait = Tokens::capture_with(tr, trait_src, |i| {
         if i == target.index() {
             return Some(quote!([interface] "<" [trait_params] ">"));
         }
@@ -783,13 +790,20 @@ pub(super) fn expand(
             return Some(Tokens::default());
         }
         if i == receiver.index() {
-            let recv = Tokens::capture(receiver, &tf.text);
+            let recv = Tokens::capture(receiver, trait_src);
             return Some(quote!([recv][places]));
         }
         qualify_trait(i)
     });
 
+    let callee = match node.kind() {
+        K::MethodCall => node.child(K::Ident)?,
+        _ => node.children().next()?,
+    };
     let mut chain = Chain {
+        literal,
+        callee,
+        src,
         prefix: &prefix,
         types: &types,
         places: &places,
@@ -802,14 +816,15 @@ pub(super) fn expand(
         site,
         siblings: Vec::new(),
     };
-    let name = chain.enqueue(signature.restated_by.unwrap_or(call.function), pos);
+    let target = signature.restated_by.unwrap_or(call.function);
+    let name = chain.enqueue(r, checked, target, pos);
     let mut new_fn = Tokens::default();
     let mut index = 0;
     while index < chain.queue.len() {
         new_fn.splice(&chain.helper(r, checked, site, index, body)?);
         index += 1;
     }
-    let dispatch = !overrides(checked, signature.restated_by.unwrap_or(call.function)).is_empty();
+    let dispatch = !overrides(checked, target).is_empty();
     let copied = chain.queue.iter().map(|(id, _)| *id).collect();
     let mut extended = Vec::new();
     let mut edits = Vec::new();
@@ -851,7 +866,7 @@ pub(super) fn expand(
             setup.splice(&quote!("let mut" [this] "=" [value] ";"));
         }
         if !dispatch {
-            let marker = Tokens::ident(format!("{prefix}Types0"));
+            let marker = made("Types0".into(), literal);
             let evidence = receiver_types(r, checked, body, owner, call, &marker, site)?;
             first.splice(&quote!([borrow][this] "," [evidence]));
         }
@@ -868,7 +883,7 @@ pub(super) fn expand(
         }
         let n = caller.parsed.tree.node(i);
         if receiver_loan && n.kind() == K::SelfLower {
-            return Some(super::capture_name(n, src));
+            return Some(super::capture_name(n, src, &prefix));
         }
         None
     });
@@ -876,7 +891,7 @@ pub(super) fn expand(
     // later arguments. Preserve effects of the receiver and earlier args.
     let mut earlier = Vec::new();
     for arg in args.children().filter(|a| !a.is_token()).take(pos) {
-        let temp = Tokens::ident(format!("{prefix}Before{}", arg.index() - at));
+        let temp = made(format!("Before{}", arg.index() - at), arg);
         let value = Tokens::capture(arg, src);
         setup.splice(&quote!("let" [temp] "=" [value] ";"));
         let mode = if arg.kind() != K::RefExpr {
@@ -912,7 +927,7 @@ pub(super) fn expand(
         (
             at,
             quote!("{" [setup][invoke][actuals] "}"),
-            quote!([new_trait][new_fn]),
+            quote!([new_trait][new_fn]).made_for(literal, src),
         ),
     ));
     Some(Expansion {

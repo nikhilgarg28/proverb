@@ -179,13 +179,8 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
-    let bound = if args.is_empty() {
-        name.clone()
-    } else {
-        format!("{name}<{}>", args.join(", "))
-    };
+    let bound = crate::show_bound(reader, b.interface, &args);
     format!("{}: {bound}", show(b.receiver))
 }
 

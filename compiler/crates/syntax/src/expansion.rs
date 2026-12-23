@@ -1,8 +1,39 @@
 //! Token quotation for built-in macros. Input subtrees and interpolated
 //! identifiers keep their token boundaries. Only literal template fragments
 //! pass through the lexer. The parser consumes the resulting tokens directly.
-use crate::{Kind, Node, SourceText, Tree, lex, parser::P, tree::Elem};
+//!
+//! Every token keeps the source it came from, so that an error in generated
+//! code is shown in the program: a copied token at the token it copies, and
+//! a new one at the syntax that it was made for.
+use crate::{
+    Kind, Node, SourceText, Span, Tree,
+    diag::{Invented, Run, SourceMap},
+    lex,
+    parser::P,
+    tree::Elem,
+};
 use std::ops::Range;
+
+/// The text that a node is copied from, and which file it is.
+#[derive(Clone, Copy)]
+pub struct Input<'a> {
+    pub text: &'a SourceText,
+    pub file: u32,
+}
+
+impl std::ops::Deref for Input<'_> {
+    type Target = SourceText;
+    fn deref(&self) -> &SourceText {
+        self.text
+    }
+}
+
+impl std::ops::Index<std::ops::Range<usize>> for Input<'_> {
+    type Output = str;
+    fn index(&self, range: std::ops::Range<usize>) -> &str {
+        &self.text[range]
+    }
+}
 
 /// A stream owns one slab of token spellings. Offsets refer to that slab,
 /// just like the lexer's tokens. Splicing copies ranges, never individual
@@ -11,6 +42,10 @@ use std::ops::Range;
 pub struct Tokens {
     spellings: String,
     tokens: Vec<lex::Tok>,
+    /// Where the tokens come from, in order, each with its file. A token
+    /// without one stands for whatever the stream is spliced in for.
+    runs: Vec<(u32, Run)>,
+    names: Vec<(u32, Invented)>,
 }
 
 impl Tokens {
@@ -65,6 +100,59 @@ impl Tokens {
             start: t.start + base,
             end: t.end + base,
         }));
+        let runs = other.runs.iter();
+        self.runs
+            .extend(runs.map(|&(file, run)| (file, run.moved(base))));
+        let names = other.names.iter();
+        self.names
+            .extend(names.map(|&(file, name)| (file, name.moved(base))));
+    }
+
+    /// Splice tokens in for the source at `from`. Those that do not come
+    /// from a place of their own stand for all of it.
+    fn splice_for(&mut self, other: &Self, file: u32, from: Span) {
+        let (base, first) = (self.text_len(), self.runs.len());
+        self.splice(other);
+        self.fill(base, first, file, from);
+    }
+
+    /// Let what stands after `base`, where the runs from `first` on lie,
+    /// stand for the source at `from` wherever it has no run.
+    fn fill(&mut self, base: u32, first: usize, file: u32, from: Span) {
+        let own = self.runs.split_off(first);
+        let end = Run::copy(self.text_len(), Span::at(0));
+        let mut done = base;
+        for (source, run) in own.into_iter().chain([(file, end)]) {
+            // One byte between two places only separates their tokens.
+            if run.at.start > done + 1 {
+                let at = Span::new(done, run.at.start);
+                let copied = false;
+                self.runs.push((file, Run { at, from, copied }));
+            }
+            done = run.at.end;
+            if !run.at.is_empty() {
+                self.runs.push((source, run));
+            }
+        }
+    }
+
+    /// The same tokens, made for the syntax `node`.
+    pub fn made_for(mut self, node: Node<'_>, input: &Input<'_>) -> Self {
+        self.fill(0, 0, input.file, node.span());
+        self
+    }
+
+    /// The runs and names of tokens that become part of `file`. What was
+    /// copied from another file cannot be shown in this one.
+    fn within(mut self, file: u32, from: Span) -> Self {
+        self.runs.retain(|&(source, _)| source == file);
+        for (source, name) in &mut self.names {
+            if *source != file {
+                (*source, name.from) = (file, from);
+            }
+        }
+        self.fill(0, 0, file, from);
+        self
     }
 
     pub fn ident(name: impl AsRef<str>) -> Self {
@@ -80,6 +168,24 @@ impl Tokens {
         result
     }
 
+    /// A name that no program writes, made up for the syntax `node`. A
+    /// message that mentions it quotes that syntax instead.
+    pub fn invented(name: impl AsRef<str>, node: Node<'_>, input: &Input<'_>) -> Self {
+        let name = name.as_ref();
+        assert!(Invented::spelled(name));
+        let mut result = Self::default();
+        result.push(Kind::Ident, name, false);
+        let at = Span::new(result.text_len() - name.len() as u32, result.text_len());
+        let from = node.span();
+        result.names.push((input.file, Invented { at, from }));
+        result
+    }
+
+    /// A new binding or field with the name that the token `node` spells.
+    pub fn named(node: Node<'_>, input: &Input<'_>) -> Self {
+        Self::ident(node.text(input)).made_for(node, input)
+    }
+
     pub fn index(index: usize) -> Self {
         let mut result = Self::default();
         result.push(Kind::Int, &index.to_string(), false);
@@ -88,41 +194,60 @@ impl Tokens {
 
     /// Copy tokens, preserving adjacency within the subtree. Trivia, such
     /// as a line comment preceding a generic default, cannot eat a splice.
-    pub fn capture(node: Node<'_>, text: &str) -> Self {
-        Self::capture_with(node, text, |_| None)
+    pub fn capture(node: Node<'_>, input: &Input<'_>) -> Self {
+        Self::capture_with(node, input, |_| None)
     }
 
     /// Replace selected tokens by declaration identity, retaining adjacency
     /// for the untouched tokens (including operators and numeric suffixes).
-    pub fn capture_with(node: Node<'_>, text: &str, replace: impl Fn(u32) -> Option<Self>) -> Self {
+    pub fn capture_with(
+        node: Node<'_>,
+        input: &Input<'_>,
+        replace: impl Fn(u32) -> Option<Self>,
+    ) -> Self {
         fn visit(
             stream: &mut Tokens,
             node: Node<'_>,
-            text: &str,
+            input: &Input<'_>,
             end: &mut Option<u32>,
             replace: &impl Fn(u32) -> Option<Tokens>,
         ) {
             if let Some(tokens) = replace(node.index()) {
-                stream.splice(&tokens);
+                stream.splice_for(&tokens, input.file, node.span());
                 *end = Some(node.span().end);
                 return;
             }
             if node.is_token() {
-                stream.push(
-                    node.kind(),
-                    node.text(text),
-                    *end == Some(node.span().start),
-                );
+                stream.copy(node, input, *end == Some(node.span().start));
                 *end = Some(node.span().end);
             } else {
                 for child in node.children() {
-                    visit(stream, child, text, end, replace);
+                    visit(stream, child, input, end, replace);
                 }
             }
         }
         let mut result = Self::default();
-        visit(&mut result, node, text, &mut None, &replace);
+        visit(&mut result, node, input, &mut None, &replace);
         result
+    }
+
+    fn copy(&mut self, token: Node<'_>, input: &Input<'_>, joint: bool) {
+        self.push(token.kind(), token.text(input), joint);
+        let from = token.span();
+        let end = self.text_len();
+        let at = Span::new(end - (from.end - from.start), end);
+        // Tokens that stand as they did in the source share one run.
+        if let Some((file, last)) = self.runs.last_mut()
+            && *file == input.file
+            && last.copied
+            && from.start.checked_sub(last.from.end) == Some(at.start - last.at.end)
+            && (joint || &input.text[last.from.end as usize..from.start as usize] == " ")
+        {
+            (last.at.end, last.from.end) = (at.end, from.end);
+            return;
+        }
+        let copied = true;
+        self.runs.push((input.file, Run { at, from, copied }));
     }
 
     /// On failure neither the original tree nor its storage is modified.
@@ -147,6 +272,7 @@ impl Tokens {
         let Self {
             spellings: mut backing,
             mut tokens,
+            ..
         } = self;
         // Each splice begins with one separator. Start the expansion on
         // a fresh line without shifting any of the recorded token spans.
@@ -191,10 +317,12 @@ macro_rules! quote {
 
 /// Replace disjoint expressions or function items without reparsing the selected module.
 /// Selection has already normalized attributes and removed inactive items.
-/// Remap both text and tree offsets, including pre-selection ordinals.
+/// Remap both text and tree offsets, including pre-selection ordinals. The
+/// new text of the file keeps the old one to show diagnostics in.
 pub fn expand_expressions(
     parsed: &mut crate::Parsed,
-    text: &mut String,
+    text: &mut SourceText,
+    file: u32,
     mut edits: Vec<(u32, Tokens, Tokens)>,
     remap: impl FnOnce(&[u32], &dyn Fn(u32) -> u32),
 ) -> bool {
@@ -204,6 +332,8 @@ pub fn expand_expressions(
     edits.sort_by_key(|e| e.0);
     let mut source = String::new();
     let mut suffix = Tokens::default();
+    let mut runs = Vec::new();
+    let mut names = Vec::new();
     let original = parsed.tree.flat();
     let mut elems = Vec::new();
     let mut shifts = vec![(0, 0i64)];
@@ -230,6 +360,7 @@ pub fn expand_expressions(
         {
             return false;
         }
+        runs.push(Run::copy(source.len() as u32, Span::new(prev, span.start)));
         source.push_str(&text[prev as usize..span.start as usize]);
         let end = replacement.text_len();
         replacement.tokens.push(lex::Tok {
@@ -260,17 +391,20 @@ pub fn expand_expressions(
             return false;
         }
         let base = elems.len() as u32;
+        let at = source.len() as u32;
         for mut elem in expr.flat().iter().copied() {
             elem.next += base;
-            elem.start += source.len() as u32;
-            elem.end += source.len() as u32;
+            elem.start += at;
+            elem.end += at;
             elems.push(elem);
         }
+        let replacement = replacement.within(file, span);
+        runs.extend(replacement.runs.iter().map(|(_, run)| run.moved(at)));
+        names.extend(replacement.names.iter().map(|(_, name)| name.moved(at)));
         source.push_str(&replacement.spellings);
-        source.extend(text[span.start as usize..span.end as usize].matches('\n'));
         prev = span.end;
         shifts.push((prev, source.len() as i64 - i64::from(prev)));
-        suffix.splice(&decl);
+        suffix.splice(&decl.within(file, span));
         i = node.end_index() as usize;
     }
     if edits.next().is_some() {
@@ -288,7 +422,12 @@ pub fn expand_expressions(
         elem.end = translate(old.end);
         elem.next = indices[old.next as usize];
     }
-    source.push_str(&text[prev as usize..]);
+    let end = text.len() as u32;
+    runs.push(Run::copy(source.len() as u32, Span::new(prev, end)));
+    source.push_str(&text[prev as usize..end as usize]);
+    let at = source.len() as u32;
+    runs.extend(suffix.runs.iter().map(|(_, run)| run.moved(at)));
+    names.extend(suffix.names.iter().map(|(_, name)| name.moved(at)));
     let mut tree = Tree::new(elems);
     if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
         return false;
@@ -301,7 +440,7 @@ pub fn expand_expressions(
     remap(&indices, &translate);
     parsed.tree = tree;
     parsed.comments.clear();
-    *text = source;
+    *text = text.rewritten(source, SourceMap::new(runs, names));
     true
 }
 
@@ -311,6 +450,7 @@ pub fn expand_expressions(
 pub struct Assembly {
     elems: Vec<Elem>,
     text: String,
+    map: SourceMap,
     /// The file and the nodes inside it that are still being filled.
     open: Vec<usize>,
 }
@@ -321,6 +461,7 @@ impl Assembly {
         let mut result = Self {
             elems: Vec::with_capacity(root.subtree().size_hint().0),
             text: String::with_capacity(root.span().end as usize),
+            map: SourceMap::default(),
             open: Vec::new(),
         };
         result.open(root);
@@ -332,8 +473,36 @@ impl Assembly {
         (self.elems.len() as u32, self.text.len() as u32)
     }
 
-    /// Add part of a file with the nodes in it, which have the same parent.
+    /// Add part of the source with the nodes in it, which have the same
+    /// parent.
     pub fn copy<'a>(
+        &mut self,
+        source: &SourceText,
+        bytes: Range<u32>,
+        nodes: impl IntoIterator<Item = Node<'a>>,
+    ) {
+        let at = self.text.len() as u32;
+        self.map
+            .push(Run::copy(at, Span::new(bytes.start, bytes.end)));
+        self.add(source, bytes, nodes);
+    }
+
+    /// Add part of a rewritten text of the source, where `place` tells how
+    /// what the part leads to has moved. None if some of it is gone.
+    pub fn keep<'a>(
+        &mut self,
+        rewritten: &SourceText,
+        bytes: Range<u32>,
+        nodes: impl IntoIterator<Item = Node<'a>>,
+        place: impl Fn(Span) -> Option<Span>,
+    ) -> Option<()> {
+        let (at, part) = (self.text.len() as u32, Span::new(bytes.start, bytes.end));
+        self.map.extend(rewritten.map()?, part, at, place)?;
+        self.add(rewritten, bytes, nodes);
+        Some(())
+    }
+
+    fn add<'a>(
         &mut self,
         text: &SourceText,
         bytes: Range<u32>,
@@ -349,7 +518,7 @@ impl Assembly {
         });
     }
 
-    /// Add text that belongs to no node.
+    /// Add text that belongs to no node, and to no source.
     pub fn space(&mut self, text: &str) {
         self.text.push_str(text);
     }
@@ -378,11 +547,35 @@ impl Assembly {
         (node.start, node.end, node.next) = (inside.start, inside.end, next);
     }
 
-    pub fn finish(mut self) -> (Tree, String) {
+    /// The file, with the map that leads to the source.
+    pub fn finish(mut self) -> (Tree, String, SourceMap) {
         self.close();
         assert!(self.open.is_empty(), "every node inside the file is closed");
-        (Tree::new(self.elems), self.text)
+        (Tree::new(self.elems), self.text, self.map)
     }
+}
+
+/// The closure type that the interface `name<args>` of `closure_parameter`
+/// stands for.
+pub fn closure_type(name: &str, args: &[String]) -> Option<String> {
+    let modes = name.strip_prefix("Invoke")?;
+    let projected = modes.strip_suffix("Output");
+    let mut args = args.iter();
+    let inputs = projected.unwrap_or(modes).chars().map(|mode| {
+        let arg = args.next()?;
+        Some(match mode {
+            'V' => arg.clone(),
+            'S' => format!("&{arg}"),
+            'M' => format!("&mut {arg}"),
+            _ => return None,
+        })
+    });
+    let inputs = inputs.collect::<Option<Vec<_>>>()?.join(", ");
+    Some(match args.next().map(String::as_str) {
+        Some("()") => format!("|{inputs}|"),
+        Some(result) => format!("|{inputs}| -> {result}"),
+        None => format!("|{inputs}| -> _"),
+    })
 }
 
 /// Lower a closure parameter to a callable interface shared by declarations,
@@ -391,7 +584,7 @@ impl Assembly {
 pub fn closure_parameter(
     tree: &Tree,
     item: Node<'_>,
-    text: &str,
+    text: &Input<'_>,
     refers: impl Fn(Node<'_>, Node<'_>) -> bool,
 ) -> Option<(u32, Tokens, Tokens)> {
     use Kind as K;
@@ -450,9 +643,10 @@ pub fn closure_parameter(
         Tokens::literal("()")
     };
     let interface = Tokens::ident(iface);
-    let mut generic = Tokens::default();
-    generic.push(K::Ident, &format!("$Closure{pos}"), false);
+    let generic = format!("$Closure{pos}_{}_{}", text.file, item.index());
+    let generic = Tokens::invented(generic, ty, text);
     let bound = crate::quote!([generic] ": ::std::ops::" [interface] "<" [args] [result] ">");
+    let bound = bound.made_for(ty, text);
     let function = item.child(K::Ident)?;
     let mut declarations = Tokens::default();
     // Mandatory anonymous parameters precede any defaulted parameters.
@@ -555,9 +749,15 @@ mod tests {
         let mut tree = crate::parse(&text).tree;
         let original = tree.len();
         let decl = tree.root().child(Kind::StructItem).unwrap();
+        let source = SourceText::from(text.as_str());
+        let input = Input {
+            text: &source,
+            file: 0,
+        };
         let mut expansion = Tokens::literal("struct");
         expansion.splice(&Tokens::ident("Alias"));
-        expansion.splice(&Tokens::capture(decl.child(Kind::Generics).unwrap(), &text));
+        let generics = decl.child(Kind::Generics).unwrap();
+        expansion.splice(&Tokens::capture(generics, &input));
         expansion.splice(&Tokens::literal("{}"));
         expansion.append_items(&mut tree, &mut text).unwrap();
         assert_eq!(tree.node(original as u32).kind(), Kind::StructItem);
@@ -575,5 +775,116 @@ mod tests {
                 .is_err()
         );
         assert_eq!((tree.len(), text), before);
+    }
+
+    /// What a diagnostic at `part` of the rewritten text shows.
+    fn shown<'a>(text: &'a SourceText, part: &str) -> &'a str {
+        let at = text.find(part).expect(part) as u32;
+        let at = Span::new(at, at + part.len() as u32);
+        let at = text.map().unwrap().shown(at);
+        &text.physical().unwrap()[at.start as usize..at.end as usize]
+    }
+
+    /// `|x| body` becomes `Made { }` and `fn call(x) { body }`.
+    fn lower(written: &str, file: u32) -> SourceText {
+        let mut text = SourceText::from(written);
+        let mut parsed = crate::parse_direct_captures(written);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        loop {
+            let tree = parsed.tree.clone();
+            let Some(closure) = tree.all().find(|n| n.kind() == Kind::ClosureExpr) else {
+                return text;
+            };
+            let input = &Input { text: &text, file };
+            let made = Tokens::invented(format!("Proverb{}", closure.index()), closure, input);
+            let param = closure
+                .child(Kind::Params)
+                .unwrap()
+                .children()
+                .nth(1)
+                .unwrap();
+            let param = Tokens::capture(param, input);
+            let body = Tokens::capture(closure.children().last().unwrap(), input);
+            let value = quote!([made] "{}");
+            let decl = quote!("fn" [made] "(" [param] ": u32) { let y = " [body] "; }");
+            let edits = vec![(closure.index(), value, decl)];
+            assert!(expand_expressions(
+                &mut parsed,
+                &mut text,
+                file,
+                edits,
+                |_, _| {}
+            ));
+        }
+    }
+
+    #[test]
+    fn expanded_tokens_keep_their_places() {
+        let written = "fn f() {\n    g(|x| h(x,  1), 2); // two\n    k(3)\n}\n";
+        let text = lower(written, 0);
+        for (part, expected) in [
+            ("k(3)", "k(3)"),
+            ("2); // two", "2); // two"),
+            ("{}", "|x| h(x,  1)"),
+            ("fn Proverb", "|x| h(x,  1)"),
+            // The spelling of the white space between tokens is not kept.
+            ("h(x, 1)", "h(x,  1)"),
+            // A span that also holds generated tokens shows all they stand for.
+            ("1) ;", "|x| h(x,  1)"),
+        ] {
+            assert_eq!(shown(&text, part), expected, "{part}");
+        }
+        let name = &text.as_str()[text.find("Proverb").unwrap()..];
+        let name = &name[..name.find(' ').unwrap()];
+        assert_eq!(text.invented(name).as_deref(), Some("|x| h(x, 1)"));
+    }
+
+    #[test]
+    fn a_nested_expansion_leads_to_the_file() {
+        let written = "fn f() { g(|x| h(|z| z + x, 1), 2); k(3) }";
+        let text = lower(written, 0);
+        for (part, expected) in [
+            ("z + x", "z + x"),
+            ("k(3)", "k(3)"),
+            ("1) ; }", "|x| h(|z| z + x, 1)"),
+        ] {
+            assert_eq!(shown(&text, part), expected, "{part}: {}", *text);
+        }
+        let closures = ["|z| z + x", "|x| h(|z| z + x, 1)"];
+        let words: Vec<_> = Invented::words(&text).collect();
+        assert_eq!(words.len(), text.map().unwrap().names().len());
+        for name in words {
+            let shown = text.invented(name).unwrap();
+            assert!(closures.contains(&&*shown), "{name}: {shown}");
+        }
+    }
+
+    #[test]
+    fn what_another_file_holds_is_shown_at_the_place_expanded() {
+        let other = SourceText::from("fn long(a: u32, b: u32) {}");
+        let tree = crate::parse(&other).tree;
+        let item = tree.root().children().next().unwrap();
+        let copied = Tokens::capture(
+            item,
+            &Input {
+                text: &other,
+                file: 7,
+            },
+        );
+        let written = "fn f() { g(|x| x) }";
+        let mut text = SourceText::from(written);
+        let mut parsed = crate::parse_direct_captures(written);
+        let closure = (parsed.tree.all())
+            .find(|n| n.kind() == Kind::ClosureExpr)
+            .unwrap();
+        let edits = vec![(closure.index(), Tokens::ident("long"), copied)];
+        assert!(expand_expressions(
+            &mut parsed,
+            &mut text,
+            3,
+            edits,
+            |_, _| {}
+        ));
+        assert_eq!(shown(&text, "b: u32"), "|x| x");
     }
 }

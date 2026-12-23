@@ -1,0 +1,9 @@
+fn change(n: &mut u32) -> u32 { n = 1u32; n }
+
+fn apply(f: |u32| -> u32, n: u32) -> u32 { f(n) }
+
+fn main() -> i32 {
+    let mut k = 4u32;
+    let _a = apply([&k] |x| x.wrapping_add(k), change(&mut k));
+    0i32
+}

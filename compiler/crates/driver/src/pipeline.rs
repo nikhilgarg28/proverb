@@ -3,7 +3,10 @@ mod expansion;
 mod selection;
 use crate::{build_options::Options, timings::Timings};
 use expansion::{Expanded, ExpansionSession, Trace, expand_callbacks};
+use proverb_resolve::package::File;
 use proverb_syntax::{Code, Diagnostic, Span};
+use std::borrow::Borrow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub struct Failure {
@@ -49,18 +52,24 @@ pub type Result<T> = std::result::Result<T, Failure>;
 /// Keep a live snapshot until diagnostics finish. A one-shot build can
 /// drop its resolution tables immediately and keep only the files.
 pub enum SourceFile {
-    Owned(Box<proverb_resolve::package::File>),
+    Owned(Box<File>),
     Live(std::sync::Arc<proverb_resolve::Resolved>, usize),
 }
 
 impl std::ops::Deref for SourceFile {
-    type Target = proverb_resolve::package::File;
+    type Target = File;
 
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Owned(file) => file,
             Self::Live(snapshot, index) => &snapshot.world.files[*index],
         }
+    }
+}
+
+impl Borrow<File> for SourceFile {
+    fn borrow(&self) -> &File {
+        self
     }
 }
 
@@ -224,7 +233,7 @@ impl Metadata {
         let d =
             proverb_elab::diagnostics::Failure::new(failure.code, failure.message, failure.help)
                 .at(at, &file.text);
-        diagnostic(file, &d, json);
+        report(&self.files, [(f.file as usize, &d)], json);
         Failure::reported()
     }
 }
@@ -260,30 +269,43 @@ pub(super) fn emit(json: bool, message: String) {
     });
 }
 
-pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = file
-        .text
-        .diagnostic_source(&file.path, file.expansion.as_ref());
-    if json {
-        emit(true, proverb_syntax::render_json(&source, d));
-    } else {
-        emit(false, proverb_syntax::render_text(&source, d));
-    }
-}
-pub(crate) fn report_source(
-    resolved: &proverb_resolve::Resolved,
-    file: usize,
-    d: &Diagnostic,
+/// Print diagnostics about a program's files, and count the warnings among
+/// them. Expanding closures copies some functions and moves what a closure
+/// holds, so a file it rewrote is reported in the order of its own lines,
+/// and what is reported again for a copy is left out.
+pub(crate) fn report<'d, F: Borrow<File>>(
+    files: &[F],
+    diagnostics: impl IntoIterator<Item = (usize, &'d Diagnostic)>,
     json: bool,
-) {
-    let f = &resolved.world.files[file];
-    let source = f.source();
-    if json {
-        emit(true, proverb_syntax::render_json(&source, d));
-    } else {
-        emit(false, proverb_syntax::render_text(&source, d));
+) -> usize {
+    let names = |name: &str| files.iter().find_map(|f| f.borrow().text.invented(name));
+    let mut diagnostics: Vec<_> = diagnostics.into_iter().collect();
+    let mut warnings = 0;
+    for diagnostics in diagnostics.chunk_by_mut(|a, b| a.0 == b.0) {
+        let file: &File = files[diagnostics[0].0].borrow();
+        let source = file.source().naming(&names);
+        if file.text.map().is_some() {
+            diagnostics.sort_by_key(|(_, d)| {
+                let at = d.primary.span;
+                (source.shown(at).start, at.start)
+            });
+        }
+        let mut printed = HashSet::new();
+        for (_, d) in diagnostics {
+            let message = if json {
+                proverb_syntax::render_json(&source, d)
+            } else {
+                proverb_syntax::render_text(&source, d)
+            };
+            if printed.insert(message.clone()) {
+                emit(json, message);
+                warnings += usize::from(d.is_warning());
+            }
+        }
     }
+    warnings
 }
+
 /// Declaration-only products. Body checking and erasure still receive
 /// the current program even when its package interface is unchanged.
 #[derive(Clone)]
@@ -310,9 +332,8 @@ fn package_interface(
     let unbound_import = referenced_import(resolved);
     let (headers, errors) = proverb_c_headers::probes(resolved, &checked.sigs, options.target.c);
     if !errors.is_empty() {
-        for (file, d) in errors {
-            report_source(resolved, file, &d, options.json);
-        }
+        let errors = errors.iter().map(|(file, d)| (*file, d));
+        report(&resolved.world.files, errors, options.json);
         return Err(Failure::reported());
     }
     let imports = proverb_c_headers::imports(resolved, &checked.sigs);
@@ -379,7 +400,8 @@ fn foreign_interface(
     })
     .map_err(|error| {
         let (file, diagnostic) = *error;
-        report_source(resolved, file.0 as usize, &diagnostic, json);
+        let at = file.0 as usize;
+        report(&resolved.world.files, [(at, &diagnostic)], json);
         Failure::reported()
     })?;
     Ok(out)
@@ -477,7 +499,8 @@ fn source_entry(
     if let Some((span, message)) = error {
         let d = Diagnostic::new(Code(902),message,span,"the host calls this function without arguments or logical obligations")
             .help("Use an ordinary main returning unit or u32 and establish required facts inside its checked body.");
-        report_source(resolved, item.file.0 as usize, &d, options.json);
+        let at = item.file.0 as usize;
+        report(&resolved.world.files, [(at, &d)], options.json);
         return Err(Failure::reported());
     }
     Ok(())
@@ -1478,17 +1501,22 @@ pub fn load_in(
         protected.extend(inputs.iter().cloned());
         (std::sync::Arc::new(resolved), inputs)
     };
-    for (i, f) in resolved.files.iter().enumerate() {
-        for d in &f.diags {
-            if !d.is_warning()
-                && let Some(failure) =
-                    crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
-            {
-                return Err(failure);
+    // A mistake in the call that registers a test ends the report.
+    let report_files = |files: &mut dyn Iterator<Item = &[Diagnostic]>| {
+        let mut failure = None;
+        let diagnostics = files
+            .enumerate()
+            .flat_map(|(file, ds)| ds.iter().map(move |d| (file, d)));
+        let before = diagnostics.take_while(|(file, d)| {
+            if !d.is_warning() {
+                failure = crate::testing::wrapper_failure(&report_wrappers, &resolved, *file, d);
             }
-            report_source(&resolved, i, d, options.json);
-        }
-    }
+            failure.is_none()
+        });
+        let warnings = report(&resolved.world.files, before, options.json);
+        failure.map_or(Ok(warnings), Err)
+    };
+    let mut warnings = report_files(&mut resolved.files.iter().map(|f| &f.diags[..]))?;
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
@@ -1634,46 +1662,27 @@ pub fn load_in(
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
-    for (i, f) in checked.files.iter().enumerate() {
-        for d in &f.diags {
-            if !d.is_warning()
-                && let Some(failure) =
-                    crate::testing::wrapper_failure(&report_wrappers, &resolved, i, d)
-            {
-                return Err(failure);
-            }
-            report_source(&resolved, i, d, options.json);
-        }
-    }
+    warnings += report_files(&mut checked.files.iter().map(|f| &f.diags[..]))?;
     // a warning is stored with the front end's result, so that a run that
     // reuses it reports the warning again (RFC 0050 W1)
-    let warnings: Vec<(usize, Diagnostic)> = resolved
-        .files
-        .iter()
-        .zip(checked.files.iter())
-        .enumerate()
-        .flat_map(|(i, (a, b))| a.diags.iter().chain(&b.diags).map(move |d| (i, d)))
-        .filter(|(_, d)| d.is_warning())
-        .map(|(i, d)| (i, d.clone()))
-        .collect();
-    if !warnings.is_empty()
+    if warnings > 0
         && let Some(c) = &mut cache
     {
         c.pending_components = None;
     }
-    if !warnings.is_empty() && !options.json {
-        emit(false, crate::warning_count(warnings.len()));
+    if warnings > 0 && !options.json {
+        emit(false, crate::warning_count(warnings));
     }
     if checked.errors() > 0 {
         return Err(Failure::reported());
     }
-    if options.deny_warnings && !warnings.is_empty() {
-        emit(false, crate::denied_warnings(warnings.len()));
+    if options.deny_warnings && warnings > 0 {
+        emit(false, crate::denied_warnings(warnings));
         return Err(Failure::reported());
     }
     if let Some(c) = &mut cache
         && let Some(plan) = c.component_builder.take()
-        && warnings.is_empty()
+        && warnings == 0
     {
         c.pending_components = timings.measure("snapshot-index", || {
             plan.finish(&resolved, options.test_build)
@@ -1683,7 +1692,7 @@ pub fn load_in(
     // cannot produce an artifact (mod.spec.complete).
     let incomplete = incomplete_modules(&resolved);
     refuse_incomplete(&incomplete, options, |file, d| {
-        report_source(&resolved, file, d, options.json)
+        report(&resolved.world.files, [(file, d)], options.json);
     })?;
     {
         let errors =
@@ -1699,9 +1708,8 @@ pub fn load_in(
                 proverb_types::typed_out::declaration_errors(&resolved, &checked)
             };
         if !errors.is_empty() {
-            for (file, d) in errors {
-                report_source(&resolved, file.0 as usize, &d, options.json);
-            }
+            let errors = errors.iter().map(|(file, d)| (file.0 as usize, d));
+            report(&resolved.world.files, errors, options.json);
             return Err(Failure::reported());
         }
     }
@@ -1919,7 +1927,7 @@ pub fn load_in(
         elaborated.map_err(|stop| {
             match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
                 Ok((file, d)) => {
-                    report_source(&resolved, file as usize, &d, options.json);
+                    report(&resolved.world.files, [(file as usize, &d)], options.json);
                     Failure::reported()
                 }
                 Err(failure) => failure.into(),
@@ -1972,7 +1980,7 @@ pub fn load_in(
     }
     if let Some(growth) = growth {
         let (file, d) = proverb_elab::diagnostics::growth(growth, &origins.to_vec(), &resolved)?;
-        report_source(&resolved, file as usize, &d, options.json);
+        report(&resolved.world.files, [(file as usize, &d)], options.json);
         return Err(Failure::reported());
     }
     if let Some(c) = &cache {
@@ -2197,7 +2205,7 @@ impl Metadata {
                 "in this declaration",
             )
             .help(&failure.help);
-            diagnostic(&self.files[l.file], &d, options.json);
+            report(&self.files, [(l.file, &d)], options.json);
         } else {
             render_failure(failure, options);
         }

@@ -145,6 +145,13 @@ impl<'a> Differ<'a> {
             let origin = match (node.kind(), before) {
                 (Kind::ImplItem, Some(i)) if owner.is_none() => {
                     let (from, to) = (members(old[i])?, members(*node)?);
+                    // Generated items can lead to any part of the head.
+                    let head = |file: File<'a>, item: Node<'_>, list: Node<'_>| {
+                        file.read(Span::new(item.span().start, list.span().start))
+                    };
+                    if head(self.old, old[i], from) != head(self.new, *node, to) {
+                        return None;
+                    }
                     let nodes = |list: Node<'a>| list.children().collect::<Vec<_>>();
                     let interface = node.child(Kind::For).is_some();
                     let end = from.span().end;
@@ -269,14 +276,28 @@ struct Splicer<'a> {
     out: Assembly,
     pieces: Vec<Piece<'a>>,
     places: Vec<(u32, u32)>,
+    /// Where declarations of the old source were, and how far they moved.
+    moves: Vec<(Span, i64)>,
 }
 
 fn moved(at: u32, by: i64) -> u32 {
     (i64::from(at) + by) as u32
 }
 
+fn moved_span(span: Span, by: i64) -> Span {
+    Span::new(moved(span.start, by), moved(span.end, by))
+}
+
 fn distance(from: u32, to: u32) -> i64 {
     i64::from(to) - i64::from(from)
+}
+
+/// Where a place in a kept declaration of the old source is now. The moves
+/// are in the order of the old source.
+fn source(moves: &[(Span, i64)], old: Span) -> Option<Span> {
+    let i = moves.partition_point(|(from, _)| from.start <= old.start);
+    let (from, by) = moves[i.checked_sub(1)?];
+    (old.end <= from.end).then(|| moved_span(old, by))
 }
 
 /// The nodes that start in a range, of siblings in order.
@@ -291,8 +312,7 @@ impl<'a> Splicer<'a> {
         Some(self.old_places[i.ok()?].1)
     }
 
-    /// Where a kept declaration stands in the old expansion, with the line
-    /// breaks that keep the lines after a shorter replacement in place.
+    /// Where a kept declaration stands in the old expansion.
     fn expanded(&self, kept: Kept<'_>) -> Option<Span> {
         let span = kept.old.span();
         let start = self.place(span.start)?;
@@ -313,13 +333,15 @@ impl<'a> Splicer<'a> {
     ) -> Option<()> {
         for (node, origin) in items {
             let span = node.span();
-            self.out.space(self.new.read(Span::new(*at, span.start)));
+            self.out.copy(self.new.text, *at..span.start, []);
             match origin {
                 Origin::Written => self.written(*node),
                 Origin::Kept(kept) => self.kept(*node, *kept, siblings)?,
                 Origin::Members(old, items) => {
                     let (index, start) = self.out.end();
                     self.places.push((span.start, start));
+                    let by = distance(old.span().start, span.start);
+                    self.moves.push((old.span(), by));
                     let place = self.place(old.span().start)?;
                     let i = siblings.binary_search_by_key(&place, |n| n.span().start);
                     let list = members(*node)?;
@@ -381,10 +403,12 @@ impl<'a> Splicer<'a> {
             from_new: distance(node.span().start, start),
             from_to,
         });
+        self.moves.push((kept.old.span(), from_old));
         let nodes = starting(siblings, span.start, span.end);
+        let nodes = nodes.iter().copied();
+        let place = |source| Some(moved_span(source, from_old));
         self.out
-            .copy(self.to.text, span.start..span.end, nodes.iter().copied());
-        Some(())
+            .keep(self.to.text, span.start..span.end, nodes, place)
     }
 
     /// The declaration of the new source around a position.
@@ -435,12 +459,14 @@ pub(super) fn splice(
         out: Assembly::new(new.parsed.tree.root()),
         pieces: Vec::new(),
         places: Vec::with_capacity(places.len()),
+        moves: Vec::new(),
     };
     let siblings = to.items();
     let mut at = 0;
     splicer.list(&changes.items, &siblings, &mut at)?;
     let len = new.text.len() as u32;
-    splicer.out.space(new.read(Span::new(at, len)));
+    splicer.out.copy(new.text, at..len, []);
+    splicer.moves.sort_unstable_by_key(|(from, _)| from.start);
     let end = splicer.out.end().1;
     splicer.places.push((len, end));
     let generated = starting(&siblings, places.last()?.1, to.text.len() as u32);
@@ -450,7 +476,8 @@ pub(super) fn splice(
     for item in Generated::new(to, generated).without(dropped) {
         let span = item.span();
         splicer.out.space("\n");
-        splicer.out.copy(to.text, span.start..span.end, [item]);
+        let place = |old| source(&splicer.moves, old);
+        (splicer.out).keep(to.text, span.start..span.end, [item], place)?;
     }
     let ordinals = match &new.parsed.ordinals {
         Some(ordinals) => Some(
@@ -467,7 +494,7 @@ pub(super) fn splice(
             Some(wrapper.placed(test.index, splicer.piece(bridge)?.from_new))
         })
         .collect::<Option<_>>()?;
-    let (tree, text) = splicer.out.finish();
+    let (tree, text, map) = splicer.out.finish();
     Some(Update {
         slot: file.slot,
         parsed: Parsed {
@@ -476,7 +503,7 @@ pub(super) fn splice(
             comments: Vec::new(),
             ordinals,
         },
-        text: text.into(),
+        text: new.text.rewritten(text, map),
         wrappers,
         places: Some(splicer.places),
     })

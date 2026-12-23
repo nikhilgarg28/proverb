@@ -130,7 +130,7 @@ impl Scoped {
             if let Some(edit) = proverb_syntax::expansion::closure_parameter(
                 tree,
                 item,
-                &source.text,
+                &source.input(file),
                 |path, binding| {
                     resolved.files[file.0 as usize].uses.iter().any(|u| {
                         (path.index()..path.end_index()).contains(&u.at)
@@ -155,14 +155,7 @@ impl Scoped {
         // Spec and implementation share one callback interface. The
         // callable declaration determines the public name and visibility.
         let header = f.restates.map_or(f, |i| &checked.sigs.fns[i.0 as usize]);
-        let mut prefix = format!(
-            "ProverbFn{}_{}",
-            header.file.0,
-            names.site(header, header.node)
-        );
-        while resolved.world.file(header.file).text.contains(&prefix) {
-            prefix.push('_');
-        }
+        let prefix = names.fresh("ProverbFn", header, header.node);
         let (definition, mut declarations) = signature.variant(&prefix, &[], false)?;
         if f.restates.is_some() {
             declarations = Tokens::default();
@@ -186,7 +179,7 @@ impl Scoped {
                 site: caller.file,
                 ..signature
             };
-            let prefix = format!("{prefix}From{}_{}", caller.file.0, names.site(caller, at));
+            let prefix = format!("{prefix}From{}", names.site(caller, at));
             if let Some((edit, decl)) =
                 site.at_call(&prefix, call, c, body, checked, f.restates.is_some())
             {
@@ -217,16 +210,18 @@ impl Signature<'_> {
     // fact travels in the contract, never in the executable body.
     fn variant(&self, prefix: &str, loans: &[Loan], written: bool) -> Option<(Tokens, Tokens)> {
         let file = self.resolved.world.file(self.file);
-        let src = &file.text;
+        let src = &file.input(self.file);
         let tree = &file.parsed.tree;
         let callback = Tokens::capture(self.binding, src);
         let function = if loans.is_empty() && !written {
             Tokens::capture(self.name, src)
         } else {
-            Tokens::ident(format!("{prefix}Call"))
+            Tokens::invented(format!("{prefix}Call"), self.name, src)
         };
-        let interface = Tokens::ident(format!("{prefix}Interface"));
-        let generic = Tokens::ident(format!("{prefix}Callback"));
+        let made = |part: String| Tokens::invented(format!("{prefix}{part}"), self.ty, src);
+        let interface = made("Interface".into());
+        let invoke = Tokens::invented(format!("{prefix}Invoke"), self.binding, src);
+        let generic = made("Callback".into());
         let mut types = Tokens::default();
         let generics = self.item.child(K::Generics);
         let mut type_args = Tokens::default();
@@ -244,9 +239,9 @@ impl Signature<'_> {
         // A closure adds anonymous type parameters that cannot be named
         // in the source argument list. A zero-sized argument constrains
         // exactly the written types while the new parameters are inferred.
-        let marker = Tokens::ident(format!("{prefix}Types"));
+        let marker = made("Types".into());
         let mut places = if written {
-            let witness = Tokens::ident(format!("_{prefix}Types"));
+            let witness = Tokens::invented(format!("_{prefix}Types"), self.ty, src);
             quote!("," [witness] ":" [marker] "<" [type_args] ">")
         } else {
             Tokens::default()
@@ -262,8 +257,8 @@ impl Signature<'_> {
         let mut forwards = Tokens::default();
         let mut facts = Tokens::default();
         for (i, loan) in loans.iter().enumerate() {
-            let ty = Tokens::ident(format!("{prefix}T{i}"));
-            let place = Tokens::ident(format!("{prefix}Place{i}"));
+            let ty = made(format!("T{i}"));
+            let place = made(format!("Place{i}"));
             let mode = if loan.exclusive {
                 quote!("&mut")
             } else {
@@ -297,7 +292,7 @@ impl Signature<'_> {
             .enumerate()
         {
             let ty = Tokens::capture(p.children().find(|n| !n.is_token())?, src);
-            let input = Tokens::ident(format!("{prefix}Arg{i}"));
+            let input = Tokens::invented(format!("{prefix}Arg{i}"), p, src);
             inputs.splice(&quote!("," [input] ":" [ty]));
         }
         let result = if self.ty.child(K::Arrow).is_some() {
@@ -325,7 +320,7 @@ impl Signature<'_> {
         } else {
             Tokens::default()
         };
-        let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
+        let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ fn" [invoke] "(&mut self" [inputs] ") ->" [result] [contract] "; }");
         let mut calls = Vec::new();
         for u in &self.resolved.files[self.file.0 as usize].uses {
             if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
@@ -350,22 +345,23 @@ impl Signature<'_> {
                 return Some(Tokens::default());
             }
             if at == self.name.index() {
-                return Some(
-                    quote!([function] "<" [types] [generic] ":" [interface] [arguments] ">"),
-                );
+                let generic = quote!([generic] ":" [interface] [arguments]);
+                let generic = generic.made_for(self.ty, src);
+                return Some(quote!([function] "<" [types] [generic] ">"));
             }
             if at == self.param.index() {
                 return Some(quote!("mut" [callback] ":" [generic] [places]));
             }
             if calls.iter().any(|&(i, _)| i == at) {
-                return Some(quote!([callback] ".invoke"));
+                let target = Tokens::capture(tree.node(at), src);
+                return Some(quote!([target] "." [invoke]));
             }
             if calls.iter().any(|&(_, i)| i == at) {
                 return Some(quote!("("[forwards]));
             }
             None
         });
-        Some((expanded, decl))
+        Some((expanded, decl.made_for(self.param, src)))
     }
 
     // Carry a stable literal equality as a checked precondition on both
@@ -406,7 +402,7 @@ impl Signature<'_> {
         };
         Some((
             Tokens::ident(int.name()),
-            Tokens::capture(value, &file.text),
+            Tokens::capture(value, &file.input(self.site)),
         ))
     }
 
@@ -420,7 +416,7 @@ impl Signature<'_> {
         implementation: bool,
     ) -> Option<(Edit, Tokens)> {
         let file = self.resolved.world.file(self.site);
-        let src = &file.text;
+        let src = &file.input(self.site);
         let tree = &file.parsed.tree;
         let list = c.child(K::CaptureList);
         let written = super::immediate::written_args(call);
@@ -447,7 +443,8 @@ impl Signature<'_> {
             {
                 continue;
             }
-            let tmp = Tokens::ident(format!("{prefix}Earlier{}", arg.index() - call.index()));
+            let tmp = format!("{prefix}Earlier{}", arg.index() - call.index());
+            let tmp = Tokens::invented(tmp, arg, src);
             let value = Tokens::capture(arg, src);
             setup.splice(&quote!("let" [tmp] "=" [value] ";"));
             let mode = if arg.kind() != K::RefExpr {
@@ -464,12 +461,12 @@ impl Signature<'_> {
         let mut borrowed = Tokens::default();
         let mut arguments = Tokens::default();
         let mut modes = Vec::new();
-        let mut names = std::collections::HashSet::new();
+        let mut captured = std::collections::HashSet::new();
         if let Some(written) = written {
             let mut marker = super::module_prefix(self.resolved, self.site, self.file)?;
             marker.splice(&Tokens::ident(format!("{prefix}Types")));
             let annotation = Tokens::capture(written, src);
-            let witness = Tokens::ident(format!("{prefix}Witness"));
+            let witness = Tokens::invented(format!("{prefix}Witness"), written, src);
             setup.splice(&quote!("let" [witness] ":" [marker][annotation] "=" [marker] "{};"));
             arguments.splice(&quote!(","[witness]));
         }
@@ -481,13 +478,13 @@ impl Signature<'_> {
             let name = entry
                 .child(K::Ident)
                 .or_else(|| entry.child(K::SelfLower))?;
-            if !names.insert(name.text(src)) {
+            if !captured.insert(name.text(src)) {
                 return None;
             }
             let capture = Tokens::capture(entry, src);
             if entry.child(K::Amp).is_some() {
                 receiver_loan |= name.kind() == K::SelfLower;
-                let ident = super::capture_name(name, src);
+                let ident = super::capture_name(name, src, prefix);
                 let exclusive = entry.child(K::Mut).is_some();
                 let fact = if exclusive
                     || self.item.child(K::Needs).is_some()
@@ -497,7 +494,8 @@ impl Signature<'_> {
                 } else {
                     self.literal_fact(name, body, checked)
                 };
-                let alias = Tokens::ident(format!("{prefix}Alias{}", modes.len()));
+                let alias = format!("{prefix}Alias{}", modes.len());
+                let alias = Tokens::invented(alias, entry, src);
                 setup.splice(&quote!("let" [alias] "=" [capture] ";"));
                 let mode = if exclusive {
                     quote!("&mut")
@@ -521,7 +519,7 @@ impl Signature<'_> {
         let open = params.children().next()?;
         let literal = Tokens::capture_with(c, src, |at| {
             if receiver_loan && tree.node(at).kind() == K::SelfLower {
-                return Some(super::capture_name(tree.node(at), src));
+                return Some(super::capture_name(tree.node(at), src, prefix));
             }
             if list.is_some_and(|l| at == l.index()) {
                 return Some(quote!("[" [owned] "]"));

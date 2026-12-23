@@ -1,15 +1,19 @@
 //! Built-in derive templates. The resolver supplies the selected trait
 //! and bound paths. No lookup or string parsing happens in these templates.
-use proverb_syntax::{Kind as K, Node, expansion::Tokens, quote};
+use proverb_syntax::{
+    Kind as K, Node,
+    expansion::{Input, Tokens},
+    quote,
+};
 
 pub(super) struct Declaration<'a> {
     decl: Node<'a>,
-    text: &'a str,
+    text: &'a Input<'a>,
     params: Vec<Node<'a>>,
 }
 
 impl<'a> Declaration<'a> {
-    pub(super) fn new(decl: Node<'a>, text: &'a str) -> Self {
+    pub(super) fn new(decl: Node<'a>, text: &'a Input<'a>) -> Self {
         let params = decl
             .child(K::Generics)
             .into_iter()
@@ -57,7 +61,7 @@ impl<'a> Declaration<'a> {
     }
 }
 
-fn generic_list(params: &[Node<'_>], text: &str, bound: Option<&Tokens>) -> Tokens {
+fn generic_list(params: &[Node<'_>], text: &Input<'_>, bound: Option<&Tokens>) -> Tokens {
     if params.is_empty() {
         return Tokens::default();
     }
@@ -83,7 +87,7 @@ fn generic_list(params: &[Node<'_>], text: &str, bound: Option<&Tokens>) -> Toke
     quote!([out] ">")
 }
 
-fn compare(decl: Node<'_>, text: &str, runtime_trait: Option<&Tokens>) -> Tokens {
+fn compare(decl: Node<'_>, text: &Input<'_>, runtime_trait: Option<&Tokens>) -> Tokens {
     // Use the resolved derive path even if the type has an inherent eq.
     let comparison = |left: Tokens, right: Tokens| match runtime_trait {
         Some(path) => quote!([path] "::eq(&" [left] ", &" [right] ")"),

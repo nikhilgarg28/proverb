@@ -25,7 +25,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
         {
             continue;
         }
-        let text = &file.text;
+        let text = &file.input(FileId(i as u32));
         let root = file.parsed.tree.root();
         let paths: Vec<_> = root
             .children()
@@ -230,7 +230,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
         let organized = world.organized_modules.contains_key(&file.module);
         if file
             .text
-            .edit_string(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))
+            .extend(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))
             .is_err()
         {
             file.parsed.diags.push(proverb_syntax::Diagnostic::new(

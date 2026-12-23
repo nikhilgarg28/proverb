@@ -20,6 +20,7 @@ impl Serialize for File {
             ordinals.as_deref(),
             &self.expansion,
             &self.expanded_derives,
+            self.text.map().zip(self.text.physical()),
         )
             .serialize(serializer)
     }
@@ -36,15 +37,23 @@ struct StoredFile<'a> {
     ordinals: Option<Vec<(u32, u32)>>,
     expansion: Option<proverb_syntax::Expansion>,
     expanded_derives: Box<[u32]>,
+    /// For a file whose closures were rewritten, how it was written.
+    written: Option<(proverb_syntax::SourceMap, &'a str)>,
 }
 
 impl StoredFile<'_> {
     fn bind(self, mut parsed: Parsed) -> File {
         parsed.ordinals = self.ordinals.map(Into::into);
+        let text = match self.written {
+            Some((map, written)) => {
+                proverb_syntax::SourceText::from(written).rewritten(self.text.into(), map)
+            }
+            None => self.text.into(),
+        };
         File {
             module: self.module,
             path: self.path,
-            text: self.text.into(),
+            text,
             parsed,
             expansion: self.expansion,
             expanded_derives: self.expanded_derives,
