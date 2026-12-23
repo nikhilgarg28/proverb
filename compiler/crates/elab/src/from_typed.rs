@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use std::fmt;
 use std::mem;
 
@@ -2307,31 +2308,45 @@ pub(crate) struct ContractOrigins {
     pub statements: Vec<Option<usize>>,
 }
 
-/// Explicit proof annotations before admission. Only use an exact,
-/// unique match. Abstraction and hole filling may change the term.
-type ProofSites = Option<std::sync::Arc<[(t::NodeId, c::TmTree)]>>;
+/// The proofs in a logic fn's body with the propositions stated for them.
+type ProofSites = Option<std::sync::Arc<[ProofSite]>>;
 
-fn failed_annotation(
-    file: u32,
-    sites: &ProofSites,
-    failed: &proverb_core::proof_kernel::Term,
-) -> Option<(SourceError, t::NodeId)> {
-    let mut matching = sites.as_ref()?.iter().filter_map(|(node, term)| {
-        (c::tree::lower_closed(term).ok().as_ref() == Some(failed)).then_some(*node)
-    });
-    let node = matching.next()?;
-    if matching.any(|other| other != node) {
-        return None;
-    }
-    Some((
-        SourceError {
+/// A proof written for a stated proposition, as it is before its holes are
+/// filled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProofSite {
+    node: t::NodeId,
+    written: Written,
+    prop: c::TmTree,
+    proof: c::TmTree,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// `prove!(prop) by proof`
+    Prove,
+    /// `let h: @(prop) = proof`
+    Let,
+}
+
+impl ProofSite {
+    fn error(&self, file: u32) -> (SourceError, t::NodeId) {
+        let help = match self.written {
+            Written::Prove => {
+                "Check that the proof after `by` proves the proposition inside `prove`."
+            }
+            Written::Let => {
+                "Leave the proposition out to have what this proves. What follows from it can then be stated with `_` as its proof."
+            }
+        };
+        let error = SourceError {
             file,
             code: proverb_types::codes::MISMATCH.0,
             message: SourceMessage::Plain("this proof does not establish the stated proposition"),
-            help: "Check that the proof after `by` proves the proposition inside `prove`.".into(),
-        },
-        node,
-    ))
+            help: help.into(),
+        };
+        (error, self.node)
+    }
 }
 
 impl FnOrigins {
@@ -2345,11 +2360,32 @@ impl FnOrigins {
             .filter_map(|name| Some((name, self.identity?)))
     }
 
+    /// The error of the proof written at `node` for a stated proposition.
+    pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
+        let mut sites = self.proof_sites.as_ref()?.iter();
+        let site = sites.find(|s| s.node == node)?;
+        Some(site.error(self.file).0)
+    }
+
+    /// The stated proposition that `failed`, a `let` the proof checker
+    /// rejected, comes from. None where more than one could be it.
     pub(crate) fn failed_annotation(
         &self,
-        term: &proverb_core::proof_kernel::Term,
+        failed: &proverb_core::proof_kernel::Term,
     ) -> Option<(SourceError, t::NodeId)> {
-        failed_annotation(self.file, &self.proof_sites, term)
+        let proverb_core::proof_kernel::Term::LetE { r#type, value, .. } = failed else {
+            return None;
+        };
+        let fits = |t: &c::TmTree, u| holes::Pattern::new(t).is_some_and(|p| p.fits(u));
+        let mut matching = self
+            .proof_sites
+            .as_ref()?
+            .iter()
+            .filter(|s| fits(&s.prop, r#type) && fits(&s.proof, value));
+        let site = matching.next()?;
+        matching
+            .all(|other| other.node == site.node)
+            .then(|| site.error(self.file))
     }
 
     /// Point at the submitted proof without guessing which premise was missing.
@@ -2388,6 +2424,7 @@ pub fn elaborate_program_with_origins(
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     elaborate_program_over(st, env, decls, c::prelude(), 1.into(), None, None)
+        .map(|(p, origins, _)| (p, origins))
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -2413,7 +2450,7 @@ pub(crate) fn after_with_workers(
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
+    let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -2425,7 +2462,7 @@ pub(crate) fn elaborate_program_over(
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
-) -> R<(c::Program, Vec<FnOrigins>)> {
+) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         ..Default::default()
@@ -2598,8 +2635,15 @@ pub(crate) fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
+    let mut logic = None;
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
+        let sources = Sources {
+            sites: &sites,
+            origins: &origins,
+        };
+        logic = Some(fill_definitions(
+            st, &mut p, pending, sigs, base, env, &sources,
+        )?);
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2626,7 +2670,7 @@ pub(crate) fn elaborate_program_over(
     fns.extend(prims);
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
-    Ok((p, origins))
+    Ok((p, origins, logic))
 }
 
 /// The constants a kernel term names.
@@ -2681,7 +2725,7 @@ fn inductives_in_order(
 /// The logic fns whose bodies leave proofs to the search, as definitions
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
-/// before it. The checker admits the program again on its own.
+/// before it. That logic is returned, for the checker to start from.
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
@@ -2689,8 +2733,8 @@ fn fill_definitions(
     sigs: Vec<PendingSig>,
     base: &c::Program,
     env: &Env,
-    sites: &BTreeMap<String, (u32, t::NodeId)>,
-) -> R<()> {
+    sources: &Sources,
+) -> R<CheckedLogicEnv> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
     let mut search = c::Program {
@@ -2712,8 +2756,7 @@ fn fill_definitions(
     search.fns.clear();
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
-    // checked when it was built, whose proofs it does not keep), and the
-    // checker admits the program again on its own
+    // checked when it was built, whose proofs it does not keep)
     let mut k = c::kernel::Admission::new_after(st, &search, base);
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
@@ -2747,7 +2790,7 @@ fn fill_definitions(
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition_located(st, d.clone())
-                .map_err(|error| not_admitted(env, error, sites.get(&d.name).copied()))?;
+                .map_err(|error| sources.not_admitted(&d.name, error, None))?;
             p.definitions.push(d);
             continue;
         }
@@ -2760,7 +2803,12 @@ fn fill_definitions(
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
         let value = match holes::fill(k.view(), st, &def.value) {
             Ok(v) => Ok(v),
-            Err(holes::Unfilled::Unproved(id)) => {
+            Err(holes::Unfilled::Unproved(id, l)) => {
+                if let Some(failed) = holes::misstated(k.view(), st, &l)
+                    && let Some(error) = sources.failed_annotation(&name, &failed)
+                {
+                    return Err(error);
+                }
                 let h = def.holes.iter().find(|h| h.id == id);
                 Err(Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
@@ -2804,7 +2852,7 @@ fn fill_definitions(
             }
             for d in defs {
                 k.admit_definition_located(st, d.clone())
-                    .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+                    .map_err(|error| sources.not_admitted(&name, error, Some((file, decl))))?;
                 p.definitions.push(d);
             }
             if shape.level == 1 {
@@ -2875,17 +2923,18 @@ fn fill_definitions(
             opaque_body: def.opaque,
         };
         k.admit_definition_located(st, d.clone())
-            .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+            .map_err(|error| sources.not_admitted(&d.name, error, Some((file, decl))))?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
+    let logic = k.logic();
     let mut k = k.finish();
     for PendingSig { slot, file, holes } in sigs {
         let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = sig.type_params.clone();
         fill_sig(&k, st, sig).map_err(|e| match e {
-            holes::Unfilled::Unproved(id) => {
+            holes::Unfilled::Unproved(id, _) => {
                 let h = holes.iter().find(|h| h.id == id);
                 Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
@@ -2910,7 +2959,7 @@ fn fill_definitions(
             },
         })?;
     }
-    Ok(())
+    Ok(logic)
 }
 
 /// The natural exponent `W - 1` for a positive width `W = e + 1`.
@@ -3054,59 +3103,85 @@ pub fn pow2_lemma(pow: &str) -> String {
     format!("{pow}.pow2")
 }
 
-/// The proof checker rejected a definition the compiler built: the
-/// compiler's fault (`design/diagnostics.md`), located where known.
-fn not_admitted(
-    env: &Env,
-    error: c::kernel::Unadmitted,
-    at: Option<(u32, t::NodeId)>,
-) -> Unsupported {
-    let c::kernel::Unadmitted {
-        decl: name,
-        why,
-        binding,
-    } = error;
-    if let Some((file, _)) = at
-        && let Some(proverb_core::proof_kernel::FailedBinding::Nested(term)) = binding
-        && let Some(def) = env.logic_fns.get(&name)
-        && let Some((diagnostic, node)) = failed_annotation(file, &def.proof_sites, &term)
-    {
-        return Unsupported {
-            node,
-            construct: "a proof".into(),
-            internal: false,
-            file: Some(file),
-            diagnostic: Some(diagnostic),
-        };
+/// Where the definitions of a program come from, for the errors found when
+/// the proof checker admits them.
+struct Sources<'a> {
+    /// The file and the declaration of each definition that has no holes.
+    sites: &'a BTreeMap<String, (u32, t::NodeId)>,
+    origins: &'a [FnOrigins],
+}
+
+impl Sources<'_> {
+    fn origin(&self, name: &str) -> Option<&FnOrigins> {
+        self.origins.iter().find(|o| o.name == name)
     }
 
-    // The typer checks every logical type but a proof's proposition, so
-    // a proof of another proposition in a definition from source is the
-    // program's error (`logic.prop`).
-    if let Some((file, node)) = at
-        && why.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
-    {
-        return Unsupported {
-            node,
-            construct: "a proof".into(),
-            internal: false,
-            file: Some(file),
-            diagnostic: Some(SourceError {
+    fn failed_annotation(
+        &self,
+        name: &str,
+        failed: &proverb_core::proof_kernel::Term,
+    ) -> Option<Unsupported> {
+        self.origin(name)?
+            .failed_annotation(failed)
+            .map(|(e, node)| wrong_proof(e, node))
+    }
+
+    /// The proof checker rejected a definition of the logic fn `name`,
+    /// declared at `at`. The typer checks every logical type but a proof's
+    /// proposition, so a proof of another proposition is the program's
+    /// error (`logic.prop`). Anything else is the compiler's fault
+    /// (`design/diagnostics.md`), located where known.
+    fn not_admitted(
+        &self,
+        name: &str,
+        error: c::kernel::Unadmitted,
+        at: Option<(u32, t::NodeId)>,
+    ) -> Unsupported {
+        use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_VALUE};
+        let c::kernel::Unadmitted { decl, why, binding } = error;
+        if let Some(FailedBinding::Leading(_, term) | FailedBinding::Nested(term)) = &binding
+            && let Some(error) = self.failed_annotation(name, term)
+        {
+            return error;
+        }
+        if why.ends_with(WRONG_VALUE)
+            && let Some((error, node)) = self.origin(name).and_then(FnOrigins::rejected_proof)
+        {
+            return wrong_proof(error, node);
+        }
+        let at = at.or_else(|| self.sites.get(name).copied());
+        if let Some((file, node)) = at
+            && why.ends_with(WRONG_PROOF)
+        {
+            let error = SourceError {
                 file,
                 code: 312,
                 message: SourceMessage::Plain(
                     "a proof in this definition does not prove the proposition it is passed for",
                 ),
                 help: "Check each proof passed to a call against the proposition its parameter states.".into(),
-            }),
-        };
+            };
+            return wrong_proof(error, node);
+        }
+        Unsupported {
+            node: at.map_or(t::NodeId(0), |a| a.1),
+            construct: format!("the proof checker rejected the definition of `{decl}`: {why}")
+                .into(),
+            internal: true,
+            file: at.map(|a| a.0),
+            diagnostic: None,
+        }
     }
+}
+
+/// `error`, a proof that is not of what it should be, at `node`.
+fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
     Unsupported {
-        node: at.map_or(t::NodeId(0), |a| a.1),
-        construct: format!("the proof checker rejected the definition of `{name}`: {why}").into(),
-        internal: true,
-        file: at.map(|a| a.0),
-        diagnostic: None,
+        node,
+        construct: "a proof".into(),
+        internal: false,
+        file: Some(error.file),
+        diagnostic: Some(error),
     }
 }
 

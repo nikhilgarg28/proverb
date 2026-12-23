@@ -1,0 +1,19 @@
+//~ question: Is what a program's own scope says about its value proved?
+//~ spec: fn.contract.return, ops.using
+//~ rfc: 0077
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+struct Counter { n: u32 }
+
+impl Scope for Counter {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.n)) { (0, 7u32) } //~ error[P0312]: 7 is not self.n
+    fn exit<k: Nat>(&self) needs(()) {}
+}
+
+fn main() {}
