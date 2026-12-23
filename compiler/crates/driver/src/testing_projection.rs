@@ -76,7 +76,11 @@ pub(super) fn verify_projection(
     if selected.is_empty() {
         return Ok(());
     }
-    let roots = selected.iter().map(|t| t.path.as_str()).collect::<Vec<_>>();
+    let fns = &checked.program().fns;
+    let roots: Vec<_> = super::bridge_indices(&selected, fns.names().map(String::as_str))?
+        .into_iter()
+        .map(|i| fns[i].0.as_str())
+        .collect();
     let (instances, native) = timings.measure("verify-projection", || {
         // A member that only an unselected test calls has an entry in the
         // whole program's tables and none in the projection's. Compare the

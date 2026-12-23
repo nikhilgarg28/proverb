@@ -12,6 +12,21 @@ use proverb_core::chapter13 as c;
 /// The name of the host entry, when a program has one.
 pub const HOST_ENTRY: &str = "$entry";
 
+/// What the name of a test's host entry adds to the name of the function it
+/// calls. A test that takes roots has an entry of its own.
+pub const TEST_ENTRY: &str = "$host";
+
+/// A function that no source declares.
+pub type Entry = (String, c::FnSig, c::Stmt);
+
+/// Add entries after a program's own functions.
+pub fn add(program: &mut c::Program, entries: Vec<Entry>) {
+    for (name, sig, body) in entries {
+        program.fns.push((name.clone(), sig));
+        program.bodies.push((name, body));
+    }
+}
+
 /// How an entry's `needs` breaks `fn.entry.roots`: it may hold roots, by
 /// value, each at most once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,44 +55,30 @@ pub fn host_entry(
     main: &str,
     start: &str,
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    host_entry_of(program, main, main, start, false)
+    let signature = |name: &str| Some(&program.fns.iter().find(|(n, _)| n == name)?.1);
+    match (signature(main), signature(start)) {
+        (Some(sig), Some(grant)) => host_entry_of((main, sig), (start, grant), false),
+        _ => Ok(None),
+    }
 }
 
-/// [`host_entry`] for a function `f` that returns any Copy value, as a
-/// test's report bridge does, and that the entry calls by the name
-/// `renamed`, so the entry can take `f`'s; the checker rejects a result
-/// that is not Copy.
+/// [`host_entry`] for a function that returns any Copy value, as a test's
+/// report bridge does; the checker rejects a result that is not Copy.
 pub fn host_entry_returning(
-    program: &c::Program,
-    f: &str,
-    renamed: &str,
-    start: &str,
+    f: (&str, &c::FnSig),
+    start: (&str, &c::FnSig),
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    host_entry_of(program, f, renamed, start, true)
+    host_entry_of(f, start, true)
 }
 
 fn host_entry_of(
-    program: &c::Program,
-    main: &str,
-    callee: &str,
-    start: &str,
+    (main, main_sig): (&str, &c::FnSig),
+    (start, grant): (&str, &c::FnSig),
     any_result: bool,
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    let Some(main_sig) = program
-        .fns
-        .iter()
-        .find(|(n, _)| n == main)
-        .map(|(_, sig)| sig)
-    else {
-        return Ok(None);
-    };
-    let Some(c::FnResult::Owned {
+    let c::FnResult::Owned {
         ty: c::Ty::Tuple { elems: roots, .. },
-    }) = program
-        .fns
-        .iter()
-        .find(|(n, _)| n == start)
-        .map(|(_, sig)| &sig.ret)
+    } = &grant.ret
     else {
         return Ok(None);
     };
@@ -94,7 +95,7 @@ fn host_entry_of(
             return Err(Roots::Once);
         }
     }
-    Ok(granting(main_sig, roots, callee, start, any_result))
+    Ok(granting(main_sig, roots, main, start, any_result))
 }
 
 /// The host entry once `main`'s parameters are known to be roots, each

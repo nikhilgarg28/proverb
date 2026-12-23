@@ -346,11 +346,18 @@ pub fn chapter13_program_parallel(
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    chapter13_revision(st, resolved, checked, std_env, library, schedule, cache)
-        .map(|(program, origins)| (program, origins.into_iter().collect()))
+    let entries = |_: &c::Program| Some(vec![]);
+    let (program, origins) = chapter13_revision(
+        st, resolved, checked, std_env, library, schedule, cache, entries,
+    )?;
+    Ok((program, origins.into_iter().collect()))
 }
 
-/// Keep the client origin pages shared with the next live revision.
+/// Elaborate a program and add its host entries (`entry`), which have no
+/// origins and depend on signatures alone. Without entries the caller will
+/// reject the program, and the session keeps none of it. The client pages
+/// are shared with the next live revision.
+#[allow(clippy::too_many_arguments)]
 pub fn chapter13_revision(
     st: &mut Store,
     resolved: &Resolved,
@@ -358,9 +365,9 @@ pub fn chapter13_revision(
     std_env: &Env,
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
-    cache: Option<&mut crate::from_typed::ElaborationCache>,
+    mut cache: Option<&mut crate::from_typed::ElaborationCache>,
+    entries: impl FnOnce(&c::Program) -> Option<Vec<crate::entry::Entry>>,
 ) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
-    let mut cache = cache;
     let checked = checked.into();
     if let Some(live) = cache.as_deref_mut()
         && let Some(output) = live.replace(st, std_env, library, &checked)
@@ -380,12 +387,15 @@ pub fn chapter13_revision(
         schedule,
         replay,
     )?;
+    let entries = entries(&program);
+    let added = entries.as_ref().map(Vec::len);
+    crate::entry::add(&mut program, entries.unwrap_or_default());
     if let Some(live) = cache.as_deref_mut() {
         live.place(library, &mut program, &mut origins);
     }
     let mut origins = origins.into();
-    if let Some(live) = cache {
-        live.retain_assembly(version, library, &mut program, &mut origins);
+    if let Some((live, added)) = cache.zip(added) {
+        live.retain_assembly(version, library, &mut program, &mut origins, added);
     }
     Ok((program, origins))
 }

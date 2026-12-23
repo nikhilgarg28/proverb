@@ -351,17 +351,13 @@ impl Target<'_> {
             timings.reuse("source-bridge-index", 1, 0);
             return Ok(old.slots.clone());
         }
-        super::host_test_entries(input, tests)?;
         let fns = &input.program.fns;
         let slots = super::bridge_indices(tests, fns.names().map(String::as_str))?;
-        // Entries needing root grants must be transformed again on every
-        // load. A caller may have changed the available start function.
-        self.bridges = (fns.shared_clients() && slots.iter().all(|i| fns[*i].1.params.is_empty()))
-            .then(|| BridgeIndex {
-                signatures: fns.clone(),
-                paths: tests.iter().map(|t| t.path.clone()).collect(),
-                slots: slots.clone(),
-            });
+        self.bridges = fns.shared_clients().then(|| BridgeIndex {
+            signatures: fns.clone(),
+            paths: tests.iter().map(|t| t.path.clone()).collect(),
+            slots: slots.clone(),
+        });
         timings.reuse("source-bridge-index", 0, 1);
         Ok(slots)
     }

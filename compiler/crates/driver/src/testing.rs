@@ -1050,15 +1050,18 @@ fn run_loaded(
 
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
+/// The function the launcher calls for each test: its host entry, or its
+/// report bridge where that takes no roots.
 fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
     if tests.is_empty() {
         return Ok(Vec::new());
     }
     let mut wanted: std::collections::HashMap<_, _> =
-        tests.iter().map(|t| (t.path.as_str(), None)).collect();
+        tests.iter().map(|t| (t.path.as_str(), [None; 2])).collect();
     for (i, name) in names.enumerate() {
-        if let Some(index) = wanted.get_mut(name)
-            && index.replace(i).is_some()
+        let entry = name.strip_suffix(proverb_elab::entry::TEST_ENTRY);
+        if let Some(slots) = wanted.get_mut(entry.unwrap_or(name))
+            && slots[usize::from(entry.is_some())].replace(i).is_some()
         {
             return Err(backend_error(format!(
                 "duplicate checked test bridge {name}"
@@ -1068,9 +1071,9 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
     tests
         .iter()
         .map(|t| {
-            wanted
-                .remove(t.path.as_str())
-                .flatten()
+            let [bridge, entry] = wanted.remove(t.path.as_str()).unwrap_or_default();
+            entry
+                .or(bridge)
                 .ok_or_else(|| backend_error(format!("missing checked test bridge for {}", t.name)))
         })
         .collect()
@@ -1142,48 +1145,47 @@ fn load(
 }
 
 /// A test whose report bridge takes roots is run as `main` is (RFC 0080
-/// D7): the bridge keeps its name for the launcher, and becomes a host
-/// entry that has std's `start` grant the roots to the test's own body,
-/// renamed beside it. A test may take roots only once each, by value
+/// D7): the launcher calls an entry that has std's `start` grant the roots
+/// to the bridge. A test may take roots only once each, by value
 /// (`fn.entry.roots`).
-fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
-    let Some(start) = input.source.start.clone() else {
-        return Ok(());
+pub(crate) fn host_entries(
+    program: &proverb_core::chapter13::Program,
+    tests: &[Test],
+    start: &str,
+) -> Result<Vec<proverb_elab::entry::Entry>> {
+    use proverb_elab::entry::{TEST_ENTRY, host_entry_returning};
+    if tests.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut wanted: std::collections::HashMap<_, _> =
+        tests.iter().map(|t| (t.path.as_str(), None)).collect();
+    let mut grant = None;
+    for (name, sig) in &program.fns {
+        if name == start {
+            grant = Some(sig);
+        }
+        if let Some(found) = wanted.get_mut(name.as_str()) {
+            *found = Some(sig);
+        }
+    }
+    let Some(grant) = grant else {
+        return Ok(vec![]);
     };
-    let program = &mut input.program;
+    let mut entries = vec![];
     for test in tests {
-        let Some(i) = program.fns.names().position(|n| *n == test.path) else {
+        let Some(sig) = wanted[test.path.as_str()].filter(|sig| !sig.params.is_empty()) else {
             continue;
         };
-        if program.fns[i].1.params.is_empty() {
-            continue;
-        }
-        let inner = format!("{}$roots", test.path);
-        let host = proverb_elab::entry::host_entry_returning(program, &test.path, &inner, &start)
-            .map_err(|roots| {
+        let entry = host_entry_returning((&test.path, sig), (start, grant)).map_err(|roots| {
             Failure::new(
                 904,
                 roots.message(&format!("test `{}`", test.name)),
                 ROOTS_HELP,
             )
         })?;
-        // a parameter that is no root: validation reports the test below
-        let Some((sig, body)) = host else {
-            continue;
-        };
-        program.fns[i].0 = inner.clone();
-        if let Some(b) = program.bodies.iter_mut().find(|(n, _)| *n == test.path) {
-            b.0 = inner.clone();
-        }
-        for o in &mut input.source.origins {
-            if o.name == test.path {
-                o.name = inner.clone();
-            }
-        }
-        program.fns.push((test.path.clone(), sig));
-        program.bodies.push((test.path.clone(), body));
+        entries.extend(entry.map(|(sig, body)| (format!("{}{TEST_ENTRY}", test.path), sig, body)));
     }
-    Ok(())
+    Ok(entries)
 }
 
 fn check(
@@ -1202,7 +1204,6 @@ fn check(
     let indices = if let Some(state) = &mut target {
         state.bridge_slots(input, &loaded.tests, timings)?
     } else {
-        host_test_entries(input, &loaded.tests)?;
         bridge_indices(&loaded.tests, input.program.fns.names().map(String::as_str))?
     };
     let fns = &input.program.fns;

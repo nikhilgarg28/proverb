@@ -61,7 +61,7 @@ impl Places {
 
 impl ElaborationCache {
     /// Order a program's own functions as this session keeps them. The
-    /// origins stand in the order of the bodies wherever each has one.
+    /// origins follow the bodies that have one, which stand before the rest.
     pub fn place(
         &mut self,
         library: &c::Program,
@@ -72,16 +72,15 @@ impl ElaborationCache {
         let names: Vec<_> = own.iter().map(|(name, _)| name.as_str()).collect();
         let places = self.functions.assign(&names);
         proverb_core::layered::place(own, places);
-        let names: Vec<_> = program.bodies.names().skip(library.bodies.len()).collect();
-        let places = self.bodies.assign(&names);
-        if names
-            .iter()
-            .copied()
-            .eq(origins.iter().map(|o| o.name.as_str()))
-        {
+        let own = program.bodies.len() - library.bodies.len();
+        let bodies = program.bodies.names().skip(library.bodies.len());
+        let names: Vec<_> = origins.iter().map(|o| o.name.as_str()).collect();
+        if names.iter().copied().eq(bodies.take(names.len())) {
+            let mut places = self.bodies.assign(&names);
             proverb_core::layered::place(origins, places.clone());
+            places.extend(origins.len()..own);
+            program.bodies.place_clients(places);
         }
-        program.bodies.place_clients(places);
     }
 
     /// Client declarations reused and elaborated on the last successful pass.
@@ -486,14 +485,17 @@ impl ElaborationCache {
         library: &c::Program,
         program: &mut c::Program,
         origins: &mut proverb_core::layered::LayeredVec<super::FnOrigins>,
+        entries: usize,
     ) {
         let Some(old) = &mut self.previous else {
             return;
         };
         // Header exports have no runtime slot. Require a one-to-one mapping
         // for emitted bodies, independent of the ordering of header jobs.
+        // Host entries follow them. They read signatures alone, which no
+        // replacement changes.
         if old.items.len() != old.signatures.len()
-            || program.bodies.len() != library.bodies.len() + origins.len()
+            || program.bodies.len() != library.bodies.len() + origins.len() + entries
         {
             return;
         }

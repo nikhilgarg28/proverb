@@ -8386,6 +8386,80 @@ fn chapter13_live_function_lists_keep_other_results() {
     }
 }
 
+/// A test that takes roots is run through an entry that no source declares.
+/// The entries keep their places like any function, and an edit inside a
+/// body leaves the whole list shared.
+#[test]
+fn chapter13_live_entries_with_roots_keep_other_results() {
+    let source = |value: u32, new: &str, needs: &str| {
+        format!(
+            "use std::perm::Abort;
+             fn value() -> u32 {{ {value}u32 }}
+             {new}
+             #[test] fn first() -> Result<(), u32> needs(Abort) {{ Err(value()) }}
+             #[test] fn second() -> Result<(), u32> needs({needs}) {{ assert(true); Err(9u32) }}
+             #[test] fn third() -> Result<(), u32> {{ Err(3u32) }}"
+        )
+    };
+    let new = "fn new() -> u32 { 5u32 }";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"rooted\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        // What the test target checks again, and whether its list of
+        // functions was still the last one.
+        for (step, (text, first, checked)) in [
+            (source(1, "", "Abort"), Some(1), None),
+            (source(2, "", "Abort"), Some(2), Some((1, 1))),
+            (source(2, new, "Abort"), Some(2), Some((1, 0))),
+            (source(4, new, "Abort"), Some(4), Some((1, 1))),
+            (source(4, "", "Abort"), Some(4), Some((0, 0))),
+            (source(4, "", "Abort, Abort"), None, None),
+            // the same error again, with an edit to another body
+            (source(5, "", "Abort, Abort"), None, None),
+            (source(6, "", "Abort"), Some(6), None),
+            (source(7, "", "Abort"), Some(7), Some((1, 1))),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write("src/lib.prvb", text);
+            let (events, done) = request();
+            let mut results: Vec<_> = events
+                .iter()
+                .filter(|e| e["event"] == "finished")
+                .map(|e| e["code"].as_u64().unwrap())
+                .collect();
+            results.sort();
+            let expected = first.map_or(vec![], |value| {
+                let mut expected = vec![3, 9, value];
+                expected.sort();
+                expected
+            });
+            assert_eq!(results, expected, "{step}: {events:?}");
+            let message = "test `second` may list each root once";
+            assert_eq!(
+                events.iter().any(|e| e["message"] == message),
+                first.is_none(),
+                "{step}: {events:?}"
+            );
+            if let Some((bodies, shared)) = checked {
+                let stages = done["stages"].as_array().unwrap();
+                let last = |stage| *revision_counts(stages, stage).last().unwrap();
+                assert_eq!(last("checked-body").1, bodies, "{step}, verify {verify}");
+                assert_eq!(last("source-bridge-index").0, shared, "{step}");
+            }
+        }
+        drop(request);
+        child.wait().unwrap();
+    }
+}
+
 #[test]
 fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();

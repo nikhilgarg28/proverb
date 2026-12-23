@@ -126,8 +126,6 @@ pub struct Chapter13Source {
     pub origins: proverb_core::layered::LayeredVec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
-    /// The name of std's `start`, which grants the roots to an entry.
-    pub start: Option<String>,
     /// The root package's own `main`, which `main` above calls when the
     /// host calls a host entry: the function the roots are granted to.
     pub granted: Option<String>,
@@ -1267,6 +1265,29 @@ pub struct FrontendSession {
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
 
+/// The entries the host calls in place of `main` and of the tests' report
+/// bridges that take roots. A parameter that is no root gets none:
+/// validation reports the function itself.
+fn host_entries(
+    program: &proverb_core::chapter13::Program,
+    main: Option<&str>,
+    tests: &[crate::testing::Test],
+    start: Option<&str>,
+) -> Result<Vec<proverb_elab::entry::Entry>> {
+    use proverb_elab::entry::{HOST_ENTRY, host_entry};
+    let Some(start) = start else {
+        return Ok(vec![]);
+    };
+    let mut entries = crate::testing::host_entries(program, tests, start)?;
+    if let Some(main) = main {
+        let entry = host_entry(program, main, start).map_err(|roots| {
+            Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
+        })?;
+        entries.extend(entry.map(|(sig, body)| (HOST_ENTRY.to_owned(), sig, body)));
+    }
+    Ok(entries)
+}
+
 pub enum Consumer {
     Complete,
     Check,
@@ -1833,6 +1854,14 @@ pub fn load_in(
         .as_deref()
         .and_then(Option::as_ref)
         .filter(|(parent, _)| checked.replacements(parent).is_some());
+    // When `main` or a test takes roots, the host calls an entry that has
+    // `start` grant them (RFC 0080 D7).
+    let mut invalid_entry = None;
+    let mut entries = |program: &proverb_core::chapter13::Program| {
+        host_entries(program, main.as_deref(), &tests, start.as_deref())
+            .map_err(|failure| invalid_entry = Some(failure))
+            .ok()
+    };
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
@@ -1845,9 +1874,16 @@ pub fn load_in(
                 requests: requests.as_ref(),
             },
             replay.as_deref_mut(),
+            &mut entries,
         ),
-        None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
-            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins.into())),
+        None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width).map(
+            |(p, origins)| {
+                let mut p = p.after(proverb_core::chapter13::prelude());
+                let added = entries(&p).unwrap_or_default();
+                proverb_elab::entry::add(&mut p, added);
+                (p, origins.into())
+            },
+        ),
     });
     // Rebuild typed trees serially from the resolved package, bypassing
     // both worker exports and the live declaration cache. Intern into the
@@ -1878,6 +1914,8 @@ pub fn load_in(
             // The session chose the order of the functions, never what
             // each of them is.
             if let (Ok((program, origins)), Some(live)) = (&mut reference, replay.as_deref_mut()) {
+                let added = entries(program).unwrap_or_default();
+                proverb_elab::entry::add(program, added);
                 live.place(&library.program, program, origins);
             }
             if elaborated != reference.map(|(p, o)| (p, o.into())) {
@@ -1886,34 +1924,25 @@ pub fn load_in(
             Ok(())
         })?;
     }
-    let (mut program, origins) = elaborated.map_err(|stop| {
-        match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
-            Ok((file, d)) => {
-                report_source(&resolved, file as usize, &d, options.json);
-                Failure::reported()
-            }
-            Err(failure) => failure.into(),
-        }
-    })?;
-    // When `main` takes roots, the host calls an entry that has `start`
-    // grant them (RFC 0080 D7)
-    let granted = main.clone();
-    let main = match (&main, &start) {
-        (Some(m), Some(s)) => {
-            match proverb_elab::entry::host_entry(&program, m, s).map_err(|roots| {
-                Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
-            })? {
-                Some((sig, body)) => {
-                    let entry = proverb_elab::entry::HOST_ENTRY.to_string();
-                    program.fns.push((entry.clone(), sig));
-                    program.bodies.push((entry.clone(), body));
-                    Some(entry)
+    let (program, origins) =
+        elaborated.map_err(|stop| {
+            match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+                Ok((file, d)) => {
+                    report_source(&resolved, file as usize, &d, options.json);
+                    Failure::reported()
                 }
-                None => main,
+                Err(failure) => failure.into(),
             }
-        }
-        _ => main,
-    };
+        })?;
+    if let Some(failure) = invalid_entry {
+        return Err(failure);
+    }
+    let granted = main.clone();
+    let main = main.map(|main| {
+        let entry = proverb_elab::entry::HOST_ENTRY;
+        let replaced = program.fns.names().any(|name| name == entry);
+        if replaced { entry.to_owned() } else { main }
+    });
     let sparse = replay.as_ref().is_some_and(|cache| cache.sparse());
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
@@ -2017,7 +2046,6 @@ pub fn load_in(
                 origins,
                 main,
                 granted,
-                start,
             },
         },
         metadata: Metadata {
