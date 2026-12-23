@@ -1,5 +1,6 @@
 //! Terms in the words of the program, for the goal that a strategy was left
-//! with. A form with no short spelling is `..`.
+//! with. A form with no short spelling is `..`, and a value that the program
+//! does not name is `_`.
 
 use proverb_core::chapter13 as c;
 
@@ -23,16 +24,79 @@ enum Tight {
     Whole,
 }
 
+/// How many parts of one term are written before the rest is `..`.
+const PARTS: usize = 200;
+
 pub(super) struct Show<'s, 'a, 'p> {
-    pub logic: &'s mut Logic<'a, 'p>,
-    pub l: Context,
-    /// What the program calls the locals that are named otherwise here.
-    pub names: &'s [(String, String)],
+    logic: &'s mut Logic<'a, 'p>,
+    l: Context,
+    names: &'s [(String, String)],
+    /// How many more parts of the term are written.
+    parts: usize,
+    /// Whether the term has a local that the program names.
+    named: bool,
+    /// Whether something in the term is not written.
+    cut: bool,
 }
 
-impl Show<'_, '_, '_> {
-    pub fn term(&mut self, t: &Tm) -> String {
+/// What the program calls the local `x`, if it names it. `names` are those
+/// of the locals that are named otherwise here.
+pub(super) fn local_name(names: &[(String, String)], x: &str) -> Option<String> {
+    if let Some((_, name)) = names.iter().find(|(y, _)| y == x) {
+        return Some(name.clone());
+    }
+    // a value that a step introduced
+    if let Some(n) = x.strip_prefix(super::NEW) {
+        return Some(format!("x{n}"));
+    }
+    // elaboration and the checker name values of their own
+    if x.starts_with(['$', '%']) {
+        return None;
+    }
+    x.split(['.', '#']).next().map(str::to_string)
+}
+
+impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
+    pub fn new(logic: &'s mut Logic<'a, 'p>, l: Context, names: &'s [(String, String)]) -> Self {
+        Self {
+            logic,
+            l,
+            names,
+            parts: 0,
+            named: false,
+            cut: false,
+        }
+    }
+
+    pub fn goal(&mut self, t: &Tm) -> String {
+        (self.parts, self.named, self.cut) = (PARTS, false, false);
+        self.term(t)
+    }
+
+    /// `t`, unless it would tell nothing: something in it is not written,
+    /// and nothing in it is a value that the program names.
+    pub fn fact(&mut self, t: &Tm) -> Option<String> {
+        let text = self.goal(t);
+        (self.named || !self.cut).then_some(text)
+    }
+
+    fn term(&mut self, t: &Tm) -> String {
         self.at(t, Tight::Quantifier)
+    }
+
+    /// `t`, or what it stands for where it is a value that the program does
+    /// not name.
+    fn meant(&mut self, t: &Tm) -> Tm {
+        let mut t = t.clone();
+        while let Tm::Var { x } = &t
+            && local_name(self.names, x).is_none()
+            && let Some((_, c::LogicalTy::Defined { value, .. })) =
+                self.l.iter().rev().find(|(y, _)| y == x)
+        {
+            let value = c::tree::tree(self.logic.st, *value);
+            t = self.logic.settle(&value);
+        }
+        t
     }
 
     /// `t` as an operand of an operator that binds as tightly as `least`.
@@ -70,8 +134,19 @@ impl Show<'_, '_, '_> {
         (format!("!{}", self.at(p, Tight::Whole)), Tight::Not)
     }
 
+    /// What stands for a term that is not written.
+    fn unwritten(&mut self) -> (String, Tight) {
+        self.cut = true;
+        ("..".into(), Tight::Whole)
+    }
+
     fn written(&mut self, t: &Tm) -> (String, Tight) {
         let whole = |text: String| (text, Tight::Whole);
+        let Some(parts) = self.parts.checked_sub(1) else {
+            return self.unwritten();
+        };
+        self.parts = parts;
+        let t = &self.meant(t);
         match self.logic.form(t) {
             Form::Local(x) => whole(self.local(&x)),
             Form::Bound(_) => whole("_".into()),
@@ -80,15 +155,20 @@ impl Show<'_, '_, '_> {
                 Some(("Bool.true", ..)) => whole("true".into()),
                 Some(("Bool.false", ..)) => whole("false".into()),
                 Some((name, _, _)) => whole(source_name(name)),
-                None => whole("..".into()),
+                None => self.unwritten(),
             },
             // a condition that holds is what it decides
-            Form::Same(a, b) => match self.decided(&a) {
-                None if b == boolean(true) && (a == b || a == boolean(false)) => self.written(&a),
-                Some(said) if b == boolean(true) => said,
-                Some(_) if b == boolean(false) => self.not(&a),
-                _ => self.compare(&a, "===", &b),
-            },
+            Form::Same(a, b) => {
+                let (a, b) = (self.meant(&a), self.meant(&b));
+                match self.decided(&a) {
+                    None if b == boolean(true) && (a == b || a == boolean(false)) => {
+                        self.written(&a)
+                    }
+                    Some(said) if b == boolean(true) => said,
+                    Some(_) if b == boolean(false) => self.not(&a),
+                    _ => self.compare(&a, "===", &b),
+                }
+            }
             Form::If(c, a, b) => {
                 let (c, a, b) = (self.term(&c), self.term(&a), self.term(&b));
                 (
@@ -103,14 +183,16 @@ impl Show<'_, '_, '_> {
         }
     }
 
-    fn local(&self, x: &str) -> String {
-        if let Some((_, name)) = self.names.iter().find(|(y, _)| y == x) {
-            return name.clone();
-        }
-        // a value that a step introduced, or the program's own name
-        match x.strip_prefix(super::NEW) {
-            Some(n) => format!("x{n}"),
-            None => x.split(['.', '#']).next().unwrap_or(x).to_string(),
+    fn local(&mut self, x: &str) -> String {
+        match local_name(self.names, x) {
+            Some(name) => {
+                self.named = true;
+                name
+            }
+            None => {
+                self.cut = true;
+                "_".into()
+            }
         }
     }
 
@@ -183,6 +265,10 @@ impl Show<'_, '_, '_> {
                     return self.chain(n, "+", &c::tree::nat(1), Tight::Sum);
                 }
                 ("Int.ofNat", &[n]) => return self.written(n),
+                ("List.get", &[_, list, i, _]) => {
+                    let (list, i) = (self.at(list, Tight::Whole), self.term(i));
+                    return (format!("{list}[{i}]"), Tight::Whole);
+                }
                 _ => {}
             }
         }
@@ -205,17 +291,19 @@ impl Show<'_, '_, '_> {
             _ => {}
         }
         if let Some((name, _, args)) = spine(t) {
-            // the value of a number of the machine
-            if name == "PSigma.fst"
-                && let [_, _, x] = args.as_slice()
-            {
-                return self.written(x);
+            match (name, args.as_slice()) {
+                // a number of the machine is its value and that it fits
+                ("PSigma.fst", &[_, _, x]) | ("PSigma.mk", &[_, _, x, _]) => {
+                    return self.written(x);
+                }
+                _ => {}
             }
             if let Some(ty) = name.strip_suffix(".rec")
                 && let Some(of) = self.logic.constructors(ty)
                 && let Some([on, to @ ..]) = args.get(of.params + 1 + of.each.len()..)
             {
                 let text = format!("match {} {{ .. }}", self.term(on));
+                self.cut = true;
                 if to.is_empty() {
                     return (text, Tight::Quantifier);
                 }
@@ -223,7 +311,7 @@ impl Show<'_, '_, '_> {
                 return (format!("({text})({})", to.join(", ")), Tight::Whole);
             }
         }
-        ("..".into(), Tight::Whole)
+        self.unwritten()
     }
 }
 

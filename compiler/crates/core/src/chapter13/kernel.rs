@@ -2689,6 +2689,25 @@ impl<'p> Kernel<'p> {
         .ok()
     }
 
+    /// The kernel term of `t` in the context `l`, as a tree, for elaboration
+    /// to run (`logic.strategy.run`): a variable is the index of its entry,
+    /// counted from the last.
+    pub fn lowered_in(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: Tm,
+    ) -> Result<Term, String> {
+        let names: Vec<String> = l.iter().map(|(x, _)| x.clone()).collect();
+        let scope = Scope {
+            inds: &self.program.inductives,
+            l,
+            names: &names,
+        };
+        let id = lower_id(st, &scope, &mut Memo::default(), t)?;
+        Ok(tree(st, id))
+    }
+
     /// The implementation-resolution view of this kernel, which needs no
     /// logic environment ([`Impls`]).
     pub(super) fn impls(&self) -> Impls<'p, '_> {

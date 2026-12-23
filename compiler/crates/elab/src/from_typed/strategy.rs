@@ -425,7 +425,7 @@ impl Host<'_, '_> {
             _ => return Err(Some(Stop::Broken("a strategy that takes no goal"))),
         };
         let mut m = Machine::default();
-        let code = self.lowered(&l, l.len(), strategy)?;
+        let code = self.lowered(&l, strategy)?;
         let goal = self.goal_value(&mut m, due);
         let found = m.run(self, &code, l.len() as u32, goal)?;
         let (_, fields, _) = m.read_data(found)?;
@@ -439,12 +439,11 @@ impl Host<'_, '_> {
         Ok(proof)
     }
 
-    /// `t`, over the first `n` variables of `l`, as the kernel writes it.
-    fn lowered(&mut self, l: &Context, n: usize, t: &Tm) -> R<Term> {
-        let names: Vec<String> = l[..n].iter().map(|(x, _)| x.clone()).collect();
+    /// `t` in the context `l`, as the kernel writes it.
+    fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: &Tm) -> R<Term> {
         let t = c::tree::id(self.logic.st, t);
-        c::kernel::lower_under(self.logic.st, &names, t)
-            .map_err(|_| Stop::Broken("a strategy of this form"))
+        let lowered = self.logic.k.lowered_in(self.logic.st, l, t);
+        lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
 
     /// Whether a strategy may run the body of `name`
@@ -471,7 +470,10 @@ impl Host<'_, '_> {
         match stop {
             None => Why::Strategy(Box::new(self.left(due).1)),
             Some(Stop::Unknown(x)) => plain(
-                format!("the value of `{x}` is not known here"),
+                match show::local_name(&self.names, &x) {
+                    Some(name) => format!("the value of `{name}` is not known here"),
+                    None => "a value that the strategy asks for is not known here".into(),
+                },
                 "the next step of the strategy depends on it",
                 "A strategy sees how the goal and its facts are written, and not the values that a program has when it runs. Split the proof first, or decide by `g.want()`.",
             ),
@@ -518,13 +520,10 @@ impl Host<'_, '_> {
         let l = Context::clone(&self.goals[goal.0].l);
         let want = self.goals[goal.0].want.clone();
         let facts = self.facts_of(goal);
-        let mut show = show::Show {
-            logic: &mut self.logic,
-            l,
-            names: &self.names,
-        };
-        let want = show.term(&want);
-        let known: Vec<String> = facts.iter().map(|f| show.term(&f.says)).collect();
+        let mut show = show::Show::new(&mut self.logic, l, &self.names);
+        let want = show.goal(&want);
+        let known = facts.iter().filter_map(|f| show.fact(&f.says));
+        let known: Vec<String> = known.collect();
         let mut notes = vec![];
         if !known.is_empty() {
             let known: Vec<String> = known.iter().rev().map(|f| format!("`{f}`")).collect();
@@ -1483,10 +1482,9 @@ impl run::Host for Host<'_, '_> {
         let (x, ty) = &l[id as usize];
         if let c::LogicalTy::Defined { value, .. } = ty {
             let value = c::tree::tree(self.logic.st, *value);
-            return self.lowered(&l, id as usize, &value);
+            return self.lowered(&l[..id as usize], &value);
         }
-        let known = self.names.iter().find(|(y, _)| x == y);
-        Err(Stop::Unknown(known.map_or(x, |(_, name)| name).clone()))
+        Err(Stop::Unknown(x.clone()))
     }
 
     fn body(&mut self, name: &str) -> R<Term> {

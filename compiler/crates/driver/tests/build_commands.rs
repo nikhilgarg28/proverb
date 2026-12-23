@@ -8995,6 +8995,57 @@ fn strategies_prove_what_a_types_members_say() {
     }
 }
 
+/// In run-time code, what a strategy was left with is said in the words of
+/// the program: the compiler's own names of values are not shown.
+#[test]
+fn a_strategys_error_keeps_the_compilers_names_out() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"steps\"\n");
+    let source = r#"use std::proof::Goal;
+
+logic fn small(n: Nat) -> Prop {
+    n < 10
+}
+
+pub fn last(xs: [u32; 4]) -> u32 {
+    let mut n = 0u32;
+    let mut h: @(small(n)) = prove!(_) by |g: Goal| g.open(names!(small)).check();
+    for i in 0..4usize {
+        if xs[i] < 10 {
+            n = xs[i];
+            h = prove!(_) by |g: Goal| g.open(names!(small)).check();
+        }
+    }
+    n
+}
+"#;
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let limit = ("if xs[i] < 10", "if xs[i] < 11");
+    let on_value = (
+        "|g: Goal| g.open(names!(small)).check();\n        }",
+        "|g: Goal| if decide!(n < 3) { g.check() } else { g.search(names!(small)) };\n        }",
+    );
+    let cases = [
+        (limit, "`check` could not prove `xs[_] < 10`"),
+        (limit, "known here: `xs[_] < 11`, `small(0)`"),
+        (on_value, "the value of `xs` is not known here"),
+    ];
+    for ((right, wrong), says) in cases {
+        let wrong = source.replace(right, wrong);
+        assert_ne!(wrong, source);
+        w.write("src/lib.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        assert!(errors.contains(says), "{says}: {errors}");
+        assert!(!errors.contains(['$', '%']), "{errors}");
+    }
+}
+
 /// What `search` finds, one way of reasoning to a lemma. Where two calls may
 /// be equal, it does not find that they differ.
 #[test]
