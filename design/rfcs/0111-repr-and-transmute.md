@@ -130,14 +130,14 @@ means today: its values may cross to C, so it must satisfy
 the first already says the second.
 
 **`Option<Ptr<T>>`** is promised to be a nullable C pointer (`types.ptr`,
-`trust.layout`): the size and alignment of a pointer, with `None` as null.
-PR 521 builds this for every enum of two variants where one has no bytes
-and the other is a single `Ptr<T>`, and RFC 0112 states its size. It is
-part of the layout of an enum with no `repr`. A pointer inside a struct with
-`align(N)` does not count, since the struct is larger than the pointer. An enum that names its tag
-with a `repr` always stores the tag, whatever its variants hold. The size of
-`Option<T>` for a type parameter `T` is not known, since it depends on
-whether `T` is a pointer.
+`trust.layout`): the size and alignment of a pointer, with `None` as null. PR
+521 builds this for every enum of two variants where one has no bytes and the
+other is a single `Ptr<T>`, and RFC 0112 states its size. It is part of the
+layout of an enum with no `repr`. A pointer inside a struct with `align(N)` does
+not count, since the struct is larger than the pointer. An enum that names its
+tag with a `repr` always stores the tag, whatever its variants hold. The size of
+`Option<T>` for a type parameter `T` is not known, since it depends on whether
+`T` is a pointer.
 
 **`offset_of!(S, f)`** is the offset of field `f`, a `usize` at run time
 and its number in a proof, for a field with bytes of a struct with a fixed
@@ -532,6 +532,9 @@ The build, in order:
    0104's build (PR 518), and `try_transmute`. The check of std is timed
    before and after the steps.
 6. The views. The Lean machine model has their proofs on the branch of PR 463.
+   `view_slice` can give more elements than its argument has, so it waits for slices
+   that store their length at the target's width
+   ([target-width-slice-lengths](../../issues/target-width-slice-lengths.md)).
 
 It needs the computed sizes of RFC 0112. The branch that builds them has
 `std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's

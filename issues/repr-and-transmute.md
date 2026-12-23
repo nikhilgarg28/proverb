@@ -2,7 +2,8 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** reading a value from bytes and writing one as bytes; wire and file formats; reusing memory at another type
+- **Blocks:** reading a value from bytes and writing one as bytes; wire and file
+  formats; reusing memory at another type
 - **Rules:** `mach.value`, `mem.layout`, `trust.layout`
 
 ## Question
@@ -95,9 +96,9 @@ closed list of steps in RFC 0104, accepted the same day.
 ### 2026-12-23, a review in a fresh session
 25 findings, all answered in the text. The ones that changed a rule:
 - For a type over the size limit of RFC 0112, whose size in a proof is 0, the
-  laws of `bytes.value` proved `False`. `value`, a function from bytes to a value, is now
-  the relation `reads`, and equality of two values read from the same bytes asks for
-  `layout_fits<T>()`.
+  laws of `bytes.value` proved `False`. `value`, a function from bytes to a
+  value, is now the relation `reads`, and equality of two values read from the
+  same bytes asks for `layout_fits<T>()`.
 - A generic struct with `align(N)`, or with fields of several types, could get
   `IntoBytes` with padding for some argument. It is now refused.
 - `offset_of!` could exceed `usize` in a proof. It is 0 for a struct over the limit.
@@ -106,19 +107,26 @@ closed list of steps in RFC 0104, accepted the same day.
 - `mach.model` faults on a load through a view, for want of a record of its type. A
   view is therefore a part of the viewed place, read and written at that
   place's type.
-- The condition of a hole's second step was `n === 0 || n === 1 || n === 2` for three tags in a
-  row, which `n < 3` does not prove. It is now stated by runs of tags.
+- The condition of a hole's second step was `n === 0 || n === 1 || n === 2` for
+  three tags in a row, which `n < 3` does not prove. It is now stated by runs of
+  tags.
 
 ### 2026-12-23, a second review, of the changed rules
 12 findings, all answered in the text. The ones that changed a rule:
 - `Option<Line>`, for a struct `Line` of one pointer with `align(64)`, had the size of
   the pointer. An enum has no tag now only if the struct is no larger than the
   pointer.
-- `()` could be viewed as an array over the size limit, since a borrow is not a value of
-  its type. A program with such a type behind a borrow is now not built.
+- `()` could be viewed as an array over the size limit, since a borrow is not a
+  value of its type. A program with such a type behind a borrow is now not
+  built.
 - An enum's payload counts where a derive looks at the fields, so a proof in one
   is refused.
 - `layout_fits` counts a variant's payload. The build of RFC 0112 gives an enum with a
   payload over the limit the size of its tag, and `mach.value.size` gives it 0. The
   thread that owns RFC 0112 was told.
-- The conditions of a hole's second step leave out a bound that the integer type gives.
+- The conditions of a hole's second step leave out a bound that the integer type
+  gives.
+
+Today's compiler refuses a proof as an enum's payload (P0300), so
+`litmus/bytes-class/payload-proof.reject.prvb` stops there until that is built. A
+struct with a proof as the payload checks.
