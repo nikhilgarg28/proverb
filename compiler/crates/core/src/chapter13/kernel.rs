@@ -1140,12 +1140,6 @@ fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitte
     admit_after(st, program, 0)
 }
 
-/// The admitted environment of a program's own logical declarations, in
-/// the program's store.
-pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit(st, program)
-}
-
 /// Admit all definitions after the checked prefix.
 fn admit_after(
     st: &mut Store,
