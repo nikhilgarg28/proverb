@@ -554,6 +554,91 @@ impl Body<'_> {
         Ok(proof)
     }
 
+    /// `x = e` for a compound condition `e`, after which `x` is known to be
+    /// true exactly when what `e` states holds. Whether it did: not where `e`
+    /// states nothing, or reads `x`.
+    pub(super) fn compound_value(&mut self, e: &t::Expr, x: &str) -> R<bool> {
+        if !compound(e) || self.result_temp.as_deref() == Some(x) {
+            return Ok(false);
+        }
+        let cond = self.condition(e, true);
+        let Some(p) = cond.states else {
+            return Ok(false);
+        };
+        let states = tr::tree(self.st, p);
+        let mut nows = vec![];
+        collect_now(&states, &mut nows);
+        if nows.iter().any(|(_, y)| y == x) {
+            return Ok(false);
+        }
+        self.next_id += 1;
+        let now = TmTree::Now {
+            id: self.next_id - 1,
+            x: x.to_string(),
+        };
+        let truth = tr::c("Bool.true", &[]);
+        let holds = tr::eq(tr::bool_ty(), now, truth.clone());
+        let to = tr::pi(holds.clone(), states.clone());
+        let from = tr::pi(states.clone(), holds.clone());
+        let came = tr::apps(tr::c("And", &[]), [to.clone(), from.clone()]);
+        let carried = Some(Carried::Named(came));
+        let on = one_way(e);
+        let j = self.fresh("j");
+        let scope = self.seg.flow.scope.clone();
+        let (path, entries) = self.with_drops(&j, &scope, |fx| {
+            let mut entries = vec![];
+            let mut set = |fx: &mut Self, value: bool, p: Option<c::Tm>| {
+                let name = if value { "true" } else { "false" };
+                fx.write(
+                    c::Place::Loc { x: x.to_string() },
+                    c::RVal::Use {
+                        o: c::Operand::Const {
+                            c: c::Const::Bool { value },
+                        },
+                    },
+                );
+                let holds = fx.renumber_now(&holds, &mut BTreeMap::new());
+                let to = tr::pi(holds.clone(), states.clone());
+                let from = tr::pi(states.clone(), holds.clone());
+                let proof = p.map(|p| {
+                    let value_is = tr::c(&format!("Bool.{name}"), &[]);
+                    let (ty, v) = (tr::id(fx.st, &tr::bool_ty()), tr::id(fx.st, &value_is));
+                    let same = c::kernel::refl(fx.st, ty, v);
+                    let same = tr::tree(fx.st, same);
+                    let p = tr::tree(fx.st, p);
+                    let (f, g) = if value {
+                        (tr::lam(holds.clone(), p), tr::lam(states.clone(), same))
+                    } else {
+                        let ne = tr::apps(tr::c("Bool.eq_false.ne", &[]), [value_is, same]);
+                        let never = |goal: &TmTree, no: TmTree| {
+                            tr::apps(
+                                tr::c("False.elim", &[0]),
+                                [goal.clone(), tr::app(no, tr::bound(0))],
+                            )
+                        };
+                        (
+                            tr::lam(holds.clone(), never(&states, ne)),
+                            tr::lam(states.clone(), never(&holds, p)),
+                        )
+                    };
+                    let whole = tr::apps(tr::c("And.intro", &[]), [to.clone(), from.clone(), f, g]);
+                    tr::id(fx.st, &whole)
+                });
+                fx.enter_join(&j, scope.len(), carried.as_ref(), proof, &mut entries)
+            };
+            let path = fx.path_w(|fx| {
+                let p = fx.test(&cond, on, true, &mut |fx, p| set(fx, !on, p))?;
+                set(fx, on, p)
+            })?;
+            Ok((path, entries))
+        })?;
+        let (rest, written) = path;
+        self.seg.written.extend(written.iter().cloned());
+        let params = self.carry(carried.as_ref());
+        self.join_with(j, &scope, &entries, &written, params, rest)?;
+        Ok(true)
+    }
+
     /// The parameter by which a join point has what is carried to it.
     fn carry(&mut self, carried: Option<&Carried>) -> Vec<(String, c::LogicalTy)> {
         let Some(carried) = carried else {

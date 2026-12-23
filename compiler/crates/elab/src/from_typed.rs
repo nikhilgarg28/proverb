@@ -9338,7 +9338,14 @@ impl<'a> Body<'a> {
                 then,
                 els,
                 name,
-            } => self.if_(cond, then, els.as_deref(), *name, dest),
+            } => {
+                if let Dest::Place(c::Place::Loc { x }, _) = &dest
+                    && self.compound_value(e, x)?
+                {
+                    return Ok(());
+                }
+                self.if_(cond, then, els.as_deref(), *name, dest)
+            }
             K::IfLet {
                 links,
                 then,
