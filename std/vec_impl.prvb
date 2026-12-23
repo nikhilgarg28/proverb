@@ -1837,6 +1837,7 @@ impl<T: ?Discard> State<HeapStake, (Loc, Nat, Nat)> for Live<T> {
     }
 }
 
+#[derive(!Discard)]
 struct LiveRun<T: ?Discard, a: Loc, n: Nat, l: Nat> {
     claim: corp::Claim<
         Heap,

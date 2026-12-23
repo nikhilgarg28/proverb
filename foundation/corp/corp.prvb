@@ -425,6 +425,28 @@ pub logic fn exchanges_by<K: Corp>(
     h
 }
 
+// A stake exchanges for one equal to it: the same claim, its stake written
+// another way.
+pub logic fn exchanges_equal<K: Corp>(
+    x: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    same: @(x === y),
+) -> @(exchanges<K>(x, y)) {
+    exchanges_from<K>(
+        x,
+        y,
+        y,
+        same,
+        exchanges_by<K>(
+            y,
+            y,
+            |v: View| |rest: <K as Corp>::Stake| |
+                held: @(K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))),
+            | held,
+        ),
+    )
+}
+
 // An exchange from a stake equal to `x` is one from `x`.
 pub logic fn exchanges_from<K: Corp>(
     x: <K as Corp>::Stake,
@@ -463,9 +485,9 @@ pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> {
 // `S` being `K`'s stake type, named so that stakes can be logical indices
 // (`corp.trait`). Its own sealed type, not a `Share`: only this module
 // builds one, so a Corp's stakes change only as its books allow, never by
-// `Share::update`. It holds nothing at run time; dropping one gives up the
-// claim, which the books allow (`books_drop`).
-#[derive(Phantom)]
+// `Share::update`. It holds nothing at run time. It is linear: dropping one
+// would lose whatever the cells it covers hold.
+#[derive(Phantom, !Discard)]
 pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
     _seal: (),
 }
@@ -1357,7 +1379,7 @@ pub trait State<S: Charter, I: Logical + Copy> {
 }
 
 // Ties a claim to the state it was made or last written with.
-#[derive(Phantom)]
+#[derive(Phantom, !Discard)]
 struct Seal<G: ?Discard, x: Snap<G>> {
     _seal: (),
 }
@@ -1366,7 +1388,7 @@ struct Seal<G: ?Discard, x: Snap<G>> {
 // holds nothing at run time and only this module builds one or changes its
 // state: assigning the state alone would forge a stake, and the seal's type
 // names the state.
-#[derive(Phantom)]
+#[derive(Phantom, !Discard)]
 pub struct Claim<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> {
     pub state: Snap<G>,
     seal: Seal<
