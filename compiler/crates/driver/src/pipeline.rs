@@ -3,6 +3,7 @@ mod crates;
 mod disk;
 mod expansion;
 mod per_file;
+mod reports;
 mod selection;
 mod sources;
 use crate::{build_options::Options, timings::Timings};
@@ -12,10 +13,10 @@ pub(crate) use per_file::PerFile;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
+pub(crate) use reports::{Diagnostics, Reports, emit, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -160,7 +161,7 @@ pub struct Metadata {
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub declarations: std::sync::Arc<DeclarationIndex>,
-    pub tests: std::sync::Arc<Vec<crate::testing::Test>>,
+    pub tests: std::sync::Arc<crate::testing::TestList>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
@@ -246,74 +247,6 @@ impl Metadata {
         report(&self.files, [(f.file as usize, &d)], json);
         Failure::reported()
     }
-}
-
-// The test frontend can finish before production verification. Only its
-// coordinator renders diagnostics. Keep them private until production accepts.
-#[derive(Default)]
-pub(super) struct Diagnostics(Vec<(bool, String)>);
-thread_local! {
-    static PENDING: std::cell::RefCell<Option<Diagnostics>> = const { std::cell::RefCell::new(None) };
-}
-impl Diagnostics {
-    pub(super) fn collect<T>(f: impl FnOnce() -> T) -> (T, Self) {
-        assert!(PENDING.replace(Some(Self::default())).is_none());
-        (f(), PENDING.take().unwrap())
-    }
-    pub(super) fn publish(self) {
-        for (json, message) in self.0 {
-            emit(json, message);
-        }
-    }
-}
-
-pub(super) fn emit(json: bool, message: String) {
-    PENDING.with_borrow_mut(|pending| {
-        if let Some(lines) = pending {
-            lines.0.push((json, message));
-        } else if json {
-            println!("{message}");
-        } else {
-            eprintln!("{message}");
-        }
-    });
-}
-
-/// Print diagnostics about a program's files, and count the warnings among
-/// them. Expanding closures copies some functions and moves what a closure
-/// holds, so a file it rewrote is reported in the order of its own lines,
-/// and what is reported again for a copy is left out.
-pub(crate) fn report<'d, F: Borrow<File>>(
-    files: &[F],
-    diagnostics: impl IntoIterator<Item = (usize, &'d Diagnostic)>,
-    json: bool,
-) -> usize {
-    let names = |name: &str| files.iter().find_map(|f| f.borrow().text.invented(name));
-    let mut diagnostics: Vec<_> = diagnostics.into_iter().collect();
-    let mut warnings = 0;
-    for diagnostics in diagnostics.chunk_by_mut(|a, b| a.0 == b.0) {
-        let file: &File = files[diagnostics[0].0].borrow();
-        let source = file.source().naming(&names);
-        if file.text.map().is_some() {
-            diagnostics.sort_by_key(|(_, d)| {
-                let at = d.primary.span;
-                (source.shown(at).start, at.start)
-            });
-        }
-        let mut printed = HashSet::new();
-        for (_, d) in diagnostics {
-            let message = if json {
-                proverb_syntax::render_json(&source, d)
-            } else {
-                proverb_syntax::render_text(&source, d)
-            };
-            if printed.insert(message.clone()) {
-                emit(json, message);
-                warnings += usize::from(d.is_warning());
-            }
-        }
-    }
-    warnings
 }
 
 /// Declaration-only products. Body checking and erasure still receive
@@ -947,6 +880,10 @@ pub struct FrontendSession {
     selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
     discovery: crate::testing::Tests,
+    /// The tests of each file that the filters select, and their bridges.
+    launched: PerFile<Vec<u32>>,
+    /// Of name resolution and of type checking.
+    reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
     foreign: PerFile<bool>,
     declarations: Option<(
@@ -1175,7 +1112,8 @@ pub fn load_in(
         (std::sync::Arc::new(resolved), inputs)
     };
     // A mistake in the call that registers a test ends the report.
-    let report_files = |files: &mut dyn Iterator<Item = &[Diagnostic]>| {
+    let mut scratch = <[Reports; 2]>::default();
+    let report_files = |reports: &mut Reports, files: &mut dyn Iterator<Item = &[Diagnostic]>| {
         let mut failure = None;
         let diagnostics = files
             .enumerate()
@@ -1186,15 +1124,17 @@ pub fn load_in(
             }
             failure.is_none()
         });
-        let warnings = report(&resolved.world.files, before, options.json);
+        let warnings = reports.print(&resolved.world.files, before, options.json);
         failure.map_or(Ok(warnings), Err)
     };
-    let mut warnings = report_files(&mut resolved.files.iter().map(|f| &f.diags[..]))?;
+    let kept = session.as_mut().filter(|_| !options.verify_incremental);
+    let [names, _] = kept.map_or(&mut scratch, |(_, state)| &mut state.reports);
+    let mut warnings = report_files(names, &mut resolved.files.iter().map(|f| &f.diags[..]))?;
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let roots = session.as_ref().map_or_else(Vec::new, |(flags, _)| {
-        flags.launch_roots(&report_wrappers, &resolved.world)
+    let roots = session.as_mut().map_or_else(Vec::new, |(flags, state)| {
+        flags.launch_roots(&report_wrappers, &resolved.world, &mut state.launched)
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
@@ -1335,7 +1275,9 @@ pub fn load_in(
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
-    warnings += report_files(&mut checked.files.iter().map(|f| &f.diags[..]))?;
+    let kept = session.as_mut().filter(|_| !options.verify_incremental);
+    let [_, types] = kept.map_or(&mut scratch, |(_, state)| &mut state.reports);
+    warnings += report_files(types, &mut checked.files.iter().map(|f| &f.diags[..]))?;
     // a warning is stored with the front end's result, so that a run that
     // reuses it reports the warning again (RFC 0050 W1)
     if warnings > 0

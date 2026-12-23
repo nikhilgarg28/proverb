@@ -297,6 +297,81 @@ fn marked<'a>(file: &'a proverb_resolve::File) -> impl Iterator<Item = Node<'a>>
     owners.filter(move |n| last.replace(n.index()) != Some(n.index()))
 }
 
+/// The tests of a program, in the order of their names, and what requests
+/// find out about all of them. A session keeps the same list as long as it has
+/// the same tests, so that a request need not go over it.
+#[derive(Default)]
+pub(crate) struct TestList {
+    tests: Vec<Test>,
+    matching: std::sync::OnceLock<Vec<usize>>,
+    roots: std::sync::Mutex<Option<Roots>>,
+}
+
+/// The functions that a runner of some of the tests can reach the program by.
+struct Roots {
+    exports: std::sync::Arc<[usize]>,
+    tests: Vec<usize>,
+    functions: std::sync::Arc<[usize]>,
+}
+
+impl std::ops::Deref for TestList {
+    type Target = [Test];
+    fn deref(&self) -> &[Test] {
+        &self.tests
+    }
+}
+
+impl TestList {
+    /// Whether these are the same tests. A session that verifies its work
+    /// finds them again in every revision.
+    fn same(self: &std::sync::Arc<Self>, other: &std::sync::Arc<Self>) -> bool {
+        std::sync::Arc::ptr_eq(self, other) || self.tests == other.tests
+    }
+
+    /// The positions of the tests that the options select. They are the same
+    /// for all requests of a process.
+    fn matching(&self, flags: &HarnessOptions) -> &[usize] {
+        self.matching.get_or_init(|| {
+            let tests = self.iter().enumerate();
+            let selected = tests.filter_map(|(i, test)| flags.matches(test).then_some(i));
+            selected.collect()
+        })
+    }
+
+    /// Every function that `program` exports, but the report bridges of the
+    /// tests that are not in `selected`.
+    fn roots(
+        &self,
+        program: &proverb_codegen::VerifiedProgram,
+        selected: &[usize],
+    ) -> std::sync::Arc<[usize]> {
+        let exports = program.exported_slots();
+        let mut last = self.roots.lock().unwrap();
+        // A patched program keeps this allocation only while it exports the
+        // same functions, and it is given new names only for other tests.
+        if let Some(last) = last.as_ref()
+            && std::sync::Arc::ptr_eq(&last.exports, exports)
+            && last.tests == selected
+        {
+            return last.functions.clone();
+        }
+        type Names<'a> = std::collections::BTreeSet<&'a str>;
+        let wanted: Names<'_> = (selected.iter()).map(|&i| &*self[i].bridge).collect();
+        let bridges: Names<'_> = self.iter().map(|test| &*test.bridge).collect();
+        let functions = program.exported_functions();
+        let functions = functions
+            .filter(|(_, symbol)| !bridges.contains(symbol) || wanted.contains(symbol))
+            .map(|(id, _)| id);
+        let functions: std::sync::Arc<[usize]> = functions.collect();
+        *last = Some(Roots {
+            exports: exports.clone(),
+            tests: selected.to_vec(),
+            functions: functions.clone(),
+        });
+        functions
+    }
+}
+
 /// The tests of a program, of all its files or of those that are other ones
 /// than in the last revision.
 pub(crate) fn discover(
@@ -314,7 +389,10 @@ pub(crate) fn discover(
     if changed {
         let mut all: Vec<_> = session.files.values().flatten().cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
-        session.all = all.into();
+        session.all = std::sync::Arc::new(TestList {
+            tests: all,
+            ..TestList::default()
+        });
     }
     Ok(changed)
 }
@@ -324,7 +402,7 @@ pub(crate) fn discover(
 #[derive(Default)]
 pub(crate) struct Tests {
     files: pipeline::PerFile<Vec<Test>>,
-    pub all: std::sync::Arc<Vec<Test>>,
+    pub all: std::sync::Arc<TestList>,
 }
 
 fn discover_in(
@@ -442,21 +520,18 @@ impl HarnessOptions {
         &self,
         wrappers: &ReportWrappers,
         world: &proverb_resolve::World,
+        known: &mut pipeline::PerFile<Vec<u32>>,
     ) -> Vec<(proverb_resolve::FileId, u32)> {
         if self.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
             return vec![];
         }
-        let mut roots = Vec::new();
-        let files = world
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| world.module(f.module).package == wrappers.package(world));
-        let mut name = String::new();
-        for ((i, file), wrappers) in files.zip(&*wrappers.files) {
+        let wrappers = wrappers.by_file(world);
+        let updated = known.update(world, |i, file| {
             let module = world.module(file.module);
             let file_id = proverb_resolve::FileId(i as u32);
-            for wrapper in &**wrappers {
+            let mut roots = Vec::new();
+            let mut name = String::new();
+            for wrapper in wrappers(i).unwrap_or_default() {
                 name.clear();
                 for part in &module.path[1..] {
                     name.push_str(part);
@@ -466,7 +541,7 @@ impl HarnessOptions {
                 if !self.matches_name(&name) {
                     continue;
                 }
-                roots.push((file_id, file.parsed.tree.address(wrapper.declaration)));
+                roots.push(file.parsed.tree.address(wrapper.declaration));
                 // Execution enters through the generated report function.
                 // Give it its own ticket under its actual declaration key.
                 if let Some(bridge) = module.names.get(&wrapper.name).and_then(|ids| {
@@ -474,9 +549,16 @@ impl HarnessOptions {
                         .map(|id| world.item(*id))
                         .find(|item| item.file == file_id)
                 }) {
-                    roots.push((file_id, bridge.node));
+                    roots.push(bridge.node);
                 }
             }
+            Ok::<_, std::convert::Infallible>(roots)
+        });
+        let Ok(_) = updated;
+        let mut roots = Vec::new();
+        for (i, nodes) in known.values().enumerate() {
+            let file = proverb_resolve::FileId(i as u32);
+            roots.extend(nodes.iter().map(|&node| (file, node)));
         }
         roots
     }
@@ -958,7 +1040,7 @@ fn run_loaded(
     drop(library);
     let count = plans
         .iter()
-        .map(|(loaded, _, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
+        .map(|(loaded, _, _, _)| loaded.tests.matching(flags).len())
         .sum::<usize>();
     if count == 0 {
         if flags.require_match {
@@ -982,15 +1064,10 @@ fn run_loaded(
     }
     let mut results = true;
     for (loaded, config, directory, checked) in plans {
-        let selected: Vec<_> = loaded
-            .tests
-            .iter()
-            .enumerate()
-            .filter_map(|(i, test)| flags.matches(test).then_some(i))
-            .collect();
+        let selected = loaded.tests.matching(flags);
         if flags.list {
-            for test in &selected {
-                let test = &loaded.tests[*test];
+            for &test in selected {
+                let test = &loaded.tests[test];
                 if flags.json {
                     flags.event(
                         "discovered",
@@ -1007,7 +1084,7 @@ fn run_loaded(
         }
         let mut tests = Vec::with_capacity(selected.len());
         let mut ignored = 0;
-        for id in selected {
+        for &id in selected {
             let test = &loaded.tests[id];
             if flags.skip_ignored(test) {
                 ignored += 1;
@@ -1046,6 +1123,59 @@ fn run_loaded(
         }
     }
     Ok(results)
+}
+
+/// The functions of an elaborated program that the launcher enters it by.
+pub(crate) struct Bridges {
+    tests: std::sync::Arc<TestList>,
+    fns: proverb_core::chapter13::Signatures,
+    slots: std::collections::BTreeSet<usize>,
+}
+
+impl Bridges {
+    /// Find them, and refuse one whose signature the launcher cannot call.
+    fn new(
+        tests: &std::sync::Arc<TestList>,
+        fns: &proverb_core::chapter13::Signatures,
+        at: impl Fn(&str) -> Option<usize>,
+    ) -> Result<Self> {
+        let slots = bridge_slots(tests, at, fns.names().map(String::as_str))?;
+        for (test, &i) in tests.iter().zip(&slots) {
+            proverb_codegen::validate_entry_roots(&fns[i].1, &format!("test `{}`", test.name))
+                .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
+        }
+        Ok(Self {
+            tests: tests.clone(),
+            fns: fns.clone(),
+            slots: slots.into_iter().collect(),
+        })
+    }
+
+    /// Whether they are the ones of another revision too. A test gets a host
+    /// entry, or loses it, only when its bridge has another signature.
+    fn follow(
+        &mut self,
+        tests: &std::sync::Arc<TestList>,
+        fns: &proverb_core::chapter13::Signatures,
+    ) -> bool {
+        let same = self.tests.same(tests)
+            && !(fns.changed_positions(&self.fns).iter()).any(|i| self.slots.contains(i));
+        if same {
+            self.fns = fns.clone();
+        }
+        same
+    }
+
+    /// Filling in proofs must leave their signatures alone.
+    fn unchanged(&self, filled: &proverb_core::chapter13::Program) -> Result<()> {
+        let changed = filled.fns.changed_positions(&self.fns);
+        if changed.iter().any(|i| self.slots.contains(i)) {
+            return Err(backend_error(
+                "test bridge signature changed during proof filling".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The function the launcher calls for each test: its host entry, or its
@@ -1131,8 +1261,8 @@ fn report_exports_at(
         {
             return Err(invalid());
         }
-        exports.structs.push((record, "NumericReport".into()));
-        exports.functions.push((i, test.bridge.clone()));
+        exports.structs.insert(record, "NumericReport".into());
+        exports.functions.insert(i, test.bridge.clone());
     }
     Ok(exports)
 }
@@ -1195,30 +1325,11 @@ fn check(
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
-    let target = live.map(|session| session.target(options));
-    let names = input.program.fns.names().map(String::as_str);
-    let at = |name: &str| target.as_ref()?.frontend.position(&input.program, name);
-    let indices = bridge_slots(&loaded.tests, at, names)?;
-    let fns = &input.program.fns;
-    for (test, i) in loaded.tests.iter().zip(&indices) {
-        proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
-            .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
-    }
-    let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
-    let validate = |program: &proverb_core::chapter13::Program| {
-        for (i, signature) in bridges {
-            if program.fns.get(i) != Some(&signature) {
-                return Err(backend_error(
-                    "test bridge signature changed during proof filling".into(),
-                ));
-            }
-        }
-        Ok(())
-    };
     // Both consumers must finish checking, erasure and interface
     // validation before future requests can reuse disconnected components.
-    if let Some(state) = target {
-        let (verified, closed) = state.check(input, loaded, options, timings, flags, validate)?;
+    if let Some(session) = live {
+        let state = session.target(options);
+        let (verified, closed) = state.check(input, loaded, options, timings, flags)?;
         let id = loaded
             .cache
             .as_ref()
@@ -1226,6 +1337,7 @@ fn check(
         state.frontend.modules.published(id, options.test_build);
         return Ok(verified);
     }
+    let bridges = Bridges::new(&loaded.tests, &input.program.fns, |_| None)?;
     let checked = crate::build::check_chapter13(
         &input.source,
         loaded,
@@ -1234,7 +1346,7 @@ fn check(
         &mut input.store,
         &mut input.program,
     )?;
-    validate(checked.program())?;
+    bridges.unchanged(checked.program())?;
     let policy = options.erasure();
     let library = batch.and_then(|slot| {
         let kernel = input.source.library_kernel.as_ref()?;
@@ -1521,17 +1633,7 @@ fn build(
         .iter()
         .map(|&i| loaded.tests[i].bridge.as_str())
         .collect();
-    let bridges: std::collections::BTreeSet<_> = loaded
-        .tests
-        .iter()
-        .map(|test| test.bridge.as_str())
-        .collect();
-    let roots: Vec<_> = checked
-        .exported_functions()
-        .filter_map(|(id, symbol)| {
-            (!bridges.contains(symbol) || wanted.contains(symbol)).then_some(id)
-        })
-        .collect();
+    let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {
             proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)

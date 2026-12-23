@@ -78,8 +78,8 @@ impl<'p> Interface<'p> {
 /// runtime type. Keeping this operation closed preserves linker evidence.
 #[derive(Default, PartialEq, Eq)]
 pub struct Exports {
-    pub functions: Vec<(usize, String)>,
-    pub structs: Vec<(usize, String)>,
+    pub functions: BTreeMap<usize, String>,
+    pub structs: BTreeMap<usize, String>,
 }
 
 impl Exports {
@@ -101,14 +101,24 @@ impl Exports {
         Ok(())
     }
 
+    /// Publish again what a patch wrote with the linkage it has in its
+    /// program. A patch only adds types.
+    fn restore(&self, program: &mut Program, patch: &chapter13::LinkedPatch) {
+        for slot in &patch.functions {
+            if let Some(name) = self.functions.get(slot) {
+                program.functions[*slot].linkage = Linkage::Export(name.clone());
+            }
+        }
+    }
+
     /// Give what these published the linkage that it has in `ir`.
     fn withdraw(&self, program: &mut Program, ir: &Program) {
-        for &(slot, _) in &self.functions {
+        for &slot in self.functions.keys() {
             program.functions[slot]
                 .linkage
                 .clone_from(&ir.functions[slot].linkage);
         }
-        for &(slot, _) in &self.structs {
+        for &slot in self.structs.keys() {
             program.structs[slot]
                 .linkage
                 .clone_from(&ir.structs[slot].linkage);
@@ -227,7 +237,7 @@ impl VerifiedProgram {
     /// all readers release it. A pinned reader always keeps its old image.
     pub fn publish_revision(
         revision: &proverb_erase::chapter13::Revision<'_>,
-        exports: Exports,
+        exports: Arc<Exports>,
         previous: Option<Self>,
         threads: usize,
     ) -> Result<Publication> {
@@ -243,7 +253,8 @@ impl VerifiedProgram {
         let patch = patch.map(|(delta, _)| delta);
         let (mut reuse, mut plans, mut reused_foreign) = Default::default();
         if let (Some(old), Some(delta)) = (previous, patch) {
-            let renamed = old.exports.as_deref() != Some(&exports);
+            let same = |old: &Arc<Exports>| Arc::ptr_eq(old, &exports) || *old == exports;
+            let renamed = !old.exports.as_ref().is_some_and(same);
             reused_foreign = !renamed && verify::stable_interface(delta, ir, Some(&exports));
             // An importer sees the names that a declaration is published
             // under. A cached plan has none of the new ones.
@@ -257,13 +268,17 @@ impl VerifiedProgram {
                     old.withdraw(&mut program, ir);
                 }
                 delta.apply(&mut program, ir);
-                (program, delta.functions.len())
+                if !renamed {
+                    exports.restore(&mut program, delta);
+                }
+                (program, delta.functions.len(), !renamed)
             });
         }
-        let (mut program, copied_functions) =
-            reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
-        // A changed bridge body may have restored internal linkage.
-        exports.apply(&mut program)?;
+        let (mut program, copied_functions, published) =
+            reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len(), false));
+        if !published {
+            exports.apply(&mut program)?;
+        }
         // A new export mapping can change C eligibility or collide with
         // another name even if no body changed. Only matching overrides
         // and an unchanged import projection preserve the entire check.
@@ -277,7 +292,7 @@ impl VerifiedProgram {
                     source: Arc::downgrade(ir),
                     index,
                 },
-                exports: Some(Arc::new(exports)),
+                exports: Some(exports),
                 program: Arc::new(program),
                 plans: Arc::new(plans),
             },
@@ -338,17 +353,22 @@ impl VerifiedProgram {
         Self::validate(revision.ir().clone(), previous, Some(revision), threads).map(|p| p.verified)
     }
 
-    /// Exported function slots in program order, shared across selections.
-    pub fn exported_functions(&self) -> impl Iterator<Item = (usize, &str)> {
-        let functions = &self.program.functions;
-        let exports = self.plans.index.exports.get_or_init(|| {
-            functions
+    /// The slots of the exported functions, in order. The programs that
+    /// follow this one share them while they export the same functions.
+    pub fn exported_slots(&self) -> &Arc<[usize]> {
+        self.plans.index.exports.get_or_init(|| {
+            self.program
+                .functions
                 .iter()
                 .enumerate()
                 .filter_map(|(i, f)| matches!(f.linkage, Linkage::Export(_)).then_some(i))
                 .collect()
-        });
-        exports.iter().map(|&i| {
+        })
+    }
+
+    pub fn exported_functions(&self) -> impl Iterator<Item = (usize, &str)> {
+        let functions = &self.program.functions;
+        self.exported_slots().iter().map(|&i| {
             let Linkage::Export(name) = &functions[i].linkage else {
                 unreachable!("verified export index")
             };

@@ -277,7 +277,7 @@ pub(crate) fn finish_chapter13_check(
     loaded: &Metadata,
     options: &Options,
     checked: &proverb_erase::chapter13::Checked13<'_>,
-    unused: &mut proverb_elab::from_typed::Unused,
+    (unused, reports): &mut (proverb_elab::from_typed::Unused, pipeline::Reports),
 ) -> Result<()> {
     unused.update(
         checked.store(),
@@ -287,7 +287,7 @@ pub(crate) fn finish_chapter13_check(
     );
     let warnings = unused.warnings(|file, node| loaded.files[file as usize].span_of(node));
     let warnings = warnings.iter().map(|(file, d)| (*file as usize, d));
-    let warnings = pipeline::report(&loaded.files, warnings, options.json);
+    let warnings = reports.print(&loaded.files, warnings, options.json);
     if warnings > 0 && !options.json {
         eprintln!("{}", crate::warning_count(warnings));
     }

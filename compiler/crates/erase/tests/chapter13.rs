@@ -1560,9 +1560,11 @@ fn publication_recycles_only_unpinned_images() {
         .iter()
         .position(|f| f.name == "main")
         .unwrap();
-    let exports = |name: &str| Exports {
-        functions: vec![(main, name.into())],
-        ..Exports::default()
+    let exports = |name: &str| {
+        std::sync::Arc::new(Exports {
+            functions: [(main, name.into())].into(),
+            ..Exports::default()
+        })
     };
     let first = || VerifiedProgram::publish_revision(&cold, exports("report"), None, 1).unwrap();
     let old = first();

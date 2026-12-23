@@ -49,15 +49,11 @@ pub(super) fn stable_interface(
     ir: &Program,
     exports: Option<&Exports>,
 ) -> bool {
-    let exported = exports.iter().flat_map(|e| &e.functions);
-    let exported: HashSet<_> = exported
-        .map(|(i, _)| *i)
-        .filter(|i| patch.functions.binary_search(i).is_ok())
-        .collect();
+    let exported = |i: &usize| exports.is_some_and(|e| e.functions.contains_key(i));
     patch.replaced().all(|(i, old)| {
         let new = &ir.functions[i];
         old.is_some_and(|old| same_import(old, new))
-            || !exported.contains(&i)
+            || !exported(&i)
                 && new.linkage.is_internal()
                 && old.is_none_or(|old| old.linkage.is_internal())
     }) && ir.structs[patch.before.structs..]

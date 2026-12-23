@@ -1,8 +1,8 @@
 //! Repeated test requests with fixed compiler options. Each request still
 //! goes through normal package resolution, diagnostics and launch checks.
-use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_reports};
+use super::{Bridges, HarnessOptions, Options, TestList, Timings, backend_error, publish_reports};
 use crate::pipeline::{self, Chapter13, Metadata, Result};
-use proverb_codegen::{DirectPublication, Publication, VerifiedProgram};
+use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
 use proverb_elab::from_typed::ProofSearch;
 use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
@@ -255,6 +255,7 @@ impl<'lib> Session<'lib> {
             library: self.library,
             instances: self.instances.clone(),
             live: None,
+            bridges: None,
             published: Published::default(),
             #[cfg(feature = "jitter")]
             resources: &self.flags.resources,
@@ -301,6 +302,7 @@ pub(super) struct Target<'lib> {
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
     live: Option<Admission<'lib>>,
+    bridges: Option<Bridges>,
     published: Published,
     #[cfg(feature = "jitter")]
     resources: &'lib crate::jit::Resources,
@@ -309,7 +311,8 @@ pub(super) struct Target<'lib> {
 struct Admission<'lib> {
     search: ProofSearch,
     session: LiveSession<FillingSession<'lib, ProofSearch>>,
-    unused: proverb_elab::from_typed::Unused,
+    /// The unused proofs and permissions, and what was printed of them.
+    unused: (proverb_elab::from_typed::Unused, pipeline::Reports),
 }
 
 #[derive(Default)]
@@ -320,7 +323,8 @@ struct Published {
 
 struct Reports {
     source: Weak<proverb_erase::Program>,
-    bridges: Vec<(String, String)>,
+    tests: Arc<TestList>,
+    exports: Arc<Exports>,
     verified: VerifiedProgram,
 }
 
@@ -332,8 +336,16 @@ impl Target<'_> {
         options: &Options,
         timings: &mut Timings,
         flags: &HarnessOptions,
-        validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
     ) -> Result<(VerifiedProgram, bool)> {
+        let (tests, fns) = (&loaded.tests, &input.program.fns);
+        let mut bridges = self.bridges.take();
+        let bridges = match bridges.take_if(|known| known.follow(tests, fns)) {
+            Some(known) => known,
+            None => Bridges::new(tests, fns, |name| {
+                self.frontend.position(&input.program, name)
+            })?,
+        };
+        let bridges = self.bridges.insert(bridges);
         // Return the store even when admission rejects the revision.
         self.frontend.terms = Some(std::mem::take(&mut input.store));
         let st = self.frontend.terms.as_mut().unwrap();
@@ -417,7 +429,7 @@ impl Target<'_> {
             admitted.checked(),
             &mut live.unused,
         )?;
-        validate(admitted.checked().program())?;
+        bridges.unchanged(admitted.checked().program())?;
         // Compare the complete linked program before publication. The
         // reference independently discovers, lowers and links every instance.
         let reference = options.verify_incremental.then(|| {
@@ -540,7 +552,7 @@ fn publish(
     #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
     at: impl Fn(&str) -> Option<usize>,
-    tests: &[Test],
+    tests: &Arc<TestList>,
     threads: usize,
 ) -> Result<(Publication, bool)> {
     if tests.is_empty() {
@@ -554,12 +566,7 @@ fn publish(
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
-    let matching = previous.as_ref().filter(|old| {
-        old.bridges
-            .iter()
-            .map(|(p, b)| (p, b))
-            .eq(tests.iter().map(|t| (&t.path, &t.bridge)))
-    });
+    let matching = (previous.as_ref()).filter(|old| old.tests.same(tests));
     if let Some(old) = matching.filter(|old| old.source.ptr_eq(&source)) {
         return Ok((
             Publication {
@@ -572,11 +579,22 @@ fn publish(
             true,
         ));
     }
-    let ir = revision.ir();
-    let names = ir.functions.iter().map(|f| f.name.as_str());
-    let indices = super::bridge_slots(tests, at, names)?;
-    // Always recheck the report shape, even for stable names.
-    let exports = super::report_exports_at(ir, tests, &indices)?;
+    // The linker writes no type that was there, so a report bridge has the
+    // shape that it had unless it was linked again.
+    let kept = matching.filter(|old| {
+        let patch = revision.patch_since(&old.source);
+        let written = |i| old.exports.functions.contains_key(i);
+        patch.is_some_and(|patch| !patch.functions.iter().any(written))
+    });
+    let exports = match kept {
+        Some(old) => old.exports.clone(),
+        None => {
+            let ir = revision.ir();
+            let names = ir.functions.iter().map(|f| f.name.as_str());
+            let indices = super::bridge_slots(tests, at, names)?;
+            Arc::new(super::report_exports_at(ir, tests, &indices)?)
+        }
+    };
     // A retained runner pins its published program. Release it before
     // the publisher tries to patch that allocation in place.
     #[cfg(feature = "jitter")]
@@ -587,17 +605,15 @@ fn publish(
     }
     let publication = VerifiedProgram::publish_revision(
         revision,
-        exports,
+        exports.clone(),
         previous.take().map(|p| p.verified),
         threads,
     )
     .map_err(backend_error)?;
     *previous = Some(Reports {
         source,
-        bridges: tests
-            .iter()
-            .map(|t| (t.path.clone(), t.bridge.clone()))
-            .collect(),
+        tests: tests.clone(),
+        exports,
         verified: publication.verified.clone(),
     });
     Ok((publication, false))
