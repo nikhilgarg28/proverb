@@ -1307,18 +1307,52 @@ pub logic fn total<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> Nat {
     }
 }
 
-// How many elements of `xs` are `x`.
+// How many elements of `xs` are `x`: a total that adds 1 for each.
 pub logic fn occurrences<T: DecidableEq + Copy>(xs: List<T>, x: T) -> Nat {
-    total(xs, |v: T| one_if(T::same(v, x)))
+    total(xs, |v: T| one_at(v, x))
+}
+
+// 1 if `v` is `x`, else 0.
+pub logic fn one_at<T: DecidableEq + Copy>(v: T, x: T) -> Nat {
+    one_if(T::same(v, x))
 }
 
 logic fn one_if(b: bool) -> Nat {
     if b { 1 } else { 0 }
 }
 
+pub logic fn occurrences_total<T: DecidableEq + Copy, xs: List<T>, x: T>() -> @(
+    occurrences(xs, x) === total(xs, |v: T| one_at(v, x))
+) {
+    rewrite occurrences(xs, x) => unfold!(occurrences(xs, x));
+    _
+}
+
+pub logic fn one_at_same<T: DecidableEq + Copy>(v: T, x: T, e: @(v === x)) -> @(one_at(v, x) === 1) {
+    rewrite one_at(v, x) => unfold!(one_at(v, x));
+    let decided = T::decides(v, x);
+    let yes: @(T::same(v, x) === true) = _;
+    rewrite T::same(v, x) => true by yes;
+    rewrite one_if(true) => unfold!(one_if(true));
+    _
+}
+
+pub logic fn one_at_other<T: DecidableEq + Copy>(v: T, x: T, e: @(!(v === x))) -> @(
+    one_at(v, x) === 0
+) {
+    rewrite one_at(v, x) => unfold!(one_at(v, x));
+    let decided = T::decides(v, x);
+    zero_if(T::same(v, x), _)
+}
+
+logic fn zero_if(b: bool, e: @(!(b === true))) -> @(one_if(b) === 0) {
+    rewrite one_if(b) => unfold!(one_if(b));
+    if b { unreachable(_) } else { _ }
+}
+
 // A loop over `xs` sums its first `i` elements, `take_list(i, xs)`. The
 // next lemmas say what that sum is before the first element, after one
-// more, and at the end; those on `occurrences` say the same of a count.
+// more, and at the end.
 // `xs` is a generic parameter, where a call can also name a slice.
 pub logic fn total_none<T: Logical + Copy, xs: List<T>>(f: T -> Nat) -> @(
     total(take_list(0, xs), f) === 0
@@ -1337,71 +1371,6 @@ pub logic fn total_all<T: Logical + Copy, xs: List<T>>(f: T -> Nat, n: Nat, e: @
 ) {
     rewrite n => length(xs) by e;
     congr(take_whole(xs), |ys: List<T>| total(ys, f))
-}
-
-pub logic fn occurrences_none<T: DecidableEq + Copy, xs: List<T>, x: T>() -> @(
-    occurrences(take_list(0, xs), x) === 0
-) {
-    rewrite occurrences(take_list(0, xs), x) => unfold!(occurrences(take_list(0, xs), x));
-    total_none<T, xs>(|v: T| one_if(T::same(v, x)))
-}
-
-pub logic fn occurrences_next<T: DecidableEq + Copy, xs: List<T>, x: T>(
-    i: Nat,
-    h: @(i < length(xs)),
-    same: @(read_at(xs, i, h) === x),
-) -> @(occurrences(take_list(i + 1, xs), x) === occurrences(take_list(i, xs), x) + 1) {
-    rewrite occurrences(take_list(i + 1, xs), x) => unfold!(occurrences(take_list(i + 1, xs), x));
-    rewrite occurrences(take_list(i, xs), x) => unfold!(occurrences(take_list(i, xs), x));
-    adds(
-        total_next<T, xs>(|v: T| one_if(T::same(v, x)), i, h),
-        one_if_same(read_at(xs, i, h), x, same),
-    )
-}
-
-pub logic fn occurrences_skip<T: DecidableEq + Copy, xs: List<T>, x: T>(
-    i: Nat,
-    h: @(i < length(xs)),
-    other: @(!(read_at(xs, i, h) === x)),
-) -> @(occurrences(take_list(i + 1, xs), x) === occurrences(take_list(i, xs), x)) {
-    rewrite occurrences(take_list(i + 1, xs), x) => unfold!(occurrences(take_list(i + 1, xs), x));
-    rewrite occurrences(take_list(i, xs), x) => unfold!(occurrences(take_list(i, xs), x));
-    let sum = adds(
-        total_next<T, xs>(|v: T| one_if(T::same(v, x)), i, h),
-        zero_if_other(read_at(xs, i, h), x, other),
-    );
-    _
-}
-
-pub logic fn occurrences_all<T: DecidableEq + Copy, xs: List<T>, x: T>(
-    n: Nat,
-    e: @(n === length(xs)),
-) -> @(occurrences(take_list(n, xs), x) === occurrences(xs, x)) {
-    rewrite occurrences(take_list(n, xs), x) => unfold!(occurrences(take_list(n, xs), x));
-    rewrite occurrences(xs, x) => unfold!(occurrences(xs, x));
-    total_all<T, xs>(|v: T| one_if(T::same(v, x)), n, e)
-}
-
-logic fn adds<a: Nat, b: Nat, c: Nat, k: Nat>(sum: @(a === b + c), is: @(c === k)) -> @(a === b + k) {
-    _
-}
-
-logic fn one_if_same<T: DecidableEq + Copy>(v: T, x: T, e: @(v === x)) -> @(one_if(T::same(v, x)) === 1) {
-    let decided = T::decides(v, x);
-    let yes: @(T::same(v, x) === true) = _;
-    rewrite T::same(v, x) => true by yes;
-    rewrite one_if(true) => unfold!(one_if(true));
-    _
-}
-
-logic fn zero_if_other<T: DecidableEq + Copy>(v: T, x: T, e: @(!(v === x))) -> @(one_if(T::same(v, x)) === 0) {
-    let decided = T::decides(v, x);
-    zero_if(T::same(v, x), _)
-}
-
-logic fn zero_if(b: bool, e: @(!(b === true))) -> @(one_if(b) === 0) {
-    rewrite one_if(b) => unfold!(one_if(b));
-    if b { unreachable(_) } else { _ }
 }
 
 logic fn take_zero<T: Logical + Copy>(xs: List<T>) -> @(take_list(0, xs) === List::Nil) {
@@ -1643,11 +1612,43 @@ impl Nat {
         rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
         _
     }
+
+    // The order's `le` on `Nat` is `<=`, and its opposite is `<`.
+    pub logic fn le_of_order(a: Nat, b: Nat, h: @(<Nat as TotalOrder>::le(a, b))) -> @(a <= b) {
+        let _order = Nat::order_le(a, b);
+        _
+    }
+
+    pub logic fn lt_of_order(a: Nat, b: Nat, h: @(!<Nat as TotalOrder>::le(b, a))) -> @(a < b) {
+        let _order = Nat::order_le(b, a);
+        if decide!(b <= a) {
+            let low: @(<Nat as TotalOrder>::le(b, a)) = _;
+            unreachable(h(low))
+        } else {
+            _
+        }
+    }
 }
 
 impl Int {
     pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
         rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
         _
+    }
+
+    // The order's `le` on `Int` is `<=`, and its opposite is `<`.
+    pub logic fn le_of_order(a: Int, b: Int, h: @(<Int as TotalOrder>::le(a, b))) -> @(a <= b) {
+        let _order = Int::order_le(a, b);
+        _
+    }
+
+    pub logic fn lt_of_order(a: Int, b: Int, h: @(!<Int as TotalOrder>::le(b, a))) -> @(a < b) {
+        let _order = Int::order_le(b, a);
+        if decide!(b <= a) {
+            let low: @(<Int as TotalOrder>::le(b, a)) = _;
+            unreachable(h(low))
+        } else {
+            _
+        }
     }
 }

@@ -103,14 +103,25 @@ pub fn integer_for_target(
     // whether the lines being read are for this type
     let mut keep = true;
     for line in template.lines() {
+        // a type is for the lines after the words that are all true of it
+        let words = line.split_whitespace().map(|word| match word {
+            "#signed" => Some(signed),
+            "#unsigned" => Some(!signed),
+            "#wide" => Some(matches!(name, "u64" | "u128")),
+            "#narrow" => Some(narrow),
+            "#broad" => Some(!narrow),
+            "#summed" => Some(matches!(name, "u8" | "u16")),
+            "#counter" => Some(!signed && (narrow || name == "usize")),
+            "#end" => Some(true),
+            _ => None,
+        });
+        if let Some(fits) = words.collect::<Option<Vec<bool>>>()
+            && !fits.is_empty()
+        {
+            keep = fits.into_iter().all(|fit| fit);
+            continue;
+        }
         match line.trim() {
-            "#signed" => keep = signed,
-            "#unsigned" => keep = !signed,
-            "#wide" => keep = matches!(name, "u64" | "u128"),
-            "#narrow" => keep = narrow,
-            "#broad" => keep = !narrow,
-            "#summed" => keep = matches!(name, "u8" | "u16"),
-            "#end" => keep = true,
             "#truncate" if keep => {
                 out.push_str(&truncate_impls(name, width, signed, pointer_width))
             }

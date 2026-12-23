@@ -55,3 +55,46 @@ fn a_whole_block_fits_its_counter() -> TestResult {
             && signed[..].count(-128) == 384,
     )
 }
+
+// The greatest element is `top`, first at `at` and once more after it,
+// so the first place is the answer in whichever block it is.
+fn finds(at: usize) -> bool
+    needs(@(at < 299))
+{
+    let mut narrow = [3u8; 300];
+    let mut signed = [-7i16; 300];
+    let mut wide = [-7i64; 300];
+    narrow[at] = 255;
+    narrow[299] = 255;
+    signed[at] = -1;
+    signed[299] = -1;
+    wide[at] = -1;
+    wide[299] = -1;
+    narrow[..].max_index() == at && signed[..].max_index() == at && wide[..].max_index() == at
+}
+
+#[test]
+fn the_first_greatest_element_is_found() -> TestResult {
+    expect(finds(0) && finds(1) && finds(127) && finds(128) && finds(256) && finds(298))
+}
+
+// In each block the greatest element is above those of the blocks before.
+#[test]
+fn a_later_block_can_be_greater() -> TestResult {
+    let mut up = [0u32; 300];
+    let mut down = [0u32; 300];
+    let mut i = 0usize;
+    while i < 300 {
+        up[i] = i as u32;
+        down[i] = (299 - i) as u32;
+        i = i + 1;
+    }
+    let one = [5i8];
+    let level = [4u128; 3];
+    expect(
+        up[..].max_index() == 299
+            && down[..].max_index() == 0
+            && one[..].max_index() == 0
+            && level[..].max_index() == 0,
+    )
+}

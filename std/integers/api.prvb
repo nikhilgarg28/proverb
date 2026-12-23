@@ -11,6 +11,15 @@ impl [u8] {
     // How many elements are `x`.
     pub fn count(&self, x: u8) -> (n: usize) gives(@(n === occurrences(self, x)));
 
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
+
     // The sum of the elements, modulo 2^64.
     pub fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64)));
 }
@@ -19,6 +28,15 @@ impl [u16] {
     // How many elements are `x`.
     pub fn count(&self, x: u16) -> (n: usize) gives(@(n === occurrences(self, x)));
 
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
+
     // The sum of the elements, modulo 2^64.
     pub fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64)));
 }
@@ -26,49 +44,139 @@ impl [u16] {
 impl [u32] {
     // How many elements are `x`.
     pub fn count(&self, x: u32) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [u64] {
     // How many elements are `x`.
     pub fn count(&self, x: u64) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [u128] {
     // How many elements are `x`.
     pub fn count(&self, x: u128) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [usize] {
     // How many elements are `x`.
     pub fn count(&self, x: usize) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [i8] {
     // How many elements are `x`.
     pub fn count(&self, x: i8) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [i16] {
     // How many elements are `x`.
     pub fn count(&self, x: i16) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [i32] {
     // How many elements are `x`.
     pub fn count(&self, x: i32) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [i64] {
     // How many elements are `x`.
     pub fn count(&self, x: i64) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [i128] {
     // How many elements are `x`.
     pub fn count(&self, x: i128) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }
 
 impl [isize] {
     // How many elements are `x`.
     pub fn count(&self, x: isize) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 }

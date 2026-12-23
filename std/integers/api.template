@@ -9,6 +9,15 @@ use std::logical::{occurrences, pow2, total};
 impl [{T}] {
     // How many elements are `x`.
     pub fn count(&self, x: {T}) -> (n: usize) gives(@(n === occurrences(self, x)));
+
+    // Where the greatest element is: the first place, if it is in several.
+    pub fn max_index(&self) -> (at: usize)
+        needs(@(0 < self.len()))
+        gives(
+            @(at < self.len()),
+            @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]),
+            @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
+        );
 #summed
 
     // The sum of the elements, modulo 2^64.
