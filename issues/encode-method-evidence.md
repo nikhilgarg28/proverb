@@ -1,8 +1,8 @@
 # A method cannot reuse a codec proof from its own needs clause
 
-- **Kind** bug
-- **Status** open
-- **Impact** Heap exposes `convert_at<R, T, U>(a, g, p, old)` as a free function.
+- **Kind:** task
+- **Status:** open
+- **Impact:** Heap exposes `convert_at<R, T, U>(a, g, p, old)` as a free function.
 
 ## Reproduction
 
@@ -40,3 +40,10 @@ type parameters can pass this evidence to the decoder.
 Keep the five obligations on the free function when adding method syntax.
 The positive control and each missing-premise case live in
 `compiler/crates/testkit/tests/source_execution.rs`.
+
+## Log
+
+### 2026-12-22, PR #359
+
+Reduced the failure to the method above. Kept the free function so clients
+can use the conversion while method evidence is investigated.
