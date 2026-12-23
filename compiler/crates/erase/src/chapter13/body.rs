@@ -12,6 +12,7 @@ use proverb_core::intern::FxMap;
 
 mod shared;
 
+use super::limits::limits;
 use super::ty::{RTy, Subst, bind};
 use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
@@ -543,7 +544,7 @@ impl Fx<'_, '_> {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
-        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
+        let sig = close_sig_in(self.cx, &sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
 
@@ -1667,7 +1668,7 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
-                    let Some((_, _, sig)) = self.target(f)? else {
+                    let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
                     let FnResult::Owned {ty} = sig.ret else {
@@ -2123,6 +2124,17 @@ pub(crate) fn member_fn(
     let (recv, rest) = args
         .split_first()
         .ok_or_else(|| unsupported("a member call with no receiver"))?;
+    // `core.check.enter.tuple`: the built-in implementation for tuples
+    if let c::Ty::Tuple { elems, proofs } = recv
+        && proofs.is_empty()
+        && cx.p.scope_trait.as_deref() == Some(r#trait)
+        && elems.len() >= 2
+        && rest.is_empty()
+    {
+        let mut all = elems.clone();
+        all.extend(types);
+        return Ok((crate::chapter13::tuple_scope_name(elems.len(), m), all));
+    }
     let (i, s) = cx
         .impl_at(recv, r#trait, rest)
         .ok_or_else(|| unsupported("a member call with no implementation"))?;
@@ -2200,12 +2212,16 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
 impl<'a, 'p> Fx<'a, 'p> {
     // Track even calls with no relocation (erased targets and intrinsics).
     // The instance's own declaration is checked separately by name.
-    fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
+    /// A declared signature, or the built-in tuple scope's.
+    fn read_sig(&mut self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         let i = self.cx.fn_id(name);
         if self.cx.track_reads && self.reads.last() != Some(&i) {
             self.reads.push(i);
         }
-        self.cx.runtime_signature(i?)
+        match i {
+            Some(i) => self.cx.runtime_signature(i).map(std::borrow::Cow::Borrowed),
+            None => super::tuple_scope_fn(self.cx.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
     }
 
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
@@ -2248,6 +2264,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         params.push(Param {
             local,
             mode: super::link::mode(CMode::Shr),
+            limits: None,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
     }
@@ -2280,6 +2297,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                         params.push(Param {
                             local,
                             mode: ir_mode,
+                            limits: None,
                         });
                         parts.push(Some(Place::local(local)));
                     } else {
@@ -2294,6 +2312,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 params.push(Param {
                     local,
                     mode: ir_mode,
+                    limits: None,
                 });
                 self.names
                     .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
@@ -2366,16 +2385,31 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let closed = close_sig(cx, &sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
+    let limits = limits(cx.st, &sig.needs);
     for (x, (mode, t)) in &closed.params {
+        let first = params.len();
         fx.param(x, *mode, t, &mut params)?;
+        if *mode == CMode::Val
+            && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
+            && let RTy::Int {
+                bits,
+                signed: false,
+            }
+            | RTy::Size {
+                bits,
+                signed: false,
+            } = cx.rty(t)?
+        {
+            params[first].limits = limits.within(IntegerValue::unsigned_max(bits));
+        }
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => Some(fx.block(&b)?),
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
@@ -2405,6 +2439,30 @@ impl Fx<'_, '_> {
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
         const FREEZE: &str = "$ref_mut.freeze";
+        if self.lend_view(name)? {
+            // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
+            // seen as a `Lending` of it at the same address (`life.lend`)
+            let [param] = params else {
+                return Err(unsupported("a lent place with no run-time value"));
+            };
+            let start = self.stmts.len();
+            let pointer = RTy::Ptr(Box::new(self.rty(&sig.params[0].1.1)?));
+            let ptr = Place::local(self.temp(pointer));
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Address(Place::local(param.local)),
+            ));
+            // the same address, as a pointer to the view
+            let view = Place::local(self.temp(self.types[result.0].clone()));
+            self.emit(Stmt::Assign(
+                view.clone(),
+                Value::PointerCast(Operand::Read(ptr), result),
+            ));
+            self.emit(Stmt::Return(Operand::Read(view)));
+            return Ok(Some(self.emit(Stmt::Block(
+                (start..self.stmts.len()).map(StmtId).collect(),
+            ))));
+        }
         let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
         let deref = matches!(name, DEREF | DEREF_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
@@ -2440,15 +2498,12 @@ impl Fx<'_, '_> {
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
             | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
-                if sig.scope_exit
-                    && alive(a)
-                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+                if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
             (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
-                if sig.scope_enter.as_deref() == Some(if exclusive { END_MUT } else { END })
-                    && sig.results == 1 =>
+                if sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
@@ -2547,6 +2602,58 @@ impl Fx<'_, '_> {
     }
 }
 
+impl Fx<'_, '_> {
+    /// Whether `name` is std's trusted view of a held place as a lending of
+    /// itself: a bodyless function of `std::lifetime` with one type
+    /// parameter `T`, taking `&T` and yielding `&Lending<T>`, or `&mut T`
+    /// and `&mut LendingMut<T>` (the derived `Lend` and `LendMut`). The
+    /// declaration selects it, by its module and signature.
+    fn lend_view(&self, name: &str) -> Result<bool> {
+        let Some(sig) = self.cx.signature(name) else {
+            return Ok(false);
+        };
+        if !name.starts_with("std::lifetime::")
+            || sig.c_abi
+            || sig.erased
+            || sig.intrinsic.is_some()
+            || !sig.needs.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || sig.results != 0
+        {
+            return Ok(false);
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (sig.type_params.as_slice(), sig.params.as_slice())
+        else {
+            return Ok(false);
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Ok(false);
+        };
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
+            return Ok(false);
+        };
+        let wanted = match mode {
+            CMode::Shr => "std::lifetime::Lending",
+            CMode::Mut => "std::lifetime::LendingMut",
+            CMode::Val => return Ok(false),
+        };
+        Ok(view == wanted
+            && *exclusive == (mode == &CMode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
+    }
+}
+
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body
 /// [`Fx::glue_body`] followed by a return.
 fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
@@ -2559,6 +2666,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let params = vec![Param {
         local: x,
         mode: super::link::mode(CMode::Mut),
+        limits: None,
     }];
     let result = fx.type_id(RTy::Tuple(vec![]));
     let work = fx.glue_body(Place::local(x), t)?;
@@ -2585,6 +2693,7 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let result = fx.type_id(RTy::Tuple(vec![]));

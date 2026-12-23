@@ -5,6 +5,35 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### Proofs are found by strategies (RFC 0101, accepted, being built)
+
+- A proof strategy is a `logic fn` from `Goal` to `Option<Proof>`, and
+  `prove!(P) by s` runs it (`logic.prove.strategy`). `std::proof` has the steps to
+  compose, `names!(..)` gives them the definitions and lemmas they may use, and the
+  kernel checks the proof that comes back.
+- `compute` and `linear` are strategies and no longer named procedures, so a
+  parameter or fn of that name hides them (`logic.prove.procedure` is removed).
+
+### What `_` does by itself (RFC 0104, accepted, being built)
+
+- `_` means `prove!(_) by check`. It takes only steps that need no input and that
+  prove nothing twice (`logic.hole.principle`).
+- It no longer proves a goal once in each case of a fact `p || q`, or of a fact that
+  is an `if`. It uses such a fact where the other facts rule one side out
+  (`logic.hole.ruled-out`). Otherwise write the two cases.
+- It now proves `f(a) === f(b)` from `a === b`, `a === c` from `a === b` and
+  `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
+  (`logic.hole.goal`, `logic.hole.fact`).
+
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
+
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
 - A function's named results are the parts of one dependent tuple in every

@@ -1,6 +1,6 @@
 # RFC 0104: What a proof hole may do
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/proof-holes.md
 - **Supersedes:** none
 
@@ -24,7 +24,8 @@ conditions are new: `f(a) === f(b)` from `a === b`, `b === a` from `a === b`,
 also lists the steps that the compiler takes and the specification does not mention.
 
 By RFC 0101 a hole asks for the strategy `check`, so this RFC says what `check`
-does.
+does. The owner accepted both on 2026-12-23
+([record](../decisions/rfc-0104-accepted.md)).
 
 It extends the owner's decision of 2026-12-19, that
 [only the programmer splits on an enum or struct value](../decisions/explicit-value-cases.md),
@@ -33,8 +34,8 @@ implemented; a trial build measured the effect, and the last section says how.
 
 ### The choices
 
-The owner made all but H6 on 2026-12-23. They are on
-[proof-holes](../../issues/proof-holes.md) with their alternatives. H6 is whether to
+The owner made them on 2026-12-23. They are on
+[proof-holes](../../issues/proof-holes.md) with their alternatives. H6 was whether to
 accept this RFC.
 
 | # | Choice | Chosen |
@@ -234,12 +235,12 @@ splits on facts by itself (`logic.strategy.search`).
 The amendments to `logic.hole.length`, `logic.hole.laws` and `elab.hole` change only
 how they refer to the steps, so they have no examples of their own.
 
-Two decided examples would change. `litmus/logic-hole/or-fact-cases.accept.prvb`,
-from RFC 0047, asks whether a hole reads a `||` fact case by case. Both of its
-lemmas need two cases, and would each need an `if`.
+Two decided examples change with this RFC. `litmus/logic-hole/or-fact-cases.accept.prvb`,
+from RFC 0047, asked whether a hole reads a `||` fact case by case. Two of its
+lemmas need two cases, and each now has an `if`.
 `litmus/unfold-term/signature-restated.accept.prvb`, from RFC 0046, copies `Range` from
-std, and its lemma `within_step` needs an `if`, as std's does; what it asks about stays
-the same. Both stay as they are until this RFC is accepted.
+std, and its lemma `within_step` has an `if`, as std's needs; what it asks about stays
+the same.
 
 ## Interactions
 
@@ -288,11 +289,10 @@ unit propagation, which SAT solvers do between the splits they choose.
 
 ## Unresolved questions
 
-H6, whether to accept this RFC, is on [proof-holes](../../issues/proof-holes.md).
-The spelling of the arms of `p || q`, `Or::Left` and `Or::Right`, is RFC 0070's to
+No choice of this RFC is open. The spelling of the arms of `p || q`, `Or::Left` and `Or::Right`, is RFC 0070's to
 settle.
 
-Implementation, after acceptance: first the changes in std, then the steps in
+Implementation: first the changes in std, then the steps in
 elaboration, with an error that names the fact. Verification: the examples, all
 of std and the litmus programs with the same core output but for the proofs
 listed below, and `xtask bench` for elaboration.
