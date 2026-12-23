@@ -14,7 +14,23 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
-    let library = match crate::sysroot::load(options.target) {
+    let startup = std::time::Instant::now();
+    // Read and hash the running executable once, in parallel with loading
+    // the standard library. Never trust path, size or timestamp as identity.
+    let library = match std::thread::scope(|scope| {
+        if options.standard.is_none() {
+            let _ = std::thread::Builder::new()
+                .name("compiler-identity".into())
+                .spawn_scoped(scope, crate::cache::compiler);
+            // The embedded frontend prefix and the checked library have
+            // independent caches. A session will need both on first use.
+            let target = options.target;
+            let _ = std::thread::Builder::new()
+                .name("std-prefix".into())
+                .spawn_scoped(scope, move || proverb_sysroot::prefix(target));
+        }
+        crate::sysroot::load(options.target)
+    }) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);
@@ -34,11 +50,16 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         targets: BTreeMap::new(),
         modules: Default::default(),
     };
+    let startup = startup.elapsed();
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
         let mut timings = Timings::new();
         if options.timings {
             timings.wall = Some(Vec::new());
+            if i == 0 {
+                // Before the first request, outside the coordinator clock.
+                timings.add("session-startup", startup.as_secs_f64() * 1000.);
+            }
         }
         match line.as_deref() {
             Ok("run") => {}
@@ -136,6 +157,8 @@ impl<'lib> Session<'lib> {
             live: None,
             published: Published::default(),
             bridges: None,
+            #[cfg(feature = "jitter")]
+            resources: &self.flags.resources,
         };
         let state = self.targets.entry(options.into()).or_insert_with(make);
         // Worker forks seal a store layer. Bound lookup depth and avoid
@@ -164,6 +187,8 @@ pub(super) struct Target<'lib> {
     live: Option<Admission<'lib>>,
     published: Published,
     bridges: Option<BridgeIndex>,
+    #[cfg(feature = "jitter")]
+    resources: &'lib crate::jit::Resources,
 }
 
 struct Admission<'lib> {
@@ -354,6 +379,8 @@ impl Target<'_> {
         let (publication, reuse) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
+                #[cfg(feature = "jitter")]
+                self.resources,
                 &revision,
                 &loaded.tests,
                 options.threads,
@@ -427,6 +454,7 @@ enum Reuse {
 
 fn publish(
     published: &mut Published,
+    #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
@@ -482,6 +510,14 @@ fn publish(
     };
     // Always recheck the report shape, even for stable names.
     let exports = super::report_exports_at(ir, tests, &indices)?;
+    // A retained runner pins its published program. Release it before
+    // the publisher tries to patch that allocation in place.
+    #[cfg(feature = "jitter")]
+    if previous.is_some() {
+        resources
+            .retire()
+            .map_err(|e| backend_error(format!("retiring Jitter image: {e:#}")))?;
+    }
     let publication = VerifiedProgram::publish_revision(
         revision,
         exports,

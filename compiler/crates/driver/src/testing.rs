@@ -1270,7 +1270,7 @@ fn run_target(
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
             image
-                .finish(timings)
+                .finish(&flags.resources, timings)
                 .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
             false // isolated diagnostics arrive with the outcome
         }
@@ -1394,6 +1394,9 @@ fn build(
         timings.mark("aot-reuse");
         return Ok(Runner::Aot(cached));
     }
+    timings.stages.push(serde_json::json!({
+        "stage":"runner-lookup", "ms":0.0, "toolchain_probed":artifacts.probed_toolchain(),
+    }));
     timings.mark("runner-lookup");
     let interface = checked.interface();
     let mut bindings = proverb_codegen::Options::model_memory();

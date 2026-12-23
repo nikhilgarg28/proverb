@@ -16,6 +16,10 @@ pub type Revision = [u8; 32];
 /// Entries are filed by identities (RFC 0056): the archive by its file's
 /// identity, the slot by its item's, never by a number.
 pub trait SourceCache: Sync {
+    fn body_reader(&self) -> Option<&dyn BodyReader> {
+        None
+    }
+
     /// Last revision in this compiler and target namespace, if resident.
     fn resident(&self) -> Option<&ResidentBodies> {
         None
@@ -36,6 +40,69 @@ pub trait SourceCache: Sync {
         revision: Revision,
         bytes: Vec<u8>,
     );
+}
+
+/// Optional ordered reads for cold typed-body jobs. No snapshot is
+/// required. None requests ordinary point reads for this group.
+pub trait BodyReader: Sync {
+    fn read_bodies(&self, rows: &[(Identity, Identity, Revision)]) -> Option<Vec<Option<Vec<u8>>>>;
+}
+
+pub(crate) struct Prefetched {
+    pub content: Revision,
+    pub lists: Vec<Vec<crate::keys::Key>>,
+    pub first: Option<(Revision, Option<Vec<u8>>)>,
+}
+
+/// Fetch directories together, then just the first resolvable candidate
+/// per job. Historical alternatives stay lazy. Each worker still decodes
+/// and validates its own result against the current declaration.
+pub(crate) fn prefetch(
+    reader: &dyn BodyReader,
+    current: &crate::keys::Current<'_>,
+    jobs: &[Option<(Identity, Identity, Revision)>],
+) -> Option<Vec<Option<Prefetched>>> {
+    let directories = jobs
+        .iter()
+        .flatten()
+        .map(|&(a, s, c)| (a, s, lists_at(c)))
+        .collect::<Vec<_>>();
+    let mut wires = reader.read_bodies(&directories)?.into_iter();
+    if wires.len() != directories.len() {
+        return None;
+    }
+    let mut bodies = Vec::new();
+    let mut rows = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        let Some(&(a, s, content)) = job.as_ref() else {
+            rows.push(None);
+            continue;
+        };
+        let lists: Vec<Vec<crate::keys::Key>> = wires
+            .next()?
+            .and_then(|w| postcard::from_bytes(&w).ok())
+            .unwrap_or_default();
+        let first = lists
+            .iter()
+            .find_map(|keys| current.list(keys))
+            .map(|revision| {
+                bodies.push((a, s, entry_at(content, revision)));
+                (revision, None)
+            });
+        rows.push(Some(Prefetched {
+            content,
+            lists,
+            first,
+        }));
+    }
+    let mut values = reader.read_bodies(&bodies)?.into_iter();
+    if values.len() != bodies.len() {
+        return None;
+    }
+    for (_, wire) in rows.iter_mut().flatten().filter_map(|r| r.first.as_mut()) {
+        *wire = values.next()?;
+    }
+    Some(rows)
 }
 
 /// One validated candidate per declaration. Decoded signature shards and

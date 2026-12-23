@@ -26,7 +26,14 @@ def check_timeline(row):
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
     if row["mode"] == "jitter":
-        required.update(("jitter-service", "jitter-image", "jitter-catalog"))
+        lookup, = records(row, "runner-lookup", 1)
+        if lookup["toolchain_probed"]:
+            raise RuntimeError("probed host tools without any AOT runner")
+        template, = records(row, "jitter-template", 1)
+        if template["reused"]:
+            required.add("jitter-image-reuse")
+        else:
+            required.update(("jitter-service", "jitter-image", "jitter-catalog"))
     elif "aot-reuse" not in phases:
         required.update(("aot-objects", "aot-link"))
     if required - phases.keys() or row["outside_ms"] < 0:
@@ -40,6 +47,14 @@ def check_timeline(row):
 def check(row, workload):
     if not row["sample"]:
         return
+    if row["fresh"]:
+        cache = row["cache"]
+        if cache["backend"] == "gravel" and not (
+                1 <= cache["read_batches"] <= 20 and cache["hits"] >= 3 * row["functions"]):
+            raise RuntimeError(f"cold typed replay missed batching or reuse {cache}")
+        return
+    if row["cache"].get("read_batches", 0) and workload == "unchanged":
+        raise RuntimeError("resident replay issued speculative batches")
     n = row["functions"]
     both = (1, 1)
     zero = (0, 0)
@@ -67,7 +82,18 @@ def check(row, workload):
     budget(row, "checked-body", core)
     for stage in ("erased-instance", "linked-instance", "verified-ir-body"):
         budget(row, stage, erased)
+    if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
+        # A retiring template must release the old snapshot before patching.
+        budget(row, "published-function", (0, int(workload != "unchanged")))
     if row["mode"] == "jitter":
+        if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
+            hit = int(workload == "unchanged")
+            template, = records(row, "jitter-template", 1)
+            if (template["reused"], template["recomputed"]) != (hit, 1-hit):
+                raise RuntimeError(f"wrong template reuse {template}")
+            if hit:
+                budget(row, "jitter-object", (0,), "reused")
+                budget(row, "jitter-plan", (0,), "reused")
         for stage in ("jitter-object", "jitter-ir"):
             budget(row, stage, (native,))
     if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",
@@ -121,6 +147,7 @@ def main():
                      "edit-predicates", "edit-signature", "edit-static",
                      "edit-generic-body", "edit-generic-edge"):
         run(args.compiler, workload, 32)
+    run(args.compiler, "edit-method", 100, 2, "--fresh")
     run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
     for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
         run(args.compiler, workload, 127)

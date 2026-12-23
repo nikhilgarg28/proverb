@@ -8270,6 +8270,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
+            let image_hit = matches!(i, 1 | 4);
+            assert_eq!(
+                counts("jitter-template"),
+                [(u64::from(image_hit), u64::from(!image_hit))],
+                "revision {i}"
+            );
             assert_eq!(
                 counts("jitter-directory"),
                 closure,
@@ -8295,7 +8301,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
                 0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
-                1 | 4 | 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
+                1 | 4 => assert_eq!(
+                    plans,
+                    [(0, 0)],
+                    "retained template must avoid unit resolution"
+                ),
+                7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
                 2 | 5 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
                 // The new report also reaches the success path for the
                 // first time. Both its new plans require native objects.
@@ -8311,7 +8322,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     objects = native[0].1;
                     assert!(objects >= 3);
                 }
-                1 | 4 | 5 => assert_eq!(native, [(objects, 0)]),
+                1 | 4 => assert_eq!(
+                    native,
+                    [(0, 0)],
+                    "retained template must avoid object reads"
+                ),
+                5 => assert_eq!(native, [(objects, 0)]),
                 2 => assert_eq!(native, [(objects - 1, 1)]),
                 _ => {}
             }
@@ -8404,6 +8420,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let recipes = counts(stages, "jitter-data");
+            let changed = u64::from(i == 2);
+            assert_eq!(counts(stages, "jitter-template"), [(1 - changed, changed)]);
             assert_eq!(recipes.len(), 1);
             let (hits, checked) = recipes[0];
             if i == 2 {
@@ -8415,7 +8433,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert_eq!(native.len(), 1);
             // The image owns VALUE. Its reader imports the same symbol
             // and layout even when the initializer and predicate change.
-            assert!(native[0].0 > 0);
+            assert_eq!(native[0].0 > 0, i == 2, "{i} {native:?}");
             assert_eq!(native[0].1, 0, "{i} {native:?}");
         }
     }

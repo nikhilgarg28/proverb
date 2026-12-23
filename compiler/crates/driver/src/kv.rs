@@ -31,7 +31,7 @@ pub(crate) fn stats() -> serde_json::Value {
         Some(Backend::Gravel(store)) => {
             let s = store.take_stats();
             serde_json::json!({
-                "backend":"gravel", "reads":s.reads, "hits":s.hits,
+                "backend":"gravel","read_batches":s.read_batches, "reads":s.reads, "hits":s.hits,
                 "puts":s.puts, "batches":s.batches, "errors":s.errors,
                 "read_ns":s.read_ns, "write_ns":s.write_ns,
             })
@@ -92,6 +92,13 @@ impl Database {
         match &self.backend {
             Backend::Gravel(s) => s.clone(),
             Backend::Lmdb(s) => s.clone(),
+        }
+    }
+
+    pub fn gravel(&self) -> Option<&Gravel> {
+        match &self.backend {
+            Backend::Gravel(s) => Some(s),
+            Backend::Lmdb(_) => None,
         }
     }
 

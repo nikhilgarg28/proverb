@@ -28,6 +28,7 @@ pub struct Promotions {
 enum Message {
     Ready(String, Bytes),
     Flush(oneshot::Sender<Promotions>),
+    Barrier(oneshot::Sender<()>),
 }
 pub(super) struct Promoter {
     tx: mpsc::Sender<Message>,
@@ -96,6 +97,9 @@ impl Promoter {
                         seen.insert(name.clone());
                         stats.linked.push(name);
                     }
+                    Message::Barrier(reply) => {
+                        let _ = reply.send(());
+                    }
                     Message::Flush(reply) => {
                         let _ = reply.send(stats.clone());
                     }
@@ -119,6 +123,21 @@ impl Promoter {
             .await
             .map_err(|_| self.error())
     }
+    pub async fn barrier(&self) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Message::Barrier(tx))
+            .await
+            .map_err(|_| self.error())?;
+        rx.await.map_err(|_| self.error())
+    }
+    pub async fn stop(&mut self) -> Result<()> {
+        self.task.abort();
+        match (&mut self.task).await {
+            Err(e) if !e.is_cancelled() => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
     pub async fn flush(&self) -> Result<Promotions> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -126,5 +145,34 @@ impl Promoter {
             .await
             .map_err(|_| self.error())?;
         rx.await.map_err(|_| self.error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn retirement_releases_snapshot_before_return() {
+        // This runtime cannot poll the cancelled task until stop yields.
+        // Merely calling abort leaves a strong reference at the assertion.
+        let revision = Arc::new(());
+        let pin = revision.clone();
+        let (tx, mut rx) = mpsc::channel(1);
+        let task = tokio::spawn(async move {
+            let _pin = pin;
+            while let Some(Message::Barrier(reply)) = rx.recv().await {
+                let _ = reply.send(());
+            }
+        });
+        let mut promoter = Promoter {
+            tx,
+            task,
+            failure: Default::default(),
+        };
+        promoter.barrier().await.unwrap();
+        assert_eq!(Arc::strong_count(&revision), 2);
+        promoter.stop().await.unwrap();
+        assert!(Arc::try_unwrap(revision).is_ok());
     }
 }

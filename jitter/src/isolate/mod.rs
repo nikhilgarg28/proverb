@@ -328,7 +328,25 @@ impl Image {
             None => Ok(Promotions::default()),
         }
     }
-    fn is_live(&self) -> bool {
+    /// Wait for earlier links without cloning the entire link history.
+    pub async fn promotion_barrier(&self) -> Result<()> {
+        if let Some(p) = &self.promoter {
+            p.barrier().await?;
+        }
+        Ok(())
+    }
+
+    /// Cancel and join the promoter before returning the snapshot to
+    /// an incremental publisher. Drop alone only requests cancellation.
+    pub async fn retire(mut self) -> Result<()> {
+        if let Some(p) = &mut self.promoter {
+            p.stop().await?;
+        }
+        Ok(())
+    }
+
+    /// A failed template or stopped promoter must be retired before reuse.
+    pub fn is_live(&self) -> bool {
         self.template.live() && self.promoter.as_ref().is_none_or(|p| !p.stopped())
     }
     pub fn pid(&self) -> u32 {

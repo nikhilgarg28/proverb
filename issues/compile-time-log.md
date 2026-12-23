@@ -2332,3 +2332,75 @@ Small generated Core control, one run on each revision with
 `xtask bench-run --only small --record`. Single-thread check went from
 119.88 to 95.22 ms and default from 82.64 to 80.03 ms. This control
 does not exercise either store. No checker speedup is inferred.
+
+### M20 — restart, grouped reads and template lifetime
+
+Use a release Jitter driver from M19 (d1567a78d) and M20, with separate
+prepared sysroots and cache directories. Both use Gravel. The harness
+alternates order and discards sample zero. Run from the repository root
+with PROVERB_SYSROOT set for M20.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 12
+measure_pair same --unchanged --functions 10000 --samples 16
+measure_pair changed --edit-method --ranges --functions 10000 --samples 16
+measure_pair repeat --edit-method --ranges --functions 10000 --samples 48
+measure_pair logic --edit-predicates --functions 201 --samples 12
+measure_pair large --edit-method --fresh --functions 1000 --samples 6
+```
+
+Medians in ms to first result, paired delta M20 minus M19, and pairs
+where M20 finished sooner. Read work includes waits, overlaps other
+work and is already in the totals. Batches count calls to get_many per
+request. Template hits count requests reusing a complete Jitter image.
+Fresh and large restart the process with a populated cache. Other rows
+retain a session.
+
+| Workload | Mode | M19 | M20 | Paired delta | Wins | Read work M19 → M20 | Batches | Template hits |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 264.48 | 198.37 | -72.31 | 11/12 | 17.52 → 4.65 | 16 | — |
+| fresh | jitter | 281.17 | 205.90 | -76.82 | 9/12 | 20.36 → 5.76 | 16 | 0 |
+| large | aot | 461.97 | 307.50 | -162.90 | 6/6 | 111.45 → 13.80 | 128 | — |
+| large | jitter | 516.80 | 304.73 | -163.27 | 6/6 | 124.17 → 13.84 | 128 | 0 |
+| same | aot | 10.90 | 10.74 | +0.05 | 8/16 | 0.00 → 0.00 | 0 | — |
+| same | jitter | 11.49 | 3.49 | -8.74 | 16/16 | 0.41 → 0.00 | 0 | 16 |
+| logic | aot | 29.94 | 29.88 | +0.31 | 5/12 | 0.30 → 0.29 | 0 | — |
+| logic | jitter | 29.95 | 22.21 | -8.47 | 10/12 | 0.55 → 0.25 | 0 | 12 |
+| changed | aot | 40.84 | 39.39 | -1.55 | 11/16 | 0.55 → 0.53 | 0 | — |
+| changed | jitter | 15.79 | 15.06 | -1.11 | 12/16 | 0.99 → 0.76 | 0 | 0 |
+| repeat | aot | 40.26 | 41.37 | -0.06 | 24/48 | 0.51 → 0.55 | 0 | — |
+| repeat | jitter | 16.54 | 16.46 | -0.24 | 25/48 | 0.73 → 0.82 | 0 | 0 |
+
+At 100 functions the median fresh Jitter run still read 415 keys.
+Batching changed how often the workers exchanged messages. Production
+load fell from 95.26 to 23.04 ms. Part of this moved into startup, which
+overlaps library loading. Outside time rose from 80.36 to 91.58 ms.
+At 1,000 functions there were 4,015 reads and loading and checking the
+two targets still cost about 200 ms. Restart remains size dependent.
+Measure rehydration of the checked program and cross-target sharing next.
+
+On unchanged reruns the median Jitter request went from nine reads
+to zero. Children fell from 4.40 to 1.24 ms and template preparation
+was avoided. Proof edits reused the image after checking and publishing
+the same runtime program. Changing a method required a new image each
+time, even when the call edge returned to a cached object.
+
+The small generated Core control used `xtask bench-run --only small
+--record`. The initial after run overlapped stress tests and Clippy
+and took 133.44/141.07 ms. The idle rerun took 100.46/82.46 ms versus
+100.22/85.35 ms before (one thread/default). After deferring the toolchain probe, the control took 109.71/83.06 ms. All four are recorded.
+No checker improvement is inferred.
+
+Before deferring the C toolchain probe the 16-pair method edit cost
+an extra 0.96 ms in Jitter and the 48-pair repeat cost an extra 2.35 ms
+(paired medians). With the probe deferred, the longer comparison is
+essentially even. This measures the combined changes and does not
+isolate a causal effect of the probe. Retain the structural work gate
+and avoid promises about timing improvements for changed code.

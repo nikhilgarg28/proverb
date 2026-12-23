@@ -50,6 +50,11 @@ submits directly to its owner. Routing through `shard_for` and then
 directly into a vector. Jitter receives shared bytes. Both verify a
 checksum over the key and payload and enforce the same size limit.
 
+`Gravel::read_many` routes ordered point reads through Gravel's
+`get_many`. Duplicates keep their input positions. A damaged record
+invalidates its own slot. Transport failure lets the compiler fall back
+to point reads. A batch provides no shared snapshot.
+
 `Gravel::publish` uses `put_many` with independent acknowledgements by
 shard. Each typed entry has its own key and dependency validation. Proof
 plans are hints replayed against current inputs. Packed IR and native

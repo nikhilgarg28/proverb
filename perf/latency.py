@@ -24,6 +24,8 @@ def summarize(rows):
     if cache["backend"] == "gravel":
         for field in ("reads", "hits", "puts", "batches"):
             cache[field] = middle(record[field] for record in records)
+        if all("read_batches" in record for record in records):
+            cache["read_batches"] = middle(record["read_batches"] for record in records)
         cache["total_errors"] = sum(record["errors"] for record in records)
         for op in ("read", "write"):
             cache[op + "_work_ms"] = middle(r[op + "_ns"]/1e6 for r in records)
