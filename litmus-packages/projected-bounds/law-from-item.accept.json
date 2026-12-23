@@ -1,0 +1,13 @@
+{
+  "question": "May an implementation take a law from its parameter's associated type?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Law { logic fn law() -> @(0 === 0); }\ntrait Sub: Law {}\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Law for Wrap<I> where I::Item: Sub {\n    logic fn law() -> @(0 === 0) { <I::Item as Law>::law() }\n}\n\nstruct Digit {}\nimpl Law for Digit { logic fn law() -> @(0 === 0) { _ } }\nimpl Sub for Digit {}\nstruct Digits {}\nimpl Source for Digits { type Item = Digit; }\n\nimpl Sub for Wrap<Digits> {}\n"
+  }
+}

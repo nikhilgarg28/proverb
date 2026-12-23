@@ -12,7 +12,7 @@ use crate::items::{
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
-use proverb_syntax::Kind as K;
+use proverb_syntax::{Kind as K, Node};
 use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
@@ -205,6 +205,7 @@ fn structure(
         fields,
         copy,
         linear,
+        drops: false,
     }
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
@@ -602,11 +603,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
-    fn check_where_bounds(&self, imp: &crate::items::ImplSig) -> Result<()> {
-        let node = self.reader.node(imp.file, imp.node);
+    fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
-        // both spellings in imp.bounds. A class in a where clause
-        // has no corresponding TraitApplication, so it must not be
+        // both spellings in the declaration's bounds. A class in a where
+        // clause has no corresponding TraitApplication, so it must not be
         // silently dropped from the selection query.
         if let Some(clause) = node.child(K::WhereClause) {
             for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
@@ -614,14 +614,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .child(K::Bounds)
                     .ok_or("unrepresented where predicate")?;
                 for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
-                    self.written_bound(imp.file, bound.index())?;
+                    self.written_bound(file, bound.index())?;
                     let def = bound
                         .child(K::PathType)
                         .and_then(last_segment)
-                        .and_then(|n| self.reader.def(imp.file, n.index()));
+                        .and_then(|n| self.reader.def(file, n.index()));
                     if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
-                        return Err("unrepresented implementation class requirement".into());
+                        return Err("unrepresented class requirement in a where clause".into());
                     }
                 }
             }
@@ -747,7 +747,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp)?;
+            self.check_where_bounds(imp.file, node)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -931,22 +931,20 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unavailable data declaration")?;
         // it reads the declaration of `id`
         crate::record::record(crate::record::Dep::Item(id));
-        // a logical value field (`captured: ModelOf<T>`) holds nothing at
-        // run time and is copied and dropped freely: it adds no class
-        // requirement; a permission or proof field is not represented
+        // a proof or a logical value field (`captured: ModelOf<T>`) holds
+        // nothing at run time and is copied and dropped freely: it adds no
+        // class requirement; a permission field is not represented
         let holds_nothing = |f: &crate::items::FieldSig| {
-            f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
+            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
         };
         if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
-        if self.sigs.drop_impl(id).is_some() {
-            return Err("unrepresented Drop implementation".into());
-        }
         let node = self.reader.node(a.file, self.reader.item(id).node);
-        if node.child(K::WhereClause).is_some() || node.child(K::Params).is_some() {
+        if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
+        self.check_where_bounds(a.file, node)?;
         // an open struct's classes are written in its spec
         let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
         for b in self
@@ -1006,7 +1004,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect(),
             bounds,
-            definition: structure(data_name(id), fields, a.copy, a.not_discard),
+            definition: model::StructDecl {
+                // Its `Drop` holds at every instance: it is written at the
+                // type's own parameters and bounds.
+                drops: self.sigs.drop_impl(id).is_some(),
+                ..structure(data_name(id), fields, a.copy, a.not_discard)
+            },
         });
         Ok(())
     }
@@ -1956,7 +1959,7 @@ pub(crate) fn contract_classes(
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
             || Builder::new(reader, sigs, store)
-                .check_where_bounds(imp)
+                .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
                 .is_err()
             || !matches!(
                 parameter_requirements(
@@ -2463,12 +2466,36 @@ mod tests {
         );
     }
     #[test]
-    fn custom_drop_is_not_misreported_as_missing_discard() {
-        let source = "#[derive(!Discard)] struct Share {} struct Auto { share: Share } impl Drop for Auto { fn drop(&mut self) {} } trait Family { type Out; } impl Family for Auto { type Out=u32; } fn query() -> <Auto as Family>::Out;";
+    fn a_type_that_implements_drop_is_discard_whatever_its_fields_are() {
+        // `type Out` asks for `Discard`, so `Out = Auto` is one more use
+        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { fn drop(&mut self) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
         assert_eq!(
-            query(source),
-            Err("unrepresented Drop implementation".into())
+            query(&format!(
+                "{source} fn query() -> <<bool as Family>::Out as Family>::Out;"
+            )),
+            Ok(Kind::Int(IntTy::U32))
         );
+        let linear = "#[derive(!Discard)] struct Share {} trait Family { type Out; } impl Family for bool { type Out=Share; } fn query() -> <bool as Family>::Out;";
+        assert!(query(linear).is_err());
+    }
+    #[test]
+    fn proof_fields_ask_nothing_and_where_clauses_ask_their_bounds() {
+        let family = "trait Family { type Out; }";
+        let proof = "struct Small { n: u32, h: @(n < 5) } impl Family for Small { type Out=u32; } fn query() -> <Small as Family>::Out;";
+        assert_eq!(
+            query(&format!("{family} {proof}")),
+            Ok(Kind::Int(IntTy::U32))
+        );
+        let bounded = "trait Tag {} impl Tag for u32 {} struct Tagged<T> where T: Tag { t: T } impl Family for Tagged<u32> { type Out=u32; }";
+        assert_eq!(
+            query(&format!(
+                "{family} {bounded} fn query() -> <Tagged<u32> as Family>::Out;"
+            )),
+            Ok(Kind::Int(IntTy::U32))
+        );
+        let unmet =
+            "impl Family for bool { type Out=Tagged<char>; } fn query() -> <bool as Family>::Out;";
+        assert!(query(&format!("{family} {bounded} {unmet}")).is_err());
     }
     #[test]
     fn associated_class_obligations_are_checked_before_normalizing() {

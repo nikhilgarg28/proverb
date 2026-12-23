@@ -1098,7 +1098,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
             "app",
             "--json",
         ])
-        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -1108,22 +1108,84 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .starts_with("cannot load LLVM 19")
+            .starts_with("cannot load LLVM 23 or 19")
     );
     assert!(
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 19 or set PROVERB_LLVM_LIBRARY")
+            .contains("install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
     success(
         w.command(&["b", "main.prvb", "--backend=cranelift", "--emit=obj"])
-            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
             .output()
             .unwrap(),
     );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn target_cpu_widens_vectors_only_when_asked() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "pub extern fn total(n: u32) -> u32 {
+    let mut xs = [n; 1000];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 1000 { sum = sum.wrapping_add(xs[i]); i = i + 1; }
+    sum
+}
+fn main() -> u32 { if total(3) == 3000 { 42 } else { 1 } }",
+    );
+    let ir = |cpu: &[&str]| {
+        let args = [
+            "build",
+            "main.prvb",
+            "--emit=llvm-ir",
+            "--profile=release",
+            "-o",
+            "out.ll",
+        ];
+        success(w.run(&[&args, cpu].concat()));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    let default = ir(&[]);
+    assert_eq!(default, ir(&["--target-cpu", "x86-64"]));
+    assert!(!default.contains("<8 x i32>"), "{default}");
+    let v3 = ir(&["--target-cpu", "x86-64-v3"]);
+    assert!(v3.contains("<8 x i32>"), "{v3}");
+    for profile in ["dev", "release"] {
+        let profile = ["--profile", profile];
+        let args = ["run", "main.prvb", "--backend=llvm", "--target-cpu=native"];
+        let out = w.run(&[&args[..], &profile].concat());
+        assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    }
+}
+
+#[test]
+fn target_cpu_is_refused_where_llvm_generates_no_code() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() {}");
+    for args in [
+        &["check", "main.prvb", "--backend=llvm"][..],
+        &["build", "main.prvb", "--backend=llvm", "--emit=header"],
+        &["build", "main.prvb", "--backend=cranelift"],
+        &["build", "main.prvb", "--backend=c"],
+    ] {
+        let out = w.run(&[args, &["--target-cpu=native"]].concat());
+        assert!(!out.status.success());
+        let message = "--target-cpu applies only when LLVM generates code";
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+    let out = w.run(&["build", "main.prvb", "--backend=llvm", "--target-cpu=bogus"]);
+    assert!(!out.status.success());
+    let message =
+        "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, native";
+    assert!(text(&out).contains(message), "{}", text(&out));
 }
 
 #[test]
@@ -8340,6 +8402,26 @@ fn main() {}",
     assert_eq!(d["code"], "P0312", "{d}");
     assert_eq!(d["primary"]["line"], 2, "{d}");
     assert_eq!(d["message"], "cannot prove 2 === 3 by compute");
+}
+
+/// The chain takes 25 of the 32 facts `linear` reads. What the snapshots say
+/// of the models would be eight more, so `linear` first runs without them.
+#[test]
+fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
+    let list =
+        |n: usize, item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        &format!(
+            "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
+            list(26, &|i| format!("x{i}: u32")),
+            list(8, &|i| format!("y{i}: u32")),
+            list(25, &|i| format!("@(x{i} < x{})", i + 1)),
+            list(8, &|i| format!("@(snap!(y{i}) === snap!(x{i}))")),
+        ),
+    );
+    success(w.run(&["check", "example.prvb"]));
 }
 
 #[test]
