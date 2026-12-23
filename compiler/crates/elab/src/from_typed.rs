@@ -55,6 +55,7 @@ mod entries;
 mod logic;
 mod opening;
 mod order;
+mod quotient;
 mod ranges;
 mod results;
 mod search;
@@ -4056,8 +4057,9 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = match holes::fill(k.view(), st, &def.value) {
-            Ok(v) => Ok(v),
+        let value = c::tree::id(st, &def.value);
+        let value = match holes::fill(k.view(), st, value) {
+            Ok(v) => Ok(c::tree::tree(st, v)),
             Err(holes::Unfilled::Unproved(id)) => {
                 let h = def.holes.iter().find(|h| h.id == id);
                 Err(Unsupported {
@@ -4427,9 +4429,7 @@ fn fill_sig(
         if let c::LogicalTy::Ty { r#type } = a
             && st.info(r#type.0).has_hole()
         {
-            let t = c::tree::tree(st, *r#type);
-            let filled = holes::fill_in(k, st, l, &t)?;
-            *r#type = c::tree::id(st, &filled);
+            *r#type = holes::fill_in(k, st, l, *r#type)?;
         }
         Ok(())
     };
@@ -13082,7 +13082,7 @@ impl<'a> Body<'a> {
 
     /// A logical term of the body, its current values numbered on.
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
-    /// before the term's use (see [`logic::quotients`]).
+    /// before the term's use (see [`quotient::quotients`]).
     /// A copy or move of a logical local of the body (`let k: Nat = j`):
     /// a logical value has no place to read, so it is the local's value
     /// (`logic.classify`).
@@ -13119,8 +13119,11 @@ impl<'a> Body<'a> {
         for (id, goal) in s.prerequisites.into_iter().flatten() {
             self.let_fact(format!("$need{id}"), &goal, &c::TmTree::Hole { id });
         }
-        for (a, m) in logic::quotients(&t) {
-            for (prop, proof) in logic::quotient_gives(&a, &m) {
+        let written = self.id(&t);
+        for (a, m) in quotient::quotients(self.st, written) {
+            for (prop, proof) in quotient::gives(self.st, a, m) {
+                let prop = c::tree::tree(self.st, prop);
+                let proof = c::tree::tree(self.st, proof);
                 // The fact stands before the term: its current values are
                 // numbered again, for where it stands.
                 let mut ids = BTreeMap::new();
