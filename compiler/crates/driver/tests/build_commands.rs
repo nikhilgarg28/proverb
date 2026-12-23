@@ -9000,7 +9000,7 @@ fn restore<T: ?Discard, a: Loc, other: Loc, n: Nat, count: Nat>(
     g: Grants<T, a, count, FULL>, s: Spent<a, n>,
 ) -> Bytes<a, n>
     needs(@(s.size() === layout_size<T>() && s.count() === count),
-        @(every_is(g.slots, snap!(Slot::Uninit))))
+        @(every_is(g.slots(), snap!(Slot::Uninit))))
 {
     Bytes::from_grants(g, s)
 }
@@ -9146,8 +9146,8 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
 ) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
-        @(all_init(src.slots)), @(every_is(dst.slots, snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots, snap!(Slot::Uninit)) && live.slots === src.slots))
+        @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
 {
     move_cells(p, q, len, src, dst)
 }
@@ -9157,11 +9157,11 @@ fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
     src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, m, FULL>,
 ) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
-        @(all_init(take(src.slots, k))), @(every_is(skip(src.slots, k), snap!(Slot::Uninit))),
-        @(every_is(dst.slots, snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots, snap!(Slot::Uninit))),
-        @(take(live.slots, k) === take(src.slots, k)),
-        @(every_is(skip(live.slots, k), snap!(Slot::Uninit))))
+        @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
+        @(every_is(dst.slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(empty.slots(), snap!(Slot::Uninit))),
+        @(take(live.slots(), k) === take(src.slots(), k)),
+        @(every_is(skip(live.slots(), k), snap!(Slot::Uninit))))
 {
     relocate(p, q, len, k, src, dst)
 }
