@@ -216,14 +216,50 @@ impl<T: ?Discard> [T] {
         self[0]
     }
 
-    pub fn last_mut(&mut self, i: usize) -> (e: &mut T)
-        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+    pub fn last_mut(&mut self) -> (e: &mut T)
+        needs(@(0 < self.len()))
         gives(
-            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
-            @(snapshots<T>(snap!(final!(self))) === modify(snapshots<T>(snap!(self)), i, |_old: Snap<T>| snap!(final!(e)))),
-            @(e === self[i]), @(final!(self) === self.update(i, final!(e))))
+            @(final!(self).len() === self.len()),
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> forall |b: @(i < self.len())| snap!(e) === read_at(snapshots<T>(snap!(self)), i, b)
+            ),
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> snapshots<T>(snap!(final!(self))) === modify(snapshots<T>(snap!(self)), i, |_old: Snap<T>| snap!(final!(e)))
+            ),
+            @(forall |i: Nat| i + 1 === self.len() ==> i < self.len() ==> e === self[i]),
+        )
     {
-        self[i]
+        let i = self.len() - 1;
+        let at: @(i + 1 === self.len()) = _;
+        let here: @(i < self.len()) = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(self));
+        let cells: @(
+            forall |k: Nat|
+                k + 1 === self.len()
+                    ==> forall |b: @(k < self.len())| read_at(xs, i, here) === read_at(xs, k, b)
+        ) =
+            |k, _eq, b| {
+                let there: @(forall |b: @(k < length(xs))| read_at(xs, i, here) === read_at(xs, k, b)) =
+                    transfer_index(
+                        |m: Nat| forall |b: @(m < length(xs))| read_at(xs, i, here) === read_at(xs, m, b),
+                        model!(i),
+                        k,
+                        _,
+                        |_b| _,
+                    );
+                there(b)
+            };
+        let models: @(forall |k: Nat| k + 1 === self.len() ==> k < self.len() ==> self[i] === self[k]) =
+            |k, _eq, b| {
+                let there: @(k < self.len() ==> self[i] === self[k]) =
+                    transfer_index(|m: Nat| m < self.len() ==> self[i] === self[m], model!(i), k, _, |_b| _);
+                there(b)
+            };
+        self[i] # (_, _, |x: Snap<T>| modify_last(xs, model!(i), x, at), _)
     }
 
     pub fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
@@ -265,24 +301,55 @@ impl<T: ?Discard> [T] {
         (self[0], self[1..])
     }
 
-    pub fn split_last_mut(&mut self, i: usize) -> (a: &mut T, b: &mut [T])
-        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+    pub fn split_last_mut(&mut self) -> (a: &mut T, b: &mut [T])
+        needs(@(0 < self.len()))
         gives(
-            @(snap!(a) === read_at(snapshots<T>(snap!(self)), i, h)),
-            @(snapshots<T>(snap!(b)) === take_list(i, snapshots<T>(snap!(self)))),
-            @(snapshots<T>(snap!(final!(self))) === splice_list(modify(snapshots<T>(snap!(self)), i, |_old: Snap<T>| snap!(final!(a))), 0, i, snapshots<T>(snap!(final!(b))))),
-            @(a === self[i]),
-            @(b === self[..i]),
-            @(final!(self) === self.update(i, final!(a)).splice(0, i, final!(b))),
             @(b.len() + 1 === self.len()),
+            @(final!(self).len() === self.len()),
+            @(forall |h: @(b.len() < self.len())| snap!(a) === read_at(snapshots<T>(snap!(self)), b.len(), h)),
+            @(snapshots<T>(snap!(b)) === take_list(b.len(), snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(final!(self))) === splice_list(modify(snapshots<T>(snap!(self)), b.len(), |_old: Snap<T>| snap!(final!(a))), 0, b.len(), snapshots<T>(snap!(final!(b))))),
+            @(b.len() < self.len() ==> a === self[b.len()]),
+            @(b.len() <= self.len() ==> b === self[..b.len()]),
         )
     {
+        let i = self.len() - 1;
+        let at: @(i + 1 === self.len()) = _;
+        let fits: @(i <= self.len()) = _;
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
-        let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
-        let last: @(i + 1 === self.len()) = _;
+        let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(fits);
         let _step: @(length(take_list(i, xs)) + 1 === length(xs)) =
-            trans(congr(size, |n: Nat| n + 1), last);
+            trans(congr(size, |n: Nat| n + 1), at);
+        let end: Nat = length(take_list(i, xs));
+        let whole: @(take_list(i, xs) === take_list(end, xs)) =
+            congr(sym(size), |m: Nat| take_list(m, xs));
+        let same: @(i <= self.len() ==> self[..i] === self[..i]) = |_b| _;
+        let part: @(end <= self.len() ==> self[..i] === self[..end]) =
+            transfer_index(|m: Nat| m <= self.len() ==> self[..i] === self[..m], model!(i), end, size, same);
+        let here: @(i < self.len()) = _;
+        let cell: @(forall |b: @(end < length(xs))| read_at(xs, i, here) === read_at(xs, end, b)) =
+            transfer_index(
+                |m: Nat| forall |b: @(m < length(xs))| read_at(xs, i, here) === read_at(xs, m, b),
+                model!(i),
+                end,
+                size,
+                |_b| _,
+            );
+        let model: @(end < self.len() ==> self[i] === self[end]) =
+            transfer_index(|m: Nat| m < self.len() ==> self[i] === self[m], model!(i), end, size, |_b| _);
         (self[i], self[..i])
+            # (
+                _,
+                _,
+                _,
+                _,
+                |x: Snap<T>, rest: Snap<[T]>| congr(
+                    sym(size),
+                    |m: Nat| splice_list(modify(xs, m, |_old: Snap<T>| x), 0, m, snapshots<T>(rest)),
+                ),
+                _,
+                _,
+            )
     }
 }
 
@@ -640,6 +707,18 @@ impl<T: ?Discard + Model> [T] {
 
 // Extend a scan by one element. The new index equals the old frontier,
 // so a proof at that frontier suffices for the new case.
+// Only one position ends a sequence, so replacing the element there is
+// replacing the element at every position that ends it.
+logic fn modify_last<X: Logical + Copy>(xs: List<X>, i: Nat, x: X, at: @(i + 1 === length(xs))) -> @(
+    forall |k: Nat|
+        k + 1 === length(xs) ==> modify(xs, i, |_old: X| x) === modify(xs, k, |_old: X| x)
+) {
+    |k, _q| {
+        let same: @(i === k) = _;
+        congr(same, |m: Nat| modify(xs, m, |_old: X| x))
+    }
+}
+
 logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
     rewrite j => i by eq;
     next
@@ -3333,12 +3412,13 @@ logic fn finish_frame<T: Logical + Copy, M: Logical + Copy>(
     xs: List<T>,
     orig: List<T>,
     dst: Nat,
-    count: Nat,
+    start: Nat,
+    stop: Nat,
     lo: Nat,
     hi: Nat,
     size: @(length(xs) === length(orig)),
     l: @(lo === dst),
-    h: @(hi === dst + count),
+    h: @(hi + start === dst + stop),
     f: T -> M,
     prev: @(
         forall |k: Nat|
@@ -3349,7 +3429,7 @@ logic fn finish_frame<T: Logical + Copy, M: Logical + Copy>(
 ) -> @(
     forall |k: Nat|
         forall |b: @(k < length(orig))|
-            (k < dst || dst + count <= k)
+            (k < dst || dst + stop <= k + start)
                 ==> f(read_at(xs, k, flip_bound(length(xs), k, length(orig), size, b)))
                     === f(read_at(orig, k, b))
 ) {
@@ -3363,21 +3443,21 @@ logic fn finish_frame<T: Logical + Copy, M: Logical + Copy>(
 logic fn finish_block<T: Logical + Copy, M: Logical + Copy>(
     xs: List<T>,
     orig: List<T>,
-    src: Nat,
     dst: Nat,
-    count: Nat,
+    start: Nat,
+    stop: Nat,
     lo: Nat,
     hi: Nat,
     size: @(length(xs) === length(orig)),
     l: @(lo === dst),
-    h: @(hi === dst + count),
+    h: @(hi + start === dst + stop),
     f: T -> M,
     prev: @(
         forall |k: Nat|
             forall |j: Nat|
                 lo <= k
                     ==> k < hi
-                        ==> k + src === j + dst
+                        ==> k + start === j + dst
                             ==> forall |u: @(k < length(xs))|
                                 forall |v: @(j < length(orig))|
                                     read_at(xs, k, u) === read_at(orig, j, v)
@@ -3387,9 +3467,9 @@ logic fn finish_block<T: Logical + Copy, M: Logical + Copy>(
         forall |a: @(k < length(orig))|
             forall |j: Nat|
                 forall |b: @(j < length(orig))|
-                    dst <= k
-                        ==> k < dst + count
-                            ==> k + src === j + dst
+                    start <= j
+                        ==> j < stop
+                            ==> k + start === j + dst
                                 ==> f(
                                     read_at(
                                         xs,
@@ -3406,42 +3486,53 @@ logic fn finish_block<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn copy_within(&mut self, src: usize, count: usize, dst: usize)
-        needs(@(src + count <= self.len()), @(dst + count <= self.len()))
+    pub fn copy_within(&mut self, src: Range<usize>, dst: usize)
+        needs(
+            @(src.start <= src.end),
+            @(src.end <= self.len()),
+            @(dst + src.end <= self.len() + src.start),
+        )
         gives(
             @(final!(self).len() === self.len()),
             @(
                 forall |k: Nat|
-                    (k < dst || dst + count <= k)
+                    (k < dst || dst + src.end <= k + src.start)
                         ==> forall |a: @(k < final!(self).len())|
                             forall |b: @(k < self.len())| read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(self)), k, b)
             ),
             @(
                 forall |k: Nat|
                     forall |j: Nat|
-                        dst <= k
-                            ==> k < dst + count
-                                ==> k + src === j + dst
+                        src.start <= j
+                            ==> j < src.end
+                                ==> k + src.start === j + dst
                                     ==> forall |a: @(k < final!(self).len())|
                                         forall |b: @(j < self.len())|
                                             read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(self)), j, b)
             ),
-            @(forall |k: Nat| k < self.len() ==> (k < dst || dst + count <= k) ==> final!(self)[k] === self[k]),
+            @(
+                forall |k: Nat|
+                    k < self.len()
+                        ==> (k < dst || dst + src.end <= k + src.start) ==> final!(self)[k] === self[k]
+            ),
             @(
                 forall |k: Nat|
                     k < self.len()
                         ==> forall |j: Nat|
                             j < self.len()
-                                ==> dst <= k
-                                    ==> k < dst + count
-                                        ==> k + src === j + dst ==> final!(self)[k] === self[j]
+                                ==> src.start <= j
+                                    ==> j < src.end
+                                        ==> k + src.start === j + dst ==> final!(self)[k] === self[j]
             ),
         )
     {
+        let from = src.start;
+        let stop = src.end;
+        let count = stop - from;
         let n = self.len();
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
         let end = dst + count;
-        if src < dst {
+        if from < dst {
             let mut pos = end;
             let mut size: @(self.len() === n) = _;
             let mut low: @(dst <= pos) = _;
@@ -3459,7 +3550,7 @@ impl<T: Copy + Model> [T] {
                     forall |j: Nat|
                         pos <= k
                             ==> k < end
-                                ==> k + src === j + dst
+                                ==> k + from === j + dst
                                     ==> forall |u: @(k < self.len())|
                                         forall |v: @(j < length(orig))|
                                             read_at(snapshots<T>(snap!(self)), k, u)
@@ -3471,8 +3562,8 @@ impl<T: Copy + Model> [T] {
                 let dec: @(i + 1 === pos) = _;
                 let off = i - dst;
                 let offset: @(off + dst === i) = _;
-                let j = src + off;
-                let link: @(i + src === j + dst) = _;
+                let j = from + off;
+                let link: @(i + from === j + dst) = _;
                 let xs: List<Snap<T>> = snapshots<T>(snap!(self));
                 let same: @(length(xs) === length(orig)) = _;
                 let ib: @(i < n) = _;
@@ -3514,7 +3605,7 @@ impl<T: Copy + Model> [T] {
                         forall |j: Nat|
                             i <= k
                                 ==> k < end
-                                    ==> k + src === j + dst
+                                    ==> k + from === j + dst
                                         ==> forall |u: @(k < self.len())|
                                             forall |v: @(j < length(orig))|
                                                 read_at(snapshots<T>(snap!(self)), k, u)
@@ -3534,7 +3625,7 @@ impl<T: Copy + Model> [T] {
                         _,
                         _,
                         _,
-                        model!(src),
+                        model!(from),
                         model!(dst),
                         model!(j),
                         link,
@@ -3560,7 +3651,7 @@ impl<T: Copy + Model> [T] {
             let same: @(length(now) === length(orig)) = _;
             let outer: @(
                 forall |k: Nat|
-                    (k < dst || dst + count <= k)
+                    (k < dst || dst + stop <= k + from)
                         ==> forall |a: @(k < length(now))|
                             forall |b: @(k < length(orig))| read_at(now, k, a) === read_at(orig, k, b)
             ) =
@@ -3568,9 +3659,9 @@ impl<T: Copy + Model> [T] {
             let inner: @(
                 forall |k: Nat|
                     forall |j: Nat|
-                        dst <= k
-                            ==> k < dst + count
-                                ==> k + src === j + dst
+                        from <= j
+                            ==> j < stop
+                                ==> k + from === j + dst
                                     ==> forall |a: @(k < length(now))|
                                         forall |b: @(j < length(orig))| read_at(now, k, a) === read_at(orig, j, b)
             ) =
@@ -3584,7 +3675,8 @@ impl<T: Copy + Model> [T] {
                         now,
                         orig,
                         model!(dst),
-                        model!(count),
+                        model!(from),
+                        model!(stop),
                         model!(pos),
                         model!(end),
                         same,
@@ -3596,9 +3688,9 @@ impl<T: Copy + Model> [T] {
                     finish_block(
                         now,
                         orig,
-                        model!(src),
                         model!(dst),
-                        model!(count),
+                        model!(from),
+                        model!(stop),
                         model!(pos),
                         model!(end),
                         same,
@@ -3626,7 +3718,7 @@ impl<T: Copy + Model> [T] {
                 forall |j: Nat|
                     dst <= k
                         ==> k < pos
-                            ==> k + src === j + dst
+                            ==> k + from === j + dst
                                 ==> forall |u: @(k < self.len())|
                                     forall |v: @(j < length(orig))|
                                         read_at(snapshots<T>(snap!(self)), k, u) === read_at(orig, j, v)
@@ -3637,8 +3729,8 @@ impl<T: Copy + Model> [T] {
             let next = pos + 1;
             let off = i - dst;
             let offset: @(off + dst === i) = _;
-            let j = src + off;
-            let link: @(i + src === j + dst) = _;
+            let j = from + off;
+            let link: @(i + from === j + dst) = _;
             let xs: List<Snap<T>> = snapshots<T>(snap!(self));
             let same: @(length(xs) === length(orig)) = _;
             let ib: @(i < n) = _;
@@ -3680,7 +3772,7 @@ impl<T: Copy + Model> [T] {
                     forall |j: Nat|
                         dst <= k
                             ==> k < next
-                                ==> k + src === j + dst
+                                ==> k + from === j + dst
                                     ==> forall |u: @(k < self.len())|
                                         forall |v: @(j < length(orig))|
                                             read_at(snapshots<T>(snap!(self)), k, u)
@@ -3700,7 +3792,7 @@ impl<T: Copy + Model> [T] {
                     _,
                     _,
                     _,
-                    model!(src),
+                    model!(from),
                     model!(dst),
                     model!(j),
                     link,
@@ -3726,7 +3818,7 @@ impl<T: Copy + Model> [T] {
         let same: @(length(now) === length(orig)) = _;
         let outer: @(
             forall |k: Nat|
-                (k < dst || dst + count <= k)
+                (k < dst || dst + stop <= k + from)
                     ==> forall |a: @(k < length(now))|
                         forall |b: @(k < length(orig))| read_at(now, k, a) === read_at(orig, k, b)
         ) =
@@ -3734,9 +3826,9 @@ impl<T: Copy + Model> [T] {
         let inner: @(
             forall |k: Nat|
                 forall |j: Nat|
-                    dst <= k
-                        ==> k < dst + count
-                            ==> k + src === j + dst
+                    from <= j
+                        ==> j < stop
+                            ==> k + from === j + dst
                                 ==> forall |a: @(k < length(now))|
                                     forall |b: @(j < length(orig))| read_at(now, k, a) === read_at(orig, j, b)
         ) =
@@ -3750,7 +3842,8 @@ impl<T: Copy + Model> [T] {
                     now,
                     orig,
                     model!(dst),
-                    model!(count),
+                    model!(from),
+                    model!(stop),
                     model!(dst),
                     model!(pos),
                     same,
@@ -3762,9 +3855,9 @@ impl<T: Copy + Model> [T] {
                 finish_block(
                     now,
                     orig,
-                    model!(src),
                     model!(dst),
-                    model!(count),
+                    model!(from),
+                    model!(stop),
                     model!(dst),
                     model!(pos),
                     same,
