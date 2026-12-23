@@ -1162,6 +1162,11 @@ fn unfold_predicate(
                 .map(|d| d.name.as_str())
                 .collect()
         });
+    // Under a binder of the goal the term may name the binder's variable
+    // by its index, which the kernel would read as a local of `l`.
+    if has_loose(st, term) {
+        return None;
+    }
     let (name, _, args) = spine(st, term)?;
     let name = name.to_owned();
     if !k.transparent_predicate(st, &name, args.len()) || PRELUDE.contains(&name[..]) {
@@ -5396,6 +5401,21 @@ mod comparison_tests {
             let g = id(st, &and_prop(transparent.clone(), opaque.clone()));
             let g = component_comparisons(&k, st, &[], g, memo);
             assert_eq!(g, id(st, &and_prop(same.clone(), opaque.clone())));
+            // `forall |n: Nat| relation(n === n)`: the index of `n` is not
+            // the local of the same number
+            let nat = prop(st, &konst("Nat"));
+            let n = c::TmTree::Bound { i: 0 };
+            let under = c::TmTree::Pi {
+                domain: Box::new(konst("Nat")),
+                body: Box::new(apps(
+                    konst("test::relation"),
+                    [eq(konst("Nat"), n.clone(), n)],
+                )),
+            };
+            let under = id(st, &under);
+            let opened =
+                component_comparisons(&k, st, &[("m".into(), nat)], under, &mut FxMap::default());
+            assert_eq!(opened, under);
             assert!(!k.transparent_predicate(st, "test::relation", 0));
             assert!(!k.transparent_predicate(st, "test::relation", 2));
             let target = prop(st, &transparent);
