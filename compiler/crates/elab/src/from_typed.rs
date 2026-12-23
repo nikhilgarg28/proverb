@@ -3234,7 +3234,8 @@ fn not_admitted(
 /// read with the
 /// logical parameters and the parameters' snapshots as locals, and the
 /// entries before it as facts; each `gives` entry's also with every
-/// `needs` entry, the result and each `&mut` parameter's final value.
+/// `needs` entry, the result and each `&mut` parameter's final value,
+/// except in an accessor's entry that names no final value.
 fn fill_sig(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3276,8 +3277,19 @@ fn fill_sig(
             l.push((c::kernel::final_name(x), k.snap(st, ty)));
         }
     }
+    // The caller of an accessor learns an entry about a final value only
+    // when the loan ends (`fn.accessor.yield`). A proof inside an entry it
+    // learns at once must therefore not rest on such a value or entry.
+    let accessor = matches!(sig.ret, c::FnResult::Places { .. });
+    let mut at_once = l.clone();
+    at_once.retain(|(x, _)| !c::kernel::is_final(x));
     for (x, a) in &mut sig.gives {
-        fill(st, &l, a)?;
+        if accessor && !k.mentions_final(st, a) {
+            fill(st, &at_once, a)?;
+            at_once.push((x.clone(), a.clone()));
+        } else {
+            fill(st, &l, a)?;
+        }
         l.push((x.clone(), a.clone()));
     }
     Ok(())

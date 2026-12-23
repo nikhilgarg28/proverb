@@ -13,7 +13,7 @@ fn swapped<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
         @(forall |i: Nat| i < a.len() ==> final!(b)[i] === a[i]),
     )
 {
-    swap_with_slice(&mut a, &mut b);
+    a.swap_with_slice(&mut b);
 }
 
 fn copied_overlapping<T: Copy + Model>(s: &mut [T])
@@ -28,7 +28,7 @@ fn copied_overlapping<T: Copy + Model>(s: &mut [T])
 {
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
     let big: @(4 <= length(old)) = _;
-    copy_within(&mut s, 0, 3, 1);
+    s.copy_within(0..3, 1);
     let now: List<Snap<T>> = snapshots<T>(snap!(s));
     let size: @(length(now) === length(old)) = _;
     let matched: @(
@@ -71,7 +71,7 @@ fn left_once<T: ?Discard + Model>(s: &mut [T])
 {
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
     let three: @(3 === length(old)) = _;
-    rotate_left(&mut s, 1);
+    s.rotate_left(1);
     let now: List<Snap<T>> = snapshots<T>(snap!(s));
     let size: @(length(now) === length(old)) = _;
     let matched: @(
@@ -94,7 +94,7 @@ fn right_once<T: ?Discard + Model>(s: &mut [T])
 {
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
     let three: @(3 === length(old)) = _;
-    rotate_right(&mut s, 1);
+    s.rotate_right(1);
     let now: List<Snap<T>> = snapshots<T>(snap!(s));
     let size: @(length(now) === length(old)) = _;
     let matched: @(
@@ -111,53 +111,6 @@ fn right_once<T: ?Discard + Model>(s: &mut [T])
     () # (size, matched(0, _, 2, _, _), matched(1, _, 0, _, _))
 }
 
-fn three<T>(s: &mut [T], i: usize, j: usize, k: usize, p: T, q: T, r: T)
-    needs(
-        @(i < s.len()),
-        @(j < s.len()),
-        @(k < s.len()),
-        @(!(i === j)),
-        @(!(i === k)),
-        @(!(j === k)),
-    )
-    gives(@(final!(s) === s.update(i, p).update(j, q).update(k, r)))
-{
-    let (x, y, z) = &mut get_three_mut(&mut s, i, j, k);
-    x = p;
-    y = q;
-    z = r;
-}
-
-fn pivot_lengths<T: ?Discard>(s: &mut [T], i: usize)
-    needs(@(i < s.len()))
-{
-    let n = s.len();
-    let (left, _x, right) = &mut split_element_mut(&mut s, i);
-    let _prefix: @(left.len() === i) = _;
-    let _suffix: @(right.len() + (i + 1) === n) = _;
-}
-
-fn gap_lengths<T: ?Discard>(s: &mut [T], a: usize, b: usize, c: usize, d: usize)
-    needs(@(a <= b), @(b <= c), @(c <= d), @(d <= s.len()))
-{
-    let (right, left) = &mut get_two_ranges_mut(&mut s, c, d, a, b);
-    let _first: @(right.len() + c === d) = _;
-    let _second: @(left.len() + a === b) = _;
-}
-
-fn replace_owned<T: ?Discard>(s: &mut [T], i: usize, x: T) -> (old: T)
-    needs(@(i < s.len()))
-    gives(
-        @(old === s[i]),
-        @(final!(s) === s.update(i, x)),
-        @(final!(s).len() === s.len()),
-        @(final!(s)[i] === x),
-        @(forall |j: Nat| j < s.len() ==> !(j === i) ==> final!(s)[j] === s[j]),
-    )
-{
-    replace(&mut s, i, x)
-}
-
 fn swap_owned<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
     needs(@(i < s.len()), @(j < s.len()))
     gives(
@@ -166,12 +119,12 @@ fn swap_owned<T: ?Discard + Model>(s: &mut [T], i: usize, j: usize)
         @(final!(s) === s.update(i, s[j]).update(j, s[i])),
     )
 {
-    swap(&mut s, i, j);
+    s.swap(i, j);
 }
 
 fn sort_owned<T: Ord + Model>(s: &mut [T]) {
-    sort(&mut s);
-    sort_unstable(&mut s);
+    s.sort();
+    s.sort_unstable();
 }
 
 use std::logical::{join_at, to_nat, TotalOrder};
@@ -208,7 +161,7 @@ fn forward_selection<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> (
         ),
     )
 {
-    select_nth_unstable(&mut s, i)
+    s.select_nth_unstable(i)
 }
 
 use std::clone::Clone;
@@ -221,12 +174,12 @@ fn cloned_model<T: Clone>(s: &mut [T], src: &[T])
         @(forall |j: Nat| j < src.len() ==> final!(s)[j] === src[j]),
     )
 {
-    clone_from_slice(&mut s, &src)
+    s.clone_from_slice(&src)
 }
 
-fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: &mut F)
+fn generated_length<T, F: Produce<Output = T>>(s: &mut [T], f: F)
     needs(&F::Needs)
     gives(@(final!(s).len() === s.len()))
 {
-    fill_with(&mut s, &mut f)
+    s.fill_with(f)
 }

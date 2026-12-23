@@ -190,7 +190,8 @@ pub fn final_name(x: &str) -> String {
     format!("final {x}")
 }
 
-fn is_final(x: &str) -> bool {
+/// Is this the name of a final value (`final_name`)?
+pub fn is_final(x: &str) -> bool {
     x.starts_with("final ")
 }
 

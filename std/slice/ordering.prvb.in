@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::iter::{Compare, Mapper, Predicate};
+use std::result::Result;
 use std::slice::{SliceOrder, permutation, stable_reordering};
 
 struct Numbers {}
@@ -66,6 +67,13 @@ fn same_tens(s: &[u32; 5], a: u32, b: u32, c: u32, d: u32, e: u32) -> bool {
         && s[4] / 10 == e / 10
 }
 
+fn found_at(r: Result<usize, usize>, ok: bool, i: usize) -> bool {
+    match r {
+        Ok(at) => ok && at == i,
+        Err(at) => !ok && at == i,
+    }
+}
+
 fn order_case(
     n: usize,
     sorted: bool,
@@ -96,27 +104,23 @@ fn order_case(
     needs(@(n <= 5))
 {
     let data = [a, b, c, d, e];
-    let mut less = Asc {};
-    let mut tens = Tens {};
-    if check_sorted(&data[..n]) != sorted {
+    if data[..n].check_sorted() != sorted {
         return false;
     }
-    if is_sorted(&data[..n]) != sorted {
+    if data[..n].is_sorted() != sorted {
         return false;
     }
-    if is_sorted_by(&data[..n], &mut less) != by {
+    if data[..n].is_sorted_by(Asc {}) != by {
         return false;
     }
-    if is_sorted_by_key(&data[..n], &mut tens) != by_key {
+    if data[..n].is_sorted_by_key(Tens {}) != by_key {
         return false;
     }
-    let mut rev = Numbers {};
     let mut aa = data;
     {
         let prefix = &mut aa[..n];
-        sort(&mut prefix);
-        let (found, last) = binary_search(&prefix, &a);
-        if found != (n > 0) || last != expected_last {
+        prefix.sort();
+        if !found_at(prefix.binary_search(&a), n > 0, expected_last) {
             return false;
         }
     }
@@ -124,33 +128,33 @@ fn order_case(
         return false;
     }
     let mut bb = data;
-    sort_by(&mut bb[..n], &mut rev);
+    bb[..n].sort_by(Numbers {});
     if !same5(&bb, i, j, k, l, m) {
         return false;
     }
     let mut cc = data;
-    sort_by_key(&mut cc[..n], Tens {});
+    cc[..n].sort_by_key(Tens {});
     if !same5(&cc, p, q, r, t, z) {
         return false;
     }
     let mut dd = data;
-    sort_unstable(&mut dd[..n]);
+    dd[..n].sort_unstable();
     if !same5(&dd, u, v, w, x, y) {
         return false;
     }
     let mut ee = data;
-    sort_unstable_by(&mut ee[..n], &mut rev);
+    ee[..n].sort_unstable_by(Numbers {});
     if !same5(&ee, i, j, k, l, m) {
         return false;
     }
     let mut ff = data;
-    sort_unstable_by_key(&mut ff[..n], Tens {});
+    ff[..n].sort_unstable_by_key(Tens {});
     if !same_tens(&ff, p, q, r, t, z) {
         return false;
     }
     // Equal keys may come in any order. A natural sort of the result
     // shows that it holds the original elements.
-    sort(&mut ff[..n]);
+    ff[..n].sort();
     same5(&ff, u, v, w, x, y)
 }
 
@@ -169,25 +173,20 @@ fn search_order_case(
 {
     let data = [1u32, 11u32, 11u32, 14u32, 32u32];
     let s = &data[..n];
-    let mut pivot = Pivot { value: x };
-    if partition_point(&s, &mut pivot) != cut {
+    if s.partition_point(Pivot { value: x }) != cut {
         return false;
     }
-    if !check_sorted(&s) {
+    if !s.check_sorted() {
         return false;
     }
-    let (a, u) = binary_search(&s, &x);
-    if a != ok || u != i {
+    if !found_at(s.binary_search(&x), ok, i) {
         return false;
     }
-    let (b, v) = binary_search_by(&s, &mut pivot);
-    if b != by || v != j {
+    if !found_at(s.binary_search_by(Pivot { value: x }), by, j) {
         return false;
     }
-    let mut tens = Tens {};
     let digit = x / 10;
-    let (c, w) = binary_search_by_key(&s, &digit, &mut tens);
-    c == by_key && w == k
+    found_at(s.binary_search_by_key(&digit, Tens {}), by_key, k)
 }
 
 // The proof transfers to a caller using only the public contract.
@@ -207,19 +206,22 @@ fn keep_elements<T: ?Discard + Model + Ord>(s: &mut [T])
         ),
     )
 {
-    sort(&mut s)
+    s.sort()
 }
 
 fn hit(s: &[u32], key: &u32) {
-    if !check_sorted(&s) {
+    if !s.check_sorted() {
         return;
     }
-    let (ok, i) = binary_search(&s, &key);
-    let _cut: @(i <= s.len()) = _;
-    let proof: @(ok ==> i < s.len() ==> s[i] == key) = _;
-    if ok {
-        let _safe: @(i < s.len()) = _;
-        let _equal: @(s[i] == key) = proof(_, _safe);
+    match s.binary_search(&key) {
+        Ok(i) => {
+            let safe: @(i < s.len()) = _;
+            let equal: @(i < s.len() ==> s[i] == key) = _;
+            let _equal: @(s[i] == key) = equal(safe);
+        },
+        Err(i) => {
+            let _cut: @(i <= s.len()) = _;
+        },
     }
 }
 
@@ -228,28 +230,27 @@ fn hit(s: &[u32], key: &u32) {
 use std::logical::TotalOrder;
 
 fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
-    if !check_sorted(&s) {
+    if !s.check_sorted() {
         return;
     }
-    let (found, i) = binary_search(&s, &x);
-    let _after: @(
-        forall |k: Nat| i < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
-    ) = _;
-    if !found {
-        let _lower: @(
-            forall |k: Nat| k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(x, s[k])
-        ) = _;
-        let _upper: @(
-            forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
-        ) = _;
+    match s.binary_search(&x) {
+        Ok(_) => {},
+        Err(i) => {
+            let _lower: @(
+                forall |k: Nat| k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(x, s[k])
+            ) = _;
+            let _upper: @(
+                forall |k: Nat| i <= k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+        },
     }
-    let (_hit, _j) = binary_search(&s, &y);
+    let _again = s.binary_search(&y);
 }
 
 // Both natural operations supply the certificate directly to a search.
 fn search_after_sort<T: ?Discard + Model + Ord>(s: &mut [T], x: &T) {
-    sort(&mut s);
-    let (_hit, _i) = binary_search(&s, &x);
-    sort_unstable(&mut s);
-    let (_also, _j) = binary_search(&s, &x);
+    s.sort();
+    let _hit = s.binary_search(&x);
+    s.sort_unstable();
+    let _also = s.binary_search(&x);
 }

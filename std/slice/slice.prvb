@@ -1,7 +1,9 @@
 // Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
 
 impl<T: ?Discard> [T] {
-    pub fn is_empty(&self) -> (empty: bool) gives(@(empty <==> self.len() === 0)) {
+    pub fn is_empty(&self) -> (empty: bool)
+        gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()))
+    {
         if self.len() == 0 {
             true
         } else {
@@ -209,6 +211,7 @@ impl<T: ?Discard> [T] {
     pub fn first_mut(&mut self) -> (e: &mut T)
         needs(h: @(0 < self.len()))
         gives(
+            @(final!(self).len() === self.len()),
             @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
             @(snapshots<T>(snap!(final!(self))) === modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(e)))),
             @(e === self[0]), @(final!(self) === self.update(0, final!(e))))
@@ -265,6 +268,7 @@ impl<T: ?Discard> [T] {
     pub fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
         needs(@(mid <= self.len()))
         gives(
+            @(final!(self).len() === self.len()),
             @(snapshots<T>(snap!(a)) === take_list(mid, snapshots<T>(snap!(self)))),
             @(snapshots<T>(snap!(b)) === drop_list(mid, snapshots<T>(snap!(self)))),
             @(snapshots<T>(snap!(final!(self))) === splice_list(splice_list(snapshots<T>(snap!(self)), 0, mid, snapshots<T>(snap!(final!(a)))), mid, self.len(), snapshots<T>(snap!(final!(b))))),
@@ -285,6 +289,7 @@ impl<T: ?Discard> [T] {
     pub fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
         needs(h: @(0 < self.len()))
         gives(
+            @(final!(self).len() === self.len()),
             @(snap!(a) === read_at(snapshots<T>(snap!(self)), 0, h)),
             @(snapshots<T>(snap!(b)) === drop_list(1, snapshots<T>(snap!(self)))),
             @(snapshots<T>(snap!(final!(self))) === splice_list(modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(a))), 1, self.len(), snapshots<T>(snap!(final!(b))))),
@@ -1756,6 +1761,15 @@ impl<T: Model> SliceBounds<T> for [T] {
     }
 }
 
+
+// The bound that a generic caller of `Index` or `IndexMut` needs for a
+// slice, from the ordinary comparison with its length.
+pub fn index_bound<T: Model>(s: &[T], i: usize)
+    needs(@(i < s.len()))
+    gives(@(<[T] as Index<usize>>::in_bounds(s, i)))
+{
+    <[T] as SliceBounds<T>>::establish(&s, i);
+}
 
 // Array indexing
 impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {

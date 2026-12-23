@@ -18,7 +18,7 @@ fn sort_certifies_last_match_and_insertion() -> TestResult {
 #[test]
 fn overlapping_copy_reads_original_elements() -> TestResult {
     let mut data = [1u32, 2u32, 3u32, 4u32];
-    data[..].copy_within(0, 3, 1);
+    data[..].copy_within(0..3, 1);
     expect(data[0] == 1 && data[1] == 1 && data[2] == 2 && data[3] == 3)
 }
 
