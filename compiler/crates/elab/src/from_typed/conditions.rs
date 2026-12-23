@@ -761,6 +761,35 @@ impl Body<'_> {
         Ok(())
     }
 
+    /// `while e { body } else { els }` with a compound condition, on the
+    /// path of the loop `i`'s own. The loop has one exit where `e` is false,
+    /// which knows what `e` came to (`logic.facts.loop-exit`).
+    pub(super) fn while_compound(
+        &mut self,
+        i: usize,
+        e: &t::Expr,
+        body: &t::Block,
+        name: Option<t::LocalId>,
+        els: Option<&t::Block>,
+        else_entries: &[t::Entry],
+    ) -> R<()> {
+        let depth = self.loops[i].depth;
+        self.branches(e, name, &mut |fx, value| match value {
+            true => fx.pass(i, depth, body),
+            false => fx.false_exit(i, None, els, else_entries),
+        })
+    }
+
+    /// One pass of the loop `i`: its body, then back to its head.
+    fn pass(&mut self, i: usize, depth: usize, body: &t::Block) -> R<()> {
+        let (arm, continues, writes) =
+            self.arm(depth, Exit::Continue(i), |fx| fx.block(body, Dest::Discard))?;
+        self.seg.written.extend(writes);
+        self.loops[i].conts.extend(continues);
+        self.seg.tail = Some(arm.close());
+        Ok(())
+    }
+
     /// A link of a condition on the current path: it goes on where `e`
     /// holds, and `name` proves it there. Each path on which it fails runs
     /// `fail`, which ends it.

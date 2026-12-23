@@ -10195,6 +10195,9 @@ impl<'a> Body<'a> {
         els: Option<&t::Block>,
         else_entries: &[t::Entry],
     ) -> R<()> {
+        if conditions::compound(cond) {
+            return self.while_compound(i, cond, body, name, els, else_entries);
+        }
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
