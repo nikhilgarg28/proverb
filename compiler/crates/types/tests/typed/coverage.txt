@@ -1,4 +1,5 @@
-23: this type
+24: this type
+17: a field of a value that is not a place
 11: a call whose implementations the compiler could not find
 10: a bound with a logical argument
 10: a proposition with its ways to prove it
@@ -10,8 +11,10 @@
 3: a value whose model the compiler does not compute
 3: this static initializer
 2: a proposition with type parameters
+2: a user-defined scope
 2: an `extern fn` pointer type
 2: an undetermined key in a `needs` entry
+1: a borrow of a value that is not a place
 1: a call the compiler could not resolve to a function
 1: a permission argument other than a local
 1: a permission field without checked indices
