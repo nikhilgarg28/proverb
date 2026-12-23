@@ -63,9 +63,9 @@ projected bounds in the tree and of all bounds, plain or projected, that are
 anywhere under a projected one. A bound that occurs at several places counts
 at each, and bounds that only the compiler provides, such as `Discard`, don't
 count. It is an error where the program has the need when the count passes
-65536, or when the size of a type or of a list of a trait's arguments passes
-4096 at a counted bound: in its goal, or while an associated type in it is
-worked out. A need met by itself has no finite count, so it is an error too.
+16384, when more than 128 counted bounds lie one under another, or when the
+size of a type or of a list of a trait's arguments passes 1024 at a counted
+bound: in its goal, or while an associated type in it is worked out. A need met by itself has no finite count, so it is an error too.
 The error names the need. Proof search (`logic.hole.laws`) that asks whether
 a type has an implementation takes such an error as no.
 

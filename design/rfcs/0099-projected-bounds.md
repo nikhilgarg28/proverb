@@ -76,8 +76,8 @@ impl Source for Loop { type Item = Wrap<Loop>; }
 
 These implementations are accepted, and needing `Wrap<Loop>: Show` is an
 error (P0288) where the program needs it. After the first projected bound,
-the compiler counts every bound under it and stops above 65536, or at a type
-of size above 4096.
+the compiler counts every bound under it. It stops above 16384 of them, above
+128 one under another, or at a type of size above 1024.
 
 Plain bounds count too there. With two plain bounds on `Wrap<T>`, a
 projected bound that adds one `Wrap` at each step reaches 2^k goals after k
