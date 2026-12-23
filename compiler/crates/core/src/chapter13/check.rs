@@ -22,6 +22,7 @@ use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::lookup::declared;
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -1230,7 +1231,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             m,
             indices,
         } = &f.callee
-            && let Some(t) = self.k.program.traits.iter().find(|t| t.name == *r#trait)
+            && let Some(t) = declared(&self.k.program.traits, r#trait)
             && let Some(g) = lookup(&t.defaults, m.as_str())
         {
             let Some(fs) = self.k.sig(self.st, &super::Callee::Fn { g: g.clone() }) else {
@@ -5030,10 +5031,8 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
             for (n, b) in &t.assoc_bounds {
                 need!(
                     t.assocs.contains(n)
-                        && p.traits.iter().any(|j| {
-                            j.name == b.r#trait
-                                && j.params.len() == b.args.len()
-                                && j.indices.len() == b.indices.len()
+                        && declared(&p.traits, &b.r#trait).is_some_and(|j| {
+                            j.params.len() == b.args.len() && j.indices.len() == b.indices.len()
                         }),
                     Rule::CheckTrait,
                     "invalid bound {} on {}::{n}",
@@ -5042,7 +5041,7 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
                 );
             }
             for s in &t.supers {
-                if !p.traits.iter().any(|u| u.name == s.r#trait) {
+                if declared(&p.traits, &s.r#trait).is_none() {
                     fail!(
                         Rule::CheckTrait,
                         "no trait {}, a supertrait of {}",
@@ -5061,36 +5060,6 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
     Ok(())
 }
 
-/// The implementations of a program, by trait, and those that are still
-/// to be checked. Each check reads the others only to compare heads, so
-/// they are as independent as function bodies.
-struct Impls<'p> {
-    traits: crate::intern::FxMap<&'p str, &'p super::TraitDecl>,
-    of_trait: crate::intern::FxMap<&'p str, Vec<&'p super::Impl>>,
-    unchecked: Vec<&'p super::Impl>,
-}
-
-impl<'p> Impls<'p> {
-    fn new(p: &'p Program, unchecked: Vec<&'p super::Impl>) -> Self {
-        let mut impls = Impls {
-            traits: Default::default(),
-            of_trait: Default::default(),
-            unchecked,
-        };
-        if impls.unchecked.is_empty() {
-            return impls;
-        }
-        for t in &p.traits {
-            impls.traits.entry(t.name.as_str()).or_insert(t);
-        }
-        for i in &p.impls {
-            let same = impls.of_trait.entry(i.r#trait.as_str()).or_default();
-            same.push(i);
-        }
-        impls
-    }
-}
-
 /// The name an error in an implementation is reported under.
 fn impl_owner(i: &super::Impl) -> &str {
     i.members
@@ -5102,9 +5071,10 @@ fn impl_owner(i: &super::Impl) -> &str {
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`,
 /// `core.check.trait`).
-fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -> Chk<()> {
+fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
+    let p = k.program;
     (|st: &mut Store| -> Chk<()> {
-        let Some(&t) = impls.traits.get(i.r#trait.as_str()) else {
+        let Some(t) = declared(&p.traits, &i.r#trait) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
@@ -5151,8 +5121,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                 i.r#trait
             )
         }
-        let same = impls.of_trait[i.r#trait.as_str()]
-            .iter()
+        let same = p
+            .overlap_candidates(i)
             .filter(|j| super::kernel::impls_overlap(j, i))
             .count();
         if same != 1 {
@@ -6814,7 +6784,7 @@ fn bound_ok(p: &Program) -> Chk<()> {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
-            super::BoundDecl::Trait { d } => p.traits.iter().find(|t| t.name == *name) == Some(d),
+            super::BoundDecl::Trait { d } => declared(&p.traits, name) == Some(d),
         };
         if !same {
             return Err(CoreError::new(
@@ -7518,7 +7488,7 @@ pub(super) fn foreign_value(
                 return *ok;
             }
             known.insert(name.clone(), false);
-            let ok = p.structs.iter().find(|s| &s.name == name).is_some_and(|s| {
+            let ok = declared(&p.structs, name).is_some_and(|s| {
                 s.c_abi
                     && s.type_params.is_empty()
                     && s.indices.is_empty()
@@ -7843,8 +7813,7 @@ impl Session {
         }
         let mut reads = Dependencies::default();
         // No implementation changed, so none is checked again.
-        let impls = Impls::new(p, vec![]);
-        let mut fills = match check_local(st, k, &impls, jobs, search, plan, Some(&mut reads)) {
+        let mut fills = match check_local(st, k, &[], jobs, search, plan, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -7987,16 +7956,15 @@ fn check_program_bodies(
     }
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
-    let mut unchecked = vec![];
+    let mut impls = vec![];
     if !declarations_reused {
         traits_ok(&k, st, base)?;
-        unchecked = p
+        impls = p
             .impls
             .iter()
             .skip(base.map_or(0, |b| b.impls.len()))
             .collect();
     }
-    let impls = Impls::new(p, unchecked);
     if let Some(session) = session {
         // A partial, diagnostic-only pass must never publish judgments.
         let prefix = base.map_or(0, |b| b.bodies.len());
@@ -8162,7 +8130,7 @@ fn check_job(
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
-    impls: &Impls<'_>,
+    impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
     plan: BodySchedule<'_>,
@@ -8179,7 +8147,7 @@ fn check_local(
     let mut out = vec![];
     let schedule = plan.schedule;
     let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
-    let first = impls.unchecked.len();
+    let first = impls.len();
     if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
         use super::ids::{Ids, Moved};
         use std::sync::Arc;
@@ -8208,7 +8176,7 @@ fn check_local(
         let result = schedule.ordered_with_index(
             first + jobs.len(),
             |i| match i.checked_sub(first) {
-                None => plan.key(impl_owner(impls.unchecked[i])),
+                None => plan.key(impl_owner(impls[i])),
                 Some(i) => keys
                     .get(i)
                     .copied()
@@ -8228,7 +8196,7 @@ fn check_local(
                     move |i: usize| {
                         let Some(i) = i.checked_sub(first) else {
                             kernel.scope.clear();
-                            impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
+                            impl_ok(&kernel, &mut local, impls[i])?;
                             // Only bodies record what they read.
                             kernel.take_signatures();
                             return Ok(None);
@@ -8279,8 +8247,8 @@ fn check_local(
         result?;
         return Ok(out);
     }
-    for i in &impls.unchecked {
-        impl_ok(&k, st, impls, i)?;
+    for i in impls {
+        impl_ok(&k, st, i)?;
     }
     if tracking {
         k.record_signatures();

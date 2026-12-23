@@ -12,6 +12,7 @@
 //! `issues/core-relations-readings.md`).
 
 use super::context::RProj;
+use super::lookup::declared;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
@@ -1029,7 +1030,7 @@ pub(super) fn admit_prefix(
     program: &Program,
     count: usize,
 ) -> Result<(), Unadmitted> {
-    let mut env = declared(st, program)?;
+    let mut env = declared_types(st, program)?;
     env.with_store(st, |env| {
         for d in program.definitions.iter().take(count) {
             admit_definition(env, d)?;
@@ -1039,7 +1040,7 @@ pub(super) fn admit_prefix(
 }
 
 /// The environment of a program's inductive types, with no definitions.
-fn declared(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+fn declared_types(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
             Unadmitted {
@@ -1058,7 +1059,7 @@ fn admit_after(
     program: &Program,
     prefix_len: usize,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env = declared(st, program)?;
+    let mut env = declared_types(st, program)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.0.iter().enumerate() {
             if index < prefix_len {
@@ -1346,13 +1347,11 @@ impl Classes<'_> {
 
     /// Whether the struct or enum `name` is declared `Phantom`.
     fn declared_phantom(&self, name: &str) -> bool {
-        match self.structs.iter().find(|d| d.name == name) {
+        match declared(self.structs, name) {
             Some(d) => d.phantom,
             // a tag at run time, or a union's, is no Phantom value
-            None => self
-                .enums
-                .iter()
-                .any(|d| d.name == name && d.phantom && !d.union && d.variants.len() <= 1),
+            None => declared(self.enums, name)
+                .is_some_and(|d| d.phantom && !d.union && d.variants.len() <= 1),
         }
     }
 
@@ -1365,11 +1364,11 @@ impl Classes<'_> {
                 .zip(args.iter().cloned())
                 .collect::<Vec<_>>()
         };
-        if let Some(d) = self.structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(self.structs, name) {
             let s = sigma(&d.type_params);
             let us = d.fields.iter().map(|f| f.1.subst_types(&s)).collect();
             Some((us, d.plain, d.copy))
-        } else if let Some(d) = self.enums.iter().find(|d| d.name == name) {
+        } else if let Some(d) = declared(self.enums, name) {
             let s = sigma(&d.type_params);
             let us = d
                 .variants
@@ -1796,11 +1795,7 @@ impl<'p> Impls<'p, '_> {
     ) -> bool {
         // a use gives every index of the trait
         let given = idx.is_none_or(|js| {
-            self.program
-                .traits
-                .iter()
-                .find(|tr| tr.name == i)
-                .is_none_or(|tr| tr.indices.len() == js.len())
+            declared(&self.program.traits, i).is_none_or(|tr| tr.indices.len() == js.len())
         });
         given
             && match t {
@@ -1822,34 +1817,29 @@ impl<'p> Impls<'p, '_> {
                 } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
                     let recv = &ts[0];
                     let js = &ts[1..];
-                    self.program
-                        .traits
-                        .iter()
-                        .find(|tr| tr.name == *r#trait)
-                        .is_some_and(|tr| {
-                            tr.indices.is_empty()
-                                && tr.params.len() == js.len()
-                                && self.implements_at(st, recv, r#trait, js, Some(&[]))
-                                && self
-                                    .assoc_requirements(st, tr, name, recv, js, &[])
-                                    .iter()
-                                    .any(|b| {
-                                        self.closure_at(st, t, b).iter().any(|c| {
-                                            c.r#trait == i
-                                                && c.args == args
-                                                && idx.is_none_or(|idx| c.indices == idx)
-                                        })
+                    declared(&self.program.traits, r#trait).is_some_and(|tr| {
+                        tr.indices.is_empty()
+                            && tr.params.len() == js.len()
+                            && self.implements_at(st, recv, r#trait, js, Some(&[]))
+                            && self
+                                .assoc_requirements(st, tr, name, recv, js, &[])
+                                .iter()
+                                .any(|b| {
+                                    self.closure_at(st, t, b).iter().any(|c| {
+                                        c.r#trait == i
+                                            && c.args == args
+                                            && idx.is_none_or(|idx| c.indices == idx)
                                     })
-                        })
+                                })
+                    })
                 }
                 _ => {
                     let ts: Vec<Ty> = std::iter::once(t.clone())
                         .chain(args.iter().cloned())
                         .collect();
                     self.program
-                        .impls
-                        .iter()
-                        .any(|m| m.r#trait == i && self.impl_match_at(st, m, &ts, idx).is_some())
+                        .implementations(i, t)
+                        .any(|m| self.impl_match_at(st, m, &ts, idx).is_some())
                 }
             }
     }
@@ -1893,7 +1883,7 @@ impl<'p> Impls<'p, '_> {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait) {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 // the trait's indices are the bound's
@@ -1955,7 +1945,7 @@ impl<'p> Impls<'p, '_> {
             if seen.contains(&c) {
                 continue;
             }
-            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+            if let Some(tr) = declared(&self.program.traits, &c.r#trait) {
                 let mut sigma = vec![("Self".to_string(), t.clone())];
                 sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
                 todo.extend(tr.supers.iter().map(|s| erased(&s.subst(&sigma))));
@@ -1982,9 +1972,8 @@ impl<'p> Impls<'p, '_> {
                     .chain(args.iter().cloned())
                     .collect();
                 self.program
-                    .impls
-                    .iter()
-                    .any(|m| m.r#trait == i && self.impl_match_types(m, &ts).is_some())
+                    .implementations(i, t)
+                    .any(|m| self.impl_match_types(m, &ts).is_some())
             }
         }
     }
@@ -2022,9 +2011,7 @@ impl<'p> Impls<'p, '_> {
             .collect();
         let mut found = self
             .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i)
+            .implementations(i, recv)
             .filter_map(|m| self.impl_match_types(m, &ts).map(|s| (m, s)));
         match (found.next(), found.next()) {
             (Some(one), None) => Some(one),
@@ -2284,15 +2271,10 @@ impl<'p> Impls<'p, '_> {
         let ts: Vec<Ty> = std::iter::once(recv.clone())
             .chain(args.iter().cloned())
             .collect();
-        let mut found = self
-            .program
-            .impls
-            .iter()
-            .filter(|m| m.r#trait == i)
-            .filter_map(|m| {
-                self.impl_match_at(st, m, &ts, None)
-                    .map(|(s, iota)| (m, s, iota))
-            });
+        let mut found = self.program.implementations(i, recv).filter_map(|m| {
+            self.impl_match_at(st, m, &ts, None)
+                .map(|(s, iota)| (m, s, iota))
+        });
         let (m, s, iota) = match (found.next(), found.next()) {
             (Some(one), None) => one,
             _ => return None,
@@ -2661,7 +2643,7 @@ impl<'p> Kernel<'p> {
         m: &str,
         idx: &[Tm],
     ) -> Option<super::FnSig> {
-        let t = self.program.traits.iter().find(|t| t.name == i)?;
+        let t = declared(&self.program.traits, i)?;
         let ts: Vec<Ty> = ts.iter().map(|t| self.norm_ty(st, t)).collect();
         let (recv, args) = ts.split_first()?;
         if args.len() != t.params.len() || idx.len() != t.indices.len() {
@@ -2772,7 +2754,7 @@ impl<'p> Kernel<'p> {
             };
             for (key, formal) in self.impls().bound_slots(st, q) {
                 let b = formal.subst(types);
-                let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
+                let tr = declared(&self.program.traits, &b.r#trait);
                 let (Some(tr), Some(w)) = (
                     tr,
                     self.witness_of(st, image, models, t, &b.r#trait, &b.args),
@@ -2935,7 +2917,7 @@ impl<'p> Kernel<'p> {
                     let s = self.shape_of_ty_fuel(st, fuel - 1, t);
                     Shape::as_type(st, s)
                 };
-                if let Some(e) = self.program.enums.iter().find(|d| &d.name == name) {
+                if let Some(e) = declared(&self.program.enums, name) {
                     let vs = self.variants_at(st, &image, e, args)?;
                     let mut variants = vec![];
                     for (v, us) in &vs {
@@ -2948,7 +2930,7 @@ impl<'p> Kernel<'p> {
                     }
                     return Some(mk::enum_shape(st, name, &variants));
                 }
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                let d = declared(&self.program.structs, name)?;
                 let model = |st: &mut Store, t: &Ty| match self.model_of_ty_fuel(st, fuel - 1, t) {
                     Some(m) => m,
                     None => image(st, t),
@@ -3055,7 +3037,7 @@ impl<'p> Kernel<'p> {
             Ty::Named { name, args, .. } if fuel > 0 => {
                 // a struct's own model, at its type arguments' snapshot and
                 // model types (`types.logical.model.replace`)
-                if let Some(d) = self.program.structs.iter().find(|d| &d.name == name)
+                if let Some(d) = declared(&self.program.structs, name)
                     && let Some(o) = &d.own
                 {
                     let mut sigma = vec![];
@@ -3071,18 +3053,10 @@ impl<'p> Kernel<'p> {
                     }
                     return Some(o.ty.subst(st, &sigma));
                 }
-                let m = self
-                    .program
-                    .structs
-                    .iter()
-                    .find(|d| &d.name == name)
+                let m = declared(&self.program.structs, name)
                     .and_then(|d| d.model.clone())
                     .or_else(|| {
-                        self.program
-                            .enums
-                            .iter()
-                            .find(|d| &d.name == name)
-                            .and_then(|d| d.model.clone())
+                        declared(&self.program.enums, name).and_then(|d| d.model.clone())
                     })?;
                 let args = args
                     .iter()
@@ -3198,7 +3172,7 @@ impl<'p> Kernel<'p> {
     /// The definition that is the own model of the struct `name`, which has
     /// no type parameter.
     pub fn own_model(&self, name: &str) -> Option<&str> {
-        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let d = declared(&self.program.structs, name)?;
         let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
         Some(&own.r#fn)
     }
@@ -3210,11 +3184,7 @@ impl<'p> Kernel<'p> {
             return false;
         };
         fuel != 0
-            && (self
-                .program
-                .structs
-                .iter()
-                .any(|d| d.name == *name && d.own.is_some())
+            && (declared(&self.program.structs, name).is_some_and(|d| d.own.is_some())
                 || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
     }
 
@@ -3238,7 +3208,7 @@ impl<'p> Kernel<'p> {
             .collect::<Option<Vec<_>>>()?;
         let value = mk::bound(st, 0);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
-        let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
+        let body = if let Some(e) = declared(&self.program.enums, name) {
             let m = e.model.as_ref()?;
             let mut arms = vec![];
             for (v, us) in self.variants_at(st, &image, e, args)? {
@@ -3261,7 +3231,7 @@ impl<'p> Kernel<'p> {
             let motive = mk::lam(st, domain, result);
             mk::cases(st, s, value, motive, 1, &arms)
         } else {
-            let d = self.program.structs.iter().find(|d| d.name == *name)?;
+            let d = declared(&self.program.structs, name)?;
             let m = d.model.as_ref()?;
             let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
             let bound = fields_bound(st, d);
@@ -3350,7 +3320,7 @@ impl<'p> Kernel<'p> {
             // logical variables, applied to the snapshot
             // (`types.logical.model.replace`)
             Ty::Named { name, args, .. } if fuel > 0 => {
-                if let Some(d) = self.program.structs.iter().find(|d| d.name == name)
+                if let Some(d) = declared(&self.program.structs, &name)
                     && let Some(o) = &d.own
                 {
                     let mut xs = vec![];
@@ -3397,7 +3367,7 @@ impl<'p> Kernel<'p> {
                 args,
                 indices,
             } => {
-                let d = self.program.structs.iter().find(|d| &d.name == name)?;
+                let d = declared(&self.program.structs, name)?;
                 self.fields_at(
                     st,
                     &|st, t| self.image(st, t),
@@ -3418,7 +3388,7 @@ impl<'p> Kernel<'p> {
             out.extend(type_var_context(st, &a.name));
             for (key, b) in self.impls().bound_slots(st, a) {
                 let i = &b.r#trait;
-                if let Some(t) = self.program.traits.iter().find(|t| &t.name == i) {
+                if let Some(t) = declared(&self.program.traits, i) {
                     let assocs: Vec<String> = t
                         .assocs
                         .iter()
@@ -4556,11 +4526,7 @@ impl<'p> Kernel<'p> {
         let t = self.norm_ty(st, t);
         let mut discard = |u: &Ty| self.discard(st, n, u);
         match t {
-            Ty::Assoc { r#trait, name, .. } => self
-                .program
-                .traits
-                .iter()
-                .find(|tr| tr.name == r#trait)
+            Ty::Assoc { r#trait, name, .. } => declared(&self.program.traits, &r#trait)
                 .is_some_and(|tr| {
                     tr.assocs.contains(&name) && !tr.maybe_linear_assocs.contains(&name)
                 }),
@@ -4577,14 +4543,14 @@ impl<'p> Kernel<'p> {
                         .zip(args.iter().cloned())
                         .collect::<Vec<_>>()
                 };
-                if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
+                if let Some(d) = declared(&self.program.structs, &name) {
                     let s = sigma(&d.type_params);
                     // A type with a `Drop` implementation is `Discard` whatever
                     // its fields are (`values.drop.discharges`).
                     !d.linear
                         && (d.drop.is_some()
                             || d.fields.iter().all(|f| discard(&f.1.subst_types(&s))))
-                } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
+                } else if let Some(d) = declared(&self.program.enums, &name) {
                     let s = sigma(&d.type_params);
                     if d.linear {
                         return false;
@@ -4635,12 +4601,9 @@ impl<'p> Kernel<'p> {
     /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
     pub fn linear(&self, t: &Ty) -> bool {
         match t {
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.linear),
+            Ty::Named { name, .. } => {
+                declared(&self.program.structs, name).is_some_and(|d| d.linear)
+            }
             _ => false,
         }
     }
@@ -4648,12 +4611,9 @@ impl<'p> Kernel<'p> {
     /// A struct type with a `Drop` implementation.
     pub fn has_drop_impl(&self, t: &Ty) -> bool {
         match t {
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| d.drop.is_some()),
+            Ty::Named { name, .. } => {
+                declared(&self.program.structs, name).is_some_and(|d| d.drop.is_some())
+            }
             _ => false,
         }
     }
@@ -4663,20 +4623,14 @@ impl<'p> Kernel<'p> {
     pub fn destructible(&self, t: &Ty, module: Option<&str>) -> bool {
         match t {
             Ty::Tuple { .. } => true,
-            Ty::Named { name, .. } => self
-                .program
-                .structs
-                .iter()
-                .find(|d| &d.name == name)
-                .is_some_and(|d| {
-                    d.sealed.as_deref().is_none_or(|m| {
-                        !m.is_empty()
-                            && module.is_some_and(|b| {
-                                b == m
-                                    || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
-                            })
-                    })
-                }),
+            Ty::Named { name, .. } => declared(&self.program.structs, name).is_some_and(|d| {
+                d.sealed.as_deref().is_none_or(|m| {
+                    !m.is_empty()
+                        && module.is_some_and(|b| {
+                            b == m || b.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))
+                        })
+                })
+            }),
             _ => false,
         }
     }

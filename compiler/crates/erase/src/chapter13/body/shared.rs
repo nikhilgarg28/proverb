@@ -1800,21 +1800,9 @@ impl Fx<'_, '_> {
     /// an enum, those of the variant it holds.
     fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
         let decl_drop = match t {
-            Ty::Named { name, args, .. } => self
-                .cx
-                .p
-                .structs
-                .iter()
-                .find(|d| d.name == *name)
+            Ty::Named { name, args, .. } => declared(&self.cx.p.structs, name)
                 .map(|d| &d.drop)
-                .or_else(|| {
-                    self.cx
-                        .p
-                        .enums
-                        .iter()
-                        .find(|d| d.name == *name)
-                        .map(|d| &d.drop)
-                })
+                .or_else(|| declared(&self.cx.p.enums, name).map(|d| &d.drop))
                 .and_then(|d| d.clone())
                 .map(|f| (f, args.clone())),
             _ => None,

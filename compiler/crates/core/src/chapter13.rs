@@ -1885,6 +1885,7 @@ mod functions;
 pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
+pub mod lookup;
 pub mod lower;
 pub mod mentions;
 pub mod print;

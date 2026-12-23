@@ -7,6 +7,7 @@
 //! index of a `Value::Call` or `Operand::Function` is an index into
 //! `callees`.
 
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
@@ -842,21 +843,9 @@ impl Fx<'_, '_> {
             Ok::<_, crate::Error>(out)
         };
         let decl_drop = match t {
-            Ty::Named { name, args, .. } => self
-                .cx
-                .p
-                .structs
-                .iter()
-                .find(|d| d.name == *name)
+            Ty::Named { name, args, .. } => declared(&self.cx.p.structs, name)
                 .map(|d| &d.drop)
-                .or_else(|| {
-                    self.cx
-                        .p
-                        .enums
-                        .iter()
-                        .find(|d| d.name == *name)
-                        .map(|d| &d.drop)
-                })
+                .or_else(|| declared(&self.cx.p.enums, name).map(|d| &d.drop))
                 .and_then(|d| d.clone())
                 .map(|f| (f, args.clone())),
             _ => None,

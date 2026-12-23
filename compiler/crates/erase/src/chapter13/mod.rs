@@ -41,6 +41,7 @@ pub use ty::RTy as RuntimeType;
 mod ty;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::intern::FxMap;
 
 use crate::{Error, ErrorKind, Program, Result};
@@ -392,9 +393,7 @@ pub(crate) const RECORD_DROP: &str = "$drop.record";
 pub(crate) const GLUE: &str = "$drop";
 
 pub(crate) fn trait_decl<'p>(cx: &Cx<'p>, r#trait: &str) -> Result<&'p c::TraitDecl> {
-    cx.p.traits
-        .iter()
-        .find(|d| d.name == r#trait)
+    declared(&cx.p.traits, r#trait)
         .ok_or_else(|| unsupported("a trait the program does not declare"))
 }
 
