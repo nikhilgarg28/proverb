@@ -907,8 +907,8 @@ no tree: node 408: a call the compiler could not resolve to a function
   "path": 0,
   "paths": [
     "runtime_models::first",
-    "std::logical::Model",
-    "runtime_models::Pair"
+    "runtime_models::Pair",
+    "std::logical::Model"
   ],
   "file": 26,
   "module": "runtime_models",
@@ -919,7 +919,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -928,7 +928,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -1040,7 +1040,7 @@ no tree: node 408: a call the compiler could not resolve to a function
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "move",
+              "mode": "copy",
               "place": {
                 "node": 472,
                 "ty": 3,
