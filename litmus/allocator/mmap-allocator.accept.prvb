@@ -20,7 +20,7 @@ use "sys/mman.h" {
 pub struct Pages;
 
 impl Fungible for Pages {
-    logic fn same(a: &Self, b: &Self) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 impl Allocator for Pages {
