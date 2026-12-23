@@ -3938,24 +3938,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            // Selection can pick a PlaceMut impl by its type arguments
-            // before replay discovers that the permission index differs.
-            // Check that evidence even when typed trees aren't requested.
-            let mutable_place = callee.name == "via_mut"
-                && self
-                    .cx
-                    .reader
-                    .std()
-                    .in_std(self.cx.reader.std().file(callee.file).module)
-                && proverb_resolve::lang_attr(
-                    self.cx.reader.node(callee.file, callee.node),
-                    self.cx.reader.text(callee.file),
-                )
-                .as_deref()
-                    == Some("mem.via_mut");
-            let keep_evidence = mutable_place
-                || self.cx.locals
-                || self.unfolds.iter().any(|(site, _)| site == node);
+            let keep_evidence = self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
             if let [goal] = required.as_slice()
                 && callee.trait_owner == Some(goal.interface)
                 && self
@@ -4074,19 +4057,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 _ => {}
-            }
-            if mutable_place
-                && call_impls.last().is_some_and(Option::is_none)
-                && !self.diags.iter().any(|(file, d)| {
-                    *file == self.file && !d.is_warning() && d.primary.span == span
-                })
-            {
-                self.report(Diagnostic::new(
-                    codes::GENERIC_REQUIREMENT,
-                    "`via_mut` requires a permission implementing `PlaceMut` at these indices",
-                    span,
-                    "exclusive access has not been established",
-                ).help("use `via` for a read, or rejoin both halves of a Heap grant before writing"));
             }
             // what the callee's bounds fix, `T: Tr<N = U>`, holds here
             for e in &callee.equalities {

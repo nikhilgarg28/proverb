@@ -1183,11 +1183,11 @@ pub enum MemOp {
     /// constants of the target, opaque to proofs (D167).
     SizeOf,
     AlignOf,
-    BirthEmpty,
-    RetireEmpty,
+    /// A fresh block of no bytes, and a fresh block from the system and
+    /// back. Giving a block to a Corp and taking it back have no run-time
+    /// part, so they are not operations.
+    FreshEmpty,
     ReserveSystem,
-    AdoptSystem,
-    ReleaseSystem,
     ReturnSystem,
 }
 
@@ -1891,8 +1891,6 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
-pub mod place_frame;
-pub mod place_laws;
 pub mod print;
 pub mod terms;
 pub mod tree;

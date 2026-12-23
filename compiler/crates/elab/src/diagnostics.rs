@@ -267,6 +267,16 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "another field depends on the field returned for exclusive access",
             "Return shared access, or update the dependent fields together.",
         ),
+        Some(Cause::DependentPart) => Failure::new(
+            313,
+            "another field depends on the field borrowed for exclusive access",
+            "Borrow the whole value, or update the dependent fields together.",
+        ),
+        Some(Cause::SealedOpen) => Failure::new(
+            313,
+            "a private field of this value depends on the field assigned",
+            "Change it through the functions of the module that declares its type.",
+        ),
         Some(Cause::OverlappingResults) => Failure::new(
             307,
             "an exclusive result overlaps another returned place",

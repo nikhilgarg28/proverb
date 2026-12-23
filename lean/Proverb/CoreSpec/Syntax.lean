@@ -406,15 +406,18 @@ the type argument `T`. Counts are of `T`s.
 - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
 - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
   `T`s to `b`;
-- `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-  c: &mut P) -> &mut T` yield the place at `p` (`place.via`).
+- `via<T>(p: Ptr<T>, c: &C) -> &T` and `via_mut<T>(p: Ptr<T>, c: &mut C)
+  -> &mut T` yield the place at `p` (`ptr.via`), for a claim `C` with no
+  run-time part.
 
 The core checks the runtime shape only; the contract is `foundation`'s
 declaration's, which the Lean machine model justifies. -/
 inductive MemOp where
   | load | take | store | copy | move | writeBytes | via | viaMut | offset | ptrCast
-  | birthEmpty | retireEmpty
-  | reserveSystem | adoptSystem | releaseSystem | returnSystem
+  /-- A fresh block of no bytes, and a fresh block from the system and
+  back. The block's claim is a sealed token; giving it to a Corp and
+  taking it back have no run-time part, so they are not operations. -/
+  | freshEmpty | reserveSystem | returnSystem
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
