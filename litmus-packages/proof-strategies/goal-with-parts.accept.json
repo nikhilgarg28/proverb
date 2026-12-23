@@ -7,9 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn by_order(g: Goal) -> Option<Proof> {\n    g.intro(|h| h.split(|yes| yes.linear(), |no| no.linear()))\n}\n\nlogic fn max_of_two(a: Nat, b: Nat)\n    -> @((a <= b ==> max(a, b) === b) && (b < a ==> max(a, b) === a))\n{\n    prove!(_) by |g: Goal| g.unfold(names!(max)).constructor(by_order, by_order)\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn by_order(g: Goal) -> Option<Proof> {\n    g.intro(|h| h.split(|yes| yes.linear(), |no| no.linear()))\n}\n\nlogic fn max_of_two(a: Nat, b: Nat)\n    -> @((a <= b ==> max(a, b) === b) && (b < a ==> max(a, b) === a))\n{\n    prove!(_) by |g: Goal| g.open(names!(max)).and(by_order, by_order)\n}\n"
   }
 }

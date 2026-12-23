@@ -8,13 +8,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof, Term};\n\nlogic fn open_the_head(g: Goal) -> Option<Proof> {\n    match g.want() {\n        Term::Name(s) => g.unfold(List::Cons(s, List::Nil)).linear(),\n        _other => Option::None,\n    }\n}\n"
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof, Term};\n\nlogic fn open_the_head(g: Goal) -> Option<Proof> {\n    match g.want() {\n        Term::Name(s) => g.open(List::Cons(s, List::Nil)).linear(),\n        _other => Option::None,\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "expected `Name`"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
   }
 }

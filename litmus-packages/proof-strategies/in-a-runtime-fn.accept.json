@@ -7,9 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nfn bigger(a: u32, b: u32) -> (r: u32)\n    gives(@(model!(r) === max(model!(a), model!(b))))\n{\n    if a <= b {\n        prove!(max(model!(a), model!(b)) === model!(b))\n            by |g: Goal| g.unfold(names!(max)).split(|yes| yes.linear(), |no| no.linear());\n        b\n    } else {\n        prove!(max(model!(a), model!(b)) === model!(a))\n            by |g: Goal| g.unfold(names!(max)).split(|yes| yes.linear(), |no| no.linear());\n        a\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nfn bigger(a: u32, b: u32) -> (r: u32)\n    gives(@(model!(r) === max(model!(a), model!(b))))\n{\n    if a <= b {\n        prove!(max(model!(a), model!(b)) === model!(b))\n            by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear());\n        b\n    } else {\n        prove!(max(model!(a), model!(b)) === model!(a))\n            by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear());\n        a\n    }\n}\n"
   }
 }

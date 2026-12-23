@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof, Term};\n\n/// Uses the newest fact, a `forall`, at 3.\nlogic fn at_three(g: Goal) -> Option<Proof> {\n    match g.facts() {\n        List::Nil => Option::None,\n        List::Cons(f, _older) => match f.specialize(Term::Number(3)) {\n            Option::Some(new) => g.have(new).trivial(),\n            Option::None => Option::None,\n        },\n    }\n}\n\nlogic fn zero_at_three(f: Nat -> Nat, h: @(forall |i: Nat| f(i) === 0)) -> @(f(3) === 0) {\n    prove!(_) by at_three\n}\n"
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof, Term};\n\n/// Uses the newest fact, a `forall`, at 3.\nlogic fn at_three(g: Goal) -> Option<Proof> {\n    match g.facts() {\n        List::Nil => Option::None,\n        List::Cons(f, _older) => match f.specialize(Term::Number(3)) {\n            Option::Some(new) => g.have(new).check(),\n            Option::None => Option::None,\n        },\n    }\n}\n\nlogic fn zero_at_three(f: Nat -> Nat, h: @(forall |i: Nat| f(i) === 0)) -> @(f(3) === 0) {\n    prove!(_) by at_three\n}\n"
   }
 }

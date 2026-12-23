@@ -7,9 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.unfold(names!(max)).simplify(names!(max)).rewrite_all().linear()\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.open(names!(max)).simplify(names!(max)).substitute().linear()\n}\n"
   }
 }

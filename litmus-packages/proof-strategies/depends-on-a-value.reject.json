@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn weaker(a: Nat, n: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| if decide!(n === 0) { g.linear() } else { g.trivial() }\n}\n"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn weaker(a: Nat, n: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| if decide!(n === 0) { g.linear() } else { g.check() }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

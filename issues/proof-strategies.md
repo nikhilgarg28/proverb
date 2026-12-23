@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
-- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.grind`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `syntax.lex.names`, `syntax.lex.contextual`, `logic.prove.procedure`
+- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `logic.prove.procedure`
 
 ## Question
 
@@ -20,11 +20,11 @@ strategies.
 | S3 | How much of `Goal` and `Proof` is public? | (a) their fields are private: steps make them, `g.want()` and `g.facts()` read a goal; (b) all fields and forms are public, as in the spike | (a): the compiler can change them, and a wrong proof can only come from a bug in a step. The cost: a strategy can do only what some step does |
 | S4 | May a strategy look inside a proposition? | (a) yes, by `match` on `Term`, with an arm for the forms not listed; (b) no, `Term` is closed and only steps look; (c) yes, and the list of forms never changes | (a) |
 | S5 | Where may definitions and lemmas be named? | (a) only at the proof, with `names!(..)`, and passed on as a parameter; (b) in any strategy, so that one can bring its own lemmas | (a): the proof shows all it depends on, and (b) can be added later |
-| S6 | Is the large search `grind` one of the steps? | (a) yes, with its order left open; (b) no | (a): 24 of the spike's 60 proofs use it |
+| S6 | Is the large search, `search`, one of the steps? | (a) yes, with its order left open; (b) no | (a): 24 of the spike's 60 proofs use it |
 | S7 | What does a strategy return? | (a) `Option<Proof>`; the compiler's error shows the goal that the last step was left with; (b) `Result<Proof, Stuck>`, so that a strategy can write the message | (a) |
 | S8 | May a crate run a strategy of another? | (a) yes: a crate's signature holds the bodies of its public logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only; (d) those that their author marks `open` (RFC 0063), with the bodies kept beside the signature | (b) now, and (d) once `open logic fn` is accepted. With (a), a change to a private helper would recheck every crate that uses the first one |
-| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `trivial`, `compute`, `linear`, `grind`, `unfold`, `simplify`, `simplify_facts`, `rewrite_all`; (b) only `trivial`, `compute`, `linear` and `grind`; (c) as few as possible, `grind` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
-| S10 | What are the steps called? | (a) as in Lean, except `linear`, `or_else`, `rewrite_all`, and `simplify` and `simplify_facts` in full; (b) plain words, as in the spike: `simplify`, `auto`, `open`, `cases`, `both`, `given`, `known` | (a): people and models know these names. The cost: `unfold` stops being a keyword, `rewrite` is taken so that step is `rw`, and a step is not always the same as its namesake |
+| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `check`, `compute`, `linear`, `search`, `open`, `simplify`, `learn`, `substitute`; (b) only `check`, `compute`, `linear` and `search`; (c) as few as possible, `search` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
+| S10 | What are the steps called? | (a) as in Lean, whatever the difference; (b) plain words, as in the spike: `auto`, `open`, `cases`, `both`, `given`, `known`; (c) as in Lean where a step does exactly the same, and otherwise a short imperative | (c), the owner's rule: `by_cases`, `intro`, `have`, `specialize` and `split` as in Lean; `simplify`, `learn`, `substitute`, `swap`, `open`, `search`, `check`, `and`, `linear`, `compute` and `or_else` |
 | S11 | Accept RFC 0101? | accept; reject | accept, once S1 to S10 are chosen |
 
 ## Fixed by the owner
@@ -57,8 +57,9 @@ search less once there is a library of steps. The draft leaves `_` as it is.
 
 Of that text the owner said: "Everything else about your proposal is okay -
 except maybe we should keep calling it simplify - all our names are
-imperatives." S1 to S10 are therefore chosen as recommended, and what Lean
-calls `simp` is `simplify` here. S11 stays open until the text has had its last review.
+imperatives." S1 to S10 were therefore chosen as recommended, and what Lean
+calls `simp` is `simplify` here. S11 stays open until the text has had its last
+review.
 
 The owner then asked to go through the choices one at a time, with examples and
 alternatives. The answers:
@@ -77,3 +78,9 @@ alternatives. The answers:
   does, and the recommendation changed from (a) to (d). The owner: "Yes we can take
   d but until that rfc lands we can stick with a more restrictive option say b".
 - S9 (a).
+- S10. "don't like long names like simplify facts and rewrite by facts", and "okay
+  with lean names asking as our fn does exactly the same thing. If its slightly
+  different we can do another name". That made (c), and gave most steps the names
+  in the table. `and` is the owner's. The owner found `finish` wrong for a step
+  that stands alone and suggested `claim`, which is the name of a type for
+  permission over memory (RFC 0107). It is `check`, to which the owner agreed.

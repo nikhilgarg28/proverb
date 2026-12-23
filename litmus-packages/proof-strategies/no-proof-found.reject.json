@@ -7,13 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_first(a: Nat, b: Nat) -> @(max(a, b) <= a) {\n    prove!(max(a, b) <= a) by |g: Goal| g.unfold(names!(max)).split(|yes| yes.linear(), |no| no.linear())\n}\n"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_first(a: Nat, b: Nat) -> @(max(a, b) <= a) {\n    prove!(max(a, b) <= a) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear())\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "the strategy found no proof"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
   }
 }
