@@ -146,8 +146,7 @@ impl PendingProp {
     /// The kernel's declaration, once nothing is left to find.
     pub(super) fn inductive(&self) -> R<Inductive> {
         let lower = |t: &c::TmTree| {
-            t_::lower_closed(t).or_else(|e| {
-                eprintln!("DBG {e} {t:?}");
+            t_::lower_closed(t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",
@@ -257,18 +256,9 @@ impl Whole {
         let mut rest = proof;
         for (left, right, dependent) in self.steps.iter().rev() {
             let (l, r) = (shift(left, by), shift(right, by));
-            let side = |f: &str| {
-                t_::apps(
-                    t_::c(f, &[]),
-                    [l.clone(), r.clone(), rest.clone()],
-                )
-            };
+            let side = |f: &str| t_::apps(t_::c(f, &[]), [l.clone(), r.clone(), rest.clone()]);
             let (a, b) = (side("And.left"), side("And.right"));
-            out.push(if *dependent {
-                t_::app(b, a.clone())
-            } else {
-                b
-            });
+            out.push(if *dependent { t_::app(b, a.clone()) } else { b });
             rest = a;
         }
         out.push(rest);
@@ -333,17 +323,11 @@ fn use_of<'t>(t: &'t c::TmTree, name: &str) -> Option<(Vec<&'t c::TmTree>, Vec<&
 }
 
 fn pis(under: &[c::TmTree], body: c::TmTree) -> c::TmTree {
-    under
-        .iter()
-        .rev()
-        .fold(body, |b, d| t_::pi(d.clone(), b))
+    under.iter().rev().fold(body, |b, d| t_::pi(d.clone(), b))
 }
 
 fn lams(under: &[c::TmTree], body: c::TmTree) -> c::TmTree {
-    under
-        .iter()
-        .rev()
-        .fold(body, |b, d| t_::lam(d.clone(), b))
+    under.iter().rev().fold(body, |b, d| t_::lam(d.clone(), b))
 }
 
 // ---- the declaration -----------------------------------------------------
@@ -668,6 +652,55 @@ impl<'a> Types<'a> {
         Ok(f)
     }
 
+    /// A proof of the declared proposition `found` where one of `due`, another,
+    /// is due.
+    pub(super) fn other_proposition(
+        &self,
+        node: t::NodeId,
+        found: &str,
+        due: &str,
+    ) -> super::Unsupported {
+        let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
+        super::Unsupported {
+            node,
+            file: None,
+            construct: "a proof of another proposition".into(),
+            diagnostic: Some(super::SourceError {
+                file: self.d.file,
+                code: proverb_types::codes::MISMATCH.0,
+                message: super::SourceMessage::Text(
+                    format!(
+                        "this proves `{}`, and a proof of `{}` is due",
+                        short(found),
+                        short(due)
+                    )
+                    .into(),
+                ),
+                help: "Build the proof from a way to prove the proposition that is due.".into(),
+            }),
+            internal: false,
+        }
+    }
+
+    /// The expression the body of the lemma `f` gives its proof by.
+    pub(super) fn proof_result(&self, f: &t::FnDecl) -> Option<t::NodeId> {
+        let body = f.body.as_ref()?;
+        let proof = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
+        Some(body.tail.as_ref().filter(|_| proof)?.node)
+    }
+
+    /// The name of the declared proposition `p` is, if it is one.
+    pub(super) fn declared<'p>(&self, p: &'p c::TmTree) -> Option<&'p str> {
+        let mut head = p;
+        while let c::TmTree::App { f, .. } = head {
+            head = f;
+        }
+        match head {
+            c::TmTree::Const { name, .. } => self.env.prop_named(name).map(|_| name.as_str()),
+            _ => None,
+        }
+    }
+
     /// `exists |x: T, ..| p` is `Exists<T>(|x: T| ..)`
     /// (`logic.prop.exists`).
     pub(super) fn exists(
@@ -717,27 +750,7 @@ impl<'a> Types<'a> {
         };
         let path = self.d.path_of(prop);
         if self.env.bound.get(path).map_or(path, |b| b) != of.info.name {
-            let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
-            return Err(super::Unsupported {
-                node: e.node,
-                file: None,
-                construct: "a proof of another proposition".into(),
-                diagnostic: Some(super::SourceError {
-                    file: self.d.file,
-                    code: proverb_types::codes::MISMATCH.0,
-                    message: super::SourceMessage::Text(
-                        format!(
-                            "this proves `{}`, and a proof of `{}` is due",
-                            short(path),
-                            short(&of.info.name)
-                        )
-                        .into(),
-                    ),
-                    help: "Build the proof from a way to prove the proposition that is due."
-                        .into(),
-                }),
-                internal: false,
-            });
+            return Err(self.other_proposition(e.node, path, &of.info.name));
         }
         let Some((k, a)) = of
             .info
@@ -900,7 +913,10 @@ impl<'a> Types<'a> {
         if of.info.name == OR {
             return Ok(t_::apps(
                 t_::c("Or.elim", &[]),
-                of.args.into_iter().chain([goal.clone(), proof]).chain(minors),
+                of.args
+                    .into_iter()
+                    .chain([goal.clone(), proof])
+                    .chain(minors),
             ));
         }
         let fixed = of.info.fixed;
@@ -924,10 +940,7 @@ impl<'a> Types<'a> {
                 let [cases, ..] = derived_names(&of.info.name);
                 t_::apps(
                     t_::c(&cases, &[]),
-                    of.all()
-                        .chain([goal.clone()])
-                        .chain(minors)
-                        .chain([proof]),
+                    of.all().chain([goal.clone()]).chain(minors).chain([proof]),
                 )
             }
         })
@@ -1010,7 +1023,11 @@ impl<'a> Types<'a> {
             let applied = |f: &str| {
                 t_::apps(
                     t_::c(f, &[]),
-                    first.iter().cloned().chain([motive.clone()]).chain(rest.iter().cloned()),
+                    first
+                        .iter()
+                        .cloned()
+                        .chain([motive.clone()])
+                        .chain(rest.iter().cloned()),
                 )
             };
             let with_ty = pis(&under, applied(&with_name));
@@ -1518,10 +1535,7 @@ impl Family {
     }
 
     fn at(&self, indices: impl IntoIterator<Item = c::TmTree>) -> c::TmTree {
-        t_::apps(
-            t_::c(&self.name, &[]),
-            vars(&self.params).chain(indices),
-        )
+        t_::apps(t_::c(&self.name, &[]), vars(&self.params).chain(indices))
     }
 
     /// `Π`-types of a constructor over the parameters' and indices' names.
@@ -1588,7 +1602,10 @@ fn cases(r: &Family) -> Option<Definition> {
                 })
                 .collect::<Option<_>>()?;
             let body = t_::apps(var(&format!("$a{k}")), vars(&f.fields));
-            fun(&r.indices, fun(&f.fields, fun(&results, fun(&arms, body)?)?)?)
+            fun(
+                &r.indices,
+                fun(&f.fields, fun(&results, fun(&arms, body)?)?)?,
+            )
         })
         .collect::<Option<Vec<_>>>()?;
     let value = t_::apps(
@@ -1625,9 +1642,7 @@ fn indices_at(r: &Family, at: &[c::TmTree]) -> Vec<(String, c::TmTree)> {
 /// What stands beside the declared proposition `i` in Core: definitions,
 /// and for one that refers to itself the declaration `R.$with`, which the
 /// definitions after the first use. None where one of them does not lower.
-pub(super) fn derived(
-    i: &Inductive,
-) -> Option<(Definition, Option<(Inductive, Vec<Definition>)>)> {
+pub(super) fn derived(i: &Inductive) -> Option<(Definition, Option<(Inductive, Vec<Definition>)>)> {
     let r = Family::new(i);
     let own_cases = cases(&r)?;
     let fields: Vec<Fields> = r
@@ -1762,9 +1777,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
             let results: Tele = f
                 .own
                 .iter()
-                .map(|(j, under, at)| {
-                    Some((format!("$r{j}"), all(under, with_at(at.clone()))?))
-                })
+                .map(|(j, under, at)| Some((format!("$r{j}"), all(under, with_at(at.clone()))?)))
                 .collect::<Option<_>>()?;
             let mut args = vec![];
             for (j, (x, _)) in f.fields.iter().enumerate() {

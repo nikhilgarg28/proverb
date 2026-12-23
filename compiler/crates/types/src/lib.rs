@@ -698,7 +698,14 @@ fn run(
                 );
             }
             Job::Struct(id) if sigs.props.contains_key(&id) => {
-                return (check::props::check_prop(&cx, id), None, None, None, None, None);
+                return (
+                    check::props::check_prop(&cx, id),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
             }
             Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None, None),
         };

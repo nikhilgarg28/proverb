@@ -262,6 +262,9 @@ struct Missing<'w> {
     /// a name of this text that a condition of an enclosing `if` chain
     /// binds for one branch only (`ops.match.if-let`, `ops.match.named`)
     branch: Option<Span>,
+    /// the proof of a later operand of the condition the use is in
+    /// (`logic.facts.flow.named`)
+    later: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -289,6 +292,9 @@ struct R<'w> {
     /// the names the conditions of the enclosing `if` and `while` chains
     /// bind, each for its own branch
     branch_names: Vec<(&'w str, Span)>,
+    /// the names on the operands after the one being resolved, of each
+    /// condition it is in (`logic.facts.flow.named`)
+    later_names: Vec<(&'w str, Span)>,
     /// The names one condition binds so far, `if h:` and `(h: c)` alike,
     /// from where the condition began (`logic.facts.flow.named`)
     condition_names: Vec<(&'w str, Span)>,
@@ -612,6 +618,7 @@ impl<'w> R<'w> {
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),
+            later_names: Vec::new(),
             condition_names: Vec::new(),
             condition_start: None,
             uses: Vec::new(),
@@ -1637,12 +1644,19 @@ impl<'w> R<'w> {
                         .rev()
                         .find(|(n, _)| *n == text)
                         .map(|(_, s)| *s);
+                    let later = self
+                        .later_names
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| *n == text)
+                        .map(|(_, s)| *s);
                     self.missing.push(Missing {
                         name: text,
                         spans: vec![name.span()],
                         near,
                         gone,
                         branch,
+                        later,
                     });
                 }
             }
@@ -1663,6 +1677,19 @@ impl<'w> R<'w> {
                 })
             {
                 self.glob_names.push((glob, m.name.to_string()));
+                continue;
+            }
+            if let Some(later) = m.later {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNRESOLVED,
+                        format!("`{}` is not known here: it names a later part", m.name),
+                        m.spans[0],
+                        "not known here",
+                    )
+                    .also(later, "named here")
+                    .note("a name on a part of a condition is a proof for the parts after it"),
+                );
                 continue;
             }
             if let Some(bound) = m.branch {
@@ -2530,7 +2557,19 @@ impl<'w> R<'w> {
         };
         let mut named = Vec::new();
         let last = operands.len().saturating_sub(1);
+        // the names of the operands not yet reached, the nearest last
+        let outer = self.later_names.len();
+        let later = operands
+            .iter()
+            .rev()
+            .filter(|o| o.kind() == Kind::NamedCond)
+            .filter_map(|o| o.child(Kind::Ident));
+        let later: Vec<_> = later.map(|h| (self.text(h), h.span())).collect();
+        self.later_names.extend(later);
         for (i, &o) in operands.iter().enumerate() {
+            if o.kind() == Kind::NamedCond && o.child(Kind::Ident).is_some() {
+                self.later_names.pop();
+            }
             if o.kind() != Kind::NamedCond {
                 self.walk(o);
                 continue;
@@ -2545,6 +2584,7 @@ impl<'w> R<'w> {
                 _ => self.misplaced_name(o, i < last),
             }
         }
+        self.later_names.truncate(outer);
         self.end_condition(group);
         // the names end with the chain; a `let` link's names do not
         for h in named {

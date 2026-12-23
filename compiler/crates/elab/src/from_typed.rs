@@ -1291,6 +1291,9 @@ pub struct LogicDef {
     pub holes: Vec<holes::Hole>,
     #[serde(skip)]
     proof_sites: ProofSites,
+    /// The expression a lemma's body gives its proof by.
+    #[serde(skip)]
+    proof_result: Option<t::NodeId>,
     #[serde(skip)]
     adapter: Option<Box<(c::TmTree, c::TmTree)>>,
     /// A fn with a measure: `value` is its functional, `f.body`
@@ -2426,17 +2429,19 @@ impl FnOrigins {
 
     /// Point at the submitted proof without guessing which premise was missing.
     pub fn rejected_proof(&self) -> Option<(SourceError, t::NodeId)> {
-        Some((
-            SourceError {
-                file: self.file,
-                code: 312,
-                message: SourceMessage::Plain(
-                    "this proof could not be checked against the declared result",
-                ),
-                help: "Check that the proof establishes the proposition in the return type.".into(),
-            },
-            self.proof_result?,
-        ))
+        Some((rejected_result(self.file), self.proof_result?))
+    }
+}
+
+/// A lemma's body proves another proposition than its result's.
+fn rejected_result(file: u32) -> SourceError {
+    SourceError {
+        file,
+        code: 312,
+        message: SourceMessage::Plain(
+            "this proof could not be checked against the declared result",
+        ),
+        help: "Check that the proof establishes the proposition in the return type.".into(),
     }
 }
 
@@ -2563,12 +2568,7 @@ pub(crate) fn elaborate_program_over(
                     opaque_body: true,
                 });
             }
-            let proof_result = f
-                .body
-                .as_ref()
-                .and_then(|body| body.tail.as_deref())
-                .filter(|_| matches!(d.ty(f.ret), t::Ty::Proof(_)))
-                .map(|tail| tail.node);
+            let proof_result = def.proof_result;
             let logical_bindings: Vec<_> = f
                 .body
                 .iter()
@@ -2771,11 +2771,9 @@ fn uses_definitions(
 ) {
     let mut late = vec![];
     loop {
-        let (uses, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| {
-            inductive_constants(i)
-                .iter()
-                .any(|u| defined.contains(*u))
-        });
+        let (uses, rest): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|i| inductive_constants(i).iter().any(|u| defined.contains(*u)));
         items = rest;
         if uses.is_empty() {
             return (items, late);
@@ -3263,6 +3261,19 @@ fn not_admitted(
         };
     }
 
+    if let Some((file, _)) = at
+        && why.ends_with(proverb_core::proof_kernel::WRONG_VALUE)
+        && let Some(node) = env.logic_fns.get(&name).and_then(|def| def.proof_result)
+    {
+        return Unsupported {
+            node,
+            construct: "a proof".into(),
+            internal: false,
+            file: Some(file),
+            diagnostic: Some(rejected_result(file)),
+        };
+    }
+
     // The typer checks every logical type but a proof's proposition, so
     // a proof of another proposition in a definition from source is the
     // program's error (`logic.prop`).
@@ -3381,8 +3392,7 @@ fn logical_cycles(
                 .map(move |x| (x, first_proposition + i))
         })
         .collect();
-    let mut index: BTreeMap<&str, usize> =
-        defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
+    let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
     let edges: Vec<Vec<usize>> = defs
         .iter()

@@ -664,6 +664,9 @@ struct Fcx<'c, 'r> {
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// the types of the parameters written without one of each proof closure
+    /// being checked (`logic.prop.forall`)
+    hypotheses: Vec<Ty>,
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
@@ -1005,6 +1008,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_defaults: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
             by_operands: false,
@@ -4811,6 +4815,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the logical checker's to find, from where the proof stands; a
     /// parameter not written with its type takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
             .into_iter()
@@ -4819,7 +4824,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => self.lower(t),
-                None => self.fresh(VarKind::Any),
+                None => {
+                    let ty = self.fresh(VarKind::Any);
+                    self.hypotheses.push(ty);
+                    ty
+                }
             };
             if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
                 self.pattern(pat, ty, Mode::Val);
@@ -4836,6 +4845,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(body, Some(&exp));
         }
+        self.hypotheses.truncate(outer);
         proof
     }
 
@@ -6352,8 +6362,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let was = self.contract_call.replace((e.index(), n));
                     let t = self.check(e, None);
                     self.contract_call = was;
-                    if let Some((_, target, types)) =
-                            self.calls.last().filter(|c| c.0 == e.index())
+                    if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
                         if !signature.needs.is_empty() {
@@ -8121,15 +8130,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
         let t = self.check(callee, None);
+        // a parameter of a proof closure, written without its type, is a
+        // hypothesis where it is applied: a function would need its type
+        if self.logic
+            && matches!(self.kind(t), Kind::Var(_))
+            && self
+                .hypotheses
+                .iter()
+                .any(|&h| self.shallow(h) == self.shallow(t))
+        {
+            let proof = self.mk(Kind::Proof);
+            self.unify(t, proof);
+        }
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
-        if self.tys.kind(t) == Kind::Proof {
+        if self.kind(t) == Kind::Proof {
             // each argument is a term, its type as found: a number nothing
             // fixes is a `Nat` (`types.logical`)
-            // `_` is a proof, of a premise (`logic.hole`)
+            // `_` is a proof, of a premise (`logic.hole`), and so is a
+            // closure that is no function of the logic
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                if a.kind() == K::Hole {
+                if a.kind() == K::Hole || proves(*a) {
                     let proof = self.mk(Kind::Proof);
                     let exp = Exp {
                         ty: proof,
@@ -13446,4 +13468,20 @@ fn unparen(mut e: Node<'_>) -> Node<'_> {
         e = inner;
     }
     e
+}
+
+/// Whether the closure `n`, where nothing says what is expected, is a proof
+/// of a `forall` or an implication: a function of the logic there has each
+/// parameter written with its type, and takes no proof.
+fn proves(n: Node<'_>) -> bool {
+    n.kind() == K::ClosureExpr
+        && n.child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+            .any(|p| {
+                p.children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .is_none_or(|t| t.kind() == K::ProofType)
+            })
 }

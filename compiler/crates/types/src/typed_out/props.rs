@@ -118,10 +118,9 @@ impl<'a> Emit<'a> {
     fn arm_named(&self, n: Node<'a>) -> Option<(ItemId, &'a ArmSig)> {
         let sigs = self.sigs;
         match self.variant_def(n) {
-            Some(Def::Variant(id, i)) => Some((
-                id,
-                sigs.props.get(&id)?.arms.as_ref()?.get(i as usize)?,
-            )),
+            Some(Def::Variant(id, i)) => {
+                Some((id, sigs.props.get(&id)?.arms.as_ref()?.get(i as usize)?))
+            }
             _ => None,
         }
     }

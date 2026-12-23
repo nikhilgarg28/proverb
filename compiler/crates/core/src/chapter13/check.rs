@@ -6789,12 +6789,7 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     let prop = || TT::Sort { u: 0 };
     let over = |body| lower_closed(&pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
-    let side = |i| {
-        pi(
-            bound(i),
-            apps(c("Or", &[]), [bound(2), bound(1)]),
-        )
-    };
+    let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
     let [left, right] = &d.ctors[..] else {
         return false;
     };

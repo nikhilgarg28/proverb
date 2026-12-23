@@ -240,7 +240,10 @@ impl<'r> Fcx<'_, 'r> {
         let what = format!("the arm `{}::{}`", item.name, arm.name);
         let decl = Some((item.file, arm.span));
         // `@ h` names a proof
-        if let Some(h) = n.children().skip_while(|c| c.kind() != K::At).find(|c| c.kind() == K::Ident)
+        if let Some(h) = n
+            .children()
+            .skip_while(|c| c.kind() != K::At)
+            .find(|c| c.kind() == K::Ident)
             && let Some(Def::Local(l)) = self.cx.reader.def(self.file, h.index())
             && let Some(found) = self.locals.get(&l.decl).map(|l| l.ty)
         {
@@ -289,7 +292,9 @@ impl<'r> Fcx<'_, 'r> {
                 at,
                 format!("{given} {noun}s"),
             )
-            .note("the parts of an arm are the operands of the chain of `&&` that ends its condition")
+            .note(
+                "the parts of an arm are the operands of the chain of `&&` that ends its condition",
+            )
             .help(help),
         );
     }
@@ -337,10 +342,7 @@ impl<'r> Fcx<'_, 'r> {
                 let of = &self.cx.reader.item(of).name;
                 self.report(Diagnostic::new(
                     codes::MISMATCH,
-                    format!(
-                        "an arm of `{}`, where the proof is of `{of}`",
-                        item.name
-                    ),
+                    format!("an arm of `{}`, where the proof is of `{of}`", item.name),
                     p.span(),
                     format!("not an arm of `{of}`"),
                 ));
@@ -361,7 +363,11 @@ impl<'r> Fcx<'_, 'r> {
                     item.name,
                     declared.name,
                     declared.witnesses.len(),
-                    if declared.witnesses.len() == 1 { "" } else { "es" },
+                    if declared.witnesses.len() == 1 {
+                        ""
+                    } else {
+                        "es"
+                    },
                     subs.len()
                 ),
                 arm.span(),
@@ -460,7 +466,11 @@ impl<'r> Fcx<'_, 'r> {
             .filter(|(i, _)| !seen.contains(i))
             .map(|(_, a)| format!("{name}::{}", a.name))
             .collect();
-        self.missing_arms(n.children().next().map_or(n.span(), |m| m.span()), name, &missing);
+        self.missing_arms(
+            n.children().next().map_or(n.span(), |m| m.span()),
+            name,
+            &missing,
+        );
     }
 
     /// Whether the pattern `p` takes a proof apart.
@@ -640,7 +650,9 @@ impl<'r> Fcx<'_, 'r> {
             K::IfExpr => ("in an `if`".to_string(), "write an arm for each branch"),
             K::MatchExpr => ("in a `match`".to_string(), "write an arm for each case"),
             K::CallExpr | K::MethodCall => {
-                let f = callee.and_then(last_segment).map_or("a call", |t| t.text(self.text));
+                let f = callee
+                    .and_then(last_segment)
+                    .map_or("a call", |t| t.text(self.text));
                 (
                     format!("in an argument of `{f}`"),
                     "write the condition out as a part of its own",

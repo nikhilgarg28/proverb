@@ -4273,7 +4273,11 @@ fn merge(
                 v += 1;
             }
             while let Some((_, prop)) = props.get_mut(q).filter(|(id, _)| file_of(*id) == file) {
-                let witnesses = prop.arms.iter_mut().flatten().flat_map(|a| &mut a.witnesses);
+                let witnesses = prop
+                    .arms
+                    .iter_mut()
+                    .flatten()
+                    .flat_map(|a| &mut a.witnesses);
                 for index in prop.params.iter_mut().chain(witnesses) {
                     index.ty = mv(index.ty);
                 }

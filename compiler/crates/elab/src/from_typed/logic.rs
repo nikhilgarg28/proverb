@@ -416,10 +416,7 @@ impl<'s> Scope<'s> {
             Some((_, d, p)) if d > depth => (d, p),
             _ => (depth, ty),
         };
-        Some(super::holes::shift(
-            ty,
-            (self.binders.len() - depth) as u32,
-        ))
+        Some(super::holes::shift(ty, (self.binders.len() - depth) as u32))
     }
 
     /// The binder of local `x` where a term stands.
@@ -524,7 +521,11 @@ impl<'s> Scope<'s> {
         self.binders.truncate(n);
     }
 
-    pub(super) fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(super) fn under<T>(
+        &mut self,
+        b: Option<t::LocalId>,
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<T> {
         self.binders.push(b);
         let outer = std::mem::take(&mut self.openings);
         let r = f(self);
@@ -1549,10 +1550,7 @@ impl Types<'_> {
             t::Ty::Proof(p) if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) => {
                 self.stated_or_term(*p, s)
             }
-            _ => unsupported(
-                e.node,
-                "a proof built where its proposition is not known",
-            ),
+            _ => unsupported(e.node, "a proof built where its proposition is not known"),
         }
     }
 
@@ -3144,6 +3142,13 @@ impl Types<'_> {
             K::Local(x) if s.is_component(*x) && !self.logical_value(e.ty) => self.model(e, s),
             K::Local(x) => {
                 if let Some(v) = s.local_at(*x) {
+                    if let Some(due) = goal.as_ref().and_then(|g| self.declared(g))
+                        && let Ok(known) = self.proof_type(e, &v, s)
+                        && let Some(found) = self.declared(&known)
+                        && found != due
+                    {
+                        return Err(self.other_proposition(e.node, found, due));
+                    }
                     return Ok(v);
                 }
                 if s.logical.contains(x) {
@@ -3713,12 +3718,7 @@ impl Types<'_> {
 
     /// A proof of `due` left to the search, compared along the rewrites in
     /// force (`logic.rewrite.compare`).
-    pub(super) fn found_at(
-        &self,
-        node: t::NodeId,
-        due: &c::TmTree,
-        s: &mut Scope,
-    ) -> R<c::TmTree> {
+    pub(super) fn found_at(&self, node: t::NodeId, due: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         let goal = self.rewritten(node, due.clone(), s)?;
         let found = self.hole(node, goal, "", s)?;
         self.along_rewrites(node, found, None, due, s)
@@ -3824,7 +3824,13 @@ impl Types<'_> {
     /// A proof of `goal` for the search to find where it stands, in a
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
-    pub(super) fn hole(&self, node: t::NodeId, goal: c::TmTree, callee: &str, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn hole(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
             return Ok(proof);
         }
@@ -4676,7 +4682,7 @@ impl Types<'_> {
         // A quantified value already has a checked carrier, even when
         // the body ignores it. Never replace that type with the goal's.
         // A parameter nothing types has the binder's type.
-        if matches!(self.d.ty(*ty), t::Ty::Infer) {
+        if matches!(self.d.ty(*ty), t::Ty::Infer | t::Ty::Proof(_)) {
             s.inferred.push((*x, s.binders.len(), (*domain).clone()));
             let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s));
             s.inferred.pop();
@@ -4685,42 +4691,39 @@ impl Types<'_> {
                 body: Box::new(inner?),
             });
         }
-        if !matches!(self.d.ty(*ty), t::Ty::Proof(_)) {
-            let at = self.d_fn_local(node, *x)?.node;
-            let actual = self.logical_type(at, *ty)?;
-            if actual != *domain {
-                let help = match (&*domain, &actual) {
-                    (
-                        c::TmTree::Const { name: expected, .. },
-                        c::TmTree::Const { name: found, .. },
-                    ) if expected != found => {
-                        let spelling = |name: &str| match name {
-                            "Bool" => "bool".to_string(),
-                            other => other.to_string(),
-                        };
-                        format!(
-                            "The proposition binds a value of type `{}`, but this parameter has type `{}`. Use the type in the proposition.",
-                            spelling(expected),
-                            spelling(found)
-                        )
-                    }
-                    _ => "Use the same parameter type as in the proposition being proved.".into(),
-                };
-                return Err(super::Unsupported {
-                    node: at,
-                    file: None,
-                    construct: "a mismatched proof parameter".into(),
-                    diagnostic: Some(super::SourceError {
-                        file: self.d.file,
-                        code: proverb_types::codes::MISMATCH.0,
-                        message: super::SourceMessage::Plain(
-                            "this parameter's type does not match the proposition",
-                        ),
-                        help,
-                    }),
-                    internal: false,
-                });
-            }
+        let at = self.d_fn_local(node, *x)?.node;
+        let actual = self.logical_type(at, *ty)?;
+        if actual != *domain {
+            let help = match (&*domain, &actual) {
+                (c::TmTree::Const { name: expected, .. }, c::TmTree::Const { name: found, .. })
+                    if expected != found =>
+                {
+                    let spelling = |name: &str| match name {
+                        "Bool" => "bool".to_string(),
+                        other => other.to_string(),
+                    };
+                    format!(
+                        "The proposition binds a value of type `{}`, but this parameter has type `{}`. Use the type in the proposition.",
+                        spelling(expected),
+                        spelling(found)
+                    )
+                }
+                _ => "Use the same parameter type as in the proposition being proved.".into(),
+            };
+            return Err(super::Unsupported {
+                node: at,
+                file: None,
+                construct: "a mismatched proof parameter".into(),
+                diagnostic: Some(super::SourceError {
+                    file: self.d.file,
+                    code: proverb_types::codes::MISMATCH.0,
+                    message: super::SourceMessage::Plain(
+                        "this parameter's type does not match the proposition",
+                    ),
+                    help,
+                }),
+                internal: false,
+            });
         }
         let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s))?;
         Ok(c::TmTree::Lam {
@@ -6035,8 +6038,7 @@ impl Types<'_> {
                 &prop,
                 goal,
                 &mut |name| {
-                    matches!(&pat.kind, t::PatKind::Proof { arm, .. } if arm == name)
-                        .then_some(pat)
+                    matches!(&pat.kind, t::PatKind::Proof { arm, .. } if arm == name).then_some(pat)
                 },
                 &mut |_, due, s| self.logic_stmts(rest, tail, Some(&due), s),
                 s,
@@ -6694,6 +6696,7 @@ impl Types<'_> {
         }
         Ok(super::LogicDef {
             proof_sites,
+            proof_result: self.proof_result(f),
             adapter,
             ty,
             value,
