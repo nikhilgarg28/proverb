@@ -30,6 +30,7 @@ when it is out of date.
 | [PROVISIONAL (agent): seven Chapter 13 acceptances that legacy rejected stay accepted: 0d1d08/1cdf3e/aa1480 (a snapshot carries its type's range), c8811d (legacy implementation limit), 30f34a (`_` arm does not read a moved place), 9b83fb (a Copy payload is copied through `&`), 471c47 (constructed receiver is not a cycle)](chapter13-acceptances-kept.md) | 2026-12-17 19:13Z | ch03 `values.match.move`, ch05, ch17 | D125 |
 | [Charter/Asset/Deed/Stake vocabulary; `perm X(..)`; a perm is always logical](charter-asset-deed-stake-vocabulary.md) | 2026-12-08 | ch08 | D7 |
 | [Slice accessors prove their observations from a checked element projection](checked-element-projection.md) | 2026-12-21 | ops.index, types.slice | — |
+| [A proof or definition splits on a proposition with no decider by a word of its own, `classical!(P)`, which rests on one axiom and never computes](classical-is-a-word-of-its-own.md) | 2026-12-23 11:21Z | `logic.classical`, `logic.decide.computes` (RFC 0113, D2) | — |
 | [Closure-typed parameters guarantee immediate use and generic values may escape](closure-parameter-escape.md) | 2026-12-21 | fn.closure.second-class, fn.capture.storage | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
@@ -47,6 +48,8 @@ when it is out of date.
 | [Library Corps supply their own interpretation of machine memory and prove each access against it (expressiveness over a fixed base points-to)](corps-interpret-machine-memory.md) | 2026-12-16 10:33Z | `corp.trait` | D148 |
 | [A range written as the whole of an array has the array's own contents in Core, though a contract about `a[0..hi]` called with the full length then needs a proof step](covering-range-has-array-contents.md) | 2026-12-23 15:17Z | `core.check.element`, `core.check.call.part`, `core.check.alias` | — |
 | [Decision 1: `decide!(n === 0)` in a logical `if`](decide-in-logical-if.md) | 2026-12-15 19:05Z | ch05 | D86 |
+| [A logic fn that returns `Prop` declares its decider with an attribute, `#[decidable]` or `#[decidable(proof)]`, not with an `impl`](decider-is-an-attribute-on-the-fn.md) | 2026-12-23 11:09Z | `logic.decide.fn`, `logic.decide.fn.proof` (RFC 0113, D1) | — |
+| [`decide!` follows what Lean does: a proposition needs a decider, and types and fns declare theirs](deciding-follows-lean.md) | 2026-12-23 10:23Z | `logic.decide`, `logic.decide.decider`, `gen.std.decidable-eq` (RFC 0113) | — |
 | [The generated decision index is committed and sorted by slug, so decisions added on two branches land at different places in it](decision-index-sorted-by-slug.md) | 2026-12-18 20:57Z | process (AGENTS.md rule 10) | — |
 | [A declared proposition with arms is an inductive family in `Prop` in the kernels](declared-propositions-are-kernel-families.md) | 2026-12-13 02:25Z | core.decl.prop | — |
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |

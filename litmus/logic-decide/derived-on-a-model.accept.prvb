@@ -1,0 +1,11 @@
+//~ question: Does the derive on a run-time type give its model a decider, also when it is generic?
+//~ spec: gen.derive.decidable-eq
+//~ rfc: 0113
+use std::logical::{DecidableEq, ModelOf};
+
+#[derive(Model(derive(DecidableEq)))]
+struct Tagged<T> { value: T, tag: u32 }
+
+logic fn same_tagged(a: ModelOf<Tagged<u32>>, b: ModelOf<Tagged<u32>>) -> bool { decide!(a === b) }
+
+fn main() {}
