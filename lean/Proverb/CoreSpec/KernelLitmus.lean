@@ -2351,7 +2351,13 @@ def logicalResultCases : List Case := [
   ⟨"open a record with an extra index", freshMainSig, openTag [.nat 7, .nat 8], "core.check.unpack"⟩,
   ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
-    "core.check.assign"⟩]
+    "core.check.assign"⟩,
+  -- `fn unit() -> () gives(result === ()) { let u: () = (); u }`
+  ⟨"a unit built from no elements is the unit value",
+    { params := [], ret := .owned (.tuple []),
+      gives := [("h", .ty (eq unitTy (v "result") (c "PUnit.unit" [1])))] },
+    .var "u" (.tuple []) (.assign (loc "u") (.tuple [] (some (.tuple [])))
+      (.ret (.copy (loc "u")) [.term (apps (c "Eq.refl" [1]) [unitTy, c "PUnit.unit" [1]])])), "ok"⟩]
 
 /-- A scope returns a tag indexed by the new key with a pin, and a fact
 (RFC 0080 D8): the pin, field `1` of the result, stays held by `&` until
@@ -2383,9 +2389,13 @@ def scopeCases : List TraitCase :=
   let finish (g : String) (idx : KTm) (q := pinned) : S :=
     .var "out" .bool (.assign (loc "out") (exitOf g idx q) release)
   let endCall := finish "begin_exit" (v "key")
+  let copyCall : S := .var "out" .bool (.assign (loc "out")
+    (.call { callee := .fn "begin_exit", indices := [v "key"] }
+      [.shr (loc "held"), .val (.copy pinned)] [] ["done"] []) release)
   let case_ (name : String) (rest : S) (expect : String)
-      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) (scope := some "Scope") : TraitCase :=
-    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool }, structs := [pinDecl],
+      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) (scope := some "Scope")
+      (copy := false) : TraitCase :=
+    { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool }, structs := [{ pinDecl with copy }],
       traits := [scopeTrait], impls := [flagImpl, scopeImpl], scopeTrait := scope,
       fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
         ("other_exit", exitSig), ("consume", exitSig)],
@@ -2403,6 +2413,9 @@ def scopeCases : List TraitCase :=
     case_ "enter omits a binding" endCall "core.check.call" exitSig [],
     case_ "the exit moves another part of the result" (finish "begin_exit" (v "key") (.field (loc "tag") "0"))
       "core.check.enter.pinned",
+    case_ "a pinned value of a Copy type is copied to the exit" copyCall "ok" (copy := true),
+    case_ "a pinned value of a Copy type is moved to the exit" endCall "core.check.move" (copy := true),
+    case_ "a pinned value that is not Copy is copied to the exit" copyCall "core.check.copy",
     case_ "the pinned place is moved before the exit"
       (.var "lost" pinTy (.assign (loc "lost") (.use (.move pinned)) endCall)) "core.check.hold",
     case_ "the pinned place is not a part of the result" endCall "core.check.enter" (pin := loc "x"),
@@ -2411,6 +2424,66 @@ def scopeCases : List TraitCase :=
       (.var "early" .bool (.join "j" [] [] endCall
         (.assign (loc "early") (exitOf "begin_exit" (v "key") pinned) (.jump "j" []))))
       "core.check.hold.exit" ]
+
+/-- An implementation's function may name its logical parameters and results
+otherwise than the trait's member, which the types it takes and returns
+name (`core.check.trait`). What an implementation or a call puts in for
+`Self` keeps its own names: it is never taken for one the member binds. -/
+def signatureNameCases : List TraitCase :=
+  let tag (k : KTm) : Ty := .named "Tag" [] [k]
+  let sig (recv : Ty) (n : String) (taken : KTm := v n) (r := "r") (given : KTm := v r) (results := 1) : Sig :=
+    { params := [("x", .shr, recv), ("p", .val, tag taken)], generic := [(n, .ty (c "Nat"))]
+      ret := .owned (tag given), gives := [(r, .ty (c "Nat"))], results }
+  let issue : TraitDecl :=
+    { name := "Issue", interface := .lam (.sort 1) boolTy, members := [("swap", sig (.param "Self") "k")] }
+  let case_ (name : String) (f : Sig) (expect : String) (term : KTm := v "j") : TraitCase :=
+    { name, sig := concreteSig, traits := [issue]
+      impls := [flagImpl, { ty := .bool, trait := "Issue", witness := star, members := [("swap", "bool_swap")] }]
+      fns := [("pair_get", pairGetSig), ("bool_swap", f)]
+      bodies := [("bool_swap", .ret (.move (loc "p")) [.term term])]
+      body := getOf pair "p", expect }
+  -- `trait Keep { keep<n>(x: &Self, p: Tag<n>) -> Tag<n> }`, for `Tag<n>`
+  let keep (recv : Ty) (lead : List String) (n : String) (given : KTm := v n) : Sig :=
+    { params := [("x", .shr, recv), ("p", .val, tag (v n))]
+      generic := (lead ++ [n]).map fun x => (x, .ty (c "Nat")), ret := .owned (tag given) }
+  let keeps (outer : List (String × KTm)) : TraitDecl :=
+    { name := "Keep", interface := .lam (.sort 1) boolTy, indices := outer.map fun (x, A) => (x, .ty A)
+      members := [("keep", keep (.param "Self") [] "n")] }
+  let keepImpl : Impl :=
+    { ty := tag (v "n"), trait := "Keep", witness := star, indices := [("n", .ty (c "Nat"))]
+      members := [("keep", "tag_keep")] }
+  let kept (name : String) (given : KTm) (expect : String) (own := "j")
+      (outer : List (String × KTm) := []) : TraitCase :=
+    { name, sig := concreteSig, traits := [keeps outer], impls := [flagImpl, keepImpl]
+      fns := [("pair_get", pairGetSig), ("tag_keep", keep (tag (v "n")) ["n"] own given)]
+      bodies := [("tag_keep", .ret (.move (loc "p")) [])]
+      body := getOf pair "p", expect }
+  let called (name : String) (taken : KTm) (expect : String) : TraitCase :=
+    { name, traits := [keeps []], impls := [flagImpl, keepImpl]
+      sig := { generic := [("n", .ty (c "Nat"))], params := [("x", .val, tag (v "n")), ("p", .val, tag taken)]
+               ret := .owned (tag taken) }
+      fns := [("pair_get", pairGetSig), ("tag_keep", keep (tag (v "n")) ["n"] "j")]
+      bodies := [("tag_keep", .ret (.move (loc "p")) [])]
+      body := .var "y" (tag taken) (.assign (loc "y")
+        (.call { callee := .member "Keep" [tag (v "n")] "keep" [], indices := [.nat 5] }
+          [.shr (loc "x"), .val (.move (loc "p"))] [] [] []) (.ret (.move (loc "y")) [])), expect }
+  [ case_ "a function names its logical parameter and result as it likes" (sig .bool "j" (r := "s")) "ok",
+    case_ "a function names its logical parameter as the trait names its result"
+      (sig .bool "r" (r := "k")) "ok" (v "r"),
+    case_ "a function takes a type at another index" (sig .bool "j" (taken := .nat 0)) "core.check.trait" (.nat 0),
+    case_ "a function returns a type at its parameter, not its result"
+      (sig .bool "j" (r := "s") (given := v "j")) "core.check.trait",
+    case_ "a function's logical result is a fact of the trait's"
+      (sig .bool "j" (r := "s") (given := v "j") (results := 0)) "core.check.trait",
+    kept "an implementation names its own index as the member names its parameter" (v "j") "ok",
+    kept "a function returns a type at the implementation's index, not at its parameter" (v "n")
+      "core.check.trait",
+    kept "a function names its parameter as its implementation names an index" (v "n")
+      "core.syntax.functions" (own := "n"),
+    kept "a trait names its index as its member names a parameter" (v "j") "core.syntax.functions"
+      (outer := [("n", c "Nat")]),
+    called "a call's receiver names the caller's index as the member names its parameter" (.nat 5) "ok",
+    called "a call takes a type at the caller's index, not at its argument" (v "n") "core.check.call" ]
 
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,
@@ -3361,6 +3434,7 @@ def programs (base : Program) : List (String × Program) :=
   dropCases.map (fun t => (s!"drops, {t.name}", traitProgram P t)) ++
   foreignCases.map (fun t => (s!"foreign entries, {t.name}", traitProgram P t)) ++
   scopeCases.map (fun t => (s!"scope pins, {t.name}", traitProgram P t)) ++
+  signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++

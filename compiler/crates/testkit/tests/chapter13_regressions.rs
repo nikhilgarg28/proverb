@@ -3248,6 +3248,44 @@ fn associated_model_keeps_the_snapshot_separate_from_the_receivers_model() {
     }
 }
 
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
 /// A logic function that leaves a proof to the search is admitted after
 /// every definition it names, wherever the name stands: here only inside
 /// the snapshot type of a type argument, as a struct's proof field, alone
@@ -3298,4 +3336,111 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
          }",
         "P0307",
     );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+}
+
+/// An implementation may write its trait's contract out for an accessor that
+/// yields two places, with type parameters of its own or without
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_restated_accessor_may_yield_two_places() {
+    let program = |generics: &str, of: &str, needs: &str, gives: &str| {
+        format!(
+            "pub trait Halves<T: ?Discard> {{
+                type Part: ?Discard;
+                logic fn ok(w: ModelOf<T>) -> Prop;
+                logic fn kept(a: ModelOf<Self::Part>, b: ModelOf<Self::Part>) -> Prop;
+                fn halves(self, whole: &mut T) -> (a: &mut Self::Part, b: &mut Self::Part)
+                    needs(@(Self::ok(whole)))
+                    gives(@(Self::kept(a, b)));
+            }}
+            pub struct Pair<T: ?Discard> {{ pub a: T, pub b: T }}
+            #[derive(Copy)]
+            pub struct Both {{}}
+            impl{generics} Halves<Pair<{of}>> for Both {{
+                type Part = {of};
+                logic fn ok(w: ModelOf<Pair<{of}>>) -> Prop {{ w.a === w.a }}
+                logic fn kept(a: ModelOf<{of}>, _b: ModelOf<{of}>) -> Prop {{ a === a }}
+                fn halves(self, whole: &mut Pair<{of}>) -> (a: &mut {of}, b: &mut {of})
+                    needs(@({needs}))
+                    gives(@({gives}))
+                {{ (whole.a, whole.b) }}
+            }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    for (generics, of) in [("", "u32"), ("<T: ?Discard>", "T")] {
+        let source = program(generics, of, "whole.a === whole.a", "a === a");
+        if let Some(error) = litmus::report(&format!("use std::logical::ModelOf;\n{source}"))
+            .all()
+            .next()
+        {
+            panic!("{of}: {}", error.rendered);
+        }
+        // Another proposition is not the trait's.
+        let source = program(generics, of, "whole.a === whole.a", "b === b");
+        let report = litmus::report(&format!("use std::logical::ModelOf;\n{source}"));
+        assert!(report.all().next().is_some(), "accepted: {of}");
+    }
 }
