@@ -9,14 +9,21 @@ impl<T: ?Discard> [T] {
         }
     }
 
-    pub fn first(&self) -> (e: &T) needs(@(0 < self.len())) gives(@(e === self[0])) {
+    pub fn first(&self) -> (e: &T) needs(h: @(0 < self.len())) gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(e === self[0])) {
         self[0]
     }
 
     pub fn split_first(&self) -> (e: &T, rest: &[T])
-        needs(@(0 < self.len()))
-        gives(@(e === self[0]), @(rest === self[1..]), @(rest.len() + 1 === self.len()))
+        needs(h: @(0 < self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(snapshots<T>(snap!(rest)) === drop_list(1, snapshots<T>(snap!(self)))),
+            @(e === self[0]), @(rest === self[1..]), @(rest.len() + 1 === self.len()))
     {
+        let all: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(1, l));
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let _size = view_length(xs, 1, length(xs), _, _);
         (self[0], self[1..])
@@ -25,25 +32,36 @@ impl<T: ?Discard> [T] {
     pub fn split_at(&self, mid: usize) -> (left: &[T], right: &[T])
         needs(@(mid <= self.len()))
         gives(
+            @(snapshots<T>(snap!(left)) === take_list(mid, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(right)) === drop_list(mid, snapshots<T>(snap!(self)))),
             @(left === self[..mid]),
             @(right === self[mid..]),
             @(left.len() === mid),
             @(right.len() + mid === self.len()),
         )
     {
-        split_first_chunk(&self, mid)
+        let all: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(mid, l));
+        let _left: @(length(take_list(mid, all)) === mid) = take_length(all, model!(mid))(_);
+        let _right = view_length(all, model!(mid), length(all), _, _);
+        (self[..mid], self[mid..])
     }
 
     pub fn last(&self, i: usize) -> (e: &T)
-        needs(@(i < self.len()), @(i + 1 === self.len()))
-        gives(@(e === self[i]))
+        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
+            @(e === self[i]))
     {
         self[i]
     }
 
     pub fn split_last(&self, i: usize) -> (e: &T, rest: &[T])
-        needs(@(i < self.len()), @(i + 1 === self.len()))
-        gives(@(e === self[i]), @(rest === self[..i]), @(rest.len() + 1 === self.len()))
+        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
+            @(snapshots<T>(snap!(rest)) === take_list(i, snapshots<T>(snap!(self)))),
+            @(e === self[i]), @(rest === self[..i]), @(rest.len() + 1 === self.len()))
     {
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
@@ -136,15 +154,21 @@ logic fn preserved_cells<T: Logical + Copy, M: Logical + Copy>(
 
 impl<T: ?Discard> [T] {
     pub fn first_mut(&mut self) -> (e: &mut T)
-        needs(@(0 < self.len()))
-        gives(@(e === self[0]), @(final!(self) === self.update(0, final!(e))))
+        needs(h: @(0 < self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(snapshots<T>(snap!(final!(self))) === modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(e)))),
+            @(e === self[0]), @(final!(self) === self.update(0, final!(e))))
     {
         self[0]
     }
 
     pub fn last_mut(&mut self, i: usize) -> (e: &mut T)
-        needs(@(i < self.len()), @(i + 1 === self.len()))
-        gives(@(e === self[i]), @(final!(self) === self.update(i, final!(e))))
+        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+        gives(
+            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
+            @(snapshots<T>(snap!(final!(self))) === modify(snapshots<T>(snap!(self)), i, |_old: Snap<T>| snap!(final!(e)))),
+            @(e === self[i]), @(final!(self) === self.update(i, final!(e))))
     {
         self[i]
     }
@@ -152,6 +176,9 @@ impl<T: ?Discard> [T] {
     pub fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
         needs(@(mid <= self.len()))
         gives(
+            @(snapshots<T>(snap!(a)) === take_list(mid, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(b)) === drop_list(mid, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(final!(self))) === splice_list(splice_list(snapshots<T>(snap!(self)), 0, mid, snapshots<T>(snap!(final!(a)))), mid, self.len(), snapshots<T>(snap!(final!(b))))),
             @(a === self[..mid]),
             @(b === self[mid..]),
             @(final!(self) === self.splice(0, mid, final!(a)).splice(mid, self.len(), final!(b))),
@@ -159,26 +186,38 @@ impl<T: ?Discard> [T] {
             @(b.len() + mid === self.len()),
         )
     {
-        split_first_chunk_mut(&mut self, mid)
+        let all: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(mid, l));
+        let _left: @(length(take_list(mid, all)) === mid) = take_length(all, model!(mid))(_);
+        let _right = view_length(all, model!(mid), length(all), _, _);
+        (self[..mid], self[mid..])
     }
 
     pub fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
-        needs(@(0 < self.len()))
+        needs(h: @(0 < self.len()))
         gives(
+            @(snap!(a) === read_at(snapshots<T>(snap!(self)), 0, h)),
+            @(snapshots<T>(snap!(b)) === drop_list(1, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(final!(self))) === splice_list(modify(snapshots<T>(snap!(self)), 0, |_old: Snap<T>| snap!(final!(a))), 1, self.len(), snapshots<T>(snap!(final!(b))))),
             @(a === self[0]),
             @(b === self[1..]),
             @(final!(self) === self.update(0, final!(a)).splice(1, self.len(), final!(b))),
             @(b.len() + 1 === self.len()),
         )
     {
+        let all: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole = congr(take_whole(all), |l: List<Snap<T>>| drop_list(1, l));
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let _size = view_length(xs, 1, length(xs), _, _);
         (self[0], self[1..])
     }
 
     pub fn split_last_mut(&mut self, i: usize) -> (a: &mut T, b: &mut [T])
-        needs(@(i < self.len()), @(i + 1 === self.len()))
+        needs(h: @(i < self.len()), @(i + 1 === self.len()))
         gives(
+            @(snap!(a) === read_at(snapshots<T>(snap!(self)), i, h)),
+            @(snapshots<T>(snap!(b)) === take_list(i, snapshots<T>(snap!(self)))),
+            @(snapshots<T>(snap!(final!(self))) === splice_list(modify(snapshots<T>(snap!(self)), i, |_old: Snap<T>| snap!(final!(a))), 0, i, snapshots<T>(snap!(final!(b))))),
             @(a === self[i]),
             @(b === self[..i]),
             @(final!(self) === self.update(i, final!(a)).splice(0, i, final!(b))),
@@ -2239,7 +2278,7 @@ use std::range::Range;
 
 
 
-use std::logical::{view_length, take_length, take_list, drop_list, take_whole};
+use std::logical::{view_length, take_length, take_list, drop_list, splice_list, take_whole};
 
 
 // Mirror the list recursion of splice. Opening this definition lets Core
@@ -2373,44 +2412,6 @@ logic fn release_prefix<X: Logical + Copy>(old: List<X>, n: Nat, b: @(n <= lengt
     }
 }
 
-
-fn split_first_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T], rest: &[T])
-    needs(@(cut <= s.len()))
-    gives(
-        @(chunk === s[..cut]),
-        @(rest === s[cut..]),
-        @(chunk.len() === cut),
-        @(rest.len() + cut === s.len()),
-    )
-{
-    let h: @(cut <= s.len()) = _;
-    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
-    let left: @(length(take_list(cut, xs)) === cut) = take_length(xs, model!(cut))(h);
-    let right: @(length(drop_list(cut, take_list(length(xs), xs))) + cut === length(xs)) =
-        view_length(xs, model!(cut), length(xs), h, _);
-    (s[..cut], s[cut..])
-}
-
-fn split_first_chunk_mut<T: ?Discard>(s: &mut [T], cut: usize) -> (
-    chunk: &mut [T],
-    rest: &mut [T],
-)
-    needs(@(cut <= s.len()))
-    gives(
-        @(chunk === s[..cut]),
-        @(rest === s[cut..]),
-        @(final!(s) === s.splice(0, cut, final!(chunk)).splice(cut, s.len(), final!(rest))),
-        @(chunk.len() === cut),
-        @(rest.len() + cut === s.len()),
-    )
-{
-    let h: @(cut <= s.len()) = _;
-    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
-    let left: @(length(take_list(cut, xs)) === cut) = take_length(xs, model!(cut))(h);
-    let right: @(length(drop_list(cut, take_list(length(xs), xs))) + cut === length(xs)) =
-        view_length(xs, model!(cut), length(xs), h, _);
-    (s[..cut], s[cut..])
-}
 
 
 

@@ -7212,6 +7212,7 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "list.modify" => "List.modify",
         "list.take" => "List.take",
         "list.drop" => "List.drop",
+        "list.splice" => "List.splice",
         "int.to_bits" => "Int.toBits",
         _ => return None,
     })
