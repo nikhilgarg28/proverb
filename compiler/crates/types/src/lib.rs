@@ -21,7 +21,6 @@ mod image;
 pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
-mod lending;
 mod live;
 pub mod logical_access;
 mod members;
@@ -35,10 +34,11 @@ pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
+pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
@@ -536,13 +536,13 @@ fn body_context<'r>(
     foreign: &'r foreign::Values<'r>,
     locals: bool,
 ) -> check::Cx<'r> {
-    let resolved = reader.resolved();
-    let protocols = ["lend", "lend_mut"].map(|name| lending::protocol(resolved, sigs, name));
+    let world = &reader.resolved().world;
     check::Cx {
+        shared_reference: world.lang_item("ref"),
+        mutable_reference: world.lang_item("ref_mut"),
         foreign,
         reader,
         sigs,
-        protocols,
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }

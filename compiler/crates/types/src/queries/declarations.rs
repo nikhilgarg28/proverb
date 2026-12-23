@@ -70,11 +70,15 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
         return Err("associated definitions do not match the trait".into());
     }
     for a in &t.associated {
-        let (_, value) = d
+        let definition = d
             .associated
             .iter()
-            .find(|(token, _)| *token == a.token)
+            .find(|v| v.token == a.token)
             .ok_or("missing associated definition")?;
+        if definition.indices.len() != a.indices.len() {
+            return Err("wrong logical parameter count of an associated type".into());
+        }
+        let value = &definition.value;
         env.well_formed(value)?;
         if a.copy || a.discard {
             let c = env.classes(value)?;
@@ -85,13 +89,16 @@ pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> R
                 return Err("Discard is required of an associated type".into());
             }
         }
+        let own: Vec<_> = definition.indices.iter().copied().map(Term::Var).collect();
         let projection = Ty::Assoc(
             t.id,
             Box::new(d.application.receiver.clone()),
             d.application.types.clone(),
             d.application.indices.clone(),
             a.token,
+            own.clone(),
         );
+        let subst = subst.clone().at_member(&a.indices, &own);
         for b in &a.bounds {
             let mut b = subst.application(b);
             b.receiver = replace_type(&b.receiver, &projection, value);
@@ -128,12 +135,13 @@ fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
     let f = |t: &Ty| replace_type(t, old, new);
     match t {
         Ty::Apply(data, ts, is) => Ty::Apply(*data, ts.iter().map(f).collect(), is.clone()),
-        Ty::Assoc(id, s, ts, is, member) => Ty::Assoc(
+        Ty::Assoc(id, s, ts, is, member, own) => Ty::Assoc(
             *id,
             Box::new(f(s)),
             ts.iter().map(f).collect(),
             is.clone(),
             *member,
+            own.clone(),
         ),
         Ty::Ptr(t) => Ty::Ptr(Box::new(f(t))),
         Ty::Array(t, n) => Ty::Array(Box::new(f(t)), *n),

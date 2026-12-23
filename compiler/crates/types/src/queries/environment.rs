@@ -31,6 +31,9 @@ enum Query {
 #[derive(Clone)]
 pub enum Evidence<'p> {
     Bound,
+    /// that each component of a tuple meets the trait, which the compiler
+    /// then implements for it ([`TraitDecl::componentwise`])
+    Components,
     Implementation(&'p ImplDecl, Match),
 }
 
@@ -111,7 +114,7 @@ impl<'p> Environment<'p> {
     ) -> Vec<(TraitApplication, Vec<TraitApplication>)> {
         fn projections<'a>(t: &'a Ty, out: &mut Vec<&'a Ty>) {
             match t {
-                Ty::Assoc(_, receiver, args, _, _) => {
+                Ty::Assoc(_, receiver, args, ..) => {
                     out.push(t);
                     projections(receiver, out);
                     args.iter().for_each(|t| projections(t, out));
@@ -134,7 +137,7 @@ impl<'p> Environment<'p> {
         goal.types.iter().for_each(|t| projections(t, &mut written));
         let mut candidates = vec![];
         for t in written {
-            let Ty::Assoc(id, receiver, args, indices, member) = t else {
+            let Ty::Assoc(id, receiver, args, indices, member, own) = t else {
                 unreachable!()
             };
             let Some(tr) = self.catalog.interface(*id) else {
@@ -143,7 +146,10 @@ impl<'p> Environment<'p> {
             let Some(assoc) = tr.associated(*member) else {
                 continue;
             };
-            if args.len() != tr.parameters.len() || indices.len() != tr.indices.len() {
+            if args.len() != tr.parameters.len()
+                || indices.len() != tr.indices.len()
+                || own.len() != assoc.indices.len()
+            {
                 continue;
             }
             let parent = TraitApplication {
@@ -152,7 +158,7 @@ impl<'p> Environment<'p> {
                 types: args.clone(),
                 indices: indices.clone(),
             };
-            let subst = Substitution::of_trait(tr, &parent);
+            let subst = Substitution::of_trait(tr, &parent).at_member(&assoc.indices, own);
             let promises = assoc.bounds.iter().map(|b| subst.application(b)).collect();
             candidates.push((parent, promises));
         }
@@ -203,6 +209,19 @@ impl<'p> Environment<'p> {
             indices: a.indices.clone(),
         })
     }
+    /// What the compiler's own implementation of a trait for a tuple asks of
+    /// its components, where there is one.
+    fn components(&self, a: &TraitApplication) -> Option<Vec<TraitApplication>> {
+        let Ty::Apply(Data::Tuple, parts, _) = &a.receiver else {
+            return None;
+        };
+        let component = |part: &Ty| TraitApplication {
+            receiver: part.clone(),
+            ..a.clone()
+        };
+        (parts.len() >= 2 && self.catalog.interface(a.interface)?.componentwise())
+            .then(|| parts.iter().map(component).collect())
+    }
     pub fn evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
         if self.bound_evidence(a) {
             return Ok(Evidence::Bound);
@@ -214,6 +233,12 @@ impl<'p> Environment<'p> {
             let a = this.normalize_application(a)?;
             if this.bound_evidence(&a) || this.normalized_bound_evidence(&a) {
                 return Ok(Evidence::Bound);
+            }
+            if let Some(parts) = this.components(&a) {
+                for part in &parts {
+                    this.evidence(part)?;
+                }
+                return Ok(Evidence::Components);
             }
             let (d, m) = matching::select(this.catalog.candidates(&a), &a)?;
             if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
@@ -241,7 +266,7 @@ impl<'p> Environment<'p> {
         self.proven
             .iter()
             .filter_map(|(_, evidence)| match evidence {
-                Evidence::Bound => None,
+                Evidence::Bound | Evidence::Components => None,
                 Evidence::Implementation(declaration, _) => Some(*declaration),
             })
     }
@@ -252,7 +277,7 @@ impl<'p> Environment<'p> {
     pub fn normalize(&mut self, t: &Ty) -> Result<Ty> {
         Ok(match t {
             Ty::Apply(data, ts, is) => Ty::Apply(*data, self.normalize_all(ts)?, is.clone()),
-            Ty::Assoc(id, s, ts, is, member) => {
+            Ty::Assoc(id, s, ts, is, member, own) => {
                 return self.query(Query::Projection(t.clone()), |this| {
                     let app = TraitApplication {
                         interface: *id,
@@ -260,7 +285,9 @@ impl<'p> Environment<'p> {
                         types: this.normalize_all(ts)?,
                         indices: is.clone(),
                     };
-                    this.associated(*id, *member)?;
+                    if this.associated(*id, *member)?.indices.len() != own.len() {
+                        return Err("wrong logical argument count".into());
+                    }
                     match this.evidence(&app)? {
                         Evidence::Bound => Ok(Ty::Assoc(
                             *id,
@@ -268,14 +295,31 @@ impl<'p> Environment<'p> {
                             app.types,
                             app.indices,
                             *member,
+                            own.clone(),
                         )),
+                        Evidence::Components => {
+                            let parts = this.components(&app).unwrap_or_default();
+                            let values = parts.into_iter().enumerate().map(|(j, part)| {
+                                let own = own.iter().map(|k| Term::Part(j, Box::new(k.clone())));
+                                Ty::Assoc(
+                                    *id,
+                                    Box::new(part.receiver),
+                                    part.types,
+                                    part.indices,
+                                    *member,
+                                    own.collect(),
+                                )
+                            });
+                            this.normalize(&Ty::Apply(Data::Tuple, values.collect(), vec![]))
+                        }
                         Evidence::Implementation(d, m) => {
-                            let (_, value) = d
+                            let definition = d
                                 .associated
                                 .iter()
-                                .find(|(token, _)| token == member)
+                                .find(|a| a.token == *member)
                                 .ok_or("missing associated type")?;
-                            this.normalize(&m.substitution.ty(value))
+                            let subst = m.substitution.at_member(&definition.indices, own);
+                            this.normalize(&subst.ty(&definition.value))
                         }
                     }
                 });
@@ -310,7 +354,7 @@ impl<'p> Environment<'p> {
                         discard: p.discard,
                     }
                 }
-                Ty::Assoc(id, _, _, _, member) => {
+                Ty::Assoc(id, _, _, _, member, _) => {
                     let a = this.associated(*id, *member)?;
                     Classes {
                         copy: a.copy,
@@ -394,7 +438,7 @@ impl<'p> Environment<'p> {
                     self.evidence(&subst.application(b))?;
                 }
             }
-            Ty::Assoc(id, s, ts, is, member) => {
+            Ty::Assoc(id, s, ts, is, member, own) => {
                 let a = TraitApplication {
                     interface: *id,
                     receiver: *s.clone(),
@@ -402,7 +446,9 @@ impl<'p> Environment<'p> {
                     indices: is.clone(),
                 };
                 self.application_well_formed(&a)?;
-                self.associated(*id, *member)?;
+                if self.associated(*id, *member)?.indices.len() != own.len() {
+                    return Err("wrong logical argument count".into());
+                }
                 self.evidence(&a)?;
             }
             Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.well_formed(u)?,
@@ -471,6 +517,7 @@ mod tests {
             TraitDecl {
                 id: SHOW,
                 fungible: false,
+                scope: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],
@@ -486,7 +533,7 @@ mod tests {
             }],
         );
         let key = Term::Scope(1, ItemId(2));
-        let goal = obligation(wrapper(3), key);
+        let goal = obligation(wrapper(3), key.clone());
         let scope = Scope {
             parameters: vec![parameter(3)],
             bounds: vec![obligation(Ty::Param(Param::At(3)), key)],

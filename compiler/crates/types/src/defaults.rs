@@ -122,6 +122,8 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty,
             diags: &mut scratch,
             aliases,

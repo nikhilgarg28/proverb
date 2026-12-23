@@ -726,8 +726,6 @@ fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
         ret,
         result,
         results,
-        scope_enter,
-        scope_exit,
         c_abi,
         drop_def,
         erased,

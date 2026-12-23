@@ -40,9 +40,16 @@ impl Substitution {
             subst.types.insert(p.name, t.clone());
         }
         for (p, t) in logical.iter().zip(indices) {
-            subst.indices.insert(*p, *t);
+            subst.indices.insert(*p, t.clone());
         }
         subst
+    }
+    /// The same with an associated type's own parameters at `terms`.
+    pub fn at_member(mut self, own: &[Param], terms: &[Term]) -> Self {
+        for (p, t) in own.iter().zip(terms) {
+            self.indices.insert(*p, t.clone());
+        }
+        self
     }
     /// A trait's parameters, `Self` with them, at one application of it.
     pub fn of_trait(d: &TraitDecl, a: &TraitApplication) -> Self {
@@ -52,8 +59,9 @@ impl Substitution {
     }
     pub fn term(&self, t: &Term) -> Term {
         match t {
-            Term::Var(p) => self.indices.get(*p).copied().unwrap_or(*t),
-            Term::Scope(..) => *t,
+            Term::Var(p) => self.indices.get(*p).cloned().unwrap_or_else(|| t.clone()),
+            Term::Part(j, k) => Term::Part(*j, Box::new(self.term(k))),
+            Term::Scope(..) => t.clone(),
         }
     }
     pub fn ty(&self, t: &Ty) -> Ty {
@@ -64,12 +72,13 @@ impl Substitution {
                 ts.iter().map(|t| self.ty(t)).collect(),
                 is.iter().map(|t| self.term(t)).collect(),
             ),
-            Ty::Assoc(id, s, ts, is, member) => Ty::Assoc(
+            Ty::Assoc(id, s, ts, is, member, own) => Ty::Assoc(
                 *id,
                 Box::new(self.ty(s)),
                 ts.iter().map(|t| self.ty(t)).collect(),
                 is.iter().map(|t| self.term(t)).collect(),
                 *member,
+                own.iter().map(|t| self.term(t)).collect(),
             ),
             Ty::Atom(_) => t.clone(),
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),

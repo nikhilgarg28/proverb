@@ -754,6 +754,9 @@ impl<'w> R<'w> {
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
+                // `Self::Key` or `T::Key`: an associated type, never a
+                // trait, so a parameter it bounds is a value of it
+                Def::Member => true,
                 Def::Item(id) => {
                     let it = self.w.item(id);
                     if it.kind == ItemKind::Interface {

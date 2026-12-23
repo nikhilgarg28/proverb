@@ -38,7 +38,14 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
 }
 
 /// No two implementations of one trait apply to one type.
-pub fn check_coherence(impls: &[ImplDecl]) -> Result<(), String> {
+pub fn check_coherence(t: &TraitDecl, impls: &[ImplDecl]) -> Result<(), String> {
+    let tuple = |d: &ImplDecl| {
+        let head = d.application.receiver.head();
+        matches!(head, Some(Head::Data(Data::Tuple, n)) if n >= 2)
+    };
+    if t.componentwise() && impls.iter().any(tuple) {
+        return Err("an implementation overlaps the compiler's own for tuples".into());
+    }
     let heads = impls
         .iter()
         .map(|d| {
@@ -95,26 +102,26 @@ pub struct Match {
 }
 
 impl Match {
-    fn index(&mut self, p: Term, v: Term, parameters: &[Param]) {
+    fn index(&mut self, p: &Term, v: &Term, parameters: &[Param]) {
         if let Term::Var(n) = p
-            && parameters.contains(&n)
+            && parameters.contains(n)
         {
-            match self.substitution.indices.get(n) {
-                None => self.substitution.indices.insert(n, v),
-                Some(old) => self.constraints.push((*old, v)),
+            match self.substitution.indices.get(*n) {
+                None => self.substitution.indices.insert(*n, v.clone()),
+                Some(old) => self.constraints.push((old.clone(), v.clone())),
             }
             return;
         }
         // A source index is atomic. The only pattern variable that
         // could be instantiated was handled above.
-        self.constraints.push((p, v));
+        self.constraints.push((p.clone(), v.clone()));
     }
     fn indices(&mut self, ps: &[Term], vs: &[Term], parameters: &[Param]) -> bool {
         if ps.len() != vs.len() {
             return false;
         }
         for (p, v) in ps.iter().zip(vs) {
-            self.index(*p, *v, parameters);
+            self.index(p, v, parameters);
         }
         true
     }

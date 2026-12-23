@@ -11,13 +11,19 @@ pub enum Param {
     Own,
     /// by position among the declared ones
     At(u32),
+    /// a logical parameter that an associated type has of its own, by its
+    /// declaring token
+    Member(u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Term {
     Var(Param),
     /// A lending scope's key, of an opaque logical type.
     Scope(u32, ItemId),
+    /// A component of a tuple's key, what the scope at that component is
+    /// entered at (`gen.scope.tuple`).
+    Part(usize, Box<Term>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -39,8 +45,9 @@ pub enum Data {
 pub enum Ty {
     Param(Param),
     Apply(Data, Vec<Ty>, Vec<Term>),
-    /// a trait's associated type, by its member token
-    Assoc(ItemId, Box<Ty>, Vec<Ty>, Vec<Term>, u32),
+    /// a trait's associated type, by its member token, with the terms its
+    /// own logical parameters stand for
+    Assoc(ItemId, Box<Ty>, Vec<Ty>, Vec<Term>, u32, Vec<Term>),
     /// a primitive type: a kind that holds no other type
     Atom(Kind),
     Ptr(Box<Ty>),
@@ -93,10 +100,11 @@ pub struct TraitApplication {
     pub indices: Vec<Term>,
 }
 
-/// An associated type that a trait declares. One with parameters of its own
-/// is not represented.
+/// An associated type that a trait declares, with its own logical
+/// parameters.
 pub struct AssociatedDecl {
     pub token: u32,
+    pub indices: Vec<Param>,
     pub copy: bool,
     pub discard: bool,
     pub bounds: Vec<TraitApplication>,
@@ -104,15 +112,29 @@ pub struct AssociatedDecl {
 pub struct TraitDecl {
     pub id: ItemId,
     pub fungible: bool,
+    pub scope: bool,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
 }
 impl TraitDecl {
+    /// Whether the compiler implements it for a tuple of two or more types
+    /// that each meet it, its associated types component by component
+    /// (`gen.scope.tuple`, `perm.fungible.builtin`).
+    pub fn componentwise(&self) -> bool {
+        self.fungible || self.scope
+    }
     pub fn associated(&self, token: u32) -> Option<&AssociatedDecl> {
         self.associated.iter().find(|a| a.token == token)
     }
+}
+/// What an implementation gives an associated type, by the trait's member
+/// token.
+pub struct AssociatedDefinition {
+    pub token: u32,
+    pub indices: Vec<Param>,
+    pub value: Ty,
 }
 pub struct ImplDecl {
     pub source: crate::ImplId,
@@ -120,8 +142,7 @@ pub struct ImplDecl {
     pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
-    /// the trait's associated types here, by member token
-    pub associated: Vec<(u32, Ty)>,
+    pub associated: Vec<AssociatedDefinition>,
 }
 /// A struct or enum: what every value of it can hold.
 pub struct DataDecl {

@@ -4,6 +4,7 @@
 use super::{FnSig, Program, Stmt};
 use crate::intern::FxMap;
 use std::collections::hash_map::Entry;
+use std::sync::OnceLock;
 
 pub(super) struct Function<'p> {
     name: &'p str,
@@ -16,11 +17,51 @@ pub(super) struct Function<'p> {
 
 /// The index owns positions, never references into a particular program.
 /// It can be used again after the checker proves the same name, signature
-/// and body positions. Ordinary construction still validates duplicates.
+/// and body positions, and the same implementations. Ordinary construction
+/// still validates duplicates.
 pub struct Directory {
     names: FxMap<String, usize>,
     slots: Vec<Option<Slot>>,
     order: Vec<usize>,
+    scopes: OnceLock<FxMap<String, ScopeMember>>,
+}
+
+/// What a function is to the implementations of the scope traits
+/// (`core.check.enter`).
+#[derive(Default)]
+pub(super) struct ScopeMember {
+    /// the first implementation that names it for `enter`
+    pub enter: Option<usize>,
+    /// that one names it for `exit`
+    pub exit: bool,
+}
+
+/// `r#trait` is the language item `scope` or `scope_mut`
+/// (`Kernel.isScopeTrait`).
+pub(super) fn is_scope_trait(p: &Program, r#trait: &str) -> bool {
+    [&p.scope_trait, &p.scope_trait_mut]
+        .into_iter()
+        .any(|t| t.as_deref() == Some(r#trait))
+}
+
+fn scope_members(p: &Program) -> FxMap<String, ScopeMember> {
+    let mut members: FxMap<String, ScopeMember> = FxMap::default();
+    for (i, d) in p.impls.iter().enumerate() {
+        if !is_scope_trait(p, &d.r#trait) {
+            continue;
+        }
+        for (member, function) in &d.members {
+            match member.as_str() {
+                "enter" => {
+                    let known = members.entry(function.clone()).or_default();
+                    known.enter.get_or_insert(i);
+                }
+                "exit" => members.entry(function.clone()).or_default().exit = true,
+                _ => {}
+            }
+        }
+    }
+    members
 }
 
 impl Directory {
@@ -86,6 +127,7 @@ impl<'p> Functions<'p> {
                 names,
                 slots,
                 order,
+                scopes: OnceLock::new(),
             }),
             duplicate,
             body_error,
@@ -129,6 +171,13 @@ impl<'p> Functions<'p> {
                 body: body.as_ref().map(|b| (Slot::Erased(i), b)),
             }
         }
+    }
+
+    pub(super) fn scope_member(&self, name: &str) -> Option<&ScopeMember> {
+        self.directory
+            .scopes
+            .get_or_init(|| scope_members(self.p))
+            .get(name)
     }
 
     pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {

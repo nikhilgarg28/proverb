@@ -232,7 +232,7 @@ impl Catalog {
         }
         for t in traits() {
             t.coherent
-                .get_or_init(|| matching::check_coherence(&t.implementations))
+                .get_or_init(|| matching::check_coherence(&t.declaration, &t.implementations))
                 .clone()?;
         }
         for (node, declaration) in &nodes {

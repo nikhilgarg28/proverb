@@ -83,7 +83,7 @@ pub struct Current<'a> {
     imports: Vec<OnceLock<Revision>>,
     impls_of: OnceLock<Vec<OnceLock<Revision>>>,
     impls_of_trait: OnceLock<Vec<OnceLock<Revision>>>,
-    derived: [OnceLock<Revision>; 5],
+    derived: [OnceLock<Revision>; 6],
     whole: OnceLock<Revision>,
 }
 
@@ -138,7 +138,7 @@ impl<'a> Current<'a> {
         impl_equalities: bool,
         locations: Arc<LocationIndex>,
     ) -> Self {
-        let derived: [OnceLock<Revision>; 5] = Default::default();
+        let derived: [OnceLock<Revision>; 6] = Default::default();
         let _ = derived[2].set(layouts);
         Self {
             resolved,
@@ -362,7 +362,7 @@ impl<'a> Current<'a> {
             ),
             Key::Body(_) => false,
             // The derived sets come from the sealed signature tables.
-            Key::Derived(0..=4) => true,
+            Key::Derived(0..=5) => true,
             Key::Derived(_) => false,
             Key::ImplsOf(id) | Key::ImplsOfTrait(id) => {
                 let Some(item) = self.identities().item_of(id) else {
@@ -544,7 +544,19 @@ impl<'a> Current<'a> {
                 all.sort_unstable();
                 hash(&(3u8, all))
             }
-            _ => hash(&(4u8, self.impl_equalities)),
+            4 => hash(&(4u8, self.impl_equalities)),
+            _ => {
+                let mut all: Vec<_> = self
+                    .sigs
+                    .derived_methods()
+                    .filter_map(|(name, id)| {
+                        let f = self.sigs.fns.original(id.0 as usize)?;
+                        Some((name, identities.of(f.file, f.node)))
+                    })
+                    .collect();
+                all.sort_unstable();
+                hash(&(5u8, all))
+            }
         }
     }
 

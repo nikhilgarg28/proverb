@@ -8,7 +8,7 @@ impl<'p> super::Cx<'p> {
         Some(self.functions.positions(name)?.0)
     }
 
-    pub(super) fn body(&self, name: &str) -> Option<&'p c::Stmt> {
+    pub(super) fn declared_body(&self, name: &str) -> Option<&'p c::Stmt> {
         Some(&self.p.bodies[self.body_slot(name)?].1)
     }
 

@@ -1038,41 +1038,6 @@ pub enum FnResult {
     Places { components: Vec<(bool, Ty)> },
 }
 
-// The portable corpus uses false for ordinary functions. An entry
-// must identify its matching exit. A bare true cannot do that.
-mod scope_pair {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer>(exit: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
-        if !out.is_human_readable() {
-            return exit.serialize(out);
-        }
-        match exit {
-            Some(name) => name.serialize(out),
-            None => out.serialize_bool(false),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-        if !input.is_human_readable() {
-            return Option::<String>::deserialize(input);
-        }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Pair {
-            Exit(String),
-            Flag(bool),
-        }
-        match Pair::deserialize(input)? {
-            Pair::Exit(name) => Ok(Some(name)),
-            Pair::Flag(false) => Ok(None),
-            Pair::Flag(true) => Err(serde::de::Error::custom(
-                "scope entry requires the name of its exit",
-            )),
-        }
-    }
-}
-
 /// The one signature of a function (`core.syntax.functions`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1092,9 +1057,6 @@ pub struct FnSig {
     /// first, and its value's type is checked with them substituted.
     #[serde(default)]
     pub results: usize,
-    #[serde(with = "scope_pair")]
-    pub scope_enter: Option<String>,
-    pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
@@ -1411,6 +1373,11 @@ pub struct TraitDecl {
     /// Bounds required of an associated type, over Self and the trait parameters.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub assoc_bounds: Vec<(String, Bound)>,
+    /// The logical parameters of an associated type that takes them
+    /// (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
+    /// `Self` and the trait's parameters as a member's signature is.
+    #[serde(default)]
+    pub assoc_params: Vec<(String, Vec<(String, Ty)>)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
@@ -1454,6 +1421,10 @@ pub struct Impl {
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
+    /// For an associated type with logical parameters, the names its
+    /// definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`).
+    #[serde(default)]
+    pub assoc_binders: Vec<(String, Vec<String>)>,
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
@@ -1531,6 +1502,14 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The trait that is `std`'s language item `scope` (`core.check.enter`),
+    /// if the program has it.
+    #[serde(default)]
+    pub scope_trait: Option<String>,
+    /// The trait that is `std`'s language item `scope_mut`: a scope entered
+    /// through an exclusive hold (`core.check.enter`), if the program has it.
+    #[serde(default)]
+    pub scope_trait_mut: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1644,6 +1623,13 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            // each scope item is declared once, in the library or the program
+            scope_trait: self
+                .scope_trait
+                .filter(|i| base.scope_trait.as_ref() != Some(i)),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
         })
     }
 
@@ -1680,6 +1666,8 @@ impl Program {
             statics,
             bound,
             reserved,
+            scope_trait: _,
+            scope_trait_mut: _,
         } = self;
         inductives.share_clients();
         definitions.share_clients();
@@ -1698,7 +1686,10 @@ impl Program {
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
+        let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
         (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+            && keeps(&self.scope_trait, &base.scope_trait)
+            && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
             && self.inductives.starts_with(&base.inductives)
             && self.definitions.starts_with(&base.definitions)
             && self.structs.starts_with(&base.structs)
@@ -1742,6 +1733,11 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            // each scope item is declared once, in the prelude or the program
+            scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .or_else(|| prelude.scope_trait_mut.clone()),
         }
     }
 }

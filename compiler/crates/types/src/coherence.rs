@@ -261,23 +261,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let node = reader.node(imp.file, imp.node);
-        if crate::lending::derived(reader, *trait_id) {
-            out.push((
-                imp.file,
-                Diagnostic::new(
-                    codes::IMPL_OVERLAP,
-                    format!("`{name}` is already derived for every type"),
-                    node.span(),
-                    "this implementation overlaps the built-in lending protocol",
-                ),
-            ));
-            continue;
-        }
-        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
-            && !node.children().any(|c| {
-                c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
-            })
-        {
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
             let at = node
                 .child(proverb_syntax::Kind::Impl)
                 .unwrap_or(node)

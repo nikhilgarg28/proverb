@@ -225,13 +225,27 @@ impl<'p> Cx<'p> {
         }
     }
 
-    fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
-        self.runtime_signature(self.fn_id(name)?)
+    /// A function's signature: declared, or the built-in tuple scope's
+    /// (`Kernel.Program.sigOf`).
+    pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
+        match self.fn_id(name) {
+            Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
+            None => tuple_scope_fn(self.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
     }
 
-    fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
+    pub(crate) fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
         let sig = &self.p.fns[i].1;
         (!sig.erased).then_some(sig)
+    }
+
+    /// A function's body: declared, or the built-in tuple scope's
+    /// (`Kernel.Program.bodyOf`).
+    pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
+        match self.fn_id(name) {
+            Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
+            None => tuple_scope_fn(self.p, name).map(|(_, b)| std::borrow::Cow::Owned(b)),
+        }
     }
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
@@ -291,6 +305,151 @@ impl<'p> Cx<'p> {
         }
         Ok(cx)
     }
+}
+
+/// The name of the function that runs the member `m` (`enter` or `exit`)
+/// of the built-in implementation of `Scope` for tuples of `n` scopes
+/// (`gen.scope.tuple`, `Kernel.tupleScopeName`).
+pub(crate) fn tuple_scope_name(n: usize, m: &str) -> String {
+    format!("scope.tuple.{n}.{m}")
+}
+
+/// The function [`tuple_scope_name`] names, generic over the `n` component
+/// types, each bounded by `Scope`: its signature is the trait's member at
+/// the tuple, and its body calls the member of each component on its
+/// component place, `enter` in order and `exit` in reverse
+/// (`core.check.enter.tuple`, `Kernel.Program.tupleScopeFn`). The checker
+/// checks the tuple's `enter` and `exit` where they are called, so only
+/// erasure reads it, which ignores every index: the components' types are
+/// written without theirs.
+pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::Stmt)> {
+    use c::{Arg, Callee, Operand, Place, RVal, Stmt, Target, Ty};
+    let i = p.scope_trait.as_deref()?;
+    let ["scope", "tuple", n, m] = g.split('.').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let n: usize = n.parse().ok()?;
+    if n < 2 || (m != "enter" && m != "exit") {
+        return None;
+    }
+    let t = p.traits.iter().find(|t| t.name == i)?;
+    let msig = c::kernel::lookup(&t.members, m)?;
+    let names: Vec<String> = (0..n).map(|j| format!("A{j}")).collect();
+    let tuple = Ty::tuple(
+        names
+            .iter()
+            .map(|a| Ty::Param { name: a.clone() })
+            .collect(),
+    );
+    let enter = m == "enter";
+    // the component of `Inside` at each part, its index erased
+    let part_ty = |j: usize| {
+        if enter {
+            Ty::Assoc {
+                r#trait: i.to_string(),
+                name: "Inside".to_string(),
+                args: vec![Ty::Param {
+                    name: names[j].clone(),
+                }],
+                indices: vec![],
+            }
+        } else {
+            Ty::tuple(vec![])
+        }
+    };
+    let me = [("Self".to_string(), tuple)];
+    let mut sig = msig.clone();
+    sig.type_params = names
+        .iter()
+        .map(|a| c::TyParam {
+            name: a.clone(),
+            bounds: vec![c::Bound::new(i)],
+            maybe_linear: false,
+            copy: false,
+            phantom: false,
+        })
+        .collect();
+    sig.params = sig
+        .params
+        .iter()
+        .map(|(x, (md, u))| (x.clone(), (*md, u.subst_types(&me))))
+        .collect();
+    let r = Ty::tuple((0..n).map(part_ty).collect());
+    sig.ret = c::FnResult::Owned {
+        ty: if enter { r.clone() } else { Ty::tuple(vec![]) },
+    };
+    let this = sig.params.first()?.0.clone();
+    let out = |j: usize| format!("part{j}");
+    let done = if enter {
+        Stmt::Var {
+            x: "result".to_string(),
+            ty: r,
+            rest: Box::new(Stmt::Assign {
+                p: Place::Loc {
+                    x: "result".to_string(),
+                },
+                r: RVal::Tuple {
+                    elems: (0..n)
+                        .map(|j| Operand::Move {
+                            p: Place::Loc { x: out(j) },
+                        })
+                        .collect(),
+                    ty: None,
+                    logical: vec![],
+                },
+                rest: Box::new(Stmt::Ret {
+                    o: Operand::Move {
+                        p: Place::Loc {
+                            x: "result".to_string(),
+                        },
+                    },
+                    gives: vec![],
+                }),
+            }),
+        }
+    } else {
+        Stmt::Ret {
+            o: Operand::Const { c: c::Const::Unit },
+            gives: vec![],
+        }
+    };
+    let order: Vec<usize> = if enter {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    };
+    let body = order.into_iter().rev().fold(done, |rest, j| Stmt::Var {
+        x: out(j),
+        ty: part_ty(j),
+        rest: Box::new(Stmt::Assign {
+            p: Place::Loc { x: out(j) },
+            r: RVal::Call {
+                f: Target {
+                    callee: Callee::Member {
+                        r#trait: i.to_string(),
+                        args: vec![Ty::Param {
+                            name: names[j].clone(),
+                        }],
+                        m: m.to_string(),
+                        indices: vec![],
+                    },
+                    types: vec![],
+                    indices: vec![],
+                },
+                args: vec![Arg::Shr {
+                    p: Place::Field {
+                        p: Box::new(Place::Loc { x: this.clone() }),
+                        f: j.to_string(),
+                    },
+                }],
+                largs: vec![],
+                binds: vec![],
+                apart: vec![],
+            },
+            rest: Box::new(rest),
+        }),
+    });
+    Some((sig, body))
 }
 
 /// A runtime function at closed type arguments.
@@ -539,7 +698,7 @@ impl Specialization {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,
             Specialization::Threshold(n) => match cx.body(name) {
-                Some(body) if statement_count(body) > n => Compile::Shared,
+                Some(body) if statement_count(&body) > n => Compile::Shared,
                 _ => Compile::Specialized,
             },
         }
