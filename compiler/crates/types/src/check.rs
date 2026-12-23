@@ -5751,13 +5751,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `mod.std.trusted.checked`: what makes a reference valid is its lifetime, and
     /// only the lifetime rules vouch for that. So outside the lending rules,
     /// which have no body, three trusted functions with checked bodies build
-    /// a `Ref` or a `RefMut`, and no other function builds or changes one.
-    /// Privacy keeps the fields inside `std::lifetime`; this holds within
-    /// it. Reports and returns true when `id` is a reference here.
+    /// a `Ref` or a `RefMut`, and no other function that runs builds or
+    /// changes one. Privacy keeps the fields inside `std::lifetime`; this
+    /// holds within it and its descendants. Reports and returns true when
+    /// `id` is a reference here.
     fn require_projection(&mut self, id: ItemId, at: Span, changed: Option<&str>) -> bool {
         let reader = self.cx.reader;
-        // elsewhere the fields are not visible, which is the error to report
-        if self.cx.sigs.adts[&id].file != self.file || !self.is_reference(id) {
+        if !self.is_reference(id) {
+            return false;
+        }
+        // where the fields are not visible, that is the error to report
+        let adt = &self.cx.sigs.adts[&id];
+        if !adt.fields.iter().all(|f| self.visible(f.vis, adt.file)) {
             return false;
         }
         let decl = reader.node(self.sig.file, self.sig.node);
