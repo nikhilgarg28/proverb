@@ -5,7 +5,7 @@
 use std::lifetime::{Alive, Lifetime, Ref};
 
 trait Mint {
-    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
 }
 
 fn take<M: Mint>(m: &M) -> u32 {

@@ -31,7 +31,10 @@ A *key* is a logical struct with no type parameters, at least one field
 not marked `pub`, and declared `Copy`, such as `Lifetime`
 ([types.logical.opaque](02-types.md)). Whether a type is a key is a
 property of its declaration, the same wherever it is used, including in
-the file that defines it. A named result
+the file that defines it. A named result whose type is a logical
+associated type of the trait, as `k: Self::Key`, is a key too, and an
+implementation's method has a key exactly where the trait's does, whatever
+type it gives it. A named result
 of a key type is a binder of the signature, not a part of the run-time
 result, in any function, trusted or with a body. A call gives the caller
 the other results, and the later results' types and the `gives` entries
@@ -53,10 +56,10 @@ A body gives its keys back at each return, in one of two forms:
 
 ```
 trait Mint {
-    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
 }
 
-fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
     m.mint()
 }
 ```

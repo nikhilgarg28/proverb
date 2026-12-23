@@ -5,10 +5,10 @@
 use std::lifetime::{Alive, Lifetime, Ref};
 
 trait Mint {
-    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
 }
 
-fn first<M: Mint>(m: &M, n: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+fn first<M: Mint>(m: &M, n: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
     let a = m.mint();
     let _b = n.mint();
     a

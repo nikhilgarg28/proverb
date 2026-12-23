@@ -4,7 +4,7 @@
 
 use std::lifetime::{Alive, Lifetime, Ref};
 
-fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) gives(Alive(j)) {
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) gives(Alive<j>) {
     r //~ error[P0224]: no `Alive` of the returned key is held here
 }
 

@@ -8,7 +8,7 @@
 
 A function with a body may give logical results, as trusted bodyless
 functions already do: `fn enter(&self) -> (k: Lifetime, x: Ref<k, T>)
-gives(Alive(k)) { begin_shared(&self.value) }`. Today Core says "only a
+gives(Alive<k>) { begin_shared(&self.value) }`. Today Core says "only a
 trusted function, which has no body, has logical results" (`core.check.call`),
 and elaboration stops at any such body.
 
@@ -20,29 +20,39 @@ This RFC changes three existing rules. It authorizes:
   (`fn.contract.return`).
 
 The owner chose "any function may have logical results" on 2026-12-13
-(issue L1). Two choices remain open: L2 (may a body return the result
-alone?) and L3 (which named results are keys?).
+(issue L1). Four choices remain open: L2 (may a body return the result
+alone?), L3 (which named results are keys?), L4 (how a loan's key is kept
+from leaking) and L5 (the keys of a trait's member).
 
 A build of all three rules exists on branch `claude/logical-results-types`:
 the Core rule in Lean and Rust, the type checker in Rust and the Lean
-reference, and elaboration. The examples below were run against that
-build. They have not run on `main`.
+reference, and elaboration. The examples were run against that build, with
+RFC 0080's spelling `Alive<k>` applied since. The two `key-of-member`
+examples (L5) are newer than the build and have not been run. None has run
+on `main` with these rules.
 
 ## Motivation
 
-The standard library's `Scope`/`Lending` work needs a method that lends a
-place and hands back the fresh lifetime with the reference:
+Entering a scope (RFC 0087) gives a fresh logical key with the value:
 
 ```
-impl<T> Lending for Cell<T> {
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive(k)) {
-        begin_shared(&self.value)
-    }
+trait Scope {
+    type Key: Logical;
+    type Inside<k: Self::Key>;
+    fn enter(&self) -> (k: Self::Key, x: Self::Inside<k>) gives(Self::Held<k>, ..);
+    ..
 }
 ```
 
-`begin_shared` is trusted and bodyless, so it may give a logical result.
-`enter` has a body, so it may not. Every wrapper around a key-giving
+`Scope` is an ordinary trait, so a program should be able to implement it.
+It cannot: `enter` has a body, and no rule says how a body gives `k`. An
+implementation outside `std` that writes `(k: Nat, x: u32)` is rejected as
+another signature than the trait's, and one that writes
+`(k: Self::Key, x: u32)` has no body to write, since `(0, self.n)` is
+rejected as a value of type `u32`. `std` implements `Scope` for its loans
+only because the compiler accepts its own key types there.
+
+Nothing in this is particular to scopes. Every wrapper around a key-giving
 function hits the same wall: a trait member that gives a key, a generic
 function passing one through, a constructor that hands out a fresh
 `Lifetime`.
@@ -51,11 +61,11 @@ function passing one through, a constructor that hands out a fresh
 
 ```
 trait Mint {
-    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
 }
 
 // the result alone: its type names the key, which the call gives
-fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
     m.mint()
 }
 
@@ -68,7 +78,7 @@ fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
 fn lost(x: u32) -> (j: Lifetime, y: u32) { x }
 
 // rejected (P0200): the arms give the keys of two calls
-fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
     if c { m.mint() } else { n.mint() }
 }
 ```
@@ -84,6 +94,28 @@ fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(A
   `-> (value: u32, witness: Nat)` example already requires. No std function
   today names a key result other than the trusted lending steps, so no
   existing signature changes shape.
+- **Keys of a trait's member.** A named result whose type is a logical
+  associated type of the trait, `k: Self::Key`, is also a key (issue L5).
+  An implementation's method has a key exactly where the trait's does,
+  whatever type it chooses there: with `type Key = Nat`, `enter`'s
+  `k: Nat` is a key, though a `Nat` result of any other function is not.
+  So a caller that knows only `S: Scope` and a caller that knows the
+  implementation see one shape.
+
+  ```
+  trait Issue {
+      type Key: Logical;
+      type Ticket<k: Self::Key>;
+      fn issue(&self) -> (k: Self::Key, t: Self::Ticket<k>);
+  }
+
+  impl Issue for Desk {
+      type Key = Nat;
+      type Ticket<k: Nat> = u32;
+      // `u32` does not name `k`, so the body gives both
+      fn issue(&self) -> (k: Nat, t: u32) { (0, self.next) }
+  }
+  ```
 - **Calls.** A call binds the callee's keys first, then its other `gives`
   entries (`core.check.call`). The call's result type, and each permission
   it gives, names that call's keys. In
@@ -104,7 +136,7 @@ fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(A
   passes on that call's keys.
 - **Permissions.** At a return with no `#` entries, each permission the
   function gives is found by its exact type (`fn.contract.return`), with
-  the keys the return gives in place. In `pass`, `Alive(k)`, with `k` the
+  the keys the return gives in place. In `pass`, `Alive<k>`, with `k` the
   key `m.mint()` gave, is the `Alive` that call gave. If none is held, the
   return is rejected (P0224).
 - **Core.** `return (o; t..)` takes the keys as its first terms, which
@@ -123,7 +155,7 @@ yet (Core rejects it).
 
 | Rule | Examples |
 |---|---|
-| `fn.result.logical` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-read-off-value.accept.prvb`, `litmus/fn-result/key-per-arm-return.accept.prvb`, `litmus/fn-result/key-not-named.reject.prvb`, `litmus/fn-result/key-not-fixed.reject.prvb`, `litmus/fn-result/key-arms-differ.reject.prvb`, `litmus/fn-result/key-not-bound-by-tuple.reject.prvb` |
+| `fn.result.logical` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-read-off-value.accept.prvb`, `litmus/fn-result/key-per-arm-return.accept.prvb`, `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb`, `litmus/fn-result/key-not-named.reject.prvb`, `litmus/fn-result/key-not-fixed.reject.prvb`, `litmus/fn-result/key-arms-differ.reject.prvb`, `litmus/fn-result/key-not-bound-by-tuple.reject.prvb` |
 | `fn.contract.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-per-arm-return.accept.prvb`, `litmus/fn-result/key-gives-not-held.reject.prvb` |
 | `core.check.call` | `litmus/fn-result/key-from-tail-call.accept.prvb` |
 | `core.check.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-read-off-value.accept.prvb` |
@@ -140,7 +172,7 @@ Lean kernel cases on the build branch test them on Core programs.
 |---|---|
 | Types and interfaces | A call's result type names the call's own keys. A trait member may give keys, and its implementations give them from their bodies |
 | Contracts, logic and proofs | A body's `gives` may name its keys. The Core return checks each key's term before the result and proofs |
-| Ownership and permissions | A permission given back is found by exact type with the keys in place. The lending rule's condition that `Alive(k)` is consumed while the place is held is not in `begin_shared`'s signature (issue L4) |
+| Ownership and permissions | A permission given back is found by exact type with the keys in place. The lending rule's condition that `Alive<k>` is consumed while the place is held is not in `begin_shared`'s signature (issue L4) |
 | Erasure and runtime behavior | None: keys are logical and erased; the run-time result is the other results |
 | Modules, compilation and caching | None |
 | C interoperability | None: a function with logical results is not callable from C, as today |
@@ -175,18 +207,24 @@ the call.
 - L3: are keys exactly the logical structs with no type parameters, a
   private field and `Copy`? Recommended (a), yes. The alternative is an
   explicit marker on the type.
-- L4: `begin_shared` and `begin_mutable` give `Alive(k)` without saying
+- L4: `begin_shared` and `begin_mutable` give `Alive<k>` without saying
   that it must be consumed while the place is held. Until now no signature
   could hand their key out of the body that called them. With this RFC a
   std body could. Both are private to `std::lifetime`, so only that module
   can call them. Recommended (a): state in `life.lend` that only a
-  `Scope::enter` implementation, whose caller pins the permission
-  (`core.check.enter.pinned`), may return their key, and review std for
-  it; (b) put the condition into their signatures, which needs a lending
-  redesign.
+  `Scope::enter` or `ScopeMut::enter` implementation, whose caller pins
+  the permission (`core.check.enter.pinned`), may return their key, and
+  review std for it; (b) put the condition into their signatures, which
+  needs a lending redesign.
+- L5: is a result of the trait's own logical type a key in every
+  implementation, whatever type the implementation gives it? Recommended
+  (a), yes. Under (b), keys only by L3, `type Key = Nat` could not
+  implement `Scope`: its `enter` would have another shape than the trait's.
 
-Implementation sequence: the build exists on `claude/logical-results-types`
-(Core Lean then Rust, type checker Rust and Lean reference, elaboration).
+Implementation sequence: a build of the rules except L5 exists on
+`claude/logical-results-types` (Core Lean then Rust, type checker Rust and
+Lean reference, elaboration), written before RFC 0080 and to be redone on
+`main`, whose Core has taken the return rule since.
 After acceptance it goes to `main` as a build PR. The litmus marks are
 recorded there, with lean-compare at 0 disagreements and the Core kernel
 cases passing.
