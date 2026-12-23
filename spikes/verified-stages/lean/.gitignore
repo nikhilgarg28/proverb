@@ -1,0 +1,5 @@
+/build/
+/Proverb/Prelude.lean
+/Scopes.lean
+/Small.lean
+__pycache__/

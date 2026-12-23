@@ -1,9 +1,11 @@
 # LLVM backend
 
-This backend lowers verified runtime IR directly to LLVM 19 IR and emits PIC
-ELF objects for Linux x86-64. It does not translate through C. Install the
-LLVM 19 shared library (`libllvm19` on Debian/Ubuntu); compilation loads
-`libLLVM-19.so` lazily. `PROVERB_LLVM_LIBRARY` can select its absolute path.
+This backend lowers verified runtime IR directly to LLVM IR and emits PIC
+ELF objects for Linux x86-64. It does not translate through C. It works with
+the shared library of LLVM 23 or 19 and loads it lazily: `libLLVM-23.so` if it
+is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu).
+`PROVERB_LLVM_LIBRARY` can select an absolute path instead. A Rust toolchain
+for Linux x86-64 ships LLVM 23 as `lib/libLLVM.so.23.*` in its sysroot.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
@@ -19,9 +21,11 @@ binding. Publication eligibility remains shared backend policy.
 
 Development uses LLVM's `default<O0>` pass pipeline and no machine optimization;
 release uses `default<O3>` and aggressive machine optimization. There is no
-fast math, LTO, host-specific CPU tuning, source debug information, unwind
-information, incremental cache or cross compilation. The x86-64 baseline CPU
+fast math, LTO, source debug information, unwind information, incremental
+cache or cross compilation. The default CPU is the x86-64 baseline, which
 makes output independent of the build machine's optional instructions.
+`NativeOptions::cpu` (`--target-cpu`) selects a newer x86-64 level or the
+build machine's own features.
 Objects retain frame pointers. Core target assumptions must match the host.
 
 Signed/unsigned overflow intrinsics preserve checked addition, subtraction
@@ -50,6 +54,11 @@ Only named exports have external linkage; ordinary functions and private
 extern adapters are internal. The C backend renders the common public header.
 Internal representations make no public ABI stability promise.
 
+`[x; N]` is a loop that stores one element at a time. LLVM turns it into a
+memset or vector stores, and unrolls a short one.
+
+A release build lowers only the functions and statics that the executable's
+entry and the named exports reach. Development lowers every function.
 Text lowering runs in parallel per function with deterministic assembly order.
 A single LLVM module permits optimization across private functions. Each
 emission owns a separate context and target machine; only API pointers and

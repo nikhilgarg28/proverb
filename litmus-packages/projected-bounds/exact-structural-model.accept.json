@@ -1,0 +1,13 @@
+{
+  "question": "May an implementation for a structural model require a trait of its parameter's model?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::{Equiv, ExactEquiv, ModelOf, PartialEquiv};\n\n#[derive(Model(derive(PartialEquiv, Equiv)))]\nenum Maybe<T: ?Discard> { No, Yes(T) }\n\nimpl<T: ?Discard + Eq> ExactEquiv for ModelOf<Maybe<T>>\nwhere ModelOf<T>: ExactEquiv\n{\n    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {\n        match (a, b) {\n            (Maybe::No, Maybe::No) => _,\n            (Maybe::Yes(x), Maybe::Yes(y)) => {\n                let k: @(x == y) = { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); h };\n                let e: @(x === y) = _;\n                _\n            }\n            _ => {\n                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));\n                let g: @(a === b) = unreachable(_);\n                g\n            }\n        }\n    }\n}\n"
+  }
+}

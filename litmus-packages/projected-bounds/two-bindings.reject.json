@@ -1,0 +1,17 @@
+{
+  "question": "Must two bindings of one parameter agree?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show {}\n\nstruct Pair<I, J> { left: I, right: J }\nimpl<X, I: Source<Item = X>, J: Source<Item = X>> Show for Pair<I, J> {}\n\nstruct Bytes {}\nimpl Source for Bytes { type Item = u8; }\nstruct Words {}\nimpl Source for Words { type Item = u32; }\n\nfn need<T: Show>(_t: &T) {}\nfn same(p: &Pair<Bytes, Bytes>) { need(&p); }\nfn differ(p: &Pair<Bytes, Words>) {\n    need(&p);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Words"
+  }
+}
