@@ -1,0 +1,15 @@
+{
+  "question": "May a witness's type mention the proposition being declared?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Chain(n: Nat) {\n    Zero => { n === 0 }\n    Link(prev: @Chain(n + 1)) => { n > 0 }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Chain` cannot appear in the type of the witness `prev` of `Chain::Link`"
+  }
+}
