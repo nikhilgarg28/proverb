@@ -2939,7 +2939,9 @@ fn with_facts(
     apply_facts(st, t, &names, &added)
 }
 
-/// The name of a fact [`models_step`] adds.
+/// The name of a fact [`models_step`] adds. A step that puts another fact
+/// in place of one keeps the name inside the new one, which tells that the
+/// models are read.
 const MODELS: &str = "$models";
 
 /// The goal with what the equations of snapshots in scope, and those that
@@ -2951,7 +2953,7 @@ fn models_step(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    if l.iter().any(|(x, _)| x.starts_with(MODELS)) {
+    if l.iter().any(|(x, _)| x.contains(MODELS)) {
         return None;
     }
     let goal = prop_of(a)?;
@@ -3845,7 +3847,7 @@ fn open_matches(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    if l.iter().any(|(x, _)| x.starts_with("$open.")) {
+    if l.iter().any(|(x, _)| x.contains("$open.")) {
         return None;
     }
     let mut opened = Vec::new();
@@ -5462,7 +5464,8 @@ fn known_snapshots(
         };
         let f = computed_values(k, st, l, f);
         let n = fresh(l, &["$known"]);
-        let y = format!("$known{n}");
+        let from = mk::as_var(st, h).unwrap_or_default();
+        let y = format!("$known{n}.{from}");
         let mut inner: Vec<_> = l
             .iter()
             .filter(|(x, _)| mk::as_var(st, h) != Some(x))
