@@ -1,4 +1,4 @@
-# Different Proverb objects may be used on two threads at the same time, unless their type is bound to its thread; the compiler works out which types are, and a foreign type is unless its declaration claims otherwise
+# Different Proverb objects may be used on two threads at the same time, except where an object has to stay on one; a foreign object has to unless its declaration claims otherwise
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-23 18:09Z

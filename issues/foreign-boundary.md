@@ -25,9 +25,9 @@ be added on top by an RFC of its own.
 | I7 | Does the evidence behind a promise change what the compiler accepts? | **Decided 2026-12-23:** no, it is only shown in the trust report ([decision](../design/decisions/evidence-for-foreign-promises-is-only-reported.md)) |
 | I8 | Where does a package name the library it links? | **Decided 2026-12-23:** in its manifest, `[native.<name>]` ([decision](../design/decisions/native-libraries-are-named-in-the-manifest.md)) |
 | I9 | How is a block of foreign declarations written? | **Decided 2026-12-23:** `import c "header.h" { .. }`, the language always named; `use` is for Proverb modules only ([decision](../design/decisions/foreign-blocks-name-their-language.md)) |
-| I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, unless the type cannot allow it. The compiler works out which types must stay on one thread, and a foreign type must unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)) |
+| I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, except where an object has to stay on one thread. A foreign object has to unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)); I12 says how |
 | I11 | How does text that ends in a zero byte cross? | **Decided 2026-12-23:** as `&CStr`, a library type, in both directions ([decision](../design/decisions/c-strings-cross-as-cstr.md)). This replaces `[u8]` with a `c_string` proof, which works for imports only |
-| I12 | How does code claim that a type is good for any thread? | `trusted "reason"` with `#[derive(AnyThread)]` on the struct, over a `trusted impl` and over a keyword |
+| I12 | How does code say that something has to stay on its thread? | **Decided 2026-12-23:** with a right, `Here<t>`, that the code which runs there borrows, and with no class of types such as `Send` or `Sync`. A foreign object that is declared without `trusted` is tied to its thread ([decision](../design/decisions/thread-bound-code-borrows-here.md)) |
 
 ## Log
 
@@ -104,3 +104,22 @@ the earlier choice that C strings are `[u8]` with `c_string` as a precondition
 Two more fresh reviews read only what these answers changed, and reported 15 findings and
 then 8. All are answered in the text. The answers to the last one were checked by their
 author only.
+
+### 2026-12-23, same thread, threads
+
+I12 was first a question of spelling: how a declaration claims that a type is good for
+any thread, with a class `AnyThread` that the compiler works out. The owner withdrew it
+(19:04Z): Rust's syntax and meaning would do, but first compare them with the older
+studies that separate access from ownership instead of using `Send` and `Sync`
+(pull request 39, `design/threading.md`; pull request 260,
+`spikes/storage-protocols/atomics.prvb`). The comparison was made on programs for
+today's compiler, with ordinary structs in place of the permission.
+
+- What `Sync` says, `&` says already: checked code writes nothing through it.
+- What `Send` says about a value is a property of the code that uses the value. A right
+  `Here<t>` that the code borrows says it, and leaves the value free to travel.
+- A `Here` that could be moved would be handed to another thread. The trial showed two
+  ways, by value and with a loan inside a context. A `Here` that is only ever lent, and
+  `&mut Here<t>` for every call that hands what it is lent to other threads, close them.
+
+The owner agreed to that design and to a fresh review of it (19:18Z).

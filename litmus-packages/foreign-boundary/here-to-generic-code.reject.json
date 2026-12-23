@@ -1,0 +1,16 @@
+{
+  "question": "Is a `Here` rejected behind `&mut` where the called function takes any type?",
+  "spec": [
+    "foreign.thread.here.lent"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nfn put_back<T: ?Discard>(x: &mut T) { let mine = x; x = mine; }\n\npub fn relay<t: ThreadId>(h: &mut Here<t>) { put_back(&mut h) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`put_back` takes a `&mut T`, and a `Here` is only ever lent"
+  }
+}

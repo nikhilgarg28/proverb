@@ -1,0 +1,16 @@
+{
+  "question": "Is a logical parameter that is no `ThreadId` rejected on a function that is exported by name?",
+  "spec": [
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn at<id: Nat>(x: u32) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an exported function has no logical parameters but of the type `ThreadId`"
+  }
+}

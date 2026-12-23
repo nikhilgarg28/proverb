@@ -1,0 +1,17 @@
+{
+  "question": "Is a defined extern function rejected that borrows the `Here` of two threads?",
+  "spec": [
+    "foreign.thread.here",
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\npub extern fn join<a: ThreadId, b: ThreadId>() needs(&Here<a>, &Here<b>) { }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a call runs on one thread, so it borrows one `Here`"
+  }
+}

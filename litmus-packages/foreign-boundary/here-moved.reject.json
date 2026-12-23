@@ -1,0 +1,16 @@
+{
+  "question": "Is it rejected that a `Here` is moved out of a loan and back?",
+  "spec": [
+    "foreign.thread.here.lent"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\npub fn take<t: ThreadId>(h: &mut Here<t>) { let mine = h; h = mine; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `Here` is only ever lent"
+  }
+}

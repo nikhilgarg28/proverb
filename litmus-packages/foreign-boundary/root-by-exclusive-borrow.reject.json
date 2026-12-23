@@ -1,5 +1,5 @@
 {
-  "question": "Is a root borrowed with `&mut` rejected on a defined extern function?",
+  "question": "Is a root other than `Globals` rejected with `&mut` on a defined extern function?",
   "spec": [
     "foreign.roots"
   ],
@@ -7,10 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::Globals;\n\npub extern fn reset() needs(&mut Globals) { }\n"
+    "app/src/lib.prvb": "use std::perm::Abort;\n\npub extern fn reset() needs(&mut Abort) { }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a defined extern function borrows a root with `&`"
+    "contains": "a defined extern function borrows `Abort` with `&`"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "question": "May a value that holds a window be read on any thread and drawn on its own?",
+  "spec": [
+    "foreign.thread.here",
+    "foreign.thread.object"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/window.h": "struct window;\nstruct window *window_open(void);\nvoid window_draw(struct window *w);\nvoid window_close(struct window *w);\n",
+    "app/src/lib.prvb": "use std::ffi::Own;\nuse std::thread::{Here, ThreadId};\n\nimport c \"window.h\" {\n    pub struct window;\n    trusted \"a new window\"\n    fn window_open() -> Own<window>;\n    trusted \"draws the window\"\n    fn window_draw(w: &mut window);\n    trusted \"ends the window\"\n    fn window_close(w: Own<window>);\n}\n\n#[derive(!Discard)]\npub struct Editor<t: ThreadId> { view: Own<window<t>>, lines: u32 }\n\npub extern fn editor_lines<t: ThreadId>(e: &Editor<t>) -> u32 { e.lines }\npub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Here<t>) { window_draw(&mut e.view.get_mut()); }\n\nfn main<t: ThreadId>() needs(&Here<t>) {\n    let mut e = Editor { view: window_open<t>(), lines: 0 };\n    editor_draw(&mut e);\n    let Editor { view, lines: _ } = e;\n    window_close(view);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

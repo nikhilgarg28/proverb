@@ -8,7 +8,7 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/node.h": "struct node;\nstruct node *node_child(struct node *n);\nconst struct node *node_empty(void);\n",
-    "app/src/lib.prvb": "import c \"node.h\" {\n    pub struct node { pub depth: Nat }\n    trusted \"the first child\"\n    fn node_child(n: &node) -> &mut node;\n}\n"
+    "app/src/lib.prvb": "import c \"node.h\" {\n    trusted \"a node keeps nothing outside its tree\"\n    pub struct node { pub depth: Nat }\n    trusted \"the first child\"\n    fn node_child(n: &node) -> &mut node;\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "`import` of foreign code awaits the parser"
