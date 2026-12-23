@@ -5969,7 +5969,9 @@ fn read_known_facts(
         })
         .filter_map(|(x, b)| Some((x.clone(), zeta_head(prop_of(st, b)?))))
         .collect();
-    known_values_read(k, st, l, goal, plans).or_else(|| returned_match(k, st, l, goal, &props))
+    known_values_read(k, st, l, goal, plans)
+        .or_else(|| known_snapshots(k, st, l, goal, &props, plans))
+        .or_else(|| returned_match(k, st, l, goal, &props))
 }
 
 /// A written match may be on a call result. For example, replace gives
@@ -6280,6 +6282,85 @@ fn read_match(
         }
     }
     moved.then_some((g, f))
+}
+
+/// The goal from a fact that mentions a run-time value's snapshot `x` that
+/// an equation in scope fixes to a value written out, `x = V(..)` (a
+/// match's arm): the fact at `V(..)`, its models and case analyses of it
+/// computed ([`computed_values`]), in place of the fact. The fact leaves
+/// the scope, so each is read so once.
+fn known_snapshots(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    props: &[(String, c::TmTree)],
+    plans: Option<&super::linear::Plans>,
+) -> Option<c::TmTree> {
+    let known: Vec<(c::TmTree, c::TmTree)> = facts(st, l)
+        .into_iter()
+        .filter(|(_, b)| {
+            matches!(spine(b), Some(("Eq", [1], args)) if matches!(
+                args.as_slice(),
+                [_, at, c::TmTree::Variant { .. } | c::TmTree::Record { .. }]
+                    if matches!(at, c::TmTree::Field { .. }) && snapshot_place(at).is_some()
+                        || snapshot_place(at).is_some_and(|x| matches!(
+                            c::kernel::lookup(l, x),
+                            Some(c::LogicalTy::Snap { .. })
+                        ))
+            ))
+        })
+        .collect();
+    if known.is_empty() {
+        return None;
+    }
+    // not the equations themselves
+    let is_known = |h: &str| {
+        known
+            .iter()
+            .any(|(p, _)| matches!(p, c::TmTree::Var { x } if x == h))
+    };
+    // an equation on a field (`self.slot === Uninit`, an arm's) read
+    // through the others on that field (`self.slot === Init(v)`)
+    let on_field = |f: &c::TmTree| {
+        matches!(spine(f), Some(("Eq", [1], args))
+            if matches!(args.as_slice(), [_, c::TmTree::Field { .. }, _]))
+    };
+    for (h, fact) in props.iter().rev() {
+        let others: Vec<(c::TmTree, c::TmTree)>;
+        let reading = if is_known(h) {
+            if !on_field(fact) {
+                continue;
+            }
+            others = known
+                .iter()
+                .filter(|(p, _)| !matches!(p, c::TmTree::Var { x } if x == h))
+                .cloned()
+                .collect();
+            &others[..]
+        } else {
+            &known[..]
+        };
+        let g = c::TmTree::Var { x: h.clone() };
+        let Some((g, f)) = known_values(reading, &g, fact) else {
+            continue;
+        };
+        let f = computed_values(k, st, l, &f);
+        let n = fresh(l, &["$known"]);
+        let y = format!("$known{n}");
+        let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
+        inner.push((y.clone(), prop(st, &f)));
+        let wanted = prop(st, goal);
+        let p = solve_reporting(k, st, &inner, &wanted, plans, &mut None)?;
+        return Some(c::tree::app(
+            c::TmTree::Lam {
+                domain: Box::new(f),
+                body: Box::new(abstract_var(&p, &y, 0)?),
+            },
+            g,
+        ));
+    }
+    None
 }
 
 /// The fact `f`, proved by `g`, at the constructor's value `v` of each

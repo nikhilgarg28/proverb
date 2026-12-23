@@ -9017,6 +9017,41 @@ fn main() {}
     }
 }
 
+// A match on a snapshot field supplies an equation about that field.
+// Only the matching readiness predicate can refute the empty arm.
+#[test]
+fn slot_selection_requires_the_initialized_tag_on_the_snapshot_field() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("empty")).unwrap();
+    w.write("empty/lib.prvb", "");
+    let std = w.0.join("empty");
+    let std = std.to_str().unwrap();
+    let source = r#"union Slot<T: ?Discard> { Uninit, Init(T) }
+struct Cell<T: ?Discard> { slot: Snap<Slot<T>> }
+
+logic fn value<T: ?Discard>(c: Snap<Cell<T>>, h: @(matches!(c.slot, Slot::Init(_)))) -> Snap<T> {
+    match c.slot {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["check", "--std", std, "main.prvb"]));
+    w.write(
+        "main.prvb",
+        source.replace(
+            "matches!(c.slot, Slot::Init(_))",
+            "matches!(c.slot, Slot::Uninit)",
+        ),
+    );
+    let bad = w.run(&["check", "--std", std, "main.prvb"]);
+    assert!(!bad.status.success());
+    assert!(text(&bad).contains("P0312"), "{}", text(&bad));
+}
+
 #[test]
 fn restore_a_refinement_while_moving_two_foreign_holdings() {
     let w = Workspace::new();
