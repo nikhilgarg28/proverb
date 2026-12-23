@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### A field read straight off a value (RFC 0100, proposed)
+
+- `f()?.x` and `f().x` read a field of a value no local holds, as
+  `let t = f()?; t.x` does (`values.place.fresh`). Before, no rule said what
+  they mean and the compiler refused them.
+
 ### Each type states what `?` proves of it (RFC 0098, accepted, being built)
 
 - `std::ops::Try` declares `took(s, b)` and `made(b, r)` in place of `view`.

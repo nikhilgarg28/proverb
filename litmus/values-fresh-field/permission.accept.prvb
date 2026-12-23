@@ -1,0 +1,14 @@
+//~ question: Does a permission a call gives stay usable when a field is read straight off its result?
+//~ spec: values.place.fresh.known
+//~ rfc: 0100
+
+use std::lifetime::{Alive, Lifetime};
+
+struct Slot { id: u32, m: u32 }
+
+fn open<k: Lifetime>(own: Alive<k>) -> (s: Slot) gives(Alive<k>) { Slot { id: 1, m: 0 } }
+
+fn read<k: Lifetime>(own: Alive<k>) -> u32 gives(Alive<k>) {
+    let x = open(own).id;
+    x
+}

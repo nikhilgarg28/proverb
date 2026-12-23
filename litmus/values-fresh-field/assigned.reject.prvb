@@ -1,0 +1,11 @@
+//~ question: Can a field of a value that no local holds be assigned?
+//~ spec: values.place.fresh
+//~ rfc: 0100
+
+struct Count { n: u32 }
+
+fn make(k: u32) -> Count { Count { n: k } }
+
+fn f(k: u32) {
+    make(k).n = 3; //~ error[P0220]: a field of a call's result is not a place
+}
