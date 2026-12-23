@@ -357,10 +357,11 @@ partial def projectionsResolved (t : Ty) : B Ty := do
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
   match Queries.normalize cx.w (← scope) (← bounds) t with
   | .ok r => return equalitiesApplied (← equalities) r
-  | .error _ =>
+  | .error reason =>
     let t := directProjection cx.w cx.sig 65 t
-    -- the value a generic implementation gives, where the query could not
-    -- represent every implementation
+    -- the value a generic implementation gives, where the search with a
+    -- count answers the query
+    if reason != Queries.implementationRequirements then return t
     if let .assoc key member [receiver] := t then
       if (← scope).generics.all (·.kind == .type) then
         return (cx.project (← bounds) key member receiver).getD t
