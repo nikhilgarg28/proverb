@@ -95,6 +95,7 @@ fn llvm_kernel(source: &str, optimize: bool) -> String {
     let native = proverb_backend_llvm::NativeOptions {
         optimize,
         retain_ir: true,
+        ..Default::default()
     };
     let out = proverb_backend_llvm::emit(&ir, &test_options(), &native).unwrap();
     out.ir.unwrap()
