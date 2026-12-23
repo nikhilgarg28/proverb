@@ -10,14 +10,16 @@
 #include <cstdint>
 
 #include "port/port.h"
-#include "util/coding.h"
+#include "util/proverb.h"
 
 namespace leveldb {
 namespace crc32c {
 
 namespace {
 
-const uint32_t kByteExtensionTable[256] = {
+// 256 entries for one byte, then 4 * 256 for the bytes of a word that is 16
+// bytes ahead.
+const uint32_t kTables[5 * 256] = {
     0x00000000, 0xf26b8303, 0xe13b70f7, 0x1350f3f4, 0xc79a971f, 0x35f1141c,
     0x26a1e7e8, 0xd4ca64eb, 0x8ad958cf, 0x78b2dbcc, 0x6be22838, 0x9989ab3b,
     0x4d43cfd0, 0xbf284cd3, 0xac78bf27, 0x5e133c24, 0x105ec76f, 0xe235446c,
@@ -60,9 +62,8 @@ const uint32_t kByteExtensionTable[256] = {
     0x88d28022, 0x7ab90321, 0xae7367ca, 0x5c18e4c9, 0x4f48173d, 0xbd23943e,
     0xf36e6f75, 0x0105ec76, 0x12551f82, 0xe03e9c81, 0x34f4f86a, 0xc69f7b69,
     0xd5cf889d, 0x27a40b9e, 0x79b737ba, 0x8bdcb4b9, 0x988c474d, 0x6ae7c44e,
-    0xbe2da0a5, 0x4c4623a6, 0x5f16d052, 0xad7d5351};
+    0xbe2da0a5, 0x4c4623a6, 0x5f16d052, 0xad7d5351,
 
-const uint32_t kStrideExtensionTable0[256] = {
     0x00000000, 0x30d23865, 0x61a470ca, 0x517648af, 0xc348e194, 0xf39ad9f1,
     0xa2ec915e, 0x923ea93b, 0x837db5d9, 0xb3af8dbc, 0xe2d9c513, 0xd20bfd76,
     0x4035544d, 0x70e76c28, 0x21912487, 0x11431ce2, 0x03171d43, 0x33c52526,
@@ -105,9 +106,8 @@ const uint32_t kStrideExtensionTable0[256] = {
     0xf0136081, 0xc0c158e4, 0x52fff1df, 0x622dc9ba, 0x335b8115, 0x0389b970,
     0x11ddb8d1, 0x210f80b4, 0x7079c81b, 0x40abf07e, 0xd2955945, 0xe2476120,
     0xb331298f, 0x83e311ea, 0x92a00d08, 0xa272356d, 0xf3047dc2, 0xc3d645a7,
-    0x51e8ec9c, 0x613ad4f9, 0x304c9c56, 0x009ea433};
+    0x51e8ec9c, 0x613ad4f9, 0x304c9c56, 0x009ea433,
 
-const uint32_t kStrideExtensionTable1[256] = {
     0x00000000, 0x54075546, 0xa80eaa8c, 0xfc09ffca, 0x55f123e9, 0x01f676af,
     0xfdff8965, 0xa9f8dc23, 0xabe247d2, 0xffe51294, 0x03eced5e, 0x57ebb818,
     0xfe13643b, 0xaa14317d, 0x561dceb7, 0x021a9bf1, 0x5228f955, 0x062fac13,
@@ -150,9 +150,8 @@ const uint32_t kStrideExtensionTable1[256] = {
     0x706dab1b, 0x246afe5d, 0x8d92227e, 0xd9957738, 0x259c88f2, 0x719bddb4,
     0x21a9bf10, 0x75aeea56, 0x89a7159c, 0xdda040da, 0x74589cf9, 0x205fc9bf,
     0xdc563675, 0x88516333, 0x8a4bf8c2, 0xde4cad84, 0x2245524e, 0x76420708,
-    0xdfbadb2b, 0x8bbd8e6d, 0x77b471a7, 0x23b324e1};
+    0xdfbadb2b, 0x8bbd8e6d, 0x77b471a7, 0x23b324e1,
 
-const uint32_t kStrideExtensionTable2[256] = {
     0x00000000, 0x678efd01, 0xcf1dfa02, 0xa8930703, 0x9bd782f5, 0xfc597ff4,
     0x54ca78f7, 0x334485f6, 0x3243731b, 0x55cd8e1a, 0xfd5e8919, 0x9ad07418,
     0xa994f1ee, 0xce1a0cef, 0x66890bec, 0x0107f6ed, 0x6486e636, 0x03081b37,
@@ -195,9 +194,8 @@ const uint32_t kStrideExtensionTable2[256] = {
     0x89a701ff, 0xee29fcfe, 0xdd6d7908, 0xbae38409, 0x1270830a, 0x75fe7e0b,
     0x107f6ed0, 0x77f193d1, 0xdf6294d2, 0xb8ec69d3, 0x8ba8ec25, 0xec261124,
     0x44b51627, 0x233beb26, 0x223c1dcb, 0x45b2e0ca, 0xed21e7c9, 0x8aaf1ac8,
-    0xb9eb9f3e, 0xde65623f, 0x76f6653c, 0x1178983d};
+    0xb9eb9f3e, 0xde65623f, 0x76f6653c, 0x1178983d,
 
-const uint32_t kStrideExtensionTable3[256] = {
     0x00000000, 0xf20c0dfe, 0xe1f46d0d, 0x13f860f3, 0xc604aceb, 0x3408a115,
     0x27f0c1e6, 0xd5fccc18, 0x89e52f27, 0x7be922d9, 0x6811422a, 0x9a1d4fd4,
     0x4fe183cc, 0xbded8e32, 0xae15eec1, 0x5c19e33f, 0x162628bf, 0xe42a2541,
@@ -242,24 +240,6 @@ const uint32_t kStrideExtensionTable3[256] = {
     0xf4335f23, 0x063f52dd, 0x5a26b1e2, 0xa82abc1c, 0xbbd2dcef, 0x49ded111,
     0x9c221d09, 0x6e2e10f7, 0x7dd67004, 0x8fda7dfa};
 
-// CRCs are pre- and post- conditioned by xoring with all ones.
-static constexpr const uint32_t kCRC32Xor = static_cast<uint32_t>(0xffffffffU);
-
-// Reads a little-endian 32-bit integer from a 32-bit-aligned buffer.
-inline uint32_t ReadUint32LE(const uint8_t* buffer) {
-  return DecodeFixed32(reinterpret_cast<const char*>(buffer));
-}
-
-// Returns the smallest address >= the given address that is aligned to N bytes.
-//
-// N must be a power of two.
-template <int N>
-constexpr inline const uint8_t* RoundUp(const uint8_t* pointer) {
-  return reinterpret_cast<uint8_t*>(
-      (reinterpret_cast<uintptr_t>(pointer) + (N - 1)) &
-      ~static_cast<uintptr_t>(N - 1));
-}
-
 }  // namespace
 
 // Determine if the CPU running this program can accelerate the CRC32C
@@ -279,101 +259,8 @@ uint32_t Extend(uint32_t crc, const char* data, size_t n) {
     return port::AcceleratedCRC32C(crc, data, n);
   }
 
-  const uint8_t* p = reinterpret_cast<const uint8_t*>(data);
-  const uint8_t* e = p + n;
-  uint32_t l = crc ^ kCRC32Xor;
-
-// Process one byte at a time.
-#define STEP1                              \
-  do {                                     \
-    int c = (l & 0xff) ^ *p++;             \
-    l = kByteExtensionTable[c] ^ (l >> 8); \
-  } while (0)
-
-// Process one of the 4 strides of 4-byte data.
-#define STEP4(s)                                                               \
-  do {                                                                         \
-    crc##s = ReadUint32LE(p + s * 4) ^ kStrideExtensionTable3[crc##s & 0xff] ^ \
-             kStrideExtensionTable2[(crc##s >> 8) & 0xff] ^                    \
-             kStrideExtensionTable1[(crc##s >> 16) & 0xff] ^                   \
-             kStrideExtensionTable0[crc##s >> 24];                             \
-  } while (0)
-
-// Process a 16-byte swath of 4 strides, each of which has 4 bytes of data.
-#define STEP16 \
-  do {         \
-    STEP4(0);  \
-    STEP4(1);  \
-    STEP4(2);  \
-    STEP4(3);  \
-    p += 16;   \
-  } while (0)
-
-// Process 4 bytes that were already loaded into a word.
-#define STEP4W(w)                                   \
-  do {                                              \
-    w ^= l;                                         \
-    for (size_t i = 0; i < 4; ++i) {                \
-      w = (w >> 8) ^ kByteExtensionTable[w & 0xff]; \
-    }                                               \
-    l = w;                                          \
-  } while (0)
-
-  // Point x at first 4-byte aligned byte in the buffer. This might be past the
-  // end of the buffer.
-  const uint8_t* x = RoundUp<4>(p);
-  if (x <= e) {
-    // Process bytes p is 4-byte aligned.
-    while (p != x) {
-      STEP1;
-    }
-  }
-
-  if ((e - p) >= 16) {
-    // Load a 16-byte swath into the stride partial results.
-    uint32_t crc0 = ReadUint32LE(p + 0 * 4) ^ l;
-    uint32_t crc1 = ReadUint32LE(p + 1 * 4);
-    uint32_t crc2 = ReadUint32LE(p + 2 * 4);
-    uint32_t crc3 = ReadUint32LE(p + 3 * 4);
-    p += 16;
-
-    // It is possible to get better speeds (at least on x86) by interleaving
-    // prefetching 256 bytes ahead with processing 64 bytes at a time. See the
-    // portable implementation in https://github.com/google/crc32c/.
-
-    // Process one 16-byte swath at a time.
-    while ((e - p) >= 16) {
-      STEP16;
-    }
-
-    // Advance one word at a time as far as possible.
-    while ((e - p) >= 4) {
-      STEP4(0);
-      uint32_t tmp = crc0;
-      crc0 = crc1;
-      crc1 = crc2;
-      crc2 = crc3;
-      crc3 = tmp;
-      p += 4;
-    }
-
-    // Combine the 4 partial stride results.
-    l = 0;
-    STEP4W(crc0);
-    STEP4W(crc1);
-    STEP4W(crc2);
-    STEP4W(crc3);
-  }
-
-  // Process the last few bytes.
-  while (p != e) {
-    STEP1;
-  }
-#undef STEP4W
-#undef STEP16
-#undef STEP4
-#undef STEP1
-  return l ^ kCRC32Xor;
+  return crc32c_extend(kTables, sizeof(kTables) / sizeof(kTables[0]), crc,
+                       In(data), n);
 }
 
 }  // namespace crc32c
