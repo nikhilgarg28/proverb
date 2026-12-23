@@ -1,10 +1,12 @@
 # Try-block paper cases
 
-These virtual single-package trees belong to accepted RFC 0002. The
+These virtual single-package trees belong to accepted RFC 0002 and to
+RFC 0098, which replaces its `view` with `took` and `made`. The
 `unparsed` map marks only sources that need the new try-block grammar.
-Other files are parsed for syntax; no expected semantic verdict or proof
-has been executed. The future std::ops::Try protocol and its standard
-implementations are those specified by the RFC, not the current std files.
+Other files are parsed for syntax; this repository's compiler does not
+execute an expected semantic verdict or proof until PR #440 merges. The
+future std::ops::Try protocol and its standard implementations are those
+specified by the RFCs, not the current std files.
 
 Each custom-carrier case includes its implementation source. The law
 rejections change one mapping in that implementation; all user types still

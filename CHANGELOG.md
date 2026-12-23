@@ -14,7 +14,8 @@ only the current rules; the history lives here.
   lemma, and `try_view` is not added (`ops.try.fact`, `ops.try.standard`).
 - An error code or a type with two kinds of success can implement `Try`.
   Code generic over every `Try` type loses the law that wrapping a value and
-  then applying `?` gives it back.
+  then applying `?` gives it back. A returned failure proves the function's
+  guarantee from what the type states.
 
 ## 2026-12-20
 
