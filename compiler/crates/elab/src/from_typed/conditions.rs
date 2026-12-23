@@ -1,4 +1,6 @@
-//! Conditions made of `&&`, `||` and `!` (`logic.facts.flow`).
+//! The conditions of run-time code: every `if`, `while`, link of a `let`
+//! chain and match guard puts what its condition came to in scope here, and
+//! nowhere else (`logic.facts.flow`).
 //!
 //! `if a && b { T } else { E }` is elaborated as the tests that decide it,
 //! `a` and then `b`, and not as a case on the `bool` they come to, which
@@ -6,7 +8,8 @@
 //! path and knows `a` and `b`. `E`, which a path reaches from each test, is a
 //! join point, so that its code is written once; each path to it passes the
 //! proof of what the whole condition came to there, `!(a && b)`. `a || b` is
-//! the same with the branches exchanged.
+//! the same with the branches exchanged. Of a single test, one path reaches
+//! each branch.
 
 use super::logic::Sort;
 use super::*;
@@ -70,7 +73,7 @@ fn parts(e: &t::Expr) -> Option<Parts<'_>> {
 }
 
 /// Whether more than one test decides `e`.
-pub(super) fn compound(e: &t::Expr) -> bool {
+fn compound(e: &t::Expr) -> bool {
     match parts(e) {
         Some(Parts::Not(a)) => compound(a),
         Some(Parts::Pair { .. }) => true,
@@ -78,8 +81,9 @@ pub(super) fn compound(e: &t::Expr) -> bool {
     }
 }
 
-/// The value a compound condition has on one path only, every test of it
-/// having gone one way: `true` for `a && b`, `false` for `a || b`.
+/// The value a condition has on one path only, every test of it having gone
+/// one way: `true` for `a && b`, `false` for `a || b`, and either for a single
+/// test.
 fn one_way(e: &t::Expr) -> bool {
     match parts(e) {
         Some(Parts::Not(a)) => !one_way(a),
@@ -99,8 +103,9 @@ struct Condition<'e> {
 }
 
 enum Form<'e> {
-    /// A single test and the proposition it states, written out.
-    Test(&'e t::Expr, Option<TmTree>),
+    /// A single test and the proposition it states, written out; its value,
+    /// where that is made already ([`Body::first_test`]).
+    Test(&'e t::Expr, Option<TmTree>, Option<c::Operand>),
     Not(Box<Condition<'e>>),
     Pair {
         and: bool,
@@ -184,7 +189,7 @@ impl Condition<'_> {
     /// That a single test came to `value`, by `h`, the fact that its `bool`
     /// did, which its branch gives.
     fn by_test(&self, st: &mut Store, value: bool, h: &str) -> Option<c::Tm> {
-        let Form::Test(_, Some(states)) = &self.form else {
+        let Form::Test(_, Some(states), _) = &self.form else {
             return None;
         };
         let proof = tested(states, value, tr::var(h))?;
@@ -270,8 +275,40 @@ impl Tests {
     }
 }
 
+/// A condition to branch on, its first test's value made.
+struct Asked<'e> {
+    node: t::NodeId,
+    cond: Condition<'e>,
+    /// The value it has where its tests' own path goes on.
+    on: bool,
+    /// Proves in each branch what the condition came to there.
+    name: Option<t::LocalId>,
+    /// The branch for the other value is written on each path that reaches
+    /// it, and not once at a join point.
+    in_place: bool,
+    /// What that branch knows at a join point, besides what `name` proves.
+    knows: Knows,
+}
+
+/// What the branch at the join point of a condition's paths knows of it.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Knows {
+    /// What the condition came to, and what every path to it knows.
+    Outcome,
+    Nothing,
+}
+
+/// The tests of a condition, with the branch that is not theirs to go on as.
+struct Decided<T> {
+    tests: Tests,
+    /// That branch, where it is written once for several paths.
+    shared: Option<Shared>,
+    /// What each writing of it gave.
+    outs: Vec<T>,
+}
+
 /// The branch of a compound condition that more than one path reaches.
-struct Shared<T> {
+struct Shared {
     j: String,
     listed: Vec<(String, String)>,
     params: Vec<(String, c::LogicalTy)>,
@@ -279,23 +316,40 @@ struct Shared<T> {
     /// starts.
     saved: Vec<(t::NodeId, Frame)>,
     start: Standing,
-    /// Its code, and what elaborating it gave.
     path: Seg,
-    out: T,
+}
+
+impl Shared {
+    /// Its statement, which goes before the tests that jump to it, and what
+    /// it writes.
+    fn frame(self) -> (Frame, BTreeSet<String>) {
+        let (arm, written) = self.path.arm();
+        let mut code = self.saved;
+        code.extend(arm.frames);
+        let frame = Frame::Shared {
+            j: self.j,
+            listed: self.listed,
+            params: self.params,
+            body: close(code, arm.tail),
+        };
+        (frame, written)
+    }
 }
 
 impl Body<'_> {
-    fn condition<'e>(&mut self, e: &'e t::Expr) -> Condition<'e> {
+    /// The condition `e`, with what it states where a proof of that is
+    /// `wanted`.
+    fn condition<'e>(&mut self, e: &'e t::Expr, wanted: bool) -> Condition<'e> {
         let Some(parts) = parts(e) else {
-            let states = self.states(e);
+            let states = if wanted { self.states(e) } else { None };
             return Condition {
                 states: states.as_ref().map(|p| self.id(p)),
-                form: Form::Test(e, states),
+                form: Form::Test(e, states, None),
             };
         };
         match parts {
             Parts::Not(a) => {
-                let a = self.condition(a);
+                let a = self.condition(a, wanted);
                 Condition {
                     states: a.states.map(|a| not(self.st, a)),
                     form: Form::Not(Box::new(a)),
@@ -308,7 +362,8 @@ impl Body<'_> {
                 second,
             } => {
                 let name = name.map(|h| (h, first.node));
-                let (a, b) = (self.condition(first), self.condition(second));
+                let a = self.condition(first, wanted || name.is_some());
+                let b = self.condition(second, wanted);
                 let connective = if and { "And" } else { "Or" };
                 let states = a.states.zip(b.states);
                 Condition {
@@ -321,6 +376,19 @@ impl Body<'_> {
                     },
                 }
             }
+        }
+    }
+
+    /// Make the value of a single test before its paths part, so that what it
+    /// needs is made and ended once.
+    fn first_test(&mut self, cond: &mut Condition<'_>) -> R<()> {
+        match &mut cond.form {
+            Form::Test(e, _, value) => {
+                *value = Some(self.operand(e)?);
+                Ok(())
+            }
+            Form::Not(a) => self.first_test(a),
+            Form::Pair { .. } => Ok(()),
         }
     }
 
@@ -364,23 +432,30 @@ impl Body<'_> {
 
     /// Go on along the current path where `cond` comes to `on`; each path on
     /// which it does not runs `other`, which ends it. Gives the proof that
-    /// `cond` came to `on`, and `other` the proof that it did not, where
-    /// `cond` states a proposition.
+    /// `cond` came to `on`, where `cond` states a proposition, and `other` the
+    /// proof that it did not, where that is `refuted`: `other` has a use for it.
     fn test(
         &mut self,
         cond: &Condition<'_>,
         on: bool,
+        refuted: bool,
         other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<()>,
     ) -> R<Option<c::Tm>> {
         let (and, first, name, second) = match &cond.form {
-            Form::Test(e, _) => {
-                let o = self.operand(e)?;
+            Form::Test(e, _, value) => {
+                let o = match value {
+                    Some(o) => o.clone(),
+                    None => self.operand(e)?,
+                };
                 if self.ended() {
                     return Ok(None);
                 }
                 let h = self.fresh("h");
                 let exit = self.path(|fx| {
-                    let proof = cond.by_test(fx.st, !on, &h);
+                    let proof = match refuted {
+                        true => cond.by_test(fx.st, !on, &h),
+                        false => None,
+                    };
                     other(fx, proof)
                 })?;
                 let holds = cond.by_test(self.st, on, &h);
@@ -395,7 +470,7 @@ impl Body<'_> {
                 return Ok(holds);
             }
             Form::Not(a) => {
-                let p = self.test(a, !on, &mut |fx, p| {
+                let p = self.test(a, !on, refuted, &mut |fx, p| {
                     let proof = p.and_then(|p| cond.by_negated(fx.st, !on, p));
                     other(fx, proof)
                 })?;
@@ -416,16 +491,16 @@ impl Body<'_> {
             };
             let p = match first.outcome(self.st, !on) {
                 // each of several paths would write the rest of the proof
-                Some(failed) if first.often_not(on) => {
+                Some(failed) if refuted && first.often_not(on) => {
                     let carried = Some(Carried::Came(failed));
                     let params = self.carry(carried.as_ref());
-                    let (p, tests, failed) =
+                    let (p, failed) =
                         self.gather(first, on, carried, params, false, &mut first_fails)?;
-                    self.push_shared(failed);
-                    self.go_on(tests);
+                    self.push_shared(failed.shared);
+                    self.go_on(failed.tests);
                     p
                 }
-                _ => self.test(first, on, &mut first_fails)?,
+                _ => self.test(first, on, refuted, &mut first_fails)?,
             };
             if self.ended() {
                 return Ok(None);
@@ -433,7 +508,7 @@ impl Body<'_> {
             if let Some((h, at)) = name {
                 self.named_fact_by(h, at, on, p)?;
             }
-            let q = self.test(second, on, &mut |fx, q| {
+            let q = self.test(second, on, refuted, &mut |fx, q| {
                 let proof = q.and_then(|q| cond.by_one(fx.st, false, q));
                 other(fx, proof)
             })?;
@@ -451,14 +526,16 @@ impl Body<'_> {
                 fx.enter_join(&j, depth, carried.as_ref(), proof, &mut entries)
             };
             let path = fx.path_w(|fx| {
-                let p = fx.test(first, !on, &mut |fx, p| enter(fx, true, p))?;
+                let p = fx.test(first, !on, carried.is_some(), &mut |fx, p| {
+                    enter(fx, true, p)
+                })?;
                 if fx.ended() {
                     return Ok(());
                 }
                 if let Some((h, at)) = name {
                     fx.named_fact_by(h, at, !on, p)?;
                 }
-                let q = fx.test(second, on, &mut |fx, q| {
+                let q = fx.test(second, on, refuted, &mut |fx, q| {
                     let both = p.zip(q);
                     let proof = both.and_then(|(p, q)| cond.by_both(fx.st, p, q));
                     other(fx, proof)
@@ -532,45 +609,89 @@ impl Body<'_> {
         Ok(())
     }
 
-    /// The tests of the compound condition `e`, a path that goes on where `e`
-    /// comes to `on`, the value it has on one path only ([`one_way`]). The
-    /// branch for the other value is what `other` writes, at a join point:
-    /// none where no path reaches it. `name` proves in each branch what `e`
-    /// came to there.
-    fn decide<T>(
+    /// Ask whether `e` holds, to go on where it comes to `on`: its first
+    /// test's value is made here, which may end the path. `small` is whether
+    /// the branch for the other value is little enough code to write on every
+    /// path that reaches it, where it knows each test of that path.
+    fn ask<'e>(
         &mut self,
-        e: &t::Expr,
+        e: &'e t::Expr,
         on: bool,
         name: Option<t::LocalId>,
+        small: bool,
+        knows: Knows,
+    ) -> R<Asked<'e>> {
+        let in_place = !compound(e) || (small && name.is_none());
+        let mut cond = self.condition(e, name.is_some() || compound(e));
+        self.first_test(&mut cond)?;
+        Ok(Asked {
+            node: e.node,
+            cond,
+            on,
+            name,
+            in_place,
+            knows,
+        })
+    }
+
+    /// The tests of a condition, a path that goes on where it comes to its
+    /// `on`. `other` writes the branch for the other value, and ends it.
+    fn decide<T>(
+        &mut self,
+        asked: &Asked<'_>,
         other: &mut dyn FnMut(&mut Self) -> R<T>,
-    ) -> R<(Tests, Option<Shared<T>>)> {
-        let (mut cond, mut to) = (self.condition(e), on);
+    ) -> R<Decided<T>> {
+        let &Asked { node, on, name, .. } = asked;
+        if asked.in_place {
+            let mut outs = vec![];
+            let ((), tests) = self.aside(|fx| {
+                let proof = fx.test(&asked.cond, on, name.is_some(), &mut |fx, p| {
+                    if let Some(h) = name {
+                        fx.named_fact_by(h, node, !on, p)?;
+                    }
+                    outs.push(other(fx)?);
+                    Ok(())
+                })?;
+                match name {
+                    Some(h) if !fx.ended() => fx.named_fact_by(h, node, on, proof),
+                    _ => Ok(()),
+                }
+            })?;
+            return Ok(Decided {
+                tests,
+                shared: None,
+                outs,
+            });
+        }
+        let (mut cond, mut to) = (&asked.cond, on);
         let carried = match (cond.outcome(self.st, !on), name) {
             (Some(p), Some(_)) => Some(Carried::Came(p)),
-            (None, Some(h)) => Some(Carried::Named(self.named_prop(h, e.node, !on)?)),
+            (None, Some(h)) => Some(Carried::Named(self.named_prop(h, node, !on)?)),
+            (_, None) if asked.knows == Knows::Nothing => None,
             (_, None) => {
                 // `!c` is false where `c` is true, which says more than `!!c`
-                while let Form::Not(c) = cond.form {
-                    (cond, to) = (*c, !to);
+                while let Form::Not(c) = &cond.form {
+                    (cond, to) = (c, !to);
                 }
                 cond.outcome(self.st, !to).map(Carried::Came)
             }
         };
         let params = match name {
-            Some(h) => self.named_params(Some((h, !on)), e.node)?,
+            Some(h) => self.named_params(Some((h, !on)), node)?,
             None => self.carry(carried.as_ref()),
         };
-        let (proof, mut tests, shared) =
-            self.gather(&cond, to, carried, params, true, &mut |fx, _| other(fx))?;
+        let common = asked.knows == Knows::Outcome;
+        let (proof, mut decided) =
+            self.gather(cond, to, carried, params, common, &mut |fx, _| other(fx))?;
         if let Some(h) = name
-            && !tests.ended()
+            && !decided.tests.ended()
         {
-            ((), tests) = self.aside(|fx| {
-                fx.go_on(tests);
-                fx.named_fact_by(h, e.node, on, proof)
+            ((), decided.tests) = self.aside(|fx| {
+                fx.go_on(decided.tests);
+                fx.named_fact_by(h, node, on, proof)
             })?;
         }
-        Ok((tests, shared))
+        Ok(decided)
     }
 
     /// [`Self::test`] on a path of its own, where the paths on which `cond`
@@ -585,20 +706,25 @@ impl Body<'_> {
         mut params: Vec<(String, c::LogicalTy)>,
         common: bool,
         other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<T>,
-    ) -> R<(Option<c::Tm>, Tests, Option<Shared<T>>)> {
+    ) -> R<(Option<c::Tm>, Decided<T>)> {
         let j = self.fresh("j");
         let scope = self.seg.flow.scope.clone();
         let ((proof, tests), entries) = self.with_drops(&j, &scope, |fx| {
             let mut entries = vec![];
             let tests = fx.aside(|fx| {
-                fx.test(cond, on, &mut |fx, p| {
+                fx.test(cond, on, carried.is_some(), &mut |fx, p| {
                     fx.enter_join(&j, scope.len(), carried.as_ref(), p, &mut entries)
                 })
             })?;
             Ok((tests, entries))
         })?;
         if entries.is_empty() {
-            return Ok((proof, tests, None));
+            let decided = Decided {
+                tests,
+                shared: None,
+                outs: vec![],
+            };
+            return Ok((proof, decided));
         }
         let (flow, listed) = self.merge(&scope, &entries, &tests.path.written)?;
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
@@ -622,34 +748,17 @@ impl Body<'_> {
             saved,
             start,
             path,
-            out,
         };
-        Ok((proof, tests, Some(shared)))
+        let decided = Decided {
+            tests,
+            shared: Some(shared),
+            outs: vec![out],
+        };
+        Ok((proof, decided))
     }
 
-    /// Whether the code after `if e { then } else { els }` knows what the
-    /// compound condition `e` came to (`logic.facts.flow`): the branch one
-    /// path reaches does not finish, so the other one always ran. A form that
-    /// gives the body's result has no code after it.
-    pub(super) fn outcome_follows(
-        &self,
-        e: &t::Expr,
-        then: &t::Block,
-        els: Option<&t::Expr>,
-        dest: &Dest,
-    ) -> bool {
-        let branch = if one_way(e) {
-            Some(then.ty)
-        } else {
-            els.map(|e| e.ty)
-        };
-        let is_result = matches!(dest, Dest::Place(c::Place::Loc { x }, _)
-            if self.result_temp.as_ref() == Some(x));
-        !is_result && branch.is_some_and(|ty| *self.tys.d.ty(ty) == t::Ty::Never)
-    }
-
-    /// `if e { then } else { els }` with a compound condition.
-    pub(super) fn if_compound(
+    /// `if e { then } else { els }`.
+    pub(super) fn if_test(
         &mut self,
         e: &t::Expr,
         then: &t::Block,
@@ -657,7 +766,29 @@ impl Body<'_> {
         name: Option<t::LocalId>,
         dest: Dest,
     ) -> R<()> {
-        let on = one_way(e);
+        let never = |ty: t::TyId| *self.tys.d.ty(ty) == t::Ty::Never;
+        let then_ends = never(then.ty);
+        let else_ends = els.is_some_and(|e| never(e.ty));
+        // Go on as the branch that finishes, for the code after the `if`.
+        let on = match compound(e) {
+            true => one_way(e),
+            false => else_ends && !then_ends,
+        };
+        // Where the branch written at several places is the only one that
+        // finishes, it is written once, and the code after stands in it. A
+        // form that gives the body's result has no code after it.
+        let is_result = matches!(&dest, Dest::Place(c::Place::Loc { x }, _)
+            if self.result_temp.as_ref() == Some(x));
+        let outcome_follows = !is_result && if on { then_ends } else { else_ends };
+        let small = !outcome_follows
+            && match on {
+                true => els.is_none_or(plain_expr),
+                false => plain_block(then),
+            };
+        let asked = self.ask(e, on, name, small, Knows::Outcome)?;
+        if self.ended() {
+            return Ok(());
+        }
         let j = self.fresh("j");
         self.result_join(&j, &dest);
         let scope = self.seg.flow.scope.clone();
@@ -670,40 +801,40 @@ impl Body<'_> {
             }
             fx.leave_arm(depth, Exit::Jump(j.clone()))
         };
-        let ((tests, shared, single), arrivals) = self.with_drops(&j, &scope, |fx| {
-            let (tests, shared) = fx.decide(e, on, name, &mut |fx| branch(fx, !on, scope.len()))?;
-            let mut arrivals: Vec<Flow> = shared.iter().filter_map(|s| s.out.clone()).collect();
-            // Where the shared branch does not finish, the code after the
-            // `if` stands inside this one, where its tests still hold.
+        let ((decided, single), arrivals) = self.with_drops(&j, &scope, |fx| {
+            let mut decided = fx.decide(&asked, &mut |fx| branch(fx, !on, scope.len()))?;
+            let mut arrivals: Vec<Flow> = decided.outs.drain(..).flatten().collect();
+            let end = &decided.tests.end;
+            // Where the other branch does not finish, the code after the `if`
+            // stands inside this one, where its tests still hold.
             let depth = match arrivals.is_empty() {
-                true => tests.end.flow.scope.len(),
+                true => end.flow.scope.len(),
                 false => scope.len(),
             };
-            let single = match tests.ended() {
+            let single = match decided.tests.ended() {
                 true => None,
-                false => Some(fx.on_path(tests.end.flow.clone(), |fx| {
-                    fx.stand(&tests.end);
+                false => Some(fx.on_path(end.flow.clone(), |fx| {
+                    fx.stand(end);
                     branch(fx, on, depth)
                 })?),
             };
             arrivals.extend(single.iter().filter_map(|(ends, _)| ends.clone()));
-            Ok(((tests, shared, single), arrivals))
+            Ok(((decided, single), arrivals))
         })?;
-        let shared_ends = shared.as_ref().is_some_and(|s| s.out.is_some());
-        let (single, single_writes) = match single {
-            Some((_, path)) => {
-                let (arm, writes) = path.arm();
-                (Some(arm), writes)
-            }
-            None => (None, BTreeSet::new()),
+        let Decided { tests, shared, .. } = decided;
+        let (single_ends, single) = match single {
+            Some((ends, path)) => (ends.is_some(), Some(path.arm())),
+            None => (false, None),
         };
-        self.seg.written.extend(single_writes.iter().cloned());
         match (shared, arrivals.as_slice()) {
             // the code after the `if` stands in the shared branch
-            (Some(shared), [arrival]) if shared_ends => {
+            (Some(shared), [arrival]) if !single_ends => {
                 self.seg.written.extend(tests.path.written);
                 let tail = match single {
-                    Some(arm) => arm.close(),
+                    Some((arm, writes)) => {
+                        self.seg.written.extend(writes);
+                        arm.close()
+                    }
                     None => tests.path.tail.expect("the tests end"),
                 };
                 let join = Frame::Join {
@@ -719,46 +850,59 @@ impl Body<'_> {
                 self.seg.written.extend(writes.iter().cloned());
                 self.only_branch(j, arm, arrival, &writes)
             }
-            (shared, [_, _]) => {
-                let ((), whole) = self.aside(|fx| {
-                    fx.push_shared(shared);
-                    fx.go_on(tests);
-                    fx.seg.written.extend(single_writes);
-                    fx.seg.tail = single.map(Arm::close);
-                    Ok(())
-                })?;
-                let (arm, written) = whole.path.arm();
-                self.seg.written.extend(written.iter().cloned());
-                self.join(j, &scope, &arrivals, &written, arm.close())
-            }
-            (shared, arrivals) => {
+            // it stands in the one branch that finishes, or nowhere
+            (shared, arrivals) if arrivals.len() <= usize::from(single_ends) => {
                 self.push_shared(shared);
                 self.go_on(tests);
-                match (single, arrivals) {
-                    (Some(arm), [arrival]) => self.only_branch(j, arm, arrival, &single_writes),
-                    (Some(arm), _) => {
+                let Some((arm, writes)) = single else {
+                    return Ok(());
+                };
+                self.seg.written.extend(writes.iter().cloned());
+                match arrivals {
+                    [arrival] => self.only_branch(j, arm, arrival, &writes),
+                    _ => {
                         self.seg.tail = Some(arm.close());
                         Ok(())
                     }
-                    (None, _) => Ok(()),
                 }
+            }
+            (shared, arrivals) => {
+                let mut path = tests.path;
+                if let Some((frame, writes)) = shared.map(Shared::frame) {
+                    path.frames.insert(0, (self.at, frame));
+                    path.written.extend(writes);
+                }
+                if let Some((arm, writes)) = single {
+                    path.tail = Some(arm.close());
+                    path.written.extend(writes);
+                }
+                let (arm, written) = path.arm();
+                self.seg.written.extend(written.iter().cloned());
+                self.join(j, &scope, arrivals, &written, arm.close())
             }
         }
     }
 
-    /// The tests of the compound condition `e`, then what `branch` writes
-    /// for each value of it, which ends the path. `name` proves in each what
-    /// `e` came to.
+    /// The tests of the condition `e`, then what `branch` writes for each
+    /// value of it, which ends the path. `name` proves in each what `e` came
+    /// to. `when_not` is what else `branch` knows of a compound `e` where that
+    /// is false.
     pub(super) fn branches(
         &mut self,
         e: &t::Expr,
         name: Option<t::LocalId>,
+        when_not: Knows,
         branch: &mut dyn FnMut(&mut Self, bool) -> R<()>,
     ) -> R<()> {
-        let on = one_way(e);
-        let (tests, shared) = self.decide(e, on, name, &mut |fx| branch(fx, !on))?;
-        self.push_shared(shared);
-        self.go_on(tests);
+        // the branch at the join point is the one that may know nothing
+        let on = compound(e) && (when_not == Knows::Nothing || one_way(e));
+        let asked = self.ask(e, on, name, false, when_not)?;
+        if self.ended() {
+            return Ok(());
+        }
+        let decided = self.decide(&asked, &mut |fx| branch(fx, !on))?;
+        self.push_shared(decided.shared);
+        self.go_on(decided.tests);
         if self.ended() {
             return Ok(());
         }
@@ -774,8 +918,8 @@ impl Body<'_> {
         name: Option<t::LocalId>,
         fail: &mut dyn FnMut(&mut Self) -> R<()>,
     ) -> R<()> {
-        let cond = self.condition(e);
-        let proof = self.test(&cond, true, &mut |fx, _| fail(fx))?;
+        let cond = self.condition(e, name.is_some() || compound(e));
+        let proof = self.test(&cond, true, false, &mut |fx, _| fail(fx))?;
         match name {
             Some(h) if !self.ended() => self.named_fact_by(h, e.node, true, proof),
             _ => Ok(()),
@@ -822,19 +966,11 @@ impl Body<'_> {
 
     /// Write the code of the join point `shared`, before the tests that jump
     /// to it.
-    fn push_shared<T>(&mut self, shared: Option<Shared<T>>) {
-        let Some(shared) = shared else {
-            return;
-        };
-        let (arm, written) = shared.path.arm();
-        self.seg.written.extend(written);
-        let mut code = shared.saved;
-        code.extend(arm.frames);
-        self.push(Frame::Shared {
-            j: shared.j,
-            listed: shared.listed,
-            params: shared.params,
-            body: close(code, arm.tail),
-        });
+    fn push_shared(&mut self, shared: Option<Shared>) {
+        if let Some(shared) = shared {
+            let (frame, written) = shared.frame();
+            self.seg.written.extend(written);
+            self.push(frame);
+        }
     }
 }
