@@ -65,7 +65,9 @@ r[foreign.value.enum]
 An `extern enum` names the integer type of its tag with `repr` and is `Copy`. The
 payloads of its variants are plain values. Its layout is the one `repr` fixes
 (`layout.repr`, RFC 0111). An `extern enum` without `repr` is an error, and so is
-an `extern union`.
+an `extern union`. A tag that names no variant is not a value of the type. So a C
+enum that holds flags, or that a later version of its library may extend, is declared
+as its integer type.
 
 r[foreign.value.phantom]
 A parameter of a crossing function whose declared type is `Phantom` is an error,
@@ -84,6 +86,7 @@ A parameter of a crossing function may be a borrow of these forms.
 | `x: &T`, `x: &mut T` | `const T *x`, `T *x` |
 | `x: &[T]`, `x: &mut [T]` | `const T *x, size_t x_len`; `T *x, size_t x_len` |
 | `x: &str` | `const char *x, size_t x_len` |
+| `x: &CStr` | `const char *x` (`foreign.borrow.text`) |
 
 `T` is a plain value. Behind `&` and `&mut`, though not in a slice, it may also be
 an object (`foreign.object`), or a type parameter where `foreign.callback` allows
@@ -97,11 +100,39 @@ Foreign code may pass any pointer, null included, with length 0; the slice is
 empty. For an empty slice Proverb passes a pointer that is not null and that
 nothing may be read or written through.
 
+r[foreign.borrow.text]
+`std::ffi::CStr` is text as C writes it: bytes that end with the first zero byte. It
+has no known size, so `foreign.object.foreign` applies to it, and it crosses only
+behind `&`, as a parameter or a result, as one pointer to its first byte that is not
+null. A literal `c".."` (`text.lit.c`) may be written where a `&CStr` is expected.
+Text that may be missing, or that somebody has to free, has no form here.
+
+```proverb
+impl CStr {
+    pub logic fn bytes(self: Snap<Self>) -> Snap<[u8]>;      // with the zero
+    pub fn from_bytes(b: &[u8]) -> (s: &CStr)
+        needs(@(c_string(b))) gives(@(s.bytes() === snap!(b)));
+    pub fn to_bytes(&self) -> (b: &[u8])                     // counts them
+        gives(@(c_string(b)), @(snap!(b) === self.bytes()));
+}
+```
+
 r[foreign.borrow.result]
-A crossing function may return a borrow, under the rules of any accessor
-(`fn.accessor`). `-> &T` and `-> &mut T` are one pointer that is not null.
-`-> &[T]`, `-> &mut [T]` and `-> &str` are a struct of the pointer and the
-length, in this order.
+A crossing function may return a borrow. `-> &T`, `-> &mut T` and `-> &CStr` are one
+pointer that is not null. `-> &[T]`, `-> &mut [T]` and `-> &str` are a struct of the
+pointer and the length, in this order.
+
+A defined `extern fn` returns one under the rules of any accessor (`fn.accessor`). A
+declaration has no body to check, so its signature decides:
+
+- A `&mut` result needs a parameter lent with `&mut`, or a permission borrowed so in
+  the `needs` block. Without one the declaration is an error.
+- The result covers a part of what was lent, or of what a borrowed permission stands
+  for, and nothing else. So a function from a node to its parent is not
+  `fn parent(n: &mut node) -> &mut node`: the parent is no part of the node, and
+  another borrow may have it.
+- A `&` result where nothing is borrowed covers what lives as long as the program and
+  never changes.
 
 r[foreign.borrow.header]
 The comparison of a declaration with its header (`trust.import.check`) makes
@@ -112,7 +143,7 @@ and no others:
   then asserts that the function does not write through the pointer.
 - A borrow of one value or object, a `Box` and an `Own` match a pointer to `void`.
 - `&[u8]`, `&mut [u8]` and `&str` match a pointer to `void` or to any character
-  type.
+  type. `&CStr` matches a pointer to any character type.
 
 The parameter of a slice's length must be a `size_t`.
 
@@ -123,7 +154,9 @@ An **object** is something that only one side of the boundary can look inside. I
 crosses behind a pointer and never by value.
 
 A **foreign object** has a struct type that an import block declares with no
-fields, or with logical fields only. A **Proverb object** has the type of a struct
+fields, or with logical fields only. The type may have logical parameters, as
+`struct stmt<id: Nat>;` does, for what never changes while an object lives. C sees
+neither. A **Proverb object** has the type of a struct
 or enum that Proverb code declares, and that is neither a plain value nor
 `Phantom`. For a Proverb object, C sees `struct Name`, declared and never defined;
 nothing is promised about its layout. In the signature of an imported function, or
@@ -135,7 +168,8 @@ The type of a foreign object has no known size. It may stand behind `&` and
 `&mut`, and as the argument of `Ptr`, `Own` and `Snap`, and nowhere else: not as
 the type of a parameter by value, a local or a field. No expression builds a
 foreign object, its snapshot or its model, and none is moved, copied or exchanged
-with another.
+with another. An implementation assumes nothing about its bytes, not even that they
+stay the same while it is lent with `&` (`foreign.frame.shared`).
 
 A type parameter stands for one only in the declarations, implementations and
 members of `Ptr`, `Own` and `Snap` in the standard library. To give one to any other
@@ -171,8 +205,8 @@ import c "list.h" {
 ```
 
 r[foreign.own]
-`std::ffi::Own<T>` owns one object that foreign code made and that foreign code
-ends. `T` is a struct type that an import declares, with its fields or as a foreign
+`std::ffi::Own<T>` is the right to use one object that foreign code made and the duty
+to have foreign code end it. `T` is a struct type that an import declares, with its fields or as a foreign
 object. An `Own` is not `Discard`, and its fields are private to `std::ffi`, which
 has no function that makes or ends one. So one comes only from foreign code, as the
 result of a trusted declaration or as an argument of a defined `extern fn`, and is
@@ -224,7 +258,8 @@ an error, because foreign code cannot hold a right.
 r[foreign.callback]
 An imported function may have type parameters. Each stands only behind `&`, `&mut`
 or as the argument of `Box`, in the function's parameters and in those of its
-`extern fn` pointer types, and has no bound but `?Discard`. C sees `void *`, or
+`extern fn` pointer types, and has no bound but `?Discard` and `AnyThread`
+(`foreign.thread`). C sees `void *`, or
 `const void *` for `&`. The argument for one is any type but that of a foreign
 object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
@@ -261,10 +296,12 @@ address of a function that has the header's type. Any other argument is an error
 so is such a difference in a result or in the field of a struct.
 
 r[foreign.callback.pointer]
-An `extern fn` pointer type may have a `needs` block that lists borrowed roots, as
-`foreign.roots` allows: `extern fn(&mut C) needs(&Abort)`. Where such a type is
+An `extern fn` pointer type may have a `needs` block. It lists borrowed roots, as
+`foreign.roots` allows, and sealed permissions (`perm.struct`) borrowed with `&` or
+`&mut`: `extern fn(&mut C) needs(&Abort, &mut Loop<id>)`. Their indices are written
+with the logical parameters of the declaration around the type. Where such a type is
 expected, the name of a function gives its address under the conditions of
-`fn.pointer.from`, except that the function may need the listed roots, and nothing
+`fn.pointer.from`, except that the function may need the listed rights, and nothing
 else. After the result type of a function, a `needs` block is the function's; a
 pointer type there that has one of its own is in parentheses.
 
@@ -272,18 +309,80 @@ pointer type there that has one of its own is in parentheses.
 
 r[foreign.roots]
 The `needs` block of a defined `extern fn` may borrow roots ([perm.root](18-proposed-fungible-contracts.md))
-with `&`, each at most once, and holds nothing else. When foreign code calls the
+with `&`, each at most once. When foreign code calls the
 function, a shared borrow of each listed root exists for the length of the call. A
 call from Proverb code is an ordinary call and discharges the block as any does. A
-root by value or by `&mut`, any other permission, and a proof are errors.
+root by value or by `&mut`, a permission by value, and a proof are errors.
+
+A function that is not exported by name may also borrow sealed permissions, and may
+have logical parameters in angle brackets for their indices. Foreign code calls such
+a function only through a pointer whose type lists them (`foreign.callback.pointer`).
 
 r[foreign.roots.import]
 A Proverb function that an imported function calls, through a pointer or by name,
 counts as part of what the imported function does. So a trusted declaration
 borrows every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)).
-It is an error if the type of a parameter lists a root, as
+It is an error if the type of a parameter lists a right, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
-borrow.
+have in its own `needs` block, in that mode or a stronger one. So a callback can use a
+permission that the import borrows:
+
+```proverb
+import c "loop.h" {
+    pub struct event_loop<id: Nat>;
+    pub struct timer<id: Nat>;
+
+    trusted "keeps ctx, and calls due with it and the timer from loop_run"
+    fn timer_start<id: Nat, C>(t: &timer<id>, ctx: Box<C>,
+                               due: extern fn(&mut C, &timer<id>) needs(&mut Timers<id>))
+        needs(&mut Timers<id>);
+    trusted "the timer is not due any more"
+    fn timer_stop<id: Nat>(t: &timer<id>) needs(&mut Timers<id>);
+    trusted "calls what is due, one after the other"
+    fn loop_run<id: Nat>(l: &mut event_loop<id>) needs(&mut Timers<id>);
+}
+
+extern fn tick<id: Nat>(c: &mut Count, t: &timer<id>) needs(&mut Timers<id>) {
+    if c.left == 0 { timer_stop(&t); } else { c.left = c.left - 1; }
+}
+```
+
+## Threads
+
+r[foreign.thread]
+`AnyThread` is the class of the types whose values may be used on any thread: by one
+thread after another and, behind `&`, by several at once. The compiler works out from
+the declarations which types have it. A type has it unless it has one of these parts:
+
+- the type of a foreign object that does not claim it (`foreign.thread.claim`), also as
+  the argument of `Ptr` or `Own`;
+- `Share`, or a root permission;
+- a trait value whose type does not name the class;
+- a type parameter without the bound `AnyThread`.
+
+The parts of a type are the types of its fields, payloads, components and elements,
+and of what a closure captures, and in turn their parts, as deep as they go. A
+snapshot, a proof and a function pointer have none. A type without the class is
+**bound to its thread**.
+
+r[foreign.thread.claim]
+`trusted "reason"` before a struct that is a foreign object, or that a module of
+Proverb declares, claims the class for it, which `#[derive(AnyThread)]` names:
+
+```proverb
+import c "expat.h" {
+    #[derive(AnyThread)]
+    trusted "a parser keeps all its state in itself"
+    pub struct XML_ParserStruct { pub done: Bool }
+}
+```
+
+The type then has the class for every choice of type arguments that have it. For a
+foreign object the claim says that the functions declared for it may be called on any
+thread, and at the same time on several where each has the object with `&`. A function
+for which that is false borrows the object with `&mut`. For a type that Proverb
+declares, it says the same of the functions of its module. The derive without `trusted` is an error, and so is `trusted` on a
+struct without it.
 
 ## Names in C
 
@@ -302,7 +401,9 @@ In such a name, a scalar, a struct and an enum stand by their own name, `()` by
 `&mut T` by `Ref_T` and `RefMut_T`, a slice, a text, an `Option` and a `Result` by the
 names above, and a function pointer by `Fn` and the names of its parameters and
 result. A parameter whose name
-is a reserved word of C or is taken gets an underscore at its end. A struct whose
+is a reserved word of C or is taken gets an underscore at its end. A type has its own
+name in C, or the one that its declaration gives, as a function has
+(`trust.abi.export`). A struct whose
 name contains built-in types only is defined under a guard, so the headers of two
 packages may both define it. One C name for two things in one header is an error.
 
@@ -327,11 +428,16 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    pointer passed as a `Box` was given out as one and has not been given back since.
    An object passed as an `Own` has no other owner. Neither overlaps another
    argument, and the caller does not use it afterwards.
-4. **Rights.** The program may do what the borrowed roots authorize.
-5. **Order.** Promises 2 and 3 hold against every thread. Two calls that take an
-   object or a type parameter, or that borrow `&Globals`, do not run at the same
-   time on two threads. A function that takes one of these, or that borrows any
-   root, is not called by what interrupted Proverb code, as a signal handler does.
+4. **Rights.** The program may do what the borrowed roots authorize. A sealed
+   permission is one that the import from which the call comes has in its `needs`
+   block, and while the call has it with `&mut`, nothing else uses what it stands for.
+5. **Threads.** Promises 2 to 4 hold against every thread, and what another thread did
+   to the memory or the object is complete and visible before the call. An object, or
+   what stands for a type parameter, whose type is bound to its thread
+   (`foreign.thread`) is used and ended on the thread on which it was made, and
+   nowhere else. No two calls that borrow `&Globals` run at the same time. What
+   interrupts Proverb code, as a signal handler does, calls no function that takes an
+   object or a type parameter or that borrows a root.
 
 The signature says which of these a function asks for, and nothing else in the
 source does. A function whose parameters are integers, floats, `bool` and
@@ -343,9 +449,9 @@ r[foreign.frame]
 A trusted declaration of an imported function asserts its contract and this frame,
 whatever its signature is. The function:
 
-- writes to what it is lent only where it is lent with `&mut`, and neither reads
-  nor writes inside a Proverb object or a type parameter, whose layout it cannot
-  know;
+- writes to what it is lent only where it is lent with `&mut`, apart from what
+  `foreign.frame.shared` allows, and neither reads nor writes inside a Proverb object
+  or a type parameter, whose layout it cannot know;
 - touches nothing else for which Proverb code holds a right, except what a
   permission in its `needs` block stands for, as that permission allows, and except
   by calling Proverb functions. What its library keeps for itself, `errno` and the C
@@ -353,20 +459,43 @@ whatever its signature is. The function:
   (`trust.import.state`);
 - leaves a value of the type in all that it is lent with `&mut`, and returns a
   value of its result type, so an object with the declared fields exists. What it
-  returns or passes on as an `Own` or a `Box` has no other owner and, for a `Box`,
-  was given to it as one;
+  returns or passes on as a `Box` was given to it as one and has no other owner, and
+  what it returns or passes on as an `Own` has none but those that
+  `foreign.frame.shared` allows;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
-- calls Proverb functions as `foreign.caller` says, and only on the thread that
-  called it;
+- may run at the same time as any other call on another thread, unless both borrow
+  `&Globals`, or one has with `&mut` or by value an object or a permission that the
+  other has too, or an object bound to its thread is in both. So a function that keeps
+  something unguarded in its library's globals borrows `&Globals`;
+- calls Proverb functions as `foreign.caller` says. On another thread than the one
+  that called it, it passes nothing that stands for a type parameter without the
+  bound `AnyThread`;
 - returns, or ends the process and borrows `&Abort`. It does not unwind into
   Proverb code, and no jump skips a Proverb function.
 
 A foreign object is everything that its library reaches through the pointer to it,
-except another object to which it keeps a pointer under `foreign.frame.kept`. Whatever the function leaves behind
-when it returns, such as a thread, a signal handler or a stored callback, is bound
-by the same list. Proverb code does not unwind into foreign code.
+except another object to which it keeps a pointer under `foreign.frame.kept`. Whatever
+the function leaves behind when it returns, such as a thread, a signal handler or a
+stored callback, is bound by the same list. So is code of a linked library that no
+declaration names, such as what runs when the library is loaded and when the program
+ends. Proverb code does not unwind into foreign code.
+
+r[foreign.frame.shared]
+A library may change what is its own where Proverb code cannot see it. A declaration
+is true although
+
+- the function changes an object that it is lent with `&`, as one that fills a cache or
+  counts owners does, if no declared field of an object changes, and nothing that a
+  borrowed result in use covers;
+- several `Own`s stand for one object, or for objects with a common part, as the copies
+  of a counted handle do, if each may be ended whatever becomes of the others.
+
+A declared field of an object with several owners says what never changes while it
+lives, or what this one `Own` decides alone. A function that changes such an object
+through one `Own` changes nothing that a field, or a borrowed result in use, shows
+through another.
 
 r[foreign.frame.kept]
 Foreign objects may keep pointers to one another, as a statement does to its
@@ -395,47 +524,63 @@ permission, not a field.
 pub struct Connected<id: Nat> { _seal: () }
 
 import c "db.h" {
-    pub struct db { pub id: Nat }
-    pub struct stmt { pub of: Nat }
+    pub struct db<id: Nat>;
+    pub struct stmt<id: Nat>;
 
     trusted "opens a database"
-    fn db_open() -> (id: Nat, d: Own<db>, right: Connected<id>, is: @(d.value().id === id));
+    fn db_open() -> (id: Nat, right: Connected<id>, d: Own<db<id>>);
     trusted "the statement keeps a pointer to the database"
-    fn db_prepare<id: Nat>(d: &mut db) -> (s: Own<stmt>)
-        needs(&mut Connected<id>, @(d.id === id))
-        gives(@(s.value().of === id), @(final!(d).id === d.id));
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Own<stmt<id>> needs(&mut Connected<id>);
     trusted "changes the database that the statement was made for"
-    fn stmt_step<id: Nat>(s: &mut stmt) -> bool
-        needs(&mut Connected<id>, @(s.of === id)) gives(@(final!(s).of === s.of));
+    fn stmt_step<id: Nat>(s: &mut stmt<id>) -> bool needs(&mut Connected<id>);
     trusted "ends the statement"
-    fn stmt_end<id: Nat>(s: Own<stmt>) needs(&mut Connected<id>, @(s.value().of === id));
+    fn stmt_end<id: Nat>(s: Own<stmt<id>>) needs(&mut Connected<id>);
     trusted "ends the database"
-    fn db_close<id: Nat>(d: Own<db>) needs(right: Connected<id>, @(d.value().id === id));
+    fn db_close<id: Nat>(d: Own<db<id>>) needs(right: Connected<id>);
 }
 ```
 
 A program that closes the database first has no permission left with which to end
-the statement, and an `Own` that is never ended is an error. A callback cannot have
-the permission, because a pointer type lists roots only. So a callback uses no object
-that is connected with one which its caller has in use.
+the statement, and an `Own` that is never ended is an error. A callback has the
+permission if its pointer type lists it (`foreign.callback.pointer`). One that has it
+with `&mut` may call every function that borrows it. So a function that must not be
+called again from its own callbacks, such as `loop_run`, asks for something that they
+do not get, such as the loop itself with `&mut`.
+
+r[foreign.definition]
+A defined `extern fn` is checked, so to a caller that keeps the promises of
+`foreign.caller` it promises more than its C type says. If it returns, what its `gives`
+block says is so, and its result is a value of its type. It writes to what it is lent
+only where it is lent with `&mut`, keeps no pointer to it except in a borrowed result,
+and leaves a value of the type there. It ends the process only if it borrows `&Abort`,
+or if the stack is used up. A provider may tell the other language so.
 
 r[foreign.report]
 The trust report of a build ([trust.assume.report](11-trust-and-c.md)) has an entry
-for each trusted declaration, with its reason, its prototype and types, its frame
-and each clause it gives, and one for each defined `extern fn` that is exported or whose address is
-taken, with the promises of `foreign.caller` that its signature asks for. Each entry names
-the declaration, its place, and its evidence:
+for each of these:
+
+- a trusted declaration, with its reason, its prototype and types, its frame and each
+  clause of its `needs` and `gives` blocks;
+- a claim of the class `AnyThread`, with its reason;
+- a defined `extern fn` that is exported or whose address is taken, with the promises
+  of `foreign.caller` that its signature asks for;
+- a file that a provider generated and a foreign compiler compiled;
+- a library or foreign package that the artifact links, with its version where it has
+  one.
+
+Each entry of the first three kinds names the declaration, its place, and its evidence:
 
 | Evidence | Meaning |
 |---|---|
 | `compiler` | The foreign compiler refuses code that breaks it, as it does for a prototype compared with a header |
-| `proved` | A named proof checker accepted it as a theorem |
+| `proved` | A named proof checker accepted it as a theorem, whose name and axioms the entry gives |
 | `tested` | A named test compared it with running code |
 | `assumed` | None of these |
 
 Evidence changes the report and nothing else. Which programs are accepted, and
 what a proof may use, does not depend on it. The generated C header states above
-each function the promises that a caller makes.
+each function the promises that a caller makes, and above each object whether it is
+bound to its thread.
 
 ## Naming a library
 
@@ -481,7 +626,11 @@ without a visibility. In `syntax.type`, the function pointer type becomes
 `extern`? `fn` `(` list(type) `)` (`->` type)? needs?       -- foreign.callback.pointer
 ```
 
-where `needs` is allowed only after `extern fn`.
+where `needs` is allowed only after `extern fn`. In `syntax.item`, `struct` may have
+`trusted string` before it, as `fn` may (`foreign.thread.claim`).
+
+`types.class.derive.compiler` gains: "`AnyThread` is a class too. It is worked out and
+not derived (`foreign.thread`), and is named in a derive only to claim it".
 
 `trust.abi`: "Every input and result type qualifies as an extern type under the
 rules below (unit is allowed only as a void result)" becomes "Every parameter and
@@ -497,14 +646,16 @@ then a type that exists only behind a pointer" becomes "or it is declared with
 none, or with logical fields only, and is then a foreign object
 (`foreign.object`)".
 
+`text.lit.bare` gains: "A literal `c".."` may be written where `&CStr` is expected".
+
 `trust.import.all-trusted`: its second and third sentences are replaced by
 `foreign.frame`. That every imported function which Proverb code calls is declared
 `trusted` stays.
 
 `trust.abi.definition` becomes: "The signature of a defined `extern fn` has the
 parameters and results of `foreign.value` to `foreign.result`, type parameters as
-`foreign.callback.generic` allows, and a `needs` block as `foreign.roots` allows. No
-parameter has a logical type. The body is checked like any other. Only pure
+`foreign.callback.generic` allows, and a `needs` block and logical parameters as
+`foreign.roots` allows. No parameter in parentheses has a logical type. The body is checked like any other. Only pure
 propositions may occur in its `gives` block. Neither block may contain an elision
 (`..`)."
 
@@ -523,8 +674,9 @@ boundary" gains ", except as `foreign.callback` says for type parameters".
 
 `fn.pointer.from` and `fn.pointer.extern` gain the `needs` block of
 `foreign.callback.pointer`. `core.check.fn-address`: "`g` has no `needs`" gains ", or is
-an `extern fn` whose `needs` holds shared borrows of roots", and "or
-`extern fn(T, ..) -> T`" becomes "or `extern fn(M T, ..) -> T needs(&R, ..)`".
+an `extern fn` whose `needs` holds borrows of roots and sealed permissions that the
+pointer type lists", and "or `extern fn(T, ..) -> T`" becomes "or
+`extern fn(M T, ..) -> T needs(M R, ..)`".
 
 `erase.phantom`: "A reference to a `Phantom` value passed as a parameter or a `needs`
 entry erases too" gains ", except one whose declared type in a crossing function is a
@@ -546,5 +698,6 @@ package-formats" becomes "Its encoding is `pkg.native.link`".
 `core.check.foreign`: "It checks complete input and result types, by-value modes,
 absence of logical parameters and nonempty `needs`" becomes "It checks that each
 parameter and result has a form of `foreign.value` to `foreign.result`, that no
-parameter is logical or `Phantom`, and that `needs` holds shared borrows of
-distinct roots only".
+parameter is `Phantom`, that no parameter of an exported function is logical, and that
+`needs` holds shared borrows of distinct roots and, unless the function is exported,
+borrows of sealed permissions only".

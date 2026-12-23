@@ -1,5 +1,5 @@
 {
-  "question": "Is a permission that is no root rejected in the `needs` of a defined extern function?",
+  "question": "Is a permission that is no root rejected in the `needs` of a function that is exported by name?",
   "spec": [
     "foreign.roots"
   ],

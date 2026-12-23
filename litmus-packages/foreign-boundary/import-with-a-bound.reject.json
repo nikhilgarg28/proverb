@@ -1,5 +1,5 @@
 {
-  "question": "Is a bound on a type parameter of an imported function rejected?",
+  "question": "Is a trait bound on a type parameter of an imported function rejected?",
   "spec": [
     "foreign.callback"
   ],

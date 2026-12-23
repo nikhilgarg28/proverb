@@ -25,6 +25,8 @@ be added on top by an RFC of its own.
 | I7 | Does the evidence behind a promise change what the compiler accepts? | **Decided 2026-12-23:** no, it is only shown in the trust report ([decision](../design/decisions/evidence-for-foreign-promises-is-only-reported.md)) |
 | I8 | Where does a package name the library it links? | **Decided 2026-12-23:** in its manifest, `[native.<name>]` ([decision](../design/decisions/native-libraries-are-named-in-the-manifest.md)) |
 | I9 | How is a block of foreign declarations written? | **Decided 2026-12-23:** `import c "header.h" { .. }`, the language always named; `use` is for Proverb modules only ([decision](../design/decisions/foreign-blocks-name-their-language.md)) |
+| I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, unless the type cannot allow it. The compiler works out which types must stay on one thread, and a foreign type must unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)) |
+| I11 | How does text that ends in a zero byte cross? | As `&CStr`, a library type, in both directions. The alternatives are `[u8]` with a `c_string` proof, which is the accepted design and works for imports only, and raw pointers |
 
 ## Log
 
@@ -73,3 +75,27 @@ suggested. `Own<T>` (I3) holds only a struct type that an import declares, since
 owned number or `char *` would not say which library frees it. And a callback (I6)
 cannot use an object connected with one that its caller has in use, because pointer
 types list roots only. RFC 0115 is `proposed`.
+
+### 2026-12-23, same thread, evaluation
+
+The owner asked for reviews of the RFC for Rust, C++ and Lean too, for Zig, Python and
+JavaScript as an evaluation set, export only, and for trials on real programs in these
+languages (17:25Z). Three fresh reviews, one for each of C++, Rust and Lean, and a trial
+on seven packages (`spikes/interop-languages`) followed. The RFC's section "What was
+tried on real programs" has the results.
+
+I10 decided by card (18:09Z), over one lock for the whole process and over leaving it to
+callers. The answer replaces the promise that no two calls which take an object run at
+the same time. How a declaration makes the claim, `trusted` with `#[derive(AnyThread)]`,
+is the RFC's proposal and not decided.
+
+Changes that follow from the reviews and touch no choice: a library may change its own
+objects behind `&` where nobody can see it (`foreign.frame.shared`); a declaration's
+borrowed result is tied to its signature (`foreign.borrow.result`); a callback may
+borrow a permission that the import borrows, as decided for Rust on 2026-12-10, which
+lifts the limit noted above; foreign types may have logical parameters
+(`foreign.object`); the report lists what providers generate and what is linked
+(`foreign.report`).
+
+I11 is open. It changes the accepted choice that C strings are `[u8]` with `c_string` as a
+precondition (`DECISIONS.md`, `design/strings.md`).

@@ -1,0 +1,16 @@
+{
+  "question": "Is the class for any thread rejected in a derive without `trusted`?",
+  "spec": [
+    "foreign.thread.claim"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(AnyThread)]\npub struct Table { rows: u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`AnyThread` is worked out; only a `trusted` struct names it"
+  }
+}
