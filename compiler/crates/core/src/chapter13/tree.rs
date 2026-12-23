@@ -795,7 +795,7 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 /// ([`super::kernel::lower_under`]), for a tree built outside a program's
 /// store: it is put in a store of its own for the lowering.
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_under(&mut st, names, t)
 }

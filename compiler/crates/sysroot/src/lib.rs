@@ -348,9 +348,11 @@ fn load(path: &Path, target: Target) -> Option<Library> {
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
-/// compiler or target or damaged. The term store is checked whole and must
-/// hold the prelude's terms at their ids; each term of the program and of
-/// the view is a checked id in it. Core bodies nest deeply: the decoding
+/// compiler or target or damaged. The term store is checked whole, and each
+/// term of the program and of the view is a checked id in it. It holds the
+/// prelude's terms at their ids, since [`Library::kept`] made it over the
+/// prelude's store and the stamp covers the prelude: a load need not read
+/// the prelude. Core bodies nest deeply: the decoding
 /// thread gets the stack that nesting needs.
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
     let file = container::open(&bytes)?;
@@ -371,9 +373,6 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
     );
     let frozen = Frozen::open(bytes.clone(), terms).ok()?;
     let st = Arc::new(Store::over(Arc::new(frozen)));
-    if !st.extends(c::prelude_store()) {
-        return None;
-    }
     let (program, env) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
@@ -419,6 +418,8 @@ mod tests {
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert_eq!(back.program, library.program);
         assert_eq!(back.env, library.env);
+        // what a load relies on without checking it
+        assert!(back.terms.extends(c::prelude_store()));
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);
         for other in TARGETS {
