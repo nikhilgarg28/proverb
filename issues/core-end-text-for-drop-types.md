@@ -17,3 +17,9 @@ the checker already follow both:
   [core-relations-readings](core-relations-readings.md)).
 
 Recommended: accept.
+
+## Log
+
+### 2026-12-23
+
+Raised after PR #466, which put the first part into the model and the checker.

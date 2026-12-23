@@ -1,6 +1,6 @@
 # RFC 0114: Core does not end a value whose `drop` was skipped
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/core-end-text-for-drop-types.md
 - **Supersedes:** none
 
@@ -62,6 +62,21 @@ consumed and whose fields are plain or moved-out. `return` now refers to
 `end`, so a function may take a struct without a `drop` apart, move one field
 out and return with the plain rest still there.
 
+Elaboration refuses the rejected examples under [Rules](#rules) before Core
+sees them. These Core programs in `litmus-chapter13/` reach the rules
+themselves. Each name starts with `drops-a-`:
+
+| Program | Shows |
+|---|---|
+| `type-with-a-drop-implementation-ended-without-a-field.reject` | part 1 at `end` |
+| `field-moved-out-of-a-type-with-a-drop-implementation.reject` | part 1 at `return` |
+| `field-moved-out-of-a-value-inside-another.reject` | part 1 for a place inside the local |
+| `field-moved-out-of-a-type-with-no-drop-implementation.accept` | part 2 |
+
+`clear p` has the same condition in the model and the checker. The chapter has
+no rule for `clear` yet (CORE-7 in
+[consistency-audit](../../issues/consistency-audit.md)).
+
 ## Rules
 
 | Rule | Examples |
@@ -74,21 +89,6 @@ out and return with the plain rest still there.
 | Rule |
 |---|
 | `core.check.drop-def` |
-
-Elaboration refuses the rejected examples before Core sees them. These Core
-programs in `litmus-chapter13/` reach the rules themselves. Each name starts
-with `drops-a-`:
-
-| Program | Shows |
-|---|---|
-| `type-with-a-drop-implementation-ended-without-a-field.reject` | part 1 at `end` |
-| `field-moved-out-of-a-type-with-a-drop-implementation.reject` | part 1 at `return` |
-| `field-moved-out-of-a-value-inside-another.reject` | part 1 for a place inside the local |
-| `field-moved-out-of-a-type-with-no-drop-implementation.accept` | part 2 |
-
-`clear p` has the same condition in the model and the checker. The chapter has
-no rule for `clear` yet (CORE-7 in
-[consistency-audit](../../issues/consistency-audit.md)).
 
 ## Interactions
 
