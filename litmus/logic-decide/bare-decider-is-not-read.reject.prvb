@@ -1,0 +1,19 @@
+//~ question: Is a bare call of the `bool` fn that decides a proposition left unread?
+//~ spec: logic.decide.facts
+//~ rfc: 0113
+
+#[decidable(is_even_ok)]
+logic fn even(n: Nat) -> Prop { n % 2 < 1 }
+
+logic fn is_even(n: Nat) -> bool { decide!(n % 2 === 0) }
+
+logic fn is_even_ok(n: Nat) -> @(is_even(n) === true <==> even(n)) {
+    rewrite is_even(n) => unfold!(is_even(n));
+    rewrite even(n) => unfold!(even(n));
+    if decide!(n % 2 === 0) { _ } else { _ }
+}
+
+logic fn by_the_proof(n: Nat, h: @(is_even(n) === true)) -> @(even(n)) { let e = is_even_ok(n); _ }
+logic fn by_itself(n: Nat, h: @(is_even(n) === true)) -> @(even(n)) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}

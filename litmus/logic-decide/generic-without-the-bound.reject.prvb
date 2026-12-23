@@ -1,0 +1,7 @@
+//~ question: Is `===` of a generic type undecided without the bound?
+//~ spec: gen.std.decidable-eq, logic.decide.forms
+//~ rfc: 0113
+
+logic fn same<T: Logical + Copy>(a: T, b: T) -> bool { decide!(a === b) } //~ error[P0325]: `T` has no `DecidableEq`
+
+fn main() {}

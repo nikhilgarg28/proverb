@@ -1,0 +1,7 @@
+//~ question: Does a parameter of type `Prop` have no decider?
+//~ spec: logic.decide.forms
+//~ rfc: 0113
+
+logic fn holds(p: Prop) -> bool { decide!(p) } //~ error[P0325]: no decider
+
+fn main() {}
