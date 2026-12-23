@@ -1809,6 +1809,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let receiver = self.interner.mk(Kind::Param(i as u32));
             out.extend(self.requirements(receiver, &p.bound_nodes));
         }
+        out.extend(self.where_bounds(decl));
+        out
+    }
+
+    /// The trait bounds the `where` clause of a declaration writes.
+    fn where_bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
+        let mut out = vec![];
         for predicate in decl
             .child(K::WhereClause)
             .into_iter()
@@ -4795,7 +4802,13 @@ fn function(
             }
         }
     }
-    let mut bounds = lower.bounds(n);
+    // an implementation's `where` clause holds in its members, as the
+    // bounds on its parameters do
+    let mut bounds = owner.map_or_else(Vec::new, |id| {
+        let imp = &sigs.impls[id.0 as usize];
+        lower.where_bounds(lower.reader.node(imp.file, imp.node))
+    });
+    bounds.splice(0..0, lower.bounds(n));
     let mut equalities = std::mem::take(&mut lower.equalities);
     // Use a directly fixed input consistently in both a bound and its
     // binding keys. For S: Source<Value = A>, F: Op<S::Value, Output = B>,
