@@ -8935,16 +8935,7 @@ impl<'a> Body<'a> {
     /// way out, before the hold is released. Returns the local bound to
     /// what `enter` yields.
     fn enter(&mut self, head: &t::UsingHead, x: String) -> R<String> {
-        let env = self.tys.env;
-        let item = if head.exclusive {
-            &env.scope_trait_mut
-        } else {
-            &env.scope_trait
-        };
-        let Some(scope_trait) = item.clone() else {
-            return unsupported(self.at, "a `using` block with no scope trait");
-        };
-        let scope_trait = scope_trait.as_str();
+        let scope_trait = self.scope_trait(head)?;
         let at = mem::replace(&mut self.at, head.place.node);
         let scope = self.scope_ty(&head.place)?;
         // the key is a logical local of the body from here on
@@ -8993,7 +8984,7 @@ impl<'a> Body<'a> {
             Some(before) => self.wraps_in_head(head, &x, before),
             None => None,
         };
-        self.open_entered(head, scope_trait, own, &before, &v, &facts, wraps)?;
+        self.open_entered(head, own, &before, &v, &facts, wraps)?;
         let inside = self.body_ty(head.place.node, head.inside)?;
         let deed = self.body_ty(head.place.node, head.held)?;
         self.owned
@@ -9090,10 +9081,11 @@ impl<'a> Body<'a> {
     /// The facts of entering a scope, as its implementation writes them:
     /// where its `enter` states the trait's predicate written out, a user of
     /// the scope sees that proposition too (`gen.trait.contract.restate`).
+    /// With `own`, the block calls the implementation's own `enter`, whose
+    /// facts are written out already.
     fn open_entered(
         &mut self,
         head: &t::UsingHead,
-        scope_trait: &str,
         own: bool,
         before: &Option<c::TmTree>,
         v: &str,
@@ -9122,7 +9114,7 @@ impl<'a> Body<'a> {
         }
         let (Some(members), Some(iface)) = (
             env.impl_members.get(self.tys.d.path_of(*path)),
-            env.interfaces.get(scope_trait),
+            env.interfaces.get(self.scope_trait(head)?),
         ) else {
             return Ok(());
         };
@@ -9216,6 +9208,20 @@ impl<'a> Body<'a> {
             self.scoped_facts.push((x, self.level));
         }
         Ok(())
+    }
+
+    /// The trait `head` is entered as, `Scope` or `ScopeMut`.
+    fn scope_trait(&self, head: &t::UsingHead) -> R<&'a str> {
+        let env = self.tys.env;
+        let item = if head.exclusive {
+            &env.scope_trait_mut
+        } else {
+            &env.scope_trait
+        };
+        match item {
+            Some(path) => Ok(path),
+            None => unsupported(self.at, "a `using` block with no scope trait"),
+        }
     }
 
     /// The type of the scope the place `e` names: `&S` and `&mut S` name
