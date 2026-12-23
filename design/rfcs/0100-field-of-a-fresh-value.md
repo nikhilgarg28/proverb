@@ -49,6 +49,15 @@ A path is read in one step. `make(k).own.n` copies `n` and never moves `own`
 out, so it is accepted when the type of `make(k)` implements `Drop`. Grouping
 ends a path: in `(e.f).g`, the value `e.f` is moved out first.
 
+An assignment around the read keeps its own order, install and then drop
+(`mach.assign`). `p.a = make(k).own;` runs in this order:
+
+1. `make(k)` goes into `t`, and `own` is moved out of it.
+2. What is left in `t` is dropped. `p.a` still holds its old value.
+3. The new value is installed in `p.a`, and then the old one is dropped.
+
+So no destructor runs while `p.a` is without a value, as `mach.assign` wants.
+
 The result is a value, as a call's result is. It can be an argument, an
 operand or a receiver wherever a call can. It is not assigned, and a written
 `&` or `&mut` does not borrow it.
