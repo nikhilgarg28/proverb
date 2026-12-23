@@ -1317,11 +1317,15 @@ impl<'a> Emit<'a> {
         id
     }
 
+    /// Whether `g` is the length of the `impl`'s array type. The generics of
+    /// a member start with its `impl`'s, in order. Those are looked up here
+    /// and not at the `impl`, since a member that an implementation restates
+    /// declares them again in its own file (`mod.spec.restate`).
     fn is_receiver_length(&self, g: &crate::items::Generic) -> bool {
         self.owner.is_some_and(|id| {
             let imp = &self.sigs.impls[id.0 as usize];
             matches!(self.view.kind(imp.self_ty), Kind::Array(_, Some(crate::ArrayLen::Param(i)))
-                if imp.generics.get(i as usize).is_some_and(|p| p.decl == g.decl))
+                if self.generics.get(i as usize).is_some_and(|p| p.decl == g.decl))
         })
     }
 
@@ -1334,17 +1338,12 @@ impl<'a> Emit<'a> {
 
     fn check_length_binder(&self, decl: Node<'_>, g: &crate::items::Generic) -> R<()> {
         let tree = &self.resolved.world.file(self.file).parsed.tree;
-        let owner = self
-            .owner
-            .map(|id| tree.node(self.sigs.impls[id.0 as usize].node));
-        let name = std::iter::once(decl)
-            .chain(owner)
-            .find_map(|item| {
-                item.child(K::Generics)?.children().find(|p| {
-                    p.kind() == K::ConstParam
-                        && p.child(K::Ident).is_some_and(|n| n.index() == g.decl)
-                })
-            })
+        // the parameter `const N: T` around its name
+        let name = (0..g.decl)
+            .rev()
+            .map(|i| tree.node(i))
+            .find(|p| p.kind() == K::ConstParam)
+            .filter(|p| p.child(K::Ident).is_some_and(|n| n.index() == g.decl))
             .and_then(|p| p.child(K::PathType))
             .and_then(crate::items::last_segment);
         if g.default.is_some()
