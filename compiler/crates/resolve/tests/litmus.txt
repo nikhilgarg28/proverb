@@ -1,24 +1,18 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-equiv-laws/order-not-symmetric.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-equiv-laws/parenthesized-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-equiv-laws/self-proof.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-equiv-laws/order-not-symmetric.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-equiv-laws/parenthesized-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-equiv-laws/self-proof.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-equiv-laws/symm-missing.reject.prvb: P0105 P0105
-gen-exact-equiv/derive-inexact-field.reject.prvb: std::logical P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
-gen-exact-equiv/float-not-exact.reject.prvb: std::logical ModelOf
-gen-exact-equiv/generic-bound.accept.prvb: std::logical
-gen-exact-equiv/helper-needs-exact.reject.prvb: std::logical
-gen-exact-equiv/key-only.reject.prvb: std::logical P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
-gen-exact-equiv/list.accept.prvb: std::logical
-gen-exact-equiv/refl-missing.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
-gen-exact-equiv/refl-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
-gen-exact-equiv/rewrite-helper.accept.prvb: std::logical std::logical
-gen-exact-equiv/runtime-branch.accept.prvb: std::logical
-gen-exact-equiv/struct-derive.accept.prvb: std::logical
+gen-exact-equiv/derive-inexact-field.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-exact-equiv/float-not-exact.reject.prvb: ModelOf
+gen-exact-equiv/key-only.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-exact-equiv/refl-missing.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
+gen-exact-equiv/refl-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
@@ -35,34 +29,30 @@ gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Ra
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
-logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
-logic-call-infer/nested-call.accept.prvb: std::logical std
-logic-call-infer/partly-written.accept.prvb: std::logical
-logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
-logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
+logic-call-infer/nested-call.accept.prvb: std
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
-machine/assign-replace-then-drop.accept.prvb: std::heap std::heap std::heap std::heap
+machine/assign-replace-then-drop.accept.prvb: std::heap std::heap std::heap
 machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a c s
 machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: Loc a
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
-machine/free-while-init.reject.prvb: std::heap std::heap std::heap std::heap
-machine/halves-read.accept.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
-machine/heap-cycle.accept.prvb: std::heap std::heap std::heap std::heap
-machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
+machine/free-while-init.reject.prvb: std::heap std::heap std::heap
+machine/halves-read.accept.prvb: std::heap std::heap std::heap
+machine/heap-cycle.accept.prvb: std::heap std::heap std::heap
+machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap
 machine/place-direct-share-frame.reject.prvb: foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation Addr Loc Asset a c s
-machine/place-own-wrapper.accept.prvb: foundation foundation foundation std::heap std::heap std::heap std::heap Loc a
-machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation std::heap Loc a
-machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation std::heap Loc a
-machine/place-without-proof.reject.prvb: foundation foundation foundation std::heap Loc a
-machine/read-after-take.reject.prvb: std::heap std::heap std::heap std::heap
-machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap std::heap
-machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap std::heap
-machine/via-mut-half.reject.prvb: std::heap std::heap std::heap std::heap std::heap std::heap
-machine/via-read-write.accept.prvb: std::heap std::heap std::heap std::heap
+machine/place-own-wrapper.accept.prvb: foundation foundation foundation std::heap std::heap std::heap Loc a
+machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation Loc a
+machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation Loc a
+machine/place-without-proof.reject.prvb: foundation foundation foundation Loc a
+machine/read-after-take.reject.prvb: std::heap std::heap std::heap
+machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap
+machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap
+machine/via-mut-half.reject.prvb: std::heap std::heap std::heap
+machine/via-read-write.accept.prvb: std::heap std::heap std::heap
 mem-alloc/free-with-wrong-allocator.reject.prvb: a b
 mem-cell/cell-freed-with-value-inside.reject.prvb: a
 mem-cell/nested-ownership.accept.prvb: a halves whole
