@@ -66,6 +66,20 @@ Implementations will do the same, and the build extends it to associated
 types in a trait's arguments, inside other types, and of types that are not
 parameters.
 
+A bound on `ModelOf<T>` is compiled another way. Every type has a model, so
+Core has no `Model` bound that a hidden type could be fixed by, and `T: Eq`
+already gives `ModelOf<T>` its `==`: a hidden type with a bound of its own
+would bring a second one that nothing says is the same. The implementation
+takes the bound's witness as a hidden proof parameter instead, stated about
+the `==` that `T`'s own bounds give:
+
+```
+impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>>
+where ModelOf<T>: ExactEquiv { .. }
+// in Core, one more parameter:
+//   T::model::ExactEquiv : ExactEquiv.interface T::model <T's == and its laws>
+```
+
 A projected bound can make the search endless:
 
 ```
@@ -182,6 +196,11 @@ only checks it, without a search. Core needs no limit: evidence is a finite
 term. That is why the build comes after RFC 0089. Without it Core searches
 for itself, and would need the same limit in Lean and in Rust.
 
+An implementation with a hidden proof parameter is checked for every value of
+it. Evidence, which chooses what runs, names no such implementation. A proof
+uses its witness as a term, and the kernel checks that term and the proof it
+passes like any other.
+
 Core does need the check that no implementation is built from itself, because
 soundness depends on it. In Core an implementation's laws are one definition
 that names the definitions it is built from, so the check is that all logical
@@ -231,8 +250,12 @@ Build order, after RFC 0089 is merged:
    which `founded.rs` (256) and `projection.rs` (64) stop today, which would
    report a missing implementation instead of P0288.
 3. Elaboration of projected bounds on implementations as hidden parameters,
-   `ModelOf<T>` included.
+   and of those on `ModelOf<T>` as hidden proof parameters.
 4. `ExactEquiv` for the models of `Option` and `Result`.
+
+At first an implementation with a hidden proof parameter has only logical
+members, and of functions only a logic fn may have such a bound: nothing that
+runs takes such a proof yet, and the compiler says so (P0300).
 
 The differential tests check each step, and the compile-time gate runs on
 the steps that change the compiler.

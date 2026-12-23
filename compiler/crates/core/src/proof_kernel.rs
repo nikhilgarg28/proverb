@@ -2655,7 +2655,7 @@ impl CheckedLogicEnv {
             k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
-                return Err("inferred and claimed types differ".into());
+                return Err(WRONG_VALUE.into());
             }
             Ok(())
         })
@@ -2898,7 +2898,7 @@ fn check_judgements<'t>(
         let value = k.input(term)?;
         let inferred = k.infer(context, value)?;
         if !k.equal(context, inferred, expected)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(WRONG_VALUE.into());
         }
     }
     Ok(())

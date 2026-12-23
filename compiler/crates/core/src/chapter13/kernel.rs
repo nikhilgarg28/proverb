@@ -2408,6 +2408,19 @@ impl<'p> Admission<'p> {
         }
     }
 
+    /// Admit one more inductive declaration after what is admitted, for the
+    /// search of the definitions after it.
+    pub fn admit_inductive(
+        &mut self,
+        st: &mut Store,
+        i: crate::proof_kernel::Inductive,
+    ) -> Result<(), String> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| env.admit_inductive(i)),
+            Err(e) => Err(e.why.clone()),
+        }
+    }
+
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
     }
