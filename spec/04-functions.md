@@ -311,8 +311,9 @@ permission requires `F::Needs = ()`.
 ```
 trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }
 
-using allowed = allowed.lend();                    // Alive(k) is in the context
-let keep = move |id: &Id| allowed.contains(id);    // Needs = (Alive(k))
+using allowed.lend() as allowed {                  // Alive(k) is in the context
+    let keep = move |id: &Id| allowed.contains(id); // Needs = (Alive(k))
+}
 ```
 
 r[fn.closure.move.unnamed]
