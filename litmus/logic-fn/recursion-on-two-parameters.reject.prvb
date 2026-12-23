@@ -1,0 +1,26 @@
+//~ question: Does a recursive call on parts of two parameters keep the first list as it was?
+//~ spec: logic.fn.total.nested
+
+use std::logical::List;
+
+logic fn dot(xs: List<Nat>, ys: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, more) => match ys {
+            List::Nil => 0,
+            List::Cons(y, rest) => x * y + dot(more, rest),
+        },
+    }
+}
+
+logic fn dot_short() -> @(dot(List::Cons(2, List::Nil), List::Cons(3, List::Cons(4, List::Nil))) === 14) {
+    let opened: @(dot(List::Cons(2, List::Nil), List::Cons(3, List::Cons(4, List::Nil)))
+        === unfold!(dot(List::Cons(2, List::Nil), List::Cons(3, List::Cons(4, List::Nil)))))
+        = prove!(dot(List::Cons(2, List::Nil), List::Cons(3, List::Cons(4, List::Nil)))
+            === unfold!(dot(List::Cons(2, List::Nil), List::Cons(3, List::Cons(4, List::Nil)))));
+    let empty: @(dot(List::Nil, List::Cons(4, List::Nil)) === unfold!(dot(List::Nil, List::Cons(4, List::Nil))))
+        = prove!(dot(List::Nil, List::Cons(4, List::Nil)) === unfold!(dot(List::Nil, List::Cons(4, List::Nil))));
+    _ //~ error[P0312]: it is 6: the first list ends after one element
+}
+
+fn main() {}
