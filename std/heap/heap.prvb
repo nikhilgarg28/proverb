@@ -84,6 +84,7 @@ use foundation::corp::{
     release,
     exchanges,
     exchanges_by,
+    exchanges_equal,
     store_at,
     take_at,
     view,

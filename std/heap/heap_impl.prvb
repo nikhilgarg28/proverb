@@ -586,8 +586,12 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
             rewrite held => slot by here;
             _
         };
-        let whole = with_unit(portion<T>(a, held, FULL, side), cell_of<T>(a, slot), stake);
-        let (h, _none) = Holding::split(cell_of<T>(a, slot), hempty(), claim);
+        let h =
+            Holding::exchange(
+                claim,
+                cell_of<T>(a, slot),
+                exchanges_equal<Heap>(portion<T>(a, held, FULL, side), cell_of<T>(a, slot), stake),
+            );
         h
     }
 
@@ -640,15 +644,7 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
             cell_of<U>(a, next)
                 === one_cell(a, CellSides::whole(layout_size<U>(), layout_align<U>(), Option::None))
         ) = _;
-        let whole: @(
-            cell_of<T>(a, slot) === <HeapStake as Charter>::join(cell_of<U>(a, next), hempty())
-        ) = {
-            rewrite <HeapStake as Charter>::join(cell_of<U>(a, next), hempty())
-                => hjoin(cell_of<U>(a, next), hempty())
-                by HeapStake::join_is(cell_of<U>(a, next), hempty());
-            rewrite hjoin(cell_of<U>(a, next), hempty())
-                => cell_of<U>(a, next)
-                by hunit(cell_of<U>(a, next));
+        let whole: @(cell_of<T>(a, slot) === cell_of<U>(a, next)) = {
             rewrite cell_of<T>(a, slot)
                 => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))
                 by left;
@@ -659,7 +655,12 @@ impl<T: ?Discard, a: Loc> Grant<T, a, FULL> {
             rewrite layout_align<T>() => layout_align<U>();
             _
         };
-        let (cell, _none) = Holding::split(cell_of<U>(a, next), hempty(), claim);
+        let cell =
+            Holding::exchange(
+                claim,
+                cell_of<U>(a, next),
+                exchanges_equal<Heap>(cell_of<T>(a, slot), cell_of<U>(a, next), whole),
+            );
         let grant: OpenCell<U, a, FULL> = OpenCell {
             side: Side { first: true },
             slot: next,
@@ -2374,14 +2375,6 @@ fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)
     (b, m, l, r)
 }
 
-// Change the index of a claim using the unit law. This leaves a
-// discardable empty claim and keeps the entire original stake.
-logic fn with_unit(x: HeapStake, y: HeapStake, e: @(x === y)) -> @(
-    x === <HeapStake as Charter>::join(y, hempty())
-) {
-    stake_trans(e, stake_sym(stake_trans(HeapStake::join_is(y, hempty()), hunit(y))))
-}
-
 logic fn adjacent_parts<T: ?Discard>(
     a: Loc,
     b: Loc,
@@ -2429,8 +2422,8 @@ fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     let at: @(b === a.elem<T>(len(ls))) = logical::trans(bn, sym(step));
     let adjacent = adjacent_parts<T>(a, b, ls, lm, rs, rm, f, at, _);
     let combined: @(j === hjoin(x, y)) = stake_trans(jt, HeapStake::join_is(x, y));
-    let whole = with_unit(j, z, stake_trans(combined, adjacent));
-    let (g, _none) = Holding::split(z, hempty(), both);
+    let whole: @(j === z) = stake_trans(combined, adjacent);
+    let g = Holding::exchange(both, z, exchanges_equal<Heap>(j, z, whole));
     let k: Nat = n + m;
     let la: @(len(append(ls, rs)) === len(ls) + len(rs)) = len_append(ls, rs);
     let ma: @(len(marks) === len(lm) + len(rm)) = len_append(lm, rm);
@@ -2467,13 +2460,14 @@ fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a
             one,
             marks,
         );
-    let whole =
-        with_unit(
-            run_part<T>(a, slots, sides, f),
+    let whole: @(run_part<T>(a, slots, sides, f) === xpart) =
+        stake_trans(same, marked_one<T>(a, x, side, f));
+    let cell =
+        Holding::exchange(
+            claim,
             xpart,
-            stake_trans(same, marked_one<T>(a, x, side, f)),
+            exchanges_equal<Heap>(run_part<T>(a, slots, sides, f), xpart, whole),
         );
-    let (cell, _none) = Holding::split(xpart, hempty(), claim);
     let out: OpenCell<T, a, f> = OpenCell { slot: x, side, claim: cell };
     let c = out.close();
     let cx: @(c.slot() === x) = _;
@@ -2498,9 +2492,9 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
     let count: @(len(List::Cons(slot, List::Nil)) === 1) = len_one(slot);
     let side_count = len_one(side);
     let z = run_part<T>(a, List::Cons(slot, List::Nil), List::Cons(side, List::Nil), f);
-    let whole =
-        with_unit(portion<T>(a, slot, f, side), z, stake_sym(marked_one<T>(a, slot, side, f)));
-    let (run, _none) = Holding::split(z, hempty(), claim);
+    let whole: @(portion<T>(a, slot, f, side) === z) = stake_sym(marked_one<T>(a, slot, side, f));
+    let run =
+        Holding::exchange(claim, z, exchanges_equal<Heap>(portion<T>(a, slot, f, side), z, whole));
     let g: Grants<T, a, 1, f> = Grants::of_run(
         List::Cons(slot, List::Nil),
         List::Cons(side, List::Nil),
@@ -4504,8 +4498,17 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
     {
         let sides = Grants::sides(snap!(self));
         let claim = self.open_run(slots, sides);
-        let whole = with_unit(run_part<T>(a, slots, sides, FULL), run_of<T>(a, slots), _);
-        let (h, _none) = Holding::split(run_of<T>(a, slots), hempty(), claim);
+        let whole: @(run_part<T>(a, slots, sides, FULL) === run_of<T>(a, slots)) = _;
+        let h =
+            Holding::exchange(
+                claim,
+                run_of<T>(a, slots),
+                exchanges_equal<Heap>(
+                    run_part<T>(a, slots, sides, FULL),
+                    run_of<T>(a, slots),
+                    whole,
+                ),
+            );
         h
     }
 
