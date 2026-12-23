@@ -844,7 +844,7 @@ impl<T: PartialEq> [T] {
                     j < p.len()
                         ==> forall |k: Nat|
                             k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]) =
-                |j, h, k, b, at| {
+                |j, h, k, b, _at| {
                     let there: @(k < self.len() ==> self[k] == p[j]) =
                         transfer_index(
                             |m: Nat| m < self.len() ==> self[m] == p[j],
@@ -983,10 +983,16 @@ impl<T: PartialEq> [T] {
         if self.ends_with(&p) {
             return self.strip_suffix(&p);
         }
+        let end = self.len();
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
-        let whole: @(take_list(self.len(), xs) === xs) = take_whole(xs);
-        let all: @(self[..self.len()] === self) = take_whole(model!(self));
-        self
+        let size: @(length(take_list(end, xs)) === end) = take_length(xs, model!(end))(_);
+        let last: Nat = length(take_list(end, xs));
+        let whole: @(take_list(end, xs) === take_list(last, xs)) =
+            congr(sym(size), |m: Nat| take_list(m, xs));
+        let same: @(end <= self.len() ==> self[..end] === self[..end]) = |_b| _;
+        let part: @(last <= self.len() ==> self[..end] === self[..last]) =
+            transfer_index(|m: Nat| m <= self.len() ==> self[..end] === self[..m], model!(end), last, size, same);
+        self[..end]
     }
 }
 
