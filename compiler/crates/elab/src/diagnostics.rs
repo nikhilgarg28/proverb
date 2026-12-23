@@ -95,6 +95,15 @@ pub fn elaboration(
     }
 }
 
+/// The proof written for a range does not prove its bounds.
+fn range_proof() -> Failure {
+    Failure::new(
+        312,
+        "this term does not prove the range is in bounds",
+        "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
+    )
+}
+
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
@@ -152,7 +161,9 @@ pub fn rejection<'a>(
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
     };
-    if let Some(Cause::MissingBounds(id)) = &e.cause
+    // A range's bounds are a fact stated before the range itself, so its
+    // proof is a hole of that fact, or is refused as that fact's.
+    if let Some(Cause::MissingBounds(id) | Cause::Hole(id)) = &e.cause
         && let Some(node) = f.origins.bounds.get(id)
     {
         let at = tree.node(node.0);
@@ -166,6 +177,12 @@ pub fn rejection<'a>(
         .help(failure.help);
         return Ok((f.file, d));
     }
+    if matches!(e.cause, Some(Cause::BindingType))
+        && let Some(range) = f.origins.node_at(&e.path)
+        && f.origins.ranges.contains(&range)
+    {
+        return Ok((f.file, range_proof().at(tree.node(range.0), text)));
+    }
     // a written proof returned along the rewrites in force that does not
     // prove the result: the return's failure, as without them
     if let Some(Cause::Hole(id)) = &e.cause
@@ -173,11 +190,18 @@ pub fn rejection<'a>(
     {
         failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
     }
+    let guarantee = match &e.cause {
+        Some(Cause::ReturnGuarantee) => true,
+        Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
+        _ => false,
+    };
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     let at = tree.node(node.0);
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
-    if matches!(e.cause, Some(Cause::ReturnGuarantee)) {
+    if guarantee {
+        failure.message = GUARANTEE.into();
+        failure.help = GUARANTEE_HELP.into();
         if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
             failure
                 .notes
@@ -214,6 +238,10 @@ pub fn rejection<'a>(
 const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
 const JOIN_PROOF_HELP: &str =
     "After changing a value, update the proof about it on every path before continuing.";
+/// A return where the function's `gives` do not follow.
+const GUARANTEE: &str = "cannot prove the function's guarantee at this return";
+const GUARANTEE_HELP: &str =
+    "Prove the guarantee before returning or supply its proof at the return.";
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
@@ -303,22 +331,14 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a bounds proof is missing in this function",
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
-        Some(Cause::ReturnGuarantee) => Failure::new(
-            312,
-            "cannot prove the function's guarantee at this return",
-            "Prove the guarantee before returning or supply its proof at the return.",
-        ),
+        Some(Cause::ReturnGuarantee) => Failure::new(312, GUARANTEE, GUARANTEE_HELP),
         Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
         Some(Cause::IndexProof) => Failure::new(
             312,
             "this term does not prove the index is in bounds",
             "For `xs[i]`, pass a proof of `i < xs.len()` at this access.",
         ),
-        Some(Cause::RangeProof) => Failure::new(
-            312,
-            "this term does not prove the range is in bounds",
-            "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
-        ),
+        Some(Cause::RangeProof) => range_proof(),
         Some(Cause::FieldIndex(info)) => {
             let proverb_core::chapter13::error::FieldIndex {
                 field,

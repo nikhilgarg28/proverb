@@ -1104,7 +1104,7 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
             "app",
             "--json",
         ])
-        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+        .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -1114,22 +1114,84 @@ fn missing_llvm_is_diagnosed_without_replacing_the_previous_artifact() {
         d["message"]
             .as_str()
             .unwrap()
-            .starts_with("cannot load LLVM 19")
+            .starts_with("cannot load LLVM 23 or 19")
     );
     assert!(
         d["message"]
             .as_str()
             .unwrap()
-            .contains("install libLLVM 19 or set PROVERB_LLVM_LIBRARY")
+            .contains("install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY")
     );
     assert_eq!(fs::read_to_string(w.0.join("app")).unwrap(), "previous");
     // Other backends do not load LLVM at compiler startup.
     success(
         w.command(&["b", "main.prvb", "--backend=cranelift", "--emit=obj"])
-            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-19.so")
+            .env("PROVERB_LLVM_LIBRARY", "/no/such/libLLVM-23.so")
             .output()
             .unwrap(),
     );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn target_cpu_widens_vectors_only_when_asked() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "pub extern fn total(n: u32) -> u32 {
+    let mut xs = [n; 1000];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 1000 { sum = sum.wrapping_add(xs[i]); i = i + 1; }
+    sum
+}
+fn main() -> u32 { if total(3) == 3000 { 42 } else { 1 } }",
+    );
+    let ir = |cpu: &[&str]| {
+        let args = [
+            "build",
+            "main.prvb",
+            "--emit=llvm-ir",
+            "--profile=release",
+            "-o",
+            "out.ll",
+        ];
+        success(w.run(&[&args, cpu].concat()));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    let default = ir(&[]);
+    assert_eq!(default, ir(&["--target-cpu", "x86-64"]));
+    assert!(!default.contains("<8 x i32>"), "{default}");
+    let v3 = ir(&["--target-cpu", "x86-64-v3"]);
+    assert!(v3.contains("<8 x i32>"), "{v3}");
+    for profile in ["dev", "release"] {
+        let profile = ["--profile", profile];
+        let args = ["run", "main.prvb", "--backend=llvm", "--target-cpu=native"];
+        let out = w.run(&[&args[..], &profile].concat());
+        assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    }
+}
+
+#[test]
+fn target_cpu_is_refused_where_llvm_generates_no_code() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() {}");
+    for args in [
+        &["check", "main.prvb", "--backend=llvm"][..],
+        &["build", "main.prvb", "--backend=llvm", "--emit=header"],
+        &["build", "main.prvb", "--backend=cranelift"],
+        &["build", "main.prvb", "--backend=c"],
+    ] {
+        let out = w.run(&[args, &["--target-cpu=native"]].concat());
+        assert!(!out.status.success());
+        let message = "--target-cpu applies only when LLVM generates code";
+        assert!(text(&out).contains(message), "{}", text(&out));
+    }
+    let out = w.run(&["build", "main.prvb", "--backend=llvm", "--target-cpu=bogus"]);
+    assert!(!out.status.success());
+    let message =
+        "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, native";
+    assert!(text(&out).contains(message), "{}", text(&out));
 }
 
 #[test]
@@ -5309,6 +5371,56 @@ fn chapter13_generic_length_proofs_distinguish_const_binders() {
     );
 }
 
+/// GCC 12 and 13 lose a pointer that a call finds in a structure it is
+/// passed straight from behind another pointer (`copied` in the C
+/// backend's `emit.rs`), so the call is passed a local copy.
+#[test]
+fn c_calls_take_a_structure_behind_a_pointer_from_a_local() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::lifetime::{Lifetime, RefMut};
+struct Slot<k: Lifetime> { r: Option<RefMut<k, u32>> }
+fn same<k: Lifetime>(r: Option<RefMut<k, u32>>) -> Option<RefMut<k, u32>> { r }
+fn take<k: Lifetime>(s: &mut Slot<k>) -> Option<RefMut<k, u32>> {
+    let x = same(s.r);
+    s.r = None;
+    x
+}
+fn main() -> u32 {
+    let mut v = 1u32;
+    {
+        using v.lend_mut() as r {
+            let mut s = Slot { r: Some(r) };
+            match take(&mut s) {
+                Some(mut item) => { item.deref_mut() = 7; },
+                None => {},
+            }
+        }
+    }
+    v
+}
+",
+    );
+    for profile in ["dev", "release"] {
+        let ran = w.run(&["run", "main.prvb", "--backend", "c", "--profile", profile]);
+        assert_eq!(ran.status.code(), Some(7), "{profile}: {}", text(&ran));
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "main.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    assert!(c.contains("(pv_arg0);"), "{c}");
+}
+
 #[test]
 fn index_and_range_need_bounds_proofs() {
     let w = Workspace::new();
@@ -5365,6 +5477,51 @@ fn a_bounds_failure_does_not_label_other_accesses() {
         "{rendered}"
     );
     assert!(!rendered.contains("a bounds proof"), "{rendered}");
+}
+
+/// GCC 12 and 13 took the write to change nothing: the slice
+/// iterator is a structure read through a pointer into a call that returns
+/// the element's address (`copied` in the C backend's `emit.rs`).
+#[test]
+fn a_write_through_an_iterated_element_survives_optimization() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::iter::Iterator;
+fn main() -> u32 {
+    let mut data = [1u32, 2, 3];
+    {
+        let view = &mut data[..];
+        using view.lend_mut() as r {
+            let mut it = r.iter_mut();
+            match it.next() {
+                Some(mut item) => { item.deref_mut() = 7; },
+                None => {},
+            }
+        }
+    }
+    data[0]
+}
+",
+    );
+    for backend in ["c", "llvm", "cranelift"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(7),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 #[test]
