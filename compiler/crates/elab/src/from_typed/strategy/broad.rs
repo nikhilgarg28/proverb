@@ -24,10 +24,13 @@ use proverb_syntax::hash::{FastHasher, FastMap};
 use c::TmTree as Tm;
 
 use super::super::holes::{instantiate, shift};
-use super::super::search::{abstract_term, beta_head, forward, occurs, prop, prop_of, spine};
+use super::super::search::{
+    abstract_term, beta_head, constructors_differ, forward, injections_of, occurs, prop, prop_of,
+    spine,
+};
 use super::super::{binding, linear};
 use super::run::{Machine, R};
-use super::term::{Context, closed, conditional, head, is, konst};
+use super::term::{Context, boolean, closed, conditional, head, is, konst};
 use super::{Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
@@ -36,6 +39,8 @@ const ROUNDS: usize = 12;
 const AGE: usize = 2;
 /// Nested case splits.
 const DEPTH: u32 = 6;
+/// Terms that one chain of equations may go through.
+const CHAIN: usize = 16;
 /// Facts one branch may hold, and steps one search may take.
 const FACTS: usize = 400;
 const STEPS: usize = 4000;
@@ -85,8 +90,8 @@ enum Made {
     Open(Tm),
     /// This rule at these values.
     Instance(usize, Vec<(String, Tm)>),
-    /// In this call, replacing an argument by what it equals.
-    Rewrite(Tm, Tm, Tm),
+    /// In this call, replacing the left side of this equation by its right.
+    Rewrite(Tm, Tm),
     /// Proving these premises in their own right.
     Premises(Vec<Tm>),
 }
@@ -116,8 +121,7 @@ impl Calls {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
     Prop,
-    Number,
-    Other,
+    Value,
 }
 
 /// What one branch of the proof knows.
@@ -150,6 +154,8 @@ struct Branch {
     nested: bool,
     /// Whether the round of guessed instances was made.
     guessed: bool,
+    /// How many times equations were used in the goal on the way here.
+    replaced: usize,
     /// Premises tried at this many facts.
     tried: FastMap<Vec<Tm>, usize>,
 }
@@ -389,7 +395,59 @@ impl Broad<'_, '_, '_> {
             let q = if value { q } else { not_prop(q) };
             return self.learn(b, h, q);
         }
-        b.know(proof, p);
+        b.know(proof.clone(), p.clone());
+        if let Some((d, value)) = decided(&p) {
+            // the other value, by a fact or by what `d` is
+            let other = is(d, !value);
+            if let Some(h) = self.quick(b, &other) {
+                let ne = konst(["Bool.eq_true.ne", "Bool.eq_false.ne"][usize::from(value)]);
+                return self.learn(b, apps(ne, [d.clone(), h, proof]), konst("False"));
+            }
+        }
+        self.values(b, &proof, &p);
+    }
+
+    /// What the equation `proof : p` between data says at once: of the
+    /// fields, where both sides are one constructor, and that it can't be,
+    /// where they are two. Its right side is also compared with what else
+    /// its left side equals.
+    fn values(&mut self, b: &mut Branch, proof: &Tm, p: &Tm) {
+        let Some((ty, x, y)) = data_equation(p) else {
+            return;
+        };
+        let mut said = vec![(proof.clone(), p.clone())];
+        for (h, q) in &b.facts {
+            if let Some((_, u, z)) = data_equation(q)
+                && u == x
+                && z != y
+            {
+                // `y === z` from `x === y` and `x === z`
+                let body = eq(shift(ty, 2), Tm::Bound { i: 1 }, shift(z, 2));
+                let h = forward(ty, x, y, proof, body, h.clone());
+                said.push((h, eq(ty.clone(), y.clone(), z.clone())));
+            }
+        }
+        if *ty == c::tree::bool_ty() {
+            // what a call opens to has the value of the call
+            for (h, q) in said.into_iter().skip(1) {
+                match data_equation(&q) {
+                    Some((_, y, z)) if is_boolean(y) => {
+                        self.learn(b, symm(ty, y, z, &h), eq(ty.clone(), z.clone(), y.clone()));
+                    }
+                    Some((_, _, z)) if is_boolean(z) => self.learn(b, h, q),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        let logic = &mut self.host.logic;
+        let absurd = konst("False");
+        if let Some(h) = constructors_differ(logic.k, logic.st, &b.l, &absurd, &said) {
+            return self.learn(b, h, absurd);
+        }
+        for (h, q) in injections_of(logic.k, logic.st, &b.l, &said) {
+            self.learn(b, h, q);
+        }
     }
 
     /// Bind `proof : p` to a name first, for a proof used many times.
@@ -423,17 +481,26 @@ impl Broad<'_, '_, '_> {
             .map(|(x, _, _)| x.as_str())
             .collect();
         let covers = |t: &Tm| vars.iter().all(|x| t.any_var(&|y| y == *x));
+        // a call of a function the fact is about in general matches any call
+        let general = |t: &Tm| matches!(head(t).0, Tm::Var { x } if vars.contains(&x.as_str()));
+        let is_pattern = |t: &Tm| is_call(t) && !general(t);
         let mut triggers = vec![];
         // an equation rewrites its left side
         if let Some(("Eq", _, args)) = spine(&rest)
             && let Some(lhs) = args.get(1)
-            && spine(lhs).is_some_and(|(h, _, _)| matchable(h))
+            && is_pattern(lhs)
             && covers(lhs)
         {
             triggers.push(vec![(*lhs).clone()]);
         } else {
             let mut all = vec![];
-            let mut add = |t: &Tm| calls(t, false, &mut |call| all.push(call.clone()));
+            let mut add = |t: &Tm| {
+                calls(t, false, &mut |call| {
+                    if !general(call) {
+                        all.push(call.clone());
+                    }
+                })
+            };
             add(&rest);
             for (_, ty, _) in binders.iter().filter(|(_, _, premise)| *premise) {
                 add(ty);
@@ -447,7 +514,7 @@ impl Broad<'_, '_, '_> {
             }
             // no call has every variable: a few that have them together
             if triggers.is_empty() {
-                triggers.extend(together(&vars, &all));
+                triggers = together(&vars, &all);
             }
         }
         b.rules.push(Rule {
@@ -527,6 +594,15 @@ impl Broad<'_, '_, '_> {
                     sets = next;
                 }
                 for (mut set, age) in sets {
+                    // a call of another type may have given a guess
+                    let typed = |(x, ty, _): &(String, Tm, bool)| {
+                        let value = set.iter().find(|(y, _)| x == y);
+                        let logic = &mut self.host.logic;
+                        value.is_none_or(|(_, v)| logic.has_type(&b.l, v, &ty.subst(&set)))
+                    };
+                    if loose && !rule.binders.iter().all(typed) {
+                        continue;
+                    }
                     set.sort_by(|(x, _), (y, _)| x.cmp(y));
                     if age < AGE && b.made.insert(Made::Instance(i, set.clone())) {
                         found.push((i, set, age + 1));
@@ -548,6 +624,9 @@ impl Broad<'_, '_, '_> {
                 proof = app(proof, var(x).subst(&set));
             }
             let concl = rule.concl.subst(&set);
+            if premises.iter().any(|(_, p)| never(p)) {
+                continue;
+            }
             if premises.is_empty() {
                 self.fact_at_ifs(b, proof, concl);
             } else {
@@ -657,9 +736,13 @@ impl Broad<'_, '_, '_> {
         }
         if let Some(("Eq", levels, args)) = spine(p)
             && let &[ty, x, y] = args.as_slice()
-            && self.host.logic.alike(x, y)
         {
-            return Some(apps(c::tree::c("Eq.refl", levels), [ty.clone(), x.clone()]));
+            if self.host.logic.alike(x, y) {
+                return Some(apps(c::tree::c("Eq.refl", levels), [ty.clone(), x.clone()]));
+            }
+            if data_equation(p).is_some() {
+                return chained(b, ty, x, y);
+            }
         }
         if arithmetic(p) {
             return self.arithmetic(b, p);
@@ -735,20 +818,23 @@ impl Broad<'_, '_, '_> {
                     self.bind(b, h, q);
                 }
             }
+            if let Some(d) = opens_to(&b.facts[i].1).cloned()
+                && let Some((value, h)) = self.condition(b, &d)
+            {
+                self.bind(b, h, is(&d, value));
+            }
         }
         b.facts.len() > n
     }
 
-    /// Equalities between calls of one function whose arguments are equal:
-    /// `f x = f y` for numbers, `P y` from `P x` for propositions.
+    /// Equalities between calls of one function whose arguments are equal
+    /// numbers: `f x = f y`, or `P y` from `P x` for propositions.
     fn congruences(&mut self, b: &mut Branch, goal: &Tm) -> bool {
         let n = b.facts.len();
         let mut ground = vec![];
         for (call, _) in b.ground(goal) {
-            match self.sort(b, &call) {
-                Sort::Other => {}
-                sort => ground.push((call, sort)),
-            }
+            let sort = self.sort(b, &call);
+            ground.push((call, sort));
         }
         for i in 0..ground.len() {
             for j in i + 1..ground.len() {
@@ -756,33 +842,30 @@ impl Broad<'_, '_, '_> {
                 if head(x) != head(y) {
                     continue;
                 }
-                let (Some((f, _, xs)), Some((_, _, ys))) = (spine(x), spine(y)) else {
-                    continue;
-                };
+                let (xs, ys) = (arguments(x), arguments(y));
                 let logic = &mut self.host.logic;
                 let differ: Vec<usize> = (0..xs.len())
                     .filter(|&i| !logic.alike(xs[i], ys[i]))
                     .collect();
-                let mut proofs = vec![];
+                let mut equal = vec![];
                 for &i in &differ {
                     match self.equal(b, xs[i], ys[i]) {
-                        Some(h) => proofs.push(h),
+                        Some(h) => equal.push((i, h)),
                         None => break,
                     }
                 }
-                if proofs.len() != differ.len() {
-                    continue;
+                if equal.len() == differ.len() {
+                    self.congruent(b, *sort, x, y, &equal);
                 }
-                let same = |xs: &[&Tm]| -> Vec<Tm> { xs.iter().map(|x| (*x).clone()).collect() };
-                self.congruent(b, f, *sort, same(&xs), same(&ys), &differ, &proofs);
             }
         }
         b.facts.len() > n
     }
 
-    /// The calls whose argument an equation rewrites, at its other side:
-    /// `f(g(x)) = f(y)` from `g(x) = y`. Not for numbers, which
-    /// [`Self::congruences`] compares by `linear`.
+    /// The calls that an equation rewrites in an argument, at its other side:
+    /// `f(g(x)) = f(y)` from `g(x) = y`, and `f(g(x).a) = f(b)` from
+    /// `g(x) = S { a: b }`. Not for numbers, which [`Self::congruences`]
+    /// compares by `linear`.
     fn rewrites(&mut self, b: &mut Branch, goal: &Tm) -> bool {
         let n = b.facts.len();
         let equations = data_equations(b);
@@ -791,40 +874,39 @@ impl Broad<'_, '_, '_> {
         }
         for (call, _) in b.ground(goal) {
             let call = &*call;
-            let Some((f, levels, args)) = spine(call) else {
-                continue;
-            };
             for (ty, x, y, h) in &equations {
-                let made = || Made::Rewrite(call.clone(), x.clone(), y.clone());
-                if !args.contains(&x) || !b.made.insert(made()) {
+                let made = || Made::Rewrite(call.clone(), eq(ty.clone(), x.clone(), y.clone()));
+                if !in_parts(call, x) || !b.made.insert(made()) {
                     continue;
                 }
                 let Some((result, 1)) = self.host.logic.type_of(&b.l, call) else {
                     continue;
                 };
-                let at = |v: Tm, by: u32| {
-                    let args = args
-                        .iter()
-                        .map(|a| if a == &x { v.clone() } else { shift(a, by) });
-                    apps(c::tree::c(f, levels), args)
+                let (Some(at), Some(under)) =
+                    (abstract_term(call, x, 0), abstract_term(call, x, 1))
+                else {
+                    continue;
                 };
-                let body = eq(shift(&result, 2), shift(call, 2), at(Tm::Bound { i: 1 }, 2));
+                let body = eq(shift(&result, 2), shift(call, 2), under);
                 let refl = apps(c::tree::c("Eq.refl", &[1]), [result.clone(), call.clone()]);
-                let p = eq(result, call.clone(), at(y.clone(), 0));
+                let p = eq(result, call.clone(), instantiate(&at, y));
                 self.bind(b, forward(ty, x, y, h, body, refl), p);
             }
         }
         b.facts.len() > n
     }
 
-    /// `goal` with every equation between data used from left to right.
-    fn rewritten(&mut self, b: &Branch, goal: &Tm) -> Option<Tm> {
+    /// A proof of `goal` at what every equation between data makes of it,
+    /// each used from left to right. None if they change nothing, or go on
+    /// too long to end.
+    fn rewritten(&mut self, b: &Branch, goal: &Tm, depth: u32) -> Option<Option<Tm>> {
         let equations = data_equations(b);
         let mut at = goal.clone();
         let mut steps = vec![];
-        while steps.len() < ROUNDS
-            && let Some(e) = equations.iter().find(|(_, x, _, _)| occurs(x, &at))
-        {
+        while let Some(e) = equations.iter().find(|(_, x, _, _)| occurs(x, &at)) {
+            if b.replaced + steps.len() == ROUNDS {
+                return None;
+            }
             let body = abstract_term(&at, &e.1, 1)?;
             at = instantiate(&abstract_term(&at, &e.1, 0)?, &e.2);
             steps.push((e, body));
@@ -832,11 +914,15 @@ impl Broad<'_, '_, '_> {
         if steps.is_empty() {
             return None;
         }
-        let mut proof = self.close(b, &at)?;
-        for ((ty, x, y, h), body) in steps.into_iter().rev() {
-            proof = forward(ty, y, x, &symm(ty, x, y, h), body, proof);
-        }
-        Some(proof)
+        let mut inner = b.inner();
+        inner.replaced += steps.len();
+        let back = |mut proof: Tm| {
+            for ((ty, x, y, h), body) in steps.into_iter().rev() {
+                proof = forward(ty, y, x, &symm(ty, x, y, h), body, proof);
+            }
+            proof
+        };
+        Some(self.prove(inner, &at, depth).map(back))
     }
 
     /// A proof that the numbers `x` and `y` are equal.
@@ -868,10 +954,8 @@ impl Broad<'_, '_, '_> {
         }
         let sort = if self.is_prop(b, x) {
             Sort::Prop
-        } else if self.number(b, x) {
-            Sort::Number
         } else {
-            Sort::Other
+            Sort::Value
         };
         self.sorts.insert(x.clone(), sort);
         sort
@@ -881,51 +965,44 @@ impl Broad<'_, '_, '_> {
         matches!(x, Tm::Nat { .. }) || self.host.logic.has_type(&b.l, x, &konst("Nat"))
     }
 
-    fn congruent(
-        &mut self,
-        b: &mut Branch,
-        f: &str,
-        sort: Sort,
-        mut xs: Vec<Tm>,
-        ys: Vec<Tm>,
-        differ: &[usize],
-        proofs: &[Tm],
-    ) {
-        let call = |xs: &[Tm]| apps(konst(f), xs.iter().cloned());
-        let x = call(&xs);
-        let (is_prop, is_nat) = (sort == Sort::Prop, sort == Sort::Number);
-        let y = call(&ys);
-        let known = if is_prop { self.known(b, &x) } else { None };
-        let back = if is_prop { self.known(b, &y) } else { None };
-        // the motive's start: `P x` itself, or `f x = f x`
-        let refl = apps(c::tree::c("Eq.refl", &[1]), [konst("Nat"), x.clone()]);
-        let mut proof = match (&known, &back, is_nat) {
-            (Some(h), None, _) => h.clone(),
-            (None, Some(_), _) => {
-                // the other way round
-                let flipped: Vec<Tm> = differ
-                    .iter()
-                    .zip(proofs)
-                    .map(|(&i, h)| symm(&konst("Nat"), &xs[i], &ys[i], h))
-                    .collect();
-                return self.congruent(b, f, sort, ys, xs, differ, &flipped);
+    /// `x = y`, or `y` from `x`, for two calls whose arguments differ where
+    /// `equal` has proofs that they are equal numbers.
+    fn congruent(&mut self, b: &mut Branch, sort: Sort, x: &Tm, y: &Tm, equal: &[(usize, Tm)]) {
+        let nat = konst("Nat");
+        let mut xs: Vec<Tm> = arguments(x).into_iter().cloned().collect();
+        let ys = arguments(y);
+        // what is stated of `y`, and the motive's start: `P x` itself, or
+        // `f x = f x`
+        let (ty, mut proof) = if sort == Sort::Prop {
+            match (self.known(b, x), self.known(b, y)) {
+                (Some(h), None) => (None, h),
+                (None, Some(_)) => {
+                    // the other way round
+                    let flip = |(i, h): &(usize, Tm)| (*i, symm(&nat, &xs[*i], ys[*i], h));
+                    let equal: Vec<_> = equal.iter().map(flip).collect();
+                    return self.congruent(b, sort, y, x, &equal);
+                }
+                _ => return,
             }
-            (None, None, true) => refl,
-            _ => return,
-        };
-        for (&i, h) in differ.iter().zip(proofs) {
-            let mut at: Vec<Tm> = xs.iter().map(|x| shift(x, 2)).collect();
-            at[i] = Tm::Bound { i: 1 };
-            let body = if is_nat {
-                eq(konst("Nat"), shift(&x, 2), call(&at))
-            } else {
-                call(&at)
+        } else {
+            let Some((ty, 1)) = self.host.logic.type_of(&b.l, x) else {
+                return;
             };
-            proof = forward(&konst("Nat"), &xs[i], &ys[i], h, body, proof);
-            xs[i] = ys[i].clone();
+            let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+            (Some(ty), refl)
+        };
+        let states = |t: Tm, by: u32| match &ty {
+            Some(ty) => eq(shift(ty, by), shift(x, by), t),
+            None => t,
+        };
+        for (i, h) in equal {
+            let mut at: Vec<Tm> = xs.iter().map(|x| shift(x, 2)).collect();
+            at[*i] = Tm::Bound { i: 1 };
+            let body = states(apps(head(x).0.clone(), at), 2);
+            proof = forward(&nat, &xs[*i], ys[*i], h, body, proof);
+            xs[*i] = ys[*i].clone();
         }
-        let p = if is_nat { eq(konst("Nat"), x, y) } else { y };
-        self.bind(b, proof, p);
+        self.bind(b, proof, states(y.clone(), 0));
     }
 
     // ---- the goal ----
@@ -954,6 +1031,9 @@ impl Broad<'_, '_, '_> {
             let hy = self.prove(b, y, depth)?;
             return Some(apps(konst("And.intro"), [x.clone(), y.clone(), hx, hy]));
         }
+        if let Some(fields) = self.fields(&b, goal) {
+            return self.by_fields(&b, goal, fields, depth);
+        }
         let outer = std::mem::take(&mut b.defs);
         if let Some(e) = self.replaces(&b, goal) {
             let back = self.substitute(&mut b, goal, &e)?;
@@ -963,6 +1043,60 @@ impl Broad<'_, '_, '_> {
         let proof = self.atomic(&mut b, goal, depth)?;
         let proof = binding::lets(proof, std::mem::take(&mut b.defs))?;
         binding::lets(proof, outer)
+    }
+
+    /// Where the sides of `goal` differ, and the types there, if both are
+    /// values of one constructor.
+    fn fields(&mut self, b: &Branch, goal: &Tm) -> Option<Vec<(usize, Tm)>> {
+        let (ty, x, y) = data_equation(goal)?;
+        let ((ctor, of), (Tm::Const { name: ty, .. }, _)) = (head(x), head(ty)) else {
+            return None;
+        };
+        let logic = &mut self.host.logic;
+        let ctors = logic.constructors(ty)?.each;
+        let made = |c: &str| matches!(ctor, Tm::Const { name, .. } if name == c);
+        if (ctor, of) != head(y) || !ctors.iter().any(|(c, _)| made(c)) {
+            return None;
+        }
+        let mut out = vec![];
+        for (i, (x, y)) in arguments(x).into_iter().zip(arguments(y)).enumerate() {
+            if logic.alike(x, y) {
+                continue;
+            }
+            let ty = logic.type_of(&b.l, x)?;
+            if ty.1 != 1 || logic.type_of(&b.l, y)? != ty {
+                return None;
+            }
+            out.push((i, ty.0));
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// `C(xs) === C(ys)` from the equations of the arguments that differ.
+    fn by_fields(
+        &mut self,
+        b: &Branch,
+        goal: &Tm,
+        fields: Vec<(usize, Tm)>,
+        depth: u32,
+    ) -> Option<Tm> {
+        let (ty, x, y) = data_equation(goal)?;
+        let mut xs: Vec<Tm> = arguments(x).into_iter().cloned().collect();
+        let ys = arguments(y);
+        let mut proof = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+        for (i, of) in fields {
+            let h = self.prove(
+                b.clone(),
+                &eq(of.clone(), xs[i].clone(), ys[i].clone()),
+                depth,
+            )?;
+            let mut at: Vec<Tm> = xs.iter().map(|x| shift(x, 2)).collect();
+            at[i] = Tm::Bound { i: 1 };
+            let body = eq(shift(ty, 2), shift(x, 2), apps(head(x).0.clone(), at));
+            proof = forward(&of, &xs[i], ys[i], &h, body, proof);
+            xs[i] = ys[i].clone();
+        }
+        Some(proof)
     }
 
     /// An equation `x === t` of a variable that `goal` or another fact
@@ -1016,11 +1150,14 @@ impl Broad<'_, '_, '_> {
                 b.wait(p);
             }
         }
-        for (h, p) in facts {
-            if p == e.states || !mentions(&p) {
-                b.know(h, p);
-                continue;
-            }
+        let (same, changed): (Vec<_>, Vec<_>) = facts
+            .into_iter()
+            .partition(|(_, p)| *p == e.states || !mentions(p));
+        for (h, p) in same {
+            b.know(h, p);
+        }
+        // each of these is new to all the others
+        for (h, p) in changed {
             let q = e.replace(&p)?;
             if !self.says_nothing(&q.result) {
                 self.bind(b, e.forward(&q, h), q.result);
@@ -1075,11 +1212,15 @@ impl Broad<'_, '_, '_> {
         {
             return Some(h);
         }
-        if let Some(h) = self.rewritten(b, goal) {
-            return Some(h);
-        }
         if let Some(h) = self.arithmetic(b, &konst("False")) {
             return Some(ex_falso(goal, h));
+        }
+        // an equation of a variable found on the way
+        if self.replaces(b, goal).is_some() {
+            return self.prove(b.inner(), goal, depth);
+        }
+        if let Some(proof) = self.rewritten(b, goal, depth) {
+            return proof;
         }
         if depth == 0 {
             return None;
@@ -1120,8 +1261,8 @@ impl Broad<'_, '_, '_> {
         self.quick(b, goal)
     }
 
-    /// An implication whose premise is a definition to open: prove the
-    /// premise in its own right, once, and go on with the conclusion. Those
+    /// An implication whose premise is a definition to open or a `forall`:
+    /// prove the premise in its own right, once, and go on with the conclusion. Those
     /// with the fewest premises to prove go first.
     fn by_premise(&mut self, b: &mut Branch, goal: &Tm, depth: u32) -> Option<Tm> {
         if b.nested {
@@ -1138,9 +1279,7 @@ impl Broad<'_, '_, '_> {
         order.sort_unstable();
         for (_, i) in order {
             let p = b.pending[i].clone();
-            let opens = |q: &Tm| {
-                !arithmetic(q) && spine(q).is_some_and(|(h, _, _)| matchable(h) && h != "Eq")
-            };
+            let opens = |q: &Tm| matches!(q, Tm::Pi { .. }) && !arithmetic(q) || is_call(q);
             if !p.premises.iter().any(|(_, q)| opens(q)) {
                 continue;
             }
@@ -1180,13 +1319,14 @@ impl Broad<'_, '_, '_> {
         })
     }
 
-    /// The condition to split on: an `if`'s, or a comparison that an
-    /// implication waits for.
+    /// The condition to split on: an `if`'s, what a call opens to, or a
+    /// comparison that an implication waits for.
     fn undecided(&mut self, b: &Branch, goal: &Tm) -> Option<Tm> {
         let mut all = vec![];
         ifs(goal, &mut all);
         for (_, p) in &b.facts {
             ifs(p, &mut all);
+            all.extend(opens_to(p).cloned());
         }
         for p in &b.pending {
             for (_, q) in &p.premises {
@@ -1228,7 +1368,8 @@ impl Broad<'_, '_, '_> {
     }
 }
 
-/// `x === t` for a variable `x`, of a type other than numbers and `bool`.
+/// `x === t` for a variable `x`. A number or a `bool` only where `t` is a
+/// variable too: `linear` and the facts about conditions use the others.
 struct Variable {
     x: String,
     t: Tm,
@@ -1255,14 +1396,9 @@ impl Variable {
         let &[ty, a, b] = args.as_slice() else {
             return None;
         };
-        if [
-            konst("Nat"),
-            konst("Int"),
-            c::tree::bool_ty(),
-            Tm::Sort { u: 0 },
-        ]
-        .contains(ty)
-        {
+        let named = matches!((a, b), (Tm::Var { .. }, Tm::Var { .. }));
+        let number = arithmetic(p) || *ty == c::tree::bool_ty();
+        if *ty == (Tm::Sort { u: 0 }) || number && !named {
             return None;
         }
         let (x, t, proof) = match (a, b) {
@@ -1302,22 +1438,72 @@ impl Variable {
 }
 
 /// The equations between values that are not numbers in the facts, from a
-/// call or a variable to a term without it: type, sides and proof. A call
-/// that opens to a `match` on a value not known yet stays as it is.
+/// call, a field or a variable to a term without it: type, sides and proof.
+/// A call that opens to a `match` on a value not known yet stays as it is,
+/// and only the first of `x === y` and `y === x` counts.
 fn data_equations(b: &Branch) -> Vec<(Tm, Tm, Tm, Tm)> {
-    let mut out = vec![];
+    let mut out: Vec<(Tm, Tm, Tm, Tm)> = vec![];
     for (h, p) in &b.facts {
-        if let Some(("Eq", [1], args)) = spine(p)
-            && let &[ty, x, y] = args.as_slice()
-            && ![konst("Nat"), c::tree::bool_ty(), Tm::Sort { u: 0 }].contains(ty)
-            && (matches!(x, Tm::Var { .. }) || spine(x).is_some_and(|(f, _, _)| matchable(f)))
+        if let Some((ty, x, y)) = data_equation(p)
+            && *ty != c::tree::bool_ty()
+            && (matches!(x, Tm::Var { .. }) || is_value(x) || is_field(x) || is_call(x))
             && !occurs(x, y)
             && !waits(y)
+            && !out.iter().any(|(_, u, v, _)| u == y && v == x)
         {
             out.push((ty.clone(), x.clone(), y.clone(), h.clone()));
         }
     }
     out
+}
+
+/// The type and the sides of an equation between values that are not
+/// numbers.
+fn data_equation(p: &Tm) -> Option<(&Tm, &Tm, &Tm)> {
+    let ("Eq", [1], args) = spine(p)? else {
+        return None;
+    };
+    let &[ty, x, y] = args.as_slice() else {
+        return None;
+    };
+    let data = !arithmetic(p) && *ty != Tm::Sort { u: 0 };
+    data.then_some((ty, x, y))
+}
+
+/// `x === y` from a few equations in the facts, each used either way.
+fn chained(b: &Branch, ty: &Tm, x: &Tm, y: &Tm) -> Option<Tm> {
+    let equations = b.facts.iter().filter_map(|(h, p)| {
+        let (_, u, v) = data_equation(p).filter(|(of, _, _)| *of == ty)?;
+        Some((h, u, v))
+    });
+    let equations: Vec<_> = equations.collect();
+    // what equals `x`, and the proofs
+    let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+    let mut found = vec![(x, refl)];
+    let mut next = 0;
+    while next < found.len() && found.len() < CHAIN {
+        let (t, proof) = found[next].clone();
+        next += 1;
+        for (h, u, v) in &equations {
+            let (to, h) = if *u == t {
+                (*v, (*h).clone())
+            } else if *v == t {
+                (*u, symm(ty, u, v, h))
+            } else {
+                continue;
+            };
+            if found.iter().any(|(t, _)| *t == to) {
+                continue;
+            }
+            let body = eq(shift(ty, 2), shift(x, 2), Tm::Bound { i: 1 });
+            let proof = forward(ty, t, to, &h, body, proof.clone());
+            if to == y {
+                return Some(proof);
+            }
+            found.push((to, proof));
+        }
+    }
+    None
 }
 
 /// The equations between propositions in the facts: a call, its body and the
@@ -1336,19 +1522,57 @@ fn prop_equations(b: &Branch) -> Vec<(Tm, Tm, Tm)> {
 
 // ---- terms ----
 
-/// A call the search matches on: of a function of the program, not of the
+/// Whether `t` is a call the search matches on: of a function of the
+/// program, or of one that a variable or a field holds. Not of one of the
 /// logic or of arithmetic.
-fn matchable(head: &str) -> bool {
-    head.contains("::") && !head.ends_with(".rec") && !head.starts_with('$')
+fn is_call(t: &Tm) -> bool {
+    match head(t) {
+        (Tm::Const { name, .. }, 1..) if name.ends_with(".rec") => of_field(t),
+        (Tm::Const { .. }, 1..) => is_value(head(t).0),
+        (Tm::Var { .. }, 1..) => true,
+        _ => false,
+    }
+}
+
+/// Whether `t` is a name of the program, such as `fn empty() -> T`.
+fn is_value(t: &Tm) -> bool {
+    matches!(t, Tm::Const { name, .. }
+        if name.contains("::") && !name.ends_with(".rec") && !name.starts_with('$'))
+}
+
+/// Whether `t` calls what a field holds, as in `(s.f)(x)`.
+fn of_field(mut t: &Tm) -> bool {
+    while let Tm::App { f, .. } = t {
+        t = f;
+        if is_field(t) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `t` reads a field, `s.f`: `S.rec(motive, |.., f, ..| f, s)`.
+fn is_field(t: &Tm) -> bool {
+    let Tm::App { f, .. } = t else {
+        return false;
+    };
+    let Tm::App { f, a: arm } = &**f else {
+        return false;
+    };
+    let mut arm = &**arm;
+    let mut fields = 0;
+    while let Tm::Lam { body, .. } = arm {
+        arm = body;
+        fields += 1;
+    }
+    matches!(arm, Tm::Bound { i } if *i < fields)
+        && matches!(head(f), (Tm::Const { name, .. }, 1..) if name.ends_with(".rec"))
 }
 
 /// The calls in `t` that name no binder of `t`, outermost first. `t` itself
 /// may be known to be `closed`.
 fn calls(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
-    let call = match head(t) {
-        (Tm::Const { name, .. }, 1..) => matchable(name),
-        _ => false,
-    };
+    let call = is_call(t);
     let closed = closed || (call && super::term::closed(t));
     if call && closed {
         f(t);
@@ -1364,6 +1588,16 @@ fn calls(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
     }
 }
 
+fn arguments(mut t: &Tm) -> Vec<&Tm> {
+    let mut out = vec![];
+    while let Tm::App { f, a } = t {
+        out.push(&**a);
+        t = f;
+    }
+    out.reverse();
+    out
+}
+
 /// The calls in what is called in `t` and in its arguments, in order.
 fn arguments_of(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
     match t {
@@ -1376,26 +1610,77 @@ fn arguments_of(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
     }
 }
 
-/// Calls among `all` that together name each of `vars`: at every step the
-/// one with the most variables still missing.
-fn together(vars: &[&str], all: &[Tm]) -> Option<Vec<Tm>> {
-    let mut missing: Vec<&str> = vars.to_vec();
-    let mut out = vec![];
-    while !missing.is_empty() {
-        let names = |t: &Tm| missing.iter().filter(|x| t.any_var(&|y| y == **x)).count();
-        let best = all.iter().rev().max_by_key(|t| names(t))?;
-        if names(best) == 0 {
-            return None;
-        }
-        out.push(best.clone());
-        missing.retain(|x| !best.any_var(&|y| y == *x));
+/// Whether `x` stands in `t` outside the arguments of another call.
+fn shows(t: &Tm, x: &Tm) -> bool {
+    t == x || !is_call(t) && in_parts(t, x)
+}
+
+/// Whether `x` is what `t` applies, or stands in an argument outside those
+/// of another call.
+fn in_parts(t: &Tm, x: &Tm) -> bool {
+    match t {
+        Tm::App { f, a } => **f == *x || shows(a, x) || in_parts(f, x),
+        _ => false,
     }
-    Some(out)
+}
+
+/// Calls among `all` that together name each of `vars`: at every step the
+/// one with the most variables still missing, and at the last step each that
+/// has them all.
+fn together(vars: &[&str], all: &[Tm]) -> Vec<Vec<Tm>> {
+    let mut missing: Vec<&str> = vars.to_vec();
+    let mut first = vec![];
+    loop {
+        let names = |t: &Tm| missing.iter().filter(|x| t.any_var(&|y| y == **x)).count();
+        let Some(best) = all.iter().rev().max_by_key(|t| names(t)) else {
+            return vec![];
+        };
+        match names(best) {
+            0 => return vec![],
+            n if n == missing.len() => {
+                let mut out: Vec<Vec<Tm>> = vec![];
+                for last in all.iter().filter(|t| names(t) == n) {
+                    let mut calls = first.clone();
+                    calls.push(last.clone());
+                    if !out.contains(&calls) {
+                        out.push(calls);
+                    }
+                }
+                return out;
+            }
+            _ => {
+                first.push(best.clone());
+                missing.retain(|x| !best.any_var(&|y| y == *x));
+            }
+        }
+    }
 }
 
 /// Whether `t` is a `match` that no arm is taken of yet.
 fn waits(t: &Tm) -> bool {
-    spine(t).is_some_and(|(h, _, _)| h.ends_with(".rec")) && conditional(t).is_none()
+    spine(t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && conditional(t).is_none()
+        && !is_field(t)
+        && !of_field(t)
+}
+
+fn is_boolean(t: &Tm) -> bool {
+    *t == boolean(true) || *t == boolean(false)
+}
+
+/// The comparison that a call opens to, by an equation `call === a < b`.
+fn opens_to(p: &Tm) -> Option<&Tm> {
+    let (_, _, d) = data_equation(p)?;
+    compared(d).is_some().then_some(d)
+}
+
+/// Whether `p` says that something is not itself.
+fn never(p: &Tm) -> bool {
+    let Tm::Pi { domain, body } = p else {
+        return false;
+    };
+    **body == konst("False")
+        && matches!(spine(domain), Some(("Eq", _, args)) if args.len() == 3 && args[1] == args[2])
 }
 
 /// The conditions of the `if`s of `t` that name no binder of it.

@@ -512,12 +512,12 @@ impl Host<'_, '_> {
             Some((step, goal)) => (Some(step), goal),
             None => (None, due),
         };
-        let l = self.goals[goal.0].l.clone();
+        let l = Context::clone(&self.goals[goal.0].l);
         let want = self.goals[goal.0].want.clone();
         let facts = self.facts_of(goal);
         let mut show = show::Show {
             logic: &mut self.logic,
-            l: &l,
+            l,
             names: &self.names,
         };
         let want = show.term(&want);

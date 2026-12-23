@@ -8721,6 +8721,85 @@ fn strategies_prove_what_a_types_members_say() {
     }
 }
 
+/// What `search` finds, one way of reasoning to a lemma. Where two calls may
+/// be equal, it does not find that they differ.
+#[test]
+fn search_reasons_about_values_and_functions() {
+    let source = include_str!("../../elab/tests/proof-search.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"search\"\n");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let wrong = source.replace(
+        "none: @(f(a) === Option::None)",
+        "none: @(f(a) === Option::Some(n))",
+    );
+    assert_ne!(wrong, source);
+    w.write("src/main.prvb", wrong);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("`search` could not prove `!(a === b)`"),
+        "{errors}"
+    );
+}
+
+/// Facts that go on giving equations to use in the goal end the search.
+#[test]
+fn search_ends_where_equations_go_on() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"search\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"use std::proof::Goal;
+
+enum Part {
+    Nothing,
+    Whole(Nat),
+}
+
+struct Sides {
+    left: Part,
+    right: Part,
+}
+
+logic fn join(a: Part, b: Part) -> Part {
+    match a {
+        Part::Nothing => b,
+        Part::Whole(_n) => a,
+    }
+}
+
+logic fn pair(a: Sides, b: Sides) -> Sides {
+    Sides { left: join(a.left, b.left), right: join(a.right, b.right) }
+}
+
+logic fn empty() -> Sides {
+    Sides { left: Part::Nothing, right: Part::Nothing }
+}
+
+logic fn pair_empty(
+    a: Sides,
+    same: @(forall |x: Sides, y: Sides| x.left === y.left ==> x.right === y.right ==> x === y),
+) -> @(pair(a, empty()) === a) {
+    prove!(_) by |g: Goal| g.search(names!(pair, empty))
+}
+"#,
+    );
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(
+        errors.contains("`search` could not prove `pair(a, empty) === a`"),
+        "{errors}"
+    );
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]

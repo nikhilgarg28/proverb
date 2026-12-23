@@ -6,7 +6,7 @@ use proverb_core::chapter13 as c;
 use c::TmTree as Tm;
 
 use super::super::holes::instantiate;
-use super::super::search::spine;
+use super::super::search::{prop, spine};
 use super::term::{Context, Form, Logic, boolean, closed};
 
 /// How tightly the operators of a term bind, the loosest first.
@@ -25,7 +25,7 @@ enum Tight {
 
 pub(super) struct Show<'s, 'a, 'p> {
     pub logic: &'s mut Logic<'a, 'p>,
-    pub l: &'s Context,
+    pub l: Context,
     /// What the program calls the locals that are named otherwise here.
     pub names: &'s [(String, String)],
 }
@@ -117,12 +117,15 @@ impl Show<'_, '_, '_> {
         }
         let x = format!("x{}", self.l.len());
         let body = instantiate(p, &c::tree::var(&x));
-        if closed(a) && self.logic.is_prop(self.l, a) {
+        if closed(a) && self.logic.is_prop(&self.l, a) {
             let text = self.infix((a, Tight::Or), "==>", (&body, Tight::Implies));
             return (text, Tight::Implies);
         }
-        let (a, body) = (self.term(a), self.term(&body));
-        (format!("forall |{x}: {a}| {body}"), Tight::Quantifier)
+        let of = self.term(a);
+        self.l.push((x.clone(), prop(self.logic.st, a)));
+        let body = self.term(&body);
+        self.l.pop();
+        (format!("forall |{x}: {of}| {body}"), Tight::Quantifier)
     }
 
     /// What a condition says: that the comparison it decides holds.
@@ -207,10 +210,14 @@ impl Show<'_, '_, '_> {
             }
             if let Some(ty) = name.strip_suffix(".rec")
                 && let Some(of) = self.logic.constructors(ty)
-                && let Some(on) = args.get(of.params + 1 + of.each.len())
+                && let Some([on, to @ ..]) = args.get(of.params + 1 + of.each.len()..)
             {
-                let on = self.term(on);
-                return (format!("match {on} {{ .. }}"), Tight::Quantifier);
+                let text = format!("match {} {{ .. }}", self.term(on));
+                if to.is_empty() {
+                    return (text, Tight::Quantifier);
+                }
+                let to: Vec<String> = to.iter().map(|a| self.term(a)).collect();
+                return (format!("({text})({})", to.join(", ")), Tight::Whole);
             }
         }
         ("..".into(), Tight::Whole)

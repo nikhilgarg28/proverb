@@ -5135,7 +5135,7 @@ fn constructor_equations_of<'p>(
 /// of one inductive type (after head reduction, no unfolding): along it,
 /// `T.rec` at `fun _ => Prop` with `True` at the left constructor and
 /// `False` at every other turns `True.intro` into a proof of `False`.
-fn constructors_differ(
+pub(super) fn constructors_differ(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -5427,7 +5427,7 @@ fn cases_along(
 /// constructor, each with its proof: field `i` of `C xs = C ys` is
 /// `xs_i = ys_i`, along the equation from `Eq.refl xs_i` at the motive
 /// that is `xs_i = z_i` at `C`'s fields `z` (and `True` elsewhere).
-fn injections_of(
+pub(super) fn injections_of(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
