@@ -899,24 +899,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
     fn closed_args(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
-        // Never leave an unrepresentable index under its old name. It
-        // could accidentally refer to an unrelated binder of the caller.
-        for (_, (_, ty)) in &fs.params {
-            if let Ty::Array {
-                len: size @ (super::Len::Param { name } | super::Len::Word { name, .. }),
-                ..
-            } = ty
-            {
-                need!(
-                    fs.generic
-                        .iter()
-                        .zip(&f.indices)
-                        .any(|((x, _), t)| x == name && size.at_index(self.st, *t).is_some()),
-                    Rule::CheckCall,
-                    "the length for {name} is not a literal or a parameter"
-                );
-            }
-        }
+        let given: Vec<(String, Tm)> = fs
+            .generic
+            .iter()
+            .map(|(x, _)| x.clone())
+            .zip(f.indices.iter().copied())
+            .collect();
+        need!(
+            super::kernel::lens_given(self.st, &given, fs.types()),
+            Rule::CheckCall,
+            "the length is not a literal or a parameter"
+        );
         need!(
             fs.type_params
                 .iter()

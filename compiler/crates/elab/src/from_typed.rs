@@ -4358,6 +4358,7 @@ impl Types<'_> {
     /// bypass the trait's member signature.
     fn call_target(
         &self,
+        st: &mut Store,
         node: t::NodeId,
         path: String,
         types: Vec<c::Ty>,
@@ -4385,11 +4386,12 @@ impl Types<'_> {
                         .impl_members
                         .get(&at.path)
                         .and_then(|ms| ms.get(&m.name))
+                    && let Some(fixed) = self.impl_arguments(st, f, args, at.indices)
                 {
                     return Ok(c::Target {
                         callee: c::Callee::Fn { g: f.clone() },
                         types: at.types.into_iter().chain(own.iter().cloned()).collect(),
-                        indices: at.indices.into_iter().chain(own_indices).collect(),
+                        indices: fixed.into_iter().chain(own_indices).collect(),
                     });
                 }
                 c::Target {
@@ -4409,6 +4411,35 @@ impl Types<'_> {
                 indices,
             },
         })
+    }
+
+    /// The logical arguments of an implementation whose member `f` a call
+    /// selects at the trait arguments `args`. Typing gives those it knows
+    /// in `given` and leaves out one that the self type fixes: the length
+    /// of the receiver for an implementation for `[T; N]`
+    /// (`Kernel.arrayIndex`). `None` where another is left out; the call
+    /// then names the trait's member, and Core finds the implementation.
+    fn impl_arguments(
+        &self,
+        st: &mut Store,
+        f: &str,
+        args: &[c::Ty],
+        given: Vec<c::Tm>,
+    ) -> Option<Vec<c::Tm>> {
+        let fixed = self.env.member_indices.get(f).map_or(0, Vec::len);
+        if given.len() >= fixed {
+            return Some(given);
+        }
+        let c::Ty::Array { len, .. } = args.first()? else {
+            return None;
+        };
+        let width = self.env.pointer_width;
+        let length = match len {
+            c::Len::Lit { n } => c::tree::int_const(u128::from(*n).into(), width, false),
+            c::Len::Word { name, .. } => c::tree::var(name),
+            c::Len::Param { .. } => return None,
+        };
+        Some(vec![c::tree::id(st, &length)])
     }
 
     /// Owners and bounds used for member selection require Core types.
@@ -10627,7 +10658,8 @@ impl<'a> Body<'a> {
             }),
             _ => None,
         };
-        self.tys.call_target(node, path, types, indices, selected)
+        self.tys
+            .call_target(self.st, node, path, types, indices, selected)
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {

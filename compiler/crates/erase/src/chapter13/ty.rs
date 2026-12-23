@@ -164,8 +164,42 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
         .collect())
 }
 
+/// The parameters of a signature that are the length of an array in one of
+/// its types, at any depth, each with such a length (`lengthParams`). They
+/// fix the layout, so an instance is keyed by them. No other logical index
+/// changes a runtime type.
+pub(super) fn length_params(sig: &c::FnSig) -> Vec<(&str, Len)> {
+    if sig.generic.is_empty() {
+        return vec![];
+    }
+    let mut used: Vec<Option<Len>> = vec![None; sig.generic.len()];
+    for t in sig.types() {
+        t.all_lens(&mut |n| {
+            if let Some(i) = sig.generic.iter().position(|(x, _)| n.param() == Some(x)) {
+                used[i].get_or_insert_with(|| n.clone());
+            }
+            true
+        });
+    }
+    let names = sig.generic.iter().map(|(x, _)| x.as_str());
+    names
+        .zip(used)
+        .filter_map(|(x, n)| n.map(|n| (x, n)))
+        .collect()
+}
+
+/// The instance argument that gives a length parameter the length `len`: an
+/// array type of that length, of which only the length is read.
+pub(super) fn length_key(len: Len) -> Ty {
+    Ty::Array {
+        elem: Box::new(Ty::unit()),
+        len,
+    }
+}
+
 impl Cx<'_> {
-    /// `t` with the type parameters of `s` replaced and every associated type
+    /// `t` with the type and length parameters of `s` replaced (a length by
+    /// that of its [`length_key`]) and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
         self.close_in(t, s, &[])
@@ -174,19 +208,13 @@ impl Cx<'_> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
-        let mut closed = t.subst_types(s);
-        if let Ty::Array {
-            len: Len::Word { name, .. } | Len::Param { name },
-            ..
-        } = t
-            && let Some(Ty::Array {
-                len: size @ Len::Lit { .. },
-                ..
-            }) = c::kernel::lookup(s, name.as_str())
-            && let Ty::Array { len, .. } = &mut closed
+        let closed = t.subst_types_lens(s, &|n| match n
+            .param()
+            .and_then(|x| c::kernel::lookup(s, x))
         {
-            *len = size.clone();
-        }
+            Some(Ty::Array { len, .. }) => len.clone(),
+            _ => n.clone(),
+        });
         self.norm(&closed, scope, &[])
     }
 

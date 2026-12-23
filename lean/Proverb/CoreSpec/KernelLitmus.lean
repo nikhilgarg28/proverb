@@ -2635,6 +2635,61 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
+/-- An array length is replaced at any depth in a type, and an index put in
+for one is itself a length (`core.syntax.types`). `carriers` are types that
+hold an array: `fn pass<; N: Nat>(x: C<[bool; N]>) -> C<[bool; N]> { x }` is
+called at each. -/
+def lengthCases : List TraitCase :=
+  let nat := c "Nat"
+  let gopt (T : Ty) : Ty := .named "GOpt" [T] []
+  let goptDecl : EnumDecl :=
+    { name := "GOpt", typeParams := [{ name := "T" }], plain := true,
+      variants := [("None", []), ("Some", [.param "T"])] }
+  -- each with whether it is copied, not moved
+  let carriers : List (String × (Ty → Ty) × Bool) :=
+    [("an array", id, true), ("an array in an enum", gopt, false), ("an array in a struct", wrapOf, false),
+     ("an array in a tuple", fun T => .tuple [.bool, T], true),
+     ("an array in an array", fun T => .array T (.lit 2), true)]
+  let arr (n : Len) : Ty := .array .bool n
+  -- `main` has length parameters `N` and `M`; `relay` binds its own `N`
+  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len : Len) (index : KTm)
+      (expect : String) : TraitCase :=
+    let use (x : String) := if copy then .copy (loc x) else .move (loc x)
+    let T := C (arr len)
+    let P := C (arr (.param "N"))
+    { name, structs := [wrapDecl], enums := [goptDecl], expect
+      fns := [("pair_get", pairGetSig),
+              ("relay", { generic := [("N", .ty nat)], params := [("x", .val, P)], ret := .owned P })]
+      bodies := [("pair_get", pairGetBody), ("relay", .ret (use "x") [])]
+      sig := { generic := [("N", .ty nat), ("M", .ty nat)], params := [("o", .val, T)], ret := .owned T }
+      body := .var "r" T (.assign (loc "r")
+        (.call { callee := .fn "relay", indices := [index] } [.val (use "o")] [] [] [])
+        (.ret (use "r") [])) }
+  let sum := apps (c "Nat.add") [.nat 1, .nat 1]
+  -- Generic, as erasure lays out no struct with a length of its own.
+  -- `struct Held<; N> { p: (bool, [bool; N]) }` and
+  -- `fn main(x: Held<; index>) -> (bool, [bool; len]) { x.p }`
+  let held (name : String) (index : KTm) (len : Len) (expect : String) : TraitCase :=
+    let field (n : Len) : Ty := .tuple [.bool, arr n]
+    { name, expect
+      structs := [{ name := "Held", indices := ["N"], plain := true, fields := [("p", field (.param "N"))] }]
+      sig := { generic := [("N", .ty nat), ("M", .ty nat)],
+               params := [("x", .val, .named "Held" [] [index])], ret := .owned (field len) }
+      body := .unpack (loc "x") (.ret (.copy (.field (loc "x") "p")) []) }
+  carriers.flatMap (fun (what, C, copy) =>
+    let case_ := case_ C copy
+    [ case_ s!"{what} at a literal" (.lit 2) (.nat 2) "ok",
+      case_ s!"{what} at the caller's parameter" (.param "M") (.var "M") "ok",
+      case_ s!"{what} at another literal" (.lit 2) (.nat 3) "core.check.call",
+      -- the caller's `N` is not the callee's
+      case_ s!"{what} of the caller's own length of the same name" (.param "N") (.var "M") "core.check.call",
+      case_ s!"{what} at an index that is no length" (.lit 2) sum "core.check.call" ]) ++
+  [ held "an array in a field's tuple at a parameter" (.var "M") (.param "M") "ok",
+    held "an array in a field's tuple at another literal" (.nat 2) (.lit 3) "core.check.return",
+    held "an array in a field's tuple keeping the struct's own length" (.var "M") (.param "N")
+      "core.check.return",
+    held "an array in a field's tuple at an index that is no length" sum (.lit 2) "core.check.unpack" ]
+
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
 /-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
@@ -2894,6 +2949,7 @@ def programs (base : Program) : List (String × Program) :=
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
+  lengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++

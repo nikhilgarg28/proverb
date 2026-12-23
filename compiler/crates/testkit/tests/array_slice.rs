@@ -624,6 +624,53 @@ fn main() -> u32 {
 }
 
 #[test]
+fn const_lengths_reach_arrays_inside_other_types() {
+    // `relay` has a length of its own, also called `N`
+    let text = r#"
+struct Wrap<T> { v: T }
+fn some<const N: usize>(a: [u32; N]) -> Option<[u32; N]> { Some(a) }
+fn wrap<const N: usize>(a: [u32; N]) -> Wrap<[u32; N]> { Wrap { v: a } }
+fn nest<const N: usize>(a: [u32; N]) -> Option<(bool, Option<[u32; N]>)> {
+    Some((true, Some(a)))
+}
+fn both<const N: usize, const M: usize>(a: [u32; N], b: [u8; M]) -> (Option<[u8; M]>, [u32; N]) {
+    (Some(b), a)
+}
+fn flag<const N: usize>(a: &(bool, [u32; N])) -> bool { a.0 }
+fn none<const N: usize>() -> Option<[u32; N]> { None }
+fn relay<const M: usize, const N: usize>(a: [u32; M], b: [u8; N]) -> Option<[u32; M]> {
+    let _b = b;
+    some<M>(a)
+}
+fn last(x: Option<[u32; 3]>) -> u32 { match x { Some(a) => a[2], None => 0 } }
+fn main() -> u32 {
+    let a = [1u32, 2u32, 7u32];
+    let nested = match nest<3>(a) { Some((_, Some(b))) => b[2], _ => 0 };
+    let empty = last(none<3>());
+    let pair = (true, a);
+    let w = wrap<3>(a);
+    let halves = both<3, 2>(a, [1u8, 2u8]);
+    let ok = last(some<3>(a)) == 7 && w.v[2] == 7 && nested == 7
+        && halves.1[2] == 7 && flag<3>(&pair) && empty == 0
+        && last(relay<3, 2>(a, [1u8, 2u8])) == 7;
+    if ok { 42 } else { 0 }
+}
+"#;
+    source::compare(text, "returns 42", false);
+    // the length is the call's, not the caller's `N`
+    let report = proverb_testkit::litmus::report(
+        r#"
+fn some<const N: usize>(a: [u32; N]) -> Option<[u32; N]> { Some(a) }
+fn bad<const N: usize>(b: [u8; N]) -> u32 {
+    let _b = b;
+    match some<3>([1u32, 2u32, 3u32]) { Some(a) => a[4], None => 0 }
+}
+"#,
+    );
+    assert!(report.all().any(|e| e.code == "P0312"));
+}
+
+#[test]
 fn const_array_parameters_are_rigid_and_overlap_fixed_heads() {
     for (text, code) in [
         (
