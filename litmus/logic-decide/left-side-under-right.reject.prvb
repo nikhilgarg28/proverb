@@ -1,0 +1,10 @@
+//~ question: Is the left side of a decided `&&` checked with what the right side says?
+//~ spec: logic.decide, logic.facts.flow
+
+use std::logical::{List, len};
+
+logic fn zero_at(l: List<Nat>, i: Nat) -> bool {
+    decide!(l[i] === 0 && i < len(l)) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
