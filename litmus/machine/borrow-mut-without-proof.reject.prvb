@@ -1,0 +1,30 @@
+//~ question: Can a claim lend its cell for writing with nothing said about the pointer?
+//~ spec: ptr.borrow
+//~ rfc: 0107
+
+use foundation::corp::{borrow_mut, Claim, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{cell_of, filled, Heap, HeapStake};
+
+#[derive(Phantom)]
+pub struct Value<T: ?Discard> { pub now: Snap<T> }
+
+impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { a === a }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<T>(a, filled<T>(self.now)) }
+}
+
+logic fn always() -> @(forall |v: Snap<u32>| true) { |v: Snap<u32>| _ }
+
+fn set<a: Loc>(p: Ptr<u32>, c: &mut Claim<Heap, Loc, Value<u32>, a>, old: Snap<u32>, x: u32) {
+    let e = &mut borrow_mut<u32, HeapStake, Heap, Loc, Value<u32>, a>(p, &mut c, old, //~ error[P0312]: no fact
+        |v: Snap<u32>| Value { now: v }, |s: Snap<Value<u32>>, v: Snap<u32>| true) # (_, always());
+    e = x;
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the pointer may lead to a cell somebody else owns

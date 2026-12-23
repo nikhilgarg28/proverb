@@ -1,0 +1,17 @@
+{
+  "question": "May a law come from the bound of an associated type that leads back to it?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Bad { logic fn bad() -> @(0 === 1); }\ntrait Source { type Item: Bad; }\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Bad for Wrap<I> {\n    logic fn bad() -> @(0 === 1) { <I::Item as Bad>::bad() }\n}\n\nstruct Loop {}\nimpl Source for Loop { type Item = Wrap<Loop>; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "depends on itself"
+  }
+}

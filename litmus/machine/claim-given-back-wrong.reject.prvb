@@ -1,0 +1,27 @@
+//~ question: Can a claim be turned back into a claim to another stake?
+//~ spec: corp.claim
+//~ rfc: 0107
+
+use foundation::corp::{holding, Claim, Holding, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{cell_of, filled, Heap, HeapStake};
+
+// A cell that always holds 7.
+#[derive(Phantom)]
+pub struct Seven { pub now: Snap<u32> }
+
+impl State<HeapStake, Loc> for Seven {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { self.now === 7 }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<u32>(a, filled<u32>(self.now)) }
+}
+
+fn other<a: Loc>(c: Claim<Heap, Loc, Seven, a>, t: Snap<Seven>) -> Holding<HeapStake, Heap, {Seven::stake(t, a)}> {
+    holding<HeapStake, Heap, Loc, Seven, {Seven::stake(t, a)}, a>(c) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the books would no longer match what the cell holds

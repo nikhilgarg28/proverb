@@ -1,0 +1,13 @@
+{
+  "question": "May an implementation define an associated type as a parameter that a binding fixes?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\n\nstruct Wrap<I> { source: I }\nimpl<X, I: Source<Item = X>> Source for Wrap<I> { type Item = X; }\n\nstruct Bytes {}\nimpl Source for Bytes { type Item = u8; }\n\nfn f(x: <Wrap<Bytes> as Source>::Item) -> u8 { x }\n"
+  }
+}

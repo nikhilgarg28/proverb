@@ -1,0 +1,17 @@
+error[P0017]: a rewrite takes its proof after `by`
+ --> rewrite-using-no-proof.prvb:3:20
+  |
+3 |     rewrite a => b using ;
+  |                    ^^^^^ not written so
+  |
+  = `by` gives a proof; `using` enters a scope
+help: write `by`
+  |
+3 |     rewrite a => b by ;
+
+error[P0010]: expected an expression, found `;`
+ --> rewrite-using-no-proof.prvb:3:26
+  |
+3 |     rewrite a => b using ;
+  |                          ^ expected an expression
+

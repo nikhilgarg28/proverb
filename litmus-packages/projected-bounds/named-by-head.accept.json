@@ -1,0 +1,13 @@
+{
+  "question": "Is a parameter that both the implemented type and a binding name taken from the implemented type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\n\nstruct Pair<I, X> { source: I, item: X }\nimpl<X: Source, I: Source<Item = X>> Source for Pair<I, X> {\n    type Item = X::Item;\n}\n"
+  }
+}

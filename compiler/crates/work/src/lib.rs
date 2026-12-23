@@ -20,9 +20,18 @@ pub fn workers(threads: usize) -> usize {
     }
 }
 
-/// One pool per pass. Keep at most four outstanding items per worker
-/// (queued, running or completed). A slow first item cannot cause a whole
-/// program's worth of private term stores to accumulate behind it.
+/// How many outstanding items (queued, running or completed) a pass keeps
+/// per worker. Results are published in order, so a slow item holds back
+/// all those after it, and once the window is full the other workers have
+/// nothing to do. The bound keeps a slow first item from accumulating a
+/// whole program's worth of private term stores behind it.
+///
+/// Nothing can overtake an item that is already in the window, so a pass
+/// that takes requests keeps it short.
+const AHEAD: usize = 64;
+const AHEAD_REQUESTED: usize = 4;
+
+/// One pool per pass, with at most [`AHEAD`] outstanding items per worker.
 pub fn ordered<T: Send, E>(
     count: usize,
     threads: usize,
@@ -103,6 +112,7 @@ where
     drain(
         roots.len(),
         threads,
+        AHEAD,
         |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
         route,
         |_| None,
@@ -158,9 +168,11 @@ impl<J> Drop for Close<'_, J> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drain<Input, J: Send, T: Send, E, Init, Worker>(
     count: usize,
     threads: usize,
+    ahead: usize,
     mut take: impl FnMut(&mut Pending<Input>) -> J,
     route: impl Fn(&J) -> u8,
     mut replay: impl FnMut(&J) -> Option<T>,
@@ -193,7 +205,7 @@ where
     if n == 0 {
         return Ok(());
     }
-    let window = 4 * n;
+    let window = ahead * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
     let lanes = Lanes {
         queues: Mutex::new((0..n).map(|_| VecDeque::new()).collect()),
@@ -349,6 +361,29 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_item_does_not_stop_the_other_workers() {
+        let (tx, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        ordered(
+            AHEAD,
+            2,
+            |_| [0; 32],
+            |i| {
+                if i > 0 {
+                    return tx.send(i).unwrap();
+                }
+                // The first item ends only after all the others have run.
+                let rx = rx.lock().unwrap();
+                for _ in 1..AHEAD {
+                    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                }
+            },
+            |_, ()| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn publish_before_join_and_bound_speculation_on_error() {
         use std::sync::{Mutex, mpsc::channel};
         let (send, receive) = channel();
@@ -379,7 +414,7 @@ mod tests {
             },
         );
         assert_eq!(result, Err(1));
-        assert!(count.load(Ordering::Relaxed) <= 9);
+        assert!(count.load(Ordering::Relaxed) <= 2 * AHEAD + 1);
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "question": "Does `split` take the `if` in a condition before the `if` it decides?",
+  "spec": [
+    "logic.strategy.steps"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn two(g: Goal) -> Option<Proof> {\n    g.split(|yes| yes.linear(), |no| no.linear())\n}\n\nlogic fn first_of_three(a: Nat, b: Nat, c: Nat) -> @(a <= max(max(a, b), c)) {\n    prove!(_) by |g: Goal| g.open(names!(max, max)).split(two, two)\n}\n"
+  }
+}

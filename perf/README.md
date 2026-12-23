@@ -50,6 +50,11 @@ The timing log uses all 1,000. The `fill` stage starts with the unfilled
 program, checks it with proof search and writes validated solutions.
 It excludes source elaboration. The `core-check` inputs already contain
 explicit proofs. Bases predating `fill` have no comparison for that row.
+The `std/line` row makes the standard library from its source, as the first
+run of a new compiler does, and divides the count by std's lines of code
+(without blank lines and comments). Adding to std does not move it, but a
+slower compiler or proofs that cost far more than the rest of std do.
+Counting it takes minutes, so it runs beside the other rows.
 The gate fails if any comparable stage costs over 5% more here
 (`--limit` changes the figure). Both sides are built and counted on the
 machine that runs the gate, so the comparison does not depend on which

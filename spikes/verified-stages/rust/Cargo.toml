@@ -1,0 +1,18 @@
+[package]
+name = "to-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Prints an accepted Proverb program as Rust source"
+
+[workspace]
+
+[dependencies]
+proverb-resolve = { path = "../../../compiler/crates/resolve" }
+proverb-syntax = { path = "../../../compiler/crates/syntax" }
+proverb-sysroot = { path = "../../../compiler/crates/sysroot" }
+proverb-target = { path = "../../../compiler/crates/target_config" }
+proverb-testkit = { path = "../../../compiler/crates/testkit" }
+proverb-typed = { path = "../../../compiler/crates/typed" }
+proverb-types = { path = "../../../compiler/crates/types" }
+serde_json = "1"

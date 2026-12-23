@@ -68,6 +68,27 @@ r[values.place]
 A place is a local variable, a field of a place, an element of an array or
 slice place, the place an accessor yields, or a tuple of places.
 
+r[values.place.fresh]
+In runtime code, field names may follow a value that is not a place, such as
+a call or `e?`. The value goes into a local `t` that the program does not
+name, the field path is read from `t` in one step, as `t.f` or `t.f.g`, and
+`t` then goes out of scope at once. The result is a value and not a place:
+it is not assigned, or borrowed by a written `&` or `&mut`.
+
+r[values.place.fresh.rest]
+`t` goes out of scope under the rules for any local (`values.open.owned`).
+So the read is an error if a linear field is left in `t`, if the type of `t`
+is declared `!Discard`, or if that type implements `Drop` and the read moves
+a field out.
+
+r[values.place.fresh.known]
+What evaluating the value proves, and the permissions it gives, enter the
+scope unnamed, as those of a call standing in place of the whole read do.
+The read is the outermost operation, so `#` does not name them
+([fn.contract.explicit](04-functions.md)). A field whose type mentions
+another field of its struct cannot be read this way, since that other field
+has no name here.
+
 r[values.place.tuple]
 A tuple of places is a place: `(&mut x, &mut y)` may be passed where one
 place of tuple type is expected. Its components retain their origins,
@@ -127,7 +148,9 @@ While a place is open, each initialized field may be used on its own.
 
 r[values.open.assign]
 Assigning to a moved-out field initializes it. Assigning to an initialized
-field drops the old value first; that is an error if the old value is linear.
+field puts the new value in its place and then drops the old one, as every
+assignment does ([mach.assign](82-proposed-machine-model.md)); that is an
+error if the old value is linear.
 
 r[values.open.close]
 Using a place as a whole closes it: passing it, borrowing it, calling a

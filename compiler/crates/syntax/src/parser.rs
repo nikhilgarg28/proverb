@@ -345,6 +345,15 @@ impl<'a> P<'a> {
         self.last_error = self.pos;
     }
 
+    /// [`Self::report`] about the token at `at`, which has been passed: an
+    /// error reported since, further on, does not hide this one.
+    pub(crate) fn report_at(&mut self, at: usize, d: impl FnOnce(&Self) -> Diagnostic) {
+        let here = std::mem::replace(&mut self.pos, at);
+        self.report(d);
+        self.pos = here;
+        self.last_error = here;
+    }
+
     /// Pass over tokens, silently, until `stop` holds outside any bracket
     /// opened on the way, or a bracket closes that was not. For what is
     /// left of a part of the program in which an error has been reported:

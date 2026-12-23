@@ -1,0 +1,16 @@
+{
+  "question": "Does a lemma give no equation where what it needs is not known?",
+  "spec": [
+    "logic.strategy.equation"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn at_most(a: Nat, most: Nat) -> Nat {\n    if decide!(a <= most) { a } else { most }\n}\n\nlogic fn within(a: Nat, most: Nat, h: @(a <= most)) -> @(at_most(a, most) === a) {\n    prove!(_) by |g: Goal| g.simplify(names!(at_most)).check()\n}\n\nlogic fn of_both(f: Nat -> Nat, a: Nat) -> @(f(at_most(a, 9)) === f(a)) {\n    prove!(_) by |g: Goal| g.simplify(names!(within)).check()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}

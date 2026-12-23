@@ -1,0 +1,35 @@
+//~ question: Can a struct or enum hold a struct that has a proof field?
+//~ spec: types.logical.model.structural
+
+struct Small { n: u32, small: @(n < 10) }
+
+struct Named { id: u32, size: Small }
+struct Pair<T> { first: T, second: u32 }
+struct Deep { named: Pair<Named>, count: u32 }
+enum Size { Known(Small), Unknown }
+
+fn small(k: u32) -> Small needs(@(k < 10)) { Small { n: k, small: _ } }
+
+fn total(d: &Deep) -> u32 { d.named.first.size.n ^ d.count }
+
+fn deep(k: u32) -> u32 {
+    if k < 10 {
+        let first = Named { id: 1, size: small(k) };
+        let d = Deep { named: Pair { first: first, second: 2 }, count: 4 };
+        total(&d)
+    } else {
+        0
+    }
+}
+
+fn known(k: u32) -> u32 {
+    let s = if k < 10 { Size::Known(small(k)) } else { Size::Unknown };
+    match s {
+        Size::Known(s) => s.n,
+        Size::Unknown => 99,
+    }
+}
+
+//~ run: deep(3) => 7
+//~ run: known(3) => 3
+//~ run: known(30) => 99

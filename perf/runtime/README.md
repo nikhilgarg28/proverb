@@ -70,7 +70,7 @@ checksums, build logs, source hashes, host data and compilation commands are
 retained. Results report median time per kernel call and interquartile range.
 Very small optimized kernels can be dominated by call/harness overhead.
 
-Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
+Run from the repository root (requires Python 3, cc, rustc and LLVM 23 or 19):
 
 ```sh
 source /workspace/proverb-env.sh  # only in the managed development workspace
@@ -221,7 +221,7 @@ The default hosted runner provides exploratory data, not a performance gate.
 To use a dedicated machine, set repository variables `RUNTIME_BENCH_RUNNER` to
 a JSON runner label/list, for example `["self-hosted","linux","x64","proverb-bench"]`,
 and `RUNTIME_BENCH_RUNNER_ID` to its stable name. Provision Python 3.10+, a C
-compiler, Rust, LLVM 19 and optional perf/Valgrind there. PR code always runs
+compiler, Rust and optional perf/Valgrind there. PR code always runs
 on a hosted runner; only trusted main-branch measurements use that setting.
 No dedicated runner or repository settings are provisioned by this PR.
 

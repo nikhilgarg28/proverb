@@ -17,7 +17,8 @@ error[P0216]: `Holder` holds a linear value in its variant `One`, and neither de
   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Holder` linear too
   |
-9 | enum Holder: !Discard { One(Ticket), None }
+9 | #[derive(!Discard)]
+  | enum Holder { One(Ticket), None }
 help: or implement `Drop` for `Holder` and consume `One` there
 
 error[P0216]: `Pair` has a linear field `a`, and neither declares `!Discard` nor implements `Drop`
@@ -29,7 +30,8 @@ error[P0216]: `Pair` has a linear field `a`, and neither declares `!Discard` nor
    = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Pair` linear too
    |
-11 | struct Pair: !Discard { a: Ticket, b: u32 }
+11 | #[derive(!Discard)]
+   | struct Pair { a: Ticket, b: u32 }
 help: or implement `Drop` for `Pair` and consume `a` there
 
 error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
@@ -53,7 +55,8 @@ error[P0216]: `Pocket` has a linear field `slot`, and neither declares `!Discard
    = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Pocket` linear too
    |
-27 | struct Pocket: !Discard { slot: Option<Ticket> }
+27 | #[derive(!Discard)]
+   | struct Pocket { slot: Option<Ticket> }
 help: or implement `Drop` for `Pocket` and consume `slot` there
 
 error[P0216]: `Wrapped` has a linear field `held`, and neither declares `!Discard` nor implements `Drop`
@@ -65,7 +68,8 @@ error[P0216]: `Wrapped` has a linear field `held`, and neither declares `!Discar
    = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
 help: declare `Wrapped` linear too
    |
-29 | struct Wrapped: !Discard { held: Generic<Ticket> }
+29 | #[derive(!Discard)]
+   | struct Wrapped { held: Generic<Ticket> }
 help: or implement `Drop` for `Wrapped` and consume `held` there
 
 error[P0223]: `Copy` is derived, not implemented
@@ -76,4 +80,35 @@ error[P0223]: `Copy` is derived, not implemented
    |
    = the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields
 help: write `#[derive(Copy)]` on the type's declaration
+
+error[P0216]: `Listed` has a linear field `a`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:42:17
+   |
+42 | struct Listed { a: Ticket }
+   |                 ^ `Ticket` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `Listed` linear too
+   |
+41 | #[derive(!Discard, Model)]
+help: or implement `Drop` for `Listed` and consume `a` there
+
+error[P0215]: `Doubled` is declared `Copy`, and its field `a` is `Ticket`, which is not `Copy`
+  --> app/main.prvb:45:18
+   |
+44 | #[derive(Copy)]
+   | --------------- declared `Copy` here
+45 | struct Doubled { a: Ticket }
+   |                  ^ this field is not `Copy`
+   |
+   = a `Copy` type is used by value any number of times, so each of its parts must be
+
+error[P0216]: `Doubled` has a linear field `a`, and neither declares `!Discard` nor implements `Drop`
+  --> app/main.prvb:45:18
+   |
+45 | struct Doubled { a: Ticket }
+   |                  ^ `Ticket` must be used exactly once
+   |
+   = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: remove `Copy` from `Doubled` first: a `Copy` type can be neither
 

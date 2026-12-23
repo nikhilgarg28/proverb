@@ -393,6 +393,7 @@ impl P<'_> {
             return;
         }
         let using = self.tok(0).span();
+        let at = self.pos;
         self.bump();
         let start = self.tok(0).start;
         // a proof that `by` takes as written, or one that needs parentheses
@@ -405,7 +406,7 @@ impl P<'_> {
         }
         let end = self.prev_end();
         let text = self.text;
-        self.report(|_| {
+        self.report_at(at, |_| {
             let d = Diagnostic::new(
                 codes::OLD_SPELLING,
                 "a rewrite takes its proof after `by`",

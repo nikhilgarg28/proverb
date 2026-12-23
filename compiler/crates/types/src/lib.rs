@@ -1790,23 +1790,19 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     format!("`{}` must be used exactly once", shown(*ty)),
                 )
                 .note("a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields");
-                // with no class written, the change is mechanical
-                let d = if adt.class_span == name_span(reader, adt) {
-                    d.fix(
-                        format!("declare `{}` linear too", adt.name),
-                        Span::at(adt_name_end(reader, adt)),
-                        ": !Discard",
-                    )
-                } else {
+                let d = if adt.copy {
                     d.help(format!(
-                        "declare `{}` linear too, with `!Discard` in its class",
+                        "remove `Copy` from `{}` first: a `Copy` type can be neither",
                         adt.name
                     ))
+                } else {
+                    let (at, written) = declare_discard(reader, adt);
+                    d.fix(format!("declare `{}` linear too", adt.name), at, written)
+                        .help(format!(
+                            "or implement `Drop` for `{}` and consume `{name}` there",
+                            adt.name
+                        ))
                 };
-                let d = d.help(format!(
-                    "or implement `Drop` for `{}` and consume `{name}` there",
-                    adt.name
-                ));
                 out.push((adt.file, d));
             }
             (_, true, Some(imp)) => {
@@ -2186,16 +2182,28 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     out
 }
 
-fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
-    reader.resolved().world.item(adt.item).name_span
-}
-
-/// Where a class would be written: after the name and its generics.
-fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
+/// The edit that adds `!Discard` to a declaration: first in its derive list,
+/// or in a list of its own above it (`types.class.derive`).
+fn declare_discard(reader: &Reader<'_>, adt: &AdtSig) -> (Span, String) {
+    use proverb_syntax::Kind as K;
     let item = reader.resolved().world.item(adt.item);
     let decl = reader.node(item.file, item.node);
-    decl.child(proverb_syntax::Kind::Generics)
-        .map_or(item.name_span.end, |g| g.span().end)
+    let list = decl
+        .child(K::Bounds)
+        .filter(|b| b.child(K::Hash).is_some())
+        .and_then(|b| b.child(K::LParen));
+    if let Some(open) = list {
+        return (Span::at(open.span().end), "!Discard, ".into());
+    }
+    let start = decl.span().start;
+    let before = &reader.resolved().world.file(item.file).text[..start as usize];
+    let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
+    let gap = if line.trim().is_empty() {
+        format!("\n{line}")
+    } else {
+        " ".into()
+    };
+    (Span::at(start), format!("#[derive(!Discard)]{gap}"))
 }
 
 fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {

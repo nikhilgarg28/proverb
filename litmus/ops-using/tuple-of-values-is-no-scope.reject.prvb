@@ -1,0 +1,16 @@
+//~ question: Is a tuple of values that are no scopes a scope?
+//~ spec: gen.scope.tuple
+//~ rfc: 0087
+
+use std::lifetime::Scope;
+
+fn enter_any<S: Scope>(s: &S) {
+    using s as _x {
+    }
+}
+
+fn main() -> i32 {
+    let pair = (3u32, 4u32);
+    enter_any(&pair); //~ error[P0225]: `(u32, u32)` does not satisfy `Scope` required by `enter_any`
+    0
+}

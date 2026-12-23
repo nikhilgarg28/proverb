@@ -1,0 +1,13 @@
+//~ question: May one head lend a place shared twice?
+//~ spec: ops.using.head
+//~ rfc: 0087
+
+use std::lifetime::Lend;
+
+fn both(x: &u32) -> bool {
+    using (x.lend(), x.lend()) as (a, b) {
+        a.get() == b.get()
+    }
+}
+
+fn main() {}

@@ -1,0 +1,9 @@
+//~ question: Is a field its parent's proof mentions returned by `&mut` through an alias?
+//~ spec: fn.accessor.restore, core.check.accessor-def
+
+struct Ordered { a: u32, b: u32, ordered: @(a <= b) }
+
+fn lower(p: &mut Ordered) -> &mut u32 {
+    let x = &mut p.a;
+    x //~ error[P0313]: a write through the result could break `ordered`
+}

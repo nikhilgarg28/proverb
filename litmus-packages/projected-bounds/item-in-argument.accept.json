@@ -1,0 +1,13 @@
+{
+  "question": "May a bound name an associated type in its trait's argument?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Holds<T> {}\ntrait Show {}\n\nstruct Pair<I, C> { source: I, store: C }\nimpl<I: Source, C: Holds<I::Item>> Show for Pair<I, C> {}\n\nstruct Digits {}\nimpl Source for Digits { type Item = u8; }\nstruct Store {}\nimpl Holds<u8> for Store {}\n\nfn need<T: Show>(_t: &T) {}\nfn f(p: &Pair<Digits, Store>) { need(&p); }\n"
+  }
+}

@@ -26,7 +26,7 @@ error[P0200]: `?` passes on `NoneResidual`, but the function it goes to takes `R
    |
 12 |     let x = a?;
    |             ^^ passes on `NoneResidual`
-help: nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`
+help: `?` does not convert failures: `match` on this value instead, and turn its failure into one of the right type there
 
 error[P0225]: `?` passes its failure to the enclosing function, whose `u32` does not implement `std::ops::Try`
   --> app/main.prvb:22:5

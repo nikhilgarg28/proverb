@@ -1,0 +1,24 @@
+//~ question: Do equal models give equal snapshots, when a model leaves a field out?
+//~ spec: logic.hole.fact, types.logical.model
+//~ rfc: 0110
+
+use std::logical::{Model, Snap};
+
+struct Counter {
+    count: u32,
+    cache: u32,
+}
+
+impl Model for Counter {
+    type M = Snap<u32>;
+
+    logic fn model(s: Snap<Self>) -> Snap<u32> {
+        s.count
+    }
+}
+
+fn back(a: &Counter, b: &Counter)
+    needs(@(a === b))
+{
+    prove!(snap!(a) === snap!(b)); //~ error[P0312]: cannot prove
+}

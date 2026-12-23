@@ -17,7 +17,7 @@ fn every_standard_declaration_checks_at_each_pointer_width() {
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let mut st = c::new_store();
-        let (library, _) = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, 0)
+        let (library, ..) = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, 0)
             .unwrap_or_else(|e| panic!("{pointer_width:?}: {e}"));
         assert_eq!(library.pointer_width, Some(pointer_width.bits()));
         assert!(!library.bodies.is_empty());

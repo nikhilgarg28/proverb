@@ -1,0 +1,25 @@
+//~ question: Does what a call promises of its result stay known of a field read straight off it?
+//~ spec: values.place.fresh.known
+//~ rfc: 0100
+
+struct Own { n: u32 }
+struct Count { n: u32, own: Own }
+
+fn make(k: u32) -> (c: Count) gives(@(c.n === k), @(c.own.n === k)) {
+    Count { n: k, own: Own { n: k } }
+}
+
+fn read(k: u32) -> (r: u32) gives(@(r === k)) { make(k).n }
+
+fn moved(k: u32) -> (r: Own) gives(@(r.n === k)) { make(k).own }
+
+fn held(k: u32) needs(@(k < 10)) {
+    let x = make(k).n;
+    prove!(x < 10);
+}
+
+// The fact goes where the value of a block's tail goes.
+fn from_tail(k: u32) needs(@(k < 10)) {
+    let x = { make(k).own.n };
+    prove!(x < 10);
+}

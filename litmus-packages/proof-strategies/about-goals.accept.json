@@ -1,0 +1,12 @@
+{
+  "question": "Is a closure over a `Goal` that returns a proof of the proposition still an explicit proof?",
+  "spec": [
+    "logic.prove.strategy"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn same_goal() -> @(forall |g: Goal| g === g) {\n    prove!(forall |g: Goal| g === g) by |g: Goal| prove!(g === g)\n}\n"
+  }
+}

@@ -1,0 +1,39 @@
+//~ question: Does an equation of snapshots give the equation of the models?
+//~ spec: logic.hole.fact, types.logical.model
+//~ rfc: 0110
+
+fn generic<T>(a: &T, b: &T)
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
+
+fn number(a: u32, b: u32)
+    needs(@(snap!(a) === snap!(b)), @(a < 5))
+{
+    prove!(b + 1 < 7);
+}
+
+fn elements<T>(a: &[T], b: &[T])
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
+
+fn conjunct<T>(a: &T, b: &T, c: &T)
+    needs(@(snap!(a) === snap!(b) && snap!(b) === snap!(c)))
+{
+    prove!(b === c);
+}
+
+fn conclusion<T>(a: &T, b: &T, n: u32)
+    needs(@(n < 5 ==> snap!(a) === snap!(b)), @(n < 5))
+{
+    prove!(a === b);
+}
+
+fn payload<T>(a: &T, b: &T)
+    needs(@(Some(snap!(a)) === Some(snap!(b))))
+{
+    prove!(a === b);
+}

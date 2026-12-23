@@ -352,12 +352,19 @@ is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
 field's equation, and the fields' equations prove it. Each case is searched
 like the hole itself. Reading a fact this way never opens a definition.
+An equation `x === y` whose sides have type `Snap<T>` also gives the
+equation of their models, `T`'s model function applied to `x` and to `y`:
+from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
+scope or is read out of one as above. Search does not go the other way: an
+equation of models does not make one of snapshots known, for any `T`.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+
+fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
 ```
 
 r[logic.hole.length]

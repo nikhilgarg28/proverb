@@ -11,7 +11,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
     let g = init(p, g, Point { x: 1, y: 2 });
     let (v, g) = take(p, g);
-    let n = p.via(&g).x; //~ error[P0312]: cannot prove
+    let n = g.get(p).x; //~ error[P0312]: cannot prove
     free(p, g, b);
     n + v.y
 }

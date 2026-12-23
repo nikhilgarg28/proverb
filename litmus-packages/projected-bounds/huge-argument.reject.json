@@ -1,0 +1,17 @@
+{
+  "question": "Is the size of a type limited while an associated type is worked out?",
+  "spec": [
+    "core.check.impl.founded.limit"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show {}\nimpl Show for u8 {}\n\n// the destination doubles at each Wrap, and the result is u8\ntrait Pump<D> { type Out; }\nstruct Leaf {}\nimpl<D> Pump<D> for Leaf { type Out = u8; }\nstruct Wrap<T> { value: T }\nimpl<D, T: Pump<(D, D)>> Pump<D> for Wrap<T> { type Out = <T as Pump<(D, D)>>::Out; }\n\nstruct Grow<T> { value: T }\nimpl<T> Source for Grow<T> { type Item = Grow<Wrap<T>>; }\nimpl<T: Pump<u8>> Show for Grow<T>\nwhere <T as Pump<u8>>::Out: Show, <Grow<T> as Source>::Item: Show {}\n\nfn need<T: Show>(_t: &T) {}\nfn f(g: &Grow<Leaf>) {\n    need(&g);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "goes on too long"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "May a strategy prove the obligation of an operation?",
+  "spec": [
+    "logic.prove.due",
+    "ops.by"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nfn next(a: u32, h: @(a < 10)) -> u32 {\n    a + 1u32 by (prove!(_) by |g: Goal| g.linear())\n}\n"
+  }
+}

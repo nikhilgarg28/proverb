@@ -1,0 +1,17 @@
+{
+  "question": "Is `prove!(_)` rejected as a statement, where no proof is due?",
+  "spec": [
+    "logic.prove.due",
+    "logic.prove"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn first(a: Nat, h: @(a < 3)) -> Nat {\n    prove!(_) by |g: Goal| g.linear();\n    a\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no proof is due here"
+  }
+}

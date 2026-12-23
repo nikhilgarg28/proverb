@@ -1,0 +1,13 @@
+//~ question: Can a field be moved out of a value whose type implements `Drop`?
+//~ spec: values.place.fresh.rest, values.open.owned
+//~ rfc: 0100
+
+struct Own { n: u32 }
+struct Guard { own: Own, n: u32 }
+impl Drop for Guard { fn drop(&mut self) {} }
+
+fn make(k: u32) -> Guard { Guard { own: Own { n: k }, n: k } }
+
+fn f(k: u32) -> Own {
+    make(k).own //~ error[P0304]: the guard is dropped without this field
+}

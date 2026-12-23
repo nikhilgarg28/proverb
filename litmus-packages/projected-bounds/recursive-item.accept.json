@@ -1,0 +1,13 @@
+{
+  "question": "May an associated type that must implement its own trait be the implementing type?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Node { type Child: Node; }\n\nstruct Tree {}\nimpl Node for Tree { type Child = Tree; }\n"
+  }
+}

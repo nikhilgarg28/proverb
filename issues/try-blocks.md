@@ -83,3 +83,9 @@ follows: Lean model first, then parser, type checker and lowering.
 The owner chose outermost binding. In `let x # known = f()?;`, the
 continuing arm names the proof from `Try::branch` specialized to
 `Continue(x)`. Bind the carrier first to name proofs from `f` too.
+
+### 2026-12-23, `view` replaced and the build merged
+
+RFC 0098 replaces `view` with two statements each type writes, `took` and
+`made`: see [what `?` proves](try-laws.md). Try blocks and `?` were built in
+PR #440. The two paper cases with a `using` block wait for general scopes.

@@ -1,0 +1,14 @@
+{
+  "question": "May a logic fn be the strategy without a closure around it?",
+  "spec": [
+    "mod.std.trusted",
+    "core.syntax.functions",
+    "logic.prove.strategy"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }\n\nlogic fn weaker(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) {\n    prove!(a <= b) by arithmetic\n}\n"
+  }
+}

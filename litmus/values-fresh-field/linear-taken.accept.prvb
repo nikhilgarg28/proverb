@@ -1,0 +1,13 @@
+//~ question: Can the only linear field be read off a value?
+//~ spec: values.place.fresh.rest
+//~ rfc: 0100
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn make(k: u32) -> (Ticket, u32) { (Ticket { n: k }, k) }
+fn finish(t: Ticket) -> u32 { let Ticket { n } = t; n }
+
+fn f(k: u32) -> u32 { finish(make(k).0) }
+
+//~ run: f(3) => 3

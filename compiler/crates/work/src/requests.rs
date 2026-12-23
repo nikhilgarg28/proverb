@@ -230,6 +230,7 @@ impl Schedule<'_> {
                 super::drain(
                     count,
                     self.threads,
+                    super::AHEAD,
                     |_: &mut Pending<()>| indices.next().unwrap(),
                     |i| super::owner(&key(*i)),
                     |i| replay(*i),
@@ -620,6 +621,7 @@ where
     super::drain(
         count,
         threads,
+        super::AHEAD_REQUESTED,
         |pending| take(&mut picker, pending),
         |(_, lane, _)| *lane,
         |(i, _, job)| replay(job).map(|result| (*i, result)),
@@ -761,7 +763,7 @@ mod tests {
                 requests: None,
             }
             .ordered_with_replay(
-                100,
+                10_000,
                 key,
                 None,
                 |i| {
@@ -776,7 +778,7 @@ mod tests {
             );
             assert_eq!(result, Err(1));
             assert_eq!(published, [0, 1]);
-            assert!(probes <= 4 * threads);
+            assert!(probes <= crate::AHEAD * threads);
         }
     }
 

@@ -184,6 +184,7 @@ fn emit_object(
             &proverb_backend_llvm::NativeOptions {
                 optimize: native.optimize,
                 retain_ir: native.retain_ir,
+                ..Default::default()
             },
         )
         .map(|out| out.object)

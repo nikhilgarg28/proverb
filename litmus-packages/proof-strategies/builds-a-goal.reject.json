@@ -1,0 +1,16 @@
+{
+  "question": "Is a goal made from parts, and not by a step, rejected?",
+  "spec": [
+    "logic.strategy.goal"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof};\n\nlogic fn without_facts(g: Goal) -> Option<Proof> {\n    let bare = Goal { want: g.want(), facts: List::Nil };\n    bare.linear()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is private"
+  }
+}

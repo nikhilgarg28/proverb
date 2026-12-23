@@ -1,0 +1,6 @@
+//~ question: Must a `?` that leaves a try block prove the function's guarantee, when the block is its result?
+//~ spec: ops.try.block, ops.try.join
+
+fn at_question(i: Option<u32>) -> (o: Option<u32>) gives(@(matches!(o, Some(_)))) {
+    try { i? } //~ error[P0312]: a failure leaves here
+}

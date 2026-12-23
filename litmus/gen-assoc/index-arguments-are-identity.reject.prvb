@@ -1,0 +1,12 @@
+//~ question: Is an associated type at one index argument the same type as at another?
+//~ spec: gen.assoc
+//~ rfc: 0087
+
+use std::lifetime::Scope;
+
+fn same<S: Scope, k: S::Key, j: S::Key>(x: S::Inside<{k}>) -> S::Inside<{j}> {
+    x //~ error[P0200]: expected
+}
+
+fn main() {}
+//~ if-run: a value entered under one key would pass for one entered under another

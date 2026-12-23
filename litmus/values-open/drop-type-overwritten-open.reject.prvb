@@ -1,0 +1,16 @@
+//~ question: Can a new value be assigned over one whose type implements `Drop` while a field of it is moved out?
+//~ spec: values.open.owned, mach.assign
+
+struct Name { len: u32 }
+struct File { name: Name, fd: u32 }
+
+impl Drop for File {
+    fn drop(&mut self) { }
+}
+
+fn rename(f: File, next: File) -> Name {
+    let mut f = f;
+    let old = f.name;
+    f = next; //~ error[P0304]: ends here with a field moved out
+    old
+}

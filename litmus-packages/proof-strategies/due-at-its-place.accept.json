@@ -1,0 +1,12 @@
+{
+  "question": "Does `prove!(_)` take its proposition from a result, a written `let` type and a parameter?",
+  "spec": [
+    "logic.prove.due"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn keep(a: Nat, h: @(a <= 3)) -> @(a <= 3) { h }\n\nlogic fn result(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.linear()\n}\n\nlogic fn written(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    let k: @(a <= 3) = prove!(_) by |g: Goal| g.linear();\n    k\n}\n\nlogic fn argument(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    keep(a, prove!(_) by |g: Goal| g.linear())\n}\n"
+  }
+}

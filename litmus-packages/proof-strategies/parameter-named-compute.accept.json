@@ -1,0 +1,14 @@
+{
+  "question": "Does a parameter named `compute` stand for itself after `by`?",
+  "spec": [
+    "logic.prove.strategy",
+    "mod.prelude",
+    "ops.by.prop"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn supplied(p: Prop, compute: @p) -> @p { prove!(p) by compute }\n"
+  }
+}

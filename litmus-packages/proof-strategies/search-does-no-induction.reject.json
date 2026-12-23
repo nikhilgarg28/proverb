@@ -1,0 +1,16 @@
+{
+  "question": "Does `search` leave the induction to the programmer?",
+  "spec": [
+    "logic.strategy.search"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::Goal;\n\nlogic fn append(xs: List<Nat>, ys: List<Nat>) -> List<Nat> {\n    match xs {\n        List::Nil => ys,\n        List::Cons(x, rest) => List::Cons(x, append(rest, ys)),\n    }\n}\n\nlogic fn append_nil(xs: List<Nat>) -> @(append(xs, List::Nil) === xs) {\n    prove!(_) by |g: Goal| g.search(names!(append))\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}

@@ -1,5 +1,5 @@
 //~ question: Is `*` on a `Ptr` rejected, even with its Grant in scope?
-//~ spec: ptr.via
+//~ spec: ptr.borrow
 //~ rfc: 0082
 
 use std::heap::{alloc, free, init, take, Grant, New, Heap};

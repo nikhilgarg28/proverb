@@ -1,0 +1,18 @@
+//~ question: Can one stored exclusive loan be entered twice at once?
+//~ spec: ops.using.exclusive, core.check.enter.exclusive
+//~ rfc: 0087
+
+use std::lifetime::LendMut;
+
+fn twice() {
+    let mut x = 1u32;
+    let v = &mut x.lend_mut();
+    using v as mut a {
+        using v as mut b { //~ error[P0307]: conflicting borrows
+            a.deref_mut() = 1u32;
+            b.deref_mut() = 2u32;
+        }
+    }
+}
+
+fn main() {}

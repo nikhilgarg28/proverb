@@ -20,7 +20,7 @@ fn main() -> u32 needs(Heap, Abort) {
     update(&mut local, Res { n: 2 });              // a local behind `&mut`
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Holder>();
     let mut g = init(p, g, Holder { r: Res { n: 3 } });
-    update(p.via_mut(&mut g), Res { n: 4 });       // a heap cell through `via_mut`
+    update(g.get_mut(p), Res { n: 4 });       // a heap cell through `get_mut`
     let (h, g) = take(p, g);
     free(p, g, b);
     local.r.n + h.r.n

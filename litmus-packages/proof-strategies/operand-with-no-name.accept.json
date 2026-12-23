@@ -1,0 +1,12 @@
+{
+  "question": "May a strategy prove an operation on a call, which an explicit proof cannot state?",
+  "spec": [
+    "ops.by.operands"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }\n\nfn small() -> (r: u32) gives(@(r < 10)) { 7u32 }\n\nfn next() -> u32 { small() + 1u32 by arithmetic }\n"
+  }
+}

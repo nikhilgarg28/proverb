@@ -1,0 +1,16 @@
+{
+  "question": "Is `names!` rejected in a strategy's own body, away from the proof?",
+  "spec": [
+    "logic.strategy.names"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn open_max(g: Goal) -> Option<Proof> {\n    g.open(names!(max)).linear()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`names!` is written in the strategy after `by`"
+  }
+}

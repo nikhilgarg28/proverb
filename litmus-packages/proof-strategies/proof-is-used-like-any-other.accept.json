@@ -1,0 +1,12 @@
+{
+  "question": "Is the result of `prove!` with a strategy a proof like any other, passed on by name?",
+  "spec": [
+    "logic.strategy.erase"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn keep(a: Nat, h: @(a <= 3)) -> @(a <= 3) { h }\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    let k = prove!(a <= 3) by |g: Goal| g.linear();\n    keep(a, k)\n}\n"
+  }
+}

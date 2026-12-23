@@ -1,0 +1,11 @@
+//~ question: Does moving every field out of a value declared `!Discard` consume it?
+//~ spec: values.open.owned
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+#[derive(!Discard)]
+struct Booking { ticket: Ticket }
+
+fn redeem(t: Ticket) { let Ticket { id: _ } = t; }
+
+fn cancel(b: Booking) { redeem(b.ticket); } //~ error[P0311]: this value cannot be discarded

@@ -31,3 +31,10 @@ would admit unrelated exits.
 
 The Rust implementation currently supplies no matching exit. Keep this
 feature unavailable until the checker and the model agree on the evidence.
+
+### 2026-12-22
+
+The owner chose a separate exclusive form of entry, the trait `ScopeMut`
+(S8 in [scope-entered-and-held](scope-entered-and-held.md), RFC 0087). The
+method argument mode and the parent hold's mode are the same: `&` for
+`Scope`, `&mut` for `ScopeMut`. The build is PR #307.

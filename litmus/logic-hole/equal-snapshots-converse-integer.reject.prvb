@@ -1,0 +1,9 @@
+//~ question: Does search give equal snapshots from equal integers, whose model leaves nothing out?
+//~ spec: logic.hole.fact, types.logical.model
+//~ rfc: 0110
+
+fn back(a: u32, b: u32)
+    needs(@(a === b))
+{
+    prove!(snap!(a) === snap!(b)); //~ error[P0312]: cannot prove
+}

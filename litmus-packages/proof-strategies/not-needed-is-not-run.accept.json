@@ -1,0 +1,12 @@
+{
+  "question": "Is the second choice of `or_else` left alone where the first is a proof?",
+  "spec": [
+    "logic.strategy.run"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof, or_else};\n\n#[derive(Logical)]\nenum Depth { Zero, More(Depth) }\n\n#[decreases(n)]\nlogic fn depth(n: Nat) -> Depth {\n    if decide!(n === 0) { Depth::Zero } else { Depth::More(depth(n - 1)) }\n}\n\n/// Finds nothing, 2^d times.\nlogic fn again(d: Depth, g: Goal) -> Option<Proof> {\n    match d {\n        Depth::Zero => Option::None,\n        Depth::More(d) => or_else(again(d, g), again(d, g)),\n    }\n}\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| or_else(g.linear(), again(depth(64), g))\n}\n"
+  }
+}

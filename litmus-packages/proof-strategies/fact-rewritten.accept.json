@@ -1,0 +1,13 @@
+{
+  "question": "May a strategy rewrite one fact by another?",
+  "spec": [
+    "logic.strategy.steps",
+    "logic.strategy.goal"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Proof};\n\n/// Rewrites the second newest fact by the newest.\nlogic fn by_the_newest(g: Goal) -> Option<Proof> {\n    match g.facts() {\n        List::Cons(e, List::Cons(f, _)) => match e.equation() {\n            Option::Some(same) => g.have(f.with(same)).check(),\n            Option::None => Option::None,\n        },\n        _ => Option::None,\n    }\n}\n\nlogic fn carried(p: Nat -> Prop, x: Nat, y: Nat, f: @(p(x)), e: @(x === y)) -> @(p(y)) {\n    prove!(_) by by_the_newest\n}\n"
+  }
+}

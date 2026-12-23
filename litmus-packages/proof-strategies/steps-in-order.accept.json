@@ -1,0 +1,20 @@
+{
+  "question": "May a proof be the steps that find it, in order?",
+  "spec": [
+    "logic.prove.strategy",
+    "logic.strategy.steps",
+    "logic.strategy.crate",
+    "mod.check",
+    "logic.prove",
+    "logic.hole.narrow",
+    "logic.unfold.scope",
+    "logic.unfold.open",
+    "logic.unfold.dependencies"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(a <= max(a, b)) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear())\n}\n"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "May an implementation define an associated type through a parameter that only a bound fixes?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\n\nstruct Flat<I> { source: I }\nimpl<X: Source, I: Source<Item = X>> Source for Flat<I> {\n    type Item = X::Item;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type of an associated type"
+  }
+}

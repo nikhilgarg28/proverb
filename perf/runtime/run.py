@@ -66,6 +66,16 @@ def prepare_reference():
         assert ack(3, n) == reference("ackermann", n)
 
 
+def load_llvm():
+    """The LLVM library that `proverb` loads in this environment."""
+    if path := os.environ.get("PROVERB_LLVM_LIBRARY"):
+        return ctypes.CDLL(path)
+    try:
+        return ctypes.CDLL("libLLVM-23.so")
+    except OSError:
+        return ctypes.CDLL("libLLVM-19.so")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--proverb", type=Path, required=True)
@@ -113,7 +123,7 @@ def main():
         parser.error("CPU is outside this process's allowed affinity")
     cc = os.environ.get("CC", "cc")
     rustc = os.environ.get("RUSTC", "rustc")
-    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-19.so"))
+    llvm=load_llvm()
     llvm.LLVMGetVersion.argtypes=[ctypes.POINTER(ctypes.c_uint)]*3
     llvm.LLVMGetVersion.restype=None
     version=[ctypes.c_uint() for _ in range(3)]

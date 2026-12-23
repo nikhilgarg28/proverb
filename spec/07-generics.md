@@ -126,6 +126,12 @@ There are no general blanket implementations (`impl<T: A> B for T`). The one
 exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
+*(informative)* Every type has a derived trait's members, from its one
+implementation, so a call of one has nothing to select: it calls that implementation's
+function at the receiver's type (`p.lend()`, [life.lend](10-lifetimes.md)).
+The implementation reaches the core as an inherent one would, and the
+core has no blanket implementation to check.
+
 r[gen.impl.coherence]
 Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
 local-type test in mod.coherence.orphan. Implementations of one trait may not have
@@ -145,7 +151,10 @@ There is no specialization: no implementation overrides another.
 r[gen.assoc]
 An associated type is sugar for an implicit type parameter of the trait
 that the implementation determines. It may take logical parameters
-(`type Inside<k: Key>`) and takes no type parameters. It is never
+(`type Inside<k: Key>`) and takes no type parameters. Its logical
+arguments are part of the type: `<S as Scope>::Inside<{k}>` and
+`<S as Scope>::Inside<{j}>` are one type only when `k` and `j` are the same
+term, as for the logical arguments of a struct. It is never
 used to select an implementation. It may be constrained equal to an ordinary
 type, or bounded as [gen.trait.assoc-bound](#traits) allows.
 
@@ -259,6 +268,23 @@ it, and logical `==` is not defined on its model (`===` still is). There is no t
 implementation. Arrays, slices, `Option` and `Result` use ordinary
 conditional library implementations. All use
 [gen.compile](#compilation-of-generics).
+
+r[gen.scope.tuple]
+A tuple `(A1, .., An)`, `n` two or more, each of whose components
+implements `Scope`, implements `Scope`; the compiler provides the
+implementation, at any depth of nesting. Its `Key` is
+`(A1::Key, .., An::Key)`; its `Inside<k>` is
+`(A1::Inside<k.0>, .., An::Inside<k.(n-1)>)`; its `Held<k>` is the tuple of
+what the components hold at those keys, a tuple of permissions under
+[perm.tuple](08-permissions.md), which is `Fungible` as its components
+are; its `entered(s, x)` holds when each component's `entered` holds at
+the matching parts of `s` and `x`. Its `enter` enters each component in order
+and gives what each holds and states; its `exit` exits each in reverse order with
+what it holds. A program does not declare this implementation and cannot declare
+another. It may be used wherever a `Scope` bound is required, including by
+a generic function whose body enters a scope of its type parameter. No
+tuple implements `ScopeMut`; a `using` head of several places enters each
+by its own trait ([ops.using.head](06-operations.md)).
 
 r[gen.std.iter]
 The traits of iteration, which `for` uses

@@ -1,0 +1,11 @@
+//~ question: Can a proof about another field be read straight off a call?
+//~ spec: values.place.fresh.known
+//~ rfc: 0100
+
+struct Small { n: u32, small: @(n < 10) }
+
+fn make() -> Small { Small { n: 3, small: _ } }
+
+fn f() {
+    let h = make().small; //~ error[P0200]: the proof is about `n`, which has no name here
+}

@@ -1,4 +1,4 @@
-use proverb_fmt::{SourceKind, format_source};
+use proverb_fmt::{FormatError, SourceKind, format_source};
 
 fn golden(input: &str, expected: &str) {
     let format = |s: &str| format_source(s, SourceKind::Module).unwrap();
@@ -116,6 +116,22 @@ fn rewrite_proof_after_by() {
 }
 ",
     );
+}
+
+/// The formatter does not touch a rewrite still written with `using`, and
+/// says so first, whether or not a proof follows it.
+#[test]
+fn rewrite_proof_after_using_is_reported() {
+    for proof in ["h", ""] {
+        let input = format!("fn f(){{rewrite a=>b using {proof};}}");
+        let Err(FormatError::Syntax(diags)) = format_source(&input, SourceKind::Module) else {
+            panic!("formatted {input}");
+        };
+        assert_eq!(
+            diags[0].message, "a rewrite takes its proof after `by`",
+            "{input}"
+        );
+    }
 }
 
 #[test]

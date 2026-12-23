@@ -1,0 +1,26 @@
+//~ question: Can code outside foundation build a claim from a state?
+//~ spec: corp.claim
+//~ rfc: 0107
+
+use foundation::corp::{Claim, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{cell_of, filled, Heap, HeapStake};
+
+#[derive(Phantom)]
+pub struct Value<T: ?Discard> { pub now: Snap<T> }
+
+impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { a === a }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<T>(a, filled<T>(self.now)) }
+}
+
+fn forge<a: Loc>(s: Snap<Value<u32>>) -> Claim<Heap, Loc, Value<u32>, a> {
+    Claim { state: s, seal: loop {} } //~ error[P0204]: visible only
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: anyone could read and write any cell of the Heap

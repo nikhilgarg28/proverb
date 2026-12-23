@@ -1,0 +1,17 @@
+//~ question: Can a pattern move a field out of a value whose type implements `Drop`?
+//~ spec: values.open.owned
+
+struct Name { len: u32 }
+struct File { name: Name, fd: u32 }
+
+impl Drop for File {
+    fn drop(&mut self) { }
+}
+
+fn open(k: u32) -> File { File { name: Name { len: k }, fd: k } }
+
+fn name(k: u32) -> Name {
+    match open(k) { //~ error[P0304]: ends here with a field moved out
+        File { name, .. } => name,
+    }
+}

@@ -1,0 +1,11 @@
+//~ question: May an accessor return a part of the place an alias still in scope names, not through the alias?
+//~ spec: values.alias.exclusive, elab.hold, core.check.hold
+
+struct Inner { b: u32, c: u32 }
+struct Outer { a: Inner }
+
+fn part(p: &mut Outer) -> &mut u32 {
+    let x = &mut p.a;
+    x.b = 3;
+    p.a.b //~ error[P0307]: `p.a` is used only through `x` to the end of the block
+}

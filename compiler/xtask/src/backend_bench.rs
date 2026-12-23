@@ -88,7 +88,7 @@ fn sample(
             &prepared,
             &proverb_backend_llvm::NativeOptions {
                 optimize,
-                retain_ir: false,
+                ..Default::default()
             },
         )?;
         llvm_verify_ms = result.verify_ms;
@@ -220,7 +220,7 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
         let line = json!({"schema":1, "date":output(root,"date",&["-u","+%Y-%m-%dT%H:%M:%SZ"]),
             "commit":format!("{commit}{}",if dirty { "+changes" } else { "" }), "note":crate::flag(args,"--note").unwrap_or_default(),
             "machine":{"cpu":cpu,"cores":std::thread::available_parallelism().map_or(1, usize::from)},
-            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":"19",
+            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":proverb_backend_llvm::llvm_major()?.to_string(),
             "cc":cc.to_string_lossy(), "cc_version":String::from_utf8_lossy(&cc_version.stdout).lines().next().unwrap_or("unknown"),
             "functions":functions, "units":units, "workload":"chapter13", "artifact":"shared-library", "results":results});
         let mut file = fs::OpenOptions::new()
