@@ -1,0 +1,23 @@
+//~ question: May a program implement `Scope` with a key type of its choice?
+//~ spec: fn.result.logical, ops.using, core.check.enter.pinned
+//~ rfc: 0077
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+struct Counter { n: u32 }
+
+impl Scope for Counter {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.n)) { (0, self.n) }
+    fn exit<k: Nat>(&self) needs(()) {}
+}
+
+fn read(c: &Counter) -> u32 {
+    using c as x { x }
+}
+
+fn main() {}

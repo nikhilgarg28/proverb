@@ -1,0 +1,15 @@
+//~ question: Does a body that ends in a call pass on the key and permission the call gives?
+//~ spec: fn.result.logical, fn.contract.return, core.check.call, core.check.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
+}
+
+fn pass<M: Mint>(m: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
+    m.mint()
+}
+
+fn main() {}
