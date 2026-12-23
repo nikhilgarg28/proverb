@@ -14,6 +14,9 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .char => some (.node "char" [])
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
+  | .nat => some (.node "Nat" [])
+  | .logicInt => some (.node "Int" [])
+  | .prop => some (.node "Prop" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
   | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
   | .slice t => do return .node "slice" [← headPattern w t]
@@ -71,8 +74,17 @@ partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
 
+/-- Whether an implementation for `head` may be the one for `actual`. A
+tuple stands for a receiver and its trait's arguments, each a head on its
+own: the structural model of a runtime type matches only another
+(`implementationReceiver`). -/
 def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
-  match headPattern w head, headPattern w actual with
+  let pattern : Ty → Option Pattern
+    | t@(.tuple ts) => match ts.mapM (implementationReceiver w) with
+      | some ps => some (.node "tuple" ps)
+      | none => headPattern w t
+    | t => implementationReceiver w t
+  match pattern head, pattern actual with
   | some h, some a => overlap [h] [rigidReceiver a]
   | _, _ => true
 

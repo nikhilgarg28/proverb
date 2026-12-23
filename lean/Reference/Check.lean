@@ -5380,7 +5380,10 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     let mut verdict := Queries.callRequirements w (← scope) (← bounds) callee actual
     if let .error reason := verdict then
       if reason == Queries.implementationRequirements then
-        let available := Founded.assume w tb s (← bounds).toList #[]
+        -- the signature keeps no bound of the function's `where` clause,
+        -- which may be on a type that is no parameter
+        let written := (← bounds) ++ declarationBounds w (← scope) s.node
+        let available := Founded.assume w tb s written.toList #[]
         let classes := Queries.instanceClasses w (← scope) (← bounds)
         let answers := required.map (Founded.answer classes w tb s available)
         if answers.contains none then
