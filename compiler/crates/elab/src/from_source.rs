@@ -283,7 +283,7 @@ pub fn std_library(
         let source = f.source();
         proverb_syntax::render_text(&source, &diagnostic)
     };
-    let (program, origins) = elaborate_program_over(
+    let (program, origins, logic) = elaborate_program_over(
         st,
         &env,
         &std,
@@ -301,8 +301,8 @@ pub fn std_library(
     })?;
     let mut program = program.after(c::prelude());
     let search = crate::from_typed::FactSearch;
-    let logic =
-        c::check::check_and_fill_library(st, &mut program, &search, threads).map_err(|e| {
+    let logic = c::check::check_and_fill_library(st, &mut program, &search, threads, logic)
+        .map_err(|e| {
             let detail = crate::diagnostics::rejection(&e, &origins, |file| {
                 let f = resolved.world.files.get(file as usize)?;
                 Some((&f.parsed.tree, &f.text))
