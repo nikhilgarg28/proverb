@@ -711,7 +711,7 @@ fn comparison(d: &str, x: &c::TmTree, y: &c::TmTree) -> Option<c::TmTree> {
 }
 
 /// The three arguments of an equation of values.
-fn equation_of(t: &c::TmTree) -> Option<[&c::TmTree; 3]> {
+pub(super) fn equation_of(t: &c::TmTree) -> Option<[&c::TmTree; 3]> {
     match spine(t)? {
         ("Eq", [1], args) => args.try_into().ok(),
         _ => None,
@@ -4362,7 +4362,7 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
 }
 
 /// `P` of `P -> False`.
-fn negation(t: &c::TmTree) -> Option<&c::TmTree> {
+pub(super) fn negation(t: &c::TmTree) -> Option<&c::TmTree> {
     match t {
         c::TmTree::Pi { domain, body } if **body == konst("False") => Some(domain),
         _ => None,
@@ -4431,7 +4431,7 @@ fn decided_as(b: bool) -> c::TmTree {
 
 /// The decider of a comparison `goal` and its two operands: `Nat.le`,
 /// `Int.le`, `Int.lt`, and `=` on `Nat` and `Int`.
-fn decider(goal: &c::TmTree) -> Option<(&'static str, &c::TmTree, &c::TmTree)> {
+pub(super) fn decider(goal: &c::TmTree) -> Option<(&'static str, &c::TmTree, &c::TmTree)> {
     let (head, levels, args) = spine(goal)?;
     match (head, args.as_slice()) {
         ("Nat.le", [x, y]) => Some(("Nat.ble", x, y)),

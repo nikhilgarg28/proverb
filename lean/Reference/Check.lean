@@ -256,36 +256,26 @@ def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
         | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
         | _ => false
 
-/-- A uniform replacement model can be read directly, even when its
-receiver carries logical indices the ordinary trait query cannot encode.
-Require a unique head, every binder in declaration order, no where clause
-and no extra class or trait prerequisites on its type parameters. -/
-private def uniformModel (w : World) (goal : TraitApplication) (member : String) : Option Ty := do
-  guard (w.lang.get? "model" == some goal.key && goal.arguments.isEmpty)
-  let .adt key args := goal.receiver | none
-  let a ← w.adts[key]?
-  let #[i] := w.instances.filter (fun i => i.application.key == goal.key &&
-    modelHead i.application.receiver == modelHead goal.receiver) | none
-  let f := w.files[i.file]!.src
-  guard ((f.child i.node "WhereClause").isNone && i.application.arguments.isEmpty)
-  guard (i.generics.size == args.length && a.generics.size == args.length)
-  guard (i.application.receiver == .adt key ((List.range args.length).map Ty.param))
-  for g in i.generics, formal in a.generics do
-    guard (g.kind == formal.kind)
-    if g.kind == .logical then continue
-    if g.boundNodes.isEmpty then
-      -- An ordinary parameter requires Discard. The declaration must
-      -- already guarantee it for this replacement to apply uniformly.
-      guard (!genericMaybeLinear w.files[a.file]! formal)
-      continue
-    let #[b] := g.boundNodes | none
-    let path ← f.child b "PathType"
-    let tok ← (segments f path).1.back?
-    guard (f.has b "Question")
-    match w.files[i.file]!.names[tok]? with
-    | some (.builtin _ "Discard") | some (.planned _ "Discard") => pure ()
-    | _ => none
-  return (← implAssociatedValue w i member).subst args.toArray
+/-- `actual` is `pattern` with its parameters replaced, the replacements
+recorded. -/
+partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
+  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
+    if ps.length != as.length then none
+    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
+  match p, a with
+  | .param i, _ =>
+    match sub[i]? with
+    | some none => some (sub.set! i (some a))
+    | some (some t) => if t == a then some sub else none
+    | none => none
+  | .tuple ps, .tuple as => lists ps as
+  | .adt x ps, .adt y as => if x == y then lists ps as else none
+  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
+  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
+  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
+  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
+  | _, _ => if p == a then some sub else none
 
 mutual
 /-- Each projection in a type whose implementation is a single
@@ -308,7 +298,19 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
-          | [] => uniformModel w goal member
+          | _ => none
+        -- a type's model through the one generic `Model` implementation
+        -- whose head it matches (`types.logical.model.replace`), as the
+        -- trait solver selects it: `ModelOf<Ref<k, T>>` is `ModelOf<T>`
+        let value := value.orElse fun _ =>
+          if w.lang.get? "model" != some key || !rest.isEmpty then none else
+          let matched := w.instances.toList.filterMap fun i =>
+            if i.application.key != key || i.generics.isEmpty then none else
+            (matchTy i.application.receiver receiver
+              (Array.replicate i.generics.size none)).map (i, ·)
+          match matched with
+          | [(i, sub)] => (implAssociatedValue w i member).map
+              (·.subst (sub.map (·.getD .unknown)))
           | _ => none
         -- a type no `Model` implementation replaces has its structural model
         let value := value.orElse fun _ =>
@@ -1985,12 +1987,34 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let pat := parts.find? (fun c => isPatternKind (f.kind c))
     let values := parts.filter (fun c => some c != pat && f.kind c != "UsingKey")
     let some head := values[0]? | return .unknown
-    if f.kind head == "MethodCall" then
-      unsupported "using with a method head requires the lending or scope protocol"
-      return .unknown
-    let t ← expr head none
-    let _ ← unify t .unknown
-    if let some p := pat then pattern p .unknown .val
+    -- each place the head names must be one (`ops.using`, `P0220`); a
+    -- parenthesized list of two or more is a tuple of places
+    -- (`ops.using.head`). Whether each is a scope is the trait solver's
+    -- question, which this reference does not ask.
+    let comps := if f.kind head == "TupleExpr" && (f.nodes head).size >= 2 then f.nodes head else #[head]
+    let mut placed := true
+    -- what each component binds: an error where it names no place
+    let mut inside : List Ty := []
+    for c in comps do
+      let t ← expr c none
+      let _ ← unify t .unknown
+      if f.kind c == "RefExpr" || f.kind c == "CallExpr" || f.kind c == "MethodCall" then
+        -- a reference names the place it refers to, by its type
+        unsupported "using with a reference head requires the scope protocol"
+        placed := false
+        inside := inside ++ [.unknown]
+      else if !(← isPlaceExpr c) then
+        report "P0220" c
+        placed := false
+        inside := inside ++ [.error]
+      else
+        inside := inside ++ [.unknown]
+    if placed then
+      unsupported "using with a place head requires the scope protocol"
+    let bound : Ty := match inside with
+      | [t] => t
+      | ts => .tuple ts
+    if let some p := pat then pattern p bound .val
     let some body := values[1]? | return .error
     exprR body exp res
   | "ForExpr" => forExpr n exp
@@ -3782,7 +3806,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0203" tok
       unknownArgs n
       return .error
-    if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text tok) then
+    if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
       report "P0229" tok
       return .error
     let sc := (← scope)
@@ -3905,7 +3929,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         let qualifier := toks[toks.size - 2]!
         if let .item key ← nameOf qualifier then
           if w.kinds[key]? == some "TraitItem" then
-            if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text last) then
+            if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text last) then
               report "P0229" last
               return .error
             let some member := ((w.traitMembers[key]?).getD #[]).find?
@@ -5032,27 +5056,6 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
-/-- `actual` is `pattern` with its parameters replaced, the replacements
-recorded. -/
-partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
-  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
-    if ps.length != as.length then none
-    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
-  match p, a with
-  | .param i, _ =>
-    match sub[i]? with
-    | some none => some (sub.set! i (some a))
-    | some (some t) => if t == a then some sub else none
-    | none => none
-  | .tuple ps, .tuple as => lists ps as
-  | .adt x ps, .adt y as => if x == y then lists ps as else none
-  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
-  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
-  | .array p n, .array a m => if n == m then matchTy p a sub else none
-  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
-  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
-  | _, _ => if p == a then some sub else none
-
 /-- What the bounds of each implementation a requirement is met by fix,
 `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at. -/
 partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
@@ -5541,7 +5544,17 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
-        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
+        let written (p : Nat) := (f.nodes p).find? (fun c => isType (f.kind c))
+        let logicalPart (p : Nat) := (written p).any (memberResult w s.file s.node ·)
+        let results := (f.nodes named).filter (f.kind · == "Param")
+        -- a logical result is a value of its written type, and no part of
+        -- the function's result type (`fn.result.logical`)
+        for p in results.filter logicalPart do
+          let some name := f.child p "Ident" | continue
+          let some t := written p | continue
+          let ty := (modeTy w sc t).2
+          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
+        let names := (results.filter (!logicalPart ·)).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]

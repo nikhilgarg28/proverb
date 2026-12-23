@@ -3173,3 +3173,21 @@ fn associated_model_keeps_the_snapshot_separate_from_the_receivers_model() {
         assert_eq!(error.code, code, "{}", error.rendered);
     }
 }
+
+/// A `?` that leaves to a `try` block inside a scope leaves the scope
+/// entered, so its place is still held (`ops.try.cleanup`).
+#[test]
+fn a_try_block_does_not_leave_the_scope_around_it() {
+    expect_source_error(
+        "use std::lifetime::LendMut;
+         fn f(input: Option<()>) -> Option<u32> {
+             let mut n = 1u32;
+             using n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; r.deref_mut() };
+                 n = 2u32;
+                 got
+             }
+         }",
+        "P0307",
+    );
+}

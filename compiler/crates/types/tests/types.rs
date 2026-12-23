@@ -182,14 +182,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         calls.sort();
         let mut inputs: Vec<_> = body.call_input_indices.iter().collect();
         inputs.sort();
-        let mut lends: Vec<_> = body
-            .lends
-            .iter()
-            .map(|(k, v)| (k, format!("{v:?}")))
-            .collect();
-        lends.sort();
         out += &format!(
-            "body {i}: {exprs:?} {pats:?} {locals:?} {calls:?} {:?} {inputs:?} {lends:?}\n",
+            "body {i}: {exprs:?} {pats:?} {locals:?} {calls:?} {:?} {inputs:?}\n",
             body.implementations
         );
     }
@@ -2294,7 +2288,7 @@ fn only_the_three_projections_build_or_change_a_reference() {
         (
             format!(
                 "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
-                 match &mut a {{ RefMut {{ pointer }} => {{ pointer = b.pointer; }} }} a }}"
+                 match &mut a {{ RefMut {{ pointer, .. }} => {{ pointer = b.pointer; }} }} a }}"
             ),
             marked,
             Some("a field of a `RefMut` cannot be borrowed by `&mut`"),

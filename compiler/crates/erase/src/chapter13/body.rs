@@ -546,7 +546,7 @@ impl Fx<'_, '_> {
         if matches!(f.callee, Callee::Fn { .. }) && !f.indices.is_empty() {
             // Retain only the indices that fix the layout, in the order of
             // the checked signature, whatever proofs the caller also gives.
-            for (x, size) in length_params(sig) {
+            for (x, size) in length_params(&sig) {
                 let len = sig
                     .generic
                     .iter()
@@ -557,8 +557,8 @@ impl Fx<'_, '_> {
                 types.push(self.close(&length_key(len)));
             }
         }
-        let s = bind_member(sig, &types)?;
-        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
+        let s = bind_member(&sig, &types)?;
+        let sig = close_sig_in(self.cx, &sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
 
@@ -1690,7 +1690,7 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
-                    let Some((_, _, sig)) = self.target(f)? else {
+                    let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
                     let FnResult::Owned {ty} = sig.ret else {
@@ -2169,6 +2169,17 @@ pub(crate) fn member_fn(
     let (recv, rest) = args
         .split_first()
         .ok_or_else(|| unsupported("a member call with no receiver"))?;
+    // `core.check.enter.tuple`: the built-in implementation for tuples
+    if let c::Ty::Tuple { elems, proofs } = recv
+        && proofs.is_empty()
+        && cx.p.scope_trait.as_deref() == Some(r#trait)
+        && elems.len() >= 2
+        && rest.is_empty()
+    {
+        let mut all = elems.clone();
+        all.extend(types);
+        return Ok((crate::chapter13::tuple_scope_name(elems.len(), m), all));
+    }
     let (i, s) = cx
         .impl_at(recv, r#trait, rest)
         .ok_or_else(|| unsupported("a member call with no implementation"))?;
@@ -2292,12 +2303,16 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
 impl<'a, 'p> Fx<'a, 'p> {
     // Track even calls with no relocation (erased targets and intrinsics).
     // The instance's own declaration is checked separately by name.
-    fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
+    /// A declared signature, or the built-in tuple scope's.
+    fn read_sig(&mut self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         let i = self.cx.fn_id(name);
         if self.cx.track_reads && self.reads.last() != Some(&i) {
             self.reads.push(i);
         }
-        self.cx.runtime_signature(i?)
+        match i {
+            Some(i) => self.cx.runtime_signature(i).map(std::borrow::Cow::Borrowed),
+            None => super::tuple_scope_fn(self.cx.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
     }
 
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
@@ -2460,8 +2475,8 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let sig = cx
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    let s = bind_member(sig, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let s = bind_member(&sig, &inst.types)?;
+    let closed = close_sig(cx, &sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
@@ -2485,7 +2500,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => Some(fx.block(&b)?),
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
@@ -2515,6 +2530,30 @@ impl Fx<'_, '_> {
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
         const FREEZE: &str = "$ref_mut.freeze";
+        if self.lend_view(name)? {
+            // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
+            // seen as a `Lending` of it at the same address (`life.lend`)
+            let [param] = params else {
+                return Err(unsupported("a lent place with no run-time value"));
+            };
+            let start = self.stmts.len();
+            let pointer = RTy::Ptr(Box::new(self.rty(&sig.params[0].1.1)?));
+            let ptr = Place::local(self.temp(pointer));
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Address(Place::local(param.local)),
+            ));
+            // the same address, as a pointer to the view
+            let view = Place::local(self.temp(self.types[result.0].clone()));
+            self.emit(Stmt::Assign(
+                view.clone(),
+                Value::PointerCast(Operand::Read(ptr), result),
+            ));
+            self.emit(Stmt::Return(Operand::Read(view)));
+            return Ok(Some(self.emit(Stmt::Block(
+                (start..self.stmts.len()).map(StmtId).collect(),
+            ))));
+        }
         let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
         let deref = matches!(name, DEREF | DEREF_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
@@ -2550,15 +2589,12 @@ impl Fx<'_, '_> {
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
             | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
-                if sig.scope_exit
-                    && alive(a)
-                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+                if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
             (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
-                if sig.scope_enter.as_deref() == Some(if exclusive { END_MUT } else { END })
-                    && sig.results == 1 =>
+                if sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
@@ -2664,6 +2700,58 @@ impl Fx<'_, '_> {
         Ok(Some(self.emit(Stmt::Block(
             (start..self.stmts.len()).map(StmtId).collect(),
         ))))
+    }
+}
+
+impl Fx<'_, '_> {
+    /// Whether `name` is std's trusted view of a held place as a lending of
+    /// itself: a bodyless function of `std::lifetime` with one type
+    /// parameter `T`, taking `&T` and yielding `&Lending<T>`, or `&mut T`
+    /// and `&mut LendingMut<T>` (the derived `Lend` and `LendMut`). The
+    /// declaration selects it, by its module and signature.
+    fn lend_view(&self, name: &str) -> Result<bool> {
+        let Some(sig) = self.cx.signature(name) else {
+            return Ok(false);
+        };
+        if !name.starts_with("std::lifetime::")
+            || sig.c_abi
+            || sig.erased
+            || sig.intrinsic.is_some()
+            || !sig.needs.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || sig.results != 0
+        {
+            return Ok(false);
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (sig.type_params.as_slice(), sig.params.as_slice())
+        else {
+            return Ok(false);
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Ok(false);
+        };
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
+            return Ok(false);
+        };
+        let wanted = match mode {
+            CMode::Shr => "std::lifetime::Lending",
+            CMode::Mut => "std::lifetime::LendingMut",
+            CMode::Val => return Ok(false),
+        };
+        Ok(view == wanted
+            && *exclusive == (mode == &CMode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
     }
 }
 
