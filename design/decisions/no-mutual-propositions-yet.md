@@ -5,5 +5,5 @@
 - **Rules or area:** logic.prop.decl.mutual
 - **Source:** issue inductive-propositions, D5; project thread "Add inductive props and proof matching"
 - **Serves:** —
-- **Recorded in:** RFC 0070 (proposed), PR #208
+- **Recorded in:** RFC 0070
 - **Audit:** —

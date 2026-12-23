@@ -402,6 +402,8 @@ logic-fn/helper-cycles-across-files.reject.prvb:6 P0312: reported
 logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb:4 P0300: reported
 logic-fn/higher-order-calls-not-cycles.reject.prvb:4 P0300: reported
 logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: reported
+logic-fn/lemma-by-measure-variant-2.reject.prvb:6 P0312: reported
+logic-fn/lemma-by-measure.reject.prvb:10 P0312: reported
 logic-fn/logical-body-abstract-type.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-2.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb:4 P0200: reported
@@ -463,6 +465,8 @@ logic-kept/kept-assignments-current-values-variant-4.reject.prvb:4 P0312: report
 logic-kept/kept-assignments-current-values-variant-5.reject.prvb:4 P0200: reported
 logic-kept/kept-assignments-current-values-variant-6.reject.prvb:4 P0200: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
+logic-kept/kept-in-match-arms.reject.prvb:11 P0200: reported
+logic-kept/kept-in-range-loop.reject.prvb:7 P0312: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported

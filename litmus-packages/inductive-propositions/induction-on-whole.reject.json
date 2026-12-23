@@ -1,7 +1,8 @@
 {
   "question": "Is a recursive call on a proof found from a whole matched condition structural?",
   "spec": [
-    "logic.fn.total.prop"
+    "logic.fn.total.prop",
+    "logic.fn.total"
   ],
   "rfc": "0070",
   "entry": "app",

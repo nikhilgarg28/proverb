@@ -1,7 +1,9 @@
 {
   "question": "Are `p || q` and `Or(p, q)` one proposition?",
   "spec": [
-    "logic.prop.or"
+    "logic.prop.or",
+    "logic.prop.forms",
+    "core.check.bound"
   ],
   "rfc": "0070",
   "entry": "app",

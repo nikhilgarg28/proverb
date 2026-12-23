@@ -106,7 +106,7 @@ impl PendingProp {
             }
             *ty = super::holes::fill(k, st, ty).map_err(|e| {
                 let (node, diagnostic) = match e {
-                    super::holes::Unfilled::Unproved(id) => {
+                    super::holes::Unfilled::Unproved(id, _) => {
                         let h = self.holes.iter().find(|h| h.id == id);
                         (
                             h.map_or(self.node, |h| h.node),
@@ -680,13 +680,6 @@ impl<'a> Types<'a> {
             }),
             internal: false,
         }
-    }
-
-    /// The expression the body of the lemma `f` gives its proof by.
-    pub(super) fn proof_result(&self, f: &t::FnDecl) -> Option<t::NodeId> {
-        let body = f.body.as_ref()?;
-        let proof = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
-        Some(body.tail.as_ref().filter(|_| proof)?.node)
     }
 
     /// The name of the declared proposition `p` is, if it is one.

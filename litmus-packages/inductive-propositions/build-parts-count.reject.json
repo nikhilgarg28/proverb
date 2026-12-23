@@ -1,7 +1,8 @@
 {
   "question": "Is a build with a number of proofs other than the arm's parts rejected?",
   "spec": [
-    "logic.prop.build.parts"
+    "logic.prop.build.parts",
+    "logic.prop.build"
   ],
   "rfc": "0070",
   "entry": "app",

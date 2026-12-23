@@ -2,7 +2,8 @@
   "question": "Does induction on a proof give a fact by arithmetic at each step?",
   "spec": [
     "logic.fn.total.prop",
-    "logic.prop.match.parts"
+    "logic.prop.match.parts",
+    "logic.prop.match"
   ],
   "rfc": "0070",
   "entry": "app",

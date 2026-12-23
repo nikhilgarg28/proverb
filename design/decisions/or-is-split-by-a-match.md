@@ -5,5 +5,5 @@
 - **Rules or area:** logic.prop.or
 - **Source:** project thread "Brainstorm compiler verification", 2026-12-23 08:06Z
 - **Serves:** —
-- **Recorded in:** RFC 0070 (proposed), PR #208
+- **Recorded in:** RFC 0070
 - **Audit:** —

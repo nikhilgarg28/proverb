@@ -2,7 +2,8 @@
   "question": "Is a lemma by recursion on a self-reference part of a matched proof structural?",
   "spec": [
     "logic.prop.match.parts",
-    "logic.fn.total.prop"
+    "logic.fn.total.prop",
+    "logic.fn.total"
   ],
   "rfc": "0070",
   "entry": "app",

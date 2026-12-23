@@ -2,7 +2,9 @@
   "question": "May a later part use the proof of an earlier part, named in the condition?",
   "spec": [
     "logic.prop.decl.parts",
-    "logic.prop.match.parts"
+    "logic.prop.match.parts",
+    "syntax.pattern",
+    "ops.pat.bind"
   ],
   "rfc": "0070",
   "entry": "app",
