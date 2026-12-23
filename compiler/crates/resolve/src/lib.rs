@@ -34,8 +34,8 @@ pub use package::{
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
+use proverb_syntax::hash::FastSet;
 use proverb_syntax::{Diagnostic, Parsed, Span};
-use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -58,7 +58,7 @@ pub struct FileNames {
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,
-    block_traits: Vec<(Span, HashSet<ItemId>)>,
+    block_traits: Vec<(Span, FastSet<ItemId>)>,
     signature_uses: Vec<exposure::SignatureUse>,
     public_impls: Vec<exposure::Implementation>,
     foreign_methods: Vec<u32>,
@@ -589,7 +589,7 @@ impl Resolved {
         &self,
         file: FileId,
         within: Span,
-        mut visit: impl FnMut(Option<Span>, &HashSet<ItemId>),
+        mut visit: impl FnMut(Option<Span>, &FastSet<ItemId>),
     ) {
         let module = self.world.file(file).module;
         if let Some(traits) = self.world.imports.method_traits.get(&module) {
@@ -603,7 +603,7 @@ impl Resolved {
     }
 
     /// The traits a module's own imports bring into scope for methods.
-    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+    pub fn module_traits(&self, module: ModuleId) -> Option<&FastSet<ItemId>> {
         self.world.imports.method_traits.get(&module)
     }
 

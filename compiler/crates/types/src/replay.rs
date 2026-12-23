@@ -1217,7 +1217,7 @@ impl Revisions {
                     span.end as i64 - root as i64,
                 )
             });
-            let identities = |traits: &std::collections::HashSet<ItemId>| {
+            let identities = |traits: &proverb_syntax::hash::FastSet<ItemId>| {
                 let mut all: Vec<_> = traits
                     .iter()
                     .map(|&id| self.identities.item(world, id))

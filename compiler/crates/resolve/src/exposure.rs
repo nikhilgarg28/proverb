@@ -1,8 +1,9 @@
 //! Dependency exposure through declarations of a library and published C APIs.
 
 use crate::{FileId, FileNames, ItemId, PackageId, Vis, World, codes};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Span};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Owner {
@@ -36,7 +37,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
     if !world.has_manifests() {
         return;
     }
-    let mut by_owner = HashMap::<Owner, Vec<(FileId, SignatureUse)>>::new();
+    let mut by_owner = FastMap::<Owner, Vec<(FileId, SignatureUse)>>::default();
     let mut implementations = Vec::new();
     let mut foreign = VecDeque::new();
     for (index, names) in files.iter_mut().enumerate() {
@@ -78,8 +79,8 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
         }
     }
 
-    let mut waiting = HashMap::<ItemId, Vec<usize>>::new();
-    let mut by_impl = HashMap::new();
+    let mut waiting = FastMap::<ItemId, Vec<usize>>::default();
+    let mut by_impl = FastMap::default();
     let mut remaining = Vec::new();
     for (index, implementation) in implementations.iter().enumerate() {
         by_impl.insert(implementation.owner, implementation);
@@ -92,9 +93,9 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
         }
     }
 
-    let mut authorization = HashMap::new();
-    let mut reported = HashSet::new();
-    let mut seen = HashSet::new();
+    let mut authorization = FastMap::default();
+    let mut reported = FastSet::default();
+    let mut seen = FastSet::default();
     while let Some((origin, kind, owner)) = foreign.pop_front() {
         if !seen.insert((origin, owner)) {
             continue;
@@ -121,7 +122,7 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
             }
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     while let Some(owner) = surface.pop_front() {
         if !seen.insert(owner) {
             continue;

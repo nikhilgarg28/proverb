@@ -5,9 +5,8 @@
 
 use crate::names;
 use crate::resolve::Def;
-use proverb_syntax::hash::FastMap;
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Kind, Node, Parsed, Span};
-use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PackageId(pub u32);
@@ -276,7 +275,7 @@ impl PackageSource {
                 Some(i) => i,
                 None => {
                     packages.push(PackageSource {
-                        layout: Layout::Fixture(HashMap::new()),
+                        layout: Layout::Fixture(Default::default()),
                         name: package.to_string(),
                         standard: false,
                         shown_under: package.to_string(),
@@ -369,43 +368,43 @@ pub struct World {
     crate_edges: Vec<Option<crate::CrateEdges>>,
     pub(crate) imports: crate::imports::ImportIndex,
     /// Organized module declarations carry visibility at their parent binding.
-    pub organized_modules: HashMap<ModuleId, Vis>,
+    pub organized_modules: FastMap<ModuleId, Vis>,
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
     pub items: crate::positions::Items,
     /// every item of every module, by name: for the help that says which
     /// module declares a name that was not found
-    pub by_name: HashMap<String, Vec<ItemId>>,
+    pub by_name: FastMap<String, Vec<ItemId>>,
     /// the package the compiler loaded as the standard library (`mod.std`)
     pub std: Option<PackageId>,
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
     #[serde(skip)]
-    pub prelude: HashMap<&'static str, Def>,
+    pub prelude: FastMap<&'static str, Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
-    pub lang: HashMap<String, ItemId>,
+    pub lang: FastMap<String, ItemId>,
     /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
     /// file that holds each block's items.
-    pub spec_blocks: HashMap<FileId, SpecBlockAt>,
+    pub spec_blocks: FastMap<FileId, SpecBlockAt>,
     /// For each open function or struct of a spec that its implementation
     /// completes, the spec's declaration (`mod.spec.restate`,
     /// `mod.spec.fields`). The item itself is the implementation's copy: the
     /// merged module has one declaration, with the spec's visibility.
-    pub spec_declarations: HashMap<ItemId, (FileId, u32)>,
+    pub spec_declarations: FastMap<ItemId, (FileId, u32)>,
     /// Each node of an implementation that completes one of a spec, the
     /// spec's node: the copy of an open item and its listed fields. Its
     /// visibility is the spec's (`mod.spec`).
-    pub completions: HashMap<(FileId, u32), (FileId, u32)>,
+    pub completions: FastMap<(FileId, u32), (FileId, u32)>,
     /// The spec's nodes of `spec_declarations`: open declarations that an
     /// implementation completes.
-    pub completed: HashSet<(FileId, u32)>,
+    pub completed: FastSet<(FileId, u32)>,
     /// The file that declares each organized module's file, and where it
     /// writes the module's name, by file; none for a crate root.
-    pub declared_in: HashMap<FileId, (FileId, Span)>,
+    pub declared_in: FastMap<FileId, (FileId, Span)>,
     /// An implementation's declaration whose name the spec declares
     /// complete, or another kind: written again (`mod.spec.final`). It is
     /// not a name of the module.
@@ -514,7 +513,7 @@ impl World {
             return true;
         }
         let mut pending = vec![from];
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         while let Some(id) = pending.pop() {
             if id == to {
                 return true;
@@ -547,7 +546,7 @@ impl World {
         to: PackageId,
     ) -> Option<Vec<(PackageId, &str, bool)>> {
         let mut queue = std::collections::VecDeque::from([from]);
-        let mut previous = HashMap::new();
+        let mut previous = FastMap::default();
         while let Some(source) = queue.pop_front() {
             if source == to {
                 let mut path = Vec::new();
@@ -750,8 +749,8 @@ impl World {
     }
 
     /// The declarations of `std` marked as language items, by name.
-    fn find_lang_items(&self) -> HashMap<String, ItemId> {
-        let mut lang = HashMap::new();
+    fn find_lang_items(&self) -> FastMap<String, ItemId> {
+        let mut lang = FastMap::default();
         for (i, item) in self.items.iter().enumerate() {
             if !self.in_std(item.module) {
                 continue;
@@ -840,11 +839,11 @@ impl World {
     /// A name of a module of `std` that is declared with no source: by
     /// rule (`mod.std.builtin`), or provisionally.
     pub fn std_by_rule(&self, module: ModuleId, name: &str) -> Option<Def> {
-        type Rules = HashMap<(&'static str, &'static str), Def>;
+        type Rules = FastMap<(&'static str, &'static str), Def>;
         static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
         let m = self.std_module_name(module)?;
         let rules = RULES.get_or_init(|| {
-            let mut rules = HashMap::new();
+            let mut rules = FastMap::default();
             for (index, &(name, module, _)) in names::BUILTIN.iter().enumerate() {
                 rules
                     .entry((module, name))
@@ -864,8 +863,8 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    pub(crate) fn find_prelude(&self) -> HashMap<&'static str, Def> {
-        let mut found = HashMap::new();
+    pub(crate) fn find_prelude(&self) -> FastMap<&'static str, Def> {
+        let mut found = FastMap::default();
         for &(name, module) in names::PRELUDE {
             let Some(m) = self.std_module(module) else {
                 continue;

@@ -13,8 +13,8 @@ use crate::imports::{BlockImports, Lookup};
 use crate::names::{self, BUILTIN, PLANNED, Standing};
 use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_of};
 use crate::{File, FileNames};
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -279,10 +279,10 @@ struct R<'w> {
     organized: bool,
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
-    block_traits: Vec<(Span, HashSet<ItemId>)>,
+    block_traits: Vec<(Span, FastSet<ItemId>)>,
     // These namespaces come from each declaration and its file's imports.
-    argument_spaces: HashMap<ItemId, Rc<[bool]>>,
-    qualified_argument_spaces: HashMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
+    argument_spaces: FastMap<ItemId, Rc<[bool]>>,
+    qualified_argument_spaces: FastMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -641,8 +641,8 @@ impl<'w> R<'w> {
             imports: Vec::new(),
             blocks: Vec::new(),
             block_traits: Vec::new(),
-            argument_spaces: HashMap::new(),
-            qualified_argument_spaces: HashMap::new(),
+            argument_spaces: FastMap::default(),
+            qualified_argument_spaces: FastMap::default(),
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),

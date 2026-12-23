@@ -1,10 +1,9 @@
 //! Import bindings for explicit modules, resolved before item bodies.
 
 use crate::{Def, FileId, ItemId, ItemKind, ModuleId, Use, Vis, World, codes};
-use proverb_syntax::hash::FastMap;
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Span};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 enum Audience {
@@ -332,13 +331,13 @@ pub(crate) struct ImportIndex {
     /// the module-level globs, each an error once the names its module
     /// uses are known
     pub(crate) globs: Vec<Glob>,
-    pub(crate) method_traits: HashMap<ModuleId, HashSet<ItemId>>,
+    pub(crate) method_traits: FastMap<ModuleId, FastSet<ItemId>>,
     /// In a module with a spec, the traits of `method_traits` that only
     /// imports written inside an implementation bind: no candidates for
     /// member lookup in the spec (`mod.spec.closed`, RFC 0051)
-    pub(crate) implementation_traits: HashMap<ModuleId, HashSet<ItemId>>,
-    pub(crate) public_items: HashSet<ItemId>,
-    pub(crate) public_modules: HashSet<ModuleId>,
+    pub(crate) implementation_traits: FastMap<ModuleId, FastSet<ItemId>>,
+    pub(crate) public_items: FastSet<ItemId>,
+    pub(crate) public_modules: FastSet<ModuleId>,
     /// each module-level entry that can go unused, by leaf (U1)
     pub(crate) notes: Vec<Option<ImportNote>>,
     /// the module-level entries another import's path read, by leaf
@@ -1253,13 +1252,13 @@ impl ImportIndex {
                 };
                 // per trait: how many bindings bind it, and how many of
                 // those are written inside an implementation
-                let mut counts: HashMap<ItemId, (usize, usize)> = HashMap::new();
+                let mut counts: FastMap<ItemId, (usize, usize)> = FastMap::default();
                 for &(leaf, t) in &bound {
                     let c = counts.entry(t).or_default();
                     c.0 += 1;
                     c.1 += usize::from(inside(leaf));
                 }
-                let hidden: HashSet<ItemId> = counts
+                let hidden: FastSet<ItemId> = counts
                     .into_iter()
                     .filter(|(_, (all, inside))| all == inside)
                     .map(|(t, _)| t)
@@ -1287,7 +1286,7 @@ impl ImportIndex {
                 pending.push(crate_.root);
             }
         }
-        let mut reported = HashSet::new();
+        let mut reported = FastSet::default();
         while let Some(module) = pending.pop() {
             if !self.public_modules.insert(module) {
                 continue;
@@ -1444,7 +1443,7 @@ impl BlockImports {
         &self,
         world: &World,
         nested: &[(&str, crate::Local)],
-    ) -> HashSet<ItemId> {
+    ) -> FastSet<ItemId> {
         self.names
             .keys()
             .filter(|name| {
