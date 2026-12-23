@@ -9059,7 +9059,8 @@ fn typed_record_footprints_cover_both_overlap_directions_and_zero_sized_cells() 
     w.write("empty/lib.prvb", "");
     let std = w.0.join("empty");
     let std = std.to_str().unwrap();
-    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, take, take_fits, store, store_fits, fits, multiple, offset_multiple, block_aligned, block_alignment, block_factor, store_hits, distinct_cells, cell_at, record_width, rec_of};
+    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, take, take_fits, store, store_fits, store_clearable, clearable, clearable_record, Rec, fits, multiple, offset_multiple, block_aligned, block_alignment, block_factor, store_hits, distinct_cells, cell_at, record_width, rec_of};
+use foundation::option::Option;
 use foundation::mem::layout_size;
 
 logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
@@ -9084,6 +9085,15 @@ logic fn checked_store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, out: M
     h: @(store(m, a, v, cp, out))) -> @(fits<Snap<T>>(m, a))
 {
     store_fits(m, a, v, cp, out, h)
+}
+
+logic fn cannot_erase_linear<T: ?Discard>(m: Mem, a: Loc, b: Loc, v: Snap<T>, cp: bool, out: Mem, old: Rec,
+    write: @(store(m, a, v, cp, out)), prior: @((m.recs)(b) === Option::Some(old)),
+    hit: @(store_hits(a, layout_size<T>(), b, old.width) === true))
+    -> @(old.copyable === true)
+{
+    let safe: @(clearable(m, a, layout_size<T>())) = store_clearable(m, a, v, cp, out, write);
+    clearable_record(m, a, layout_size<T>(), b, old, safe, prior, hit)
 }
 
 logic fn stride<T: ?Discard>(i: Nat)

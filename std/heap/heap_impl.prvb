@@ -3124,6 +3124,326 @@ impl CellSides {
     }
 }
 
+// A frame can hide the allocation receipt while leaving a cell usable.
+// The stride must still agree across the visible parts and every record
+// in the block. Only Heap requires a regular carve.
+logic fn on_stride(l: Loc, stride: Nat, width: Nat) -> Prop {
+    width === stride && l === cell_at(l.addr().blk, stride, l.cell())
+}
+
+logic fn part_stride(stride: Nat, l: Loc, p: CellPart) -> Prop {
+    match p {
+        CellPart::Nothing => true === true,
+        CellPart::Whole(sz, _al, _s) => on_stride(l, stride, sz),
+        CellPart::Bad => true === false,
+    }
+}
+
+logic fn cell_stride(stride: Nat, l: Loc, p: CellSides) -> Prop {
+    part_stride(stride, l, p.left) && part_stride(stride, l, p.right)
+}
+
+logic fn regular(recs: Loc -> Option<Rec>, cells: Loc -> CellSides, i: Nat, stride: Nat) -> Prop {
+    forall |l: Loc| l.addr().blk === i ==>
+        cell_stride(stride, l, cells(l)) &&
+        (forall |r: Rec| recs(l) === Option::Some(r) ==> on_stride(l, stride, r.width))
+}
+
+logic fn coherent(recs: Loc -> Option<Rec>, cells: Loc -> CellSides) -> Prop {
+    forall |i: Nat| (forall |stride: Nat| regular(recs, cells, i, stride) ==> true === false) ==> true === false
+}
+
+impl CellSides {
+    logic fn stride_empty(stride: Nat, l: Loc) -> @(cell_stride(stride, l, CellSides::nothing())) {
+        rewrite cell_stride(stride, l, CellSides::nothing()) => unfold!(cell_stride(stride, l, CellSides::nothing()));
+        rewrite CellSides::nothing() => unfold!(CellSides::nothing());
+        rewrite CellPart::empty() => CellPart::Nothing by CellPart::empty_is();
+        rewrite part_stride(stride, l, CellPart::Nothing) => unfold!(part_stride(stride, l, CellPart::Nothing));
+        _
+    }
+
+    logic fn stride_whole(stride: Nat, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
+        h: @(on_stride(l, stride, sz))) -> @(cell_stride(stride, l, CellSides::whole(sz, al, r)))
+    {
+        rewrite cell_stride(stride, l, CellSides::whole(sz, al, r)) => unfold!(cell_stride(stride, l, CellSides::whole(sz, al, r)));
+        rewrite CellSides::whole(sz, al, r) => unfold!(CellSides::whole(sz, al, r));
+        rewrite part_stride(stride, l, CellPart::Whole(sz, al, r)) => on_stride(l, stride, sz)
+            by prove!(part_stride(stride, l, CellPart::Whole(sz, al, r)) === unfold!(part_stride(stride, l, CellPart::Whole(sz, al, r))));
+        _
+    }
+
+    logic fn whole_stride(stride: Nat, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
+        h: @(cell_stride(stride, l, CellSides::whole(sz, al, r)))) -> @(on_stride(l, stride, sz))
+    {
+        rewrite cell_stride(stride, l, CellSides::whole(sz, al, r)) => unfold!(cell_stride(stride, l, CellSides::whole(sz, al, r)));
+        rewrite CellSides::whole(sz, al, r) => unfold!(CellSides::whole(sz, al, r));
+        rewrite part_stride(stride, l, CellPart::Whole(sz, al, r)) => on_stride(l, stride, sz)
+            by prove!(part_stride(stride, l, CellPart::Whole(sz, al, r)) === unfold!(part_stride(stride, l, CellPart::Whole(sz, al, r))));
+        _
+    }
+}
+logic fn present(r: Option<Rec>) -> bool {
+    match r { Option::None => false, Option::Some(_) => true }
+}
+
+logic fn rec_clash(r: Rec, v: Option<Rec>, none: @(v === Option::None), some: @(v === Option::Some(r)))
+    -> @(true === false)
+{
+    let p: @(present(v) === true) = {
+        rewrite v => Option::Some(r) by some;
+        rewrite present(Option::Some(r)) => unfold!(present(Option::Some(r)));
+        _
+    };
+    rewrite v => Option::None by none;
+    rewrite present(Option::None) => false by prove!(present(Option::None) === unfold!(present(Option::None)));
+    _
+}
+logic fn coherent_empty(recs: Loc -> Option<Rec>, cells: Loc -> CellSides,
+    empty: @(forall |l: Loc| cells(l) === CellSides::nothing()),
+    none: @(forall |l: Loc| recs(l) === Option::None))
+    -> @(coherent(recs, cells))
+{
+    rewrite coherent(recs, cells) => unfold!(coherent(recs, cells));
+    |i: Nat| |absent: @(forall |stride: Nat| regular(recs, cells, i, stride) ==> true === false)| {
+        let base: @(regular(recs, cells, i, 0)) = {
+            rewrite regular(recs, cells, i, 0) => unfold!(regular(recs, cells, i, 0));
+            |l: Loc| |at: @(l.addr().blk === i)| {
+                rewrite cells(l) => CellSides::nothing() by empty(l);
+                let c: @(cell_stride(0, l, CellSides::nothing())) = CellSides::stride_empty(0, l);
+                let n: @(forall |r: Rec| recs(l) === Option::Some(r) ==> on_stride(l, 0, r.width)) =
+                    |r: Rec| |e: @(recs(l) === Option::Some(r))| {
+                        let other: @(recs(l) === Option::None) = none(l);
+                        { let impossible: @(true === false) = rec_clash(r, recs(l), other, e); unreachable(_) }
+                    };
+                _
+            }
+        };
+        let all: @(forall |stride: Nat| regular(recs, cells, i, stride) ==> true === false) = absent;
+        let no: @(regular(recs, cells, i, 0) ==> true === false) = all(0);
+        no(base)
+    }
+}
+logic fn coherent_map(old: Loc -> Option<Rec>, x: Loc -> CellSides,
+    updated: Loc -> Option<Rec>, y: Loc -> CellSides,
+    known: @(coherent(old, x)),
+    step: @(forall |i: Nat| forall |s: Nat| regular(old, x, i, s) ==> regular(updated, y, i, s)))
+    -> @(coherent(updated, y))
+{
+    rewrite coherent(old, x) => unfold!(coherent(old, x));
+    let prior: @(forall |i: Nat| (forall |s: Nat| regular(old, x, i, s) ==> true === false) ==> true === false) = known;
+    rewrite coherent(updated, y) => unfold!(coherent(updated, y));
+    |i: Nat| |absent: @(forall |t: Nat| regular(updated, y, i, t) ==> true === false)| {
+        let has: @((forall |s: Nat| regular(old, x, i, s) ==> true === false) ==> true === false) = prior(i);
+        let never: @(forall |s: Nat| regular(old, x, i, s) ==> true === false) = |s: Nat| |h: @(regular(old, x, i, s))| {
+            let after: @(regular(updated, y, i, s)) = step(i)(s)(h);
+            let all: @(forall |t: Nat| regular(updated, y, i, t) ==> true === false) = absent;
+            let no: @(regular(updated, y, i, s) ==> true === false) = all(s);
+            no(after)
+        };
+        has(never)
+    }
+}
+logic fn coherent_miss(recs: Loc -> Option<Rec>, cells: Loc -> CellSides,
+    a: Loc, sz: Nat, al: Nat, b: Loc, r: Rec,
+    h: @(coherent(recs, cells)), at: @(cells(a) === CellSides::whole(sz, al, Option::None)),
+    vacant: @(recs(a) === Option::None), other: @(recs(b) === Option::Some(r)))
+    -> @(store_hits(a, sz, b, r.width) === false)
+{
+    if decide!(a.addr().blk === b.addr().blk) {
+        let first: @(a.addr().blk === b.addr().blk) = _;
+        let different: @(a !== b) = |e: @(a === b)| {
+            let n: @(recs(a) === Option::None) = vacant;
+            rewrite a => b by e;
+            { let impossible: @(true === false) = rec_clash(r, recs(b), _, other); unreachable(_) }
+        };
+        if store_hits(a, sz, b, r.width) {
+            rewrite coherent(recs, cells) => unfold!(coherent(recs, cells));
+            let prior: @(forall |i: Nat| (forall |s: Nat| regular(recs, cells, i, s) ==> true === false) ==> true === false) = h;
+            let has: @((forall |s: Nat| regular(recs, cells, b.addr().blk, s) ==> true === false) ==> true === false) = prior(b.addr().blk);
+            let never: @(forall |s: Nat| regular(recs, cells, b.addr().blk, s) ==> true === false) =
+                |s: Nat| |g: @(regular(recs, cells, b.addr().blk, s))| {
+                    rewrite regular(recs, cells, b.addr().blk, s) => unfold!(regular(recs, cells, b.addr().blk, s));
+                    let all: @(forall |l: Loc| l.addr().blk === b.addr().blk ==>
+                        cell_stride(s, l, cells(l)) &&
+                        (forall |v: Rec| recs(l) === Option::Some(v) ==> on_stride(l, s, v.width))) = g;
+                    let ca: @(cell_stride(s, a, cells(a)) && (forall |v: Rec| recs(a) === Option::Some(v) ==> on_stride(a, s, v.width))) = all(a)(first);
+                    let cb: @(cell_stride(s, b, cells(b)) && (forall |v: Rec| recs(b) === Option::Some(v) ==> on_stride(b, s, v.width))) = all(b)(prove!(b.addr().blk === b.addr().blk));
+                    let rb: @(forall |v: Rec| recs(b) === Option::Some(v) ==> on_stride(b, s, v.width)) = _;
+                    let right: @(on_stride(b, s, r.width)) = rb(r)(other);
+                    rewrite cells(a) => CellSides::whole(sz, al, Option::None) by at;
+                    let left: @(on_stride(a, s, sz)) = CellSides::whole_stride(s, a, sz, al, Option::None, _);
+                    rewrite on_stride(a, s, sz) => unfold!(on_stride(a, s, sz));
+                    rewrite on_stride(b, s, r.width) => unfold!(on_stride(b, s, r.width));
+                    let size: @(sz === s) = _;
+                    let hit: @(store_hits(a, sz, b, r.width) === true) = _;
+                    rewrite sz => s by size;
+                    let clear: @(store_hits(a, s, b, r.width) === false) = neighbors(a, s, b, r.width, _, _, _, different);
+                    unreachable(_)
+                };
+            { let impossible: @(true === false) = has(never); unreachable(_) }
+        } else { _ }
+    } else {
+        misses_block(a, sz, b, r.width, _)
+    }
+}
+// Transfer coherence when the new stake only forgets pieces and records.
+logic fn coherent_weaken(old: Loc -> Option<Rec>, x: Loc -> CellSides,
+    updated: Loc -> Option<Rec>, y: Loc -> CellSides, known: @(coherent(old, x)),
+    keep: @(forall |l: Loc| forall |r: Rec| updated(l) === Option::Some(r) ==> old(l) === Option::Some(r)),
+    sub: @(forall |l: Loc| forall |s: Nat| cell_stride(s, l, x(l)) ==> cell_stride(s, l, y(l))))
+    -> @(coherent(updated, y))
+{
+    coherent_map(old, x, updated, y, known, |i: Nat| |s: Nat| |h: @(regular(old, x, i, s))| {
+        let reg: @(regular(old, x, i, s)) = h;
+        rewrite regular(old, x, i, s) => unfold!(regular(old, x, i, s));
+        let pre: @(forall |l: Loc| l.addr().blk === i ==> cell_stride(s, l, x(l)) &&
+            (forall |r: Rec| old(l) === Option::Some(r) ==> on_stride(l, s, r.width))) = reg;
+        rewrite regular(updated, y, i, s) => unfold!(regular(updated, y, i, s));
+        |l: Loc| |blk: @(l.addr().blk === i)| {
+            let prior: @(cell_stride(s, l, x(l)) &&
+                (forall |r: Rec| old(l) === Option::Some(r) ==> on_stride(l, s, r.width))) = pre(l)(blk);
+            let cell: @(cell_stride(s, l, y(l))) = sub(l)(s)(_);
+            let before: @(forall |r: Rec| old(l) === Option::Some(r) ==> on_stride(l, s, r.width)) = _;
+            let after: @(forall |r: Rec| updated(l) === Option::Some(r) ==> on_stride(l, s, r.width)) =
+                |r: Rec| |e: @(updated(l) === Option::Some(r))| before(r)(keep(l)(r)(e));
+            _
+        }
+    })
+}
+// A take removes a record. A store installs a record of exactly the
+// cell's width. Both preserve the stride for permissions in the frame.
+logic fn coherent_swap(old: Loc -> Option<Rec>, x: Loc -> CellSides,
+    updated: Loc -> Option<Rec>, y: Loc -> CellSides, a: Loc, sz: Nat, al: Nat,
+    from: Option<Rec>, to: Option<Rec>, known: @(coherent(old, x)),
+    before: @(x(a) === CellSides::whole(sz, al, from)),
+    after: @(y(a) === CellSides::whole(sz, al, to)),
+    keep: @(forall |l: Loc| same(a, l) === false ==> updated(l) === old(l)),
+    frame: @(forall |l: Loc| same(a, l) === false ==> y(l) === x(l)),
+    width: @(forall |r: Rec| updated(a) === Option::Some(r) ==> r.width === sz))
+    -> @(coherent(updated, y))
+{
+    coherent_map(old, x, updated, y, known, |i: Nat| |s: Nat| |h: @(regular(old, x, i, s))| {
+        let reg: @(regular(old, x, i, s)) = h;
+        rewrite regular(old, x, i, s) => unfold!(regular(old, x, i, s));
+        let pre: @(forall |l: Loc| l.addr().blk === i ==> cell_stride(s, l, x(l)) &&
+            (forall |r: Rec| old(l) === Option::Some(r) ==> on_stride(l, s, r.width))) = reg;
+        rewrite regular(updated, y, i, s) => unfold!(regular(updated, y, i, s));
+        |l: Loc| |blk: @(l.addr().blk === i)| {
+            let prior: @(cell_stride(s, l, x(l)) &&
+                (forall |r: Rec| old(l) === Option::Some(r) ==> on_stride(l, s, r.width))) = pre(l)(blk);
+            if same(a, l) {
+                rewrite l => a by flip(a, l, same_eq(a, l, _));
+                rewrite x(a) => CellSides::whole(sz, al, from) by before;
+                rewrite y(a) => CellSides::whole(sz, al, to) by after;
+                let pos: @(on_stride(a, s, sz)) = CellSides::whole_stride(s, a, sz, al, from, _);
+                let cell: @(cell_stride(s, a, CellSides::whole(sz, al, to))) = CellSides::stride_whole(s, a, sz, al, to, pos);
+                let rec: @(forall |r: Rec| updated(a) === Option::Some(r) ==> on_stride(a, s, r.width)) =
+                    |r: Rec| |e: @(updated(a) === Option::Some(r))| {
+                        rewrite r.width => sz by width(r)(e);
+                        pos
+                    };
+                _
+            } else {
+                let d: @(same(a, l) === false) = _;
+                rewrite y(l) => x(l) by frame(l)(d);
+                rewrite updated(l) => old(l) by keep(l)(d);
+                prior
+            }
+        }
+    })
+}
+// Recarving an empty block can change that block's stride. All other
+// blocks keep the same witness, even when their receipts are elsewhere.
+logic fn coherent_carve(recs: Loc -> Option<Rec>, x: Loc -> CellSides, y: Loc -> CellSides,
+    i: Nat, sz: Nat, al: Nat, count: Nat, h: @(coherent(recs, x)),
+    raw: @(forall |l: Loc| l.addr().blk === i ==> no_rec(recs, l) && x(l) === CellSides::nothing()),
+    inside: @(forall |l: Loc| carved(l, i, sz, count) ==> y(l) === CellSides::whole(sz, al, Option::None)),
+    outside: @(forall |l: Loc| !carved(l, i, sz, count) ==> y(l) === x(l)))
+    -> @(coherent(recs, y))
+{
+    rewrite coherent(recs, x) => unfold!(coherent(recs, x));
+    let prior: @(forall |j: Nat| (forall |s: Nat| regular(recs, x, j, s) ==> true === false) ==> true === false) = h;
+    rewrite coherent(recs, y) => unfold!(coherent(recs, y));
+    |j: Nat| |absent: @(forall |s: Nat| regular(recs, y, j, s) ==> true === false)| {
+        let all: @(forall |s: Nat| regular(recs, y, j, s) ==> true === false) = absent;
+        if decide!(j === i) {
+            let no: @(regular(recs, y, j, sz) ==> true === false) = all(sz);
+            rewrite j => i;
+            let yes: @(regular(recs, y, i, sz)) = {
+                rewrite regular(recs, y, i, sz) => unfold!(regular(recs, y, i, sz));
+                |l: Loc| |here: @(l.addr().blk === i)| {
+                    let pair: @(no_rec(recs, l) && x(l) === CellSides::nothing()) = raw(l)(here);
+                    rewrite no_rec(recs, l) => unfold!(no_rec(recs, l));
+                    let nr: @(forall |r: Rec| recs(l) === Option::Some(r) ==> on_stride(l, sz, r.width)) =
+                        |r: Rec| |e: @(recs(l) === Option::Some(r))| { let impossible: @(true === false) = rec_clash(r, recs(l), _, e); unreachable(_) };
+                    let ok: @(cell_stride(sz, l, y(l))) = {
+                        let spec = in_run_spec(l, i, sz, count);
+                        if in_run(l, i, sz, count) {
+                            let t: @(carved(l, i, sz, count)) = _;
+                            rewrite y(l) => CellSides::whole(sz, al, Option::None) by inside(l)(t);
+                            rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
+                            let pos: @(on_stride(l, sz, sz)) = {
+                                rewrite on_stride(l, sz, sz) => unfold!(on_stride(l, sz, sz));
+                                rewrite l.addr().blk => i by here;
+                                _
+                            };
+                            CellSides::stride_whole(sz, l, sz, al, Option::None, pos)
+                        } else {
+                            rewrite y(l) => x(l) by outside(l)(_);
+                            rewrite x(l) => CellSides::nothing();
+                            CellSides::stride_empty(sz, l)
+                        }
+                    };
+                    _
+                }
+            };
+            no(yes)
+        } else {
+            let has: @((forall |s: Nat| regular(recs, x, j, s) ==> true === false) ==> true === false) = prior(j);
+            let never: @(forall |s: Nat| regular(recs, x, j, s) ==> true === false) = |s: Nat| |g: @(regular(recs, x, j, s))| {
+                let prev: @(regular(recs, x, j, s)) = g;
+                rewrite regular(recs, x, j, s) => unfold!(regular(recs, x, j, s));
+                let pre: @(forall |l: Loc| l.addr().blk === j ==> cell_stride(s, l, x(l)) &&
+                    (forall |r: Rec| recs(l) === Option::Some(r) ==> on_stride(l, s, r.width))) = prev;
+                let yes: @(regular(recs, y, j, s)) = {
+                    rewrite regular(recs, y, j, s) => unfold!(regular(recs, y, j, s));
+                    |l: Loc| |here: @(l.addr().blk === j)| {
+                        let out: @(!carved(l, i, sz, count)) = |c: @(carved(l, i, sz, count))| {
+                            let tgt = carved_block(l, i, sz, count, c);
+                            unreachable(_)
+                        };
+                        rewrite y(l) => x(l) by outside(l)(out);
+                        pre(l)(here)
+                    }
+                };
+                let no: @(regular(recs, y, j, s) ==> true === false) = all(s);
+                no(yes)
+            };
+            has(never)
+        }
+    }
+}
+logic fn no_width(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === false) {
+    rec_clash(r, Option::None, _, e)
+}
+
+logic fn maybe_width(v: Option<Rec>) -> Nat {
+    match v {
+        Option::None => 0,
+        Option::Some(r) => r.width,
+    }
+}
+
+logic fn some_width(x: Rec, y: Rec, e: @(Option::Some(x) === Option::Some(y))) -> @(y.width === x.width) {
+    let w: @(maybe_width(Option::Some(x)) === maybe_width(Option::Some(y))) = {
+        rewrite Option::Some(x) => Option::Some(y) by e;
+        _
+    };
+    rewrite maybe_width(Option::Some(x)) => x.width by prove!(maybe_width(Option::Some(x)) === unfold!(maybe_width(Option::Some(x))));
+    rewrite maybe_width(Option::Some(y)) => y.width by prove!(maybe_width(Option::Some(y)) === unfold!(maybe_width(Option::Some(y))));
+    _
+}
+
 // The Heap's books: a valid stake; no record outside its blocks; every
 // block token and cell part true of memory.
 logic fn hbooks(v: View, x: HeapStake) -> Prop {
@@ -3131,6 +3451,7 @@ logic fn hbooks(v: View, x: HeapStake) -> Prop {
     && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l))
     && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k)))
     && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))
+    && coherent(v.recs, x.cell)
 }
 
 impl CellPart {
@@ -3275,6 +3596,57 @@ impl CellSides {
     }
 }
 
+impl CellPart {
+    // Dropping a side preserves the shared stride.
+    logic fn drop_stride(stride: Nat, l: Loc, a: CellPart, b: CellPart) -> @(part_stride(stride, l, <CellPart as Charter>::join(a, b)) ==> part_stride(stride, l, a)) {
+        match a {
+            CellPart::Nothing => |h: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Nothing, b)))| {
+                rewrite part_stride(stride, l, CellPart::Nothing) => (true === true) by prove!(part_stride(stride, l, CellPart::Nothing) === unfold!(part_stride(stride, l, CellPart::Nothing)));
+                _
+            },
+            CellPart::Whole(sz, al, s) => match b {
+                CellPart::Nothing => |h: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing)))| {
+                    let k: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) => CellPart::Whole(sz, al, s) by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Nothing)));
+                    k
+                },
+                CellPart::Whole(sz2, al2, s2) => |h: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2))))| {
+                    let k: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2)) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Whole(sz2, al2, s2))));
+                    rewrite part_stride(stride, l, CellPart::Bad) => (true === false) by prove!(part_stride(stride, l, CellPart::Bad) === unfold!(part_stride(stride, l, CellPart::Bad)));
+                    unreachable(_)
+                },
+                CellPart::Bad => |h: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad)))| {
+                    let k: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad))) = h;
+                    rewrite <CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad) === unfold!(<CellPart as Charter>::join(CellPart::Whole(sz, al, s), CellPart::Bad)));
+                    rewrite part_stride(stride, l, CellPart::Bad) => (true === false) by prove!(part_stride(stride, l, CellPart::Bad) === unfold!(part_stride(stride, l, CellPart::Bad)));
+                    unreachable(_)
+                },
+            },
+            CellPart::Bad => |h: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Bad, b)))| {
+                let k: @(part_stride(stride, l, <CellPart as Charter>::join(CellPart::Bad, b))) = h;
+                rewrite <CellPart as Charter>::join(CellPart::Bad, b) => CellPart::Bad by prove!(<CellPart as Charter>::join(CellPart::Bad, b) === unfold!(<CellPart as Charter>::join(CellPart::Bad, b)));
+                rewrite part_stride(stride, l, CellPart::Bad) => (true === false) by prove!(part_stride(stride, l, CellPart::Bad) === unfold!(part_stride(stride, l, CellPart::Bad)));
+                unreachable(_)
+            },
+        }
+    }
+}
+
+impl CellSides {
+    logic fn drop_stride(stride: Nat, l: Loc, a: CellSides, b: CellSides) -> @(cell_stride(stride, l, Self::join(a, b)) ==> cell_stride(stride, l, a)) {
+        |h: @(cell_stride(stride, l, Self::join(a, b)))| {
+            let known: @(cell_stride(stride, l, Self::join(a, b))) = h;
+            rewrite cell_stride(stride, l, a) => unfold!(cell_stride(stride, l, a));
+            rewrite cell_stride(stride, l, Self::join(a, b)) => unfold!(cell_stride(stride, l, Self::join(a, b)));
+            rewrite Self::join(a, b) => unfold!(Self::join(a, b));
+            let left: @(part_stride(stride, l, a.left)) = CellPart::drop_stride(stride, l, a.left, b.left)(_);
+            let right: @(part_stride(stride, l, a.right)) = CellPart::drop_stride(stride, l, a.right, b.right)(_);
+            _
+        }
+    }
+}
+
 impl BlkPart {
     // What a joined block part says of memory, its first part says too.
     logic fn drop_ok(v: View, xc: Loc -> CellSides, jc: Loc -> CellSides, i: Nat, a: BlkPart, b: BlkPart, hc: @(forall |l: Loc| jc(l) === CellSides::nothing() ==> xc(l) === CellSides::nothing()))
@@ -3322,8 +3694,8 @@ impl BlkPart {
 
 // Dropping a stake keeps the books (`books_drop`).
 logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x, y)))) -> @(hbooks(v, x)) {
-    rewrite hbooks(v, hjoin(x, y)) => (hvalid(hjoin(x, y)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(x, y).cell, k, (hjoin(x, y).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(x, y).cell)(l)))) by prove!(hbooks(v, hjoin(x, y)) === unfold!(hbooks(v, hjoin(x, y))));
-    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+    rewrite hbooks(v, hjoin(x, y)) => unfold!(hbooks(v, hjoin(x, y)));
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
     let hv: @(hvalid(hjoin(x, y))) = _;
     let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bs: @(forall |i: Nat| blk_ok(v, hjoin(x, y).cell, i, (hjoin(x, y).blk)(i))) = _;
@@ -3347,6 +3719,13 @@ logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x
             CellSides::drop_ok(v, l, (x.cell)(l), (y.cell)(l));
         d(c1)
     };
+    let grid: @(coherent(v.recs, x.cell)) = coherent_weaken(v.recs, hjoin(x, y).cell, v.recs, x.cell, _,
+        |l: Loc| |r: Rec| |e: @((v.recs)(l) === Option::Some(r))| e,
+        |l: Loc| |s: Nat| |g: @(cell_stride(s, l, (hjoin(x, y).cell)(l)))| {
+            let p: @(cell_stride(s, l, (hjoin(x, y).cell)(l))) = g;
+            rewrite (hjoin(x, y).cell)(l) => <CellSides as Charter>::join((x.cell)(l), (y.cell)(l)) by hcell(x, y, l);
+            CellSides::drop_stride(s, l, (x.cell)(l), (y.cell)(l))(_)
+        });
     _
 }
 
@@ -3683,8 +4062,8 @@ impl BlkPart {
 logic fn hborn_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
     h: @(hbooks(v, x)), f: @((v.blocks)(i) === Option::None)) -> @(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))))
 {
-    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
-    rewrite hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) => (hvalid(hjoin(x, hborn(i, n, al))) && (forall |l: Loc| (put_fresh(v, i, n, al).blocks)(l.addr().blk) === Option::None ==> no_rec(put_fresh(v, i, n, al).recs, l)) && (forall |k: Nat| blk_ok(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) && (forall |l: Loc| cell_ok(put_fresh(v, i, n, al), l, (hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) === unfold!(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))));
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))) => unfold!(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al))));
     let hv: @(hvalid(x)) = _;
     let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bs: @(forall |j: Nat| blk_ok(v, x.cell, j, (x.blk)(j))) = _;
@@ -3820,6 +4199,11 @@ logic fn hborn_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat,
             m(cs(l))
         }
     };
+    let grid: @(coherent(put_fresh(v, i, n, al).recs, hjoin(x, hborn(i, n, al)).cell)) = {
+        rewrite hjoin(x, hborn(i, n, al)).cell => x.cell by xc;
+        rewrite put_fresh(v, i, n, al).recs => v.recs by vr;
+        _
+    };
     _
 }
 
@@ -3868,7 +4252,7 @@ logic fn hborn_parts(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks
         && live_as(v.blocks, i, n, al)
         && (forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellSides::nothing()))
 {
-    rewrite hbooks(v, hjoin(x, hborn(i, n, al))) => (hvalid(hjoin(x, hborn(i, n, al))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hbooks(v, hjoin(x, hborn(i, n, al))) === unfold!(hbooks(v, hjoin(x, hborn(i, n, al)))));
+    rewrite hbooks(v, hjoin(x, hborn(i, n, al))) => unfold!(hbooks(v, hjoin(x, hborn(i, n, al))));
     let hv: @(hvalid(hjoin(x, hborn(i, n, al)))) = _;
     let bs: @(forall |k: Nat| blk_ok(v, hjoin(x, hborn(i, n, al)).cell, k, (hjoin(x, hborn(i, n, al)).blk)(k))) = _;
     rewrite hvalid(hjoin(x, hborn(i, n, al))) => ((forall |j: Nat| <BlkPart as Charter>::valid((hjoin(x, hborn(i, n, al)).blk)(j))) && (forall |l: Loc| <CellSides as Charter>::valid((hjoin(x, hborn(i, n, al)).cell)(l)))) by prove!(hvalid(hjoin(x, hborn(i, n, al))) === unfold!(hvalid(hjoin(x, hborn(i, n, al)))));
@@ -3913,8 +4297,8 @@ logic fn hretire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(
     let xi: @((x.blk)(i) === BlkPart::Nothing) = _;
     let inb: @(forall |l: Loc| l.addr().blk === i ==> no_rec(v.recs, l) && (x.cell)(l) === CellSides::nothing()) = _;
     let hx: @(hbooks(v, x)) = hbooks_drop(v, x, hborn(i, n, al), h);
-    rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
-    rewrite hbooks(drop_block(v, i), x) => (hvalid(x) && (forall |l: Loc| (drop_block(v, i).blocks)(l.addr().blk) === Option::None ==> no_rec(drop_block(v, i).recs, l)) && (forall |k: Nat| blk_ok(drop_block(v, i), x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(drop_block(v, i), l, (x.cell)(l)))) by prove!(hbooks(drop_block(v, i), x) === unfold!(hbooks(drop_block(v, i), x)));
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite hbooks(drop_block(v, i), x) => unfold!(hbooks(drop_block(v, i), x));
     let hv: @(hvalid(x)) = _;
     let rs: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bs: @(forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) = _;
@@ -3982,6 +4366,17 @@ logic fn hretire_ok(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(
             m(cs(l))
         }
     };
+    let grid: @(coherent(drop_block(v, i).recs, x.cell)) =
+        coherent_weaken(v.recs, x.cell, drop_block(v, i).recs, x.cell, _,
+            |l: Loc| |r: Rec| |e: @((drop_block(v, i).recs)(l) === Option::Some(r))| {
+                if decide!(l.addr().blk === i) {
+                    { let impossible: @(true === false) = rec_clash(r, (drop_block(v, i).recs)(l), drop_block_in(v, i, l, _), e); unreachable(_) }
+                } else {
+                    let p: @((drop_block(v, i).recs)(l) === Option::Some(r)) = e;
+                    rewrite (drop_block(v, i).recs)(l) => (v.recs)(l) by drop_block_out(v, i, l, _);
+                    p
+                }
+            }, |l: Loc| |s: Nat| |c: @(cell_stride(s, l, (x.cell)(l)))| c);
     _
 }
 
@@ -4014,7 +4409,7 @@ logic fn hborn_live(v: View, x: HeapStake, i: Nat, n: Nat, al: Nat, h: @(hbooks(
 
 // The empty stake with no blocks keeps the books (`books_empty`).
 logic fn hbooks_empty() -> @(hbooks(corp::nothing(), hempty())) {
-    rewrite hbooks(corp::nothing(), hempty()) => (hvalid(hempty()) && (forall |l: Loc| (corp::nothing().blocks)(l.addr().blk) === Option::None ==> no_rec(corp::nothing().recs, l)) && (forall |k: Nat| blk_ok(corp::nothing(), hempty().cell, k, (hempty().blk)(k))) && (forall |l: Loc| cell_ok(corp::nothing(), l, (hempty().cell)(l)))) by prove!(hbooks(corp::nothing(), hempty()) === unfold!(hbooks(corp::nothing(), hempty())));
+    rewrite hbooks(corp::nothing(), hempty()) => unfold!(hbooks(corp::nothing(), hempty()));
     let a1: @(hvalid(hempty())) = hvalid_empty();
     let a2: @(forall |l: Loc| (corp::nothing().blocks)(l.addr().blk) === Option::None ==> no_rec(corp::nothing().recs, l)) =
         |l: Loc| |e: @((corp::nothing().blocks)(l.addr().blk) === Option::None)| {
@@ -4032,6 +4427,11 @@ logic fn hbooks_empty() -> @(hbooks(corp::nothing(), hempty())) {
         rewrite <CellSides as Charter>::empty() => CellSides::nothing() by CellSides::empty_is();
         CellSides::vacant(corp::nothing(), l)
     };
+    let grid: @(coherent(corp::nothing().recs, hempty().cell)) =
+        coherent_empty(corp::nothing().recs, hempty().cell, |l: Loc| {
+            rewrite (hempty().cell)(l) => <CellSides as Charter>::empty() by hempty_cell(l);
+            CellSides::empty_is()
+        }, |l: Loc| nothing_recs(l));
     _
 }
 
@@ -4220,7 +4620,7 @@ logic fn hcarve(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
     -> @(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))))
 {
     let h2: @(hbooks(v, hjoin(hborn(i, n, al), rest))) = h;
-    rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => (hvalid(hjoin(hborn(i, n, al), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l)))) by prove!(hbooks(v, hjoin(hborn(i, n, al), rest)) === unfold!(hbooks(v, hjoin(hborn(i, n, al), rest))));
+    rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => unfold!(hbooks(v, hjoin(hborn(i, n, al), rest)));
     let vo: @(hvalid(hjoin(hborn(i, n, al), rest))) = _;
     let oo: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bo: @(forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) = _;
@@ -4391,7 +4791,10 @@ logic fn hcarve(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
             co(l)
         }
     };
-    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => (hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
+    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))));
+    let grid: @(coherent(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)) =
+        coherent_carve(v.recs, hjoin(hborn(i, n, al), rest).cell,
+            hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, i, sz, alt, cnt, _, raw, xat, xoff);
     _
 }
 
@@ -4451,7 +4854,7 @@ impl Corp for Heap {
     logic fn books_valid(v: View, x: HeapStake, h: @(Self::books(v, x))) -> @(<Self::Stake as Charter>::valid(x)) {
         rewrite Self::books(v, x) => hbooks(v, x) by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
         rewrite <HeapStake as Charter>::valid(x) => hvalid(x) by HeapStake::valid_is(x);
-        rewrite hbooks(v, x) => (hvalid(x) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, x.cell, k, (x.blk)(k))) && (forall |l: Loc| cell_ok(v, l, (x.cell)(l)))) by prove!(hbooks(v, x) === unfold!(hbooks(v, x)));
+        rewrite hbooks(v, x) => unfold!(hbooks(v, x));
         _
     }
 
@@ -4800,11 +5203,12 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
     hb: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
     eb: @(w.blocks === v.blocks),
     er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
-    ea: @((w.recs)(a) === s1))
+    ea: @((w.recs)(a) === s1),
+    width: @(forall |r: Rec| s1 === Option::Some(r) ==> r.width === sz))
     -> @(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)))
 {
     let hb2: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))) = hb;
-    rewrite hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => (hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) === unfold!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))));
+    rewrite hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => unfold!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)));
     let v0: @(hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))) = _;
     let o0: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let b0: @(forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).blk)(k))) = _;
@@ -4822,7 +5226,7 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
         let observed: @(fits_at(v.blocks, a, sz, al) && (v.recs)(a) === s0) = CellSides::observe(v, a, sz, al, s0, _);
         _
     };
-    rewrite hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) => (hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) && (forall |l: Loc| (w.blocks)(l.addr().blk) === Option::None ==> no_rec(w.recs, l)) && (forall |k: Nat| blk_ok(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).blk)(k))) && (forall |l: Loc| cell_ok(w, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell)(l)))) by prove!(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) === unfold!(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))));
+    rewrite hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) => unfold!(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)));
     // the stake stays valid
     let gv: @(hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))) = {
         rewrite hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => ((forall |i: Nat| <BlkPart as Charter>::valid((hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).blk)(i))) && (forall |l: Loc| <CellSides as Charter>::valid((hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l)))) by prove!(hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) === unfold!(hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))));
@@ -4880,6 +5284,15 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
             cell_swap(v, w, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l), eb, er(l)(d))(c0(l))
         }
     };
+    let grid: @(coherent(w.recs, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell)) =
+        coherent_swap(v.recs, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell,
+            w.recs, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell,
+            a, sz, al, s0, s1, _, j0a, j1a, er, hl,
+            |r: Rec| |e: @((w.recs)(a) === Option::Some(r))| {
+                let e2: @((w.recs)(a) === Option::Some(r)) = e;
+                rewrite (w.recs)(a) => s1 by ea;
+                width(r)(_)
+            });
     _
 }
 
@@ -4914,7 +5327,7 @@ logic fn cell_facts(v: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, rest: He
     -> @(fits_at(v.blocks, a, sz, al) && (v.recs)(a) === s0)
 {
     let hb2: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))) = hb;
-    rewrite hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => (hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) === unfold!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))));
+    rewrite hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => unfold!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)));
     let v0: @(hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))) = _;
     let c0: @(forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l))) = _;
     let ra: @((rest.cell)(a) === CellSides::nothing()) = CellSides::oc_alone(a, sz, al, s0, rest, v0);
@@ -4962,6 +5375,42 @@ logic fn extent_of_fit(ob: Option<Block>, off: Nat, sz: Nat, al: Nat)
     }
 }
 
+
+// The Heap view covers exactly the records we have to inspect. A foreign
+// record cannot be in the destination block.
+logic fn empty_misses(m: Mem, a: Loc, sz: Nat, al: Nat, rest: HeapStake,
+    g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
+    h: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))),
+    vacant: @((view(m, typeid<Heap>()).recs)(a) === Option::None))
+    -> @(typed::misses(m, a, sz))
+{
+    let v = view(m, typeid<Heap>());
+    let x = hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest);
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    let good: @(hvalid(x)) = _;
+    let grid: @(coherent(v.recs, x.cell)) = _;
+    let ra = CellSides::oc_alone(a, sz, al, Option::None, rest, good);
+    let at: @((x.cell)(a) === CellSides::whole(sz, al, Option::None)) =
+        CellSides::oc_same(a, CellSides::whole(sz, al, Option::None), rest, a, same_refl(a), ra);
+    let miss: @(forall |b: Loc| forall |r: Rec| (m.recs)(b) === Option::Some(r) ==> store_hits(a, sz, b, r.width) === false) =
+        |b: Loc| |r: Rec| |e: @((m.recs)(b) === Option::Some(r))| {
+            if decide!(a.addr().blk === b.addr().blk) {
+                let own: @((m.tags)(b.addr().blk) === typeid<Heap>()) = {
+                    rewrite a.addr().blk => b.addr().blk;
+                    _
+                };
+                let other: @((v.recs)(b) === Option::Some(r)) = {
+                    rewrite (v.recs)(b) => (m.recs)(b) by view_recs_own(m, typeid<Heap>(), b, own);
+                    e
+                };
+                coherent_miss(v.recs, x.cell, a, sz, al, b, r, grid, at, vacant, other)
+            } else {
+                misses_block(a, sz, b, r.width, _)
+            }
+        };
+    typed::misses_of(m, a, sz, miss)
+}
+
 impl Heap {
     logic fn books_is(v: View, x: HeapStake) -> @(<Heap as Corp>::books(v, x) === hbooks(v, x)) {
         rewrite <Heap as Corp>::books(v, x) => hbooks(v, x) by prove!(<Heap as Corp>::books(v, x) === unfold!(<Heap as Corp>::books(v, x)));
@@ -4970,17 +5419,23 @@ impl Heap {
     // After a store into an empty cell, the books hold with the cell's
     // stake holding the stored value.
     logic fn cell_store_post<T: Logical + Copy>(m: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
+        width: @(sz === layout_size<T>()), miss: @(typed::misses(m, a, layout_size<T>())),
         g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
         hv: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))))
         -> @(<Heap as Corp>::books(view(stored(m, a, v, cp), typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
     {
-        rewrite stored(m, a, v, cp) => with_rec(m, a, Option::Some(rec_of(v, cp))) by typed::stored_record(m, a, v, cp);
+        rewrite stored(m, a, v, cp) => with_rec(m, a, Option::Some(rec_of(v, cp))) by typed::stored_record(m, a, v, cp, miss);
         rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
         rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) => hbooks(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))));
         let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
             |l: Loc| |d: @(same(a, l) === false)| view_rec_other(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>(), l, d);
         swap_books(view(m, typeid<Heap>()), view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), a, sz, al, Option::None, Option::Some(rec_of(v, cp)), rest, hv,
-            view_rec_blocks(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>()), er, view_rec_same(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>(), g))
+            view_rec_blocks(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>()), er, view_rec_same(m, a, Option::Some(rec_of(v, cp)), typeid<Heap>(), g),
+            |r: Rec| |e: @(Option::Some(rec_of(v, cp)) === Option::Some(r))| {
+                rewrite sz => layout_size<T>() by width;
+                rewrite r.width => rec_of(v, cp).width by some_width(rec_of(v, cp), r, e);
+                typed::record_width(v, cp)
+            })
     }
 
     // One step of a store into an empty cell: in a memory whose books hold
@@ -5001,9 +5456,13 @@ impl Heap {
         if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
             let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
             let fit = typed_fit<T>(m, a, sz, al, width, align, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
-            rewrite (view(m, typeid<Heap>()).recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
-            let st = store_fresh(m, a, v, cp, fit, ra);
-            let post = Heap::cell_store_post(m, a, sz, al, v, cp, rest, g, h2);
+            let miss: @(typed::misses(m, a, layout_size<T>())) = {
+                let local: @(typed::misses(m, a, sz)) = empty_misses(m, a, sz, al, rest, g, h2, ra);
+                rewrite sz => layout_size<T>() by width;
+                local
+            };
+            let st = store_of(m, a, v, cp, fit, typed::clear_of_misses(m, a, layout_size<T>(), miss));
+            let post = Heap::cell_store_post(m, a, sz, al, v, cp, rest, width, miss, g, h2);
             _
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
@@ -5046,7 +5505,8 @@ impl Heap {
             let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::None), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
                 |l: Loc| |d: @(same(a, l) === false)| view_rec_other(m, a, Option::None, typeid<Heap>(), l, d);
             let b: @(hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))) = swap_books(view(m, typeid<Heap>()), view(with_rec(m, a, Option::None), typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), Option::None, rest, h2,
-                view_rec_blocks(m, a, Option::None, typeid<Heap>()), er, view_rec_same(m, a, Option::None, typeid<Heap>(), g));
+                view_rec_blocks(m, a, Option::None, typeid<Heap>()), er, view_rec_same(m, a, Option::None, typeid<Heap>(), g),
+                |r: Rec| |e: @(Option::None === Option::Some(r))| { let impossible: @(true === false) = no_width(r, e); unreachable(_) });
             _
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
@@ -5131,7 +5591,7 @@ logic fn hrestore(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
     -> @(hbooks(v, hjoin(hborn(i, n, al), rest)))
 {
     let h2: @(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))) = h;
-    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => (hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))) by prove!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) === unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))));
+    rewrite hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))) => unfold!(hbooks(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest))));
     let vn: @(hvalid(hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)))) = _;
     let oo: @(forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) = _;
     let bn: @(forall |k: Nat| blk_ok(v, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell, k, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).blk)(k))) = _;
@@ -5312,7 +5772,21 @@ logic fn hrestore(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
             cn(l)
         }
     };
-    rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => (hvalid(hjoin(hborn(i, n, al), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(hborn(i, n, al), rest).cell, k, (hjoin(hborn(i, n, al), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(hborn(i, n, al), rest).cell)(l)))) by prove!(hbooks(v, hjoin(hborn(i, n, al), rest)) === unfold!(hbooks(v, hjoin(hborn(i, n, al), rest))));
+    rewrite hbooks(v, hjoin(hborn(i, n, al), rest)) => unfold!(hbooks(v, hjoin(hborn(i, n, al), rest)));
+    let grid: @(coherent(v.recs, hjoin(hborn(i, n, al), rest).cell)) =
+        coherent_weaken(v.recs, hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell,
+            v.recs, hjoin(hborn(i, n, al), rest).cell, _,
+            |l: Loc| |rr: Rec| |e: @((v.recs)(l) === Option::Some(rr))| e,
+            |l: Loc| |s: Nat| |prev: @(cell_stride(s, l, (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l)))| {
+                let spec = in_run_spec(l, i, sz, cnt);
+                if in_run(l, i, sz, cnt) {
+                    rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => CellSides::nothing() by oat(l)(_);
+                    CellSides::stride_empty(s, l)
+                } else {
+                    rewrite (hjoin(hborn(i, n, al), rest).cell)(l) => (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) by cell_sym(xoff(l)(_));
+                    prev
+                }
+            });
     _
 }
 

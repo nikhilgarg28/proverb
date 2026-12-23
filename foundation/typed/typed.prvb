@@ -4,7 +4,7 @@
 // there. Ghost records erase; they have no bytes and no run-time cost.
 // While layouts are opaque (D167) a record holds the whole value, so the
 // load, take and store relations check the live block's extent and alignment.
-// The store guard still needs to cover records at overlapping locations.
+// A store must cover every overlapping record, including those that start earlier.
 
 use foundation::logical::{Nat, funext, cell_ends_inside, add_mul, succ_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, TypeId};
@@ -309,6 +309,17 @@ pub logic fn clearable(m: Mem, a: Loc, size: Nat) -> Prop {
         ==> r.copyable === true
 }
 
+pub logic fn clearable_record(m: Mem, a: Loc, size: Nat, b: Loc, r: Rec,
+    safe: @(clearable(m, a, size)), prior: @((m.recs)(b) === Option::Some(r)),
+    hit: @(store_hits(a, size, b, r.width) === true)) -> @(r.copyable === true)
+{
+    rewrite clearable(m, a, size) => unfold!(clearable(m, a, size));
+    let check: @(forall |l: Loc| forall |old: Rec|
+        (m.recs)(l) === Option::Some(old) && store_hits(a, size, l, old.width) === true
+        ==> old.copyable === true) = safe;
+    check(b)(r)(_)
+}
+
 logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
     match old {
         Option::None => Option::None,
@@ -326,6 +337,15 @@ pub logic fn after_store(m: Mem, a: Loc, fresh: Rec) -> Mem {
 pub logic fn misses(m: Mem, a: Loc, size: Nat) -> Prop {
     forall |b: Loc| forall |r: Rec|
         (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+}
+
+pub logic fn misses_of(m: Mem, a: Loc, size: Nat,
+    h: @(forall |b: Loc| forall |r: Rec|
+        (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false))
+    -> @(misses(m, a, size))
+{
+    rewrite misses(m, a, size) => unfold!(misses(m, a, size));
+    h
 }
 
 pub logic fn clear_of_misses(m: Mem, a: Loc, size: Nat, h: @(misses(m, a, size)))
@@ -381,14 +401,18 @@ pub logic fn observe<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool) -> Prop 
 // As with take, the result is deterministic. Callers must prove that
 // storing the record at this location is a permitted step.
 pub logic fn stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool) -> Mem {
-    with_rec(m, a, Option::Some(rec_of(v, cp)))
+    after_store(m, a, rec_of(v, cp))
 }
 
 pub logic fn store<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem) -> Prop {
-    fits<T>(m, a) && (match (m.recs)(a) {
-        Option::Some(old) => old.copyable === true,
-        Option::None => true === true,
-    }) && after === stored(m, a, v, cp)
+    fits<T>(m, a) && clearable(m, a, layout_size<T>()) && after === stored(m, a, v, cp)
+}
+
+pub logic fn store_clearable<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
+    h: @(store(m, a, v, cp, after))) -> @(clearable(m, a, layout_size<T>()))
+{
+    let ok: @(unfold!(store(m, a, v, cp, after))) = h;
+    _
 }
 
 pub logic fn store_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
@@ -597,22 +621,27 @@ pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk
     _
 }
 
-// An empty, fitting location accepts its record.
-pub logic fn store_fresh<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
-    fit: @(fits<T>(m, a)), n: @((m.recs)(a) === Option::None))
+// A store may overwrite copies, but no part of a linear record.
+pub logic fn store_of<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
+    fit: @(fits<T>(m, a)), safe: @(clearable(m, a, layout_size<T>())))
     -> @(store(m, a, v, cp, stored(m, a, v, cp)))
 {
     let out = stored(m, a, v, cp);
     rewrite store(m, a, v, cp, out) => unfold!(store(m, a, v, cp, out));
-    rewrite (m.recs)(a) => Option::None by n;
     _
 }
 
-pub logic fn stored_record<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool)
+pub logic fn stored_record<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
+    miss: @(misses(m, a, layout_size<T>())))
     -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp))))
 {
     rewrite stored(m, a, v, cp) => unfold!(stored(m, a, v, cp));
-    _
+    let width: @(rec_of(v, cp).width === layout_size<T>()) = record_width(v, cp);
+    let d: @(misses(m, a, rec_of(v, cp).width)) = {
+        rewrite rec_of(v, cp).width => layout_size<T>() by width;
+        miss
+    };
+    after_misses(m, a, rec_of(v, cp), d)
 }
 
 // A take is justified by a fitting location and its exact typed record.
