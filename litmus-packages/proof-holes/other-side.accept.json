@@ -1,0 +1,13 @@
+{
+  "question": "Is one side of a `||` fact known where the other contradicts the facts?",
+  "spec": [
+    "logic.hole.ruled-out",
+    "logic.hole.fact"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn other(p: bool, q: bool, h: @(p || q), n: @(!p)) -> @(q) { _ }\nlogic fn not_one(x: Nat, h: @(x === 1 || x === 2), n: @(x > 1)) -> @(x === 2) { _ }\n"
+  }
+}

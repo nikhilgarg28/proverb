@@ -51,6 +51,7 @@ body.
 | `assumed.foreign-callers` (RFC 0003) | Whoever calls an exported function from outside checked code holds what its `needs` block lists | Foreign code is not checked | A designated foreign entry that is granted its roots |
 | `assumed.target` | The selected target's integer/pointer widths, byte order, C types, alignment and calling convention are as the compiler believes | Numeric bounds, proofs, concrete-width lowering, layout and ABI must agree; cached artifacts retain these assumptions | Target-specific checks and assertions compiled against the target's headers |
 | `assumed.logic` | Lean's type theory, with the axioms the logic uses, is consistent | Every proof rests on it | – |
+| `assumed.classical` (RFC 0113, accepted, not implemented) | `classical(p) === true <==> p` for every proposition `p`, where `classical: Prop -> bool` is a constant with no body in the kernels' prelude | A proof or a definition may split on a proposition that has no decider (`logic.classical`) | Defining `classical` from `choose` (`logic.choice`), once that is built: the law then follows from the law of `choose` |
 
 ## Open questions about soundness
 

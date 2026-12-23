@@ -59,10 +59,10 @@ impl<'a> Emit<'a> {
         if let Some(e) = self.prop_lit(path) {
             return Ok(e);
         }
-        if let Some(Def::Item(item)) = self.def_of_path(path)
+        if let Some(Def::Item(item)) = self.variant_def(path)
             && self.resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop
         {
-            return self.prop_app(path, item);
+            return self.prop_app(path, item, path.child(K::ValueArgs));
         }
         let Some(Def::Local(l)) = self.def_of_path(path) else {
             return unsupported(path, "a proposition named by its declaration");
@@ -96,28 +96,6 @@ impl<'a> Emit<'a> {
             })),
         };
         Ok(self.as_expected(path, read))
-    }
-
-    /// `Dead(k)` of a declared `prop Dead(k: Lifetime)`: the proposition
-    /// at its arguments, each a term (`logic.prop.decl`).
-    fn prop_app(&mut self, path: Node<'a>, item: proverb_resolve::ItemId) -> R<t::Expr> {
-        let mut args = Vec::new();
-        if let Some(written) = path.child(K::ValueArgs) {
-            for arg in written.children().filter(|c| !c.is_token()) {
-                let was = std::mem::replace(&mut self.logic, true);
-                let term = self.term(arg);
-                self.logic = was;
-                args.push(term?);
-            }
-        }
-        let prop = self.path(super::item_path(self.resolved, self.sigs, item));
-        let ty = self.intern(t::Ty::Prop);
-        Ok(t::Expr {
-            node: t::NodeId(path.index()),
-            ty,
-            role: t::Role::Prop,
-            kind: t::ExprKind::PropApp { prop, args },
-        })
     }
 
     /// The tuple type written at `syntax` with named components, which
@@ -677,6 +655,11 @@ impl<'a> Emit<'a> {
             {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
+            K::PathExpr | K::CallExpr if self.applied_prop(n).is_some() => {
+                let item = self.applied_prop(n).expect("checked above");
+                return self.prop_app(n, item, n.child(K::Args));
+            }
+            K::WitnessExpr => return self.build_proof(n),
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
                 None => return self.read(n),
@@ -734,6 +717,16 @@ impl<'a> Emit<'a> {
                     .map(|c| self.term(c))
                     .collect::<R<Vec<_>>>()?,
             ),
+            // `()` written as a logical argument reads as the unit type,
+            // and is its value (`types.param.index`)
+            K::TupleType if n.children().all(Node::is_token) => {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Tuple(Vec::new())),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Tuple(Vec::new()),
+                });
+            }
             // a form whose value is a proof, as the block after `by`, is
             // that proof: a term of logical code
             K::MatchExpr | K::IfExpr | K::Block => {
@@ -1401,8 +1394,6 @@ impl<'a> Emit<'a> {
             .is_some_and(|base| self.place_expr(base))
     }
 
-    /// A field of a logical value that is not a place, as of `final!(x)`:
-    /// the field of the term, at its model type.
     /// Field `field` of the value at `base`, of type `ty` there, as a
     /// term (`types.param.index`): another field of a value whose field
     /// type writes it.
@@ -1425,6 +1416,7 @@ impl<'a> Emit<'a> {
                 .get(&item)
                 .and_then(|a| a.fields.get(field as usize))
                 .map(|f| f.name.clone()),
+            Some(Kind::Tuple(_)) => Some(field.to_string()),
             _ => None,
         };
         let Some(name) = name else {
@@ -1445,6 +1437,8 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A field of a logical value that is not a place, as of `final!(x)`:
+    /// the field of the term, at its model type.
     fn logic_field(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(base) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "a field with no value");

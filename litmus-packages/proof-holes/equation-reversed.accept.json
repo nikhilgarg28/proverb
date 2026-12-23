@@ -1,0 +1,12 @@
+{
+  "question": "Is an equation in scope also known from right to left?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\n\nlogic fn back(a: List<Nat>, b: List<Nat>, h: @(a === b)) -> @(b === a) { _ }\nlogic fn back_from(p: Prop, a: List<Nat>, b: List<Nat>, h: @(p ==> a === b), k: @(p)) -> @(b === a) { _ }\n"
+  }
+}

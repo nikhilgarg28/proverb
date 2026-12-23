@@ -9,8 +9,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn trans(a: Nat, b: Nat, c: Nat, ab: @Reachable(a, b), bc: @Reachable(b, c)) -> @Reachable(a, c) {\n    match ab {\n        Reachable::Same @ eq => { rewrite a => b by eq; bc }\n        Reachable::Via(m) @ (s, rest) => Reachable::Via(m) @ (s, trans(m, b, c, rest, bc)),\n    }\n}\n\nfn main() {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
   }
 }
