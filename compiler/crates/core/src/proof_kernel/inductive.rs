@@ -753,15 +753,16 @@ impl Kernel {
                 self.apps(rec_head, &xs)
             } else {
                 let mut ty = ctor_ty;
-                for x in &fields[..p + r] {
+                for _ in &fields[..p + r] {
                     let Node::Pi(_, body) = self.node(ty) else {
                         return Ok(None);
                     };
-                    ty = self.subst(body, *x, 0)?;
+                    ty = body;
                 }
                 let Node::Pi(field_ty, _) = self.node(ty) else {
                     return Ok(None);
                 };
+                let field_ty = self.instantiate(field_ty, &fields[..p + r])?;
                 let mut domains = vec![];
                 let mut f = field_ty;
                 for _ in 0..ar {
