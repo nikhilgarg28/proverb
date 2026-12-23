@@ -53,6 +53,7 @@ def prelude : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("snap", "logical"), ("final", "logical"),
+   ("check", "proof"), ("compute", "proof"), ("linear", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
 
@@ -1538,7 +1539,6 @@ partial def closure (n : Nat) : M Unit := do
 partial def visit (n : Nat) : M Unit := do
   let f := (← read).f
   match f.kind n with
-  | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
   | "CallExpr" =>
