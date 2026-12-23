@@ -43,6 +43,7 @@ Zero-sized values consume no storage or ABI payload; effects still execute.
 Lowering passes what core proved on to LLVM, and never searches for a proof:
 
 - An operation or conversion proved in range carries `nuw`, `nsw` or `nneg`.
+- A loaded `bool` is 0 or 1.
 - A borrowed parameter is `noalias` and `dereferenceable`, and `readonly` for
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a

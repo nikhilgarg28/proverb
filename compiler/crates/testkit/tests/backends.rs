@@ -221,6 +221,34 @@ pub fn main() -> u32 { kernel(7) }",
     assert!(text.contains("trunc i64"), "{text}");
 }
 
+/// A loaded `bool` is 0 or 1, and a loaded `u8` can be any byte.
+#[test]
+fn llvm_knows_a_loaded_bool_is_0_or_1() {
+    for (ty, value, known) in [("bool", "n == 7", true), ("u8", "u8::truncate(n)", false)] {
+        let source = format!(
+            "fn copy(from: &{ty}, to: &mut {ty}) {{ to = from; }}
+pub fn kernel(n: u32) -> u32 {{
+    let a = {value};
+    let mut b = a;
+    copy(&a, &mut b);
+    0
+}}
+pub fn main() -> u32 {{ kernel(7) }}"
+        );
+        let text = llvm_kernel(&source, false);
+        let copy = text
+            .split("define internal")
+            .find(|f| f.contains("readonly dereferenceable(1) %a0, ptr noalias dereferenceable(1)"))
+            .unwrap_or_else(|| panic!("{text}"));
+        let loads: Vec<&str> = copy.lines().filter(|l| l.contains(" = load i8")).collect();
+        assert!(!loads.is_empty(), "{copy}");
+        assert!(
+            loads.iter().all(|l| l.contains("!range") == known),
+            "{copy}"
+        );
+    }
+}
+
 /// The release code for `[x; N]` must not grow with `N`: compile time would
 /// grow with it.
 #[test]
