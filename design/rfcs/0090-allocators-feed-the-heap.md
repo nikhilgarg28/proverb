@@ -712,6 +712,7 @@ carries the Corp too.
 
 | Rule | Examples |
 |---|---|
+| `mach.model` | `litmus/machine/cell-fits.accept.prvb`, `litmus/machine/cell-misaligned.reject.prvb`, `litmus/machine/cell-past-end.reject.prvb`, `litmus/machine/cell-weak-block.reject.prvb`, `litmus/machine/store-only-live.reject.prvb`, `litmus/machine/store-over-linear.reject.prvb`, `litmus/machine/store-spares-linear.accept.prvb` |
 | `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
 | `mem.stack-block` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/stack-block-in-use.reject.prvb`, `litmus/allocator/stack-block-early-return.reject.prvb` |
 | `static.mut.block` | `litmus/allocator/static-block-arena.accept.prvb`, `litmus/allocator/static-block-other-static.reject.prvb` |
@@ -719,9 +720,9 @@ carries the Corp too.
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb` |
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb`, `litmus/allocator/bytes-too-large.reject.prvb`, `litmus/allocator/zero-release.reject.prvb`, `litmus/allocator/zero-split.reject.prvb` |
-| `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
+| `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb`, `litmus/mem-alloc/raw-to-its-allocator.accept.prvb`, `litmus/mem-alloc/raw-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
-| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
+| `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb`, `litmus/mem-containers/box-after-move.reject.prvb`, `litmus/mem-containers/vec-index-after-push.accept.prvb`, `litmus/mem-containers/vec-index-past-end.reject.prvb`, `litmus/mem-containers/vec-not-released.reject.prvb`, `litmus/mem-containers/vec-swap.accept.prvb` |
 | `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-run.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 | `perm.fungible.held` | `litmus/perm-fungible/held-values-law.accept.prvb`, `litmus/perm-fungible/held-values-from-logic.reject.prvb`, `litmus/perm-fungible/held-values-differ.reject.prvb` |

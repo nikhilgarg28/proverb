@@ -1,0 +1,25 @@
+//~ question: Is a cell that may run past the end of its block one a store may not use?
+//~ spec: mach.model, corp.trait
+//~ rfc: 0090
+
+use foundation::bytes::Block;
+use foundation::marker::Copy;
+use foundation::mem::layout_align;
+use foundation::option::Option;
+use foundation::typed::{Loc, Mem, block_aligned, fits, fits_of, multiple};
+
+logic fn placed<T: Logical + Copy>(m: Mem, a: Loc, b: Block,
+    at: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), live: @(b.live === true),
+    start: @(a.addr().off <= b.size),
+    offset: @(multiple(a.addr().off, layout_align<T>())), base: @(block_aligned(b.align, layout_align<T>())))
+    -> @(fits<T>(m, a))
+{
+    fits_of<T>(m, a, {
+        rewrite (m.raw.blocks)(a.addr().blk) => Option::Some(b) by at;
+        _ //~ error[P0312]: no fact in scope proves
+    })
+}
+
+fn main() {}
+
+//~ if-run: a store at the last byte of a block would write past its end

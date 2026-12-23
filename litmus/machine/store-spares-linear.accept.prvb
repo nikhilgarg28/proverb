@@ -1,0 +1,32 @@
+//~ question: Does a permitted store cover no record that must not be overwritten, wherever that record starts?
+//~ spec: mach.model, corp.trait
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::marker::Copy;
+use foundation::mem::layout_size;
+use foundation::option::Option;
+use foundation::typed::{Loc, Mem, Rec, cell_at, clearable_record, distinct_cells, store, store_clearable, store_hits};
+
+// `l` may start before `a`, at `a` or after it.
+logic fn spares<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem, l: Loc, r: Rec,
+    ok: @(store(m, a, v, cp, after)), there: @((m.recs)(l) === Option::Some(r)), linear: @(r.copyable === false))
+    -> @(store_hits(a, layout_size<T>(), l, r.width) === false)
+{
+    if store_hits(a, layout_size<T>(), l, r.width) {
+        let clear = store_clearable(m, a, v, cp, after, ok);
+        let copied: @(r.copyable === true) = clearable_record(m, a, layout_size<T>(), l, r, clear, there, _);
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// Two zero-sized cells share an address, and a store to one leaves the other.
+logic fn empty_cells(block: Nat, j: Nat, k: Nat, other: @(j !== k))
+    -> @(store_hits(cell_at(block, 0, j), 0, cell_at(block, 0, k), 0) === false)
+{
+    distinct_cells(block, 0, j, k, other)
+}
+
+fn main() {}
