@@ -1,0 +1,50 @@
+//~ question: May a program exchange the claim to a full cell of the Heap for a claim to nothing, and so lose the value without destroying it?
+//~ spec: corp.trait
+//~ rfc: 0116
+
+use foundation::corp::{Corp, Holding, View, exchanges, exchanges_by, exchanges_equal};
+use foundation::logical::{Snap, trans};
+use foundation::mem::{FULL, Loc};
+use foundation::perm::Charter;
+use std::heap::{Grant, HeapStake, Slot, cell_of};
+use std::perm::Heap;
+
+// The books that hold with the cell claimed have to hold with it unclaimed.
+logic fn nothing_for(x: HeapStake) -> @(exchanges<Heap>(x, <HeapStake as Charter>::empty())) {
+    exchanges_by<Heap>(
+        x,
+        <HeapStake as Charter>::empty(),
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | _, //~ error[P0312]: no fact in scope proves
+    )
+}
+
+logic fn alone(
+    j: HeapStake,
+    x: HeapStake,
+    joined: @(j === <HeapStake as Charter>::join(x, <HeapStake as Charter>::empty())),
+) -> @(j === x) {
+    trans(joined, <HeapStake as Charter>::unit(x))
+}
+
+// Neither claim is dropped: the second takes in the first, which is empty.
+fn lose<T: ?Discard, U: ?Discard, a: Loc, b: Loc>(
+    full: Grant<T, a, FULL>,
+    keep: Grant<U, b, FULL>,
+) -> (kept: Grant<U, b, FULL>) {
+    let s: Snap<Slot<T>> = Grant::slot(snap!(full));
+    let t: Snap<Slot<U>> = Grant::slot(snap!(keep));
+    let lost = full.into_holding(s);
+    let none = nothing_for(cell_of<T>(a, s));
+    let gone = Holding::exchange(lost, <HeapStake as Charter>::empty(), none);
+    let mine = keep.into_holding(t);
+    let (j, joined, both) = Holding::join(mine, gone);
+    let same = alone(j, cell_of<U>(b, t), joined);
+    let whole = Holding::exchange(both, cell_of<U>(b, t), exchanges_equal<Heap>(j, cell_of<U>(b, t), same));
+    Grant::from_holding(t, whole)
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a `Box` whose `Grant` goes to `lose` is never destroyed, and neither is a linear value inside it
