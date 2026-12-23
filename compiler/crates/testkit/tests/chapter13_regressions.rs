@@ -3077,6 +3077,50 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
     }
 }
 
+/// Fields of one value are lent apart from each other, by `&` and by
+/// `&mut`, and each block still knows what its own field holds
+/// (`life.lend`).
+#[test]
+fn a_field_is_lent_while_another_is_lent_by_mut() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let n = pair.1;
+             let mut out = 0u32;
+             using pair.0.lend_mut() as mut left {
+                 using pair.1.lend() as right { out = right.get(); prove!(out === n); }
+             }
+             out
+         }",
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let mut out = 0u32;
+             using (pair.0.lend_mut(), pair.1.lend()) as (mut left, right) { out = right.get(); }
+             out
+         }",
+        "struct P<T> { a: T, b: T }
+         fn f<T>(p: &mut P<T>) {
+             using p.a.lend_mut() as mut x { using p.b.lend_mut() as mut y {} }
+         }",
+        "struct P { xs: [u32; 4], y: (u32, u32) }
+         fn f(p: &mut P) {
+             using p.xs[1].lend_mut() as mut x { using p.y.0.lend() as y {} }
+         }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    expect_source_error(
+        &format!(
+            "{uses} fn f() {{
+                 let mut pair = (1u32, 42u32);
+                 using pair.1.lend_mut() as mut x {{ using pair.1.lend() as y {{}} }}
+             }}"
+        ),
+        "P0307",
+    );
+}
+
 /// A type whose model the kernel does not have yet can still be lent: the
 /// block then states nothing of what is inside.
 #[test]
