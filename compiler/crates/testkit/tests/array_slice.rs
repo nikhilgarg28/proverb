@@ -821,11 +821,11 @@ fn reading_an_array_after_moving_a_record_out_of_a_slice() {
     // Searching for the bounds of the second read also sees the equation
     // for the old record. Reducing its fields used to overflow the stack.
     let source = r#"
-use std::slice::replace;
+use std::mem::replace;
 struct Parcel { value: u32 }
 fn check() -> bool {
     let mut a = [Parcel { value: 1 }, Parcel { value: 2 }];
-    let old = replace(&mut a[..], 1, Parcel { value: 39 });
+    let old = replace(&mut a[..][1], Parcel { value: 39 });
     old.value == 2 && a[0].value == 1 && a[1].value == 39
 }
 "#;
@@ -987,13 +987,17 @@ fn binary_search_on_options_and_results_agrees_with_rust() {
 
     let mut program = String::from(
         r#"
-use std::slice::{binary_search, check_sorted};
+use std::result::Result;
+
+fn found_at(r: Result<usize, usize>, hit: bool, i: usize) -> bool {
+    match r { Ok(at) => hit && at == i, Err(at) => !hit && at == i }
+}
 
 fn main() -> u32 {
     let options: [Option<u8>; 3] = [None, Some(2), Some(4)];
     let results: [Result<u8, u8>; 4] = [Ok(2), Ok(4), Err(1), Err(3)];
-    if !check_sorted(&options[..]) { return 98; }
-    if !check_sorted(&results[..]) { return 99; }
+    if !options[..].check_sorted() { return 98; }
+    if !results[..].check_sorted() { return 99; }
 "#,
     );
     let mut case = 0;
@@ -1004,8 +1008,7 @@ fn main() -> u32 {
         writeln!(
             program,
             "    let key{case}: {ty} = {key};
-    let (hit{case}, i{case}) = binary_search(&{name}[..], &key{case});
-    if hit{case} != {found} || i{case} != {index} {{ return {case}; }}"
+    if !found_at({name}[..].binary_search(&key{case}), {found}, {index}) {{ return {case}; }}"
         )
         .unwrap();
     };
