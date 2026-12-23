@@ -568,3 +568,8 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
 }
+
+#[test]
+fn array_fills_store_the_value_in_every_element() {
+    assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
+}

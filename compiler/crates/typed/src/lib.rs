@@ -724,6 +724,14 @@ pub enum ExprKind {
         mode: UseMode,
         place: Box<Expr>,
     },
+    /// The field at `path` read straight off `value`, which is not a place:
+    /// it is moved or copied out and the value ends at once
+    /// (`values.place.fresh`).
+    FreshField {
+        mode: UseMode,
+        value: Box<Expr>,
+        path: Vec<String>,
+    },
     /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
     Borrow {

@@ -3910,6 +3910,10 @@ impl Types<'_> {
                 },
                 None => self.model(e, s),
             },
+            K::FreshField { .. } => unsupported(
+                e.node,
+                "a proof read straight off a value, except in a `let` or as the result; bind it with a `let` first",
+            ),
             _ => unsupported(e.node, "this logical form"),
         }
     }

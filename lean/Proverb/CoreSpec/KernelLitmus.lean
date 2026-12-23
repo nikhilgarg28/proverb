@@ -632,6 +632,43 @@ def snapBindingCases : List TraitCase :=
                 fns := [("bool_get", boolGetSig), ("own", ownSig (c "Nat"))]
                 sig := strictT, body := ownCall (.param "T"), expect := "core.check.trait" } ]
 
+/-- `trait Step { type Item; type Image; }`, where `Image` stands for the
+snapshot type of `Item`. -/
+def stepTrait : TraitDecl :=
+  { name := "Step", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy))
+    assocs := ["Item", "Image"] }
+
+/-- `Step<Image = image>`, and with `Item = bool` where `known`. -/
+def stepBound (image : KTm) (known : Bool := false) : Bound :=
+  { trait := "Step"
+    bindings := (if known then [("Item", .bool)] else []) ++ [("Image", .logical (.ty image))] }
+
+/-- A binding that names the snapshot type of an associated type of an
+implementation's parameter: `impl<I: Step<Image = Snap<I::Item>>> Step for
+(I, bool) { type Item = I::Item; type Image = Snap<I::Item>; }`. Where `I`
+is a type whose `Item` a bound fixes, that snapshot type is the fixed
+type's (`core.check.trait`). -/
+def assocSnapCases : List TraitCase :=
+  let ofItem : KTm := .var "I::Step::Item"
+  let lift (T : Ty) : Ty := .tuple [T, .bool]
+  let liftImpl : Impl :=
+    { typeParams := [{ name := "I", bounds := [stepBound ofItem] }], ty := lift (.param "I")
+      trait := "Step", witness := star
+      assocTys := [("Item", .assoc "Step" "Item" [.param "I"] []), ("Image", .logical (.ty ofItem))] }
+  let own (image : KTm) : Sig :=
+    { typeParams := [{ name := "J", bounds := [stepBound image true] }], params := [], ret := .owned .bool }
+  let call (T : Ty) : Sig × S :=
+    ({ typeParams := [{ name := "I", bounds := [stepBound boolTy true] }], params := [], ret := .owned .bool }, ownCall T)
+  let base : TraitCase :=
+    { name := "", traits := [stepTrait], impls := [liftImpl], fns := [("own", own boolTy)]
+      bodies := [("own", retBool true)], sig := (call (lift (.param "I"))).1
+      body := (call (lift (.param "I"))).2, expect := "ok" }
+  [ { base with name := "an associated type's snapshot type, at a parameter whose bound fixes the associated type" },
+    { base with name := "an associated type's snapshot type, through two implementations"
+                body := (call (lift (lift (.param "I")))).2 },
+    { base with name := "an associated type's snapshot type, where the bound wants another"
+                fns := [("own", own (c "Nat"))], expect := "core.check.trait" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -1031,7 +1068,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ keptModelCases ++ [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ defaultCases ++ indexCases ++ recursiveCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -1935,7 +1972,8 @@ def dropCases : List TraitCase :=
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
       (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
     wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
-    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ]
+    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ] ++
+  openedDrops
 where
   /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
   Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
@@ -1951,6 +1989,50 @@ where
       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
       bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
       sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
+
+  /-- `struct Key { id: u8 }`, which is not plain, inside `struct Guard {
+  key: Key, on: bool }`, with or without `impl Drop for Guard`, and `struct
+  Box { guard: Guard }`. A `Guard` whose `key` is moved out does not end if
+  it has a `drop`, which would be skipped (`values.open.owned`), except as
+  the `self` of that `drop` (`core.check.drop-def`). -/
+  openedDrops : List TraitCase :=
+    let key : Ty := .named "Key" [] []
+    let guard : Ty := .named "Guard" [] []
+    let box : Ty := .named "Box" [] []
+    let x := loc "x"
+    let keyOf (p : Place KTm KTy) : Place KTm KTy := .field p "key"
+    let dropAt (T : Ty) (p : Place KTm KTy) (rest : S) : S :=
+      .var "u" (.tuple []) (.assign (loc "u")
+        (.call { callee := .fn "drop", types := [T] } [.val (.move p)] [] [] []) (.endE "u" rest))
+    let guardDrop : Sig := { params := [("self", .mut, guard)], ret := .owned (.tuple []), dropDef := true }
+    let case_ (name : String) (T R : Ty) (body : S) (expect : String) (hasDrop := true)
+        (dropBody : S := .unpack (loc "self") (dropAt key (keyOf (loc "self")) (.ret (.const .unit) []))) : TraitCase :=
+      { name
+        structs := [{ name := "Key", fields := [("id", u8)] },
+          { name := "Guard", fields := [("key", key), ("on", .bool)], drop := if hasDrop then some "guard_drop" else none },
+          { name := "Box", fields := [("guard", guard)] }]
+        fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("guard_drop", guardDrop)] else [])
+        bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("guard_drop", dropBody)] else [])
+        sig := { params := [("x", .val, T)], ret := .owned R }, body, expect }
+    let takeKey : S := .unpack x (.ret (.move (keyOf x)) [])
+    let thenKey (rest : S) : S :=
+      .unpack x (.var "k" key (.assign (loc "k") (.use (.move (keyOf x))) rest))
+    let retKey : S := .ret (.move (loc "k")) []
+    [ case_ "a field moved out of a type with no Drop implementation" guard key takeKey "ok" (hasDrop := false),
+      case_ "a field moved out of a type with a Drop implementation" guard key takeKey "core.check.return",
+      case_ "a type with a Drop implementation taken apart" guard key
+        (.destruct x (.ret (.move (keyOf x)) [])) "core.check.return",
+      case_ "a type with a Drop implementation ended without a field" guard key
+        (thenKey (.endE "x" retKey)) "core.check.end",
+      case_ "a type with a Drop implementation cleared without a field" guard key
+        (thenKey (.clear x retKey)) "core.check.clear",
+      case_ "a field moved out of a value inside another" box key
+        (.unpack x (.unpack (.field x "guard") (.ret (.move (keyOf (.field x "guard"))) []))) "core.check.return",
+      case_ "a field moved out and put back before the drop" guard (.tuple [])
+        (thenKey (.assign (keyOf x) (.use (.move (loc "k")))
+          (.pack x [] (dropAt guard x (.ret (.const .unit) []))))) "ok",
+      case_ "a drop that leaves every field in place" guard (.tuple []) (dropAt guard x (.ret (.const .unit) [])) "ok"
+        (dropBody := .ret (.const .unit) []) ]
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and

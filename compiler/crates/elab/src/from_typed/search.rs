@@ -786,6 +786,227 @@ fn comparison(st: &mut Store, d: &str, x: Tm, y: Tm) -> Option<Tm> {
     })
 }
 
+/// The model of the snapshot `v` of type `ty`, where `ty` tells which
+/// function that is: at an integer, a `char`, a type parameter, and a struct
+/// with its own model and no type parameter. The type of another struct or
+/// of an enum does not name its model type.
+fn model_at(k: &c::kernel::Kernel<'_>, st: &mut Store, ty: Tm, v: Tm) -> Option<Tm> {
+    match st.tm_view(ty) {
+        View::Var { x } => {
+            let f = c::kernel::model_fn_name(st.name(x));
+            let f = mk::var(st, &f);
+            return Some(mk::app(st, f, v));
+        }
+        View::ShapeTy { s } => {
+            let ShapeView::Record { name, .. } = st.shape_view(s) else {
+                return None;
+            };
+            let f = k.own_model(st.name(name))?.to_string();
+            let f = konst(st, &f);
+            return Some(mk::app(st, f, v));
+        }
+        _ => {}
+    }
+    let ("PSigma", levels, parts) = spine(st, ty)? else {
+        return None;
+    };
+    let (&[1, 0], &[value, fits]) = (levels.as_slice(), parts.as_slice()) else {
+        return None;
+    };
+    matches!(head_const(st, value), Some("Nat" | "Int"))
+        .then(|| tm!(st, ["PSigma.fst" @[1, 0] value fits v]))
+}
+
+/// Whether `t` is the model of `v`, a snapshot of type `ty`, as
+/// `Tys::model_of` writes it. A type with its own model has no other
+/// record of its model function here: the snapshot's type names none.
+fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> bool {
+    // `args`, after a constructor's type arguments, are the models of the
+    // fields `of`, where field `i` of the value is `at(i)`
+    fn fields(
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        args: &[Tm],
+        of: &[(proverb_store::terms::Sym, c::Shape)],
+        at: &dyn Fn(&mut Store, usize) -> Tm,
+    ) -> bool {
+        args.len().checked_sub(of.len()).is_some_and(|params| {
+            of.iter().enumerate().all(|(i, &(_, s))| {
+                let (v, ty) = (at(st, i), field_type(st, s));
+                is_model(k, st, args[params + i], v, ty)
+            })
+        })
+    }
+    if t == v {
+        return true;
+    }
+    match st.tm_view(t) {
+        View::Model { t, .. } => return t == v,
+        View::App { f, a } if a == v => {
+            if let View::Var { x } = st.tm_view(f)
+                && c::kernel::is_model_fn_name(st.name(x))
+            {
+                return true;
+            }
+        }
+        // an enum's, where an argument of its type has its own model
+        View::Cases { t, arms, s, .. } if t == v => {
+            let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                return false;
+            };
+            let (variants, arms) = (st.parts_items(variants), st.tms_items(arms));
+            return variants.len() == arms.len()
+                && variants.iter().zip(arms).all(|(&(_, payload), arm)| {
+                    let ShapeView::Record { fields: of, .. } = st.shape_view(payload) else {
+                        return false;
+                    };
+                    let of = st.parts_items(of);
+                    let Some(body) = under_lams(st, arm, of.len()) else {
+                        return false;
+                    };
+                    let Some((_, _, args)) = spine(st, body) else {
+                        return false;
+                    };
+                    let field = |st: &mut Store, i| mk::bound(st, (of.len() - i - 1) as u32);
+                    fields(k, st, &args, &of, &field)
+                });
+        }
+        _ => {}
+    }
+    let Some((name, _, args)) = spine(st, t) else {
+        return false;
+    };
+    match name {
+        "PSigma.fst" => args.len() == 3 && args[2] == v,
+        "List.rec" => {
+            let &[elem, _, _, step, xs] = args.as_slice() else {
+                return false;
+            };
+            let Some((to, f)) = mapped(st, step) else {
+                return false;
+            };
+            let View::Lam { body, .. } = st.tm_view(f) else {
+                return false;
+            };
+            t == c::kernel::list_map(st, elem, to, f, xs) && is_model(k, st, xs, v, ty) && {
+                let element = mk::bound(st, 0);
+                is_model(k, st, body, element, elem)
+            }
+        }
+        name if args.last() == Some(&v) => k.is_own_model(name),
+        _ => {
+            let View::ShapeTy { s } = st.tm_view(ty) else {
+                return false;
+            };
+            let ShapeView::Record { fields: of, .. } = st.shape_view(s) else {
+                return false;
+            };
+            let of = st.parts_items(of);
+            let field = |st: &mut Store, i: usize| st.tm(View::Field { t: v, f: of[i].0 });
+            fields(k, st, &args, &of, &field)
+        }
+    }
+}
+
+/// The body of `t` under its first `n` lambdas.
+fn under_lams(st: &Store, mut t: Tm, n: usize) -> Option<Tm> {
+    for _ in 0..n {
+        let View::Lam { body, .. } = st.tm_view(t) else {
+            return None;
+        };
+        t = body;
+    }
+    Some(t)
+}
+
+/// `M` and `f` of `step`, the step of `c::kernel::list_map`.
+fn mapped(st: &Store, step: Tm) -> Option<(Tm, Tm)> {
+    let [to, value, _] = args_of(st, under_lams(st, step, 3)?, "List.Cons")?;
+    Some((to, app(st, value)?.0))
+}
+
+/// What each equation of snapshots among `known` says of the models, with
+/// its proof (`logic.hole.fact`): from `h : x = y`, the equation `m x = m y`
+/// for the model function `m`, by `Eq.rec` along `h`. The type of `x` names
+/// `m`, or else a model of `x` or of `y` that the goal or a fact mentions is
+/// `m` applied: with neither, no fact here is about those models.
+fn models_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let equations: Vec<(Tm, [Tm; 3])> = known
+        .iter()
+        .filter_map(|&(h, t)| Some((h, eq_parts(st, t)?)))
+        .filter(|&(_, [ty, ..])| snapshot_type(st, ty))
+        .collect();
+    if equations.is_empty() {
+        return vec![];
+    }
+    // every term the goal and the facts mention, each once
+    let (mut parts, mut seen) = (vec![], FxMap::<Tm, ()>::default());
+    for p in std::iter::once(goal).chain(known.iter().map(|&(_, t)| t)) {
+        any(st, p, &mut |t| {
+            let first = seen.insert(t, ()).is_none();
+            if first {
+                parts.push(t);
+            }
+            false
+        });
+    }
+    let mut out: Vec<(Tm, Tm)> = vec![];
+    for (h, [ty, x, y]) in equations {
+        let mut images = vec![];
+        let value = mk::bound(st, 0);
+        images.extend(model_at(k, st, ty, value));
+        if images.is_empty()
+            && matches!(st.tm_view(ty), View::ShapeTy { .. })
+            && let Some([r, ..]) = eq_parts(st, goal)
+            && r != ty
+        {
+            images.push(st.tm(View::Model { t: value, r }));
+        }
+        for &t in &parts {
+            for v in [x, y] {
+                if t != v
+                    && is_model(k, st, t, v, ty)
+                    && let Some(image) = abstract_term(st, t, v, 0)
+                    && !images.contains(&image)
+                {
+                    images.push(image);
+                }
+            }
+        }
+        for image in images {
+            let from = instantiate(st, image, x);
+            let Some((r, 1)) = k.type_of(st, l, &from) else {
+                continue;
+            };
+            let to = instantiate(st, image, y);
+            let q = tm!(st, ["Eq" @[1] r from to]);
+            let refl = tm!(st, ["Eq.refl" @[1] r from]);
+            let moved = mk::bound(st, 1);
+            let moved = instantiate(st, image, moved);
+            let body = tm!(st, ["Eq" @[1] r from moved]);
+            let proof = Along::new(ty, x, y, h).forward(st, body, refl);
+            if has_type(k, st, l, proof, &prop(q)) {
+                out.push((proof, q));
+            }
+        }
+    }
+    out
+}
+
+/// A type of snapshots that are not their own models.
+fn snapshot_type(st: &Store, ty: Tm) -> bool {
+    match st.tm_view(ty) {
+        View::Var { .. } | View::ShapeTy { .. } => true,
+        _ => head_const(st, ty) == Some("PSigma"),
+    }
+}
+
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, at every depth (`logic.hole.fact`): `a && b && ..`
@@ -1607,6 +1828,7 @@ fn solve_reporting(
             }
             along(k, st, l, goal, &eqs, CASE_VALUE)
         })
+        .or_else(|| models_step(k, st, l, a))
 }
 
 /// The prefix of a fact restated at a matched value ([`case_values`]).
@@ -2091,6 +2313,30 @@ fn pow2_equation(
     has_type(k, st, l, h, &claim).then_some(Along::new(ty, call, to, h))
 }
 
+/// Whether the function that `call` applies to one argument is `n =>
+/// pow(2, n)` for one of `pows`. Asked at a variable: at a numeral the
+/// kernel would compute `pow` there, one step for each unit, and the
+/// numeral may be the largest size of a value.
+fn is_power_of_two(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    call: Tm,
+    pows: &[String],
+) -> bool {
+    const EXPONENT: &str = "$exponent";
+    let Some((f, _)) = app(st, call) else {
+        return false;
+    };
+    let nat = konst(st, "Nat");
+    let mut wider = l.to_vec();
+    wider.push((EXPONENT.into(), prop(nat)));
+    let n = mk::var(st, EXPONENT);
+    let call = mk::app(st, f, n);
+    pows.iter()
+        .any(|pow| pow2_equation(k, st, &wider, call, n, pow).is_some())
+}
+
 /// For each `pow(2, n)` in the goal or the facts, where `pow` has the
 /// theorem `pow.pow2 : forall n, pow(2, n) = pow2(n)`, the equation
 /// `pow(2, n) === pow2(n)` by that theorem at `n`. The theorem's
@@ -2193,6 +2439,8 @@ fn pow2_equations(
     // heads read as `pow2` (one argument) and heads read through their body
     let mut aliases: Vec<String> = vec![];
     let mut skipped: Vec<String> = vec![];
+    // heads of one argument that are not read as `pow2`
+    let mut others: Vec<String> = vec![];
     /// The argument of `t`, a constant applied to one term.
     fn argument(st: &Store, t: Tm) -> Option<Tm> {
         let (f, n) = app(st, t)?;
@@ -2214,15 +2462,20 @@ fn pow2_equations(
         }
         // one argument converting to `pow(2, n)`
         if let Some(n) = argument(st, call)
-            && let Some(e) = pows
-                .iter()
-                .find_map(|pow| pow2_equation(k, st, l, call, n, pow))
+            && !others.contains(&g)
         {
-            out.push(e);
-            if !aliases.contains(&g) {
-                aliases.push(g);
+            if (aliases.contains(&g) || is_power_of_two(k, st, l, call, &pows))
+                && let Some(e) = pows
+                    .iter()
+                    .find_map(|pow| pow2_equation(k, st, l, call, n, pow))
+            {
+                out.push(e);
+                if !aliases.contains(&g) {
+                    aliases.push(g);
+                }
+                continue;
             }
-            continue;
+            others.push(g.clone());
         }
         // a body naming `pow` or an alias, one layer
         let Some(body) = k.unfold_head(st, l, &call, &g) else {
@@ -2238,16 +2491,18 @@ fn pow2_equations(
             if names_pow {
                 break;
             }
-            if let Some(n) = argument(st, t)
+            if argument(st, t).is_some()
                 && let Some(h) = plain_head(st, t).map(str::to_owned)
                 && h != "pow2"
                 && !skipped.contains(&h)
-                && pows
-                    .iter()
-                    .any(|pow| pow2_equation(k, st, l, t, n, pow).is_some())
+                && !others.contains(&h)
             {
-                aliases.push(h);
-                names_pow = true;
+                if is_power_of_two(k, st, l, t, &pows) {
+                    aliases.push(h);
+                    names_pow = true;
+                } else {
+                    others.push(h);
+                }
             }
         }
         let equation = names_pow
@@ -2653,23 +2908,34 @@ fn forward_step(
     a: &c::LogicalTy,
 ) -> Option<Tm> {
     let known = facts(st, l);
+    let added = forward_facts(k, st, l, &known);
+    with_facts(st, l, FORWARD, added, |st, wider| derive(k, st, wider, a))
+}
+
+/// The facts [`forward_step`] adds to `known`, each with its proof.
+fn forward_facts(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
     // each field of an equation between values of one constructor or of
     // one record shape, which may be the premise of a fact below
-    let mut fields = injections_of(k, st, l, &known);
-    fields.extend(record_fields_of_equations(k, st, l, &known));
+    let mut fields = injections_of(k, st, l, known);
+    fields.extend(record_fields_of_equations(k, st, l, known));
     let mut added: Vec<(Tm, Tm)> = vec![];
     let states = |facts: &Facts, q: Tm| facts.iter().any(|(_, u)| *u == q);
     for (p, q) in fields {
-        if !states(&known, q) && !states(&added, q) {
+        if !states(known, q) && !states(&added, q) {
             added.push((p, q));
         }
     }
     let fields = added.len();
-    for &(h, t) in &known {
+    for &(h, t) in known {
         let Some((domain, q)) = implication(st, t) else {
             continue;
         };
-        if is_const(st, q, "False") || states(&known, q) || states(&added, q) {
+        if is_const(st, q, "False") || states(known, q) || states(&added, q) {
             continue;
         }
         let premise = known
@@ -2683,16 +2949,52 @@ fn forward_step(
             added.push((mk::app(st, h, p), q));
         }
     }
+    added
+}
+
+/// What `find` proves with the facts `added`, named from `prefix`, in scope.
+fn with_facts(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    prefix: &str,
+    added: Vec<(Tm, Tm)>,
+    find: impl FnOnce(&mut Store, &[(String, c::LogicalTy)]) -> Option<Tm>,
+) -> Option<Tm> {
     if added.is_empty() {
         return None;
     }
-    let names: Vec<String> = (0..added.len()).map(|i| format!("{FORWARD}{i}")).collect();
+    let names: Vec<String> = (0..added.len()).map(|i| format!("{prefix}{i}")).collect();
     let mut wider = l.to_vec();
     for (x, (_, q)) in names.iter().zip(&added) {
         wider.push((x.clone(), prop(*q)));
     }
-    let t = derive(k, st, &wider, a)?;
+    let t = find(st, &wider)?;
     apply_facts(st, t, &names, &added)
+}
+
+/// The name of a fact [`models_step`] adds.
+const MODELS: &str = "$models";
+
+/// The goal with what the equations of snapshots in scope, and those that
+/// [`forward_facts`] reads out of a fact, say of the models
+/// (`logic.hole.fact`). Once per search, and the last thing tried.
+fn models_step(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<Tm> {
+    if l.iter().any(|(x, _)| x.starts_with(MODELS)) {
+        return None;
+    }
+    let goal = prop_of(a)?;
+    let mut known = facts(st, l);
+    let read = forward_facts(k, st, l, &known);
+    known.extend(read);
+    let added = models_of_equations(k, st, l, goal, &known);
+    with_facts(st, l, MODELS, added, |st, wider| {
+        solve(k, st, wider, a).or_else(|| read_known_facts(k, st, wider, goal, None))
+    })
 }
 
 /// Bind the derived facts as lambda arguments. Each fact may refer to
