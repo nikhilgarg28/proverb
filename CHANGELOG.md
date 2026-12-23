@@ -31,7 +31,7 @@ accessors, including for elements without `Discard`. The checked
 projection keeps a loan on the selected cell. Returning two exclusive
 element loans requires evidence that their indices differ.
 
-### Accessor release proofs (RFC 0089)
+### Accessor release proofs (RFC 0102)
 
 An explicit proof closure at an accessor return can bind the future
 snapshots left by the borrower. The slice library uses these proofs to

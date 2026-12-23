@@ -5,5 +5,5 @@
 - **Rules or area:** fn.contract.return, fn.contract.release
 - **Source:** owner request in the slice implementation thread for #357 and #358
 - **Serves:** —
-- **Recorded in:** RFC 0089
+- **Recorded in:** RFC 0102
 - **Audit:** —

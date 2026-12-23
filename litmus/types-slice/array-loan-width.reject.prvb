@@ -1,6 +1,6 @@
 //~ question: Does a lower bound leave the exact array width unproved?
 //~ spec: types.slice.array-loan, core.check.array-loan
-//~ rfc: 0094
+//~ rfc: 0103
 
 use std::slice::as_array;
 

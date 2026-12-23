@@ -53,5 +53,5 @@ proof at a new array projection.
 
 The owner selected option 1, explicit `as_array` and `as_mut_array`
 accessors. The caller proves exact length. The returned place uses the
-same storage. Ordinary range typing is unchanged. RFC 0094 describes
+same storage. Ordinary range typing is unchanged. RFC 0103 describes
 the proposed Core representation and its checks.
