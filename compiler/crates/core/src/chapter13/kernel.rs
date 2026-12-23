@@ -4257,6 +4257,15 @@ impl<'p> Kernel<'p> {
             .unwrap_or(false)
     }
 
+    /// The type of the definition `name`: for a lemma, what it states.
+    /// `None` when there is no such definition. It tells proof search which
+    /// lemmas it may write, and establishes no judgment.
+    pub fn statement(&self, st: &mut Store, name: &str) -> Option<Tm> {
+        self.with_env(st, |env| Ok(env.statement(name)))
+            .ok()?
+            .map(Tm::from)
+    }
+
     /// `t`, the definition `name` applied, with `name` unfolded once and
     /// its head then reduced as [`Self::reduce_head`] does: proof search
     /// reads a library definition through its body so. `None` when the
