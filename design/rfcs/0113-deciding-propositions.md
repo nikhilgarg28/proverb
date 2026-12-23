@@ -115,6 +115,9 @@ Both bodies have one arm per variant and one catch-all, so an enum of `n`
 variants costs `O(n)`, not `n * n`. The proof's catch-all arms need
 `logic.match.rest` of RFC 0084.
 
+The derive is a macro, as every derive is, and its output is checked like code an
+author wrote.
+
 **A type is asked for it.** As in Lean, a type that does not derive it has no
 decider. Deriving it for every logical type would check a fn and a proof for
 types nobody compares, and a type with a `Prop` or a function inside has none
@@ -308,7 +311,7 @@ The build measures the elaboration benchmark before and after, and a crate of
 - **An `impl` for a fn**, `impl Decidable for even { .. }`, the closest to
   Lean's `instance`. Traits are for types, so implementations, coherence and
   the solver would all have to learn about fns. It adds nothing that the
-  attribute lacks.
+  attribute lacks. The owner chose the attribute (D1).
 - **`decide!` that uses the axiom in proofs only**, like `by_cases`. One word
   fewer, but the same expression is then accepted in one fn and rejected in
   another, and a proof no longer shows that it uses the axiom.
@@ -336,10 +339,10 @@ and tried on small programs:
 
 ## Unresolved questions
 
-On [deciding-propositions](../../issues/deciding-propositions.md): how a fn
-declares its decider (D1), how a proof splits without one (D2), and
-acceptance (D3). D1 blocks `logic.decide.fn`, D2 blocks `logic.classical`, and
-D3 blocks the build.
+On [deciding-propositions](../../issues/deciding-propositions.md): how a proof
+splits on a proposition without a decider (D2), which blocks `logic.classical`,
+and acceptance (D3), which blocks the build. The owner chose the attribute for a
+fn's decider (D1) on 2026-12-23.
 
 Left out, and blocking nothing:
 

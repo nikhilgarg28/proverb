@@ -14,13 +14,16 @@ Lean's `Decidable` works. Lean leaves these choices to us:
 |---|---|---|---|
 | D1 | How does a logic fn that returns `Prop` declare its decider? | (a) an attribute on the fn, `#[decidable]` to build it from the body and `#[decidable(proof)]` to name a proof about a `bool` fn; (b) an implementation, `impl Decidable for even { .. }`, like Lean's `instance` | (a): the compiler finds the decider with one lookup by fn, and a fn has at most one |
 | D2 | How does a proof split on a proposition with no decider? | (a) a separate word, `classical!(P)`, that takes any proposition and never computes; (b) `decide!` itself, but only in proofs, like Lean's `by_cases`; (c) not at all | (a): both (a) and (b) need the axiom "every proposition is true or false", and (a) shows where it is used |
-| D3 | Accept RFC 0113? | accept; reject | accept, once D1 and D2 are chosen |
+| D3 | Accept RFC 0113? | accept; reject | accept, once D2 is chosen |
+
+D1 is chosen: (a). D2 and D3 are open.
 
 ## Fixed by the owner
 
 - 2026-12-23 10:23Z: "I want to follow what lean does", in answer to the choice
   between a `decide!` of every proposition by an axiom and one that needs a
   decider.
+- 2026-12-23 11:09Z: D1 (a), an attribute on the fn.
 
 ## Settled by Lean's behavior
 
@@ -34,3 +37,4 @@ one.
 ## Log
 
 - 2026-12-23: opened with RFC 0113. D1 and D2 asked of the owner at 10:30Z.
+- 2026-12-23 11:09Z: the owner chose D1 (a).
