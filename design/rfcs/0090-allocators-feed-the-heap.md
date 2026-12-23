@@ -39,7 +39,10 @@ A container stores no allocator (the owner's decision, 2026-12-19). There
 is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
 may allocate or free, `Drop` included, takes the allocator through
 `needs(&mut A)`. An allocator is therefore `Fungible`: an arena is branded
-by the ledger asset it creates, so two `Arena<k>` never exist together.
+by the ledger asset it creates, so two `Arena<k>` never exist together. For
+an arena to satisfy it, the law of `Fungible` changes to speak of two values
+held at once (`perm.fungible`), where RFC 0080 (D22) made it speak of every
+two snapshots.
 `Global` is *ambient*: a call that needs it finds one without the caller
 holding it, so `Box<T>` and `Vec<T>` code writes nothing about
 allocators.
@@ -280,17 +283,56 @@ An allocator is `Fungible`, because containers take it through `needs`
 (`fn.contract.fungible`). Its identity is therefore a property of its
 type, `A::id()`, not of a value. A zero-sized allocator (`System`,
 `Global`) is `Fungible` because its snapshot is the unit value. An arena
-is `Fungible` because two cannot exist together: `Arena<k>` holds the
-whole Share at the ledger asset `k` it created, and `same` is proved from
-the contradiction of two whole Shares at one asset (`perm.fungible`):
+is `Fungible` because it holds the whole Share at the ledger asset `k` it
+created, and that Share's stake says what the arena's state is:
 
 ```
 // std::alloc (sketch; an arena carves pieces with Bytes::split_at)
-pub struct Arena<k: Asset<ArenaBook>> { /* pages, bump pointer */ whole: Share<ArenaBook, k, FULL>, ... }
-impl<k: Asset<ArenaBook>> Fungible for Arena<k> { logic fn same(a: &Self, b: &Self) -> @(..) { /* two whole Shares at k */ } }
+pub struct Arena<k: Asset<ArenaBook>> {
+    /* pages */
+    used: usize,
+    book: ArenaBook,
+    says: @(book === ArenaBook::used(used)),
+    whole: Share<ArenaBook, k, book>,
+}
+impl<k: Asset<ArenaBook>> Fungible for Arena<k> { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { ... } }
 impl<k: Asset<ArenaBook>> Allocator for Arena<k> { logic fn id() -> AllocId { arena_id(k) } ... }
 pub fn new_arena(pages: usize) -> (k: Asset<ArenaBook>, arena: Arena<k>) needs(&Heap);
 ```
+
+### Two values held at once (`perm.fungible`)
+
+RFC 0080 (D22) gave `Fungible` the law `same(a: Snap<Self>, b: Snap<Self>)
+-> @(a === b)`. A snapshot outlives its value, so that law covers every
+state an arena ever had, and an arena whose state changes cannot satisfy
+it. The law becomes an ordinary function over the values:
+
+```
+pub trait Fungible {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+```
+
+A call holds a borrow of each value, so the two exist at once.
+
+`a` and `b` may be the same value, as any two `&` arguments may. An
+implementation therefore cannot take two borrowed Shares to be two parts of
+the whole. `Share::validate_two` (`perm.rules.validate-two.borrowed`) asks
+for a proof that the stakes differ, and an arena has one exactly when the
+two states differ: their stakes then differ, are jointly valid, and `ArenaBook`
+has no valid join of two states. So the states are equal. This is why the
+arena keeps its state in its stake, and updates the Share when it allocates
+and when it takes memory back. No trusted function is added.
+
+`same` is not a logic fn, whose parameters are logical values only
+(`logic.fn.signature`). It is not `#[attr(Erase)]` either: an arena has a
+run-time representation, and an erased function takes none (`fn.erase`). It
+runs, so an implementation that does not return proves nothing.
+
+A logical or `Phantom` type implements the law as before. What is lost is a
+call from a logic fn or an erased function that knows only `T: Fungible`. A
+type whose equality is wanted there states it as its own logic fn over two
+snapshots, and `same` calls that.
 
 The arena retains the backing receipt and registers each positive slice
 as one outstanding loan in its ledger. Issuing a loan consumes the free
@@ -585,12 +627,17 @@ carries the Corp too.
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
 | `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-one.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
+| `perm.fungible.held` | `litmus/perm-fungible/held-values-law.accept.prvb`, `litmus/perm-fungible/held-values-from-logic.reject.prvb`, `litmus/perm-fungible/held-values-differ.reject.prvb` |
 
 Accepting this flips one decided example: `litmus/machine/birth-corp-binding.accept.prvb`
 (RFC 0082), whose trusted declaration gives a Corp's Share, becomes a
 rejection under `env.birth` as revised. The build records that as an
 expectation change, and rewrites the example to adopt a `Fresh`.
 
+The examples under RFC 0080 that write the old law keep their question and
+are rewritten to the new one by the build: those that call `same` on two
+snapshots pass borrows, and those that call it from a logic fn call it from
+an ordinary function.
 ## Rules revised when built
 
 These rules keep their text until the build lands. Then each reads as
@@ -599,6 +646,8 @@ shown here.
 | Rule | Revision |
 |---|---|
 | `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
+| `perm.fungible` | `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22). |
+| `fn.contract.fungible` | "Any two values of the type are equal" reads "any two values of the type held at once are equal". |
 | `corp.trait` | At a Corp's asset a Share is created only by `adopt` and given up only by `release`, in place of "a birth" and "a retire". |
 | `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp. |
 | `heap.grant` | A Grant is made from Heap `Bytes` (`into_grant`) and given back to them (`from_grant`); `try_alloc`, `alloc` and `free` become `Box`'s and the allocators' business. Allocation still needs the root permission `Heap`. |
@@ -637,6 +686,11 @@ shown here.
   needs nothing, but without interior mutability a stored `&mut Arena`
   lets only one container use an arena, so it serves zero-sized
   allocators only.
+- **Keep the law over every two snapshots.** Then only an allocator with
+  no state is `Fungible`, and an arena could not go through `needs`.
+- **State the law over `&mut Self` and `&Self`.** The two arguments could
+  not be one value, but a caller that holds two shared borrows could not
+  use it.
 - **Two forms, as Zig's `ArrayList` and `ArrayListUnmanaged`.** A linear
   allocator-taking form ended by hand, plus a `Global`-only wrapper with
   `Drop`. Two types for one thing; with `drop` able to need the
@@ -673,6 +727,8 @@ Listed with recommendations in `issues/allocators-feed-the-heap.md`:
   allocating or freeing call and `Drop` take it through `needs(&mut A)`.
 - **D4.** `Ambient` as a derived marker trait (recommended), or a
   `#[lang]` exception for `Global` alone.
+- **D6, decided 2026-12-23.** The law of `Fungible` is about two values
+  held at once, `fn same(a: &Self, b: &Self)`.
 - **D5 (RFC 0082's Q4).** The range permission: `Grants<T, a, n, f>` with
   `Seq` state, split and joined by index (recommended), a ghost sequence
   of single `Grant`s, or `Bytes` ranges only.

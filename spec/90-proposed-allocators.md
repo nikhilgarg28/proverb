@@ -91,3 +91,14 @@ split both ranges at the live length before the move and rejoin each
 suffix afterward. Zero elements leave both runs unchanged. For a
 zero-sized element, locations still distinguish cells at equal addresses.
 The operation imposes no copying bound on the element type.
+
+## Revised rule
+
+r[perm.fungible.held]
+When built, this replaces the law of `Fungible` in `fn.contract.fungible`
+(chapter 80). `Fungible` has one member, `fn same(a: &Self, b: &Self) ->
+@(snap!(a) === snap!(b))`: any two values of the type held at once have the
+same snapshot. It is an ordinary function, neither a logic fn nor erased.
+The two arguments may be one value, so an implementation that holds a Share
+needs a proof that the two stakes differ before it validates them together
+(`perm.rules.validate-two.borrowed`).
