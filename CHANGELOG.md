@@ -18,6 +18,19 @@ only the current rules; the history lives here.
 - A shared part may be a static; an exclusive part always comes from the
   whole. Writing to a `static` is reported as P0228.
 
+### Slice operations are methods with Rust's names
+
+- `std::slice` had 103 free functions. The ones Rust has are now methods on
+  `[T]`, with Rust's arguments and results: `s.last()` takes no index,
+  `s.binary_search(&k)` returns a `Result`, and callbacks go by value. The
+  other functions are gone. Indexing, `std::mem::replace` and a comparison
+  with `s.len()` say the same.
+- Element, split and bulk-write contracts promise snapshots, so a type whose
+  model leaves out a field keeps that field too.
+- A proof inside an accessor's entry that is known at once no longer rests on
+  an entry known only when the access ends (`fn.accessor.yield`). The
+  compiler rejected its own output for such a call.
+
 ### Equal snapshots give equal models (RFC 0110, accepted, being built)
 
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
