@@ -677,6 +677,11 @@ def signedFits (w : Nat) (r : KTm) : KTm :=
   andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
     (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
 
+/-- The logical variable for the layout key of the type variable `a`
+(`Kernel.layoutKey`): what a proof about `size_of<a>()` names, since two
+types with one snapshot type can differ in size (`mach.value`). -/
+def layoutName (a : String) : String := a ++ "::layout"
+
 /-- A comparison's decider over its operands' models (`core.check.prim`):
 `Nat.beq` and `Nat.ble` on unsigned operands, `Int.beq`, `Int.ble` and
 `Int.blt` on signed ones, with `<` on `Nat` as `a + 1 <= b`, `>` and `>=`
@@ -772,13 +777,13 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
   -- `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size and
-  -- alignment of `T`'s snapshot type at the target's `isize::MAX`, which fit
+  -- alignment at `T`'s layout key and the target's `isize::MAX`, which fit
   -- `usize` by `Layout.fits` (`mach.value`, layout-bound-by-target)
   | .mem op, [], .int w false true => do
     if !(op == .sizeOf || op == .alignOf) || w == 0 then none
     let [T] := types | none
     let max : KTm := .nat (2 ^ (w - 1) - 1)
-    let A : KTm := .var T
+    let A : KTm := .var (layoutName T)
     let size := apps (c "Layout.size") [max, A]
     let align := apps (c "Layout.align") [max, A]
     let sizeFits := natLe size max
@@ -1428,7 +1433,7 @@ end
 
 /-- A bound with its type parameters replaced by `types`, and the logical
 variables of each replaced parameter (its snapshot type, model type, model
-function and store proof, `Kernel.typeVarContext`) replaced by `σ`'s terms
+function and layout key, `Kernel.typeVarContext`) replaced by `σ`'s terms
 in its arguments, indices and bindings: a binding's logical type may name
 them, as a receiver's snapshot type does (`core.ty.assoc`). -/
 def Bound.substAt (b : Bound) (types : List (String × Ty)) (σ : List (String × KTm)) : Bound :=
@@ -1443,7 +1448,8 @@ def paramRenaming (types : List (String × Ty)) : List (String × KTm) :=
   types.flatMap fun (a, T) => match T with
     | .param b =>
       if a == b then [] else
-        [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b))]
+        [(a, .var b), (modelName a, .var (modelName b)), (modelFnName a, .var (modelFnName b)),
+         (layoutName a, .var (layoutName b))]
     | _ => []
 
 /-- The bounds a bound `b` on the receiver `T` brings: `b` and,
@@ -1925,11 +1931,51 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       | _, _ => []
 
 
-/-- The snapshot types alone, by `image`: what a declaration's field and
-payload types need for their shapes. -/
+/-- The layout key of a runtime type (`mach.value`): what `Layout.of` is
+at. Types of different run-time layout have different keys, whatever their
+snapshot types: a union and an enum of the same variants, or `Snap<u32>`
+and `u32`. A key is a `TypeId`, the type's constructor at its parts' keys
+(`TypeKey`), but total, and it leaves out what no layout depends on:
+
+- a logical index;
+- which logical type a logical part has, since none takes any bytes;
+- a function pointer's signature;
+- that an integer is `usize` or `isize`, where the target's width is known.
+
+A type parameter's key is its own variable, as is an associated type's of
+one. -/
+partial def layoutKey (P : Program) (T : Ty) : KTm :=
+  let atom := ktmKeys.atom
+  let spine := TypeKey.spine ktmKeys
+  let path := TypeKey.path ktmKeys
+  let flag (b : Bool) := atom (if b then 1 else 0)
+  let rec go : Ty → KTm
+    -- a binder of a trait value type around it, by its position
+    | .param a => if (anyBinderDepth? a).isSome then spine 15 [path a] else .var (layoutName a)
+    | .assoc I N (.param a :: args) _ => .var (layoutName (assocName a (boundKey P a I args) N))
+    | .named n ts _ => spine 1 (path n :: ts.map go)
+    | .int w s z => spine 2 [atom w, flag s, flag (z && w == 0)]
+    | .bool => spine 3 []
+    | .char => spine 4 []
+    | .float w => spine 5 [atom w]
+    | .str => spine 6 []
+    | .never => spine 7 []
+    | .ptr t => spine 8 [go t]
+    | .array t n => spine 9 [go t, .app (c "TypeId.Atom") (lenTm n)]
+    | .slice t => spine 10 [go t]
+    | .tuple ts _ => spine 11 (ts.map go)
+    | .fnPtr .. | .externFn .. => spine 12 []
+    | .logical _ => spine 13 []
+    | .any bs _ body => spine 14 (go body :: bs.map fun (bounds, _) =>
+        spine 16 (bounds.map fun (I, args) => spine 17 (path I :: args.map go)))
+    | .assoc .. => .unrepresented "the layout of this type"
+  go (normTy P T)
+
+/-- The snapshot types, by `image`, and layout keys: what a declaration's
+field and payload types need for their shapes. -/
 partial def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) : List (String × KTm) :=
-  typeTermsWith P (fun v T => [(v, image T)]) types params
+  typeTermsWith P (fun v T => [(v, image T), (layoutName v, layoutKey P T)]) types params
 
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
@@ -2203,19 +2249,20 @@ def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel
 def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
 /-- A type variable's snapshot type, model type and model function, each a
-type in `Type` but the function. -/
+type in `Type` but the function, and its layout key. -/
 def typeVarContext (v : String) : List (String × KTy) :=
   [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
-   (modelFnName v, .ty (.pi (.var v) (.var (modelName v))))]
+   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))), (layoutName v, .ty (c "TypeId"))]
 
 /-- What a type variable `v` instantiated at `T` replaces: its snapshot
-type, model type and model function. -/
+type, model type, model function and layout key. -/
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
-  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)]
+  [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T),
+   (layoutName v, layoutKey P T)]
 
 /-- Type arguments as terms for every logical variable of the type
-parameters `params`: snapshot types, model types and model functions,
-dictionaries. -/
+parameters `params`: snapshot types, model types, model functions, layout
+keys and dictionaries. -/
 def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) : List (String × KTm) :=
   typeTermsWith P (typeVarTerms P image) types params
@@ -4016,7 +4063,7 @@ def Program.check (P : Program) : Chk Unit := do
           (d.indices.map .var))
         | fail "the struct has no snapshot type"
       let args := d.typeParams.flatMap fun a =>
-        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
+        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name), .var (layoutName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do

@@ -110,7 +110,7 @@ impl Types<'_> {
 
     /// The terms a call of a generic function gives its type parameters'
     /// logical variables (`Kernel.typeTerms` with models): each one's
-    /// snapshot type and model type, and for each bound whose trait has
+    /// snapshot type, model type and layout key, and for each bound whose trait has
     /// logical members, the witness that meets it. A model function or an
     /// associated type is not given: a type that names one is not built
     /// here.
@@ -128,6 +128,7 @@ impl Types<'_> {
         for ((a, bounds), &u) in r.types.iter().zip(&r.bounds).zip(&callee.types) {
             out.push((a.clone(), self.snapshot_type(node, u)?));
             out.push((k::model_name(a), self.image(node, u)?));
+            out.push((k::layout_name(a), self.layout_key(node, u)?));
             for (pos, tr) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|i| *i == tr).count();
                 let Some(imp) = impls.next() else {

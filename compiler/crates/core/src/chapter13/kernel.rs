@@ -970,6 +970,14 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
+/// The logical variable for the layout key of the type variable `a`
+/// ([`Kernel::layout_key`], `Kernel.layoutName`): what a proof about
+/// `size_of<a>()` names, since two types with one snapshot type can differ
+/// in size (`mach.value`).
+pub fn layout_name(a: &str) -> String {
+    format!("{a}::layout")
+}
+
 /// The logical variables of the parameters `types` replaces by other type
 /// parameters, renamed to theirs, for [`Bound::subst_all`]
 /// (`Kernel.paramRenaming`). A parameter replaced by any other type keeps
@@ -984,20 +992,23 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(Str
         out.push((a.clone(), mk::var(st, b)));
         out.push((model_name(a), mk::var(st, &model_name(b))));
         out.push((model_fn_name(a), mk::var(st, &model_fn_name(b))));
+        out.push((layout_name(a), mk::var(st, &layout_name(b))));
     }
     out
 }
 
-/// A type variable's snapshot type, model type and model function
-/// (`Kernel.typeVarContext`).
-fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
+/// A type variable's snapshot type, model type, model function and layout
+/// key (`Kernel.typeVarContext`).
+fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 4] {
     let sort = mk::sort(st, 1);
+    let key = c(st, "TypeId", &[]);
     let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let f = mk::pi(st, dom, body);
     [
         (v.to_string(), LogicalTy::Ty { r#type: sort }),
         (model_name(v), LogicalTy::Ty { r#type: sort }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
+        (layout_name(v), LogicalTy::Ty { r#type: key }),
     ]
 }
 
@@ -3023,6 +3034,7 @@ impl<'p> Kernel<'p> {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
             }
+            out.push((layout_name(&v), self.layout_key(st, t)));
         };
         let mut out = vec![];
         for (a, t) in types {
@@ -3054,6 +3066,54 @@ impl<'p> Kernel<'p> {
             }
         }
         out
+    }
+
+    /// The layout key of a runtime type ([`super::typeid::layout_key`]). A
+    /// type parameter's is its own variable, as is an associated type's of
+    /// one.
+    pub fn layout_key(&self, st: &mut Store, t: &Ty) -> Tm {
+        struct Keys<'k, 'p, 's> {
+            kernel: &'k Kernel<'p>,
+            st: &'s mut Store,
+        }
+        impl super::typeid::KeyBuilder for Keys<'_, '_, '_> {
+            type Key = Tm;
+            fn atom(&mut self, n: u64) -> Tm {
+                let (f, n) = (c(self.st, "TypeId.Atom", &[]), mk::nat(self.st, n));
+                mk::app(self.st, f, n)
+            }
+            fn app(&mut self, f: Tm, x: Tm) -> Tm {
+                let app = c(self.st, "TypeId.App", &[]);
+                apps(self.st, app, [f, x])
+            }
+            fn len(&mut self, n: &Len) -> Tm {
+                let f = c(self.st, "TypeId.Atom", &[]);
+                let n = self.kernel.len_of(self.st, n);
+                mk::app(self.st, f, n)
+            }
+            fn open(&mut self, t: &Ty) -> Option<Tm> {
+                let x = match t {
+                    Ty::Param { name } => layout_name(name),
+                    Ty::Assoc {
+                        r#trait,
+                        name,
+                        args,
+                        ..
+                    } => {
+                        let Some((Ty::Param { name: a }, args)) = args.split_first() else {
+                            return None;
+                        };
+                        let key = self.kernel.bound_key(self.st, a, r#trait, args);
+                        layout_name(&assoc_name(a, &key, name))
+                    }
+                    _ => return None,
+                };
+                Some(mk::var(self.st, &x))
+            }
+        }
+        let t = self.norm_ty(st, t);
+        super::typeid::layout_key(&mut Keys { kernel: self, st }, &t)
+            .unwrap_or_else(|| mk::unrepresented(st, "the layout of this type"))
     }
 
     /// Type arguments as terms for every logical variable of the type

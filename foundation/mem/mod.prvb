@@ -7,9 +7,11 @@
 use foundation::logical::{Nat, pow};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the kernel's
-// opaque `Layout.size` and `Layout.align` of `T`'s snapshot type. All that
-// is known is that the alignment is a power of two and divides the size
-// (`layout_align_pow`, `layout_size_mul`).
+// opaque `Layout.size` and `Layout.align` of `T` itself, not of its snapshot
+// type: `Snap<u32>` has `u32`'s snapshot type and takes no bytes. `usize`
+// has the layout of the integer of the target's width. Of any other layout
+// all that is known is that the alignment is a power of two and divides the
+// size (`layout_align_pow`, `layout_size_mul`).
 #[attr(Lang { item: "layout.size" })]
 pub logic fn layout_size<T: ?Discard>() -> Nat;
 

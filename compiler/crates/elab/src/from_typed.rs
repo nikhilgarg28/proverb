@@ -220,7 +220,7 @@ pub struct Env {
     pub member_indices: LayeredMap<String, Vec<String>>,
     /// The type parameters of an implementation that its logic fns take
     /// as a run-time function takes them, by each logic fn's path: a
-    /// snapshot type, a model type and a model function, as the trait's
+    /// snapshot type, a model type, a model function and a layout key, as the trait's
     /// interface sees the receiver's and arguments' snapshots apart from
     /// their models (`core.check.trait`). A parameter that is logical, or
     /// has bounds, stays one variable standing for its model.
@@ -263,9 +263,9 @@ pub struct Env {
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
     /// Each implementation's associated types, by name: the snapshot type,
-    /// model type and model function a call passes where a run-time type
+    /// model type, model function and layout key a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
-    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 3])>>,
+    pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 4])>>,
     /// Run-time proof parameters by function path. A caller uses their
     /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
@@ -5140,7 +5140,7 @@ impl Types<'_> {
     fn logic_generic(&self, a: &str) -> bool {
         match &self.d.kind {
             // a struct's own model function is a definition over its type
-            // parameters' three variables (`types.logical.model.replace`)
+            // parameters' four variables (`types.logical.model.replace`)
             t::DeclKind::LogicFn(_)
                 if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) =>
             {
@@ -13393,7 +13393,8 @@ impl<'a> Body<'a> {
         let mut values: Vec<(String, c::Tm)> =
             generic.into_iter().zip(f.indices.iter().copied()).collect();
         // a type parameter given another one stands for it in the terms
-        // too: its snapshot type, model type and model function, and, for
+        // too: its snapshot type, model type, model function and layout key,
+        // and, for
         // a trait member's `Self`, its witness of the trait
         // (`Kernel.typeTerms`)
         for (a, t) in &types {
@@ -13404,6 +13405,7 @@ impl<'a> Body<'a> {
                 (a.clone(), q.clone()),
                 (c::kernel::model_name(a), c::kernel::model_name(q)),
                 (c::kernel::model_fn_name(a), c::kernel::model_fn_name(q)),
+                (c::kernel::layout_name(a), c::kernel::layout_name(q)),
             ];
             if let c::Callee::Member { r#trait, .. } = &f.callee
                 && a == "Self"

@@ -702,7 +702,7 @@ def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
     impls := [flagImpl, { pickImpl tup with witness := w }] }
 
 /-- `Wrap<T>`'s own model, `T::model`, read by `wrap_model`, a definition
-over `T`'s three logical variables and a snapshot that reads its field `v`
+over `T`'s four logical variables and a snapshot that reads its field `v`
 by `T::model_of` (`types.logical.model.replace`). -/
 def wrapModelDef : ProofKernel.Definition :=
   let L := typeVarContext "T"
@@ -718,12 +718,14 @@ def wrapModelDef : ProofKernel.Definition :=
 definition: the snapshot's field type names `T` by the index it has at the
 snapshot binder, one binder outside the body that reads the field. -/
 def wrapModelBoundDef : ProofKernel.Definition :=
-  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 2))])
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 3))])
   let telescope (body : KTm) (last : KTm → KTm → KTm) :=
-    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (last (.shapeTy shape) body)))
-  let value := lower [] [] [] [] (telescope (.app (.bound 1) (.field (.bound 0) "v")) .lam)
+    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1))
+      (.lam (c "TypeId") (last (.shapeTy shape) body))))
+  let value := lower [] [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
   let type := lower [] [] [] []
-    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.shapeTy shape) (.bound 2)))))
+    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1))
+      (.pi (c "TypeId") (.pi (.shapeTy shape) (.bound 3))))))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -2934,12 +2936,12 @@ def listCases : List TraitCase :=
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
 /-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
-`u64`'s snapshot type at a 64-bit target (`max = 2^63 - 1`): the
+`u64` at a 64-bit target (`max = 2^63 - 1`): the
 alignment is a power of two and divides the size by unfolding
 `Layout.align` and `Layout.size`, and both fit the target by
 `Layout.fits`; nothing else is known, as `Layout.of` is opaque. -/
 def layoutCases : List TraitCase :=
-  let A := intTy 64 false
+  let A := TypeKey.spine ktmKeys 2 [ktmKeys.atom 64, ktmKeys.atom 0, ktmKeys.atom 0]
   let max : KTm := .nat (2 ^ 63 - 1)
   -- `fun k => Σ' m, m * 2^k <= max ∧ 2^k <= max + 1`
   let fitsAt (k m : KTm) : KTm :=
@@ -3177,6 +3179,49 @@ def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
 
+/-- `fn main() -> bool { let a = size_of<A>(); let b = size_of<B>();
+equal(a, b) # refl }`, where `equal` needs `@(a === b)`: accepted where the
+two layouts are the same by definition, that is where their keys are
+(`Kernel.layoutKey`, `mach.value`). -/
+def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyParam := []) : TraitCase :=
+  let usize : Ty := .int 64 false true
+  let sizeOf : Sig :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize
+      intrinsic := some (.mem .sizeOf) }
+  let equal : Sig :=
+    { params := [("x", .val, usize), ("y", .val, usize)], ret := .owned .bool
+      needs := [{ name := "h", ty := .ty (eq (intTy 64 false) (v "x") (v "y")) }] }
+  let size (x : String) (T : Ty) (rest : S) : S :=
+    .var x usize (.assign (loc x) (.call { callee := .fn "size_of", types := [T] } [] [] [] []) rest)
+  { name, expect, structs := [wrapDecl], enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
+    fns := [("pair_get", pairGetSig), ("size_of", sizeOf), ("equal", equal)]
+    bodies := [("pair_get", pairGetBody), ("equal", retBool true)]
+    sig := { typeParams, params := [], ret := .owned .bool }
+    body := size "a" A <| size "b" B <|
+      .var "r" .bool (.assign (loc "r") (.call { callee := .fn "equal" }
+        [.val (.copy (loc "a")), .val (.copy (loc "b"))] [.term (refl (intTy 64 false) (v "%0"))] [] [])
+        (.ret (.copy (loc "r")) [])) }
+
+/-- Two types have provably equal sizes only where every program gives them
+one layout: a snapshot type in common is not enough. -/
+def sizeCases : List TraitCase :=
+  let u32 : Ty := .int 32 false false
+  let snap (T : Ty) : Ty := .logical (.ty (match T with | .int w s _ => intTy w s | _ => boolTy))
+  let T : Ty := .param "T"
+  let params : List TyParam := [{ name := "T" }, { name := "U" }]
+  let rejected := "core.check.call"
+  [sizeCase "a type has one size" u32 u32 "ok",
+   sizeCase "usize has the size of the integer of the target's width" (.int 64 false true) (.int 64 false false) "ok",
+   sizeCase "a struct of usize has the size of one of that integer" (wrapOf (.int 64 false true)) (wrapOf (.int 64 false false)) "ok",
+   sizeCase "a type parameter has one size" T T "ok" params,
+   sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
+   sizeCase "two logical parts have one size" (snap u32) (snap .bool) "ok",
+   sizeCase "a snapshot has not the size of its value" (snap u32) u32 rejected,
+   sizeCase "a tuple with a snapshot has not the size of one with its value" (.tuple [u32, snap u32]) (.tuple [u32, u32]) rejected,
+   sizeCase "a struct at a snapshot has not the size of one at its value" (wrapOf (snap u32)) (wrapOf u32) rejected,
+   sizeCase "a union has not the size of an enum with its variants" (slot u32) (.named "Tagged" [u32] []) rejected,
+   sizeCase "two type parameters have not one size" T (.param "U") rejected params]
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -3242,6 +3287,7 @@ def programs (base : Program) : List (String × Program) :=
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   extCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

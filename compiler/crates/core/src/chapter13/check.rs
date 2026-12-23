@@ -5955,7 +5955,7 @@ fn prim_value_tree(
     };
     match (i, ins, ret) {
         // `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size
-        // and alignment of `T`'s snapshot type at the target's `isize::MAX`,
+        // and alignment at `T`'s layout key and the target's `isize::MAX`,
         // which fit `usize` by `Layout.fits` (`mach.value`,
         // layout-bound-by-target)
         (
@@ -5971,7 +5971,7 @@ fn prim_value_tree(
         ) if w > 0 => {
             let [t] = types else { return None };
             let max = signed_max(w);
-            let at = |f: &str| apps(c(f, &[]), [nat(max), super::tree::var(t)]);
+            let at = |f: &str| apps(c(f, &[]), [nat(max), super::tree::var(&super::kernel::layout_name(t))]);
             let (size, align) = (at("Layout.size"), at("Layout.align"));
             let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
             let align_fits = apps(
@@ -7763,6 +7763,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             xs.push(mk::var(st, &a.name));
             xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
+            xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         }
         xs.push(mk::var(st, "s"));
         let f = super::kernel::c(st, &o.r#fn, &[]);
