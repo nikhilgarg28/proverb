@@ -84,7 +84,8 @@ pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> { _seal: () }
 
 `Fresh<a, n, al, from>` is the right to the live block of `n` bytes at `a`,
 aligned to `al`, while no Corp keeps it: its bytes are uninitialized and it
-has no ghost record. `from` is the allocator it goes back to. All four are
+has no ghost record. `a` is the block's first byte: its offset is 0.
+`from` is the allocator it goes back to. All four are
 part of its type, so no code can change what a `Fresh` claims. It is sealed
 (RFC 0080 `perm.struct`) and linear, so a fresh block is never lost without
 an explicit `leak`. It is `Fungible`: its type says all there is to know
@@ -98,7 +99,7 @@ size and alignment are the block's.
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
 size, alignment and origin its type names. A trusted declaration may take
-a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a constant: that is
+a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a declared constant: that is
 the C function's statement of which allocator it returns memory to. No trusted
 declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
 trusted declaration outside its declaring module may give, and that is
@@ -106,15 +107,20 @@ safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
 on it.
 
 ```
+const MMAP: AllocId = AllocId::named(1);
+
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned, or MAP_FAILED"
     fn mmap_anon(size: usize)
         -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>, at: @(p.loc() === a && n === size))>
         needs(@(size > 0));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>) needs(Fresh<a, n, al, MMAP>, @(p.loc() === a));
+    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: Fresh<a, n, al, MMAP>) needs(@(p.loc() === a));
 }
 ```
+
+`munmap` takes the `Fresh` as a parameter, not in `needs`, because the call
+finds the size and alignment from the value it is given.
 
 With the origin in the `Fresh`, the guarantees of `mem.alloc.guarantees`
 (not freed twice, not freed to the wrong allocator, not freed through an
@@ -246,7 +252,9 @@ proved from the `Corp` obligations, and TRUST.md names both.
 Share at a Corp's asset, and none births memory into a Corp: memory
 reaches a Corp only through `adopt`. Its first clause stays for sealed
 types other than `Share` and `Fresh` (a device driver's register
-permission).
+permission): such a value is given only by a trusted declaration in the
+module that declares its type, or a descendant. `Holding` and `Claim` are
+such types, so no C function gives either.
 
 ### The Heap's bytes (`heap.bytes`)
 
@@ -329,12 +337,14 @@ pub struct Raw<a: Loc, n: Nat> {
 
 // Heap::adopt and Heap::release, with the pointer kept beside what they give
 impl<a: Loc, n: Nat> Raw<a, n> {
-    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> Self
-        needs(&Heap, Fresh<a, n, al, from>, @(p.loc() === a && n > 0))
-        gives(@(result.ticket.direct() && result.ticket.issuer() === from && result.bytes.align() === al));
-    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>)
-        needs(@(self.ticket.direct() && self.ticket.issuer() === from && self.bytes.align() === al))
-        gives(Fresh<a, n, al, from>, @(p.loc() === a));
+    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> Self
+        needs(&Heap, @(p.loc() === a && n > 0 && is_pow2(al)))
+        gives(@(result.ticket.direct() && result.ticket.issuer() === from && result.bytes.align() === al),
+              @(a.addr().off === 0));
+    // what the block goes back with: its alignment and source, from the receipt
+    pub fn release(self) -> (p: Ptr<u8>, al: Nat, from: AllocId, f: Fresh<a, n, al, from>)
+        needs(@(self.ticket.direct()))
+        gives(@(p.loc() === a && from === self.ticket.issuer() && al === self.bytes.align()));
 }
 
 pub trait Allocator: Fungible {
@@ -342,7 +352,7 @@ pub trait Allocator: Fungible {
     fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
         needs(&Heap, @(size > 0 && is_pow2(align)))
         gives(@(match result {
-            Some((a, n, r)) => n === size && aligned(a, align) && r.bytes.align() >= align
+            Some((a, n, r)) => n === size && r.bytes.align() >= align
                 && r.ticket.issuer() === Self::id(),
             None => true }));
     fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) needs(@(n > 0 && r.ticket.issuer() === Self::id()));
@@ -625,14 +635,14 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
               @(rest.size() === layout_size<T>() && rest.count() === m))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
     // the first k bytes, and the rest at a.offset + k
-    pub fn split_at(self, k: Nat) -> (l: Bytes<a, k>, b: Loc, m: Nat, r: Bytes<b, m>)
+    pub fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
         needs(@(0 < k && k < n))
         gives(@(l.origin() === self.origin() && r.origin() === self.origin()),
-              @(b === a.byte(k) && m === n - k && l.align() === self.align()
+              @(b === a.byte(k) && m === n - k && m + k === n && l.align() === self.align()
                 && r.align() === self.align_at(k)));
-    pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (k: Nat, j: Bytes<a, k>)
-        needs(@(b === a.byte(n) && l.origin() === r.origin() && n > 0 && m > 0))
-        gives(@(k === n + m && j.origin() === l.origin() && j.align() === l.align()));
+    pub fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
+        needs(@(b === a.byte(n) && l.origin() === r.origin()), @(n > 0 && m > 0), @(k === n + m))
+        gives(@(j.origin() === l.origin() && j.align() === l.align()));
 }
 
 pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: Nat)

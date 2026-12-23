@@ -9,12 +9,12 @@ built, `env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
 r[env.fresh]
 `foundation::corp::Fresh<a, n, al, from>` is the right to a live block of `n`
 bytes at `a`, aligned to `al`, that no Corp keeps: its bytes are
-uninitialized and it has no ghost record. `from` is the allocator it goes
-back to. It is sealed, linear and `Fungible`. Every live block is
+uninitialized and it has no ghost record. `a` is the block's first byte.
+`from` is the allocator it goes back to. It is sealed, linear and `Fungible`. Every live block is
 tagged by exactly one Corp or held by exactly one `Fresh`, whose size and
 alignment are the block's. A trusted declaration in any module may give a
 `Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
-by value, and its type must then name the origin with a constant. No
+by value, and its type must then name the origin with a declared constant. No
 trusted declaration takes a `&mut Fresh`.
 
 r[mem.stack-block]
@@ -105,7 +105,8 @@ back. `Bytes::split_at(k)` needs `0 < k && k < n`. The right part starts at
 dividing both the backing block's alignment and the absolute byte offset
 `a.offset + k`. The left part keeps `self.align_at(0)`, the current
 alignment. Byte join requires adjacent positive intervals
-of one backing block and restores the left alignment and common origin.
+of one backing block, gives the whole the length its caller names, and
+restores the left alignment and common origin.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each

@@ -4,21 +4,21 @@
 
 use foundation::corp::{AllocId, Fresh};
 use foundation::logical::Nat;
-use foundation::mem::{Loc, aligned};
+use foundation::mem::Loc;
 use foundation::perm::Fungible;
 use std::alloc::{Allocator, Raw, is_pow2};
 use std::perm::Heap;
 
-logic fn mmap() -> AllocId { AllocId::named(1) }
+const MMAP: AllocId = AllocId::named(1);
 
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned"
     fn mmap_anon(size: usize)
-        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, 4096, {mmap()}>, at: @(p.loc() === a && n === size))>
+        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, 4096, MMAP>, at: @(p.loc() === a && n === size))>
         needs(@(size > 0));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>)
-        needs(Fresh<a, n, al, {mmap()}>, @(p.loc() === a));
+    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: Fresh<a, n, al, MMAP>)
+        needs(@(p.loc() === a));
 }
 
 pub struct Pages {}
@@ -28,23 +28,23 @@ impl Fungible for Pages {
 }
 
 impl Allocator for Pages {
-    logic fn id() -> AllocId { mmap() }
+    logic fn id() -> AllocId { MMAP }
 
     fn alloc(&mut self, size: usize, align: usize)
-        -> Option<(a: Loc, n: Nat, r: Raw<a, n>, h: @(n === size && aligned(a, align)
+        -> Option<(a: Loc, n: Nat, r: Raw<a, n>, h: @(n === size
             && r.ticket.issuer() === Self::id() && r.bytes.align() >= align))>
         needs(&Heap, @(size > 0 && is_pow2(align)))
     {
         if align > 4096 { return None; } // a page is the most alignment mmap promises
         let (a, n, p, f, at) = mmap_anon(size)?;
-        Some((a, n, Raw::adopt(p), _))
+        Some((a, n, Raw::adopt(p, f), _))
     }
 
     fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>)
         needs(@(n > 0 && r.ticket.issuer() === Self::id()))
     {
-        let p = r.release();
-        munmap(p)
+        let (p, al, from, f) = r.release();
+        munmap(p, f)
     }
 }
 
