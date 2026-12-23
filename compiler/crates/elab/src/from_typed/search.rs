@@ -24,6 +24,8 @@ use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
 
+use super::holes::has_loose;
+
 // The kernel's questions, asked of trees: each term is put in the store
 // first, and the context `l` is the store's as the checker gave it.
 
@@ -1720,7 +1722,7 @@ fn payload_equations(x: &c::TmTree, y: &c::TmTree, h: &c::TmTree) -> Vec<Equatio
     let n = xs.len() as u32;
     let mut out = vec![];
     for (i, ((xi, yi), (_, f))) in xs.iter().zip(ys).zip(fields).enumerate() {
-        if xi == yi || !matches!(yi, c::TmTree::Var { .. }) || has_loose(xi) {
+        if xi == yi || !matches!(yi, c::TmTree::Var { .. }) || has_loose(xi, 0) {
             continue;
         }
         let u = c::TmTree::ShapeTy { s: f.clone() };
@@ -2000,7 +2002,7 @@ fn pow_apps<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
             h = f;
         }
         if matches!(h, c::TmTree::Const { levels, .. } if levels.is_empty())
-            && super::holes::unshift(t, u32::MAX).is_some()
+            && !has_loose(t, 0)
             && !out.contains(&t)
         {
             out.push(t);
@@ -2210,7 +2212,7 @@ fn pow2_equations(
             && let c::TmTree::App { f: head, a: two } = &**f
             && matches!(&**head, c::TmTree::Const { levels, .. } if levels.is_empty())
             && matches!(&**two, c::TmTree::Nat { n } if n == "2")
-            && super::holes::unshift(n, u32::MAX).is_some()
+            && !has_loose(n, 0)
             && !out.contains(&t)
         {
             out.push(t);
@@ -2629,7 +2631,7 @@ fn respelled(
     };
     let mut others: Vec<c::TmTree> = vec![];
     let _ = super::binding::visit(&t, 0, &mut |u, _| {
-        if modeled(u) == Some(value) && u != call && !has_loose_at(u) && !others.contains(u) {
+        if modeled(u) == Some(value) && u != call && !has_loose(u, 0) && !others.contains(u) {
             others.push(u.clone());
         }
         false
@@ -4760,11 +4762,6 @@ fn reduced(
     reduce_head(k, st, l, &app).unwrap_or(app)
 }
 
-/// Whether `t` names a variable bound outside it.
-fn has_loose(t: &c::TmTree) -> bool {
-    super::holes::unshift(t, u32::MAX).is_none()
-}
-
 /// The equations among the facts `known` of type `Eq ty x y` whose sides
 /// are constructor values of one inductive type.
 fn constructor_equations_of<'p>(
@@ -5025,7 +5022,7 @@ fn cases_along(
         **body == c::TmTree::Sort { u: 0 }
             && args[1..]
                 .iter()
-                .all(|a| !matches!(a, c::TmTree::Lam { .. }) && !has_loose_at(a))
+                .all(|a| !matches!(a, c::TmTree::Lam { .. }) && !has_loose(a, 0))
     };
     if !plain(&args) {
         return None;
@@ -5112,7 +5109,7 @@ fn injections_of(
         for (i, fty) in tys.iter().enumerate() {
             let (xi, yi) = (&cx.fields[i], &cy.fields[i]);
             // a field type that depends on earlier fields is left alone
-            if xi == yi || has_loose(fty) {
+            if xi == yi || has_loose(fty, 0) {
                 continue;
             }
             let fty = fty.clone();
@@ -5172,7 +5169,8 @@ fn same_constructor(
         return None;
     }
     let (tys, _) = cx.telescope(cx.ctor)?;
-    if tys.iter().any(has_loose) || !cx.fields.iter().zip(&cy.fields).any(|(a, b)| a != b) {
+    if tys.iter().any(|t| has_loose(t, 0)) || !cx.fields.iter().zip(&cy.fields).any(|(a, b)| a != b)
+    {
         return None;
     }
     let ctor = konst(&cx.ind.ctors[cx.ctor].name);
@@ -5237,7 +5235,7 @@ fn record_value(
                     (Some(r), Some(fr)) => {
                         let (r, fr) = (c::tree::tree(st, r), c::tree::tree(st, fr));
                         match abstract_term(&r, &fr, 0) {
-                            Some(a) if !has_loose_at(&r) => super::holes::instantiate(&a, &field),
+                            Some(a) if !has_loose(&r, 0) => super::holes::instantiate(&a, &field),
                             _ => m,
                         }
                     }
@@ -5251,11 +5249,6 @@ fn record_value(
         c::TmTree::Record { s, values } => Some((s, values)),
         _ => None,
     }
-}
-
-/// Whether `t` has a loose bound variable.
-fn has_loose_at(t: &c::TmTree) -> bool {
-    super::holes::unshift(t, u32::MAX).is_none()
 }
 
 /// The type of a record field of shape `s`.

@@ -15,7 +15,7 @@ use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
 use proverb_store::terms::Store;
 
-use super::holes::shift;
+use super::holes::{has_loose, shift};
 use super::search::{abstract_term, transport};
 
 fn spine(t: &c::TmTree) -> (&c::TmTree, Vec<&c::TmTree>) {
@@ -293,7 +293,11 @@ fn find(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
-    if !has_loose(t)
+    // Only a function of two arguments can be a length. Look for a loose
+    // binder last: it reads the whole term, at every subterm tried.
+    if matches!(t, c::TmTree::App { f, .. }
+            if matches!(&**f, c::TmTree::App { f, .. } if matches!(**f, c::TmTree::Const { .. })))
+        && !has_loose(t, 0)
         && let Some((n, h)) = array_length(kern, st, l, t)
     {
         return Some((t.clone(), n, h));
@@ -309,14 +313,4 @@ fn find(
         }
         _ => None,
     }
-}
-
-/// `t` names a binder it is found under.
-fn has_loose(t: &c::TmTree) -> bool {
-    let loose = std::cell::Cell::new(false);
-    super::holes::map_free(t, 0, &|j, d| {
-        loose.set(true);
-        c::TmTree::Bound { i: j + d }
-    });
-    loose.get()
 }
