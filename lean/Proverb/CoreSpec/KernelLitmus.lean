@@ -2708,6 +2708,22 @@ def elemCases : List Case := [
     getBody (embed (numeralLe 2 4)) (.const (.int 1 64 false false)), "ok"⟩,
   ⟨"an element bound hole left in a checked program", getSig 4, getBody (.hole 0), "core.syntax.terms"⟩]
 
+/-- `forall n: Nat, n <= 5`, which nothing decides by evaluation. -/
+def everySmall : KTm := .pi (c "Nat") (apps (c "Nat.le") [.bound 0, .nat 5])
+
+/-- `P || !P` for a closed `P`, by the value of `Prop.classical P`
+(`logic.classical`). -/
+def classicalSplit (P : KTm) : KTm :=
+  let value := .app (c "Prop.classical") P
+  let sides := [P, .pi P (c "False")]
+  let is (b : String) := eq boolTy value (c b)
+  let side (b name lemma : String) :=
+    .lam (is b) (apps (c name) (sides ++ [apps (c ("Prop.classical." ++ lemma)) [P, .bound 0]]))
+  apps (c "Bool.rec" [0])
+    [.lam boolTy (.pi (eq boolTy value (.bound 0)) (apps (c "Or") sides)),
+     side "Bool.false" "Or.inr" "refute", side "Bool.true" "Or.inl" "sound",
+     value, refl boolTy value]
+
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
   ⟨"a let keeps its value", nowSig, letBody 5, "ok"⟩,
@@ -2779,7 +2795,12 @@ def arithCases : List Case := [
       (apps (c "Nat.ble.refute") [.nat 9, .nat 3, refl boolTy (c "Bool.false")]), "ok"⟩,
   ⟨"a true order is not refuted", nowSig,
     factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
-      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
+      (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩,
+  ⟨"a split on a proposition with no decider", nowSig,
+    factBody (apps (c "Or") [everySmall, .pi everySmall (c "False")]) (classicalSplit everySmall), "ok"⟩,
+  ⟨"a classical value does not compute", nowSig,
+    factBody (eq boolTy (.app (c "Prop.classical") (c "True")) (c "Bool.true"))
+      (refl boolTy (c "Bool.true")), "core.syntax.terms"⟩]
 
 
 /-! ## Array and slice contents (RFC 0031) -/
