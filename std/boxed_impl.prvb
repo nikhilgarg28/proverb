@@ -8,7 +8,6 @@
 use std::alloc::Raw;
 use foundation::corp::{self, Claim, State};
 use foundation::logical;
-use foundation::typed::copyable;
 use std::heap::{
     Bytes,
     Grant,
