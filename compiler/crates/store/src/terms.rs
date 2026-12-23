@@ -927,6 +927,13 @@ impl Store {
         Store::default()
     }
 
+    /// Which store this is: no other has the same number. A store only
+    /// grows, so an id made while it had this number keeps its meaning for
+    /// as long as it has it.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
     /// The layers of this store, bottom first, this store's own last.
     pub fn lineage(&self) -> Vec<Layer> {
         let mut out = vec![];
