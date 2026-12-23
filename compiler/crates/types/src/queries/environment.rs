@@ -4,6 +4,7 @@
 use super::matching::{self, Match};
 use super::model::*;
 use super::substitute::Substitution;
+use crate::founded::{BOUND_LIMIT, DEPTH_LIMIT, SIZE_LIMIT};
 use std::collections::HashMap;
 
 type Result<T> = std::result::Result<T, String>;
@@ -19,13 +20,6 @@ pub struct Classes {
     pub copy: bool,
     pub discard: bool,
 }
-
-/// The bounds a search may follow at and under projected ones, how deep one
-/// may lie under another there, and the size of a type it may meet
-/// (`core.check.impl.founded.limit`).
-pub const BOUND_LIMIT: u32 = 16384;
-pub const DEPTH_LIMIT: u32 = 128;
-pub const SIZE_LIMIT: usize = 1024;
 
 /// How many bounds the evidence of a goal follows, each occurrence counted:
 /// a property of the goal and its scope, kept with a remembered answer.

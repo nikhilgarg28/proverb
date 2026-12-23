@@ -160,7 +160,7 @@ pub struct Equality {
     pub node: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
