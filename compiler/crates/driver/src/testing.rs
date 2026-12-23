@@ -38,7 +38,7 @@ pub struct Test {
     ignored: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReportWrapper {
     declaration: u32,
     test_name: String,

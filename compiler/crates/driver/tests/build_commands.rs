@@ -8168,6 +8168,60 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
     }
 }
 
+/// Expansion writes new trees for a package with callback literals. Only a
+/// target whose own files changed may expand again: the others keep their
+/// trees, so resolution recognizes them.
+#[test]
+fn chapter13_live_callbacks_expand_only_in_edited_targets() {
+    let w = Workspace::new();
+    for dir in ["src", "tests"] {
+        fs::create_dir(w.0.join(dir)).unwrap();
+    }
+    w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
+    w.write("src/lib.prvb", "pub fn base() -> u32 { 40u32 }");
+    let target = |name: &str, body: &str, result: u32| {
+        w.write(
+            &format!("tests/{name}.prvb"),
+            format!(
+                "#[test] fn {name}() -> Result<(), u32> {{
+                     let k = callbacks::base();
+                     let f = [k] |x| {body};
+                     if f(1u32) == {result}u32 {{ Ok(()) }} else {{ Err(f(1u32)) }}
+                 }}"
+            ),
+        );
+    };
+    let args = ["test", "--session", "--verify-incremental", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    target("first", "x.wrapping_add(k)", 41);
+    let (kept, new) = ((1, 0), (0, 1));
+    for (body, result, success, expansions) in [
+        ("x.wrapping_add(k)", 41, true, [new, new]),
+        ("x.wrapping_add(k)", 41, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 40, true, [kept, new]),
+        ("x.missing(k)", 40, false, [kept, new]),
+        ("x.wrapping_mul(k)", 40, true, [kept, new]),
+        ("x.wrapping_mul(k)", 40, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 41, false, [kept, new]),
+    ] {
+        target("second", body, result);
+        let (events, done) = request();
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(done["success"], success, "{body}: {events:?}");
+        assert_eq!(
+            revision_counts(stages, "callback-expansion"),
+            expansions,
+            "{body}"
+        );
+        if expansions == [kept, kept] {
+            let resolved = revision_counts(stages, "resolved-environment");
+            assert!(resolved.iter().all(|&count| count == kept), "{resolved:?}");
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 #[test]
 fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();

@@ -1165,6 +1165,29 @@ struct ResolverInputs {
 }
 
 impl ResolverInputs {
+    /// Whether every file, module and edge is the one `other` has. An
+    /// unedited file normally shares its text and tree with the last request.
+    fn same(&self, other: &Self) -> bool {
+        use proverb_resolve::package::Layout;
+        self.sources.len() == other.sources.len()
+            && self.parsed.len() == other.parsed.len()
+            && self.edges == other.edges
+            && self.organization == other.organization
+            && self.sources.iter().zip(&other.sources).all(|(a, b)| {
+                matches!((&a.layout, &b.layout), (Layout::Root, Layout::Root))
+                    && a.name == b.name
+                    && a.standard == b.standard
+                    && a.shown_under == b.shown_under
+                    && a.files == b.files
+            })
+            && self.parsed.iter().zip(&other.parsed).all(|(a, b)| {
+                a.tree.same_layout(&b.tree)
+                    && a.ordinals == b.ordinals
+                    && a.diags.is_empty()
+                    && b.diags.is_empty()
+            })
+    }
+
     /// Resolve after the library's `prefix`, or with a library already
     /// among the sources.
     fn resolve(
@@ -1199,6 +1222,87 @@ enum Expanded {
     Rejected(Box<proverb_resolve::Resolved>),
 }
 
+/// The last expansion of a session's target. Expansion resolves and checks
+/// the whole package to infer callback signatures, and it writes new trees.
+/// A target whose files did not change gets its earlier trees back, which
+/// every later stage then recognizes as unchanged.
+#[derive(Default)]
+struct ExpansionSession(Option<Expansion>);
+
+struct Expansion {
+    from: ResolverInputs,
+    from_wrappers: Vec<Vec<crate::testing::ReportWrapper>>,
+    to: ResolverInputs,
+    to_wrappers: Vec<Vec<crate::testing::ReportWrapper>>,
+}
+
+impl ExpansionSession {
+    /// Expand beside the shipped library, or repeat the last expansion.
+    fn expand(
+        &mut self,
+        options: &Options,
+        prefix: &proverb_sysroot::Prefix,
+        inputs: ResolverInputs,
+        wrappers: &mut Vec<Vec<crate::testing::ReportWrapper>>,
+        timings: &mut Timings,
+    ) -> Result<Expanded> {
+        if !requires_expansion(&inputs.parsed) {
+            self.0 = None;
+            return Ok(Expanded::Ready(inputs));
+        }
+        let last = self
+            .0
+            .take()
+            .filter(|last| last.from_wrappers == *wrappers && last.from.same(&inputs));
+        timings.reuse(
+            "callback-expansion",
+            usize::from(last.is_some()),
+            usize::from(last.is_none()),
+        );
+        if let Some(last) = last {
+            if options.verify_incremental {
+                let mut fresh = wrappers.clone();
+                let Expanded::Ready(expanded) =
+                    expand_callbacks(options, Some(prefix), inputs, &mut fresh)?
+                else {
+                    return Err(Failure::mismatch("callback expansion"));
+                };
+                let texts = |inputs: &ResolverInputs| {
+                    let files = inputs.sources.iter().flat_map(|s| &s.files);
+                    files.map(|(_, text)| text.clone()).collect::<Vec<_>>()
+                };
+                if fresh != last.to_wrappers || texts(&expanded) != texts(&last.to) {
+                    return Err(Failure::mismatch("callback expansion"));
+                }
+            }
+            wrappers.clone_from(&last.to_wrappers);
+            let inputs = last.to.clone();
+            self.0 = Some(last);
+            return Ok(Expanded::Ready(inputs));
+        }
+        let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
+        let expanded = expand_callbacks(options, Some(prefix), inputs, wrappers)?;
+        if let Expanded::Ready(to) = &expanded {
+            self.0 = Some(Expansion {
+                from,
+                from_wrappers,
+                to: to.clone(),
+                to_wrappers: wrappers.clone(),
+            });
+        }
+        Ok(expanded)
+    }
+}
+
+fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
+    use proverb_syntax::Kind as K;
+    parsed.iter().any(|p| {
+        p.tree
+            .all()
+            .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
+    })
+}
+
 /// Lower callback literals of packages with manifests to ordinary items,
 /// after adding the library that `--std` names where there is no `prefix`.
 fn expand_callbacks(
@@ -1207,14 +1311,6 @@ fn expand_callbacks(
     mut inputs: ResolverInputs,
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
 ) -> Result<Expanded> {
-    let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
-        use proverb_syntax::Kind as K;
-        parsed.iter().any(|p| {
-            p.tree
-                .all()
-                .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
-        })
-    };
     let clients = inputs.parsed.len();
     let packages = inputs.sources.len();
     if prefix.is_none() {
@@ -1326,6 +1422,7 @@ pub struct FrontendSession {
         proverb_types::ExportVersion,
         std::sync::Arc<DeclarationIndex>,
     )>,
+    expansion: ExpansionSession,
     resolution: proverb_resolve::ResolutionSession,
     growth: Option<proverb_core::generics::chapter13::GrowthSession>,
     // TypedDecl owns its local terms. The cache rechecks the target
@@ -1439,19 +1536,26 @@ pub fn load_in(
             frontend_key = Some(key);
         }
         prefix = manifest_prefix(options, timings);
-        let mut ready = timings.measure("expand-callbacks", || {
-            expand_callbacks(
+        let inputs_before = ResolverInputs {
+            sources,
+            parsed,
+            organization,
+            edges: graph.edges,
+        };
+        let start = std::time::Instant::now();
+        let mut ready = match (session.as_mut(), prefix.as_deref()) {
+            (Some((_, state)), Some(std)) => state.expansion.expand(
                 options,
-                prefix.as_deref(),
-                ResolverInputs {
-                    sources,
-                    parsed,
-                    organization,
-                    edges: graph.edges,
-                },
+                std,
+                inputs_before,
                 &mut report_wrappers.files,
-            )
-        })?;
+                timings,
+            ),
+            (_, prefix) => {
+                expand_callbacks(options, prefix, inputs_before, &mut report_wrappers.files)
+            }
+        }?;
+        timings.add("expand-callbacks", start.elapsed().as_secs_f64() * 1000.0);
         // Callback expansion is the last structural rewrite.
         if session.is_some()
             && cacheable_sources

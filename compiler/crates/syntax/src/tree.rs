@@ -11,7 +11,7 @@ use crate::diag::Span;
 use crate::kind::Kind;
 use std::sync::{Arc, OnceLock, Weak};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Elem {
     pub kind: Kind,
     pub start: u32,
@@ -389,6 +389,11 @@ impl Tree {
     /// Token text lives in the source file, outside this shared array.
     pub fn shares_layout(&self, other: &Self) -> bool {
         self.slots.is_some() == other.slots.is_some() && self.elems.same(&other.elems)
+    }
+
+    /// Equal nodes and addresses, in one allocation or in two.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        self.shares_layout(other) || self.slots == other.slots && self.flat() == other.flat()
     }
 
     pub(crate) fn record_body(&mut self, old: &Tree, block: Node<'_>, next: u32, end: u32) {
