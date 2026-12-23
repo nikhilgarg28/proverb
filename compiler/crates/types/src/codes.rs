@@ -18,6 +18,8 @@ pub const BORROW_AS_VALUE: Code = Code(211);
 pub const OUTSIDE_LOOP: Code = Code(212);
 pub const LOGICAL_IN_RUNTIME: Code = Code(213);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const WITNESS_ESCAPES: Code = Code(232);
+pub const PROOF_PARTS: Code = Code(293);
 pub const COPY_FIELD: Code = Code(215);
 pub const LINEAR_FIELD: Code = Code(216);
 pub const MODE_IN_TYPE: Code = Code(217);
@@ -193,4 +195,6 @@ pub const ALL: &[Code] = &[
     TRY_CARRIER,
     FOREIGN_PERMISSION,
     STATIC_BLOCK,
+    WITNESS_ESCAPES,
+    PROOF_PARTS,
 ];

@@ -38,6 +38,8 @@ pub use foundation::logical::{
     Complement,
     Widen,
     widen,
+    Or,
+    Exists,
     List,
     len,
     get,

@@ -4,7 +4,8 @@
 
 use super::term::{each, has_loose, tm};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View};
+use proverb_core::chapter13::kernel as k;
+use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 
 type Tm = c::Tm;
@@ -79,6 +80,24 @@ pub(super) fn gives(st: &mut Store, a: Tm, m: Tm) -> [(Tm, Tm); 2] {
 /// numeral, whose `1 <= m` the kernel decides by computing.
 pub(super) fn gives_positive(st: &mut Store, a: Tm, m: Tm) -> [(Tm, Tm); 2] {
     facts(st, a, m, true)
+}
+
+/// What the run-time `a / m` or `a % m` gives, `nonzero` a proof of `m !=
+/// 0`: `a / m <= a` or `a % m < m`, as its proposition and proof. A program
+/// has many divisions, so both are built in the store, where the operands
+/// are shared.
+pub(super) fn of_operation(st: &mut Store, op: c::ArithOp, a: Tm, m: Tm, nonzero: Tm) -> (Tm, Tm) {
+    let div = op == c::ArithOp::Div;
+    let lemma = mk::c(st, if div { "Nat.div_le" } else { "Nat.mod_lt" }, &[]);
+    let proof = mk::apps(st, lemma, [a, m]);
+    if div {
+        let quotient = k::nat_op(st, "Nat.div", a, m);
+        return (k::nat_le(st, quotient, a), proof);
+    }
+    let positive = mk::c(st, "Nat.pos_of_ne_zero'", &[]);
+    let positive = mk::apps(st, positive, [m, nonzero]);
+    let rest = k::nat_op(st, "Nat.mod", a, m);
+    (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
 }
 
 fn facts(st: &mut Store, a: Tm, m: Tm, positive: bool) -> [(Tm, Tm); 2] {

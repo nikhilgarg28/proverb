@@ -57,6 +57,7 @@ mod entries;
 mod logic;
 mod opening;
 mod order;
+mod props;
 mod quotient;
 mod ranges;
 mod results;
@@ -338,6 +339,13 @@ pub struct Env {
     /// snapshot types, model types and model functions.
     #[serde(default)]
     pub own_model_fns: LayeredSet<String>,
+    /// Each declared proposition, by its name in Core (`logic.prop.decl`).
+    #[serde(default)]
+    props: LayeredMap<String, props::PropInfo>,
+    /// The library's `Exists` (language item `exists`,
+    /// `logic.prop.exists`).
+    #[serde(default)]
+    exists: Option<String>,
 }
 
 /// A struct's own model, as [`Env::own_models`] holds it.
@@ -512,6 +520,7 @@ impl Env {
         self.logical_args.freeze();
         self.own_models.freeze();
         self.own_model_fns.freeze();
+        self.props.freeze();
     }
 
     /// Every term and shape id it holds, replaced as `m` says; the rest of
@@ -560,6 +569,8 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
         // a type's key and the class of types that have one (`logic.typeid`)
         "type_id" => "TypeId",
         "typed" => "Typed",
+        // the disjunction `p || q` is (`logic.prop.or`)
+        "or" => props::OR,
         _ => return None,
     };
     Some(name.to_string())
@@ -938,6 +949,11 @@ impl Env {
         Env::empty(pointer_width).with(st, decls)
     }
 
+    /// The declared proposition Core names `name`.
+    fn prop_named(&self, name: &str) -> Option<&props::PropInfo> {
+        self.props.get(name)
+    }
+
     /// Mark the client declarations, separately from the checked library
     /// whose definitions also implement the compiler's primitive reductions.
     pub(crate) fn source(mut self, decls: &[impl std::borrow::Borrow<t::TypedDecl>]) -> Self {
@@ -1053,6 +1069,8 @@ impl Env {
             logical_args: LayeredMap::new(),
             own_models: LayeredMap::new(),
             own_model_fns: LayeredSet::new(),
+            props: LayeredMap::new(),
+            exists: None,
         }
     }
 
@@ -1087,6 +1105,7 @@ impl Env {
         let mut traits = Vec::new();
         let mut contracts = Vec::new();
         let mut statics = Vec::new();
+        let mut propositions = Vec::new();
         for d in decls {
             let d = d.borrow();
             let path = d.path_of(d.path);
@@ -1234,6 +1253,12 @@ impl Env {
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path.to_string());
                 }
+                t::DeclKind::Prop(p) => {
+                    if d.lang.as_deref() == Some("exists") {
+                        env.exists = Some(path.to_string());
+                    }
+                    propositions.push((d, p));
+                }
                 t::DeclKind::Trait(tr) => {
                     match d.lang.as_deref() {
                         Some("fungible") => env.fungible = Some(path.to_string()),
@@ -1295,7 +1320,6 @@ impl Env {
                         );
                     }
                 }
-                _ => {}
             }
         }
         env.classify_records(&aggregates);
@@ -1732,9 +1756,20 @@ impl Env {
         // implementation, a cycle) a later round retries: types and
         // definitions are lowered in rounds, each taking those not
         // lowered yet, until a round adds nothing.
+        // A declared proposition's parameters come with the types, and its
+        // conditions, which may call logic fns, with the definitions.
         let mut logic = inputs.dependency_order();
-        while !logic.is_empty() {
+        while !logic.is_empty() || !propositions.is_empty() {
             let mut added = false;
+            for &(d, p) in &propositions {
+                let tys = Types::new(&env, d);
+                if let Ok(head) = tys.prop_head(p)
+                    && !env.props.contains_key(&head.name)
+                {
+                    env.props.insert(head.name.clone(), head);
+                    added = true;
+                }
+            }
             for &(d, f) in &logic {
                 let path = d.path_of(d.path);
                 if env.logic_types.contains_key(path) {
@@ -1746,6 +1781,22 @@ impl Env {
                     added = true;
                 }
             }
+            propositions.retain(|&(d, p)| {
+                let path = d.path_of(d.path);
+                let name = env.bound.get(path).map_or(path, |b| b).to_string();
+                let Some(head) = env.props.get(&name) else {
+                    return true;
+                };
+                if p.arms.is_none() {
+                    return false;
+                }
+                let Ok((info, _)) = Types::new(&env, d).prop_info(p, head.clone()) else {
+                    return true;
+                };
+                env.props.insert(name, info);
+                added = true;
+                false
+            });
             // Preserve the two phases and dependency order on every
             // retry. Neither binding changes once both are present.
             logic.retain(|&(d, f)| {
@@ -2019,6 +2070,7 @@ pub struct SourceError {
 pub enum SourceMessage {
     Unsupported(Box<str>),
     Plain(&'static str),
+    Text(Box<str>),
     CannotCompute,
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
@@ -2073,6 +2125,7 @@ impl SourceMessage {
             Self::Unsupported(what) => format!("the compiler does not support {what} yet"),
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
+            Self::Text(text) => text.to_string(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
@@ -2197,6 +2250,8 @@ pub enum Elaborated {
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
+    /// A declared proposition (`core.decl.prop`).
+    Prop(Box<props::PendingProp>),
     /// A std declaration bound to the prelude's by language item, as
     /// written, for Core to check (`core.check.bound`): each prelude
     /// declaration's name with std's (a trait's comes with its interface).
@@ -2238,6 +2293,7 @@ impl Elaborated {
             Elaborated::Definitions(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
+            | Elaborated::Prop(_)
             | Elaborated::Nothing => {}
         }
     }
@@ -2934,9 +2990,25 @@ fn elaborate_with_reads(
         // (`logic.prop.opaque`, RFC 0063): a definition of type
         // `Π params. Prop` whose value is `True`, marked opaque so that
         // neither the kernel nor search unfolds it. Only trusted rules
-        // give its proofs.
-        t::DeclKind::Prop { params } => {
-            let domains = params
+        // give its proofs. One with arms is an inductive family.
+        t::DeclKind::Prop(p) => {
+            if p.arms.is_some() {
+                let (info, holes) = tys.prop_info(p, tys.prop_head(p)?)?;
+                let family = tys.prop_family(&info, holes)?;
+                return Ok(match env.bound.contains_key(&name) {
+                    // the readable form of a proposition of the prelude,
+                    // for Core to check (`core.check.bound`)
+                    true => Elaborated::Bound(vec![(
+                        info.name,
+                        c::BoundDecl::Inductive {
+                            d: family.inductive(&env.model_inductives)?,
+                        },
+                    )]),
+                    false => Elaborated::Prop(Box::new(family)),
+                });
+            }
+            let domains = p
+                .params
                 .iter()
                 .map(|p| tys.model_type(d.node, p.ty))
                 .collect::<R<Vec<_>>>()?;
@@ -3564,17 +3636,19 @@ impl FnOrigins {
 
     /// Point at the submitted proof without guessing which premise was missing.
     pub fn rejected_proof(&self) -> Option<(SourceError, t::NodeId)> {
-        Some((
-            SourceError {
-                file: self.file,
-                code: 312,
-                message: SourceMessage::Plain(
-                    "this proof could not be checked against the declared result",
-                ),
-                help: "Check that the proof establishes the proposition in the return type.".into(),
-            },
-            self.proof_result?,
-        ))
+        Some((rejected_result(self.file), self.proof_result?))
+    }
+}
+
+/// A lemma's body proves another proposition than its result's.
+fn rejected_result(file: u32) -> SourceError {
+    SourceError {
+        file,
+        code: 312,
+        message: SourceMessage::Plain(
+            "this proof could not be checked against the declared result",
+        ),
+        help: "Check that the proof establishes the proposition in the return type.".into(),
     }
 }
 
@@ -3748,6 +3822,7 @@ pub(crate) fn elaborate_program_over(
     // over `Self` and the trait's parameters (`core.check.trait`).
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
+    let mut propositions: Vec<props::PendingProp> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
     // Where each ready definition was declared, for errors found when
     // they are admitted together.
@@ -3926,6 +4001,7 @@ pub(crate) fn elaborate_program_over(
             }
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Prop(prop) => propositions.push(*prop),
             Elaborated::Bound(b) => {
                 for (_, entry) in &b {
                     if let c::BoundDecl::Trait { d: tr } = entry
@@ -3952,27 +4028,28 @@ pub(crate) fn elaborate_program_over(
     p.inductives
         .extend(env.model_inductives.layers().1.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    logical_cycles(st, &p, &pending, &sites)?;
-    let late = late_inductives(&p, &pending, base);
+    logical_cycles(st, &p, &pending, &propositions, &sites)?;
+    let late = late_inductives(&p, &pending, &propositions, base);
     let mut logic = None;
     let computed = p.statics.iter().any(|s| !indices_computed(st, s));
-    if !pending.is_empty() || !sigs.is_empty() || computed {
+    if !pending.is_empty() || !sigs.is_empty() || !propositions.is_empty() || computed {
         let sources = Sources {
             sites: &sites,
             origins: &origins,
         };
         logic = Some(fill_definitions(
-            st, &mut p, pending, sigs, base, env, &sources, &late,
+            st,
+            &mut p,
+            pending,
+            propositions,
+            sigs,
+            base,
+            env,
+            &sources,
+            &late,
         )?);
     }
-    let (inductives, definitions) = in_admission_order(
-        mem::take(p.inductives.make_mut()),
-        mem::take(p.definitions.make_mut()),
-        &late,
-        base,
-    );
-    p.inductives = inductives.into();
-    p.definitions = definitions.into();
+    in_admission_order(&mut p, base);
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -4234,8 +4311,15 @@ fn owned<'a, S: std::borrow::Borrow<str> + Ord>(
 /// The batch's inductive types that name a definition, its own or the
 /// library's, or such a type: each is admitted after the definitions
 /// before it (`core.syntax.decls`). The others come first, as before.
-fn late_inductives(p: &c::Program, pending: &[Pending], library: &c::Program) -> BTreeSet<String> {
+fn late_inductives(
+    p: &c::Program,
+    pending: &[Pending],
+    propositions: &[props::PendingProp],
+    library: &c::Program,
+) -> BTreeSet<String> {
     let mut defined: BTreeSet<&str> = p.definitions.iter().map(|d| d.name.as_str()).collect();
+    let declared: Vec<String> = propositions.iter().flat_map(|d| d.names()).collect();
+    defined.extend(declared.iter().map(String::as_str));
     defined.extend(pending.iter().map(|d| d.name.as_str()));
     defined.extend(library.definitions.iter().map(|d| d.name.as_str()));
     let library_late: BTreeSet<&str> = library
@@ -4274,67 +4358,6 @@ fn late_inductives(p: &c::Program, pending: &[Pending], library: &c::Program) ->
     late.into_iter().map(str::to_owned).collect()
 }
 
-/// The batch's logical declarations in admission order
-/// (`core.syntax.decls`): the inductive types that name no definition
-/// first, then the definitions in dependency order, each `late` type as
-/// soon as what it names is admitted, after the definitions before it.
-/// The definitions of `base`, the library, come first.
-fn in_admission_order(
-    inductives: Vec<proverb_core::proof_kernel::Inductive>,
-    definitions: Vec<proverb_core::proof_kernel::Definition>,
-    late: &BTreeSet<String>,
-    base: &c::Program,
-) -> (
-    Vec<proverb_core::proof_kernel::Inductive>,
-    Vec<proverb_core::proof_kernel::Definition>,
-) {
-    use proverb_core::proof_kernel::{Definition, Inductive};
-    enum Item {
-        Type(Inductive),
-        Def(Definition),
-    }
-    let (waiting, mut early): (Vec<_>, Vec<_>) =
-        inductives.into_iter().partition(|i| late.contains(&i.name));
-    if waiting.is_empty() {
-        return (early, in_dependency_order(definitions));
-    }
-    let items: Vec<Item> = waiting
-        .into_iter()
-        .map(Item::Type)
-        .chain(definitions.into_iter().map(Item::Def))
-        .collect();
-    let sorted = order::ordered(
-        items,
-        |item| match item {
-            Item::Type(i) => &i.name,
-            Item::Def(d) => &d.name,
-        },
-        |item| {
-            let used = match item {
-                Item::Type(i) => inductive_uses(i),
-                Item::Def(d) => {
-                    let mut used = constants(&d.r#type);
-                    used.extend(constants(&d.value));
-                    used
-                }
-            };
-            owned(used, late)
-        },
-    );
-    let mut defs = vec![];
-    for item in sorted {
-        match item {
-            Item::Def(d) => defs.push(d),
-            Item::Type(mut i) => {
-                let last = defs.last().or(base.definitions.last());
-                i.after = last.map(|d: &Definition| d.name.clone());
-                early.push(i);
-            }
-        }
-    }
-    (early, defs)
-}
-
 /// Whether the checker reads the size and the alignment of the static `s`,
 /// if it is a static block, as they stand (`static.mut.block`).
 fn indices_computed(st: &Store, s: &c::StaticDecl) -> bool {
@@ -4371,6 +4394,7 @@ fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
     pending: Vec<Pending>,
+    propositions: Vec<props::PendingProp>,
     sigs: Vec<PendingSig>,
     base: &c::Program,
     env: &Env,
@@ -4417,7 +4441,10 @@ fn fill_definitions(
     let names = ready
         .iter()
         .map(|d| d.name.as_str())
-        .chain(pending.iter().map(|d| d.name.as_str()))
+        .chain(pending.iter().map(|d| d.name.as_str()));
+    let names_of: Vec<Vec<String>> = propositions.iter().map(|d| d.names()).collect();
+    let names = names
+        .chain(names_of.iter().flatten().map(String::as_str))
         .chain(waiting.iter().map(|i| i.name.as_str()));
     let mut order = order::AdmissionOrder::new(names, ready.len());
     let entry = |name: &str, used: BTreeSet<&str>| {
@@ -4446,6 +4473,9 @@ fn fill_definitions(
     for (_, used) in &uses {
         order.push(owned(used.iter().map(String::as_str).collect(), &owners));
     }
+    for d in &propositions {
+        order.push(owned(d.uses(), &owners));
+    }
     for i in &waiting {
         let mut used = inductive_uses(i);
         used.remove(i.name.as_str());
@@ -4455,25 +4485,55 @@ fn fill_definitions(
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
     let mut published = 0;
+    let first_declared = ready.len() + pending.len();
     loop {
         for i in published..p.definitions.len() {
             order.resolve(&p.definitions[i].name);
         }
         published = p.definitions.len();
         let Some(i) = order.next() else { break };
-        if i >= ready.len() + pending.len() {
-            let ind = waiting[i - ready.len() - pending.len()].take().unwrap();
-            let name = ind.name.clone();
-            k.admit_inductive(st, ind)
-                .map_err(|error| sources.not_admitted(&name, error, None))?;
-            order.resolve(&name);
-            continue;
-        }
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition_located(st, d.clone())
                 .map_err(|error| sources.not_admitted(&d.name, error, None))?;
             p.definitions.push(d);
+            continue;
+        }
+        if i >= first_declared {
+            let i = i - first_declared;
+            let Some(d) = propositions.get(i) else {
+                let ind = waiting[i - propositions.len()].take().unwrap();
+                let name = ind.name.clone();
+                k.admit_inductive(st, ind)
+                    .map_err(|error| sources.not_admitted(&name, error, None))?;
+                order.resolve(&name);
+                continue;
+            };
+            let at = Some((d.file, d.node));
+            let declared = d.filled(k.view(), st, &env.model_inductives)?;
+            let Some((cases, with)) = props::derived(&declared) else {
+                return unsupported(d.node, "a proposition of this form");
+            };
+            let mut admit = |st: &mut Store, i: proverb_core::proof_kernel::Inductive| {
+                k.admit_inductive(st, i.clone())
+                    .map_err(|error| sources.not_admitted(&i.name, error, at))?;
+                p.inductives.push(i);
+                Ok(())
+            };
+            admit(st, declared)?;
+            let mut definitions = vec![cases];
+            if let Some((with, rest)) = with {
+                admit(st, with)?;
+                definitions.extend(rest);
+            }
+            for def in definitions {
+                k.admit_definition_located(st, def.clone())
+                    .map_err(|error| sources.not_admitted(&def.name, error, at))?;
+                p.definitions.push(def);
+            }
+            for name in &names_of[i] {
+                order.resolve(name);
+            }
             continue;
         }
         let Pending {
@@ -4928,6 +4988,7 @@ fn logical_cycles(
     st: &Store,
     p: &c::Program,
     pending: &[Pending],
+    propositions: &[props::PendingProp],
     sites: &BTreeMap<String, (u32, t::NodeId)>,
 ) -> R<()> {
     // each definition of this batch, where it is written and what it uses
@@ -4942,7 +5003,22 @@ fn logical_cycles(
         used.extend(holes::constants(&d.def.value));
         defs.push((d.name.as_str(), Some((d.file, d.node)), used));
     }
-    let index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
+    let first_proposition = defs.len();
+    for d in propositions {
+        defs.push((d.name.as_str(), Some((d.file, d.node)), d.uses()));
+    }
+    // what a declaration brings beside itself is it
+    let brought: Vec<(String, usize)> = propositions
+        .iter()
+        .enumerate()
+        .flat_map(|(i, d)| {
+            d.names()
+                .into_iter()
+                .map(move |x| (x, first_proposition + i))
+        })
+        .collect();
+    let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
+    index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
     let edges: Vec<Vec<usize>> = defs
         .iter()
         .map(|(name, _, used)| {
@@ -4989,6 +5065,34 @@ fn logical_cycles(
         return Ok(());
     };
     let names: Vec<String> = path.iter().map(|&i| readable(st, p, defs[i].0)).collect();
+    // A declared proposition is declared from what its conditions use
+    // (`logic.prop.decl.mutual`).
+    if path.iter().any(|&i| i >= first_proposition) {
+        let short: Vec<String> = names
+            .iter()
+            .map(|n| format!("`{}`", n.rsplit("::").next().unwrap_or(n)))
+            .collect();
+        let (last, first) = short.split_last().expect("a cycle");
+        return Err(Unsupported {
+            node,
+            construct: "propositions declared in terms of each other".into(),
+            internal: false,
+            file: Some(file),
+            diagnostic: Some(SourceError {
+                file,
+                code: crate::codes::RECURSIVE_PROP.0,
+                message: SourceMessage::Text(
+                    format!(
+                        "{} and {last} are declared in terms of each other",
+                        first.join(", ")
+                    )
+                    .into(),
+                ),
+                help: "Declare one proposition with a parameter that says which of them it states."
+                    .into(),
+            }),
+        });
+    }
     let chain = names
         .iter()
         .skip(2)
@@ -5054,18 +5158,99 @@ fn shorten_paths(text: &str) -> String {
     out
 }
 
-fn in_dependency_order(
-    items: Vec<proverb_core::proof_kernel::Definition>,
-) -> Vec<proverb_core::proof_kernel::Definition> {
-    order::ordered(
-        items,
-        |d| &d.name,
-        |d| {
+/// The program's logical declarations and definitions, each after what it
+/// uses, in source order otherwise. Core admits its inductive declarations
+/// before its definitions, except that a declared proposition whose
+/// conditions use a definition follows it (`core.decl.prop`), as does what
+/// uses that proposition.
+fn in_admission_order(p: &mut c::Program, base: &c::Program) {
+    use proverb_core::proof_kernel::{Definition, Inductive};
+    enum Item {
+        Inductive(Inductive),
+        Definition(Definition),
+    }
+    let inductives = mem::take(p.inductives.make_mut());
+    let definitions = mem::take(p.definitions.make_mut());
+    let owners: BTreeMap<String, String> = inductives
+        .iter()
+        .flat_map(|i| props::owned(i).map(|x| (x, i.name.clone())))
+        .collect();
+    let belongs = |x: &str| owners.get(x).cloned().unwrap_or_else(|| x.to_string());
+    let own: BTreeSet<String> = inductives
+        .iter()
+        .map(|i| i.name.clone())
+        .chain(definitions.iter().map(|d| d.name.clone()))
+        .collect();
+    let items: Vec<(String, BTreeSet<String>, Item)> = inductives
+        .into_iter()
+        .map(|i| {
+            let used = inductive_uses(&i).into_iter().map(belongs).collect();
+            (i.name.clone(), used, Item::Inductive(i))
+        })
+        .chain(definitions.into_iter().map(|d| {
             let mut used = constants(&d.r#type);
             used.extend(constants(&d.value));
-            used
+            let used = used.into_iter().map(belongs).collect();
+            (d.name.clone(), used, Item::Definition(d))
+        }))
+        .collect();
+    let sorted = order::ordered(
+        items,
+        |(name, ..)| name,
+        |(name, used, _)| {
+            used.iter()
+                .map(String::as_str)
+                .filter(|u| u != name)
+                .collect()
         },
-    )
+    );
+    // Each definition so far by its place, and what each declaration that
+    // follows one follows: first those of `base` the declarations use.
+    let mut places: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: Vec<String> = vec![];
+    let mut wanted: BTreeSet<&str> = sorted
+        .iter()
+        .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+        .flat_map(|(_, used, _)| used.iter().map(String::as_str))
+        .filter(|u| !own.contains(*u))
+        .collect();
+    if !wanted.is_empty() {
+        let follows: BTreeMap<&str, &str> = base
+            .inductives
+            .iter()
+            .filter(|i| wanted.contains(i.name.as_str()))
+            .filter_map(|i| Some((i.name.as_str(), i.after.as_deref()?)))
+            .collect();
+        wanted.extend(follows.values());
+        for d in base.definitions.iter() {
+            if wanted.contains(d.name.as_str()) {
+                places.insert(d.name.clone(), names.len());
+                names.push(d.name.clone());
+            }
+        }
+        for (name, after) in follows {
+            if let Some(&at) = places.get(after) {
+                places.insert(name.to_string(), at);
+            }
+        }
+    }
+    for (name, used, item) in sorted {
+        match item {
+            Item::Definition(d) => {
+                places.insert(name.clone(), names.len());
+                names.push(name);
+                p.definitions.push(d);
+            }
+            Item::Inductive(mut i) => {
+                let last = used.iter().filter_map(|u| places.get(u)).max().copied();
+                i.after = last.map(|at| names[at].clone());
+                if let Some(at) = last {
+                    places.insert(name, at);
+                }
+                p.inductives.push(i);
+            }
+        }
+    }
 }
 
 /// The primitive operation for `op` on operands of types `ins` with a
@@ -5641,6 +5826,8 @@ impl Types<'_> {
                 }
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
+            // a declared proposition's are the kernel's parameters
+            t::DeclKind::Prop(_) => true,
             t::DeclKind::Struct(s) => s.logical,
             t::DeclKind::Enum(e) => e.logical,
             // a permission step is a logic fn: its type parameters are
@@ -6963,6 +7150,15 @@ impl Origins {
 
 /// A statement with the origins of its chain.
 type Closed = (c::Stmt, Vec<Origin>);
+
+/// An unsigned `a / m` or `a % m`: the values of its operands and their
+/// type.
+struct Quotient {
+    op: c::ArithOp,
+    a: c::Tm,
+    m: c::Tm,
+    ty: c::Ty,
+}
 
 /// A statement waiting for the rest of its block.
 enum Frame {
@@ -13555,33 +13751,118 @@ impl<'a> Body<'a> {
     fn primitive(
         &mut self,
         (g, sig): (String, c::FnSig),
-        operands: Vec<c::Operand>,
+        mut operands: Vec<c::Operand>,
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
+        let quotient = self.quotient(&sig, &mut operands)?;
         let proved = !sig.needs.is_empty();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
-        let largs = if proved {
-            let t = match proof {
+        let proof = if proved {
+            Some(match proof {
                 Some(t::PrimProof::Term(p)) => self.width_proof(&sig, &operands, p)?,
                 _ => self.proof_slot(proof)?,
-            };
-            vec![c::LArg::Term { t }]
+            })
         } else {
-            vec![]
+            None
         };
         self.prims.insert(g.clone(), sig);
         let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
-        Ok(c::RVal::Call {
+        let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g },
                 types: vec![],
                 indices: vec![],
             },
             args,
-            largs,
+            largs: proof.iter().map(|t| c::LArg::Term { t: *t }).collect(),
             binds: vec![],
             apart: vec![],
-        })
+        };
+        match (quotient, proof) {
+            (Some(q), Some(nonzero)) => Ok(self.quotient_result(q, nonzero, call)),
+            _ => Ok(call),
+        }
+    }
+
+    /// The operands of `a / m` or `a % m` on an unsigned type, when the
+    /// result's fact goes into scope with it. After a numeral divisor it
+    /// does not: `linear` reads the fact off the quotient itself
+    /// (`logic.hole.linear.facts`).
+    fn quotient(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Quotient>> {
+        use c::ArithOp as A;
+        let (
+            Some(c::Intrinsic::Arith {
+                op: op @ (A::Div | A::Rem),
+                ..
+            }),
+            [(_, (_, ty)), _],
+            [a, m],
+        ) = (sig.intrinsic, sig.params.as_slice(), operands)
+        else {
+            return Ok(None);
+        };
+        let c::Ty::Int {
+            width,
+            signed: false,
+            ..
+        } = ty
+        else {
+            return Ok(None);
+        };
+        if matches!(m, c::Operand::Const { .. }) {
+            return Ok(None);
+        }
+        let mut value = |o: &mut c::Operand| match o {
+            c::Operand::Const {
+                c: c::Const::Int { value, .. },
+            } => Ok(c::terms::mk::nat(self.st, *value)),
+            _ => {
+                let snapshot = self.named_operand(o, ty)?;
+                let snapshot = self.id(&snapshot);
+                Ok(c::kernel::int_model_of(self.st, *width, false, snapshot))
+            }
+        };
+        Ok(Some(Quotient {
+            op,
+            a: value(a)?,
+            m: value(m)?,
+            ty: ty.clone(),
+        }))
+    }
+
+    /// `call`, which is the operation `q`, and the fact of its result
+    /// (`ops.result-facts`): `a % m < m` or `a / m <= a`. The fact is of
+    /// the operands' values, so the result goes to a temporary first: its
+    /// destination may be an operand. `nonzero` is the operation's own
+    /// proof of `m != 0`, which the operation has found or checked by then.
+    fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
+        let result = c::Place::Loc { x: self.temp(q.ty) };
+        self.write(result.clone(), call);
+        let (prop, proof) = quotient::of_operation(self.st, q.op, q.a, q.m, nonzero);
+        let x = self.fresh("given");
+        self.let_known(x.clone(), prop, proof);
+        if self.level > 0 {
+            self.scoped_facts.push((x, self.level));
+        }
+        c::RVal::Use {
+            o: c::Operand::Copy { p: result },
+        }
+    }
+
+    /// The snapshot of the operand `o`, of the integer type `ty`. An
+    /// operand logic does not follow, such as an element of an array, is
+    /// read into a local first.
+    fn named_operand(&mut self, o: &mut c::Operand, ty: &c::Ty) -> R<c::TmTree> {
+        if let Some(snapshot) = self.integer_snapshot(o) {
+            return Ok(snapshot);
+        }
+        let p = c::Place::Loc {
+            x: self.temp(ty.clone()),
+        };
+        let o = mem::replace(o, c::Operand::Copy { p: p.clone() });
+        self.write(p.clone(), c::RVal::Use { o });
+        self.place_snapshot(&p)
+            .map_or_else(|| bug(self.at, "a local without a snapshot"), Ok)
     }
 
     /// The logical arguments of a call, one per entry of the callee's
@@ -16040,6 +16321,11 @@ impl<'a> Body<'a> {
                     | t::PatKind::Tuple(_)
                     | t::PatKind::Struct { .. }
                     | t::PatKind::Slice { .. } => i += 1,
+                    // a match on a proof is only in a proof, which no
+                    // run-time match is (`logic.prop.match`)
+                    t::PatKind::Proof { .. } => {
+                        return unsupported(col.pat.node, "a pattern of a proof here");
+                    }
                 }
             }
             match split {
@@ -17553,6 +17839,16 @@ fn pat_bindings(p: &t::Pat) -> Vec<(t::LocalId, t::BindMode)> {
                 }
             }
             t::PatKind::Deref(p) => go(p, out),
+            t::PatKind::Proof {
+                witnesses, names, ..
+            } => {
+                witnesses.iter().for_each(|p| go(p, out));
+                for x in names.iter().flatten() {
+                    if !out.iter().any(|(y, _)| y == x) {
+                        out.push((*x, t::BindMode::ByValue));
+                    }
+                }
+            }
             t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => {}
         }
     }

@@ -556,6 +556,12 @@ fn run(
             .map(|(&id, _)| id)
             .chain(sigs.values.iter().map(|(&id, _)| id))
             .filter(|&id| !skipped(resolved.world.item(id).file))
+            .chain(
+                sigs.props
+                    .iter()
+                    .filter(|&(&id, p)| p.arms.is_some() && !skipped(resolved.world.item(id).file))
+                    .map(|(&id, _)| id),
+            )
             .collect();
         items.sort_by_key(|id| id.0);
         jobs.extend(items.into_iter().map(Job::Types));
@@ -667,9 +673,9 @@ fn run(
                 let mut result = check::FnResult::default();
                 let mut associated = Vec::new();
                 match header {
-                    typed_out::Header::Adt(id) | typed_out::Header::Static(id) => {
-                        result = check::check_written_types(&cx, id)
-                    }
+                    typed_out::Header::Adt(id)
+                    | typed_out::Header::Static(id)
+                    | typed_out::Header::Prop(id) => result = check::check_written_types(&cx, id),
                     typed_out::Header::Impl(i) => {
                         result = check::check_impl_header(&cx, ImplId(i as u32));
                         for k in 0..sigs.impls[i].associated.len() {

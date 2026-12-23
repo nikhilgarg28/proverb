@@ -725,3 +725,50 @@ fn array_fills_store_the_value_in_every_element() {
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
 }
+
+#[test]
+fn an_assert_form_stops_the_program_unless_its_condition_holds() {
+    let source = include_str!("source-runs/assert-form.prvb");
+    assert_source_returns_42(source);
+    for (call, failing) in [
+        ("&xs[0usize..3usize], 2usize", "&xs[0usize..3usize], 0usize"),
+        ("&xs[0usize..3usize], 2usize", "&xs[0usize..3usize], 3usize"),
+        ("either(9u32, 1u32)", "either(9u32, 3u32)"),
+        ("neither(4u32, 5u32)", "neither(4u32, 2u32)"),
+    ] {
+        let failing = source.replace(call, failing);
+        assert_ne!(failing, source);
+        source::compare(&failing, "aborts", false);
+    }
+}
+
+/// What follows `assert!(c)` knows what `c` came to and no more, and the form
+/// needs the authority to stop the program (`builtin.assert`, `ops.abort`).
+#[test]
+fn an_assert_form_proves_only_its_condition() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) needs(&Abort) { assert!(a < 3 || b < 3); prove!(a < 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) needs(&Abort) { let mut a = a; assert!(a < 3 && b < 3); a = 9; prove!(a < 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, c: bool) needs(&Abort) { if c { assert!(a < 3); } prove!(a < 3); }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { assert!(a < 3); }", "P0224"),
+        ("fn f(a: u32) needs(&Abort) { assert!(a); }", "P0200"),
+        ("fn f(a: u32) needs(&Abort) { assert!(a === 3); }", "P0213"),
+        (
+            "fn f(a: u32) needs(&Abort) { assert!(a < 3, \"small\"); }",
+            "P0300",
+        ),
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
