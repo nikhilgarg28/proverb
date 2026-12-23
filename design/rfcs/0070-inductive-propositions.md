@@ -435,12 +435,6 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 - **A special form for splitting `||`**, or letting the hole split it. A
   second construct for what `match` does, or search that doubles at each
   `||`. The owner chose the match.
-- **A short form for one arm**, `prop P(x: T) { cond }` with an arm named
-  `Default`. A `logic fn` returning `Prop` already says a condition with no
-  witness, and one returning `exists |x: T| ..` a condition with one. Only a
-  recursive proposition with one arm needs `prop`, and `let P::Arm @ h = p;`
-  already takes it apart. The short form would add a name the declaration
-  does not show, and look like a `logic fn` while being used differently.
 - **Parts named only through search** (keep `@ h` only): no syntax change,
   but no termination rule could point at the smaller proof, and the parts
   of a proof would be facts nobody can name.
