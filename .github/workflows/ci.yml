@@ -132,6 +132,16 @@ jobs:
             exit 1
           fi
           proverb test --manifest-path website/content/maximum/Proverb.toml
+      # `--jitter` is a feature no other job builds. It is here, not in a job
+      # of its own, because this job has the compiler built and Linux is the
+      # only system Jitter runs on.
+      - name: Install LLVM runtime
+        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Build Proverb with Jitter
+        working-directory: compiler
+        run: cargo build --locked --package proverb-driver --features jitter
+      - name: Run an example package's tests in Jitter
+        run: compiler/target/debug/proverb test --jitter --manifest-path examples/iterators/Proverb.toml
 
   model:
     needs: scope
