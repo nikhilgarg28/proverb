@@ -8,9 +8,9 @@
 ## Question
 
 [RFC 0101](../design/rfcs/0101-proof-strategies.md) proposes that a proof
-strategy is a `logic fn` from a goal to a proof or nothing. Eleven choices
-are open. The first four and S10 shape the public interface, so changing them
-later breaks people's strategies.
+strategy is a `logic fn` from a goal to a proof or nothing. The owner has
+chosen S1 to S10 as recommended, and S11 is open. The first four and S10 shape
+the public interface, so changing them later breaks people's strategies.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -22,8 +22,8 @@ later breaks people's strategies.
 | S6 | Is the large search `grind` one of the steps? | (a) yes, with its order left open; (b) no | (a): 24 of the spike's 60 proofs use it |
 | S7 | What does a strategy return? | (a) `Option<Proof>`; the compiler's error shows the goal that the last step was left with; (b) `Result<Proof, Stuck>`, so that a strategy can write the message | (a) |
 | S8 | May a package run a strategy of another? | (a) yes: a package's signature holds the bodies of its logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only | (a): one rule for std and everyone else, and no proof depends on such a body. The cost: larger signatures, and a new version of a package may find fewer proofs |
-| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `trivial`, `linear`, `grind`, `unfold`, `simp`, `simp_facts`, `rewrite_all`; (b) only `trivial`, `linear` and `grind`, as in the spike; (c) as few as possible, `grind` in Proverb too | (a): `simp` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
-| S10 | What are the steps called? | (a) as in Lean, except `linear`, `or_else`, `simp_facts` and `rewrite_all`; (b) plain words, as in the spike: `simplify`, `auto`, `open`, `cases`, `both`, `given`, `known` | (a): people and models know these names. The cost: `unfold` stops being a keyword, `rewrite` is taken so that step is `rw`, and a step is not always the same as its namesake |
+| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `trivial`, `linear`, `grind`, `unfold`, `simplify`, `simplify_facts`, `rewrite_all`; (b) only `trivial`, `linear` and `grind`, as in the spike; (c) as few as possible, `grind` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
+| S10 | What are the steps called? | (a) as in Lean, except `linear`, `or_else`, `rewrite_all`, and `simplify` and `simplify_facts` in full; (b) plain words, as in the spike: `simplify`, `auto`, `open`, `cases`, `both`, `given`, `known` | (a): people and models know these names. The cost: `unfold` stops being a keyword, `rewrite` is taken so that step is `rw`, and a step is not always the same as its namesake |
 | S11 | Accept RFC 0101? | accept; reject | accept, once S1 to S10 are chosen |
 
 ## Fixed by the owner
@@ -53,3 +53,8 @@ The owner read the draft and suggested moving common steps such as `simplify`
 into Rust while keeping them in `std::proof`, and taking Lean's names. The
 draft now does both, as S9 and S10. The owner also asked whether `_` should
 search less once there is a library of steps. The draft leaves `_` as it is.
+
+Of that text the owner said: "Everything else about your proposal is okay -
+except maybe we should keep calling it simplify - all our names are
+imperatives." S1 to S10 are therefore chosen as recommended, and what Lean
+calls `simp` is `simplify` here. S11 stays open until the text has had its last review.

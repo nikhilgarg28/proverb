@@ -1,0 +1,12 @@
+{
+  "question": "Does `simplify_facts` add what a fact says after opening?",
+  "spec": [
+    "logic.strategy.steps"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn small(a: Nat) -> Prop { a < 3 }\n\nlogic fn weaker(a: Nat, h: @(small(a))) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.simplify_facts(names!(small)).linear()\n}\n"
+  }
+}

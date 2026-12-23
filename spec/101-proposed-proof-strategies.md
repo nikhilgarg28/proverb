@@ -4,8 +4,8 @@
 [RFC 0101](../design/rfcs/0101-proof-strategies.md), a draft. None is
 accepted or implemented.** If it is accepted, these rules join chapter 5
 after `logic.prove.procedure`, and the amendments at the end are made. The
-rules follow the options that
-[proof-strategies](../issues/proof-strategies.md) recommends.
+rules follow the options that the owner chose on
+[proof-strategies](../issues/proof-strategies.md).
 
 ## Asking for a strategy
 
@@ -101,7 +101,7 @@ A name gives equations. A definition `f` gives `f(xs) === body` for one opening
 of a call, as `unfold!` does. When `f` recurses on a parameter, it gives one
 only for a call whose argument there is a known constructor. When `f` recurses
 by `#[decreases]`, it gives one for any call, so `g.unfold` suits it and
-`g.simp` may stop only at its limit. A lemma gives an equation when its
+`g.simplify` may stop only at its limit. A lemma gives an equation when its
 result is one, `l === r`, and every parameter that is not a proof occurs in
 `l`. The equation applies to a term that is `l` for some arguments, when
 `g.trivial()` would prove each proposition the lemma needs at them.
@@ -130,8 +130,8 @@ Where nothing applies, that is `g`:
 | Step | What it does |
 |---|---|
 | `g.unfold(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |
-| `g.simp(names)` | Rewrites the goal by these equations, and takes the branch of an `if` whose condition the facts decide, until nothing applies or 100 rewrites are made |
-| `g.simp_facts(names)` | Does the same to each fact, up to 20 rewrites each, and adds what results as a fact |
+| `g.simplify(names)` | Rewrites the goal by these equations, and takes the branch of an `if` whose condition the facts decide, until nothing applies or 100 rewrites are made |
+| `g.simplify_facts(names)` | Does the same to each fact, up to 20 rewrites each, and adds what results as a fact |
 | `g.rewrite_all()` | Rewrites the goal once, left to right, by each fact that is an equation, the newest first |
 | `g.rw(e: Equation)` | Rewrites the goal by `e` |
 | `g.have(f: Fact)` | Adds the fact `f` |
@@ -153,8 +153,8 @@ occurrence of the equation's left side.
 
 `std::proof` declares some of these without a body, and the compiler runs them:
 they are its **built-in steps**. `trivial`, `linear`, `grind`, `unfold`,
-`simp`, `simp_facts` and `rewrite_all` are built in, and so are the parts that
-match, rewrite or decide. A step that takes a strategy has a body. A built-in
+`simplify`, `simplify_facts` and `rewrite_all` are built in, and so are the
+parts that match, rewrite or decide. A step that takes a strategy has a body. A built-in
 step is a logic fn without a body, so nothing can be proved about what it
 returns. It needs no `trusted`: its result type has a value for any arguments,
 and the kernel checks the proof that a run ends with.

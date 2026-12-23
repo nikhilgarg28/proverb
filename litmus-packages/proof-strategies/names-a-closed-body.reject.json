@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use self::inner::next;\nuse std::proof::Goal;\n\nmod inner {\n    pub logic fn next(a: Nat) -> Nat { a + 1 }\n}\n\nlogic fn grows(a: Nat) -> @(a <= next(a)) {\n    prove!(_) by |g: Goal| g.simp(names!(next)).linear()\n}\n"
+    "app/src/lib.prvb": "use self::inner::next;\nuse std::proof::Goal;\n\nmod inner {\n    pub logic fn next(a: Nat) -> Nat { a + 1 }\n}\n\nlogic fn grows(a: Nat) -> @(a <= next(a)) {\n    prove!(_) by |g: Goal| g.simplify(names!(next)).linear()\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
