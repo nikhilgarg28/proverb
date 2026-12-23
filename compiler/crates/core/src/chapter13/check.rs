@@ -8522,7 +8522,7 @@ fn check_local(
     if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
         use super::ids::{Ids, Moved};
         use std::sync::Arc;
-        let parent = Arc::new(std::mem::take(st));
+        let parent = std::mem::take(st).seal();
         *st = Store::over_sealed(parent.clone());
         let mut jobs = bodies;
         // Record dense pending positions during compaction. Library and

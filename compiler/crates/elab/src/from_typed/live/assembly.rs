@@ -569,7 +569,7 @@ impl Snapshot {
         }
         if terms {
             // Functions are elaborated over the terms of their environment.
-            let sealed = Arc::new(std::mem::take(st));
+            let sealed = std::mem::take(st).seal();
             *st = Store::over_sealed(sealed.clone());
             self.terms = Some(sealed);
         }

@@ -631,7 +631,7 @@ pub(super) fn deliver(
         // Deferred jobs need the same immutable terms as early jobs.
         // Retained products already published into st are not inputs.
         let shared = terms.clone().unwrap_or_else(|| {
-            let base = Arc::new(std::mem::take(st));
+            let base = std::mem::take(st).seal();
             *st = Store::over_sealed(base.clone());
             base
         });

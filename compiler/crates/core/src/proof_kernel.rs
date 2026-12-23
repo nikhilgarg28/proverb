@@ -3793,6 +3793,28 @@ mod store_tests {
         }
     }
 
+    /// An environment goes on when the layers that it was admitted in are
+    /// merged, and still tells a layer that it never saw from its own.
+    #[test]
+    fn an_environment_outlives_merged_layers() {
+        let mut st = Store::over_sealed(Arc::new(Store::new()));
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        for d in prelude::quotient_definitions() {
+            env.with_store(&mut st, |e| e.admit(d)).unwrap();
+        }
+        for round in 0..20 {
+            let shared = st.seal();
+            let mut sibling = Store::over_sealed(shared.clone());
+            sibling.nat("999");
+            let (t, ty) = mod_is(17, 5, 3);
+            assert!(env.with_store(&mut sibling, |e| e.check(t, ty)).is_err());
+            st = Store::over_sealed(shared);
+            let (t, ty) = mod_is(40 + round, 7, (40 + round) % 7);
+            env.with_store(&mut st, |e| e.check(t, ty)).unwrap();
+        }
+        assert_eq!(st.lineage().len(), 22);
+    }
+
     #[test]
     #[should_panic(expected = "not in the store the kernel works in")]
     fn a_definition_admitted_in_one_declarations_store_is_not_used_in_another() {
