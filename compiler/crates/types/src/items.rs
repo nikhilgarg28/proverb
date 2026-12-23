@@ -2656,6 +2656,35 @@ fn logical_member<'r>(reader: &Reader<'r>, file: FileId, id: ItemId, path: Node<
         })
 }
 
+/// The positions of the results that trait `id` declares as keys in its
+/// member function `name`: those of one of its logical associated types
+/// (`k: Self::Key`). An implementation writes its own type there
+/// (`k: Lifetime`), and the result is a key all the same.
+fn key_results(reader: &Reader<'_>, id: ItemId, name: &str) -> Vec<usize> {
+    let item = reader.item(id);
+    let text = reader.text(item.file);
+    reader
+        .node(item.file, item.node)
+        .child(K::ItemList)
+        .into_iter()
+        .flat_map(|l| l.children())
+        .filter(|m| m.kind() == K::FnItem)
+        .filter(|m| m.child(K::Ident).is_some_and(|t| t.text(text) == name))
+        .filter_map(|m| m.child(K::Ret)?.child(K::NamedRet))
+        .flat_map(|named| {
+            named
+                .children()
+                .filter(|c| c.kind() == K::Param)
+                .enumerate()
+        })
+        .filter(|(_, p)| {
+            p.child(K::PathType)
+                .is_some_and(|ty| logical_member(reader, item.file, id, ty))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 fn opaque_index_type(reader: &Reader<'_>, mut def: Def) -> Option<ItemId> {
     let mut seen = Vec::new();
     while let Def::Item(id) = def {
@@ -4958,20 +4987,31 @@ fn function(
     // trait (`Self::Key`), read once the signature's lowering is set up
     let mut member_results: Vec<Option<Node<'_>>> = Vec::new();
     // a named result of a logical associated type of the trait the
-    // function is a member of (`k: Self::Key`), or, in std, of an opaque,
-    // copyable logical type (a key such as `Lifetime`), is a logical result
-    // of a run-time function, which later results' types may name
-    // (`fn.result.logical`), whether the function has a body or not; every
-    // result of a logic function is logical. Opaque results outside std
-    // wait on an accepted rule for user-declared keys.
+    // function is a member of (`k: Self::Key`) is a logical result of a
+    // run-time function, which later results' types may name
+    // (`fn.result.logical`). In std, one of an opaque, copyable logical
+    // type (`Lifetime`) is too, where the function is trusted or where the
+    // trait it implements declares that result as its key. Every other
+    // named result, opaque or not, is a part of the dependent result tuple
+    // (`types.tuple.dependent`), and so is every result of a logic
+    // function. Opaque results outside std wait on an accepted rule for
+    // user-declared keys.
     let in_std = reader
         .resolved
         .world
         .in_std(reader.unrecorded().world.file(file).module);
+    let trusted = n.child(K::TrustedNote).is_some();
+    let keys = match (&trait_context, n.child(K::Ident)) {
+        (Some(app), Some(name)) if in_std && !trusted => {
+            key_results(reader, app.interface, name.text(text))
+        }
+        _ => Vec::new(),
+    };
     if n.child(K::Logic).is_none()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
-        for parameter in named.children().filter(|c| c.kind() == K::Param) {
+        let results = named.children().filter(|c| c.kind() == K::Param);
+        for (i, parameter) in results.enumerate() {
             let Some(name) = parameter.child(K::Ident) else {
                 continue;
             };
@@ -4980,7 +5020,7 @@ fn function(
             };
             let def = last_segment(ty).and_then(|token| reader.def(file, token.index()));
             let opaque = def
-                .filter(|_| in_std)
+                .filter(|_| in_std && (trusted || keys.contains(&i)))
                 .and_then(|def| opaque_index_type(reader, def))
                 .filter(|&opaque| declared_class(reader, opaque).copy);
             let member = opaque.is_none()
