@@ -102,6 +102,7 @@ declare void @free(ptr)\n\
 declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
+declare void @llvm.assume(i1)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
@@ -265,8 +266,9 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .enumerate()
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
+    let llvm = llvm_major()?;
     let results = map_items(p.functions.len(), prepared.options().threads, |id| {
-        lower::function(prepared, &layouts, &type_ids, id)
+        lower::function(prepared, &layouts, &type_ids, llvm, id)
     });
     for result in results {
         ir.push_str(&result?);
