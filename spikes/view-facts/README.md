@@ -21,23 +21,20 @@ the bodies of its two view functions loop, and only their contracts matter.
 A struct that holds an array was not tried: this branch has no snapshot type
 for one as a logic parameter.
 
-std, one target, clean cache, two runs each in both orders:
-
-| Compiler | Wall | CPU |
-|---|---|---|
-| stack | 23.9 s | 41.2 s |
-| arrays only | 25.2 s | 42.4 s |
-| both | 27.3 s | 46.8 s |
+std, one target, clean cache, the final code against the stack, four runs
+each in turn: 23.4 s wall and 38.4 s CPU against 23.8 s and 40.6 s, no
+measurable difference. An earlier round of two runs each had shown 27.3 s
+against 23.9 s; it did not repeat and the cause was not found.
 
 `sort(&mut a[..])` repeated on one array, then nothing else:
 
 | Calls | Stack, Core bytes | Both, Core bytes | Stack | Both |
 |---|---|---|---|---|
 | 1 | 48,572 | 1,065,647 | 0.29 s | 0.28 s |
-| 2 | 156,072 | 5,764,802 | 0.31 s | 0.92 s |
-| 3 | 479,018 | 19,556,962 | 0.39 s | 1.99 s |
-| 4 | 1,448,291 | 60,545,444 | 0.55 s | 6.56 s |
-| 5 | 4,356,542 | 183,027,682 | 1.02 s | 19.68 s |
+| 2 | 156,072 | 5,764,802 | 0.31 s | 0.59 s |
+| 3 | 479,018 | 19,556,962 | 0.39 s | 1.64 s |
+| 4 | 1,448,291 | 60,545,444 | 0.55 s | 5.03 s |
+| 5 | 4,356,542 | 183,027,682 | 1.02 s | 15.10 s |
 
 The stack grows threefold a call by itself: the content of `a` after a call
 holds the old content more than once. Restating multiplies that.
@@ -50,7 +47,7 @@ On this branch `litmus_marks` (5) and `proverb-elab` pass. `array_slice` had
 40 of 41 passing; the last, `reading_an_array_after_moving_a_record_out_of_a_slice`,
 restated a fact that holds a proof about the old value, which the kernel
 refused. Such facts now stay behind, and that test passes. The full suites
-and the times above were not run again after that fix.
+were not run again after that fix; the examples and times here were.
 
 ## What it suggests
 
