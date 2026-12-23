@@ -180,8 +180,6 @@ pub(crate) struct Cx<'p> {
     /// The store of the program's terms, read only: erasure makes no term
     /// (indices are erased), and only prints types that mention one.
     pub(crate) st: &'p proverb_store::terms::Store,
-    pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
-    pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     // Positions are meaningful only within a Core-validated ordered namespace.
     functions: c::check::FunctionPositions,
     track_reads: bool,
@@ -284,8 +282,6 @@ impl<'p> Cx<'p> {
             p,
             st,
             target,
-            structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
-            enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             track_reads: false,
             functions,
             statics: vec![],

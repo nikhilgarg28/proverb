@@ -8,6 +8,7 @@
 //! instances and function instances are interned. Distinct keys may share a
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
 use std::fmt;
 
@@ -447,8 +448,8 @@ impl Cx<'_> {
             Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
                 let phantom = match (
-                    self.structs.get(name.as_str()),
-                    self.enums.get(name.as_str()),
+                    declared(&self.p.structs, name),
+                    declared(&self.p.enums, name),
                 ) {
                     (Some(d), _) => d.phantom,
                     (None, Some(d)) => d.phantom,
@@ -495,9 +496,7 @@ impl Cx<'_> {
         let Ty::Named { name, args, .. } = t else {
             return Err(unsupported("a field of a value that is not a struct"));
         };
-        let d = self
-            .structs
-            .get(name.as_str())
+        let d = declared(&self.p.structs, name)
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
         Ok(d.fields
@@ -511,9 +510,7 @@ impl Cx<'_> {
         let Ty::Named { name, args, .. } = t else {
             return Err(unsupported("a variant of a value that is not an enum"));
         };
-        let d = self
-            .enums
-            .get(name.as_str())
+        let d = declared(&self.p.enums, name)
             .ok_or_else(|| unsupported("a variant of a value that is not an enum"))?;
         let s = bind(&d.type_params, args)?;
         Ok(d.variants

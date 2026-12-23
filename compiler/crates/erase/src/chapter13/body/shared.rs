@@ -446,7 +446,7 @@ impl Fx<'_, '_> {
     /// A union type (`types.union`): an enum that stores no tag.
     fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
-            if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
+            if declared(&self.cx.p.enums, name).is_some_and(|d| d.union))
     }
 
     /// The layout of a dynamic struct, tuple or enum, computed on entry once.
@@ -456,11 +456,11 @@ impl Fx<'_, '_> {
         }
         let l = match t {
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
-            Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
+            Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 self.tuple_layout(&fields)?
             }
-            Ty::Named { name, .. } if self.cx.enums.contains_key(name.as_str()) => {
+            Ty::Named { name, .. } if declared(&self.cx.p.enums, name).is_some() => {
                 let mut payloads = vec![];
                 for (_, ts) in self.cx.enum_variants(t)? {
                     payloads.push(self.tuple_layout(&ts)?);
@@ -1904,7 +1904,7 @@ impl Fx<'_, '_> {
                 let stmts = parts(self, elems, &layout.fields)?;
                 Ok(self.emit(Stmt::Block(stmts)))
             }
-            Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
+            Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 let stmts = parts(self, &fs, &layout.fields)?;
                 Ok(self.emit(Stmt::Block(stmts)))
@@ -2571,7 +2571,7 @@ fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
     let Ty::Named { name, .. } = t else {
         return &[];
     };
-    match (cx.structs.get(name.as_str()), cx.enums.get(name.as_str())) {
+    match (declared(&cx.p.structs, name), declared(&cx.p.enums, name)) {
         (Some(d), _) => &d.type_params,
         (None, Some(d)) => &d.type_params,
         (None, None) => &[],
@@ -2582,7 +2582,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
     match t {
         Ty::Named { name, .. } => {
             let params: Vec<String> =
-                match (cx.structs.get(name.as_str()), cx.enums.get(name.as_str())) {
+                match (declared(&cx.p.structs, name), declared(&cx.p.enums, name)) {
                     (Some(d), _) => d.type_params.iter().map(|q| q.name.clone()).collect(),
                     (None, Some(d)) => d.type_params.iter().map(|q| q.name.clone()).collect(),
                     (None, None) => {

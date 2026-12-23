@@ -3,6 +3,7 @@
 //! callees and table entries. No worker waits on another instance.
 //! This preserves the breadth-first IDs of the serial collector.
 
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 use proverb_work::Pending;
@@ -701,10 +702,7 @@ impl Linker<'_, '_> {
         for (name, export) in &foreign.structs {
             // Publication chooses the external name, never the layout.
             // Core files may supply this map independently of the source.
-            if !self
-                .cx
-                .structs
-                .get(name.as_str())
+            if !declared(&self.cx.p.structs, name)
                 .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
             {
                 return Err(unsupported(
@@ -927,7 +925,7 @@ impl Linker<'_, '_> {
             }
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
-                if let Some(decl) = self.cx.structs.get(name.as_str()) {
+                if let Some(decl) = declared(&self.cx.p.structs, name) {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     self.image().structs.push(Struct {
@@ -962,7 +960,7 @@ impl Linker<'_, '_> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
-                let untagged = self.cx.enums.get(name.as_str()).is_some_and(|d| d.union);
+                let untagged = declared(&self.cx.p.enums, name).is_some_and(|d| d.union);
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,

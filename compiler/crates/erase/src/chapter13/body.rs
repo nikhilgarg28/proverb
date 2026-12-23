@@ -907,7 +907,7 @@ impl Fx<'_, '_> {
             Ty::Any { body, .. } => {
                 parts(self, &p, std::slice::from_ref(body.as_ref()), &Proj::Field)?
             }
-            Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+            Ty::Named { .. } if declared(&self.cx.p.structs, named(t)).is_some() => {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 parts(self, &p, &fs, &Proj::Field)?
             }
@@ -1321,7 +1321,7 @@ impl Fx<'_, '_> {
                 };
                 Some(Value::Struct(self.type_id(rt).0, self.zero_parts(elems)?))
             }
-            RTy::Named { .. } if self.cx.structs.contains_key(named(t)) => {
+            RTy::Named { .. } if declared(&self.cx.p.structs, named(t)).is_some() => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 Some(Value::Struct(self.type_id(rt).0, self.zero_parts(&fields)?))
             }
