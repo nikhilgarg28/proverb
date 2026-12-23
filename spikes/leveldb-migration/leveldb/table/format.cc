@@ -10,6 +10,7 @@
 #include "table/block.h"
 #include "util/coding.h"
 #include "util/crc32c.h"
+#include "util/proverb.h"
 
 namespace leveldb {
 
@@ -22,11 +23,12 @@ void BlockHandle::EncodeTo(std::string* dst) const {
 }
 
 Status BlockHandle::DecodeFrom(Slice* input) {
-  if (GetVarint64(input, &offset_) && GetVarint64(input, &size_)) {
-    return Status::OK();
-  } else {
-    return Status::Corruption("bad block handle");
-  }
+  const Handle r = format_get_handle(In(input->data()), input->size());
+  input->remove_prefix(r.len);
+  if (!r.ok) return Status::Corruption("bad block handle");
+  offset_ = r.offset;
+  size_ = r.size;
+  return Status::OK();
 }
 
 void Footer::EncodeTo(std::string* dst) const {
@@ -45,22 +47,17 @@ Status Footer::DecodeFrom(Slice* input) {
     return Status::Corruption("not an sstable (footer too short)");
   }
 
-  const char* magic_ptr = input->data() + kEncodedLength - 8;
-  const uint32_t magic_lo = DecodeFixed32(magic_ptr);
-  const uint32_t magic_hi = DecodeFixed32(magic_ptr + 4);
-  const uint64_t magic = ((static_cast<uint64_t>(magic_hi) << 32) |
-                          (static_cast<uint64_t>(magic_lo)));
-  if (magic != kTableMagicNumber) {
+  if (!format_is_footer(In(input->data()), kEncodedLength)) {
     return Status::Corruption("not an sstable (bad magic number)");
   }
 
+  const char* end = input->data() + kEncodedLength;
   Status result = metaindex_handle_.DecodeFrom(input);
   if (result.ok()) {
     result = index_handle_.DecodeFrom(input);
   }
   if (result.ok()) {
     // We skip over any leftover data (just padding for now) in "input"
-    const char* end = magic_ptr + 8;
     *input = Slice(end, input->data() + input->size() - end);
   }
   return result;
@@ -74,15 +71,17 @@ Status ReadBlock(RandomAccessFile* file, const ReadOptions& options,
 
   // Read the block contents as well as the type/crc footer.
   // See table_builder.cc for the code that built this structure.
+  const ReadLength length = format_read_length(handle.size());
+  if (!length.ok) return Status::Corruption("bad block handle");
   size_t n = static_cast<size_t>(handle.size());
-  char* buf = new char[n + kBlockTrailerSize];
+  char* buf = new char[length.len];
   Slice contents;
-  Status s = file->Read(handle.offset(), n + kBlockTrailerSize, &contents, buf);
+  Status s = file->Read(handle.offset(), length.len, &contents, buf);
   if (!s.ok()) {
     delete[] buf;
     return s;
   }
-  if (contents.size() != n + kBlockTrailerSize) {
+  if (contents.size() != length.len) {
     delete[] buf;
     return Status::Corruption("truncated block read");
   }
