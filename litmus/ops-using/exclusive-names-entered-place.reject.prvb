@@ -1,0 +1,13 @@
+//~ question: Can a generic exclusive block name the scope it entered in a proof?
+//~ spec: ops.using, ops.using.exclusive
+//~ rfc: 0087
+
+use std::lifetime::ScopeMut;
+
+fn f<S: ScopeMut>(s: &mut S) {
+    using s as x {
+        prove!(S::entered(s, x)); //~ error[P0307]: held by &mut
+    }
+}
+
+fn main() {}
