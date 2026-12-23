@@ -1,0 +1,16 @@
+//~ question: Can an accessor return by `&` both a shared alias and the place it names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive
+
+struct Pair { a: u32, b: u32 }
+
+fn two(p: &Pair) -> (a: &u32, b: &u32) {
+    let x = &p.a;
+    (x, p.a)
+}
+fn main() -> u32 {
+    let p = Pair { a: 42, b: 0 };
+    let (x, y) = &two(&p);
+    if x == y { x } else { 0 }
+}
+
+//~ run: main() => 42

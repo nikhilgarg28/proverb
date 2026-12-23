@@ -713,7 +713,10 @@ end
 is whole, of the declared type, and rooted for its mode. A place in the
 payload of an open trait value has a type that mentions no opened name, and
 is yielded by `&mut` only when the open has `&mut` access
-(`core.any.exit`). -/
+(`core.any.exit`). Yielding a place by `&mut` is a use of it, and by `&` a
+read, so neither is against a hold in force (`core.check.hold`): a place an
+alias holds is yielded only through the alias. Two yielded places of which
+one is exclusive are apart (`core.check.accessor-def`). -/
 inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm LT) → List Tm →
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
@@ -722,7 +725,9 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
       (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
       (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
         l.content.sharedOpenOn rp.path = false) →
+      (if ex then S.canWrite K rp else S.canRead K rp) →
       Yields S ps cs ts rps hs →
+      (∀ q ∈ rps, ex = true ∨ q.2 = true → ¬ Overlaps K rp q.1) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/

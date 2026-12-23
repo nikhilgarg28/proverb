@@ -4016,34 +4016,47 @@ std/range.prvb:
   1095:23 self: Range<isize>, held by `&mut`
   1096:12 h: @(..)
 std/option.prvb:
-  13:21 self: Option<T>, held by `&`
-  13:31 r: bool
-  30:21 self: Option<T>, held by `&`
-  30:31 r: bool
-  48:19 self: Option<T>
-  48:29 x: T
-  50:18 x: T
-  56:17 self: Option<T>, held by `&`
-  56:27 r: T
-  58:18 x: T, held by `&`
-  65:20 a: <Option<T> as Model>::M
-  65:29 b: <Option<T> as Model>::M
-  71:18 x: <T as Model>::M
-  73:22 y: <T as Model>::M
-  80:12 self: Option<T>, held by `&`
-  80:18 other: Option<T>, held by `&`
-  80:36 r: bool
-  86:18 a: T, held by `&`
-  88:22 b: T, held by `&`
-  99:21 self: Option<T>, held by `&`
-  99:27 other: Option<T>, held by `&`
-  105:18 a: T, held by `&`
-  107:22 b: T, held by `&`
-  114:13 self: Option<T>, held by `&`
-  114:19 other: Option<T>, held by `&`
-  114:37 r: Ordering
-  129:18 a: T, held by `&`
-  131:22 b: T, held by `&`
+  14:21 self: Option<T>, held by `&`
+  14:31 r: bool
+  31:21 self: Option<T>, held by `&`
+  31:31 r: bool
+  49:19 self: Option<T>
+  49:29 x: T
+  51:18 x: T
+  57:17 self: Option<T>, held by `&`
+  57:27 r: T
+  59:18 x: T, held by `&`
+  66:20 a: <Option<T> as Model>::M
+  66:29 b: <Option<T> as Model>::M
+  72:18 x: <T as Model>::M
+  74:22 y: <T as Model>::M
+  81:12 self: Option<T>, held by `&`
+  81:18 other: Option<T>, held by `&`
+  81:36 r: bool
+  87:18 a: T, held by `&`
+  89:22 b: T, held by `&`
+  100:21 self: Option<T>, held by `&`
+  100:27 other: Option<T>, held by `&`
+  106:18 a: T, held by `&`
+  108:22 b: T, held by `&`
+  115:13 self: Option<T>, held by `&`
+  115:19 other: Option<T>, held by `&`
+  115:37 r: Ordering
+  130:18 a: T, held by `&`
+  132:22 b: T, held by `&`
+  147:19 s: <Option<T> as Model>::M
+  147:37 b: <Branch<T, NoneResidual> as Model>::M
+  149:30 x: <T as Model>::M
+  154:19 b: <Branch<T, NoneResidual> as Model>::M
+  154:56 r: <Option<T> as Model>::M
+  156:30 x: <T as Model>::M
+  161:15 self: Option<T>
+  161:25 b: Branch<T, NoneResidual>
+  163:18 x: T
+  168:20 x: T
+  168:30 r: Option<T>
+  172:22 x: NoneResidual
+  172:43 r: Option<T>
 std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
@@ -4092,6 +4105,22 @@ std/result.prvb:
   127:20 b: T, held by `&`
   130:17 a: E, held by `&`
   132:21 b: E, held by `&`
+  149:19 s: <Result<T, E> as Model>::M
+  149:37 b: <Branch<T, ResultResidual<E>> as Model>::M
+  151:30 x: <T as Model>::M
+  152:27 e: <ResultResidual<E> as Model>::M
+  156:19 b: <Branch<T, ResultResidual<E>> as Model>::M
+  156:61 r: <Result<T, E> as Model>::M
+  158:30 x: <T as Model>::M
+  159:27 e: <ResultResidual<E> as Model>::M
+  163:15 self: Result<T, E>
+  163:25 b: Branch<T, ResultResidual<E>>
+  165:16 x: T
+  166:17 e: E
+  170:20 x: T
+  170:30 r: Result<T, E>
+  174:22 x: ResultResidual<E>
+  174:48 r: Result<T, E>
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure

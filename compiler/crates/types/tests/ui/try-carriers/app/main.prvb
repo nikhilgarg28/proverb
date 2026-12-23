@@ -1,0 +1,27 @@
+fn unsaid(a: Option<u32>) -> u32 {
+    let r = try { a? };
+    0u32
+}
+
+fn plain(x: u32) -> Option<u32> {
+    let y = x?;
+    Some(y)
+}
+
+fn residual(a: Option<u32>) -> Result<u32, bool> {
+    let x = a?;
+    Ok(x)
+}
+
+fn said(a: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try { a? + 1u32 };
+    r
+}
+
+fn no_carrier(a: Option<u32>) -> u32 {
+    a?
+}
+
+fn not_one() -> u32 {
+    try { 1u32 }
+}

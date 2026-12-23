@@ -41,7 +41,8 @@ pub struct Limits {
     pub prepare: Duration,
     /// Includes fork, lazy artifact requests and linking. Excludes waiting for a slot.
     pub test: Duration,
-    /// RLIMIT_AS on the template and each child, including LLVM mappings.
+    /// Address space the template and each child may map beyond what the
+    /// process starts with, including LLVM mappings (RLIMIT_AS).
     pub memory_bytes: u64,
 }
 impl Limits {
