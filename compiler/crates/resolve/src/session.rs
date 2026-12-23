@@ -17,7 +17,24 @@ impl DeclarationEpoch {
     }
 }
 
+/// Bounded change history. Retain the previous identity, never the
+/// previous syntax or the chain of earlier revisions.
+#[derive(Clone)]
+pub struct BodyRevision {
+    id: Arc<()>,
+    parent: Option<Arc<()>>,
+    edits: Arc<[(super::FileId, u32)]>,
+}
+impl BodyRevision {
+    pub fn changes_since(&self, previous: &Self) -> Option<&[(super::FileId, u32)]> {
+        Arc::ptr_eq(self.parent.as_ref()?, &previous.id).then_some(&self.edits)
+    }
+}
 impl Resolved {
+    pub fn body_revision(&self) -> Option<&BodyRevision> {
+        self.revision.as_ref()
+    }
+
     pub fn declaration_epoch(&self) -> Option<&DeclarationEpoch> {
         self.epoch.as_ref()
     }
@@ -60,6 +77,7 @@ impl ResolutionSession {
             edges,
         };
         let start = std.resolved().world.files.len();
+        let mut edits = Vec::new();
         if let Some(snapshot) = &mut self.0
             && Arc::ptr_eq(&std.identity, &snapshot.prefix)
             && snapshot.inputs == inputs
@@ -82,7 +100,10 @@ impl ResolutionSession {
                     } else {
                         format!("{under}/{path}")
                     };
-                    file.path == shown && compatible(&file.parsed, &file.text, tree, text)
+                    file.path == shown
+                        && compatible(&file.parsed, &file.text, tree, text, |node| {
+                            edits.push((super::FileId((start + i) as u32), node))
+                        })
                 })
         {
             for ((file, (_, text)), tree) in old.world.files[start..]
@@ -93,6 +114,11 @@ impl ResolutionSession {
                 file.text = text;
                 file.parsed = tree;
             }
+            old.revision = Some(BodyRevision {
+                id: Arc::new(()),
+                parent: old.revision.as_ref().map(|r| r.id.clone()),
+                edits: edits.into(),
+            });
             return (snapshot.resolved.clone(), true);
         }
         let mut resolved = super::resolve_organized_beside(
@@ -115,6 +141,11 @@ impl ResolutionSession {
                     && names.diags.is_empty()
             });
         if clean {
+            resolved.revision = Some(BodyRevision {
+                id: Arc::new(()),
+                parent: None,
+                edits: Arc::default(),
+            });
             resolved.epoch = Some(DeclarationEpoch(Arc::new(())));
         }
         let resolved = Arc::new(resolved);
@@ -127,7 +158,13 @@ impl ResolutionSession {
     }
 }
 
-fn compatible(old: &Parsed, before: &str, new: &Parsed, after: &str) -> bool {
+fn compatible(
+    old: &Parsed,
+    before: &str,
+    new: &Parsed,
+    after: &str,
+    mut changed: impl FnMut(u32),
+) -> bool {
     if !old.diags.is_empty()
         || !new.diags.is_empty()
         || old.ordinals != new.ordinals
@@ -165,6 +202,7 @@ fn compatible(old: &Parsed, before: &str, new: &Parsed, after: &str) -> bool {
             cursor = end;
             continue;
         }
+        changed(item.index());
         for index in body.index()..body.end_index() {
             let node = new.tree.node(index);
             if node.kind() != Kind::Lit {
@@ -197,6 +235,7 @@ mod tests {
             a,
             &proverb_syntax::parse_module(b),
             b,
+            |_| {},
         )
     }
     #[test]

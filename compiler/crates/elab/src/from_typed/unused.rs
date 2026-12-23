@@ -15,14 +15,14 @@ pub const UNUSED_NEED: Code = Code::warning(4);
 /// The warnings for the unused entries and proof names of each function
 /// of the checked, filled program `p`: by file, with the span of each
 /// declaring token as `span` gives it.
-pub fn unused_entries(
+pub fn unused_entries<'a>(
     st: &proverb_store::terms::Store,
     p: &c::Program,
-    origins: &[FnOrigins],
+    origins: impl IntoIterator<Item = &'a FnOrigins>,
     span: &dyn Fn(u32, u32) -> Span,
 ) -> Vec<(u32, Diagnostic)> {
     let mut out = Vec::new();
-    for f in origins.iter().filter(|f| !f.unwritten.is_empty()) {
+    for f in origins.into_iter().filter(|f| !f.unwritten.is_empty()) {
         let body = p
             .bodies
             .iter()

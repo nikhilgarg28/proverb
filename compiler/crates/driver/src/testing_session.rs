@@ -32,6 +32,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             ))
         }),
         targets: BTreeMap::new(),
+        modules: Default::default(),
     };
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
@@ -49,7 +50,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         let mut timings = Timings::new();
         let result = super::run(options, flags, &mut timings, Some(&mut live));
         // Never carry a suspect session forward after a failed comparison.
-        if result.as_ref().is_err_and(|failure| failure.code == 906) {
+        let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
+        live.modules.finish(discard);
+        if discard {
             live.targets.clear();
         }
         let success = matches!(result, Ok(true));
@@ -93,6 +96,7 @@ pub(super) struct Session<'lib> {
     pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
+    modules: crate::pipeline::ModuleParses,
     targets: BTreeMap<Key, Target<'lib>>,
 }
 
@@ -125,6 +129,7 @@ impl<'lib> Session<'lib> {
             fresh.frontend.bodies = std::mem::take(&mut state.frontend.bodies);
             *state = fresh;
         }
+        state.frontend.modules = self.modules.clone();
         state
     }
 }
@@ -218,6 +223,10 @@ impl Target<'_> {
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
+        timings.stages.push(serde_json::json!({
+            "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
+            "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
+        }));
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;

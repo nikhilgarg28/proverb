@@ -111,7 +111,7 @@ pub struct Chapter13Source {
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
-    pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
+    pub origins: proverb_core::layered::LayeredVec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
     /// The name of std's `start`, which grants the roots to an entry.
@@ -130,7 +130,7 @@ pub struct Metadata {
     /// Source declarations with a pending body, keyed by Core path.
     pub pending_std: std::collections::HashMap<String, (usize, Span)>,
     pub files: Vec<SourceFile>,
-    pub locations: Vec<Location>,
+    pub locations: std::sync::Arc<Vec<Location>>,
     pub tests: Vec<crate::testing::Test>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
@@ -347,7 +347,62 @@ struct ManifestSources {
     report_wrappers: crate::testing::ReportWrappers,
 }
 
+/// Raw parses have no target configuration, ordinals or generated wrappers.
+/// Keep only the most recent text per path visited in the current request.
+#[derive(Default, Clone)]
+pub(super) struct ModuleParses(
+    std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<PathBuf, RawModule>>>,
+);
+struct RawModule {
+    text: String,
+    parsed: proverb_syntax::Parsed,
+    used: bool,
+}
+impl ModuleParses {
+    pub(super) fn finish(&self, discard: bool) {
+        self.0
+            .borrow_mut()
+            .retain(|_, module| !discard && std::mem::take(&mut module.used));
+    }
+    fn read(
+        &self,
+        root: &Path,
+        file: &Path,
+        text: &str,
+        splices: &mut usize,
+    ) -> (proverb_syntax::Parsed, bool) {
+        let mut modules = self.0.borrow_mut();
+        let mut old = modules.get_mut(file);
+        if let Some(previous) = &mut old
+            && previous.text == text
+        {
+            previous.used = true;
+            return (previous.parsed.clone(), true);
+        }
+        let (parsed, hit) =
+            match old.and_then(|m| proverb_syntax::reparse_module(&m.text, &m.parsed, text)) {
+                Some(parsed) => {
+                    *splices += 1;
+                    (parsed, false)
+                }
+                None => crate::cache::parse(root, file, text),
+            };
+        if parsed.diags.is_empty() {
+            modules.insert(
+                file.to_owned(),
+                RawModule {
+                    text: text.to_owned(),
+                    parsed: parsed.clone(),
+                    used: true,
+                },
+            );
+        }
+        (parsed, hit)
+    }
+}
+
 fn read_manifest_sources(
+    raw: Option<&ModuleParses>,
     options: &Options,
     package: &PackageInput<'_>,
     graph: &crate::package_graph::Reachable<'_>,
@@ -360,6 +415,8 @@ fn read_manifest_sources(
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
+    let mut splices = 0;
+    let mut mismatch = false;
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
     let mut trusted = Vec::with_capacity(graph.units.len());
@@ -371,8 +428,17 @@ fn read_manifest_sources(
         let mut crate_input = timings
             .measure("load-modules", || {
                 let parse = |file: &Path, text: &str| {
-                    let (parsed, hit) =
-                        crate::cache::parse(&package.resolution.cache_root, file, text);
+                    let root = &package.resolution.cache_root;
+                    let (parsed, hit) = if let Some(raw) = raw {
+                        let pair = raw.read(root, file, text, &mut splices);
+                        if options.verify_incremental && pair.0.diags.is_empty() {
+                            mismatch |= pair.0.encode_clean()
+                                != proverb_syntax::parse_module(text).encode_clean();
+                        }
+                        pair
+                    } else {
+                        crate::cache::parse(root, file, text)
+                    };
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
                     parsed
@@ -415,6 +481,12 @@ fn read_manifest_sources(
         organization.extend(crate_input.modules.into_iter().map(Some));
         parsed.extend(crate_input.parsed);
         sources.push(crate_input.source);
+    }
+    if mismatch {
+        return Err(Failure::mismatch("module parse"));
+    }
+    if raw.is_some() {
+        timings.reuse("module-revisions", parse_reused, splices);
     }
     timings.reuse("parse-files", parse_reused, parse_recomputed);
     timings.measure("dependency-trust", || {
@@ -654,7 +726,14 @@ pub fn resolve_manifest(
         parsed,
         organization,
         ..
-    } = read_manifest_sources(options, &package, &graph, &mut timings, &mut Vec::new())?;
+    } = read_manifest_sources(
+        None,
+        options,
+        &package,
+        &graph,
+        &mut timings,
+        &mut Vec::new(),
+    )?;
     let prefix = manifest_prefix(options, &mut timings);
     let inputs = ResolverInputs {
         sources,
@@ -681,6 +760,8 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    pub(super) modules: ModuleParses,
+    locations: Option<(proverb_types::ExportVersion, std::sync::Arc<Vec<Location>>)>,
     resolution: proverb_resolve::ResolutionSession,
     growth: proverb_core::generics::chapter13::GrowthSession,
     // TypedDecl owns its local terms. The cache rechecks the target
@@ -713,7 +794,7 @@ pub fn load_in(
             metadata: Metadata {
                 pending_std: Default::default(),
                 files: vec![],
-                locations: vec![],
+                locations: Default::default(),
                 tests: vec![],
                 inputs: vec![path.clone()],
                 cache: None,
@@ -749,7 +830,14 @@ pub fn load_in(
             organization,
             inputs,
             report_wrappers: wrappers,
-        } = read_manifest_sources(options, &package, &graph, timings, protected)?;
+        } = read_manifest_sources(
+            session.as_ref().map(|(_, s)| &s.modules),
+            options,
+            &package,
+            &graph,
+            timings,
+            protected,
+        )?;
         report_wrappers = wrappers;
         if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {
@@ -944,6 +1032,7 @@ pub fn load_in(
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,
                 "declarations_reused": next.declarations_reused,
+                "visited":next.visited,"sparse":next.sparse,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -980,7 +1069,7 @@ pub fn load_in(
     let warnings: Vec<(usize, Diagnostic)> = resolved
         .files
         .iter()
-        .zip(&checked.files)
+        .zip(checked.files.iter())
         .enumerate()
         .flat_map(|(i, (a, b))| a.diags.iter().chain(&b.diags).map(move |d| (i, d)))
         .filter(|(_, d)| d.is_warning())
@@ -1052,9 +1141,14 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay, growth_session) = match session {
-        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&mut s.growth)),
-        None => (&mut fresh, None, None),
+    let (terms, mut replay, growth_session, location_cache) = match session {
+        Some((_, s)) => (
+            &mut s.terms,
+            Some(&mut s.elaboration),
+            Some(&mut s.growth),
+            Some(&mut s.locations),
+        ),
+        None => (&mut fresh, None, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -1098,8 +1192,13 @@ pub fn load_in(
             }
         }
     }
+    let version = checked.export_version();
+    let previous = location_cache
+        .as_deref()
+        .and_then(Option::as_ref)
+        .filter(|(parent, _)| checked.replacements(parent).is_some());
     let elaborated = timings.measure("chapter13-frontend", || match &library {
-        Some(library) => proverb_elab::from_source::chapter13_program_parallel(
+        Some(library) => proverb_elab::from_source::chapter13_revision(
             st,
             &resolved,
             checked,
@@ -1112,7 +1211,7 @@ pub fn load_in(
             replay.as_deref_mut(),
         ),
         None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
-            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins.into())),
     });
     // Rebuild typed trees serially from the resolved package, bypassing
     // both worker exports and the live declaration cache. Intern into the
@@ -1140,7 +1239,7 @@ pub fn load_in(
                 &library.env,
                 &library.program,
             );
-            if elaborated != reference {
+            if elaborated != reference.map(|(p, o)| (p, o.into())) {
                 return Err(Failure::mismatch("elaboration"));
             }
             Ok(())
@@ -1174,12 +1273,14 @@ pub fn load_in(
         }
         _ => main,
     };
+    let sparse = replay.as_ref().is_some_and(|cache| cache.sparse());
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
             "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
-            "fresh": cache.early(), "environment_reused": cache.environment_reused()
+            "fresh": cache.early(), "environment_reused": cache.environment_reused(),
+            "sparse": cache.sparse(), "visited": if cache.sparse() { misses } else { hits+misses }, "materialized":if cache.sparse(){misses}else{hits+misses}
         }));
     }
     // The language rejects unbounded instantiation even for an
@@ -1209,7 +1310,7 @@ pub fn load_in(
         return Err(Failure::mismatch("generic growth"));
     }
     if let Some(growth) = growth {
-        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
+        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins.to_vec(), &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());
     }
@@ -1221,19 +1322,30 @@ pub fn load_in(
         frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
     // Use the same source partition for native object reuse as for
     // diagnostics. Generated functions without origins stay together.
-    let locations = origins
-        .iter()
-        .filter_map(|origin| {
-            let file = origin.file as usize;
-            let declaration = origin.decl.0;
-            let decl = resolved.world.files[file].parsed.tree.node(declaration);
-            Some(Location {
-                name: origin.name.clone(),
-                file,
-                span: decl.child(proverb_syntax::Kind::Ident)?.span(),
-            })
-        })
-        .collect();
+    // Only a position-preserving edit of this exact parent keeps
+    // declaration names, file numbers and identifier offsets unchanged.
+    let locations = if let Some((_, locations)) = previous.filter(|_| sparse) {
+        locations.clone()
+    } else {
+        std::sync::Arc::new(
+            origins
+                .iter()
+                .filter_map(|origin| {
+                    let file = origin.file as usize;
+                    let declaration = origin.decl.0;
+                    let decl = resolved.world.files[file].parsed.tree.node(declaration);
+                    Some(Location {
+                        name: origin.name.clone(),
+                        file,
+                        span: decl.child(proverb_syntax::Kind::Ident)?.span(),
+                    })
+                })
+                .collect(),
+        )
+    };
+    if let Some(slot) = location_cache {
+        *slot = Some((version, locations.clone()));
+    }
     Ok(Loaded {
         core: Chapter13 {
             target: options.target,

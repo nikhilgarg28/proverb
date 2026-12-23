@@ -42,16 +42,19 @@ pub trait SourceCache: Sync {
 /// live exports have separate guards for revision-local numbering.
 #[derive(Default)]
 pub struct ResidentBodies {
+    pub(crate) snapshot: Option<crate::Snapshot>,
+    pub visited: usize,
+    pub sparse: bool,
     pub(crate) declarations: Option<Declarations>,
     pub declarations_reused: bool,
     // FnId is only a hint for a portable candidate. On renumbering build
     // the identity index once, off the unchanged dispatch path.
-    pub(crate) entries: Vec<Option<std::sync::Arc<Candidate>>>,
+    pub(crate) entries: proverb_layered::Pages<Option<std::sync::Arc<Candidate>>>,
     relocated: std::sync::OnceLock<FastMap<Identity, usize>>,
     // Separate from the portable entries. These use current node and call
     // numbers and can only be consumed after validating the entire index.
     pub(crate) namespace: Option<Revision>,
-    pub(crate) exports: Vec<Option<std::sync::Arc<Export>>>,
+    pub(crate) exports: proverb_layered::Pages<Option<std::sync::Arc<Export>>>,
     // One snapshot per exporting file in this revision. Never attach a
     // whole file to an export: survivors could pin every prior revision.
     sources: FastMap<FileId, std::sync::Arc<str>>,
@@ -150,6 +153,7 @@ fn export_validation_checks_call_sites_independently_of_map_order() {
 }
 
 /// Downstream queries and the next revision share the same read set.
+#[derive(Clone)]
 pub(crate) enum BodyKeys {
     Owned(Vec<crate::keys::Key>),
     Resident(std::sync::Arc<Candidate>, bool),
@@ -202,6 +206,23 @@ impl Candidate {
 }
 
 impl ResidentBodies {
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            exports: self.exports.clone(),
+            namespace: self.namespace,
+            sources: self.sources.clone(),
+            bytes: self.bytes,
+            ..Default::default()
+        }
+    }
+    pub(crate) fn update_source(&mut self, resolved: &Resolved, id: FileId) {
+        let text = resolved.world.file(id).text.as_str();
+        if self.sources.get(&id).map(AsRef::as_ref) != Some(text) {
+            self.sources.insert(id, text.into());
+        }
+    }
+
     /// Selected source bytes held alongside portable records in this revision.
     pub fn source_bytes(&self) -> usize {
         self.sources.values().map(|source| source.len()).sum()

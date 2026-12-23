@@ -16,6 +16,8 @@ mod items;
 pub mod kind;
 pub mod lex;
 mod parser;
+mod revision;
+pub use revision::reparse_module;
 mod pats;
 pub mod tree;
 mod types;

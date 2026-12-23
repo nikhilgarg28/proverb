@@ -7019,6 +7019,8 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             (11, 22, "two", 22, None, 0),
             (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
+            (15, 23, "two", 23, Some(2), 1),
+            (11, 21, "two", 21, Some(2), 1),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -7033,6 +7035,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], expected);
+            if misses == Some(1) {
+                assert_eq!(
+                    revision_counts(done["stages"].as_array().unwrap(), "module-revisions"),
+                    [(0, 1), (1, 0)]
+                );
+            }
             let bytes: Vec<_> = done["stages"]
                 .as_array()
                 .unwrap()
@@ -7043,6 +7051,12 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
                     // A same-width call edit changes a resolved binding.
                     assert_eq!(s["signature_hits"], signature_hit, "{one} {two} {call}");
                     assert_eq!(s["declarations_reused"], signature_hit == 1 && !verify);
+                })
+                .inspect(|s| {
+                    if !verify && let Some(n) = misses {
+                        assert_eq!(s["sparse"], true, "{s}");
+                        assert_eq!(s["visited"], n, "{s}");
+                    }
                 })
                 .map(|s| s["source_bytes"].as_u64().unwrap())
                 .collect();

@@ -346,18 +346,45 @@ pub fn chapter13_program_parallel(
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (checked, cache) = checked.into().consume(cache);
+    chapter13_revision(st, resolved, checked, std_env, library, schedule, cache)
+        .map(|(program, origins)| (program, origins.into_iter().collect()))
+}
+
+/// Keep the client origin pages shared with the next live revision.
+pub fn chapter13_revision(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: impl Into<crate::from_typed::Exported>,
+    std_env: &Env,
+    library: &c::Program,
+    schedule: proverb_work::Schedule<'_>,
+    cache: Option<&mut crate::from_typed::ElaborationCache>,
+) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
+    let mut cache = cache;
+    let checked = checked.into();
+    if let Some(live) = cache.as_deref_mut()
+        && let Some(output) = live.replace(st, std_env, library, &checked)
+    {
+        return Ok(output);
+    }
+    let version = checked.export_version();
+    let (checked, replay) = checked.consume(cache.as_deref_mut());
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_shared(resolved, checked))?;
-    elaborate_client(
+    let (mut program, origins) = elaborate_client(
         st,
         own,
         Some(&identities),
         std_env,
         library,
         schedule,
-        cache,
-    )
+        replay,
+    )?;
+    let mut origins = origins.into();
+    if let Some(live) = cache {
+        live.retain_assembly(version, library, &mut program, &mut origins);
+    }
+    Ok((program, origins))
 }
 
 fn elaborate_client(

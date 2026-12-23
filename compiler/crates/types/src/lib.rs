@@ -40,9 +40,11 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 
 use crate::ty::FastMap;
 use items::Reader;
+use proverb_layered::Pages;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
 use replay::BodyKeys;
+use std::sync::Arc;
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -56,7 +58,8 @@ pub struct FileTypes {
 
 pub struct Checked {
     /// one per file of the resolved world
-    pub files: Vec<FileTypes>,
+    pub files: Arc<Vec<FileTypes>>,
+    export_revision: ExportRevision,
     /// the signatures every body was checked against
     pub sigs: std::sync::Arc<Sigs>,
     /// one per function of `sigs`: the types found in its body, if they
@@ -66,12 +69,12 @@ pub struct Checked {
     /// Client declaration trees already exported by the workers. Retain
     /// their order and defer reporting any export failure until after all
     /// type and declaration diagnostics.
-    exported: Option<Vec<typed_out::SharedExport>>,
+    exported: Option<Pages<typed_out::SharedExport>>,
     exported_functions: usize,
     reused_exports: usize,
     /// Export workers drop their type maps. Keep the same call sites used
     /// for trait-import warnings for the later foreign declaration check.
-    exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
+    exported_calls: Option<Pages<Vec<(u32, FnId)>>>,
     /// one per function of `sigs`: for a function whose body is not checked
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any. Empty on direct export.
@@ -84,7 +87,7 @@ pub struct Checked {
     /// in it (`small: @(n < 100)`), if they were kept
     pub structs: FastMap<ItemId, Body>,
     /// Present for bodies checked with source artifact reuse.
-    pub revisions: Vec<Option<replay::Revision>>,
+    pub revisions: Pages<Option<replay::Revision>>,
     /// The identities stored results are filed under, when checked with
     /// source artifact reuse.
     pub identities: Option<std::sync::Arc<identity::Identities>>,
@@ -95,16 +98,43 @@ pub struct Checked {
 
 /// The revisions of this build and, for each function, the keys its typed
 /// body's stored entry recorded.
+#[derive(Clone)]
 pub struct Incremental {
     revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
     impl_equalities: bool,
-    body_keys: Vec<Option<BodyKeys>>,
+    body_keys: Pages<Option<BodyKeys>>,
     /// each function's content hash, where its body was checked
-    contents: Vec<Option<replay::Revision>>,
+    contents: Pages<Option<replay::Revision>>,
+}
+
+/// Identifies the actual worker output, independently of source and
+/// declaration generations. A consumer can be behind after a rejection.
+#[derive(Clone, Default)]
+pub struct ExportVersion(Arc<()>);
+
+pub struct Replacement {
+    pub index: usize,
+    pub tree: Arc<proverb_typed::TypedDecl>,
+    pub end: typed_out::SignatureEnd,
+    pub inputs: replay::BodyInputs,
+}
+#[derive(Default)]
+struct ExportRevision {
+    version: ExportVersion,
+    parent: Option<ExportVersion>,
+    changes: Vec<Replacement>,
 }
 
 impl Checked {
+    pub fn export_version(&self) -> ExportVersion {
+        self.export_revision.version.clone()
+    }
+    pub fn replacements(&self, parent: &ExportVersion) -> Option<&[Replacement]> {
+        Arc::ptr_eq(&self.export_revision.parent.as_ref()?.0, &parent.0)
+            .then_some(&self.export_revision.changes)
+    }
+
     /// Function trees handed off by the checking workers for this revision.
     pub fn exported_functions(&self) -> usize {
         self.exported_functions
@@ -453,6 +483,30 @@ enum Bodies<'a> {
     Export(Option<ExportRequests<'a>>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Job {
+    Header(typed_out::Header),
+    Function(usize),
+    Associated(usize, usize),
+    Struct(ItemId),
+}
+
+/// A complete, diagnostic-free export with no body-dependent reads.
+/// Jobs and positions are tied to the immutable declaration environment.
+#[derive(Clone)]
+pub(crate) struct Snapshot {
+    source: proverb_resolve::BodyRevision,
+    version: ExportVersion,
+    files: Arc<Vec<FileTypes>>,
+    jobs: Arc<Vec<Job>>,
+    positions: Arc<FastMap<(FileId, u32), usize>>,
+    trees: Pages<typed_out::SharedExport>,
+    calls: Pages<Vec<(u32, FnId)>>,
+    revisions: Pages<Option<replay::Revision>>,
+    incremental: Incremental,
+    functions: usize,
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -555,46 +609,46 @@ fn run(
     // separate worker pools or dispatch bodies supplied by the prefix.
     // Export jobs are sorted by construction. The two remaining variants
     // only occur in batch mode, which never does a reverse lookup.
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum Job {
-        Header(typed_out::Header),
-        Function(usize),
-        Associated(usize, usize),
-        Struct(ItemId),
-    }
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
-    let mut jobs = Vec::new();
-    if export {
-        // Publication follows the same order as batch export, regardless
-        // of which declaration a subscriber asks for first.
-        jobs.extend(
-            typed_out::headers(resolved, &sigs, start, |file| !skipped(file))
-                .into_iter()
-                .map(Job::Header),
-        );
-    }
-    for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
-        if !skipped(f.file) {
-            jobs.push(Job::Function(i));
-        }
-    }
-    if !export {
-        for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
-            if !skipped(bound.file) {
-                jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
+    let jobs = parent.map_or_else(
+        || {
+            let mut jobs = Vec::new();
+            if export {
+                // Publication follows the same order as batch export, regardless
+                // of which declaration a subscriber asks for first.
+                jobs.extend(
+                    typed_out::headers(resolved, &sigs, start, |file| !skipped(file))
+                        .into_iter()
+                        .map(Job::Header),
+                );
             }
-        }
-        let mut struct_items: Vec<ItemId> = sigs
-            .adts
-            .iter()
-            .filter(|(_, s)| !skipped(s.file))
-            .map(|(&id, _)| id)
-            .collect();
-        struct_items.sort_by_key(|id| id.0);
-        jobs.extend(struct_items.into_iter().map(Job::Struct));
-    }
+            for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
+                if !skipped(f.file) {
+                    jobs.push(Job::Function(i));
+                }
+            }
+            if !export {
+                for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
+                    if !skipped(bound.file) {
+                        jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+                    }
+                }
+                let mut struct_items: Vec<ItemId> = sigs
+                    .adts
+                    .iter()
+                    .filter(|(_, s)| !skipped(s.file))
+                    .map(|(&id, _)| id)
+                    .collect();
+                struct_items.sort_by_key(|id| id.0);
+                jobs.extend(struct_items.into_iter().map(Job::Struct));
+            }
+            Arc::new(jobs)
+        },
+        |p| p.jobs.clone(),
+    );
     let route = |index: usize| {
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
@@ -649,16 +703,18 @@ fn run(
         .iter()
         .map(|_| FileTypes::default())
         .collect();
-    for (file, d) in &sigs.diags {
-        files[file.0 as usize].diags.push(d.clone());
-    }
-    // the prefix's, found once
-    let found = prefix.map_or(&[][..], |p| &p.reports);
-    for (file, d) in reports(&cx.reader, &sigs, &foreign)
-        .into_iter()
-        .chain(found.iter().cloned())
-    {
-        files[file.0 as usize].diags.push(d);
+    if parent.is_none() {
+        for (file, d) in &sigs.diags {
+            files[file.0 as usize].diags.push(d.clone());
+        }
+        // the prefix's, found once
+        let found = prefix.map_or(&[][..], |p| &p.reports);
+        for (file, d) in reports(&cx.reader, &sigs, &foreign)
+            .into_iter()
+            .chain(found.iter().cloned())
+        {
+            files[file.0 as usize].diags.push(d);
+        }
     }
     // Body checking recovers from invalid signatures for diagnostics.
     // Export relies on their invariants, so do not attempt it in that case.
@@ -698,7 +754,7 @@ fn run(
             Some((old.clone(), true)),
         ))
     };
-    let work = |index: usize| {
+    let compute = |index: usize, publish: bool| {
         let i = match jobs[index] {
             Job::Header(header) => {
                 let mut result = check::FnResult::default();
@@ -947,9 +1003,104 @@ fn run(
             result.body = None;
             result.logical = None;
         }
-        notify(index, &tree, signature, used.as_ref(), &result.callees);
+        if publish {
+            notify(index, &tree, signature, used.as_ref(), &result.callees);
+        }
         (result, status, used, text, tree, output)
     };
+    // A change set is usable only against its direct parent. If any
+    // summary changed, run ordinary reduction before publishing anything.
+    let patch = || {
+        let base = parent?;
+        let source = resolved.body_revision()?;
+        let edits = source.changes_since(&base.source)?;
+        let old = previous?;
+        let current = current.as_ref()?;
+        let mut next = base.clone();
+        let mut export_revision = ExportRevision {
+            parent: Some(base.version.clone()),
+            ..Default::default()
+        };
+        next.version = export_revision.version.clone();
+        let mut memo = old.fork();
+        let mut reused = 0;
+        for at in edits {
+            let index = *base.positions.get(at)?;
+            let Job::Function(i) = jobs[index] else {
+                return None;
+            };
+            let prior = old.exports[i].as_ref()?;
+            let (result, status, used, text, tree, output) = compute(index, false);
+            let (key, outcome) = status?;
+            let (export, _) = output?;
+            if !prior.agrees(&result) || !current.header_reads(&export.entry.keys) {
+                return None;
+            }
+            reused += usize::from(matches!(outcome, Outcome::Reused));
+            memo.bytes = memo.bytes - prior.entry.wire.len() + export.entry.wire.len();
+            memo.entries[i] = Some(export.entry.clone());
+            export_revision.changes.push(Replacement {
+                index,
+                tree: export.tree.clone(),
+                end: export.end,
+                inputs: replay::BodyInputs::of(used.as_ref()?)?,
+            });
+            memo.exports[i] = Some(export);
+            memo.update_source(resolved, at.0);
+            next.trees[index] = (at.0.0, tree?);
+            next.revisions[i] = Some(key);
+            next.incremental.body_keys[i] = used;
+            next.incremental.contents[i] = text;
+        }
+        next.source = source.clone();
+        let functions = next.functions;
+        let hits = functions - edits.len();
+        memo.hits = hits + reused;
+        memo.visited = edits.len();
+        memo.sparse = true;
+        memo.snapshot = Some(next.clone());
+        Some((
+            Checked {
+                files: next.files,
+                export_revision,
+                sigs: sigs.clone(),
+                bodies: vec![],
+                exported: Some(next.trees),
+                exported_functions: functions,
+                reused_exports: hits,
+                exported_calls: Some(next.calls),
+                logical: vec![],
+                associated: vec![],
+                structs: FastMap::default(),
+                revisions: next.revisions,
+                identities: Some(identities.clone()),
+                incremental: Some(next.incremental),
+            },
+            memo,
+            replay::Reuse {
+                reused: hits + reused,
+                recomputed: edits.len() - reused,
+            },
+        ))
+    };
+    if let Some((checked, mut memo, bodies)) = patch() {
+        let initial = resident.take().unwrap();
+        memo.declarations = initial.declarations;
+        memo.signatures = initial.signatures;
+        memo.signature_hits = initial.signature_hits;
+        memo.declarations_reused = true;
+        return (
+            checked,
+            SourceReuse {
+                resident: Some(memo),
+                signatures,
+                bodies,
+                differs: vec![],
+                signatures_differ,
+            },
+        );
+    }
+    let work = |index| compute(index, true);
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
     let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
@@ -958,9 +1109,9 @@ fn run(
     let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
-        next.entries.resize_with(count, || None);
+        next.entries = vec![None; count].into();
         next.namespace = namespace;
-        next.exports.resize_with(count, || None);
+        next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {
         vec![None; count]
@@ -1098,28 +1249,71 @@ fn run(
     let impl_equalities = cx.impl_equalities;
     drop(current);
     drop(foreign);
-    (
-        Checked {
-            files,
-            sigs,
-            bodies,
-            exported,
-            exported_functions,
-            reused_exports,
-            exported_calls: export.then_some(callees),
-            logical,
-            associated,
-            structs,
+    let checked = Checked {
+        files: Arc::new(files),
+        export_revision: Default::default(),
+        sigs,
+        bodies,
+        exported: exported.map(Pages::from),
+        exported_functions,
+        reused_exports,
+        exported_calls: export.then(|| callees.into()),
+        logical,
+        associated,
+        structs,
+        revisions: revisions.into(),
+        identities: table.as_ref().map(|table| table.identities.clone()),
+        incremental: table.map(|revisions| Incremental {
             revisions,
-            identities: table.as_ref().map(|table| table.identities.clone()),
-            incremental: table.map(|revisions| Incremental {
-                revisions,
-                layouts,
-                impl_equalities,
-                body_keys,
-                contents,
-            }),
-        },
+            layouts,
+            impl_equalities,
+            body_keys: body_keys.into(),
+            contents: contents.into(),
+        }),
+    };
+    if let Some(memo) = &mut resident {
+        memo.visited = jobs.len();
+        if let (Some(source), Some(trees), Some(calls), Some(inputs)) = (
+            resolved.body_revision(),
+            &checked.exported,
+            &checked.exported_calls,
+            &checked.incremental,
+        ) && memo.declarations.is_some()
+            && trees.len() == jobs.len()
+            && checked.files.iter().all(|f| f.diags.is_empty())
+        {
+            let current = checked.current(resolved).unwrap();
+            let positions: Option<FastMap<_, _>> = jobs
+                .iter()
+                .enumerate()
+                .map(|(index, job)| {
+                    let Job::Function(i) = *job else { return None };
+                    let body = memo.exports[i].as_ref()?;
+                    current
+                        .header_reads(&body.entry.keys)
+                        .then_some(((checked.sigs.fns[i].file, checked.sigs.fns[i].node), index))
+                })
+                .collect();
+            if let Some(positions) = positions
+                && positions.len() == jobs.len()
+            {
+                memo.snapshot = Some(Snapshot {
+                    source: source.clone(),
+                    version: checked.export_version(),
+                    files: checked.files.clone(),
+                    jobs,
+                    positions: Arc::new(positions),
+                    trees: trees.clone(),
+                    calls: calls.clone(),
+                    revisions: checked.revisions.clone(),
+                    incremental: inputs.clone(),
+                    functions: exported_functions,
+                });
+            }
+        }
+    }
+    (
+        checked,
         SourceReuse {
             resident,
             signatures,

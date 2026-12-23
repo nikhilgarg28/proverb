@@ -1934,3 +1934,43 @@ the two targets first retain their resolution, identity, signature and
 revision tables. From edit 10 to 30 the M7 peaks grew by 1056 and
 1832 KiB. This is consistent with one retained snapshot per target.
 Sharing the common parts of those tables across targets is still open.
+
+### Sparse runtime revisions after M7
+
+Compared 7e2396439 with 283d6a671 plus the additional test and counter
+checks through f584e0b48. Release, Jitter enabled, two workers, same host,
+separate sysroots. Ran `perf/session.py --check-leaf --baseline ...`
+for ten alternating pairs after a cold request. Values in each cell
+are M7 → candidate. The cold number is one observation.
+
+| Functions | Mode | Cold ms | Median ms | p95 ms | Peak KiB |
+|---:|---|---:|---:|---:|---:|
+| 100 | AOT | 721.66 → 221.87 | 38.61 → 34.39 | 57.91 → 46.85 | 137644 → 138536 |
+| 100 | Jitter | 359.19 → 216.78 | 25.25 → 16.53 | 102.68 → 42.59 | 138536 → 139096 |
+| 1000 | AOT | 363.63 → 335.65 | 46.34 → 33.97 | 56.99 → 71.95 | 159332 → 159556 |
+| 1000 | Jitter | 302.96 → 387.62 | 30.72 → 17.82 | 33.21 → 44.61 | 160384 → 160956 |
+| 10000 | AOT | 1937.29 → 1461.95 | 184.47 → 56.09 | 258.64 → 111.57 | 383832 → 380424 |
+| 10000 | Jitter | 1364.70 → 1740.25 | 172.89 → 37.25 | 479.54 → 71.97 | 387896 → 379948 |
+
+At 10,000 the candidate won 10/10 pairs in each mode. The Jitter cold
+request was slower at 1,000 and 10,000. Tails at 1,000 worsened in both
+modes. With ten observations these are noisy. A separate `perf/scale.py`
+run reported medians of 55.44 and 34.07 ms at 10,000 and passed the
+work counts at all three sizes. A deliberately inflated typed visit count
+failed the check. Also ran 70 mixed edits per mode both normally and
+with fresh comparison. Every request returned its expected value.
+
+Median Jitter time summed across targets for each stage at 10,000 fell
+from 54.45 to 0.43 ms in typing, 51.72 to 0.26 ms in elaboration and
+12.83 to 6.05 ms loading modules. The 100-function candidate spent
+0.14 ms loading modules and 0.24 ms typing. At 10,000 selected source
+keys still took 1.41 ms, resolution 0.74 ms and test erasure 1.22 ms.
+These individual medians do not add up to wall time. Source scans,
+flat tree copies, scheduling, reclamation and runner costs remain.
+A length-changing edit can reuse syntax but still rebuilds semantics.
+
+The small cold control used the M7 and sparse admission xtask binaries
+before the final driver changes. Single-worker Chapter 13 check time
+was 98.35 → 89.60 ms, default workers 95.37 → 82.48 ms.
+Default-worker erase rose from 2.82 to 2.97 ms. These wall times are
+separate from the CI instruction gate.

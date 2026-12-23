@@ -70,7 +70,7 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
         let checked = check_with_locals(&resolved, 0);
-        for f in &checked.files {
+        for f in checked.files.iter() {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
         let errors = format!("{}{}", resolved.render(), checked.render(&resolved));

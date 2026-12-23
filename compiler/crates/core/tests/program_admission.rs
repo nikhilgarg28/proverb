@@ -928,3 +928,48 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     let logic = left(&mut c::new_store(), &program(None), c::prelude());
     assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
 }
+
+#[test]
+fn checked_pages_are_tied_to_the_last_successful_revision() {
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut session = c::check::FillingSession::new(Intro, Some(&library));
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    p.fns.share_clients();
+    p.bodies.share_clients();
+    let i = c::prelude().bodies.len();
+    let original = p.clone();
+    session.check_and_fill(&mut st, &mut p, 1).unwrap();
+    assert!(!session.sparse());
+    let mut value = two_bool_functions();
+    value["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
+    p.bodies[i + 1].1 = read(&mut st, value).bodies[1].1.clone();
+    assert_eq!(session.check_and_fill(&mut st, &mut p, 2).unwrap(), 1);
+    assert!(session.sparse());
+    for edit in 0..3 {
+        let mut bad = p.clone();
+        match edit {
+            0 => {
+                bad.bodies[i].1 = c::Stmt::Ret {
+                    o: c::Operand::Const { c: c::Const::Unit },
+                    gives: vec![],
+                }
+            }
+            1 => bad.bodies[i].0 = bad.bodies[i + 1].0.clone(),
+            _ => bad.fns[c::prelude().fns.len()].0 = "different".into(),
+        }
+        let expected = c::check::check_program(&mut st, &bad).unwrap_err();
+        assert_eq!(
+            session.check_and_fill(&mut st, &mut bad, 1).unwrap_err(),
+            expected
+        );
+        assert_eq!(session.check_and_fill(&mut st, &mut p, 1).unwrap(), 2);
+        assert!(session.sparse());
+    }
+    let mut reverted = original;
+    assert_eq!(
+        session.check_and_fill(&mut st, &mut reverted, 2).unwrap(),
+        1
+    );
+    assert!(session.sparse());
+}

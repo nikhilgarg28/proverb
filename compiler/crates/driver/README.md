@@ -434,6 +434,28 @@ once it covers at least half the old slots. Pending positions stay
 absolute, including jobs pulled ahead of their siblings. Ordinary
 passes without requests allocate neither index.
 
+The session shares raw module parses across targets by path and exact
+text, before configuration or wrapper generation. A single edit inside
+a top-level function may reparse that declaration alone and shift the
+remaining syntax. Other edits use the file parser. The flat tree still
+requires copying. With `--verify-incremental` the driver compares clean
+raw syntax with a fresh parse, including comments and offsets.
+
+For eligible position-preserving runtime literal edits, each producer
+identifies its exact output and reports changes against one parent.
+An unchanged declaration environment alone cannot identify a predecessor
+after an error. Typed export and elaboration patch shared pages only
+when the parent matches and all required summaries remain valid. Core
+derives its own changed rows from the program, compares admission inputs
+and checks replacement bodies before advancing. Any failed guard falls
+back to the ordinary path. No parent chain is needed to find edits.
+
+The `resident-bodies` and `elaboration-ready` timing records count
+`visited` jobs. `admission-work` counts `body_jobs`. Their `sparse`
+flag distinguishes a page update from a scan that found cache hits.
+`module-revisions` reports file hits and successful single-function
+reparses. `parse-files` also counts full file parses among misses.
+
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
 keeps the term store, raw elaborated declarations, checked solutions,
