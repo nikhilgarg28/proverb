@@ -567,13 +567,9 @@ mod tests {
         env.freeze();
         let (p, _) = elaborate_program_with_origins(st, &env, &ids).unwrap();
         let mut library = p.after(c::prelude());
-        let logic = c::check::check_and_fill_library(
-            st,
-            &mut library,
-            &crate::from_typed::FactSearch,
-            1,
-        )
-        .unwrap();
+        let logic =
+            c::check::check_and_fill_library(st, &mut library, &crate::from_typed::FactSearch, 1)
+                .unwrap();
         let mut library = library.stored_library(st, logic).unwrap();
         chapter13_program_after(st, &resolved, &checked, &env, &library)
             .expect("the implementation can justify forwarding");

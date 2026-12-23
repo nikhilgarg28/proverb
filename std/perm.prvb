@@ -1,7 +1,6 @@
 // Permissions (chapter 8 of the specification).
 //
 use std::marker::Phantom;
-use std::logical::Snap;
 
 pub use foundation::perm::{Fungible, Charter, Asset, Share};
 pub use std::heap::Heap;
