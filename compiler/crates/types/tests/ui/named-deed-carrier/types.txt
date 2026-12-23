@@ -3714,95 +3714,110 @@ std/iter/api.prvb:
   2514:9 s: @(..)
 std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
-  48:19 a: Snap<Alive<k>>
-  48:34 b: Snap<Alive<k>>
-  57:16 self: Ref<k, T>
-  57:26 value: T
-  157:9 a: State
-  158:9 predicate: State -> Prop
-  159:9 empty: @(..)
-  160:9 live: @(..)
-  161:9 ended: @(..)
-  162:9 conflict: @(..)
-  165:13 arm: @(..)
-  169:13 arm: @(..)
-  173:13 arm: @(..)
-  177:13 arm: @(..)
-  185:25 b: State
-  189:26 a: State
-  192:14 candidate: State
-  212:28 b: State
-  216:29 a: State
-  219:14 candidate: State
-  267:24 b: State
-  270:14 candidate: State
-  303:25 b: State
-  308:14 candidate: State
-  343:9 a: State
-  344:9 b: State
-  345:9 c: State
-  346:9 ab: State
-  347:9 bc: State
-  348:9 result: State
-  349:9 left_inner: @(..)
-  350:9 right_inner: @(..)
-  351:9 left: @(..)
-  352:9 right: @(..)
-  361:30 c: State
-  367:14 candidate: State
-  421:31 c: State
-  427:14 candidate: State
-  481:25 b: State
-  481:35 c: State
-  486:14 candidate: State
-  515:31 c: State
-  521:14 candidate: State
-  575:32 c: State
-  581:14 candidate: State
-  635:26 b: State
-  635:36 c: State
-  641:14 candidate: State
-  671:29 f: State
-  671:39 live: @(..)
-  675:13 arm: @(..)
-  685:13 arm: @(..)
-  695:21 impossible: @(..)
-  698:13 arm: @(..)
-  708:21 impossible: @(..)
-  711:13 arm: @(..)
-  721:21 impossible: @(..)
-  728:17 f: State
-  731:10 f: State
-  731:13 live: @(..)
-  743:19 a: State
-  743:28 b: State
-  759:20 a: State
-  770:19 a: State
-  770:28 b: State
-  773:14 candidate: State
-  793:20 a: State
-  793:29 b: State
-  793:38 c: State
-  798:14 candidate: State
-  824:19 a: State
-  831:25 a: State
-  831:34 b: State
-  831:43 v: @(..)
-  835:13 arm: @(..)
-  842:13 arm: @(..)
+  47:20 s: Snap<RefMut<k, T>>
+  63:19 a: Snap<Alive<k>>
+  63:34 b: Snap<Alive<k>>
+  72:16 self: Ref<k, T>
+  72:26 value: T
+  250:35 s: <Lending<T> as Model>::M
+  250:53 x: <Ref<k, T> as Model>::M
+  256:15 self: Lending<T>, held by `&`
+  256:25 k: Lifetime
+  256:38 x: Ref<_, T>
+  260:27 self: Lending<T>, held by `&`
+  260:39 alive: Alive<k>
+  273:35 s: <LendingMut<T> as Model>::M
+  273:53 x: <RefMut<k, T> as Model>::M
+  277:19 self: LendingMut<T>, held by `&mut`
+  277:29 k: Lifetime
+  277:42 x: RefMut<_, T>
+  281:31 self: LendingMut<T>, held by `&mut`
+  281:43 alive: Alive<k>
+  321:9 a: State
+  322:9 predicate: State -> Prop
+  323:9 empty: @(..)
+  324:9 live: @(..)
+  325:9 ended: @(..)
+  326:9 conflict: @(..)
+  329:13 arm: @(..)
+  333:13 arm: @(..)
+  337:13 arm: @(..)
+  341:13 arm: @(..)
+  349:25 b: State
+  353:26 a: State
+  356:14 candidate: State
+  376:28 b: State
+  380:29 a: State
+  383:14 candidate: State
+  431:24 b: State
+  434:14 candidate: State
+  467:25 b: State
+  472:14 candidate: State
+  507:9 a: State
+  508:9 b: State
+  509:9 c: State
+  510:9 ab: State
+  511:9 bc: State
+  512:9 result: State
+  513:9 left_inner: @(..)
+  514:9 right_inner: @(..)
+  515:9 left: @(..)
+  516:9 right: @(..)
+  525:30 c: State
+  531:14 candidate: State
+  585:31 c: State
+  591:14 candidate: State
+  645:25 b: State
+  645:35 c: State
+  650:14 candidate: State
+  679:31 c: State
+  685:14 candidate: State
+  739:32 c: State
+  745:14 candidate: State
+  799:26 b: State
+  799:36 c: State
+  805:14 candidate: State
+  835:29 f: State
+  835:39 live: @(..)
+  839:13 arm: @(..)
   849:13 arm: @(..)
-  856:13 arm: @(..)
-  866:21 impossible: @(..)
-  888:10 asset: Asset<State>
-  888:17 live: Share<State, asset, State::Live>
-  892:23 s: State
-  892:33 is_live: @(..)
-  893:13 f: State
-  901:5 live: Share<State, asset, s>
-  902:5 is_live: @(..)
-  903:7 e: State
-  903:17 ended: Share<State, asset, a tuple component>
-  904:9 ended: Share<State, asset, State::Ended>
+  859:21 impossible: @(..)
+  862:13 arm: @(..)
+  872:21 impossible: @(..)
+  875:13 arm: @(..)
+  885:21 impossible: @(..)
+  892:17 f: State
+  895:10 f: State
+  895:13 live: @(..)
+  907:19 a: State
+  907:28 b: State
+  923:20 a: State
+  934:19 a: State
+  934:28 b: State
+  937:14 candidate: State
+  957:20 a: State
+  957:29 b: State
+  957:38 c: State
+  962:14 candidate: State
+  988:19 a: State
+  995:25 a: State
+  995:34 b: State
+  995:43 v: @(..)
+  999:13 arm: @(..)
+  1006:13 arm: @(..)
+  1013:13 arm: @(..)
+  1020:13 arm: @(..)
+  1030:21 impossible: @(..)
+  1052:10 asset: Asset<State>
+  1052:17 live: Share<State, asset, State::Live>
+  1056:23 s: State
+  1056:33 is_live: @(..)
+  1057:13 f: State
+  1065:5 live: Share<State, asset, s>
+  1066:5 is_live: @(..)
+  1067:7 e: State
+  1067:17 ended: Share<State, asset, a tuple component>
+  1068:9 ended: Share<State, asset, State::Ended>
 std/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T
