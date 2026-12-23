@@ -152,6 +152,22 @@ pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actu
     }
 }
 
+/// Whether a trait could have an implementation for this receiver, at some
+/// arguments. One that is not known may have any.
+pub(crate) fn may_implement(
+    sigs: &Sigs,
+    store: &impl Store,
+    interface: ItemId,
+    receiver: Ty,
+) -> bool {
+    let kind = store.kind(receiver);
+    let impls = sigs.impls_of_trait.get(&interface).into_iter();
+    pattern(sigs, store, receiver).is_none()
+        || impls
+            .flat_map(|all| all.for_receiver(kind))
+            .any(|id| receiver_may_match(sigs, store, sigs.impls[id.0 as usize].self_ty, receiver))
+}
+
 /// Manifest crates use normalized type heads so an alias cannot give an
 /// implementation ownership of a foreign declaration.
 fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {

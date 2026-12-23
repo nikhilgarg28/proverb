@@ -812,7 +812,7 @@ pub(crate) fn restore(
             let old_len = module.len;
             let replacement = changed.then(|| (edit.start..edit.end, edit.text.clone()));
             let (text, offsets) = segments.remove(&module.path).unwrap_or_default();
-            files.get_mut(&module.path)?.0 = SourceText::projected(text, offsets, move || {
+            files.get_mut(&module.path)?.0 = SourceText::projected(text, &offsets, move || {
                 let mut text = String::from_utf8(archive.read(at, old_len)?.into_owned()).ok()?;
                 if let Some((range, value)) = &replacement {
                     text.replace_range(range.clone(), value)

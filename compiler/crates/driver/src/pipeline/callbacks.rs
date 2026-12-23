@@ -3,7 +3,8 @@
 use proverb_resolve::{Def, FileId, PackageSource, Resolved, captures};
 use proverb_syntax::{
     Kind as K, Node, Parsed,
-    expansion::{Tokens, expand_expressions},
+    diag::Invented,
+    expansion::{Input, Tokens, expand_expressions},
     quote,
 };
 use proverb_types::{
@@ -17,16 +18,14 @@ mod scoped;
 
 type Edit = (u32, Tokens, Tokens);
 
-// A captured receiver and the generated method's receiver are distinct.
-fn capture_name(n: Node<'_>, src: &str) -> Tokens {
+/// The binding or field that holds what the token `n` captures, in items
+/// called `prefix`. A captured receiver and the generated method's receiver
+/// are distinct.
+fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
     if n.kind() != K::SelfLower {
-        return Tokens::capture(n, src);
+        return Tokens::named(n, src);
     }
-    let mut name = "proverb_outer_self".to_string();
-    while src.contains(&name) {
-        name.push('_');
-    }
-    Tokens::ident(name)
+    Tokens::invented(format!("{prefix}Outer"), n, src)
 }
 
 fn scalar(kind: Kind) -> Option<Tokens> {
@@ -187,6 +186,7 @@ impl<'a> Scope<'a> {
         {
             return Self::default();
         }
+        let src = &file.input(owner.file);
         let mut formals = Tokens::default();
         let mut arguments = Tokens::default();
         for p in params.children().filter(|n| n.kind() == K::GenericParam) {
@@ -196,8 +196,8 @@ impl<'a> Scope<'a> {
             let Some(name) = p.child(K::Ident) else {
                 return Self::default();
             };
-            let ident = Tokens::capture(name, &file.text);
-            let bound = Tokens::capture(p, &file.text);
+            let ident = Tokens::capture(name, src);
+            let bound = Tokens::capture(p, src);
             formals.splice(&quote!([bound] ","));
             arguments.splice(&quote!([ident] ","));
         }
@@ -274,7 +274,9 @@ fn callback(
     };
     let world = &resolved.world;
     let file = world.file(file_id);
+    let src = &file.input(file_id);
     let path = |id| item_path(resolved, file_id, id);
+    let prefix = names.fresh("ProverbCallback", owner, closure.index());
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
     children.next_if(|n| n.kind() == K::CaptureList);
@@ -296,7 +298,7 @@ fn callback(
                     return None;
                 }
                 if let Some(a) = annotation {
-                    return Some(Tokens::capture(a, &file.text));
+                    return Some(Tokens::capture(a, src));
                 }
                 input_type(
                     &view,
@@ -328,9 +330,10 @@ fn callback(
             && owner == bound.interface
         {
             let f = world.file(world.item(owner).file);
-            let name = Tokens::capture(f.parsed.tree.node(member), &f.text);
+            let member = f.parsed.tree.node(member);
+            let name = Tokens::capture(member, &f.input(world.item(owner).file));
             let output = match annotation {
-                Some(a) if t == method.ret => Tokens::capture(a, &file.text),
+                Some(a) if t == method.ret => Tokens::capture(a, src),
                 _ => actual
                     .and_then(|u| input_type(&view, u, scope.params, &path))
                     .or_else(|| types.first().map(|t| quote!([t])))?,
@@ -358,7 +361,7 @@ fn callback(
         }
         _ => result_type(method.ret, inferred)?,
     };
-    let result = annotation.map_or(result, |a| Tokens::capture(a, &file.text));
+    let result = annotation.map_or(result, |a| Tokens::capture(a, src));
     if children.next().is_some() || params.kind() != K::Params || expr.is_token() {
         return None;
     }
@@ -374,21 +377,18 @@ fn callback(
             .and_then(|n| n.child(K::Ident))
             .or_else(|| p.child(K::WildPat)?.child(K::Underscore))?;
         let ty = if p.child(K::Colon).is_some() {
-            Tokens::capture(p.children().last()?, &file.text)
+            Tokens::capture(p.children().last()?, src)
         } else if p.span() == name.span() {
             ty
         } else {
             return None;
         };
-        inputs_named.push(name.text(&file.text));
+        inputs_named.push(name.text(src));
         let arg = if name.kind() == K::Underscore {
-            let mut unused = format!("_ignored{}", name.index() - closure.index());
-            while file.text.contains(&unused) {
-                unused.push('_');
-            }
-            Tokens::ident(unused)
+            let ignored = format!("_{prefix}Ignored{}", name.index() - closure.index());
+            Tokens::invented(ignored, name, src)
         } else {
-            Tokens::capture(name, &file.text)
+            Tokens::capture(name, src)
         };
         let mode = match input.mode {
             Mode::Val => Tokens::default(),
@@ -452,15 +452,13 @@ fn callback(
         if local.mode != Mode::Val {
             return None;
         }
-        let value = Tokens::capture(tree.node(entry.token), &file.text);
-        let field = capture_name(tree.node(entry.token), &file.text);
+        let value = Tokens::capture(tree.node(entry.token), src);
+        let field = capture_name(tree.node(entry.token), src, &prefix);
         let t = indexed_type(&view, local.ty, scope.params, &path, &mut |key, id| {
             let binder = indices.entry(key).or_insert_with(|| {
-                let mut name = format!("ProverbIndex{}", key.wrapping_sub(owner.node));
-                while file.text.contains(&name) {
-                    name.push('_');
-                }
-                (id, Tokens::ident(name))
+                let name = format!("{prefix}Index{}", key.wrapping_sub(owner.node));
+                let place = tree.node(entry.token);
+                (id, Tokens::invented(name, place, src))
             });
             (binder.0 == id).then(|| quote!([binder.1]))
         })?;
@@ -481,18 +479,18 @@ fn callback(
             bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
         }
     }
-    let record = names.fresh("ProverbCallback", owner, closure.index(), &file.text);
-    let record = Tokens::ident(record);
+    let record = Tokens::invented(&prefix, closure, src);
     let apply = Tokens::ident(&method.name);
-    let body = Tokens::capture_with(expr, &file.text, |at| {
+    let body = Tokens::capture_with(expr, src, |at| {
         if state.contains(&at) {
-            let field = capture_name(tree.node(at), &file.text);
+            let field = capture_name(tree.node(at), src, &prefix);
             return Some(quote!("self."[field]));
         }
         (tree.node(at).kind() == K::SelfLower && outer.iter().any(|&(i, _)| i == at))
-            .then(|| capture_name(tree.node(at), &file.text))
+            .then(|| capture_name(tree.node(at), src, &prefix))
     });
     let def = world.file(method.file);
+    let def_src = &def.input(method.file);
     let declaration = def.parsed.tree.node(method.node);
     let refs = &resolved.files[method.file.0 as usize].uses;
     let mut contract = Tokens::default();
@@ -501,7 +499,7 @@ fn callback(
         .filter(|n| matches!(n.kind(), K::Needs | K::Gives))
     {
         let imports = immediate::paths(resolved, file_id, method.file, clause)?;
-        let rewritten = Tokens::capture_with(clause, &def.text, |at| {
+        let rewritten = Tokens::capture_with(clause, def_src, |at| {
             if let Some(path) = imports.get(&at) {
                 return Some(quote!([path]));
             }
@@ -545,7 +543,7 @@ fn callback(
         }
     }
     if let Some(member) = requirement {
-        let name = Tokens::capture(def.parsed.tree.node(member), &def.text);
+        let name = Tokens::capture(def.parsed.tree.node(member), def_src);
         let fixed = callee.equalities.iter().find(|eq| {
             let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
                 return false;
@@ -631,7 +629,7 @@ fn callback(
     if !indices.is_empty() {
         let mut args = Tokens::default();
         for param in scope.params {
-            let name = Tokens::capture(tree.node(param.decl), &file.text);
+            let name = Tokens::capture(tree.node(param.decl), src);
             args.splice(&quote!([name] ","));
         }
         for (id, name) in indices.values() {
@@ -683,9 +681,9 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
         return None;
     }
     let file = r.world.file(owner.file);
-    let src = &file.text;
-    let prefix = names.fresh("ProverbPointer", owner, c.index(), src);
-    let name = Tokens::ident(&prefix);
+    let src = &file.input(owner.file);
+    let prefix = names.fresh("ProverbPointer", owner, c.index());
+    let name = Tokens::invented(&prefix, c, src);
     let params = c.child(K::Params)?;
     let mut actual = params.children().filter(|p| p.kind() == K::ClosureParam);
     let mut args = Tokens::default();
@@ -694,10 +692,8 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
         let p = actual.next()?;
         let id = if let Some(n) = p.child(K::IdentPat) {
             Tokens::capture(n, src)
-        } else if p.child(K::WildPat).is_some() {
-            Tokens::ident(format!("_{prefix}Arg{i}"))
         } else {
-            return None;
+            Tokens::invented(format!("_{prefix}Arg{i}"), p.child(K::WildPat)?, src)
         };
         let ty = if p.child(K::Colon).is_some() {
             Tokens::capture(p.children().last()?, src)
@@ -730,8 +726,8 @@ pub(super) struct Round<'a> {
     pub(super) names: &'a Names,
 }
 
-/// What every generated name begins with. The other names that expansion
-/// writes are parameters and bindings of its own functions.
+/// What every generated name begins with. The parameters and bindings of
+/// generated functions have `_` before it.
 const GENERATED: [&str; 5] = [
     "ProverbBorrow",
     "ProverbCallback",
@@ -741,15 +737,14 @@ const GENERATED: [&str; 5] = [
 ];
 
 /// Whether a source writes something that a generated name has to avoid.
-/// Such a name depends on everything in its file.
+/// Such a name depends on everything in its package.
 pub(super) fn crowds(text: &str) -> bool {
-    let bindings = ["ProverbIndex", "proverb_outer_self", "_ignored"];
-    (GENERATED.iter().chain(&bindings)).any(|name| text.contains(name))
+    generated(text).next().is_some()
 }
 
 /// The generated names in a piece of expanded text, in order.
 pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("Proverb").filter_map(|(at, _)| {
+    text.match_indices(Invented::MARK).filter_map(|(at, _)| {
         let name = &text[at..];
         GENERATED.iter().find(|kind| name.starts_with(**kind))?;
         let end = name.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
@@ -764,6 +759,9 @@ pub(super) struct Names {
     /// What tells each function of a file with callbacks from the others of
     /// its name: what it is a member of, and its place among equals.
     owners: HashMap<(FileId, u32), String>,
+    /// The words of the package that a new name could repeat, sorted: those
+    /// that a program or an earlier round wrote.
+    taken: Vec<String>,
 }
 
 impl Names {
@@ -804,24 +802,39 @@ impl Names {
                 ((f.file, node), format!("{head}_{}", *next - 1))
             })
             .collect();
-        Self { owners }
+        let files = resolved.world.files[first..].iter();
+        let words: HashSet<_> = files.flat_map(|f| Invented::words(&f.text)).collect();
+        let mut taken: Vec<_> = words.into_iter().map(str::to_owned).collect();
+        taken.sort_unstable();
+        Self { owners, taken }
     }
 
-    /// The name for what stands at the node `at` of the function's file,
-    /// not yet used in `text`.
-    fn fresh(&self, kind: &str, f: &FnSig, at: u32, text: &str) -> String {
-        let mut name = format!("{kind}{}", self.site(f, at));
-        while text.contains(&name) {
-            name.push('_');
-        }
-        name
+    /// The name for what stands at the node `at` of the function's file. No
+    /// word of the package begins with it.
+    fn fresh(&self, kind: &str, f: &FnSig, at: u32) -> String {
+        unused(&self.taken, format!("{kind}{}", self.site(f, at)))
     }
 
+    /// A node of a function. No two places of a package have the same, and
+    /// none begins with that of another: a name has its length before it.
     fn site(&self, f: &FnSig, at: u32) -> String {
         let owner = self.owners.get(&(f.file, f.node));
         let owner = owner.map_or("_0", String::as_str);
-        format!("{owner}_{}_{}", at - f.node, f.name)
+        let (file, at, len) = (f.file.0, at.wrapping_sub(f.node), f.name.len());
+        format!("{file}_{owner}_{at}_{len}{}", f.name)
     }
+}
+
+/// `name`, or one like it that none of the sorted words begins with.
+fn unused(words: &[String], mut name: String) -> String {
+    let taken = |name: &str| {
+        let next = words.partition_point(|w| w.as_str() < name);
+        words.get(next).is_some_and(|w| w.starts_with(name))
+    };
+    while taken(&name) {
+        name.push('_');
+    }
+    name
 }
 
 /// Each checked body with its signature. A function without one is not
@@ -1009,16 +1022,34 @@ pub(super) fn lower(
             continue;
         }
         trace.begin(slot, &p.tree, text.len());
-        changed |= text.edit_string(|text| {
-            expand_expressions(p, text, changes, |indices, translate| {
-                trace.moved(slot, translate);
-                if let Some(tests) = wrappers.get_mut(slot) {
-                    for test in tests {
-                        test.remap(indices, translate);
-                    }
+        let file = (start + slot) as u32;
+        changed |= expand_expressions(p, text, file, changes, |indices, translate| {
+            trace.moved(slot, translate);
+            if let Some(tests) = wrappers.get_mut(slot) {
+                for test in tests {
+                    test.remap(indices, translate);
                 }
-            })
+            }
         });
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_names_avoid_the_words_of_the_package() {
+        let words = ["ProverbFn1", "ProverbFn2Call", "ProverbFn2_", "XProverbFn3"];
+        let words = words.map(str::to_owned);
+        for (name, expected) in [
+            ("ProverbFn0", "ProverbFn0"),
+            ("ProverbFn1", "ProverbFn1_"),
+            ("ProverbFn2", "ProverbFn2__"),
+            ("ProverbFn3", "ProverbFn3"),
+        ] {
+            assert_eq!(unused(&words, name.into()), expected);
+        }
+    }
 }

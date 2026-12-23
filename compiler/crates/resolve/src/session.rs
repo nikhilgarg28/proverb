@@ -478,11 +478,13 @@ impl Snapshot {
         let mut revisions = Vec::new();
         let expanded = (resolved.world.files[first..].iter()).any(|f| f.expansion.is_some());
         for (i, change) in changes.iter().enumerate() {
-            if change.is_empty() {
+            let (old, new) = (&self.sources[i], &given[i]);
+            // A rewritten text can be the same and stand for another source,
+            // which diagnostics show.
+            if change.is_empty() && (new.text.map().is_none() || new.text.same(&old.text)) {
                 continue;
             }
             let id = FileId((first + i) as u32);
-            let (old, new) = (&self.sources[i], &given[i]);
             // The names that derives bind avoid every name in the text.
             if expanded && new.text.contains(crate::comparison_derives::PREFIX) {
                 return None;
@@ -623,9 +625,9 @@ fn revise(file: &super::File, old: &Source, new: &Source, change: &Change) -> Op
         let mut suffix = Assembly::new(root);
         let added = root.children().filter(|n| n.span().start >= from);
         suffix.copy(&file.text, from..file.text.len() as u32, added);
-        let (tree, text) = suffix.finish();
+        let (tree, text, _) = suffix.finish();
         next.parsed.tree.append_items(&tree, to);
-        next.text.edit_string(|whole| whole.push_str(&text));
+        next.text.extend(|whole| whole.push_str(&text));
         let moved = |span: Span| Span::new(span.start - from + to, span.end - from + to);
         let origins = expansion.origins.iter().map(|origin| {
             Some(proverb_syntax::Origin {

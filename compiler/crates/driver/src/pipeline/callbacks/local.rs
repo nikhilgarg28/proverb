@@ -1,7 +1,7 @@
 //! Give a directly called local closure a private single-method target.
 //! Construction remains at the let, including every alias establishing
 //! a loan. Ordinary resolution and checking run again on the entire block.
-use super::{Edit, K, Tokens, input_type, item_path};
+use super::{Edit, K, Tokens, immediate::arity, input_type, item_path};
 use proverb_resolve::{Def, Resolved};
 use proverb_syntax::quote;
 use proverb_types::{Body, Checked, View};
@@ -152,7 +152,7 @@ pub(super) fn lower(
             global: &checked.sigs.interner,
             local: &body.local,
         };
-        let src = &resolved.world.file(file).text;
+        let src = &resolved.world.file(file).input(file);
         let targets = calls
             .iter()
             .filter_map(|call| call.children().next().map(|p| p.index()))
@@ -202,10 +202,11 @@ pub(super) fn lower(
             return Some((block.index(), expanded, decl));
         }
         let scope = super::Scope::of(f, resolved);
-        let prefix = names.fresh("ProverbLocal", f, c.index(), src);
-        let make = Tokens::ident(format!("{prefix}Make"));
-        let interface = Tokens::ident(format!("{prefix}Target"));
-        let invoke = Tokens::ident(format!("{prefix}Invoke"));
+        let prefix = names.fresh("ProverbLocal", f, c.index());
+        let made = |part: &str| Tokens::invented(format!("{prefix}{part}"), c, src);
+        let make = made("Make");
+        let interface = made("Target");
+        let invoke = Tokens::invented(format!("{prefix}Invoke"), name, src);
         let mut setup = Tokens::default();
         let mut inputs = Tokens::default();
         let mut args = Tokens::default();
@@ -251,27 +252,22 @@ pub(super) fn lower(
                 let ty = input_type(&view, body.locals.get(&l.decl)?.ty, scope.params, &|id| {
                     item_path(resolved, file, id)
                 })?;
-                let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index() - c.index()));
+                let alias = format!("{prefix}Alias{}", entry.index() - c.index());
+                let alias = Tokens::invented(alias, entry, src);
                 let mode = if entry.child(K::Mut).is_some() {
                     quote!("&mut")
                 } else {
                     quote!("&")
                 };
                 receiver_loan |= ident.kind() == K::SelfLower;
-                let param = super::capture_name(ident, src);
+                let param = super::capture_name(ident, src, &prefix);
                 setup.splice(&quote!("let" [alias] "=" [capture] ";"));
                 inputs.splice(&quote!("," [param] ":" [mode] [ty]));
                 args.splice(&quote!([mode][alias] ","));
                 loans.splice(&quote!([param] ","));
             }
         }
-        if let Some(ty) = annotation
-            && ty.children().filter(|n| n.kind() == K::Param).count()
-                != params
-                    .children()
-                    .filter(|n| n.kind() == K::ClosureParam)
-                    .count()
-        {
+        if annotation.is_some_and(|ty| arity(ty) != arity(c)) {
             return None;
         }
         let expected = context.and_then(|(_, call, pos, args)| {
@@ -332,7 +328,8 @@ pub(super) fn lower(
                     })
                 })?
             };
-            let id = Tokens::ident(format!("{prefix}Arg{}", p.index() - c.index()));
+            let id = format!("{prefix}Arg{}", p.index() - c.index());
+            let id = Tokens::invented(id, p.children().next()?, src);
             inputs.splice(&quote!("," [id] ":" [ty]));
             forward_params.splice(&quote!([id] ","));
             let mode = annotation
@@ -363,17 +360,17 @@ pub(super) fn lower(
         } else {
             (quote!("type Output;"), quote!("Self::Output"))
         };
-        let cb = Tokens::ident(format!("{prefix}F"));
+        let cb = made("F");
         // The binding creates the environment. The permission is borrowed
         // on each invocation, including calls through forwarded aliases.
-        let power = Tokens::ident(format!("{prefix}Power"));
+        let power = made("Power");
         let mut decl = quote!("trait" [interface] [scope.declarations] "{" [output] "type" [power] ": ?Discard + std::perm::Fungible; fn" [invoke] "(" [receiver] [inputs] ") ->" [result] "needs(&Self::" [power] "); }");
         // Supply explicit type evidence without giving the caller a name
         // for the callback type. The witness has zero runtime fields.
         let mut witness = Tokens::default();
         let mut evidence = Tokens::default();
         if !scope.params.is_empty() {
-            let marker = Tokens::ident(format!("{prefix}Context"));
+            let marker = made("Context");
             decl.splice(&quote!("struct" [marker] [scope.declarations] "{}"));
             witness = quote!("_context:" [marker] [scope.arguments] ",");
             evidence =
@@ -382,7 +379,7 @@ pub(super) fn lower(
         decl.splice(&quote!("fn" [make] "<" [scope.formals] [cb] ":" [interface] [scope.arguments] ">(" [witness] "f:" [cb] ") ->" [cb] "{ f }"));
         let literal = Tokens::capture_with(c, src, |at| {
             if receiver_loan && tree.node(at).kind() == K::SelfLower {
-                return Some(super::capture_name(tree.node(at), src));
+                return Some(super::capture_name(tree.node(at), src, &prefix));
             }
             if list.is_some_and(|l| l.index() == at) {
                 return Some(quote!("[" [owned] "]"));
@@ -420,7 +417,7 @@ pub(super) fn lower(
             }
             None
         });
-        return Some((block.index(), replacement, decl));
+        return Some((block.index(), replacement, decl.made_for(c, src)));
     }
     None
 }
