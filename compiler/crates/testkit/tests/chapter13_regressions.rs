@@ -2871,3 +2871,34 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
         ));
     }
 }
+
+/// A call that borrows one field of a struct can take a proof field of the
+/// same struct: its proposition is about what the struct holds now. A proof
+/// read before the struct was replaced is not about the new one.
+#[test]
+fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
+    let make = |body: &str| {
+        format!(
+            "use std::perm::{{Asset, Charter, Share}};\n\
+             #[derive(Phantom, !Discard)]\n\
+             struct Right<R: ?Discard + Charter, asset: Asset<R>> {{\n\
+                 e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,\n\
+             }}\n\
+             #[attr(Erase)] fn change<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>) {{}}\n\
+             #[attr(Erase)] fn read<R: ?Discard + Charter, key: Asset<R>, e: R>(\n\
+                 loan: &mut Share<R, key, e>\n\
+             ) -> @(0 === 0) needs(h: @(e === R::empty())) {{ _ }}\n\
+             #[attr(Erase)] fn f<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R, key>)\n\
+                 -> @(0 === 0) {{\n{body}\n}}"
+        )
+    };
+    expect_accepted(&make("read(&mut right.owned) # (right.et)"));
+    expect_accepted(&make("let p = right.et; read(&mut right.owned) # (p)"));
+    expect_accepted(&make(
+        "change(&mut right); read(&mut right.owned) # (right.et)",
+    ));
+    expect_source_error(
+        &make("let p = right.et; change(&mut right); read(&mut right.owned) # (p)"),
+        "P0200",
+    );
+}

@@ -3746,6 +3746,19 @@ impl Types<'_> {
             {
                 Ok(t)
             }
+            // Once the parameter is written or lent, or for another local,
+            // the field of what the place holds now: a logical field is
+            // its own snapshot (`types.logical.snapshot`).
+            K::Field { base, .. }
+                if self.env.logical(self.d, e.ty)
+                    && !self.env.logical(self.d, base.ty)
+                    && s.next_id.is_some()
+                    && local_place(e)
+                    && !self.rooted_in_binder(e, s)
+                    && !logical_place(e, s) =>
+            {
+                self.snapshot(e, s)
+            }
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -8949,6 +8962,18 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
             (s.binders.contains(&Some(*x)) && !s.is_component(*x)) || s.logical.contains(x)
         }
         t::ExprKind::Field { base, .. } => logical_place(base, s),
+        _ => false,
+    }
+}
+
+/// Whether `e` is a local or a field path rooted at one.
+fn local_place(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::Local(_) => true,
+        t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } => {
+            local_place(base)
+        }
+        t::ExprKind::Use { place, .. } => local_place(place),
         _ => false,
     }
 }
