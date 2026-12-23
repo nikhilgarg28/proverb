@@ -1,6 +1,6 @@
 # RFC 0113: Deciding propositions, as in Lean
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/deciding-propositions.md
 - **Supersedes:** none
 - **Depends on:** RFC 0079 decision 1 (`decide!`, accepted), RFC 0084
@@ -24,8 +24,8 @@ does. This RFC gives Proverb the same three parts:
    that returns `Prop` gets one from the attribute `#[decidable]`. A range
    check over `Nat` has one when its body has.
 3. **An explicit way without a decider.** `classical!(P)` is the `bool` that
-   is `true` exactly when `P` holds, for any `P`. It rests on one axiom and
-   never computes.
+   is `true` exactly when `P` holds, for any `P`. It rests on one assumption and
+   never computes. A decider always does.
 
 Accepting this RFC authorizes the rules of
 [chapter 113](../../spec/113-proposed-deciding-propositions.md), the
@@ -111,9 +111,13 @@ impl DecidableEq for Shape {
 }
 ```
 
-Both bodies have one arm per variant and one catch-all, so an enum of `n`
-variants costs `O(n)`, not `n * n`. The proof's catch-all arms need
-`logic.match.rest` of RFC 0084.
+The proof's catch-all arms need `logic.match.rest` of RFC 0084. Written this way,
+`same` has `n` short arms in source and `n * n` in Core, where every `match` has an
+arm for each variant. By hand on today's compiler, `same` of an enum with 100
+variants added 0.05 s to a check, and with 400 variants 0.72 s (one run each, a debug
+build, without the proof). So for an enum with no fields the derive compares a number
+per variant instead, as Lean does, which is linear. The rule fixes what `same` is
+and not how it is written, so the build may do the same for variants with fields.
 
 The derive is a macro, as every derive is, and its output is checked like code an
 author wrote.
@@ -125,8 +129,19 @@ to derive.
 
 **`==`.** On a type that is `ExactEquiv` (RFC 0084) `a == b` and `a === b`
 hold together, so `decide!(a == b)` uses `DecidableEq` there. On another type
-`==` is a logic fn that returns `Prop`, and it has a decider when it is
-marked as the next section says.
+`==` has no decider. Its relation is a member of an implementation, whose signature
+the trait fixes, so it cannot carry the attribute of the next section.
+
+**One decider in generic code and at `Nat`.** `decide!(x === y)` is `T::same(x, y)`
+for a generic `T`, and the prelude's `Nat.beq` at `Nat`. If `Nat::same` were a closed
+fn, a lemma about the generic form would not apply at `Nat`, which a trial with
+hand-written traits showed. So `same` evaluates to the prelude's decider at `Nat`,
+`Int` and `bool`.
+
+**Known values.** `decide!(Color::Red === Color::Green)` evaluates to `false`. Search
+otherwise sees no body that is not opened (RFC 0063), and derived relations are the
+standing exception; a derived `same` joins them for values built from
+constructors.
 
 ### A logic fn that returns `Prop`
 
@@ -140,7 +155,7 @@ logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } }
 `#[decidable]` builds the decider from the body, as Lean's
 `deriving Decidable` does on a definition. The body must be a proposition
 that has a decider. A fn that calls itself is decided by a decider that calls
-itself:
+itself, on the same smaller arguments:
 
 ```proverb
 #[decidable]
@@ -172,9 +187,13 @@ runs, a fn has at most one decider, and nobody can add another in a different
 crate.
 
 **The body stays closed.** `decide!(even(n))` in another module gives a
-`bool` and the fact `even(n)` or `!even(n)`. It does not open `even`. A
-decider that `#[decidable]` builds shows as much as its fn does: it is `open`
-when the fn is `open` (RFC 0063).
+`bool` and the fact `even(n)` or `!even(n)`. It does not open `even`. Where
+`even(n)` is opened, `decide!(even(n))` is `decide!` of its body.
+
+**A decider is not defined by itself.** `decide!(even(n))` inside `is_even` is a
+recursive call, though nothing in the source looks like one. The rules of
+recursion apply to it, and so they do to `decide!(a === b)` inside `same`
+(`logic.decide.itself`).
 
 ### Range checks
 
@@ -184,10 +203,11 @@ logic fn all_small(l: List<Nat>) -> bool {
 }
 ```
 
-A `forall` over one `Nat` has a decider when a part of its premise bounds the
+A `forall` over a `Nat` has a decider when a part of its premise bounds the
 variable, `i < e` or `i <= e` with `e` free of `i`, and the rest of it has a
 decider for each such `i`. These are Lean's `decidableBallLT` and
-`decidableBallLE`. The decider tries every `i`, so `by compute` on a large
+`decidableBallLE`; Lean takes only a premise that is the bound alone, and here it may
+have other parts, as in `a <= i < e`. The decider tries every `i`, so `by compute` on a large
 bound runs into the evaluator's limit. Any other `forall` has no decider.
 `exists` joins with the same two bounds once RFC 0070 lands.
 
@@ -223,7 +243,13 @@ know its value stops with an error.
 It stands for two forms of Lean: `open Classical`, in a definition, and the
 tactic `by_cases`, in a proof. Lean's `by_cases` splits on any proposition
 without saying that it uses an axiom. Here the word is always written, so a
-reader sees which values compute and which proofs rest on the axiom.
+reader sees which values do not compute.
+
+A decider may not use it, not even through another fn. So `decide!` always
+computes, and a written `classical!` is the only place where a value does not. A
+proof that calls a lemma may still rest on it unseen, as in Lean, where
+`#print axioms` tells. Whether a logic fn uses it is part of its signature, so the
+compiler can tell too.
 
 It rests on one constant and one law in the kernel's prelude:
 
@@ -233,51 +259,63 @@ logic fn classical_law(p: Prop) -> @(classical(p) === true <==> p);   // assumed
 ```
 
 The trust model gains a row: `assumed.classical`, "`classical(p)` is `true`
-exactly when `p` holds, for every `p`". This is excluded middle, stated for
-`bool`. Lean proves it from its three
-axioms, and chapter 5 already admits more: `logic.choice` picks a value from
-a proof that one exists. Neither gives the other here. `choose` does not say
-whether `P` holds, and `classical!` picks nothing.
+exactly when `p` holds, for every `p`". It is excluded middle in the form of a function, so that a definition can use it and
+not only a proof.
+
+It adds nothing to what chapter 5 already admits. `logic.choice` picks a value from a
+proof that one exists, and with a rewrite along `<==>` it gives `p || !p`, by
+Diaconescu's argument, and then such a `bool` for every `p`. Lean checked that proof
+with `choose`, `choose_spec` and the rewrite as its only hypotheses. `choose` needs
+`exists` (RFC 0070) and is not built. Once it is, `classical` can be defined from it
+and the assumption goes away. No program changes then.
 
 ### Facts and names
 
 In the branches of `if decide!(P)`, `P` or its negation is known, as RFC 0104
 states for the deciders of numbers. A decider of any kind is read in the same
-way, through its proof. `if h: decide!(P)` names the proof of `P` in the
+way, through its proof. The compiler gives each marked fn a decider of its own, so
+a fact about `decide!(even(n))` leads to `even` and to nothing else. A bare
+`is_even(n) === true` does not: the link is written on `even`, perhaps in another
+crate, and a hole that followed it would depend on code that this one never names.
+Calling `is_even_ok(n)` gives `even(n)`. `if h: decide!(P)` names the proof of `P` in the
 `then` branch and of `!P` in the `else` branch, as Lean's `if h : p` does.
 
-In `decide!(P && Q)` and `decide!(P ==> Q)` the right side may use the left
-one, as in a proposition: `decide!(i < len(l) && l[i] === 0)` is accepted.
-Its decider is not the plain `Bool.and` of two values, because the right one takes
-the proof of the left. It needs a form of its own, which `_` reads as `P && Q` all
-the same.
+In `decide!(P && Q)` the right side may use the left one, as in a proposition:
+`decide!(i < len(l) && l[i] === 0)` is accepted. The same holds for `==>`, and for
+`||` with the left side false. In Core such a proposition is already `P && (P ==> Q)`, with `Q` using the proof of
+`P`, and a plain one is `P && Q`. The decider follows that form, so a plain `&&` keeps
+`Bool.and`. `_` reads both as `P && Q`.
 
 ### What it costs
 
 - `decide!` reads a table: the head of the proposition, then the type's
   evidence (cached per type) or the fn's attribute. It searches nothing.
 - Types and fns that do not ask for a decider cost nothing.
-- A derived decider costs one fn and one proof, both linear in the size of the
-  type, checked once where the type is declared. Std's are checked when std is.
+- A derived decider costs one fn and one proof, checked once where the type is
+  declared. Std's are checked when std is.
 - `_` gets no new step and no new case split. One table of deciders replaces the
   fixed list that it reads today, for facts, goals and the parts of connectives.
   The number deciders keep the extra facts that `linear` relies on.
 
-The build measures the elaboration benchmark before and after, and a crate of
-1,000 enums with and without the derive.
+The build measures the elaboration benchmark before and after, a crate of 1,000
+enums with and without the derive, and one enum of 400 variants, with and without
+fields. If the last is not close to linear, the derive changes before it lands.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `logic.decide.decider` | `litmus/logic-decide/enum-equality.accept.prvb`, `litmus/logic-decide/enum-without-the-derive.reject.prvb` |
+| `logic.decide.itself` | `litmus/logic-decide/decidable-fn.accept.prvb`, `litmus/logic-decide/decider-of-itself.reject.prvb` |
+| `logic.decide.computes` | `litmus/logic-decide/classical-in-the-proof.accept.prvb`, `litmus/logic-decide/classical-in-a-decider.reject.prvb` |
 | `logic.decide.forms` | `litmus/logic-decide/match-of-propositions.accept.prvb`, `litmus/logic-decide/right-side-uses-left.accept.prvb`, `litmus/logic-decide/proposition-parameter.reject.prvb` |
-| `logic.decide.range` | `litmus/logic-decide/bounded-forall.accept.prvb`, `litmus/logic-decide/unbounded-forall.reject.prvb` |
+| `logic.decide.known` | `litmus/logic-decide/known-values.accept.prvb`, `litmus/logic-decide/handwritten-is-closed.reject.prvb` |
+| `logic.decide.range` | `litmus/logic-decide/bounded-forall.accept.prvb`, `litmus/logic-decide/unbounded-forall.reject.prvb`, `litmus/logic-decide/bound-needs-another-part.reject.prvb` |
 | `logic.decide.fn` | `litmus/logic-decide/decidable-fn.accept.prvb`, `litmus/logic-decide/undecidable-body.reject.prvb`, `litmus/logic-decide/unmarked-fn.reject.prvb` |
 | `logic.decide.fn.proof` | `litmus/logic-decide/decidable-by-a-proof.accept.prvb`, `litmus/logic-decide/proof-of-something-else.reject.prvb` |
-| `logic.decide.facts` | `litmus/logic-decide/named-condition.accept.prvb`, `litmus/logic-decide/else-knows-the-negation.reject.prvb` |
-| `gen.std.decidable-eq` | `litmus/logic-decide/generic-equality.accept.prvb`, `litmus/logic-decide/generic-without-the-bound.reject.prvb`, `litmus/logic-decide/wrong-decider.reject.prvb` |
-| `gen.derive.decidable-eq` | `litmus/logic-decide/derived-with-fields.accept.prvb`, `litmus/logic-decide/derived-over-a-field-without-it.reject.prvb` |
+| `logic.decide.facts` | `litmus/logic-decide/named-condition.accept.prvb`, `litmus/logic-decide/else-knows-the-negation.reject.prvb`, `litmus/logic-decide/bare-decider-is-not-read.reject.prvb` |
+| `gen.std.decidable-eq` | `litmus/logic-decide/generic-equality.accept.prvb`, `litmus/logic-decide/generic-lemma-at-nat.accept.prvb`, `litmus/logic-decide/generic-without-the-bound.reject.prvb`, `litmus/logic-decide/wrong-decider.reject.prvb` |
+| `gen.derive.decidable-eq` | `litmus/logic-decide/derived-with-fields.accept.prvb`, `litmus/logic-decide/derived-on-a-model.accept.prvb`, `litmus/logic-decide/derived-over-a-field-without-it.reject.prvb` |
 | `logic.classical` | `litmus/logic-decide/classical-split.accept.prvb`, `litmus/logic-decide/classical-does-not-compute.reject.prvb` |
 
 ## Interactions
@@ -287,9 +325,10 @@ The build measures the elaboration benchmark before and after, and a crate of
 | Types and interfaces | One trait, `DecidableEq`, and one attribute, `#[decidable]`. A decider is part of what a fn declares, so other crates may rely on it. Removing it breaks them. |
 | Contracts, logic and proofs | `decide!` takes more propositions; every one it takes today keeps its decider. `classical!` is new. A run-time `if a == b` is unchanged: it calls `PartialEq::eq`, whose contract ties its result to `==`. |
 | `ExactEquiv` (RFC 0084) | Separate traits. `ExactEquiv` says that `==` is `===`; `DecidableEq` says that `===` can be computed. A type may have either. |
-| `_` (RFC 0104) | Reads `d(xs) === true` as `P(xs)` for any decider `d`, and `classical!(P) === true` as `P`. It never adds a split. |
-| Strategies (RFC 0101) | A strategy may run any decider, and never `classical!`. |
-| `open` and `unfold!` (RFC 0063, 0046) | A built decider is as open as its fn; a derived `same` is `open` unless the type is recursive. |
+| `_` (RFC 0104) | Reads `decide!(P) === true` and `classical!(P) === true` as `P`, for any decider. It never adds a split. |
+| Strategies (RFC 0101) | A strategy may run a decider wherever it may run the fn that declares it (`logic.strategy.crate`), and never `classical!`. |
+| `open` and `unfold!` (RFC 0063, 0046) | `same` is not `open`, so recursive types can have it. Evaluation knows a derived one at known values only (`logic.decide.known`). `decide!(f(args))` opens where `f(args)` does. |
+| Declared propositions (RFC 0070) | They have no decider. A logic fn that states one can be marked `#[decidable(p)]`. |
 | Ownership and permissions | None. `decide!` stays logical, and P0213 still refuses it in run-time code and in the body of an erased fn. |
 | Erasure and runtime behavior | None: all of it is erased. |
 | Modules, compilation and caching | Using a decider depends on the signature of its fn and its proof, not on their bodies (RFC 0056). |
@@ -314,7 +353,11 @@ The build measures the elaboration benchmark before and after, and a crate of
   attribute lacks. The owner chose the attribute (D1).
 - **`decide!` that uses the axiom in proofs only**, like `by_cases`. One word
   fewer, but the same expression is then accepted in one fn and rejected in
-  another, and a proof no longer shows that it uses the axiom.
+  another, and definitions such as `set` of a map with any key stay out of reach.
+  The owner chose the separate word (D2). `decide!` can still be loosened this way
+  later, and could not be tightened.
+- **Read a bare `is_even(n) === true` as `even(n)`.** A hole would then depend on an
+  attribute in code that it never names.
 - **A trait on propositions**, `Decidable(P)`, with bounds such as
   `Decidable(p(x))`. Lean has it, since its classes take terms. A fn that wants
   a decidable predicate can take a `bool` fn.
@@ -339,16 +382,19 @@ and tried on small programs:
 
 ## Unresolved questions
 
-On [deciding-propositions](../../issues/deciding-propositions.md): how a proof
-splits on a proposition without a decider (D2), which blocks `logic.classical`,
-and acceptance (D3), which blocks the build. The owner chose the attribute for a
-fn's decider (D1) on 2026-12-23.
+Acceptance (D3) is on
+[deciding-propositions](../../issues/deciding-propositions.md) and blocks the
+build. The owner chose the attribute for a fn's decider (D1) and `classical!` (D2)
+on 2026-12-23.
 
 Left out, and blocking nothing:
 
 - a decider for a snapshot type, `Snap<T>`, beyond those of numbers;
-- a struct whose later fields' types mention earlier fields (RFC 0081). The
-  derive refuses it;
+- a struct with a field that is not a proof and whose type mentions an earlier
+  field (RFC 0081). The derive refuses it;
+- `==` of a type that is not `ExactEquiv`, and `<=` of a type that is not a number;
+- a type that nests itself in another, such as `Node(List<Tree>)`, which Lean's
+  derive refuses too. Its author writes the implementation;
 - `decide!` in the body of an erased fn.
 
 Implementation, after acceptance: the constant and its law in the Lean kernel
@@ -356,9 +402,9 @@ model, then in the Rust kernel; the reference model of the typer, then the
 typer; the lookup and the built deciders in elaboration; the derive; std's
 implementations. The examples run in each step.
 
-One risk to settle in the build: search tries both values of a decided `bool`, and
-doing that for connectives once kept std's check from ending (RFC 0104's trial).
-A decider whose proposition is itself searched for must not bring that back.
+One risk to settle in the build: search tries both values of a decided `bool`
+that a fact mentions, and leaves out connectives because of what that costs. A
+decider whose proposition is itself searched for needs the same care.
 
 ### What has been run
 
@@ -379,5 +425,5 @@ In Lean 4.36, the law of `classical` follows from Lean's axioms, and excluded
 middle follows from the law with no axiom.
 
 The examples of this RFC describe proposed behavior, and today's compiler has
-none of the new forms. One of them, `else-knows-the-negation.reject.prvb`,
-already gives its outcome, since it uses a comparison of numbers.
+none of the new forms. A few of the rejections already happen, since `decide!`
+takes even less today.

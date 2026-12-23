@@ -1,5 +1,5 @@
 //~ question: Does `#[decidable]` give a logic fn that returns `Prop` a decider from its body?
-//~ spec: logic.decide.fn
+//~ spec: logic.decide.fn, logic.decide.itself
 //~ rfc: 0113
 use std::logical::List;
 

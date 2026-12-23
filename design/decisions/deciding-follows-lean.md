@@ -5,5 +5,5 @@
 - **Rules or area:** `logic.decide`, `logic.decide.decider`, `gen.std.decidable-eq` (RFC 0113)
 - **Source:** the owner, "I want to follow what lean does", thread "Implement full decide logic", in answer to a `decide!` of every proposition by an axiom or one that needs a decider
 - **Serves:** —
-- **Recorded in:** RFC 0113 (draft), issue deciding-propositions
+- **Recorded in:** RFC 0113 (proposed), issue deciding-propositions
 - **Audit:** —

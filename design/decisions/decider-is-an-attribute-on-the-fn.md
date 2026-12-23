@@ -5,5 +5,5 @@
 - **Rules or area:** `logic.decide.fn`, `logic.decide.fn.proof` (RFC 0113, D1)
 - **Source:** the owner's choice on the decision card, thread "Implement full decide logic"
 - **Serves:** —
-- **Recorded in:** RFC 0113 (draft), issue deciding-propositions
+- **Recorded in:** RFC 0113 (proposed), issue deciding-propositions
 - **Audit:** —
