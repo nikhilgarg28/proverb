@@ -1,5 +1,5 @@
 //~ question: Can a field be moved out of a value whose type implements `Drop`?
-//~ spec: values.place.fresh.rest, values.open.owned
+//~ spec: values.place.fresh.rest, values.open.owned, core.check.end
 //~ rfc: 0100
 
 struct Own { n: u32 }

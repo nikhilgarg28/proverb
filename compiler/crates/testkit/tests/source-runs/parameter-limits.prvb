@@ -1,0 +1,24 @@
+//~ exit 42
+// Limits on a parameter hold at both of their ends, also where the function
+// changes its own copy of the parameter afterwards.
+fn last(n: usize) -> u32 needs(@(0 < n && n <= 4)) {
+    let xs = [10u32, 20, 30, 40];
+    xs[n - 1]
+}
+
+fn high(n: u8) -> u8 needs(@(n >= 250)) { n / 2 }
+
+fn moved(mut n: u32) -> u32 needs(@(n <= 3)) {
+    n = n + 100;
+    if n > 3 { n - 100 } else { 99 }
+}
+
+fn wide(n: u64) -> bool needs(@(n <= 9223372036854775808)) { n == 9223372036854775808 }
+
+fn main() -> u32 {
+    if last(1) != 10 || last(4) != 40 { return 1; }
+    if high(250) != 125 || high(255) != 127 { return 2; }
+    if moved(0) != 0 || moved(3) != 3 { return 3; }
+    if wide(0) || !wide(9223372036854775808) { return 4; }
+    42
+}

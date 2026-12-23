@@ -8,6 +8,7 @@
 
 use crate::codes;
 use crate::exposure::Use;
+use crate::queries::ScopeEntry;
 
 mod by;
 pub(crate) mod chain;
@@ -333,7 +334,10 @@ pub struct Body {
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     /// Primitive operation and operand node, indexed by call.
     pub builtins: FastMap<u32, (BuiltinOp, u32)>,
-    pub lends: FastMap<u32, Lending>,
+    /// Each scope a `using` block enters (`ops.using.head`), by the node
+    /// the scope is named by: the block's statement, or a component of a
+    /// tuple of places.
+    pub scopes: FastMap<u32, ScopeEntry>,
     /// The expressions of logical code whose `bool` value stands where a
     /// proposition is expected, and is the proposition `b === true`
     /// (`types.logical.bool`), sorted.
@@ -484,13 +488,6 @@ fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<It
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Lending {
-    pub token: ItemId,
-    pub place: u32,
-    pub mode: Mode,
-}
-
 #[derive(Debug)]
 pub struct BodyCall {
     /// Argument position, literal node (possibly at a local binding),
@@ -541,13 +538,15 @@ pub(crate) struct Cx<'r> {
     pub foreign: &'r crate::foreign::Values<'r>,
     pub reader: Reader<'r>,
     pub sigs: &'r Sigs,
-    pub protocols: [Option<crate::lending::Protocol>; 2],
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
     pub impl_equalities: bool,
+    /// `Ref` and `RefMut`, which a `using` head sees through
+    pub shared_reference: Option<ItemId>,
+    pub mutable_reference: Option<ItemId>,
 }
 
 /// An explicit parameter of a call, with the default it takes if the
@@ -619,6 +618,8 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// `Body::scopes`
+    scopes: Vec<(u32, ScopeEntry)>,
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
@@ -644,7 +645,6 @@ struct Fcx<'c, 'r> {
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
-    lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -969,6 +969,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result: false,
             exprs: Vec::new(),
             pats: Vec::new(),
+            scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
             call_values: FastMap::default(),
@@ -981,7 +982,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
             builtins: FastMap::default(),
-            lends: FastMap::default(),
             props: Vec::new(),
             to_nat: Vec::new(),
             lending_blocks: FastMap::default(),
@@ -1123,6 +1123,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         visibility_file: imp.file,
         generics: imp.generics.clone(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -1186,6 +1187,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         visibility_file: item.file,
         generics: Vec::new(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -1978,7 +1980,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .generics
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
-            Kind::ScopedIndex(..) => "the scope's lifetime".into(),
+            // the name `using<k>` gave the key, if it gave one
+            Kind::ScopedIndex(scope, item) => {
+                let mut named: Vec<u32> = self
+                    .named_scope_keys
+                    .iter()
+                    .filter(|(_, key)| **key == (scope, item))
+                    .map(|(token, _)| *token)
+                    .collect();
+                named.sort_unstable();
+                match named.first() {
+                    Some(&token) => self
+                        .cx
+                        .reader
+                        .node(self.file, token)
+                        .text(self.text)
+                        .to_string(),
+                    None => "the key of a `using` block".into(),
+                }
+            }
             Kind::LocalIndex(decl, _) => self
                 .locals
                 .get(&decl)
@@ -2457,6 +2477,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // each named result has its part of the signature's result type
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
+            // a logical result of a logical associated type of the trait
+            // (`k: Self::Key`) is a value of that type in the logic; an
+            // opaque one is a binder of its index type
+            for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
+                // an opaque one is a value of its index type too, so a
+                // contract can pass it as a logical argument (`{k}`)
+                let ty = match (
+                    g.opaque_index,
+                    self.f.logical_result_tys.get(j).copied().flatten(),
+                ) {
+                    (None, Some(ty)) => ty,
+                    (Some(item), _) => {
+                        let none = self.tys.mk_list(&[]);
+                        self.mk(Kind::Adt(item, none))
+                    }
+                    (None, None) => continue,
+                };
+                let span = self.cx.reader.node(self.file, g.decl).span();
+                self.locals.insert(
+                    g.decl,
+                    Local {
+                        name: g.name.clone(),
+                        ty,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span,
+                        deferred: false,
+                        origin: Origin::Result,
+                    },
+                );
+            }
             let logical = &self.f.logical_results;
             // each part, named or not, keeps its position
             // (`types.tuple.dependent`)
@@ -4054,6 +4105,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         );
         self.diags.extend(held);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
+        let mut scopes = FastMap::default();
         let body = self.cx.locals.then(|| {
             let calls: FastMap<_, _> = calls
                 .into_iter()
@@ -4121,6 +4173,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .into_iter()
                 .map(|(n, t)| (n, self.final_type(t)))
                 .collect();
+            let found = std::mem::take(&mut self.scopes);
+            scopes = found
+                .into_iter()
+                .map(|(n, e)| (n, e.map(|t| self.final_type(t))))
+                .collect();
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
             let locals = all
                 .into_iter()
@@ -4164,7 +4221,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 implementations,
                 call_input_indices: self.call_input_indices,
                 builtins: self.builtins,
-                lends: self.lends,
+                scopes: std::mem::take(&mut scopes),
                 props: {
                     let mut props = self.props;
                     props.sort_unstable();
@@ -4216,6 +4273,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     continue;
                 }
                 crate::queries::Picked::Impl(id) => *id,
+                // evidence a built-in implementation gives is not
+                // represented in a call yet
+                crate::queries::Picked::Builtin => return None,
             };
             let imp = &sigs.impls[id.0 as usize];
             let fresh = self.fresh_args(imp.generics.len());
@@ -4919,111 +4979,187 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ty
     }
 
-    fn lending(&mut self, statement: Node<'r>) -> Option<()> {
-        let call = first_expr(statement)?;
-        let args = Self::args_of(call);
-        let first = first_expr(call)?;
-        let (name, owner, place) = match (call.kind(), args.as_slice()) {
-            (K::MethodCall, []) if call.child(K::GenericArgs).is_none() => {
-                let name = call
-                    .children()
-                    .skip_while(|n| n.kind() != K::Dot)
-                    .find(|n| n.kind() == K::Ident)?;
-                (name, None, first)
+    /// The head of a `using` block (`ops.using`, `ops.using.head`): each
+    /// place it names, which must be a scope, and what entering it binds:
+    /// the key to `<K>` and what is inside to the pattern.
+    fn using_head(&mut self, statement: Node<'r>, head: Node<'r>) {
+        // only the outer parentheses make a tuple of places
+        let components = match head.kind() {
+            K::TupleExpr if exprs(head).len() >= 2 => exprs(head),
+            _ => vec![head],
+        };
+        let mut keys = Vec::with_capacity(components.len());
+        let mut insides = Vec::with_capacity(components.len());
+        for &c in &components {
+            let (key, inside) = self.scope_component(statement, c, components.len() > 1);
+            keys.push(key);
+            insides.push(inside);
+        }
+        let (key, inside) = if components.len() == 1 {
+            (keys[0], insides[0])
+        } else {
+            let keys = self.tys.mk_list(&keys);
+            let insides = self.tys.mk_list(&insides);
+            (self.mk(Kind::Tuple(keys)), self.mk(Kind::Tuple(insides)))
+        };
+        if let Some(block) = statement.child(K::Block).map(|b| b.span()) {
+            for &c in &components {
+                let id = if components.len() == 1 { statement } else { c };
+                self.lending_blocks.insert(id.index(), block);
             }
-            (K::CallExpr, [arg]) if first.kind() == K::PathExpr && arg.kind() == K::RefExpr => {
-                if first.children().any(|s| s.child(K::GenericArgs).is_some()) {
-                    return None;
+        }
+        // `using<k>`, `using<(j, k)>`: the key's names (`ops.using.key`)
+        if let Some(pattern) = statement
+            .child(K::UsingKey)
+            .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
+        {
+            self.scope_key_names(pattern, key);
+            self.pattern(pattern, key, Mode::Val);
+        }
+        if let Some(pattern) = statement.children().find(|c| is_pattern(c.kind())) {
+            self.pattern(pattern, inside, Mode::Val);
+        }
+    }
+
+    /// One place of a `using` head: the scope's key type and what it binds
+    /// inside. The key of a block with one scope is named by the block's
+    /// statement, of a tuple of them by each component.
+    fn scope_component(&mut self, statement: Node<'r>, c: Node<'r>, tuple: bool) -> (Ty, Ty) {
+        // `&p` and `&mut p` enter the place `p` (`ops.using`); the scope
+        // is named by the component as written
+        let id = if tuple { c.index() } else { statement.index() };
+        let written = (c.kind() == K::RefExpr).then(|| c.child(K::Mut).is_some());
+        let c = match c.kind() {
+            K::RefExpr => {
+                let Some(place) = first_expr(c) else {
+                    return (self.error_ty(), self.error_ty());
+                };
+                if c.child(K::Mut).is_some() {
+                    self.require_mutable(place, "entered by `using &mut`");
                 }
-                let names = segments(first);
-                let [.., qualifier, name] = names.as_slice() else {
-                    return None;
-                };
-                let Def::Item(owner) = self.cx.reader.def(self.file, qualifier.index())? else {
-                    return None;
-                };
-                (*name, Some(owner), first_expr(*arg)?)
+                place
             }
-            _ => return None,
+            _ => c,
         };
-        let method = name.text(self.text);
-        let protocol = self.cx.protocols.into_iter().flatten().find(|p| {
-            let f = &self.cx.sigs.fns[p.accessor.0 as usize];
-            f.name == method && owner.is_none_or(|id| f.trait_owner == Some(id))
-        })?;
-        let mode = protocol.mode;
-        if let [arg] = args.as_slice()
-            && arg.child(K::Mut).is_some() != (mode == Mode::Mut)
-        {
-            return None;
-        }
-        // `using<k> p.lend() as r`: the key's name, if written, and the value's
-        let value_pattern = statement.children().find(|c| is_pattern(c.kind()));
-        let key_pattern = match statement.child(K::UsingKey) {
-            Some(key) => Some(key.children().find(|c| c.kind() == K::IdentPat)?),
-            None => None,
+        let ty = self.check(c, None);
+        self.absorb(ty);
+        self.settle_numbers(ty);
+        let ty = self.zonk(ty);
+        // `&S` and `&mut S` name the place they refer to (`ops.using`)
+        let shared =
+            matches!(self.kind(ty), Kind::Adt(id, _) if Some(id) == self.cx.shared_reference);
+        let receiver = match self.kind(ty) {
+            Kind::Adt(id, l)
+                if Some(id) == self.cx.shared_reference
+                    || Some(id) == self.cx.mutable_reference =>
+            {
+                self.tys.list(l)[1]
+            }
+            _ => {
+                if let Some(value) = self.temporary_root(c) {
+                    self.report(Diagnostic::new(
+                        codes::NOT_A_PLACE,
+                        "the head of a `using` block must name a place",
+                        value.span(),
+                        "this expression does not name a place",
+                    ));
+                    return (self.error_ty(), self.error_ty());
+                }
+                ty
+            }
         };
-        if value_pattern.is_some_and(|p| !matches!(p.kind(), K::IdentPat | K::WildPat)) {
-            return None;
+        if matches!(self.kind(receiver), Kind::Unknown | Kind::Error) {
+            return (self.unknown(), self.unknown());
         }
-        let lifetime = protocol.key;
-        let pointee = self.check(place, None);
-        let has_lend = owner.is_none() && match self.kind(pointee) {
-            Kind::Adt(id, _) => self.find_method_quiet(id, method) ||
-                self.cx.sigs.impls_of.get(&id).into_iter().flatten().any(|implementation| {
-                    let owner = &self.cx.sigs.impls[implementation.0 as usize];
-                    owner.interface.as_ref().is_some_and(|(def, _)| {
-                        matches!(def, Def::Item(trait_id) if self.cx.sigs.interface_fns
-                            .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == method)))
-                    })
-                }),
-            Kind::Param(_) | Kind::Associated(..) => self.bound_methods(pointee, method).iter().any(|(id,_)| *id != protocol.accessor),
-            Kind::Unknown | Kind::Error | Kind::Var(_) => true,
-            _ => false,
+        // `Scope` is entered by `&` and `ScopeMut` by `&mut`; of a type that
+        // is both, a written `&mut` picks the second (`ops.using.exclusive`)
+        let modes = if written == Some(true) {
+            [true, false]
+        } else {
+            [false, true]
         };
-        if has_lend {
-            return None;
+        let mut found = Ok(None);
+        for exclusive in modes {
+            found = crate::queries::scope_entry(
+                &self.cx.reader,
+                self.cx.sigs,
+                &mut self.tys,
+                &self.f,
+                receiver,
+                id,
+                exclusive,
+            );
+            if !matches!(found, Ok(None)) {
+                break;
+            }
         }
-        if !self.checked_place(place) {
-            self.report(Diagnostic::new(
-                codes::NOT_A_PLACE,
-                "`lend` and `lend_mut` require a place",
-                place.span(),
-                "this expression does not name a place",
-            ));
-        } else if mode == Mode::Mut {
-            self.require_mutable(place, "lent to a mutable receiver");
+        let mut entry = match found {
+            Ok(Some(entry)) => entry,
+            Ok(None) => {
+                let shown = self.show(receiver);
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{shown}` is not a scope"),
+                        c.span(),
+                        "a `using` block enters a scope",
+                    )
+                    .help(
+                        "implement `std::lifetime::Scope` for it, or `ScopeMut` if entering it needs the place exclusively",
+                    ),
+                );
+                return (self.error_ty(), self.error_ty());
+            }
+            Err(_) => return (self.unknown(), self.unknown()),
+        };
+        if entry.exclusive {
+            if shared || written == Some(false) {
+                self.report(
+                    Diagnostic::new(
+                        codes::NOT_MUTABLE,
+                        "this scope is entered by `&mut`, and its place is held by `&`",
+                        c.span(),
+                        "entered by `using` here",
+                    )
+                    .help("name a place held by `&mut`"),
+                );
+            } else {
+                self.require_mutable(c, "entered by `using`");
+            }
         }
-        let key = self.mk(Kind::ScopedIndex(statement.index(), lifetime));
-        let reference = self.tys.subst(protocol.inside_ty, &[key, pointee]);
-        self.lends.insert(
-            statement.index(),
-            Lending {
-                token: protocol.token,
-                place: place.index(),
-                mode,
-            },
-        );
-        if let Some(block) = statement
-            .child(K::Block)
-            .map(|b| b.span())
-            .or(self.lexical_block)
-        {
-            self.lending_blocks.insert(statement.index(), block);
+        // a key of an opaque logical type is the block's own index
+        // (`ops.using.key`); another stays the projection it is
+        entry.key = match self.kind(entry.key) {
+            Kind::Adt(item, l) if self.tys.list(l).is_empty() => {
+                self.mk(Kind::ScopedIndex(id, item))
+            }
+            _ => entry.key,
+        };
+        let bound = (entry.key, entry.inside);
+        self.scopes.push((id, entry));
+        bound
+    }
+
+    /// The names `<K>` gives the keys, for the types written in the block.
+    fn scope_key_names(&mut self, pattern: Node<'r>, key: Ty) {
+        match (pattern.kind(), self.kind(key)) {
+            (K::IdentPat, Kind::ScopedIndex(scope, item)) => {
+                if let Some(token) = pattern.child(K::Ident) {
+                    self.named_scope_keys.insert(token.index(), (scope, item));
+                }
+            }
+            (K::TuplePat, Kind::Tuple(l)) => {
+                let parts = self.tys.list(l).to_vec();
+                let subs: Vec<Node<'r>> = pattern
+                    .children()
+                    .filter(|c| is_pattern(c.kind()))
+                    .collect();
+                for (p, k) in subs.into_iter().zip(parts) {
+                    self.scope_key_names(p, k);
+                }
+            }
+            _ => {}
         }
-        if let Some(key_pattern) = key_pattern {
-            let token = key_pattern.child(K::Ident)?;
-            self.named_scope_keys
-                .insert(token.index(), (statement.index(), lifetime));
-            self.pattern(key_pattern, key, Mode::Val);
-        }
-        if let Some(p) = value_pattern {
-            self.pattern(p, reference, Mode::Val);
-        } else if self.cx.locals {
-            // The omitted pattern is a wildcard. Keep its type for cleanup.
-            self.pats.push((statement.index(), reference));
-        }
-        Some(())
     }
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
@@ -5072,6 +5208,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let place = first_expr(init);
             let ty = match place {
                 Some(p) => {
+                    let t = self.check(p, None);
                     if !self.is_place(p) {
                         self.report(
                             Diagnostic::new(
@@ -5083,9 +5220,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             .note("`let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`")
                             .fix("bind the value", Span::new(init.span().start, p.span().start), ""),
                         );
-                    }
-                    let t = self.check(p, None);
-                    if mutable {
+                    } else if mutable {
                         self.require_mutable(p, "borrowed by `&mut`");
                     }
                     t
@@ -5203,12 +5338,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// The operation whose outputs `let y # (..) = init;` names: `init`
-    /// without the entries passed to it.
-    fn outermost_call(init: Node<'r>) -> Node<'r> {
-        match init.kind() {
-            K::WithPerms => first_expr(init).unwrap_or(init),
-            _ => init,
+    /// without the entries passed to it or parentheses around it, which make
+    /// no difference (`fn.contract.explicit`).
+    fn outermost_call(mut init: Node<'r>) -> Node<'r> {
+        while matches!(init.kind(), K::WithPerms | K::ParenExpr)
+            && let Some(inner) = first_expr(init)
+        {
+            init = inner;
         }
+        init
+    }
+
+    /// What the outermost form of `e` is called, if it is no operation: a
+    /// `let` with `#` has nothing to name there, whatever a call inside it
+    /// gives (`fn.contract.explicit`, `values.place.fresh.known`).
+    fn no_operation(e: Node<'r>) -> Option<&'static str> {
+        Some(match e.kind() {
+            K::FieldExpr => "a field read",
+            K::PathExpr => "a name",
+            K::Lit => "a literal",
+            K::TupleExpr => "a tuple",
+            K::ArrayExpr | K::RepeatExpr => "an array",
+            K::StructExpr => "a struct value",
+            K::Block => "a block",
+            K::IfExpr => "an `if`",
+            K::MatchExpr => "a `match`",
+            _ => return None,
+        })
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
@@ -5220,6 +5376,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .find(|call_info| call_info.0 == call.index())
             .map(|(_, target, types)| (*target, types.clone()))
         else {
+            if let Some(form) = Self::no_operation(call) {
+                let names = match list.child(K::NamedPerms) {
+                    Some(named) => named
+                        .children()
+                        .filter(|n| n.kind() == K::PermEntry)
+                        .count(),
+                    None => list
+                        .children()
+                        .filter(|n| matches!(n.kind(), K::Ident | K::Underscore))
+                        .count(),
+                };
+                self.extra_output_names(list, form, names, 0);
+            }
             return;
         };
         let sigs = self.cx.sigs;
@@ -5249,7 +5418,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect::<Vec<_>>();
             if names.len() > labels.len() {
-                self.extra_output_names(list, call, &function.name, names.len(), labels.len());
+                let owner = match call.kind() {
+                    K::TryExpr => "`?`".to_owned(),
+                    _ => format!("`{}`", function.name),
+                };
+                self.extra_output_names(list, &owner, names.len(), labels.len());
             }
             names
         };
@@ -5288,21 +5461,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `let y # (a, b) = f(x);` with more names than `f` gives entries: a
-    /// `let` names only what the outermost operation on its right gives
-    /// (`fn.contract.explicit`), one proof for a `?` (`ops.try.fact`).
-    fn extra_output_names(
-        &mut self,
-        list: Node<'r>,
-        call: Node<'r>,
-        callee: &str,
-        names: usize,
-        given: usize,
-    ) {
-        let owner = match call.kind() {
-            K::TryExpr => "?",
-            _ => callee,
-        };
+    /// `let y # (a, b) = f(x);` with more names than `f`, the `owner`, gives
+    /// entries: a `let` names only what the outermost operation on its right
+    /// gives (`fn.contract.explicit`), one proof for a `?` (`ops.try.fact`).
+    fn extra_output_names(&mut self, list: Node<'r>, owner: &str, names: usize, given: usize) {
         let given = match given {
             0 => "no proof or permission".to_owned(),
             1 => "1 entry".to_owned(),
@@ -5311,9 +5473,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(
             Diagnostic::new(
                 codes::WRONG_COUNT,
-                format!("`{owner}` gives {given}, and this `let` names {names}"),
+                format!("{owner} gives {given}, and this `let` names {names}"),
                 list.span(),
-                format!("`{owner}` gives {given}"),
+                format!("{owner} gives {given}"),
             )
             .help("a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives"),
         );
@@ -5396,6 +5558,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             body_locals: true,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty,
             trait_context: self
                 .f
@@ -5487,30 +5651,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.cx.sigs.fns[selected.0 as usize].ret_mode)
     }
 
-    /// After checking the expression, a selected by-value method rules
-    /// out a place even underneath a projection.
-    fn checked_place(&self, e: Node<'r>) -> bool {
-        self.is_place(e) && self.selected_mode(Self::place_base(e)) != Some(Mode::Val)
+    /// The value a checked expression is reached through, if it is one no
+    /// place holds: `f(x)` in `f(x).lend()`, or the expression itself.
+    fn temporary_root(&self, e: Node<'r>) -> Option<Node<'r>> {
+        match e.kind() {
+            K::ParenExpr | K::WithPerms | K::ByExpr | K::FieldExpr | K::IndexExpr => {
+                self.temporary_root(first_expr(e)?)
+            }
+            _ if !self.is_place(e) => Some(e),
+            K::MethodCall => self.temporary_root(first_expr(e)?),
+            _ => None,
+        }
     }
 
     /// Whether an expression is a place (`values.place`). A call is one if
     /// what it calls may be an accessor: one that returns by `&` or `&mut`,
-    /// or one this stage knows nothing of.
+    /// or one this stage knows nothing of. What a method call selects is
+    /// known once the expression is checked.
     fn is_place(&self, e: Node<'r>) -> bool {
         match e.kind() {
             K::Lit => e.child(K::Str).is_some_and(|token| {
                 let text = token.text(self.text);
                 text_literal(text)
             }),
-            K::PathExpr | K::FieldExpr | K::IndexExpr => true,
+            K::PathExpr => true,
+            // a part of a value is a value (`values.place.fresh`)
+            K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `(xs[i] by h)` is the place `xs[i]` (`ops.by.place`); after
             // another place, `by` is reported as owing nothing
             K::ByExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PrefixExpr => e.child(K::Star).is_some(),
-            K::CallExpr => self.called(e).is_none_or(|f| f.ret_mode != Mode::Val),
-            K::MethodCall => true,
+            K::CallExpr => {
+                self.called(e).is_none_or(|f| f.ret_mode != Mode::Val)
+                    && self.selected_mode(e) != Some(Mode::Val)
+            }
+            K::MethodCall => self.selected_mode(e) != Some(Mode::Val),
             _ => false,
         }
     }
@@ -5725,14 +5902,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (Some(head), Some(body)) = (values.next(), values.next()) else {
                     return self.error_ty();
                 };
-                if self.lending(n).is_none() {
-                    let ty = self.check(head, None);
-                    self.absorb(ty);
-                    if let Some(pattern) = n.children().find(|c| is_pattern(c.kind())) {
-                        let entered = self.unknown();
-                        self.pattern(pattern, entered, Mode::Val);
-                    }
-                }
+                self.using_head(n, head);
                 self.result = result;
                 self.block(body, exp, false)
             }
@@ -6009,7 +6179,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // A projection of an owned call result still points into the temporary.
         // Resolve the call before consulting the selected declaration's mode.
         let base = Self::place_base(place);
-        if !self.is_place(base) || self.selected_mode(base) == Some(Mode::Val) {
+        if !self.is_place(base) {
             self.report(
                 Diagnostic::new(
                     codes::NOT_A_PLACE,
@@ -7266,7 +7436,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && let Some(Some(ty)) = f.logical_tys.get(offset + i)
             {
                 let ty = self.tys.subst(*ty, &arguments);
-                self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                let ty = self.zonk(ty);
+                // an associated type of a receiver not known yet (`Self::Key`
+                // of a trait member called through `Self`): the argument is
+                // typed on its own here, and elaboration and Core check it
+                // against the member's parameter at the selected receiver
+                let open = matches!(self.kind(ty), Kind::Associated(_, _, l)
+                    if self.tys.list(l).first().is_some_and(|&r| matches!(self.kind(r), Kind::Var(_))));
+                if open {
+                    self.logical(|s| s.check(given, None));
+                } else {
+                    self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                }
                 // the written argument is what the parameter stands for
                 // in the callee's types (`types.param.index`), as a
                 // logical argument written in a value position is
@@ -7762,16 +7943,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    // Check the resolved trait, including aliases, before looking up the
-    // member. The lifetime protocol has compiler-provided entry and exit.
+    /// Whether a call names `enter` or `exit` of a scope trait, reported:
+    /// only `using` calls them (`ops.using.only`). The trait is resolved,
+    /// aliases included, before its member is looked up.
     fn direct_scope_call(&mut self, interface: ItemId, name: Node<'r>) -> bool {
         let member = name.text(self.text);
-        if !matches!(member, "enter" | "exit") || !self.cx.reader.is_lang(interface, "scope") {
+        if !matches!(member, "enter" | "exit")
+            || !["scope", "scope_mut"]
+                .iter()
+                .any(|item| self.cx.reader.is_lang(interface, item))
+        {
             return false;
         }
         self.report(
             Diagnostic::new(
-                codes::DIRECT_SCOPE_CALL,
+                codes::SCOPE_CALLED,
                 format!("{member} is called only by using"),
                 name.span(),
                 "a scope cannot be entered or exited directly",
@@ -8416,6 +8602,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.unchecked_args(args);
         }
+        if self
+            .trait_of(fid)
+            .is_some_and(|interface| self.direct_scope_call(interface, at))
+        {
+            return self.unchecked_args(args);
+        }
         let mut targs = self.call_types(n, f);
         if let Some(application) = application {
             for (v, t) in targs.iter().zip(application) {
@@ -9047,6 +9239,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
         if let Some(e) = inner {
+            self.check(e, Some(&exp));
             if is_ref && !self.is_place(e) {
                 self.report(
                     Diagnostic::new(
@@ -9058,7 +9251,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
                 );
             }
-            self.check(e, Some(&exp));
             // Contract names have no `mut` syntax. An owned permission
             // may be lent exclusively, just as in implicit lookup. This
             // does not allow reassignment or upgrading a shared loan.
@@ -9474,7 +9666,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = if head.kind() == K::RefExpr {
             let inner = first_expr(head)?;
             let value = self.check(inner, None);
-            if head.child(K::Mut).is_none() || !self.checked_place(inner) {
+            if head.child(K::Mut).is_none() || !self.is_place(inner) {
                 self.report(Diagnostic::new(codes::GENERIC_REQUIREMENT,
                     "a borrowed loop head must be a mutable iterator place",head.span(),
                     "use an iterator value or `&mut` on an existing iterator")
@@ -9690,6 +9882,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        // a method of a derived trait, which every type has, where the
+        // type has none of its own by that name (`gen.impl.no-blanket`)
+        if let Some(&fid) = self.cx.sigs.derived_methods.get(&name)
+            && !self.has_own_method(rty, &name)
+        {
+            return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), None);
+        }
         match self.kind(rty) {
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {
                 self.builtin_call(n, recv, BuiltinOp::Length);
@@ -10072,6 +10271,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.absorb(bty);
                 self.unknown()
             }
+        }
+    }
+
+    /// The trait a function is a member of, by its declaration or by an
+    /// implementation's.
+    fn trait_of(&self, fid: FnId) -> Option<ItemId> {
+        let sigs = self.cx.sigs;
+        let f = &sigs.fns[fid.0 as usize];
+        f.trait_owner
+            .or_else(|| match sigs.impls[f.owner?.0 as usize].interface {
+                Some((Def::Item(id), _)) => Some(id),
+                _ => None,
+            })
+    }
+
+    /// Whether `ty` has a method `name` other than a derived trait's: its
+    /// own, its bounds', a primitive's.
+    fn has_own_method(&mut self, ty: Ty, name: &str) -> bool {
+        match self.kind(ty) {
+            Kind::Adt(id, _) => self.find_method_quiet(id, name),
+            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(ty, name).is_empty(),
+            Kind::Unknown | Kind::Error | Kind::Var(_) => true,
+            k => self
+                .cx
+                .sigs
+                .primitive_methods
+                .get(&k)
+                .is_some_and(|m| m.contains_key(name)),
         }
     }
 
@@ -10928,36 +11155,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
+    /// `l = r` where `l` is not a place (`values.place`).
+    fn not_assigned(&mut self, l: Node<'r>, r: Node<'r>) -> Ty {
+        let mut d = Diagnostic::new(
+            codes::NOT_A_PLACE,
+            "only a place can be assigned",
+            l.span(),
+            "not a place",
+        );
+        d = match self.called(Self::place_base(l)) {
+            Some(f) => {
+                let d = d.note(format!(
+                    "`{}` returns a value; a call is a place only if the function returns by `&mut`",
+                    f.name
+                ));
+                let at = f.ret_span.unwrap_or(f.name_span);
+                self.point(d, f.file, at, "returned by value".to_string())
+            }
+            None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
+        };
+        self.report(d);
+        let t = self.check(r, None);
+        self.absorb(t);
+        self.unit()
+    }
+
     fn assign(&mut self, n: Node<'r>) -> Ty {
         let parts = exprs(n);
         let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
             return self.unit();
         };
         let (op, span) = self.operator(n);
-        if !self.is_place(l) {
-            let mut d = Diagnostic::new(
-                codes::NOT_A_PLACE,
-                "only a place can be assigned",
-                l.span(),
-                "not a place",
-            );
-            d = match self.called(l) {
-                Some(f) => {
-                    let d = d.note(format!(
-                        "`{}` returns a value; a call is a place only if the function returns by `&mut`",
-                        f.name
-                    ));
-                    let at = f.ret_span.unwrap_or(f.name_span);
-                    self.point(d, f.file, at, "returned by value".to_string())
-                }
-                None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
-            };
-            self.report(d);
-            let t = self.check(r, None);
-            self.absorb(t);
-            return self.unit();
-        }
+        // what a method call on the left selects is known only then
         let lt = self.check(l, None);
+        if !self.is_place(l) {
+            return self.not_assigned(l, r);
+        }
         self.require_mutable(l, "assigned");
         if op == "=" {
             let exp = Exp {

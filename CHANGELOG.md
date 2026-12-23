@@ -5,6 +5,31 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
+
+### Named results are one dependent tuple (RFC 0077, accepted, being built)
+
+- A function's named results are the parts of one dependent tuple in every
+  function, logical parts included, and its body returns all of them
+  (`fn.result.logical`, `fn.contract.return`). The exception for `std`'s
+  keys is gone, so any type can implement `Scope` or `ScopeMut` with a key
+  of its own.
+- An implementation names its parameters, results and indices as it likes.
+  None is taken for a name of the trait's member (`core.check.trait`), and a
+  Core signature binds each name once (`core.syntax.functions`).
+
+### Equal snapshots give equal models (RFC 0110, accepted, being built)
+
+- From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
+  Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
+
 ### Memory is reached through a claim (RFC 0107, accepted, being built)
 
 - Before, a permission lent memory by implementing `Place` or `PlaceMut`

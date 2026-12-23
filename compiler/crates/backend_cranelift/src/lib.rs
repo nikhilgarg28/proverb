@@ -299,6 +299,10 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
         ("enable_llvm_abi_extensions", "true"),
         ("preserve_frame_pointers", "true"),
         ("unwind_info", "false"),
+        // A frame of a page or more touches each page of it in order, so that
+        // a stack overflow always faults on the guard page.
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
     ] {
         flags.set(name, value).map_err(|e| e.to_string())?;
     }

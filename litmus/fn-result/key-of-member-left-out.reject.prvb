@@ -1,0 +1,23 @@
+//~ question: Must an implementation's body give a logical result that its other parts do not name?
+//~ spec: fn.result.logical, core.check.trait
+//~ rfc: 0077
+
+use std::marker::Logical;
+
+trait Issue {
+    type Key: Logical;
+    type Ticket<k: Self::Key>;
+    fn issue(&self) -> (k: Self::Key, t: Self::Ticket<{k}>);
+}
+
+struct Desk { next: u32 }
+
+impl Issue for Desk {
+    type Key = Nat;
+    type Ticket<k: Nat> = u32;
+    fn issue(&self) -> (k: Nat, t: u32) {
+        self.next //~ error[P0200]: the result is the pair of the key and the ticket
+    }
+}
+
+fn main() {}

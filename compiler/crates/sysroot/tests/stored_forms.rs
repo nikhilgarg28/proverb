@@ -72,8 +72,6 @@ fn fields_left_out_of_json_read_back() {
         result: "r".into(),
         gives: vec![],
         results: 0,
-        scope_enter: None,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
@@ -82,13 +80,6 @@ fn fields_left_out_of_json_read_back() {
         module: None,
     };
     round_trip(st, &sig(vec![]));
-    round_trip(
-        st,
-        &c::FnSig {
-            scope_enter: Some("exit".into()),
-            ..sig(vec![])
-        },
-    );
     for c_abi in [false, true] {
         round_trip(
             st,
