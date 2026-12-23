@@ -86,10 +86,20 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
 }
 
-/// LLVM's text for `source` in a build of the given kind, with `kernel` kept
-/// as an export, whose arguments LLVM knows nothing about.
+/// LLVM's text for the `kernel` of `source` and what it calls, in a build of
+/// the given kind. `kernel` is kept as an export, whose arguments LLVM knows
+/// nothing about. A development build keeps every function it is given, so
+/// the standard library's would otherwise be in the text too.
 fn llvm_kernel(source: &str, optimize: bool) -> String {
-    let mut ir = erase(source);
+    let target = Target::host();
+    let mut ir = checked::with_program(source, target, |checked, main| {
+        let kernel = format!("{}kernel", main.strip_suffix("main").unwrap());
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&[&kernel], 1)
+            .unwrap()
+    })
+    .unwrap();
     let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
     kernel.unwrap().linkage = Linkage::Export("kernel".into());
     let native = proverb_backend_llvm::NativeOptions {

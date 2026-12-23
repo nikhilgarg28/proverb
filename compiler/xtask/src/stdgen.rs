@@ -11,13 +11,15 @@
 //! | `{BYTES}` | its width in bytes |
 //! | `{U}`, `{S}` | the unsigned and the signed type of its width |
 //! | `{MIN}`, `{MAX}` | its least and greatest values |
+//! | `{LOW}` | its least value without the sign |
+//! | `{WIDE}` | `u128` for a 128-bit type, else `u64` |
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
-//! and `#end` ends them. A line `#truncate` stands for the impls of
-//! `Truncate<S>` for the type from every integer type `S`, which differ by
-//! the widths of both. A line that starts with `//#` is a note in the
-//! template and is not copied.
+//! `#wide` starts lines for `u64` and `u128` only, and `#end` ends them. A
+//! line `#truncate` stands for the impls of `Truncate<S>` for the type from
+//! every integer type `S`, which differ by the widths of both. A line that
+//! starts with `//#` is a note in the template and is not copied.
 //!
 //! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
