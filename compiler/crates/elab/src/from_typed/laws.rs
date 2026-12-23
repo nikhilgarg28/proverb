@@ -76,16 +76,33 @@ pub(super) fn concrete_entries(
         relations(p, 0, &mut atoms);
     }
     let mut out = vec![];
+    if atoms.is_empty() {
+        return out;
+    }
+    // the kernel under the relations `l` holds on its type variables, so
+    // that a type written over them finds its implementation at them
+    let (scope, named) = held_relations(st, l);
+    let scoped;
+    let k = if scope.is_empty() {
+        k
+    } else {
+        scoped = k.scoped(k.scope.iter().cloned().chain(scope).collect());
+        &scoped
+    };
+    let witness = |st: &mut Store, x: c::Tm, interface: &str| {
+        let w = k.logical_witness(st, x, trait_of(interface))?;
+        let w = c::tree::tree(st, w);
+        Some(named.iter().fold(w, |w, (x, y)| replace(&w, x, y)))
+    };
     for (n, (r, a)) in atoms.iter().enumerate() {
         let id = c::tree::id(st, a);
         let Some((x, _)) = k.type_of(st, l, &id) else {
             continue;
         };
         let lowered = c::tree::tree(st, x);
-        let Some(pe) = k.logical_witness(st, x, trait_of(PARTIAL)) else {
+        let Some(pe) = witness(st, x, PARTIAL) else {
             continue;
         };
-        let pe = c::tree::tree(st, pe);
         // the relation the witness defines, which must be the one written
         let Some(defined) = literal_field(&pe, PARTIAL, 0) else {
             continue;
@@ -110,7 +127,8 @@ pub(super) fn concrete_entries(
             Some(t) => t,
             None => {
                 let t = k.written_type(st, x, trait_of(PARTIAL));
-                c::tree::tree(st, t)
+                let t = c::tree::tree(st, t);
+                named.iter().fold(t, |t, (x, y)| replace(&t, x, y))
             }
         };
         written.push((lowered, ty));
@@ -120,8 +138,7 @@ pub(super) fn concrete_entries(
             let w = if interface == PARTIAL {
                 Some(pe.clone())
             } else {
-                k.logical_witness(st, x, trait_of(interface))
-                    .map(|w| c::tree::tree(st, w))
+                witness(st, x, interface)
             };
             // a witness that names a definition not yet admitted, its own
             // member among them, gives no laws (`logic.hole.laws`)
@@ -144,6 +161,48 @@ pub(super) fn concrete_entries(
         }
     }
     out
+}
+
+/// The type variables `l` holds relation dictionaries for, each as a type
+/// parameter bounded by those relations, and how the terms the kernel
+/// writes for such a parameter (its model, and each bound's dictionary)
+/// are named in `l`.
+fn held_relations(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> (Vec<c::TyParam>, Vec<(c::TmTree, c::TmTree)>) {
+    let var = |x: String| c::TmTree::Var { x };
+    let mut scope: Vec<c::TyParam> = vec![];
+    let mut named = vec![];
+    for (d, a) in l {
+        let Some(ty) = prop_of(st, a) else {
+            continue;
+        };
+        let Some((interface, _, args)) = spine(&ty) else {
+            continue;
+        };
+        // the type, then the dictionaries of the relation's supertraits
+        let (Some(_), Some(c::TmTree::Var { x })) = (members(interface), args.first()) else {
+            continue;
+        };
+        let bound = trait_of(interface);
+        let at = scope.iter().position(|q| q.name == *x).unwrap_or_else(|| {
+            named.push((var(c::kernel::model_name(x)), var(x.clone())));
+            scope.push(c::TyParam {
+                name: x.clone(),
+                bounds: vec![],
+                maybe_linear: true,
+                copy: false,
+                phantom: false,
+            });
+            scope.len() - 1
+        });
+        if scope[at].bounds.iter().all(|b| b.r#trait != bound) {
+            scope[at].bounds.push(c::Bound::new(bound));
+            named.push((var(c::kernel::dict_name(x, bound)), var(d.clone())));
+        }
+    }
+    (scope, named)
 }
 
 /// The field `at` of the written dictionary `dict` of the interface `name`.
