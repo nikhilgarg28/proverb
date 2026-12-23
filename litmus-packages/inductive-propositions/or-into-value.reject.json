@@ -2,7 +2,8 @@
   "question": "May a match on a proof of `p || q` return which side holds?",
   "spec": [
     "logic.prop.or",
-    "logic.prop.match.proof"
+    "logic.prop.match.proof",
+    "mod.prelude"
   ],
   "rfc": "0070",
   "entry": "app",

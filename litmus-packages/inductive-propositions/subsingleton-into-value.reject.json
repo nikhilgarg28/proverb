@@ -2,7 +2,8 @@
   "question": "May a match on a one-arm proposition whose parts are all proofs produce a value?",
   "spec": [
     "logic.prop.match.proof",
-    "core.decl.prop"
+    "core.decl.prop",
+    "core.syntax.decls"
   ],
   "rfc": "0070",
   "entry": "app",

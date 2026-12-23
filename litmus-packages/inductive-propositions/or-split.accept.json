@@ -2,7 +2,8 @@
   "question": "Is a proof of `p || q` split by a match with one arm for each side?",
   "spec": [
     "logic.prop.or",
-    "logic.prop.match"
+    "logic.prop.match",
+    "mod.prelude"
   ],
   "rfc": "0070",
   "entry": "app",

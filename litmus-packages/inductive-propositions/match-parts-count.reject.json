@@ -1,7 +1,10 @@
 {
   "question": "Is a proof pattern with a number of names other than the arm's parts rejected?",
   "spec": [
-    "logic.prop.match.parts"
+    "logic.prop.match.parts",
+    "logic.prop.match",
+    "syntax.pattern",
+    "ops.pat.bind"
   ],
   "rfc": "0070",
   "entry": "app",

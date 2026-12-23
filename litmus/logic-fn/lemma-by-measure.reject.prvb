@@ -1,0 +1,14 @@
+//~ question: Is a lemma by a measure known only at the smaller arguments of its recursive call?
+//~ spec: logic.fn.total, logic.fn.lemma
+
+#[decreases(m)]
+logic fn all_zero(m: Nat) -> @(m === 0) {
+    if decide!(m === 0) {
+        _
+    } else {
+        let before = all_zero(m - 1);
+        _ //~ error[P0312]: `m - 1` is 0, and `m` is not
+    }
+}
+
+fn main() {}

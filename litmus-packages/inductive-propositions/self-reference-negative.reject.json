@@ -1,7 +1,8 @@
 {
   "question": "May a proposition refer to itself on the left of an implication?",
   "spec": [
-    "logic.prop.decl.recursive"
+    "logic.prop.decl.recursive",
+    "core.decl.inductive"
   ],
   "rfc": "0070",
   "entry": "app",

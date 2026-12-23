@@ -203,6 +203,7 @@ when it is out of date.
 | [RFC 0052 static data accepted; macros: `macro fn`, `#[cfg_attr]`, derive only on types, wrap in place](rfc-0052-static-data-and-macro-forms.md) | 2026-12-10 | macros | D49 |
 | [RFC 0058 const generics: no `const fn`, no arithmetic in types, proofs see the computed value; exact IEEE in constants](rfc-0058-const-generics.md) | 2026-12-11 | ch58 | D54 |
 | [RFC 0061 (memory deeds) is superseded; there is no `PointsTo`](rfc-0061-superseded-no-points-to.md) | 2026-12-16 18:30Z | ch09 `mem.deeds` | D153 |
+| [RFC 0070 (declared propositions in the core) accepted](rfc-0070-accepted.md) | 2026-12-23 14:51Z | `logic.prop.or`, `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.match.proof` | — |
 | [RFC 0074 ledger accepted, with L2 (by-value union select moves the payload)](rfc-0074-ledger-accepted.md) | 2026-12-13 07:4xZ | Core | D76 |
 | [RFC 0077 (a function's named results are one dependent tuple) accepted](rfc-0077-accepted.md) | 2026-12-23 07:33Z | `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.enter.pinned`, `core.check.return`, `core.check.trait`, `core.syntax.functions` | — |
 | [RFC 0079 (rules for the M1 owner decisions) accepted, confirming [D126](c-const-pointer-mark.md)](rfc-0079-accepted.md) | 2026-12-18 06:34Z | ch05, ch10, ch11, ch31 | D131 |

@@ -1,7 +1,8 @@
 # Declared propositions in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0070, accepted 2026-12-23
 - **Blocks:** RFC 0070; `litmus/logic-prop/witness-used-in-proof.accept.prvb`, `litmus/logic-prop/witness-leaves-proof.reject.prvb` (pending ledger); `exists` (`logic.prop.exists`)
 - **Rules:** `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.or`, `logic.prop.decl`, `logic.prop.match.proof`
 
@@ -9,7 +10,7 @@
 
 [RFC 0070](../design/rfcs/0070-inductive-propositions.md) gives declared
 propositions, recursive ones included, a representation in the core. Six
-choices; D6 is open.
+choices, each decided as recommended.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -70,3 +71,8 @@ entries; and four examples were corrected.
 Later the same day main took P0288 as well (RFC 0099), so the parts-count
 code is P0293. The build showed that a proposition is admitted after the
 logic fns its arms use, not before every definition; the RFC now says so.
+
+2026-12-23 14:51Z: the owner accepted RFC 0070 ("I accept it"), which
+settles D6 as the RFC proposes, option (a): `design/decisions/rfc-0070-accepted.md`.
+The same day the owner had asked whether a proposition with one arm should
+have a short form with an implied arm name; the RFC records why it has none.

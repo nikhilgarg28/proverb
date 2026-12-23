@@ -3,7 +3,10 @@
   "spec": [
     "logic.prop.decl.recursive",
     "logic.prop.build.parts",
-    "core.decl.prop"
+    "core.decl.prop",
+    "logic.prop.build",
+    "core.syntax.decls",
+    "core.decl.inductive"
   ],
   "rfc": "0070",
   "entry": "app",
