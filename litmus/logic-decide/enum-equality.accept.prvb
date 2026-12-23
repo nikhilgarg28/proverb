@@ -1,0 +1,11 @@
+//~ question: Does deriving `DecidableEq` give `decide!` the equality of an enum?
+//~ spec: logic.decide.decider, gen.derive.decidable-eq
+//~ rfc: 0113
+use std::logical::DecidableEq;
+
+#[derive(Logical, Copy, DecidableEq)]
+enum Color { Red, Green, Blue }
+
+logic fn cost(c: Color) -> Nat { if decide!(c === Color::Red) { 1 } else { 2 } }
+
+fn main() {}

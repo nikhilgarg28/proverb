@@ -68,6 +68,7 @@ predate numbered RFCs without changing their status.
 | [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, accepted, being built) |
 | [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
 | [108-proposed-recursive-types-in-proofs](108-proposed-recursive-types-in-proofs.md) | Snapshots of runtime types that contain themselves (RFC 0108, proposed) |
+| [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 
 ## Conventions
 

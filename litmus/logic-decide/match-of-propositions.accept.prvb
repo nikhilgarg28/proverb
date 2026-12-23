@@ -1,0 +1,11 @@
+//~ question: Does a `match` have a decider when its arms do?
+//~ spec: logic.decide.forms
+//~ rfc: 0113
+
+logic fn small(o: Option<Nat>) -> bool {
+    decide!(match o { None => false, Some(x) => x < 3 })
+}
+
+logic fn is_some(o: Option<Nat>) -> bool { decide!(matches!(o, Some(_))) }
+
+fn main() {}
