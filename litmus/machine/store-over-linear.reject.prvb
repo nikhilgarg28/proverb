@@ -1,0 +1,16 @@
+//~ question: Is a store rejected when the cell fits its block but nothing says what it overwrites?
+//~ spec: mach.model, corp.trait
+//~ rfc: 0082
+
+use foundation::marker::Copy;
+use foundation::typed::{Loc, Mem, fits, store, store_of, stored};
+
+logic fn over_anything<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, room: @(fits<T>(m, a)))
+    -> @(store(m, a, v, cp, stored(m, a, v, cp)))
+{
+    store_of(m, a, v, cp, room, _) //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}
+
+//~ if-run: storing a `u64` over a `Box` that starts four bytes in would lose the box's memory
