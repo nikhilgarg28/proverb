@@ -3996,15 +3996,16 @@ impl<'a> Emit<'a> {
                 }
             }
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
-            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+            // so is one of a parameter that is a function of the logic
+            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) || self.applies_function(n) => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
                 return e;
             }
             // `snap!(x)` and `model!(x)` in run-time code are logical: their
-            // value is a term (`logic.capture`)
-            K::SnapExpr | K::ModelExpr => {
+            // value is a term (`logic.capture`), as that of `names!` is
+            K::SnapExpr | K::ModelExpr | K::NamesExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;

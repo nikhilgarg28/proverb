@@ -4,7 +4,7 @@
 //! The type of the expression alone tells the two apart. Running a
 //! strategy, and what it may read, are elaboration's.
 
-use super::{Exp, Fcx, Method, OpenHole, Reason, VarKind, exprs, last_segment, segments};
+use super::{Exp, Fcx, Method, OpenHole, Reason, VarKind, exprs, last_segment, segments, unparen};
 use crate::Mode;
 use crate::FnId;
 use crate::codes;
@@ -20,6 +20,15 @@ const MOST_NAMES: usize = 32;
 pub(super) enum Evidence {
     Proof,
     Strategy,
+}
+
+/// Whether `n` is `prove!(_)`, a proof of what is due where it stands
+/// (`logic.prove.due`).
+pub(crate) fn proves_due(n: Node<'_>) -> bool {
+    n.kind() == K::ProveExpr
+        && exprs(n)
+            .first()
+            .is_some_and(|p| unparen(*p).kind() == K::Hole)
 }
 
 impl<'r> Fcx<'_, 'r> {

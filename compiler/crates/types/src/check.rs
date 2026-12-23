@@ -12,7 +12,7 @@ use crate::exposure::Use;
 mod by;
 pub(crate) mod chain;
 mod patterns;
-mod strategy;
+pub(crate) mod strategy;
 mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
@@ -5983,7 +5983,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
-            K::ProveExpr if exprs(n).first().is_some_and(|p| p.kind() == K::Hole) => {
+            K::ProveExpr if strategy::proves_due(n) => {
                 self.due_proof(n, exp)
             }
             K::ProveExpr | K::AssumeExpr => {

@@ -758,8 +758,9 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n` applies a term of a logical function type.
-    fn applies_function(&self, n: Node<'a>) -> bool {
-        n.children()
+    pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
+        n.kind() == K::CallExpr
+            && n.children()
             .find(|c| super::is_expr(c.kind()))
             .and_then(|callee| self.body.exprs.get(&callee.index()))
             .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
@@ -995,7 +996,7 @@ impl<'a> Emit<'a> {
             Some(by) => Some(self.evidence(by)?),
             None => None,
         };
-        if n.kind() == K::ProveExpr && p.kind() == K::Hole {
+        if crate::check::strategy::proves_due(n) {
             return match by {
                 Some(Evidence::Proof(proof)) => Ok(proof),
                 Some(Evidence::Strategy(strategy)) => {

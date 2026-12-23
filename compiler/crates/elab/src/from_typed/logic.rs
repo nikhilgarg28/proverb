@@ -6280,11 +6280,19 @@ impl Types<'_> {
         let mut proof_sites = None;
         let mut fuel = None;
         let mut recursive = false;
+        // a step of `std::proof` that the compiler runs
+        let mut step = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
                 Some(name) => t_::c(name, &[]),
-                None => return unsupported(node, "this language item in logic"),
+                None => match super::strategy::declared(item, path, &domains, &ret) {
+                    Some(value) => {
+                        step = true;
+                        value
+                    }
+                    None => return unsupported(node, "this language item in logic"),
+                },
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
             (Some(b), _) => {
@@ -6431,12 +6439,13 @@ impl Types<'_> {
             value,
             holes,
             fuel,
-            elided: with_body && f.body.is_none(),
-            opaque: !own
-                && self
-                    .env
-                    .source_logic
-                    .contains_key(self.d.path_of(self.d.path)),
+            elided: with_body && f.body.is_none() && !step,
+            opaque: step
+                || !own
+                    && self
+                        .env
+                        .source_logic
+                        .contains_key(self.d.path_of(self.d.path)),
             arity: binders.len() + domains.len(),
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {

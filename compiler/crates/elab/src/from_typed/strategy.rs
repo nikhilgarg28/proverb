@@ -72,6 +72,27 @@ pub(super) const STEPS: &[(&str, &str, usize)] = &[
     ("proof.step.same", "same", 2),
 ];
 
+/// The definition of the step with the language item `item`, which only
+/// says that its type has a value: `None`, `false` or the argument of that
+/// type. It is opaque, so nothing is proved from what it returns
+/// (`logic.strategy.steps`).
+pub(super) fn declared(item: &str, path: &str, domains: &[Tm], result: &Tm) -> Option<Tm> {
+    let (_, name, arity) = STEPS.iter().find(|(i, _, _)| *i == item)?;
+    if !path.ends_with(&format!("::{name}")) || domains.len() != *arity {
+        return None;
+    }
+    let value = match spine(result)? {
+        ("std::option::Option.model", _, of) => apps(konst(NONE), of.into_iter().cloned()),
+        ("Bool", _, _) => boolean(false),
+        _ => {
+            let own = domains.iter().rev().position(|d| d == result)?;
+            Tm::Bound { i: own as u32 }
+        }
+    };
+    let binders = domains.iter().rev();
+    Some(binders.fold(value, |value, d| lam(d.clone(), value)))
+}
+
 // ---- what is asked ----
 
 /// How the kernel knows what a call of a logic fn opens to.
