@@ -41,6 +41,8 @@ const AGE: usize = 2;
 const DEPTH: u32 = 6;
 /// Goals on the way from the first to one that is tried.
 const GOALS: usize = 128;
+/// Choices of calls whose match gives a fact its values.
+const CHOICES: usize = 8;
 /// Terms that one chain of equations may go through.
 const CHAIN: usize = 16;
 /// Facts one branch may hold, and steps one search may take.
@@ -447,9 +449,9 @@ impl Broad<'_, '_, '_> {
             for (h, q) in said.into_iter().skip(1) {
                 match data_equation(&q) {
                     Some((_, y, z)) if is_boolean(y) => {
-                        self.learn(b, symm(ty, y, z, &h), eq(ty.clone(), z.clone(), y.clone()));
+                        self.bind(b, symm(ty, y, z, &h), eq(ty.clone(), z.clone(), y.clone()));
                     }
-                    Some((_, _, z)) if is_boolean(z) => self.learn(b, h, q),
+                    Some((_, _, z)) if is_boolean(z) => self.bind(b, h, q),
                     _ => {}
                 }
             }
@@ -480,7 +482,8 @@ impl Broad<'_, '_, '_> {
         true
     }
 
-    /// Bind `proof : p` to a name first, for a proof used many times.
+    /// Bind `proof : p` to a name first, for a proof used many times and for
+    /// `linear`, which reads what is bound.
     fn bind(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
         let p = self.spelled(b, &p);
         if self.known(b, &p).is_some() {
@@ -1853,36 +1856,32 @@ fn in_parts(t: &Tm, x: &Tm) -> bool {
     }
 }
 
-/// Calls among `all` that together name each of `vars`: at every step the
-/// one with the most variables still missing, and at the last step each that
-/// has them all.
+/// The choices of calls among `all` that together name each of `vars`: at
+/// every step one of those with the most variables still missing.
 fn together(vars: &[&str], all: &[Tm]) -> Vec<Vec<Tm>> {
-    let mut missing: Vec<&str> = vars.to_vec();
-    let mut first = vec![];
-    loop {
+    fn choose(missing: &[&str], all: &[Tm], chosen: &mut Vec<Tm>, out: &mut Vec<Vec<Tm>>) {
+        if missing.is_empty() {
+            let same = |other: &Vec<Tm>| chosen.iter().all(|t| other.contains(t));
+            if !out.iter().any(same) {
+                out.push(chosen.clone());
+            }
+            return;
+        }
         let names = |t: &Tm| missing.iter().filter(|x| t.any_var(&|y| y == **x)).count();
-        let Some(best) = all.iter().rev().max_by_key(|t| names(t)) else {
-            return vec![];
-        };
-        match names(best) {
-            0 => return vec![],
-            n if n == missing.len() => {
-                let mut out: Vec<Vec<Tm>> = vec![];
-                for last in all.iter().filter(|t| names(t) == n) {
-                    let mut calls = first.clone();
-                    calls.push(last.clone());
-                    if !out.contains(&calls) {
-                        out.push(calls);
-                    }
-                }
-                return out;
+        let most = all.iter().map(names).max().unwrap_or(0);
+        for t in all.iter().filter(|t| most > 0 && names(t) == most) {
+            if out.len() == CHOICES {
+                return;
             }
-            _ => {
-                first.push(best.clone());
-                missing.retain(|x| !best.any_var(&|y| y == *x));
-            }
+            let rest = missing.iter().filter(|x| !t.any_var(&|y| y == **x));
+            chosen.push(t.clone());
+            choose(&rest.copied().collect::<Vec<_>>(), all, chosen, out);
+            chosen.pop();
         }
     }
+    let mut out = vec![];
+    choose(vars, all, &mut vec![], &mut out);
+    out
 }
 
 /// What the `match`es of `t` that no arm is taken of yet are applied to.
