@@ -638,6 +638,9 @@ struct Fcx<'c, 'r> {
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
+    /// Set where [`Self::call_impls`] stops at a bound of an implementation
+    /// that nothing meets, not at something it cannot represent.
+    unmet: bool,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -972,6 +975,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
+            unmet: false,
             builtins: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -1870,6 +1874,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.zonk(a) == self.zonk(b)
             }
             _ => false,
+        }
+    }
+
+    /// Match the head of an implementation already selected for `goal` with
+    /// it. A head on a model, `ModelOf<Option<?T>>`, fixes its parameters by
+    /// the type it is the model of: selection matched it that way, though
+    /// [`Self::unify`] infers nothing from an associated type.
+    fn unify_head(&mut self, head: Ty, goal: Ty) -> bool {
+        let (head, goal) = (self.resolved_type(head), self.resolved_type(goal));
+        match (self.tys.kind(head), self.tys.kind(goal)) {
+            (Kind::Associated(i, _, x), Kind::Associated(j, _, y))
+                if i == j && self.cx.sigs.model_trait == Some(i) =>
+            {
+                self.unify_lists(x, y)
+            }
+            _ => self.unify(head, goal),
         }
     }
 
@@ -3925,6 +3945,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
                     let found = self.call_impls(&required, &picked, 0);
+                    if found.is_none()
+                        && let Some(i) = self.unmet_beneath(&required, &picked)
+                    {
+                        let missing = crate::queries::RequirementFailure::Bound(i);
+                        self.missing_requirement(span, callee, arguments, &required, missing);
+                    }
                     if let Some(found) = &found
                         && self.cx.impl_equalities
                     {
@@ -3945,6 +3971,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
+                        if found.is_none()
+                            && let Some(i) = self.unmet_beneath(&required, &picked)
+                        {
+                            let missing = crate::queries::RequirementFailure::Bound(i);
+                            self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
                             for c in found {
@@ -4239,7 +4271,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // them in place; an implementation's head keeps them apart,
             // outside selection, and they fix its index parameters
             let (types, indices) = split_logical(sigs, goal);
-            if !self.unify(receiver, goal.receiver) || head.arguments.len() != types.len() {
+            if !self.unify_head(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }
             for (a, b) in head.arguments.iter().zip(&types) {
@@ -4296,16 +4328,52 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
                         self.call_impls(&own, &picked, depth + 1)?
                     }
-                    Err(_) => {
-                        let picked = self.direct_evidence(&own, depth + 1)?;
-                        self.call_impls(&own, &picked, depth + 1)?
+                    Err(_) => match self.direct_evidence(&own, depth + 1) {
+                        Some(picked) => self.call_impls(&own, &picked, depth + 1)?,
+                        None => {
+                            // only a bound of the caller can say something of
+                            // a type parameter's associated type
+                            let unmet = (0..own.len()).any(|i| {
+                                self.is_parameter_model(own[i].receiver)
+                                    && self.direct_evidence(&own[i..=i], depth + 1).is_none()
+                            });
+                            self.unmet = unmet;
+                            return None;
+                        }
+                    },
+                    Ok(crate::queries::CallEvidence::Missing(_)) => {
+                        self.unmet = true;
+                        return None;
                     }
-                    _ => return None,
                 }
             };
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// Whether `t` is `ModelOf<T>` for a type parameter `T`.
+    fn is_parameter_model(&self, t: Ty) -> bool {
+        let Kind::Associated(i, _, args) = self.tys.kind(t) else {
+            return false;
+        };
+        self.cx.sigs.model_trait == Some(i)
+            && matches!(self.tys.list(args), [a] if matches!(self.tys.kind(*a), Kind::Param(_)))
+    }
+
+    /// The first of `required` whose implementation, as `picked`, has a
+    /// bound that nothing meets.
+    fn unmet_beneath(
+        &mut self,
+        required: &[TraitApplication],
+        picked: &[crate::queries::Picked],
+    ) -> Option<usize> {
+        (0..required.len().min(picked.len())).find(|&i| {
+            self.unmet = false;
+            self.call_impls(&required[i..=i], &picked[i..=i], 0)
+                .is_none()
+                && self.unmet
+        })
     }
 
     /// Evidence for `required` that needs no search: each requirement is

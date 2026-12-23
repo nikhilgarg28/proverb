@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 822;
+const CORPUS_SIZE: usize = 829;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1715,8 +1715,8 @@ fn a_dependent_tuple_model_leaves_out_proofs() {
     let with = from_json::<super::Ty>(&mut st, with);
     let without =
         from_json::<super::Ty>(&mut st, serde_json::json!({"tuple": {"elems": ["bool"]}}));
-    let a = k.model_of_ty(&mut st, &with);
-    let b = k.model_of_ty(&mut st, &without);
+    let a = k.impls().model_of_ty(&mut st, &with);
+    let b = k.impls().model_of_ty(&mut st, &without);
     assert!(a.is_some());
     assert_eq!(
         a.map(|t| terms::unfold(&st, t)),

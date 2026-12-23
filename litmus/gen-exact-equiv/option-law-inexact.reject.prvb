@@ -1,0 +1,8 @@
+//~ question: Is the model of an Option exact where nothing says that what it holds is?
+//~ spec: gen.std.exact-equiv
+//~ rfc: 0084
+
+use std::logical::{ExactEquiv, ModelOf};
+logic fn f<T: ?Discard + Eq>(a: ModelOf<Option<T>>, b: ModelOf<Option<T>>, h: @(a == b)) -> @(a === b) {
+    <ModelOf<Option<T>> as ExactEquiv>::exact(a, b, h) //~ error[P0225]: ExactEquiv
+}

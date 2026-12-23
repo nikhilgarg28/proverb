@@ -1361,6 +1361,13 @@ structure Impl where
   give. One left out leaves its projection as written
   (`core.check.evidence`). -/
   memberEvidence : List (String × List (String × Ev)) := []
+  /-- Its proof parameters, with their types over its type parameters'
+  logical variables: a dictionary its witness takes for a bound no type
+  parameter can carry, `where ModelOf<T>: ExactEquiv`. Its witness is
+  checked for every value of them (`core.check.trait`), and evidence names
+  no implementation that has one (`core.check.evidence`): a proof uses it
+  only as a term, which the kernel checks like any other. -/
+  proofs : List (String × KTy) := []
 
 /-- The evidence that an implementation's receiver meets its trait, at the
 implementation's own parameters and indices, each bound of a parameter by
@@ -1868,7 +1875,8 @@ an implementation by name whose head, with its parameters at the evidence's
 types and its indices at its terms, is `T` and the bound's arguments, whose
 trait indices are the bound's and whose index constraints hold there, each
 of whose requirements its evidence proves, and which defines each
-associated type the bound fixes as fixed; or a bound in scope, followed
+associated type the bound fixes as fixed, and which takes no proof
+parameter; or a bound in scope, followed
 along its path, that is `b`. Nothing is matched or selected: every check is
 a substitution and an equality. The receiver of implementation evidence is
 not a type parameter or an associated type of one: a bound is the evidence
@@ -1893,7 +1901,7 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
       let reqBounds := i.typeParams.flatMap fun q =>
         q.bounds.map fun J => ((σ.lookup q.name).getD (.param q.name),
           P.substBoundEv σ ι evs i.typeParams J)
-      !abstract && i.trait == b.trait &&
+      !abstract && i.proofs.isEmpty && i.trait == b.trait &&
         types.length == i.typeParams.length && idx.length == i.indices.length &&
         inst i.ty == T && i.args.map inst == args &&
         i.traitIndices.map (KTm.subst ι) == b.indices &&
@@ -3847,7 +3855,20 @@ def Program.implsOk (P : Program) : Chk Unit := do
         | none => throw (err "core.check.evidence" s!"the implementation of {i.trait} has no evidence for its supertrait {S.trait}")
       let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
         (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never)) dicts
-      unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
+      let L := scopeContext under
+      -- its proof parameters, each of a type over the variables before it
+      let mut Lp := L
+      for (x, B) in i.proofs do
+        if Lp.any (·.1 == x) || i.indices.any (·.1 == x) then
+          throw (err "core.check.trait" s!"the proof parameter {x} of the implementation of {i.trait} has the name of another of its variables")
+        let .ty B' := B
+          | throw (err "core.check.trait" s!"the proof parameter {x} of the implementation of {i.trait} is of no logical type")
+        unless [0, 1].any fun u => accepted (check P Lp B' (.ty (.sort u))) do
+          throw (err "core.check.trait" s!"the type of the proof parameter {x} of the implementation of {i.trait} is not a type")
+        Lp := Lp ++ [(x, B)]
+      if !i.proofs.isEmpty && !i.members.isEmpty then
+        throw (err "core.check.trait" s!"the implementation of {i.trait} has a proof parameter and a function, which would not take it")
+      unless accepted (check P Lp i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do
         let some f := i.members.lookup m

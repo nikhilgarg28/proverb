@@ -248,6 +248,11 @@ pub struct Env {
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
     pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
+    /// The bounds of a logic fn or an implementation on the model of a type
+    /// parameter, `where ModelOf<T>: ExactEquiv`, in order: the parameter
+    /// and the trait. Only those that have some.
+    #[serde(default)]
+    pub logic_wheres: LayeredMap<String, Vec<(String, String)>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
@@ -334,6 +339,7 @@ impl Env {
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
+        self.logic_wheres.freeze();
         self.trait_assocs.freeze();
         self.copy_assocs.freeze();
         self.bound.freeze();
@@ -620,6 +626,31 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
         .collect()
 }
 
+/// The type parameter `a` whose model `ty` is: `<a as Model>::M`.
+fn model_param(d: &t::TypedDecl, ty: t::TyId) -> Option<&str> {
+    match d.ty(ty) {
+        t::Ty::Assoc { r#trait, args, .. } if d.path_of(*r#trait) == MODEL => {
+            match args.first().map(|a| d.ty(*a)) {
+                Some(t::Ty::Param(a)) => Some(a),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The bounds among `wheres` on the model of a type parameter, each with
+/// that parameter ([`Env::logic_wheres`]).
+fn logic_wheres(d: &t::TypedDecl, wheres: &[t::WhereBound]) -> Vec<(String, String)> {
+    wheres
+        .iter()
+        .filter_map(|w| {
+            let a = model_param(d, w.ty)?;
+            Some((a.to_string(), d.path_of(w.bound.r#trait).to_string()))
+        })
+        .collect()
+}
+
 impl Env {
     /// The view of a set of declarations, its terms in `st`.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
@@ -713,6 +744,7 @@ impl Env {
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
+            logic_wheres: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
@@ -842,6 +874,10 @@ impl Env {
                     }
                     let generics = logic_generics(d, &f.type_params);
                     env.logic_generics.insert(path.clone(), generics);
+                    let wheres = logic_wheres(d, &f.wheres);
+                    if !wheres.is_empty() {
+                        env.logic_wheres.insert(path.clone(), wheres);
+                    }
                     let indices = param_indices(d, f);
                     if indices.iter().any(Option::is_some) {
                         env.param_indices.insert(path.clone(), indices);
@@ -863,6 +899,10 @@ impl Env {
                     if !i.type_params.is_empty() {
                         let generics = logic_generics(d, &i.type_params);
                         env.logic_generics.insert(path.clone(), generics);
+                        let wheres = logic_wheres(d, &i.wheres);
+                        if !wheres.is_empty() {
+                            env.logic_wheres.insert(path.clone(), wheres);
+                        }
                     }
                     let fixed = impl_indices(d, i);
                     if !fixed.is_empty() {
@@ -1751,12 +1791,23 @@ fn elaborate_with_reads(
         ..Types::new(env, d)
     };
     let name = d.path_of(d.path).to_string();
-    let wheres = match &d.kind {
-        t::DeclKind::Fn(f) => &f.wheres,
-        t::DeclKind::Impl(i) => &i.wheres,
-        _ => &Vec::new(),
+    // logic takes the witness of a bound on a parameter's model as a proof
+    // parameter; nothing that runs does yet
+    let refused = match &d.kind {
+        t::DeclKind::Fn(f) => !f.wheres.is_empty(),
+        t::DeclKind::LogicFn(f) => f.wheres.iter().any(|w| model_param(d, w.ty).is_none()),
+        t::DeclKind::Impl(i) => {
+            let runs = i
+                .members
+                .iter()
+                .any(|(_, f)| !env.logic_decls.contains(d.path_of(*f)));
+            i.wheres
+                .iter()
+                .any(|w| runs || model_param(d, w.ty).is_none())
+        }
+        _ => false,
     };
-    if !wheres.is_empty() {
+    if refused {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
     }
     match &d.kind {
@@ -2228,6 +2279,14 @@ fn elaborate_with_reads(
                 supers,
                 assoc_evidence,
                 member_evidence,
+                proofs: tys
+                    .where_binders(d.node)?
+                    .into_iter()
+                    .map(|(x, ty)| {
+                        let r#type = c::tree::id(st, &ty);
+                        (x, c::LogicalTy::Ty { r#type })
+                    })
+                    .collect(),
                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices

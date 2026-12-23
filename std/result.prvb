@@ -1,7 +1,7 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
 use std::ops::abort;
-use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::logical::{False, ModelOf, PartialEquiv, Equiv, ExactEquiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -182,6 +182,44 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
             Err(x) => {
                 rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
                 <ModelOf<E> as Equiv>::refl(x)
+            },
+        }
+    }
+}
+
+// Two results are the same when what they hold is (`gen.std.exact-equiv`).
+impl<T: ?Discard + Eq, E: ?Discard + Eq> ExactEquiv for ModelOf<Result<T, E>>
+    where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
+{
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let k: @(x == y) = h;
+                    let e = <ModelOf<T> as ExactEquiv>::exact(x, y, k);
+                    rewrite x => y by e;
+                    _
+                },
+                Err(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a === b) = unreachable(h);
+                    g
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a === b) = unreachable(h);
+                    g
+                },
+                Err(y) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let k: @(x == y) = h;
+                    let e = <ModelOf<E> as ExactEquiv>::exact(x, y, k);
+                    rewrite x => y by e;
+                    _
+                },
             },
         }
     }

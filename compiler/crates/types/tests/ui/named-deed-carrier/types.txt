@@ -4701,15 +4701,24 @@ std/option.prvb:
   162:22 b: T, held by `&`
   169:19 a: <Option<T> as Model>::M
   175:18 x: <T as Model>::M
-  186:21 self: Option<T>, held by `&`
-  186:27 other: Option<T>, held by `&`
-  192:18 a: T, held by `&`
-  194:22 b: T, held by `&`
-  201:13 self: Option<T>, held by `&`
-  201:19 other: Option<T>, held by `&`
-  201:37 r: Ordering
-  216:18 a: T, held by `&`
-  218:22 b: T, held by `&`
+  187:20 a: <Option<T> as Model>::M
+  187:29 b: <Option<T> as Model>::M
+  187:38 h: @(..)
+  193:25 g: @(..)
+  197:18 x: <T as Model>::M
+  200:25 g: @(..)
+  203:22 y: <T as Model>::M
+  205:25 k: @(..)
+  206:25 e: @(..)
+  218:21 self: Option<T>, held by `&`
+  218:27 other: Option<T>, held by `&`
+  224:18 a: T, held by `&`
+  226:22 b: T, held by `&`
+  233:13 self: Option<T>, held by `&`
+  233:19 other: Option<T>, held by `&`
+  233:37 r: Ordering
+  248:18 a: T, held by `&`
+  250:22 b: T, held by `&`
 std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
@@ -4778,19 +4787,32 @@ std/result.prvb:
   176:19 a: <Result<T, E> as Model>::M
   178:16 x: <T as Model>::M
   182:17 x: <E as Model>::M
-  193:21 self: Result<T, E>, held by `&`
-  193:27 other: Result<T, E>, held by `&`
-  195:16 a: T, held by `&`
-  196:20 b: T, held by `&`
-  199:17 a: E, held by `&`
-  201:21 b: E, held by `&`
-  208:13 self: Result<T, E>, held by `&`
-  208:19 other: Result<T, E>, held by `&`
-  208:37 r: Ordering
-  219:16 a: T, held by `&`
-  220:20 b: T, held by `&`
-  223:17 a: E, held by `&`
-  225:21 b: E, held by `&`
+  194:20 a: <Result<T, E> as Model>::M
+  194:29 b: <Result<T, E> as Model>::M
+  194:38 h: @(..)
+  196:16 x: <T as Model>::M
+  197:20 y: <T as Model>::M
+  199:25 k: @(..)
+  200:25 e: @(..)
+  206:25 g: @(..)
+  210:17 x: <E as Model>::M
+  213:25 g: @(..)
+  216:21 y: <E as Model>::M
+  218:25 k: @(..)
+  219:25 e: @(..)
+  231:21 self: Result<T, E>, held by `&`
+  231:27 other: Result<T, E>, held by `&`
+  233:16 a: T, held by `&`
+  234:20 b: T, held by `&`
+  237:17 a: E, held by `&`
+  239:21 b: E, held by `&`
+  246:13 self: Result<T, E>, held by `&`
+  246:19 other: Result<T, E>, held by `&`
+  246:37 r: Ordering
+  257:16 a: T, held by `&`
+  258:20 b: T, held by `&`
+  261:17 a: E, held by `&`
+  263:21 b: E, held by `&`
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure

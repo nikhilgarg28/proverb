@@ -330,6 +330,18 @@ pub(crate) fn impl_projected(sigs: &Sigs, imp: &ImplSig) -> Vec<Ty> {
     types
 }
 
+/// Whether `ty` is `ModelOf<T>` for a type parameter `T`. No binding fixes
+/// a parameter to it, since every type has a model: a bound on it stays a
+/// `where` bound, whose witness is a proof parameter.
+fn is_param_model(sigs: &Sigs, ty: Ty) -> bool {
+    let Kind::Associated(id, _, args) = sigs.interner.global_kind(ty) else {
+        return false;
+    };
+    let args = sigs.interner.global_list(args);
+    sigs.model_trait == Some(id)
+        && matches!(args, [t] if matches!(sigs.interner.global_kind(*t), Kind::Param(_)))
+}
+
 /// Add each associated type of `found` to `types`, each after the one it
 /// is an associated type of, independently of the order of the predicates.
 /// Callers and definitions use this same ordering.
@@ -338,7 +350,7 @@ fn with_owners(sigs: &Sigs, found: impl Iterator<Item = Ty>, types: &mut Vec<Ty>
         let start = types.len();
         let mut part = t;
         while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
-            if types.contains(&part) {
+            if types.contains(&part) || is_param_model(sigs, part) {
                 break;
             }
             types.push(part);
@@ -3274,26 +3286,47 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // no Core scope to supply the dictionaries of supertraits. Make simple
     // inherited bounds explicit here, after merging shards, so calls and
     // definitions agree on the binders: for a standalone logic fn, and for
-    // an implementation with logic members, its bounds and its members'
-    // alike (`core.check.trait`).
+    // an implementation with a witness, its bounds and its members' alike
+    // (`core.check.trait`). The witness of an implementation without logic
+    // members holds those of its trait's supertraits: `Eq for Option<T>`
+    // that of `ModelOf<Option<T>>: Equiv`.
     let model = resolved.world.lang_item("model");
-    let logical_impls: std::collections::BTreeSet<u32> = sigs
+    let mut logical_impls: std::collections::BTreeSet<u32> = sigs
         .fns
         .unrecorded()
         .iter()
         .filter(|f| f.logic && f.file.0 >= done)
         .filter_map(|f| f.owner.map(|o| o.0))
         .collect();
+    let mut witnessed = FastMap::default();
+    for (k, imp) in sigs.impls.unrecorded().iter().enumerate() {
+        if imp.file.0 >= done
+            && !imp.bounds.is_empty()
+            && let Some(head) = imp.application()
+            && has_witness(&sigs, head.interface, &mut witnessed)
+        {
+            logical_impls.insert(k as u32);
+        }
+    }
+    // for each with bounds made explicit, how many are written, and all
+    let mut explicit = FastMap::default();
     for k in logical_impls {
         if let Some(imp) = sigs.impls.get_mut(k as usize)
             && imp.file.0 >= done
         {
+            let written = imp.bounds.clone();
             explicit_supers(&sigs.interner, &sigs.traits, model, &mut imp.bounds);
+            if imp.bounds.len() != written.len() {
+                explicit.insert(k, (written.len(), imp.bounds.clone()));
+            }
         }
     }
     for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
         if f.logic && f.trait_owner.is_none() {
             explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
+        } else if let Some((written, bounds)) = f.owner.and_then(|o| explicit.get(&o.0)) {
+            // a runtime member's come first in its own
+            f.bounds.splice(..*written, bounds.iter().cloned());
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
@@ -3302,6 +3335,24 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
+}
+
+/// Whether the implementations of `interface` have a witness: it has a logic
+/// member, or a bound on a trait whose implementations do. `found` holds the
+/// traits already asked about.
+fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>) -> bool {
+    if let Some(&known) = found.get(&interface) {
+        return known;
+    }
+    // a trait that needs itself adds nothing
+    found.insert(interface, false);
+    let known = sigs.traits.get(&interface).is_some_and(|tr| {
+        let logic = |m: &FnId| sigs.fns.unrecorded()[m.0 as usize].logic;
+        tr.methods.iter().any(logic)
+            || (tr.bounds.iter()).any(|b| has_witness(sigs, b.interface, found))
+    });
+    found.insert(interface, known);
+    known
 }
 
 /// A logical signature names a run-time type parameter only through its
