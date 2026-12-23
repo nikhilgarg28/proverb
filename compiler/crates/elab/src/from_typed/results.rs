@@ -843,7 +843,8 @@ impl Body<'_> {
         if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(local))
             && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
         {
-            let prop = self.declared_prop(local)?;
+            let declared = self.declared(local)?;
+            let (prop, _) = self.settle(declared);
             let proof = c::TmTree::Var {
                 x: self.local(local),
             };

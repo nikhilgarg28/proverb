@@ -1,0 +1,16 @@
+//~ question: Is a kept proof about `xs[at]` refused where a loop's body moves `at` and does not assign the proof again?
+//~ spec: logic.kept.loop, elab.kept
+
+fn last(xs: &[u32], n: u32) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut same: @(top === xs[at]) = _;
+    let mut i = 0u32;
+    while i < n {
+        if i == 3 { top = xs[1]; at = 1; same = _; }
+        i += 1;
+        at = 0; //~ error[P0312]: the proof carried by this path no longer establishes the required fact
+    }
+    top
+}
+//~ if-run: gives `xs[1]` as the element at 0
