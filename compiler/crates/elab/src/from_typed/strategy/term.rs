@@ -11,9 +11,10 @@ use proverb_store::terms::Store;
 use c::TmTree as Tm;
 
 use super::super::binding;
-use super::super::holes::{instantiate, shift, unshift};
+use super::super::holes::{instantiate, map_free, shift, unshift};
 use super::super::opening::{self, Constructors};
-use super::super::search::{beta_head, has_type, prop, spine};
+use super::super::search::{beta_head, forward, has_type, prop, spine, transport};
+use super::Equation;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
 
@@ -398,35 +399,58 @@ impl<'a, 'p> Logic<'a, 'p> {
         })
     }
 
-    /// `t` with each `if` on `condition` replaced by the branch it takes
-    /// where the condition is `holds`. Elsewhere `condition` stays.
-    pub fn decide(&mut self, t: &Tm, condition: &Tm, holds: bool) -> Option<Rewrite> {
-        let mut ifs: Vec<Tm> = vec![];
-        binding::visit(t, 0, &mut |u, _| {
-            let on = conditional(u).is_some_and(|(c, _, _)| self.alike(c, condition));
-            if on && !ifs.contains(u) {
-                ifs.push(u.clone());
-            }
-            on
-        })?;
-        let mut found: Vec<Tm> = vec![];
-        for u in &ifs {
-            binding::visit(u, 0, &mut |u, _| {
-                let same = self.alike(u, condition);
-                if same && !found.contains(u) {
-                    found.push(u.clone());
-                }
-                same
-            })?;
-        }
-        if found.is_empty() {
+    /// `t` with each `if` on the condition of `known`, which says what it
+    /// is, replaced by the branch it takes. Elsewhere the condition stays:
+    /// a branch may hold a proof from what it knows.
+    pub fn decide(&mut self, t: &Tm, known: &Equation) -> Option<Rewrite> {
+        let mut any = false;
+        let at = self.on(t, &known.left, (&known.right, &known.proof), 0, &mut any);
+        if !any {
             return None;
         }
-        let of = |under| within(t, &ifs, &found, under, false);
+        let (b, h) = (Tm::Bound { i: 1 }, Tm::Bound { i: 0 });
         Some(Rewrite {
-            result: self.settle(&instantiate(&of(0), &boolean(holds))),
-            motive: of(1),
+            result: self.settle(&at),
+            motive: self.on(t, &known.left, (&b, &h), 0, &mut any),
         })
+    }
+
+    /// `t`, under `depth` binders, with each `if` on `condition` as if this
+    /// were its value, by this proof.
+    fn on(&mut self, t: &Tm, condition: &Tm, is: (&Tm, &Tm), depth: u32, any: &mut bool) -> Tm {
+        let mut go = |t: &Tm, by| Box::new(self.on(t, condition, is, depth + by, any));
+        match t {
+            Tm::App { f, a } => {
+                let (f, a) = (go(f, 0), go(a, 0));
+                if !conditional(t).is_some_and(|(c, _, _)| self.alike(c, condition)) {
+                    return Tm::App { f, a };
+                }
+                let Tm::App { f, .. } = *f else {
+                    unreachable!("an `if` is given its condition and what it is")
+                };
+                *any = true;
+                Tm::App {
+                    f: Box::new(Tm::App {
+                        f,
+                        a: Box::new(shift(is.0, depth)),
+                    }),
+                    a: Box::new(shift(is.1, depth)),
+                }
+            }
+            Tm::Lam { domain, body } => Tm::Lam {
+                domain: go(domain, 0),
+                body: go(body, 1),
+            },
+            Tm::Pi { domain, body } => Tm::Pi {
+                domain: go(domain, 0),
+                body: go(body, 1),
+            },
+            Tm::IsBool { t, value } => Tm::IsBool {
+                t: go(t, 0),
+                value: *value,
+            },
+            _ => t.clone(),
+        }
     }
 
     /// `t` with each `if` and `match` on a known constructor taken, and
@@ -480,48 +504,38 @@ impl<'a, 'p> Logic<'a, 'p> {
     }
 }
 
-/// A term with something in it replaced.
+/// A term with `left` of an equation `left = right` replaced by `right`.
 pub(super) struct Rewrite {
     pub result: Tm,
-    /// The term as a function of what was replaced (index 1) and of its
-    /// equation (index 0).
-    pub motive: Tm,
+    /// The term as a function of what stands for `left`, a `b` (index 1),
+    /// and of a proof of `left = b` (index 0).
+    motive: Tm,
+}
+
+impl Rewrite {
+    /// A proof of the result from `proof`, one of the term.
+    pub fn forward(self, e: &Equation, proof: Tm) -> Tm {
+        forward(&e.ty, &e.left, &e.right, &e.proof, self.motive, proof)
+    }
+
+    /// A proof of the term from `proof`, one of the result.
+    pub fn back(&self, e: &Equation, proof: Tm) -> Tm {
+        // along `right = b`, from which `left = b`
+        let (b, h) = (Tm::Bound { i: 1 }, Tm::Bound { i: 0 });
+        let same = eq(e.ty.clone(), e.left.clone(), Tm::Bound { i: 1 });
+        let same = forward(&e.ty, &e.right, &b, &h, same, e.proof.clone());
+        let motive = map_free(&self.motive, 0, &|i, depth| match i {
+            0 => shift(&same, depth),
+            i => Tm::Bound { i: i + depth },
+        });
+        transport(&e.ty, &e.left, &e.right, &e.proof, motive, proof)
+    }
 }
 
 /// `t = value` where `t` is known to be `value`, for any other `t` itself.
 fn plain(t: &Tm) -> Tm {
     match t {
         Tm::IsBool { t, value } => is(t, *value),
-        _ => t.clone(),
-    }
-}
-
-/// `t` with each of `found` in one of `ifs` replaced by the variable
-/// `under` binders out. No binder around `t` is mentioned in it.
-fn within(t: &Tm, ifs: &[Tm], found: &[Tm], under: u32, inside: bool) -> Tm {
-    if inside && found.contains(t) {
-        return Tm::Bound { i: under };
-    }
-    let inside = inside || ifs.contains(t);
-    let here = |t: &Tm| Box::new(within(t, ifs, found, under, inside));
-    let body = |t: &Tm| Box::new(within(t, ifs, found, under + 1, inside));
-    match t {
-        Tm::App { f, a } => Tm::App {
-            f: here(f),
-            a: here(a),
-        },
-        Tm::Lam { domain, body: b } => Tm::Lam {
-            domain: here(domain),
-            body: body(b),
-        },
-        Tm::Pi { domain, body: b } => Tm::Pi {
-            domain: here(domain),
-            body: body(b),
-        },
-        Tm::IsBool { t, value } => Tm::IsBool {
-            t: here(t),
-            value: *value,
-        },
         _ => t.clone(),
     }
 }

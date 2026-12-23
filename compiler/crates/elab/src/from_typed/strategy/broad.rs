@@ -23,8 +23,8 @@ use super::super::holes::{instantiate, shift};
 use super::super::search::{abstract_term, beta_head, forward, occurs, prop, prop_of, spine};
 use super::super::{binding, linear};
 use super::run::{Machine, R};
-use super::term::{Context, boolean, closed, conditional, is, konst};
-use super::{Gives, GoalId, Host};
+use super::term::{Context, closed, conditional, is, konst};
+use super::{Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
 const ROUNDS: usize = 12;
@@ -416,7 +416,12 @@ impl Broad<'_, '_, '_> {
                 let Ok(gives) = self.host.gives(name) else {
                     continue;
                 };
-                let Gives::Definition { path, arity, opens } = &*gives else {
+                let Gives::Definition {
+                    path,
+                    arity,
+                    opens: Some(opens),
+                } = &*gives
+                else {
                     continue;
                 };
                 let calls = spine(call)
@@ -512,10 +517,10 @@ impl Broad<'_, '_, '_> {
             let Some((value, h)) = self.condition(b, &d) else {
                 continue;
             };
-            let v = boolean(value);
-            if let Some(r) = self.host.logic.rewrite(&p, &d, &v) {
-                proof = forward(&c::tree::bool_ty(), &d, &v, &h, r.motive, proof);
-                p = r.result;
+            let known = condition(&d, value, h);
+            if let Some(r) = self.host.logic.decide(&p, &known) {
+                p = r.result.clone();
+                proof = r.forward(&known, proof);
             }
         }
         (proof, p)
@@ -892,11 +897,10 @@ impl Broad<'_, '_, '_> {
             let mut any = self.instances(b, goal, false);
             // a goal with a decided `if` is proved at its arm
             if let Some((d, value, h)) = self.decided_if(b, goal) {
-                let v = boolean(value);
-                let r = self.host.logic.rewrite(goal, &d, &v)?;
+                let known = condition(&d, value, h);
+                let r = self.host.logic.decide(goal, &known)?;
                 let p = self.prove(b.inner(), &r.result, depth)?;
-                let ty = c::tree::bool_ty();
-                return Some(forward(&ty, &v, &d, &symm(&ty, &d, &v, &h), r.motive, p));
+                return Some(r.back(&known, p));
             }
             // a goal that opens is proved open, as far as is known
             if let Some((_, body, e)) = prop_equations(b).into_iter().rfind(|(c, _, _)| c == goal) {

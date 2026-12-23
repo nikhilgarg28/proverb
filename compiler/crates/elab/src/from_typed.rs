@@ -1298,6 +1298,8 @@ pub enum SourceMessage {
     Plain(&'static str),
     /// What a strategy was left with, or why it stopped.
     Unfound(Box<Unfound>),
+    /// A declaration whose own strategy names or runs it.
+    DependsOnItself(Box<str>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry (`fn.contract.find`).
@@ -1349,6 +1351,7 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Unfound(e) => e.message.clone(),
+            Self::DependsOnItself(name) => format!("`{name}` depends on itself"),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
             }
@@ -3161,7 +3164,9 @@ type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
 /// that, through a helper or another trait's member at some type, needs
 /// that same implementation, can never be admitted. Reported at the first
 /// such definition written, with the chain of definitions it uses until
-/// it comes back. A definition naming itself is left to its own check.
+/// it comes back. A definition whose own strategy names or runs it is one
+/// (`logic.strategy.names`); any other that uses itself is left to its own
+/// check.
 fn logical_cycles(
     st: &Store,
     p: &c::Program,
@@ -3181,7 +3186,7 @@ fn logical_cycles(
         defs.push((d.name.as_str(), Some((d.file, d.node)), used));
     }
     let index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
-    let edges: Vec<Vec<usize>> = defs
+    let mut edges: Vec<Vec<usize>> = defs
         .iter()
         .map(|(name, _, used)| {
             used.iter()
@@ -3190,6 +3195,13 @@ fn logical_cycles(
                 .collect()
         })
         .collect();
+    for (i, d) in pending.iter().enumerate() {
+        let mut parts = [&d.def.ty, &d.def.value].into_iter();
+        if parts.any(|t| holes::requested(t).contains(d.name.as_str())) {
+            let i = p.definitions.len() + i;
+            edges[i].push(i);
+        }
+    }
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
         let mut prev = vec![None; defs.len()];
@@ -3232,6 +3244,25 @@ fn logical_cycles(
         .skip(2)
         .map(|n| format!(", which uses `{n}`"))
         .collect::<String>();
+    let (message, help) = match names.as_slice() {
+        [x] => (
+            SourceMessage::DependsOnItself(x.as_str().into()),
+            format!(
+                "The strategy of a proof in `{x}` names `{x}` or runs it, and `{x}` is checked only once its proofs are found. Name what the proof needs in its place, or call `{x}` in the proof if it is recursive."
+            ),
+        ),
+        _ => (
+            SourceMessage::Plain(
+                "this logical definition depends on itself through the definitions it uses",
+            ),
+            format!(
+                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
+                names[0],
+                names[1],
+                names[0]
+            ),
+        ),
+    };
     Err(Unsupported {
         node,
         construct: "a proof".into(),
@@ -3240,15 +3271,8 @@ fn logical_cycles(
         diagnostic: Some(SourceError {
             file,
             code: crate::codes::LOGICAL_CYCLE.0,
-            message: SourceMessage::Plain(
-                "this logical definition depends on itself through the definitions it uses",
-            ),
-            help: format!(
-                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
-                names[0],
-                names.get(1).unwrap_or(&names[0]),
-                names[0]
-            ),
+            message,
+            help,
         }),
     })
 }

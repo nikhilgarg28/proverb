@@ -34,7 +34,7 @@ use c::TmTree as Tm;
 use super::holes::{self, instantiate};
 use super::opening::{self, Constructors, Defined};
 use super::search::{
-    self as facts, ProofSearch, forward, has_type, prop, prop_of, spine, transport,
+    self as facts, ProofSearch, has_type, prop, prop_of, spine,
 };
 use super::{binding, linear};
 use run::{List, Machine, R, Stop, Thunk, Value};
@@ -171,7 +171,7 @@ enum From {
     Rewritten {
         of: GoalId,
         by: Equation,
-        motive: Tm,
+        rewrite: term::Rewrite,
     },
     /// The goal `of`, with these facts.
     Known {
@@ -213,7 +213,12 @@ struct Fact {
 
 /// What a name of `names!` gives.
 enum Gives {
-    Definition { path: String, arity: usize, opens: Opening },
+    Definition {
+        path: String,
+        arity: usize,
+        /// None where the compiler could not prove the equation.
+        opens: Option<Opening>,
+    },
     Lemma(Rule),
 }
 
@@ -521,12 +526,8 @@ impl Host<'_, '_> {
         let goal = Goal {
             l: goal.l.clone(),
             added: goal.added.clone(),
-            want: r.result,
-            from: From::Rewritten {
-                of,
-                by,
-                motive: r.motive,
-            },
+            want: r.result.clone(),
+            from: From::Rewritten { of, by, rewrite: r },
         };
         self.goal(goal)
     }
@@ -584,14 +585,8 @@ impl Host<'_, '_> {
         loop {
             match &self.goals[goal.0].from {
                 From::Itself(_) => return Ok((goal, proof)),
-                From::Rewritten { of, by, motive } => {
-                    let Equation {
-                        ty,
-                        left,
-                        right,
-                        proof: h,
-                    } = by;
-                    proof = transport(ty, left, right, h, motive.clone(), proof);
+                From::Rewritten { of, by, rewrite } => {
+                    proof = rewrite.back(by, proof);
                     goal = *of;
                 }
                 From::Known { of, facts } => {
@@ -699,36 +694,38 @@ impl Host<'_, '_> {
         };
         let none = vec![];
         let states = |host: &mut Self, name: &str| {
-            let ty = host.logic.type_of(&none, &konst(name)).map(|(ty, _)| ty);
-            ty.ok_or_else(broken)
+            let ty = host.logic.type_of(&none, &konst(name));
+            ty.map(|(ty, _)| ty)
         };
         let gives = match args.as_slice() {
             [Tm::Const { name: proof, .. }, Tm::Nat { n }, Tm::Nat { n: recursive }] => {
                 let arity = n.parse().map_err(|_| broken())?;
                 let opens = if proof == "Eq.refl" {
                     let body = self.logic.k.body_of(self.logic.st, path);
-                    Opening::Body {
+                    Some(Opening::Body {
                         value: c::tree::embed(&body.ok_or_else(broken)?),
                         recursive: recursive != "0",
-                    }
+                    })
                 } else {
-                    let states = states(self, proof)?;
-                    let proof = proof.clone();
-                    match spine(&states) {
+                    // a fn with a measure may be without its equation
+                    states(self, proof).map(|states| match spine(&states) {
                         Some(("Eq", &[level], args)) if args.len() == 3 => Opening::Fn {
-                            proof,
+                            proof: proof.clone(),
                             ty: args[0].clone(),
                             value: args[2].clone(),
                             level,
                         },
-                        _ => Opening::Call { proof, states },
-                    }
+                        _ => Opening::Call {
+                            proof: proof.clone(),
+                            states,
+                        },
+                    })
                 };
                 let path = path.clone();
                 Gives::Definition { path, arity, opens }
             }
             _ => Gives::Lemma({
-                let states = states(self, path)?;
+                let states = states(self, path).ok_or_else(broken)?;
                 self.rule(path, states)
             }),
         };
@@ -777,7 +774,8 @@ impl Host<'_, '_> {
         match &*self.gives(name)? {
             Gives::Definition { path, arity, opens } => {
                 let l = self.goals[goal.0].l.clone();
-                Ok(self.opened(&l, path, *arity, opens, t))
+                let opens = opens.as_ref();
+                Ok(opens.and_then(|opens| self.opened(&l, path, *arity, opens, t)))
             }
             Gives::Lemma(rule) => self.applied(m, goal, rule, t),
         }
@@ -956,8 +954,9 @@ impl Host<'_, '_> {
             }
             match self.decided(m, goal, &part)? {
                 Some((value, proof)) => {
-                    if let Some(r) = self.logic.decide(t, &part, value) {
-                        return Ok(Some((condition(&part, value, proof), r)));
+                    let known = condition(&part, value, proof);
+                    if let Some(r) = self.logic.decide(t, &known) {
+                        return Ok(Some((known, r)));
                     }
                 }
                 None => undecided.push(part),
@@ -1040,8 +1039,9 @@ impl Host<'_, '_> {
         let want = self.goals[goal.0].want.clone();
         let kind = PartKind::Case(c.clone(), holds, x.clone());
         let part = self.part(goal, kind, want.clone(), Some((x.clone(), is(c, holds))));
-        Some(match self.logic.decide(&want, c, holds) {
-            Some(r) => self.rewritten(part, condition(c, holds, var(&x)), r),
+        let known = condition(c, holds, var(&x));
+        Some(match self.logic.decide(&want, &known) {
+            Some(r) => self.rewritten(part, known, r),
             None => part,
         })
     }
@@ -1317,8 +1317,8 @@ fn condition(c: &Tm, value: bool, proof: Tm) -> Equation {
 /// `fact` after the rewrite `r` of what it says by `e`.
 fn moved(fact: Fact, e: &Equation, r: term::Rewrite) -> Fact {
     Fact {
-        says: r.result,
-        proof: forward(&e.ty, &e.left, &e.right, &e.proof, r.motive, fact.proof),
+        says: r.result.clone(),
+        proof: r.forward(e, fact.proof),
     }
 }
 

@@ -3720,17 +3720,17 @@ impl Types<'_> {
             let Some(def) = self.definition(path) else {
                 return unsupported(e.node, "a logic fn here whose definition does not lower");
             };
-            if def.elided {
+            // as for `unfold!`: a fn with a measure has its equation once
+            // its proofs are found
+            let equation = if def.fuel.is_some() {
+                Some(super::fuel::unfold_name(path))
+            } else if def.elided {
                 return unsupported(e.node, "a logic fn here without a body");
-            }
-            if !def.holes.is_empty() {
+            } else if !def.holes.is_empty() {
                 return unsupported(e.node, "a logic fn here whose body has proofs to find");
-            }
-            let equation = match &def.fuel {
-                Some(_) => Some(super::fuel::unfold_name(path)),
-                None => def
-                    .opaque
-                    .then(|| proverb_core::proof_kernel::unfold::equation_name(path)),
+            } else {
+                def.opaque
+                    .then(|| proverb_core::proof_kernel::unfold::equation_name(path))
             };
             s.given.push(name(
                 path,

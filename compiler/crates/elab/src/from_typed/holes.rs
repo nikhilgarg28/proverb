@@ -57,6 +57,23 @@ pub(super) fn as_written(t: &c::TmTree) -> Option<(u32, &c::TmTree, &c::TmTree)>
     }
 }
 
+/// The names of the constants in the requests of `t`'s holes: what their
+/// strategies name and run.
+pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![t];
+    while let Some(t) = todo.pop() {
+        match as_written(t) {
+            Some((_, goal, hole)) => {
+                out.extend(constants(hole));
+                todo.push(goal);
+            }
+            None => parts(t, &mut todo),
+        }
+    }
+    out
+}
+
 /// `hole` under the id `id`, with the same request.
 pub(super) fn renumbered(hole: &c::TmTree, id: u32) -> c::TmTree {
     match hole {
@@ -468,27 +485,30 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
     let mut out = std::collections::BTreeSet::new();
     let mut todo = vec![t];
     while let Some(t) = todo.pop() {
-        match t {
-            c::TmTree::Const { name, .. } => {
-                out.insert(name.as_str());
-            }
-            c::TmTree::App { f, a } => todo.extend([&**f, &**a]),
-            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-                todo.extend([&**domain, &**body])
-            }
-            c::TmTree::LetE { ty, value, body } => todo.extend([&**ty, &**value, &**body]),
-            c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => todo.push(t),
-            c::TmTree::SetField { t, v, .. } => todo.extend([&**t, &**v]),
-            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
-                todo.extend(values)
-            }
-            c::TmTree::Cases { t, r, arms, .. } => {
-                todo.extend([&**t, &**r]);
-                todo.extend(arms);
-            }
-            c::TmTree::Model { t, r } => todo.extend([&**t, &**r]),
-            _ => {}
+        if let c::TmTree::Const { name, .. } = t {
+            out.insert(name.as_str());
         }
+        parts(t, &mut todo);
     }
     out
+}
+
+/// Push the terms directly in `t`.
+fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
+    match t {
+        c::TmTree::App { f, a } => out.extend([&**f, &**a]),
+        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+            out.extend([&**domain, &**body])
+        }
+        c::TmTree::LetE { ty, value, body } => out.extend([&**ty, &**value, &**body]),
+        c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => out.push(t),
+        c::TmTree::SetField { t, v, .. } => out.extend([&**t, &**v]),
+        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => out.extend(values),
+        c::TmTree::Cases { t, r, arms, .. } => {
+            out.extend([&**t, &**r]);
+            out.extend(arms);
+        }
+        c::TmTree::Model { t, r } => out.extend([&**t, &**r]),
+        _ => {}
+    }
 }
