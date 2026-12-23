@@ -5977,6 +5977,9 @@ struct Body<'a> {
     /// which mode: a later call's lookup leaves them as the hold left
     /// them until it is released (`fn.contract.find.choice`).
     hold_entries: BTreeMap<String, Vec<(t::LocalId, t::Mode)>>,
+    /// The locals each hold keeps for itself, a part or the whole: logic
+    /// cannot read them until it is released.
+    exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
     lent: Vec<(t::LocalId, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
@@ -6440,6 +6443,7 @@ impl<'a> Body<'a> {
             alias_holds: vec![],
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
+            exclusive: BTreeMap::new(),
             lent: vec![],
             exits: BTreeMap::new(),
             tuples: BTreeSet::new(),
@@ -6777,6 +6781,11 @@ impl<'a> Body<'a> {
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
+        let kept = args.iter().filter_map(|a| match a {
+            c::Arg::Mut { p } => root(p).map(String::from),
+            _ => None,
+        });
+        self.exclusive.insert(x.clone(), kept.collect());
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -10444,6 +10453,14 @@ impl<'a> Body<'a> {
                 end,
                 proof,
             } => {
+                // `s[..]` of a slice is `s`
+                if start.is_none()
+                    && end.is_none()
+                    && proof.is_none()
+                    && matches!(self.tys.d.ty(base.ty), t::Ty::Slice(_))
+                {
+                    return self.place(base);
+                }
                 let width = self.tys.env.pointer_width;
                 let constant = |n: u64| c::Operand::Const {
                     c: c::Const::Int {
@@ -10527,6 +10544,7 @@ impl<'a> Body<'a> {
                     }
                     _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
+                let proof = self.range_length(base, &p, [&lo, &hi], proof);
                 Ok(c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
@@ -10660,6 +10678,98 @@ impl<'a> Body<'a> {
         };
         self.tys
             .call_target(self.st, node, path, types, indices, selected)
+    }
+
+    /// The length of the range `p[lo..hi]` as facts of the rest of the
+    /// block, where `p` is a path logic follows: its bounds `$range`, which
+    /// `proof` shows, and `len(p[lo..hi]) + lo = hi`, stated of the list
+    /// Core gives the range as its content (`core.check.element`). Returns
+    /// the proof for the range itself, so its bounds are found once. There
+    /// are no such facts where `p`'s local cannot be read now, since
+    /// another part of it is moved or held.
+    fn range_length(
+        &mut self,
+        base: &t::Expr,
+        p: &c::Place,
+        ends: [&c::Operand; 2],
+        proof: c::Tm,
+    ) -> c::Tm {
+        use c::tree as tr;
+        if !root(p).is_some_and(|x| self.readable(x)) {
+            return proof;
+        }
+        let width = self.tys.env.pointer_width;
+        let (elem, len) = match self.tys.d.ty(base.ty) {
+            t::Ty::Array { elem, len } => (*elem, Some(logic::len_tm(len, width))),
+            t::Ty::Slice(elem) => (*elem, None),
+            _ => return proof,
+        };
+        let Ok(elem) = self.tys.snapshot_type(base.node, elem) else {
+            return proof;
+        };
+        let (Some(at), Some(lo), Some(hi)) = (
+            self.place_snapshot(p),
+            self.integer_snapshot(ends[0]),
+            self.integer_snapshot(ends[1]),
+        ) else {
+            return proof;
+        };
+        let [lo, hi] = [lo, hi].map(|n| tr::int_model_of(width, false, n));
+        let nat = || tr::c("Nat", &[]);
+        // the content of `p`, its length, and that it has that length
+        let (list, len, fits) = match len {
+            Some(n) => {
+                let fits = arrays::snd(&elem, &n, &at);
+                (tr::array_list(elem.clone(), n.clone(), at), n, fits)
+            }
+            None => {
+                let list = tr::slice_list(width, elem.clone(), at);
+                let len = tr::list_len(elem.clone(), list.clone());
+                let same = tr::apps(tr::c("Eq.refl", &[1]), [nat(), len.clone()]);
+                (list, len, same)
+            }
+        };
+        let bounds = self.fresh("range");
+        let goal = tr::and_prop(
+            tr::nat_le(lo.clone(), hi.clone()),
+            tr::nat_le(hi.clone(), len.clone()),
+        );
+        let given = tr::tree(self.st, proof);
+        self.known(bounds.clone(), &goal, &given);
+        let taken = tr::apps(
+            tr::c("List.take", &[]),
+            [elem.clone(), hi.clone(), list.clone()],
+        );
+        let range = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo.clone(), taken]);
+        let length = tr::nat_op("Nat.add", tr::list_len(elem.clone(), range), lo.clone());
+        let by = tr::apps(
+            tr::c("List.length_range", &[]),
+            [elem, list, lo, hi.clone(), len, tr::var(&bounds), fits],
+        );
+        let x = self.fresh("range");
+        self.known(x, &tr::eq(nat(), length, hi), &by);
+        self.id(&tr::var(&bounds))
+    }
+
+    /// Whether logic can read the local `x` now: it is whole, and no hold
+    /// in force keeps a part of it (`logic.capture`).
+    fn readable(&self, x: &str) -> bool {
+        self.seg.flow.whole.contains(x)
+            && self
+                .alias_holds
+                .iter()
+                .map(|(_, h)| h)
+                .chain(&self.holds)
+                .filter_map(|h| self.exclusive.get(h))
+                .all(|kept| kept.iter().all(|y| y != x))
+    }
+
+    /// [`Self::let_fact`], ending with the block it stands in.
+    fn known(&mut self, x: String, prop: &c::TmTree, value: &c::TmTree) {
+        if self.level > 0 {
+            self.scoped_facts.push((x.clone(), self.level));
+        }
+        self.let_fact(x, prop, value);
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {
@@ -12940,10 +13050,11 @@ impl<'a> Body<'a> {
     fn hold_place(&mut self, place: c::Place, exclusive: bool) -> String {
         // Releasing an exclusive path writes its final snapshot back to
         // the parent, even on a link that fails before the first write.
+        let x = self.fresh(&HELD[1..]);
         if exclusive && let Some(parent) = root(&place) {
             self.wrote(parent.to_string());
+            self.exclusive.insert(x.clone(), vec![parent.to_string()]);
         }
-        let x = self.fresh(&HELD[1..]);
         self.push(Frame::Hold {
             x: x.clone(),
             exclusive,

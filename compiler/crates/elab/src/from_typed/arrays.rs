@@ -202,7 +202,8 @@ fn mapped_fn(cons: &c::TmTree) -> Option<c::TmTree> {
 }
 
 /// `PSigma.snd`: an array snapshot's proof that its list has its length.
-fn snd(e: &c::TmTree, n: &c::TmTree, x: &c::TmTree) -> c::TmTree {
+/// The proof an array's snapshot `x` holds: its list has `n` elements.
+pub(super) fn snd(e: &c::TmTree, n: &c::TmTree, x: &c::TmTree) -> c::TmTree {
     t_::apps(
         t_::c("PSigma.snd", &[1, 0]),
         [
