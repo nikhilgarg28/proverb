@@ -119,23 +119,24 @@ theorem same_bool_decides (a b : Bool) : Decides (same a b) (a = b) :=
     (split (fun b => Decides (same true b) (true = b))
       (fails _ _ (fun h => differ False (symm _ _ h)) rfl) (holds _ _ rfl rfl) b) a
 
-/-- `a ^ b` is the negation of `a === b`, and `a == b` is `!(a ^ b)`. -/
-theorem xor_eq (a b : Bool) : And (not (same a b) = xor a b) (same a b = not (xor a b)) :=
-  split (fun a => And (not (same a b) = xor a b) (same a b = not (xor a b)))
-    (split (fun b => And (not (same false b) = xor false b) (same false b = not (xor false b)))
-      (And.intro rfl rfl) (And.intro rfl rfl) b)
-    (split (fun b => And (not (same true b) = xor true b) (same true b = not (xor true b)))
-      (And.intro rfl rfl) (And.intro rfl rfl) b) a
+/-- What holds of `a === b` and `a ^ b` together: one is `true` and the
+other `false`. -/
+theorem same_or_xor (m : Bool → Bool → Prop) (alike : m true false) (apart : m false true)
+    (a b : Bool) : m (same a b) (xor a b) :=
+  split (fun a => m (same a b) (xor a b))
+    (split (fun b => m (same false b) (xor false b)) alike apart b)
+    (split (fun b => m (same true b) (xor true b)) apart alike b) a
 
 /-- `a ^ b` from a decision of `a === b`. -/
 theorem xor_decides (a b : Bool) (p : Prop) (h : Decides (same a b) p) :
     Decides (xor a b) (p → False) :=
-  Eq.rec (motive := fun x _ => Decides x (p → False)) (not_decides _ p h) (And.left (xor_eq a b))
+  same_or_xor (fun s x => Decides s p → Decides x (p → False)) (not_decides true p)
+    (not_decides false p) a b h
 
 /-- `!(a ^ b)` from a decision of `a === b`. -/
 theorem not_xor_decides (a b : Bool) (p : Prop) (h : Decides (same a b) p) :
     Decides (not (xor a b)) p :=
-  Eq.rec (motive := fun x _ => Decides x p) h (And.right (xor_eq a b))
+  same_or_xor (fun s x => Decides s p → Decides (not x) p) (fun h => h) (fun h => h) a b h
 
 /-- The decision of what `true` and `false` say as propositions. -/
 theorem true_decides : Decides true True := holds _ _ True.intro rfl
@@ -175,32 +176,46 @@ noncomputable def or_else (a : Bool) (b : a = false → Bool) : Bool :=
 noncomputable def implies_then (a : Bool) (b : a = true → Bool) : Bool :=
   Bool.rec (motive := fun x => a = x → Bool) (fun _ => true) b a rfl
 
+/-- `and_then` (`d` is `false`) and `implies_then` (`d` is `true`) in the two
+cases of `a`. -/
+theorem then_cases (d a : Bool) (b : a = true → Bool) (m : Bool → Prop)
+    (no : a = false → m d) (yes : (e : a = true) → m (b e)) :
+    m (Bool.rec (motive := fun x => a = x → Bool) (fun _ => d) b a rfl) :=
+  Bool.rec (motive := fun x => (e : a = x) →
+    m (Bool.rec (motive := fun y => a = y → Bool) (fun _ => d) b x e)) no yes a rfl
+
+/-- `or_else` in the two cases of `a`. -/
+theorem else_cases (a : Bool) (b : a = false → Bool) (m : Bool → Prop)
+    (no : (e : a = false) → m (b e)) (yes : a = true → m true) : m (or_else a b) :=
+  Bool.rec (motive := fun x => (e : a = x) →
+    m (Bool.rec (motive := fun y => a = y → Bool) b (fun _ => true) x e)) no yes a rfl
+
 theorem and_then_decides (a : Bool) (b : a = true → Bool) (p : Prop) (q : p → Prop)
     (ha : Decides a p) (hb : (h : a = true) → (x : p) → Decides (b h) (q x)) :
-    Decides (and_then a b) (And p ((x : p) → q x)) := by
-  cases a
-  · exact fails _ _ (fun h => differ False (complete _ _ ha (And.left h))) rfl
-  · have x : p := sound _ _ ha rfl
-    exact either (b rfl) (q x) _ (hb rfl x) (fun y e => holds _ _ (And.intro x (fun _ => y)) e)
-      (fun y e => fails _ _ (fun h => y (And.right h x)) e)
+    Decides (and_then a b) (And p ((x : p) → q x)) :=
+  then_cases false a b (fun d => Decides d (And p ((x : p) → q x)))
+    (fun f => fails _ _ (fun h => refute a p ha f (And.left h)) rfl)
+    (fun t => (fun x => either (b t) (q x) _ (hb t x)
+      (fun y e => holds _ _ (And.intro x (fun _ => y)) e)
+      (fun y e => fails _ _ (fun h => y (And.right h x)) e)) (sound a p ha t))
 
 theorem or_else_decides (a : Bool) (b : a = false → Bool) (p : Prop) (q : (p → False) → Prop)
     (ha : Decides a p) (hb : (h : a = false) → (x : p → False) → Decides (b h) (q x)) :
-    Decides (or_else a b) (Or p ((x : p → False) → q x)) := by
-  cases a
-  · have x : p → False := refute _ _ ha rfl
-    exact either (b rfl) (q x) _ (hb rfl x) (fun y e => holds _ _ (Or.inr (fun _ => y)) e)
-      (fun y e => fails _ _ (fun h => Or.elim h x (fun h => y (h x))) e)
-  · exact holds _ _ (Or.inl (sound _ _ ha rfl)) rfl
+    Decides (or_else a b) (Or p ((x : p → False) → q x)) :=
+  else_cases a b (fun d => Decides d (Or p ((x : p → False) → q x)))
+    (fun f => (fun x => either (b f) (q x) _ (hb f x)
+      (fun y e => holds _ _ (Or.inr (fun _ => y)) e)
+      (fun y e => fails _ _ (fun h => Or.elim h x (fun h => y (h x))) e)) (refute a p ha f))
+    (fun t => holds _ _ (Or.inl (sound a p ha t)) rfl)
 
 theorem implies_then_decides (a : Bool) (b : a = true → Bool) (p : Prop) (q : p → Prop)
     (ha : Decides a p) (hb : (h : a = true) → (x : p) → Decides (b h) (q x)) :
-    Decides (implies_then a b) ((x : p) → q x) := by
-  cases a
-  · exact holds _ _ (fun x => differ _ (complete _ _ ha x)) rfl
-  · have x : p := sound _ _ ha rfl
-    exact either (b rfl) (q x) _ (hb rfl x) (fun y e => holds _ _ (fun _ => y) e)
-      (fun y e => fails _ _ (fun h => y (h x)) e)
+    Decides (implies_then a b) ((x : p) → q x) :=
+  then_cases true a b (fun d => Decides d ((x : p) → q x))
+    (fun f => holds _ _ (fun x => (refute a p ha f x).elim) rfl)
+    (fun t => (fun x => either (b t) (q x) _ (hb t x)
+      (fun y e => holds _ _ (fun _ => y) e)
+      (fun y e => fails _ _ (fun h => y (h x)) e)) (sound a p ha t))
 
 /-! ## A bounded `forall` -/
 
@@ -208,12 +223,13 @@ theorem implies_then_decides (a : Bool) (b : a = true → Bool) (p : Prop) (q : 
 noncomputable def all_below (n : Nat) (d : Nat → Bool) : Bool :=
   Nat.rec (motive := fun _ => Bool) true (fun i r => and r (d i)) n
 
-theorem symm_nat (a b : Nat) (h : a = b) : b = a :=
-  Eq.rec (motive := fun x _ => x = a) (Eq.refl a) h
-
-theorem succ_injective (a b : Nat) (h : Nat.succ a = Nat.succ b) : a = b :=
-  Eq.rec (motive := fun x _ => a = Nat.rec (motive := fun _ => Nat) 0 (fun k _ => k) x)
-    (Eq.refl a) h
+/-- `r` where `i < n` and where not. -/
+theorem below_or (r : Prop) (i n : Nat) (yes : Nat.le (Nat.succ i) n → r)
+    (no : (Nat.le (Nat.succ i) n → False) → r) : r :=
+  split (fun x => Nat.ble (Nat.succ i) n = x → r)
+    (fun e => no (fun h => NatLemmas.not_succ_le_self' n
+      (NatLemmas.le_trans _ _ _ (NatLemmas.ble_false_lt _ _ e) h)))
+    (fun e => yes (NatLemmas.ble_true_le _ _ e)) (Nat.ble (Nat.succ i) n) rfl
 
 theorem all_below_first (n : Nat) (d : Nat → Bool) (q : Nat → Prop)
     (h : (i : Nat) → Decides (d i) (q i)) :
@@ -225,22 +241,10 @@ theorem all_below_first (n : Nat) (d : Nat → Bool) (q : Nat → Prop)
     · exact fun x => fails _ _ (fun h => x (fun i hi => h i (Nat.le.step hi))) rfl
     · refine fun x => either (d n) (q n) _ (h n) (fun y e => holds _ _ ?_ e)
         (fun y e => fails _ _ (fun h => y (h n (Nat.le.refl))) e)
-      exact fun i hi => Nat.le.rec (motive := fun m _ => m = Nat.succ n → q i)
-        (fun e => Eq.rec (motive := fun x _ => q x) y (symm_nat _ _ (succ_injective _ _ e)))
-        (fun g _ e => x i (Eq.rec (motive := fun x _ => Nat.le (Nat.succ i) x) g
-          (succ_injective _ _ e))) hi rfl
-
-/-- `r` where `i < n` and where not. -/
-theorem below_or (r : Prop) (i n : Nat) (yes : Nat.le (Nat.succ i) n → r)
-    (no : (Nat.le (Nat.succ i) n → False) → r) : r := by
-  induction n generalizing i with
-  | zero => exact no (NatLemmas.not_succ_le_zero' i)
-  | succ n ih =>
-    cases i with
-    | zero => exact yes (NatLemmas.succ_le_succ' 0 n (NatLemmas.zero_le' n))
-    | succ i =>
-      exact ih i (fun h => yes (NatLemmas.succ_le_succ' _ _ h))
-        (fun h => no (fun g => h (NatLemmas.le_of_succ_le_succ' _ _ g)))
+      -- below `n` it is known already, and otherwise `i` is `n`
+      exact fun i hi => below_or (q i) i n (x i) (fun no => Eq.rec (motive := fun x _ => q x) y
+        (NatLemmas.le_antisymm' n i (NatLemmas.le_of_not_lt n i no)
+          (NatLemmas.le_of_succ_le_succ' i n hi)))
 
 /-- `forall i: Nat. q i`, where `q` holds at every `i` that is not below `n`. -/
 theorem all_below_decides (n : Nat) (d : Nat → Bool) (q : Nat → Prop)
@@ -261,11 +265,12 @@ theorem all_below_decides (n : Nat) (d : Nat → Bool) (q : Nat → Prop)
   "Bool.same", same;
   "Bool.not.decides", not_decides; "Bool.and.decides", and_decides; "Bool.or.decides", or_decides;
   "Bool.implies.decides", implies_decides; "Bool.same.decides", same_decides;
-  "Bool.same_bool.decides", same_bool_decides; "Bool.xor.eq", xor_eq;
+  "Bool.same_bool.decides", same_bool_decides; "Bool.xor.cases", same_or_xor;
   "Bool.xor.decides", xor_decides; "Bool.not_xor.decides", not_xor_decides;
   "Bool.true.decides", true_decides; "Bool.false.decides", false_decides;
   "Bool.decides.along", along; "Bool.decides.alike", alike;
   "Bool.and_then", and_then; "Bool.or_else", or_else; "Bool.implies_then", implies_then;
+  "Bool.then.cases", then_cases; "Bool.else.cases", else_cases;
   "Bool.and_then.decides", and_then_decides; "Bool.or_else.decides", or_else_decides;
   "Bool.implies_then.decides", implies_then_decides;
   "Nat.all_below", all_below; "Nat.all_below.decides", all_below_decides]
