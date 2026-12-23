@@ -679,8 +679,7 @@ is over the model type or the layout of `T`. Where the implementation is
 used, each is that of the type `T` stands for (`core.check.trait`), as for a
 `Ref<T>`, whose snapshot type holds `T`'s model type. -/
 def paramVarCases : List TraitCase :=
-  let u8 : Ty := .int 8 false false
-  let at_ : Ty := .tuple [.bool, u8]
+  let at_ (T : Ty) : Ty := .tuple [.bool, T]
   let strictPair (image : KTm) : Impl :=
     { typeParams := [{ name := "T" }, { name := "I", bounds := [{ trait := "Flag", bindings := [("Out", .logical (.ty image))] }] }]
       ty := .tuple [.param "I", .param "T"], trait := "Strict", witness := star }
@@ -690,24 +689,24 @@ def paramVarCases : List TraitCase :=
   let own : Sig :=
     { typeParams := [{ name := "U", bounds := ["Strict"] }], params := [], ret := .owned .bool }
   let max := 2 ^ 63 - 1
-  -- the layout of an integer of `2 ^ n` bytes
-  let bytes (n : Nat) : KTm := apps (c "Layout.scalar") [.nat max, .nat n]
+  -- the layout of a pointer of `2 ^ n` bytes
+  let pointer (n : Nat) : KTm := apps (c "Layout.pointer") [.nat max, .nat n]
   -- a type that names a layout
   let size (l : KTm) : KTm := .pi (eq (layoutType max) l l) (c "Nat")
-  let base (image out : KTm) : TraitCase :=
+  let base (T : Ty) (image out : KTm) : TraitCase :=
     { name := "", traits := [strictTrait []], impls := [boolFlag out, strictPair image]
       fns := [("bool_get", { params := [("x", .shr, .bool)], ret := .owned .bool }), ("own", own)]
       bodies := [("bool_get", retBool true), ("own", retBool true)]
-      sig := callerSig, body := ownCall at_, expect := "ok" }
+      sig := callerSig, body := ownCall (at_ T), expect := "ok" }
   let model : KTm := .var (modelName "T")
   let layout : KTm := size (.var (layoutName "T"))
-  [ { base model (c "Nat") with name := "a parameter's model type, in the bound of another of an implementation" },
-    { base model boolTy with
+  [ { base (.int 8 false false) model (c "Nat") with name := "a parameter's model type, in the bound of another of an implementation" },
+    { base (.int 8 false false) model boolTy with
         name := "a parameter's model type, in the bound of another of an implementation, where it is another type"
         expect := "core.check.trait" },
-    { base layout (size (bytes 0)) with
+    { base (.ptr .bool) layout (size (pointer 3)) with
         name := "a parameter's layout, in the bound of another of an implementation" },
-    { base layout (size (bytes 1)) with
+    { base (.ptr .bool) layout (size (pointer 2)) with
         name := "a parameter's layout, in the bound of another of an implementation, where it is another layout"
         expect := "core.check.trait" } ]
 

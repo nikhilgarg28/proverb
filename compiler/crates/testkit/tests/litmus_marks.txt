@@ -687,7 +687,7 @@ ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
 ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
-ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: not yet: a call whose implementations the compiler could not find
+ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
