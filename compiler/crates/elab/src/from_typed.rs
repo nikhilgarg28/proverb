@@ -41,6 +41,7 @@ fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
 }
 mod fuel;
 mod holes;
+mod kept;
 mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
@@ -1339,7 +1340,7 @@ impl<'a> DeclarationIndex<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
     pub ty: c::TmTree,
-    pub value: c::TmTree,
+    pub value: kept::Kept,
     pub holes: Vec<holes::Hole>,
     #[serde(skip)]
     proof_sites: ProofSites,

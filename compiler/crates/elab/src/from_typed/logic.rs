@@ -3037,7 +3037,7 @@ impl PartialWitness<'_, '_> {
             return unsupported(self.node, "a helper requiring the complete trait witness");
         }
         let mut ty = def.ty.clone();
-        let mut value = def.value.clone();
+        let mut value = (*def.value).clone();
         for arg in args {
             let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
                 return unsupported(self.node, "a helper with an incomplete generic application");
@@ -5157,7 +5157,7 @@ impl Types<'_> {
                 value,
                 elided: true,
                 ..
-            }) => value.clone(),
+            }) => (**value).clone(),
             _ => t_::c(path, &[]),
         }
     }
@@ -6681,7 +6681,7 @@ impl Types<'_> {
             proof_sites,
             adapter,
             ty,
-            value,
+            value: value.into(),
             holes,
             fuel,
             elided: with_body && f.body.is_none(),
