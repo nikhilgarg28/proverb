@@ -8920,7 +8920,7 @@ use foundation::perm::Fungible;
 pub struct Context {}
 
 impl Fungible for Context {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 fn shared() needs(&Context) {}

@@ -60,7 +60,7 @@ pub trait Allocator: Fungible {
 pub struct System {}
 
 impl Fungible for System {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
 impl Allocator for System {
@@ -84,7 +84,7 @@ impl Allocator for System {
 pub struct Global {}
 
 impl Fungible for Global {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
 impl Allocator for Global {

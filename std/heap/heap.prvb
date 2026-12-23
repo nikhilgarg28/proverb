@@ -37,7 +37,7 @@ pub struct Heap {
 }
 
 impl Fungible for Heap {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
 // How a block's bytes are used: not yet (`Raw`), or as `count` cells of

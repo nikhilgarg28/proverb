@@ -8,11 +8,11 @@ use foundation::logical::{Nat, Snap};
 
 #[attr(Lang { item: "fungible" })]
 pub trait Fungible {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
 impl Fungible for () {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
@@ -54,7 +54,7 @@ pub struct Share<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
 }
 
 impl<C: ?Discard + Charter, asset: Asset<C>, stake: C> Fungible for Share<C, asset, stake> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }

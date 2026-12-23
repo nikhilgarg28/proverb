@@ -7,7 +7,7 @@ struct AllocId {
 }
 
 impl Fungible for System {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
@@ -34,7 +34,7 @@ impl Allocator for System {
 }
 
 impl Fungible for Global {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
