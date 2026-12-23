@@ -5898,7 +5898,6 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
-            after: None,
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1 },
@@ -5911,6 +5910,7 @@ mod comparison_tests {
                     },
                 })
                 .into(),
+            after: None,
         });
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, &program);

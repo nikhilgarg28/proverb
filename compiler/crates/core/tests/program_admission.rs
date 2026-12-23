@@ -953,7 +953,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
     let no_type = define("carrier", term("Bool"), "Bool.true");
     let last = define("last", term("Bool"), "Bool.true");
     let other = define("last", term("Bool"), "Bool.false");
-    let at = c::prelude().definitions.len() as u32 + 1;
+    let before = c::prelude().definitions.len() + 1;
     let program = |defs: [&Definition; 2]| {
         let mut p = local.clone();
         p.definitions.extend(defs.into_iter().cloned());
@@ -963,7 +963,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
             levels: vec![],
         };
         p.inductives.push(Inductive {
-            after: Some(at),
+            after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,
             r#type: sort.clone(),
@@ -987,7 +987,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
     session
         .check(&mut st, &program([&carrier, &other]), 2)
         .unwrap();
-    assert_eq!(session.definition_reuse(), (at as usize, 1));
+    assert_eq!(session.definition_reuse(), (before, 1));
     assert_eq!(session.check(&mut st, &bad, 2).unwrap_err(), expected);
 
     let logic = c::kernel::Admission::new_after(&mut st, &good, c::prelude()).logic();

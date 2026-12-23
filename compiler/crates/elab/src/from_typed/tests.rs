@@ -3139,7 +3139,6 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
-                after: None,
                 name: "app::Credits".into(),
                 params: 0,
                 r#type: s1(),
@@ -3147,9 +3146,9 @@ fn logical_types_are_inductive_types() {
                     name: "app::Credits.mk".into(),
                     r#type: pi(ty("Nat"), ty("app::Credits")),
                 }],
+                after: None,
             },
             Inductive {
-                after: None,
                 name: "app::Opt".into(),
                 params: 1,
                 r#type: pi(s1(), s1()),
@@ -3163,6 +3162,7 @@ fn logical_types_are_inductive_types() {
                         r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
                     },
                 ],
+                after: None,
             },
         ]
     );

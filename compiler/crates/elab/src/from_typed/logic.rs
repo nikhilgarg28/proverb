@@ -3313,11 +3313,11 @@ impl Types<'_> {
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
-            after: None,
             name: name.to_string(),
             params: params.len() as u32,
             r#type: over_params(Term::Sort { level }),
             ctors,
+            after: None,
         })
     }
 }

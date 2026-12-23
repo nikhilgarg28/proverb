@@ -23,6 +23,7 @@ use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive
 use crate::runtime_model;
 use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// How a field type refers to the preceding fields of its record.
@@ -1199,6 +1200,29 @@ pub struct Unadmitted {
     pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
+impl Unadmitted {
+    fn definition(
+        name: &str,
+        why: String,
+        binding: Option<crate::proof_kernel::FailedBinding>,
+    ) -> Self {
+        Self {
+            decl: name.into(),
+            why: format!("`{name}` is not admitted: {why}"),
+            binding,
+        }
+    }
+
+    /// An inductive declaration: a logical type or a declared proposition.
+    fn inductive(why: String) -> Self {
+        Self {
+            decl: String::new(),
+            why: format!("the logical types are not admitted: {why}"),
+            binding: None,
+        }
+    }
+}
+
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
@@ -1210,11 +1234,8 @@ fn admit_definition(
     } else {
         env.admit_located(d.clone(), &mut binding)
     };
-    result.map_err(|e| Unadmitted {
-        decl: d.name.clone(),
-        why: format!("`{}` is not admitted: {e}", d.name),
-        binding,
-    })
+    result.map_err(|e| Unadmitted::definition(&d.name, e, binding))?;
+    env.admit_following().map_err(Unadmitted::inductive)
 }
 
 /// The kernel environment of a program's inductive types and definitions,
@@ -1229,7 +1250,30 @@ pub(super) fn admit_prefix(
     program: &Program,
     count: usize,
 ) -> Result<(), Unadmitted> {
-    admit_first(st, program, count, 0, false).map(|_| ())
+    let mut env = declared(st, program, &BTreeSet::new())?;
+    env.with_store(st, |env| {
+        for d in program.definitions.iter().take(count) {
+            admit_definition(env, d, false)?;
+        }
+        Ok(())
+    })
+}
+
+/// The environment of a program's inductive types but the `waiting` ones,
+/// with no definitions.
+fn declared(
+    st: &mut Store,
+    program: &Program,
+    waiting: &BTreeSet<String>,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    let inductives = program
+        .inductives
+        .iter()
+        .filter(|i| !waiting.contains(&i.name));
+    let mut env = CheckedLogicEnv::with_inductives_in(st, inductives, vec![])
+        .map_err(Unadmitted::inductive)?;
+    env.reserve(program.reserved.iter());
+    Ok(env)
 }
 
 /// Admit all definitions after the checked prefix.
@@ -1238,53 +1282,27 @@ fn admit_after(
     program: &Program,
     prefix_len: usize,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit_first(st, program, program.definitions.len(), prefix_len, false)
+    admit_except(st, program, prefix_len, &BTreeSet::new())
 }
 
-/// Admit the program's logical declarations in order through its first
-/// `count` definitions, of which `checked` are a library's. `partial`, for
-/// elaboration's search, leaves out the inductives admitted after more
-/// definitions than the program has yet: elaboration admits them as it
-/// admits the definitions they name ([`Admission::admit_inductive`]).
-fn admit_first(
+/// [`admit_after`] without the inductive types `waiting` names, for
+/// elaboration's search: each waits for definitions the program does not
+/// have yet ([`Admission::admit_inductive`]).
+fn admit_except(
     st: &mut Store,
     program: &Program,
-    count: usize,
-    checked: usize,
-    partial: bool,
+    prefix_len: usize,
+    waiting: &BTreeSet<String>,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    use crate::proof_kernel::{in_admission_order, inductives_at};
-    let types = |e: String| Unadmitted {
-        decl: String::new(),
-        why: format!("the logical types are not admitted: {e}"),
-        binding: None,
-    };
-    let inductives: Vec<_> = program.inductives.iter().cloned().collect();
-    let n = program.definitions.len();
-    if !partial && !in_admission_order(&inductives, n) {
-        return Err(types(
-            "one is admitted after more definitions than there are".into(),
-        ));
-    }
-    let mut env = CheckedLogicEnv::with_inductives_in(st, inductives_at(&inductives, 0), vec![])
-        .map_err(types)?;
-    env.reserve(program.reserved.iter());
+    let mut env = declared(st, program, waiting)?;
     env.with_store(st, |env| {
-        for (index, d) in program.definitions.iter().take(count).enumerate() {
-            if index > 0 {
-                for i in inductives_at(&inductives, index) {
-                    env.admit_inductive(i.clone()).map_err(types)?;
-                }
-            }
-            admit_definition(env, d, index < checked)?;
-        }
-        if n > 0 && count == n {
-            for i in inductives_at(&inductives, n) {
-                env.admit_inductive(i.clone()).map_err(types)?;
-            }
+        for (index, d) in program.definitions.iter().enumerate() {
+            admit_definition(env, d, index < prefix_len)?;
         }
         Ok::<(), Unadmitted>(())
     })?;
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
     Ok(env)
 }
 
@@ -2763,6 +2781,17 @@ impl<'p> Admission<'p> {
     /// Elaboration's search environment. Only the exact logical
     /// declarations of its base can be taken as already checked.
     pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Self {
+        Self::new_waiting(st, program, base, &BTreeSet::new())
+    }
+
+    /// [`Self::new_after`], where the inductive types `waiting` names are
+    /// admitted later ([`Self::admit_inductive`]).
+    pub fn new_waiting(
+        st: &mut Store,
+        program: &'p Program,
+        base: &Program,
+        waiting: &BTreeSet<String>,
+    ) -> Self {
         let prefix_len = if program.definitions.starts_with(&base.definitions)
             && program.inductives.starts_with(&base.inductives)
             && program.reserved.starts_with(&base.reserved)
@@ -2773,22 +2802,17 @@ impl<'p> Admission<'p> {
         };
         Self(Kernel::from_admission(
             program,
-            admit_first(st, program, program.definitions.len(), prefix_len, true),
+            admit_except(st, program, prefix_len, waiting),
             Functions::new(program),
         ))
     }
 
-    /// Admit one more inductive type, once the definitions it names are:
-    /// one admitted after more definitions than the program has
-    /// (`core.syntax.decls`).
+    /// Admit an inductive type that waited, once the definitions it names
+    /// are admitted (`core.syntax.decls`).
     pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
         self.0
             .with_env(st, |env| env.admit_inductive(i))
-            .map_err(|e| Unadmitted {
-                decl: String::new(),
-                why: format!("the logical types are not admitted: {e}"),
-                binding: None,
-            })
+            .map_err(Unadmitted::inductive)
     }
 
     /// Admit one more definition after the program's own: elaboration
@@ -2805,15 +2829,10 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
-        let name = d.name.clone();
-        let mut binding = None;
-        self.0
-            .with_env(st, |env| env.admit_located(d, &mut binding))
-            .map_err(|e| Unadmitted {
-                why: format!("`{name}` is not admitted: {e}"),
-                decl: name,
-                binding,
-            })
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| admit_definition(env, &d, false)),
+            Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
+        }
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2849,19 +2868,16 @@ impl<'p> Kernel<'p> {
             count: library.map_or(0, |l| l.prefix.definitions.len()),
             ..Default::default()
         };
-        let revised = retained.and_then(|(logic, count)| {
-            logic.revise(st, count, program.definitions.iter().skip(count))
-        });
-        let env = match (revised, library) {
-            (Some(revised), _) => revised
+        let env = match (retained, library) {
+            (Some((logic, count)), _) => logic
+                .revise(st, count, program.definitions.iter().skip(count))
                 .map(|(env, result)| {
                     reused = result;
                     env
                 })
-                .map_err(|(name, why, binding)| Unadmitted {
-                    decl: name.into(),
-                    why: format!("`{name}` is not admitted: {why}"),
-                    binding,
+                .map_err(|e| match e.definition {
+                    Some(name) => Unadmitted::definition(name, e.why, e.binding),
+                    None => Unadmitted::inductive(e.why),
                 }),
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),

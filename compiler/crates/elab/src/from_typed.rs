@@ -3819,7 +3819,7 @@ pub(crate) fn elaborate_program_over(
         mem::take(p.inductives.make_mut()),
         mem::take(p.definitions.make_mut()),
         &late,
-        base.definitions.len(),
+        base,
     );
     p.inductives = inductives.into();
     p.definitions = definitions.into();
@@ -4128,12 +4128,12 @@ fn late_inductives(p: &c::Program, pending: &[Pending], library: &c::Program) ->
 /// (`core.syntax.decls`): the inductive types that name no definition
 /// first, then the definitions in dependency order, each `late` type as
 /// soon as what it names is admitted, after the definitions before it.
-/// `offset` counts the library's definitions, which come first.
+/// The definitions of `base`, the library, come first.
 fn in_admission_order(
     inductives: Vec<proverb_core::proof_kernel::Inductive>,
     definitions: Vec<proverb_core::proof_kernel::Definition>,
     late: &BTreeSet<String>,
-    offset: usize,
+    base: &c::Program,
 ) -> (
     Vec<proverb_core::proof_kernel::Inductive>,
     Vec<proverb_core::proof_kernel::Definition>,
@@ -4176,7 +4176,8 @@ fn in_admission_order(
         match item {
             Item::Def(d) => defs.push(d),
             Item::Type(mut i) => {
-                i.after = Some((offset + defs.len()) as u32);
+                let last = defs.last().or(base.definitions.last());
+                i.after = last.map(|d: &Definition| d.name.clone());
                 early.push(i);
             }
         }
@@ -4201,8 +4202,7 @@ fn fill_definitions(
 ) -> R<CheckedLogicEnv> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
-    // An inductive that names a definition is admitted once it is: it
-    // waits, admitted after more definitions than there are, until then.
+    // An inductive that names a definition waits until it is admitted.
     let waiting: Vec<proverb_core::proof_kernel::Inductive> = p
         .inductives
         .iter()
@@ -4212,18 +4212,7 @@ fn fill_definitions(
     let mut search = c::Program {
         pointer_width: p.pointer_width,
         scalar_align: p.scalar_align,
-        inductives: p
-            .inductives
-            .iter()
-            .map(|i| {
-                let mut i = i.clone();
-                if late.contains(&i.name) {
-                    i.after = Some(u32::MAX);
-                }
-                i
-            })
-            .collect::<Vec<_>>()
-            .into(),
+        inductives: p.inductives.clone(),
         definitions: Default::default(),
         structs: p.structs.clone(),
         enums: p.enums.clone(),
@@ -4243,7 +4232,7 @@ fn fill_definitions(
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep)
-    let mut k = c::kernel::Admission::new_after(st, &search, base);
+    let mut k = c::kernel::Admission::new_waiting(st, &search, base, late);
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
     let ready = mem::take(p.definitions.make_mut());

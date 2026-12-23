@@ -73,6 +73,22 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     assert_eq!(count, CORPUS_SIZE);
 }
 
+/// Whether the compiler's error is the model's. Where the model's detail is
+/// only that Lean's kernel rejected a declaration, the compiler's kernel
+/// says why in its own words; the declaration and the rule are the same.
+fn same_error(
+    model: Option<&super::error::CoreError>,
+    compiler: Option<&super::error::CoreError>,
+) -> bool {
+    const LEAN_REJECTS: &str = "Lean kernel rejected the declaration, term, or type";
+    match (model, compiler) {
+        (Some(m), Some(c)) if m.detail.ends_with(LEAN_REJECTS) => {
+            (&m.decl, m.rule, &m.path) == (&c.decl, c.rule, &c.path)
+        }
+        _ => model == compiler,
+    }
+}
+
 /// The compiler's chapter 13 checker gives every program of the corpus the
 /// model's verdict, and rejects with the model's message.
 /// The model's search (`Exec.solve`): the newest fact in scope whose type
@@ -170,7 +186,7 @@ fn check_corpus(parallel: bool) {
             }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
-                Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
+                Err(e) => same_error(fixture.error.as_ref(), Some(e)) && want.is_empty(),
             };
             if !same {
                 disagreements.push(format!(
@@ -203,7 +219,7 @@ fn check_corpus(parallel: bool) {
                 fixture.name
             );
         }
-        if verdict.as_ref().err() != fixture.error.as_ref() {
+        if !same_error(fixture.error.as_ref(), verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
                 fixture.name, fixture.error, verdict
@@ -601,7 +617,6 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
-        after: None,
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()),
@@ -618,9 +633,9 @@ fn models_of_struct_and_enum_values_reduce() {
                 ),
             },
         ],
+        after: None,
     });
     p.inductives.push(Inductive {
-        after: None,
         name: "Pair.model".into(),
         params: 0,
         r#type: s1(),
@@ -628,11 +643,11 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Pair.model.mk".into(),
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
+        after: None,
     });
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
     p.inductives.push(Inductive {
-        after: None,
         name: "Grid.model".into(),
         params: 0,
         r#type: s1(),
@@ -640,6 +655,7 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Grid.model.mk".into(),
             r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
         }],
+        after: None,
     });
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, &p);
