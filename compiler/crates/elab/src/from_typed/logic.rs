@@ -610,22 +610,28 @@ pub(super) fn quotient_gives_positive(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTr
 }
 
 /// What the run-time `a / m` or `a % m` gives, `nonzero` a proof of `m !=
-/// 0`: `a / m <= a` or `a % m < m`.
+/// 0`: `a / m <= a` or `a % m < m`, as its proposition and proof. A program
+/// has many divisions, so both are built in the store, where the operands
+/// are shared.
 pub(super) fn quotient_result(
+    st: &mut proverb_store::terms::Store,
     op: c::ArithOp,
-    a: &c::TmTree,
-    m: &c::TmTree,
-    nonzero: c::TmTree,
-) -> (c::TmTree, c::TmTree) {
-    let of = |name: &str| t_::apps(t_::c(name, &[]), [a.clone(), m.clone()]);
-    if op == c::ArithOp::Div {
-        return (t_::nat_le(of("Nat.div"), a.clone()), of("Nat.div_le"));
+    a: c::Tm,
+    m: c::Tm,
+    nonzero: c::Tm,
+) -> (c::Tm, c::Tm) {
+    use c::terms::mk;
+    let div = op == c::ArithOp::Div;
+    let lemma = mk::c(st, if div { "Nat.div_le" } else { "Nat.mod_lt" }, &[]);
+    let proof = mk::apps(st, lemma, [a, m]);
+    if div {
+        let quotient = k::nat_op(st, "Nat.div", a, m);
+        return (k::nat_le(st, quotient, a), proof);
     }
-    let positive = t_::apps(t_::c("Nat.pos_of_ne_zero'", &[]), [m.clone(), nonzero]);
-    (
-        t_::nat_lt(of("Nat.mod"), m.clone()),
-        t_::app(of("Nat.mod_lt"), positive),
-    )
+    let positive = mk::c(st, "Nat.pos_of_ne_zero'", &[]);
+    let positive = mk::apps(st, positive, [m, nonzero]);
+    let rest = k::nat_op(st, "Nat.mod", a, m);
+    (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
 }
 
 fn quotient_facts(a: &c::TmTree, m: &c::TmTree, positive: bool) -> [(c::TmTree, c::TmTree); 2] {

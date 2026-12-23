@@ -4864,12 +4864,12 @@ impl Origins {
 /// A statement with the origins of its chain.
 type Closed = (c::Stmt, Vec<Origin>);
 
-/// An unsigned `a / m` or `a % m`: the models of its operands and their
+/// An unsigned `a / m` or `a % m`: the values of its operands and their
 /// type.
 struct Quotient {
     op: c::ArithOp,
-    a: c::TmTree,
-    m: c::TmTree,
+    a: c::Tm,
+    m: c::Tm,
     ty: c::Ty,
 }
 
@@ -6003,10 +6003,13 @@ impl<'a> Body<'a> {
 
     /// `let x: @prop := value`, interned.
     fn let_fact(&mut self, x: String, prop: &c::TmTree, value: &c::TmTree) {
-        let ty = c::LogicalTy::Ty {
-            r#type: self.id(prop),
-        };
-        let value = self.id(value);
+        let (prop, value) = (self.id(prop), self.id(value));
+        self.let_known(x, prop, value);
+    }
+
+    /// [`Self::let_fact`] of a proposition and its proof in the store.
+    fn let_known(&mut self, x: String, prop: c::Tm, value: c::Tm) {
+        let ty = c::LogicalTy::Ty { r#type: prop };
         self.push(Frame::LetE { x, ty, value });
     }
 
@@ -11082,14 +11085,20 @@ impl<'a> Body<'a> {
         if matches!(m, c::Operand::Const { .. }) {
             return Ok(None);
         }
-        let mut model = |o: &mut c::Operand| {
-            let snapshot = self.named_operand(o, ty)?;
-            Ok(c::tree::int_model_of(*width, false, snapshot))
+        let mut value = |o: &mut c::Operand| match o {
+            c::Operand::Const {
+                c: c::Const::Int { value, .. },
+            } => Ok(c::terms::mk::nat(self.st, *value)),
+            _ => {
+                let snapshot = self.named_operand(o, ty)?;
+                let snapshot = self.id(&snapshot);
+                Ok(c::kernel::int_model_of(self.st, *width, false, snapshot))
+            }
         };
         Ok(Some(Quotient {
             op,
-            a: model(a)?,
-            m: model(m)?,
+            a: value(a)?,
+            m: value(m)?,
             ty: ty.clone(),
         }))
     }
@@ -11100,17 +11109,11 @@ impl<'a> Body<'a> {
     /// destination may be an operand. `nonzero` is the operation's own
     /// proof of `m != 0`, which the operation has found or checked by then.
     fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
-        let result = c::Place::Loc {
-            x: self.temp(q.ty.clone()),
-        };
+        let result = c::Place::Loc { x: self.temp(q.ty) };
         self.write(result.clone(), call);
-        let nonzero = c::tree::tree(self.st, nonzero);
-        let (prop, proof) = logic::quotient_result(q.op, &q.a, &q.m, nonzero);
-        let mut ids = BTreeMap::new();
-        let prop = self.renumber_now(&prop, &mut ids);
-        let proof = self.renumber_now(&proof, &mut ids);
+        let (prop, proof) = logic::quotient_result(self.st, q.op, q.a, q.m, nonzero);
         let x = self.fresh("given");
-        self.let_fact(x.clone(), &prop, &proof);
+        self.let_known(x.clone(), prop, proof);
         if self.level > 0 {
             self.scoped_facts.push((x, self.level));
         }
