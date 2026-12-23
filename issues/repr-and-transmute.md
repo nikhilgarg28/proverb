@@ -20,7 +20,7 @@ these choices.
 | T5 | Whether `align(N)` and `packed` are in scope | `align(N)` yes, `packed` no | the owner agreed, 2026-12-23 16:42Z |
 | T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
-| T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | open |
+| T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
 
 ## What earlier decisions settle
 
@@ -72,3 +72,8 @@ slice's address at run time, with the choice.
 ### 2026-12-23 16:43Z, the owner on T7
 Proofs know the target's byte order. The other answer was to keep it unknown,
 so that only round trips could be proved.
+
+### 2026-12-23 16:45Z, the owner on T8
+Both steps. The other answer was only the first, with a library lemma named at
+each call for `bool`, `char` and enums. He was told that they extend the
+closed list of steps in RFC 0104, which he accepted the same day.
