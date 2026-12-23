@@ -1,0 +1,41 @@
+// A sum with a large literal is checked in the same time as one with a small
+// literal. One step for each unit would take hours here.
+//~ exit 42
+fn back(n: u64) -> u64 needs(@(n <= 3)) {
+    let m = n + 4_000_000_000_000;
+    if m > 3 {
+        m - 4_000_000_000_000
+    } else {
+        99
+    }
+}
+
+fn below(n: u64) -> u64 needs(@(n <= 3)) {
+    let m = n + 4_000_000_000_000;
+    if m == 4_000_000_000_001 {
+        m - 4_000_000_000_001
+    } else if m < 4_000_000_000_005 {
+        4_000_000_000_005 - m
+    } else {
+        99
+    }
+}
+
+fn split(n: u64) -> u64 needs(@(n <= 3)) {
+    let m = n + 4_000_000_000_000;
+    let low = m % 16;
+    let high = m / 16;
+    if high > low {
+        high - low
+    } else {
+        99
+    }
+}
+
+fn main() -> u32 needs(Abort) {
+    assert(back(2) == 2);
+    assert(below(1) == 0);
+    assert(below(3) == 2);
+    assert(split(1) == 249_999_999_999);
+    42
+}
