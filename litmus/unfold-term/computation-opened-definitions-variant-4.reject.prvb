@@ -2,8 +2,8 @@
 //~ spec: logic.unfold.open, logic.unfold.checked
 
 logic fn identity(n: Nat) -> Nat { n }
-logic fn compute(n: Nat) -> @(n === n) { _ }
-logic fn checked(n: Nat) -> @(n === n) { prove!(n === n) by compute(n) }
+logic fn itself(n: Nat) -> @(n === n) { _ }
+logic fn checked(n: Nat) -> @(n === n) { prove!(n === n) by itself(n) }
 logic fn check_sum(n: Nat) -> @(n === n && (1 === 2 || 2 <= 3)) {
     prove!(n === n && (1 === 2 || 2 <= 3)) by compute
 }
