@@ -673,6 +673,44 @@ def assocSnapCases : List TraitCase :=
     { base with name := "an associated type's snapshot type, where the bound wants another"
                 fns := [("own", own (c "Nat"))], expect := "core.check.trait" } ]
 
+/-- Bindings that name the other logical variables of an implementation's
+parameter: `impl<T, I: Flag<Out = image>> Strict for (I, T)`, where `image`
+is over the model type or the layout of `T`. Where the implementation is
+used, each is that of the type `T` stands for (`core.check.trait`), as for a
+`Ref<T>`, whose snapshot type holds `T`'s model type. -/
+def paramVarCases : List TraitCase :=
+  let u8 : Ty := .int 8 false false
+  let at_ : Ty := .tuple [.bool, u8]
+  let strictPair (image : KTm) : Impl :=
+    { typeParams := [{ name := "T" }, { name := "I", bounds := [{ trait := "Flag", bindings := [("Out", .logical (.ty image))] }] }]
+      ty := .tuple [.param "I", .param "T"], trait := "Strict", witness := star }
+  let boolFlag (out : KTm) : Impl :=
+    { ty := .bool, trait := "Flag", witness := star, assocTys := [("Out", .logical (.ty out))]
+      members := [("get", "bool_get")] }
+  let own : Sig :=
+    { typeParams := [{ name := "U", bounds := ["Strict"] }], params := [], ret := .owned .bool }
+  let max := 2 ^ 63 - 1
+  -- the layout of an integer of `2 ^ n` bytes
+  let bytes (n : Nat) : KTm := apps (c "Layout.scalar") [.nat max, .nat n]
+  -- a type that names a layout
+  let size (l : KTm) : KTm := .pi (eq (layoutType max) l l) (c "Nat")
+  let base (image out : KTm) : TraitCase :=
+    { name := "", traits := [strictTrait []], impls := [boolFlag out, strictPair image]
+      fns := [("bool_get", { params := [("x", .shr, .bool)], ret := .owned .bool }), ("own", own)]
+      bodies := [("bool_get", retBool true), ("own", retBool true)]
+      sig := callerSig, body := ownCall at_, expect := "ok" }
+  let model : KTm := .var (modelName "T")
+  let layout : KTm := size (.var (layoutName "T"))
+  [ { base model (c "Nat") with name := "a parameter's model type, in the bound of another of an implementation" },
+    { base model boolTy with
+        name := "a parameter's model type, in the bound of another of an implementation, where it is another type"
+        expect := "core.check.trait" },
+    { base layout (size (bytes 0)) with
+        name := "a parameter's layout, in the bound of another of an implementation" },
+    { base layout (size (bytes 1)) with
+        name := "a parameter's layout, in the bound of another of an implementation, where it is another layout"
+        expect := "core.check.trait" } ]
+
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may
 implement the trait, so the body's `Self` may be linear. -/
@@ -1155,7 +1193,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ defaultCases ++ indexCases ++ recursiveCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

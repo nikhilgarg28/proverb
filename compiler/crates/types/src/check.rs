@@ -1548,9 +1548,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = each(self, l);
                 self.mk(Kind::Std(s, l))
             }
-            Kind::Associated(id, m, l) => {
+            Kind::Associated(id, m, l, own) => {
                 let l = each(self, l);
-                self.mk(Kind::Associated(id, m, l))
+                let own = each(self, own);
+                self.mk(Kind::Associated(id, m, l, own))
             }
             // a trait value type met with a witness still to be inferred
             Kind::Any(l, b) => {
@@ -1586,7 +1587,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l)
             | Kind::Adt(_, l)
             | Kind::Std(_, l)
-            | Kind::Associated(_, _, l)
+            | Kind::Associated(_, _, l, _)
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
             Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
@@ -1817,7 +1818,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return t;
         }
         let t = self.shallow(t);
-        if let Some(e) = self.f.equalities.iter().find(|e| e.projection == t) {
+        let fixes = |s: &Self, p: Ty| crate::projection::equality_fixes(&s.tys, p, t);
+        if let Some(e) = self.f.equalities.iter().find(|e| fixes(self, e.projection)) {
             let value = e.value;
             return self.equalities_applied(value);
         }
@@ -1827,7 +1829,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             s.tys.mk_list(&parts)
         };
         let k = match self.tys.kind(t) {
-            Kind::Associated(i, m, l) => Kind::Associated(i, m, each(self, l)),
+            Kind::Associated(i, m, l, own) => {
+                Kind::Associated(i, m, each(self, l), each(self, own))
+            }
             Kind::Tuple(l) => Kind::Tuple(each(self, l)),
             Kind::Adt(i, l) => Kind::Adt(i, each(self, l)),
             Kind::Std(s, l) => Kind::Std(s, each(self, l)),
@@ -1934,10 +1938,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify_lists(x, y) && self.unify(a, b)
             }
             (Kind::Lent(x, m), Kind::Lent(y, n)) if m == n => self.unify(x, y),
-            (Kind::Associated(i, m, _), Kind::Associated(j, n, _)) if i == j && m == n => {
+            (Kind::Associated(i, m, ..), Kind::Associated(j, n, ..)) if i == j && m == n => {
                 // Outputs are not injective: never infer a receiver or trait
                 // argument by unifying two associated results backwards.
-                self.zonk(a) == self.zonk(b)
+                let (a, b) = (self.zonk(a), self.zonk(b));
+                let (Kind::Associated(_, _, x, p), Kind::Associated(_, _, y, q)) =
+                    (self.kind(a), self.kind(b))
+                else {
+                    return false;
+                };
+                // its own index arguments are part of its identity
+                // (`gen.assoc`); one this stage does not know agrees
+                x == y
+                    && self.tys.len(p) == self.tys.len(q)
+                    && (0..self.tys.len(p)).all(|k| {
+                        let (u, v) = (self.tys.at(p, k), self.tys.at(q, k));
+                        u == v
+                            || matches!(self.kind(u), Kind::Unknown | Kind::Error)
+                            || matches!(self.kind(v), Kind::Unknown | Kind::Error)
+                    })
             }
             _ => false,
         }
@@ -2020,7 +2039,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let amp = if m { "&mut " } else { "&" };
                 format!("{amp}{}", self.show_at(t, level))
             }
-            Kind::Associated(id, member, l) => {
+            Kind::Associated(id, member, l, own) => {
                 let tr = self.cx.reader.item(id);
                 let member = self
                     .cx
@@ -2033,13 +2052,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 } else {
                     format!("{}<{}>", tr.name, parts[1..].join(", "))
                 };
-                format!("<{} as {trait_name}>::{member}", parts[0])
+                let own = list(self, own);
+                let own = if own.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", own.join(", "))
+                };
+                format!("<{} as {trait_name}>::{member}{own}", parts[0])
             }
             Kind::Param(i) => self
                 .f
                 .generics
                 .get(i as usize)
                 .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+            // a key of a type that is not opaque is never written
+            Kind::ScopeKey(_) => "_".to_string(),
             // the name `using<k>` gave the key, if it gave one
             Kind::ScopedIndex(scope, item) => {
                 let mut named: Vec<u32> = self
@@ -2135,7 +2162,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let mut shown = list(self, args);
                     for &q in &entries {
                         if let Kind::Equal(projection, value) = self.tys.kind(q)
-                            && let Kind::Associated(tr, member, _) = self.tys.kind(projection)
+                            && let Kind::Associated(tr, member, ..) = self.tys.kind(projection)
                             && tr == id
                         {
                             let file = self.cx.reader.item(tr).file;
@@ -2893,7 +2920,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             lower.diags = &mut scratch;
             let ty = lower.ty(path);
             match lower.interner.kind(ty) {
-                Kind::Associated(interface, member, _) => {
+                Kind::Associated(interface, member, ..) => {
                     crate::items::index_parameters(&mut lower, interface, member)
                 }
                 _ => Vec::new(),
@@ -3174,7 +3201,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let t = self.shallow(t);
         // `ModelOf<S<..>>` for a runtime type with its structural model is
         // that model's own constructor; a replaced model is a projection
-        if let Kind::Associated(tr, _, l) = self.tys.kind(t)
+        if let Kind::Associated(tr, _, l, _) = self.tys.kind(t)
             && Some(tr) == self.cx.sigs.model_trait
             && self.tys.len(l) == 1
         {
@@ -3276,7 +3303,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn own_model(&mut self, found: Ty, expected: Ty) -> bool {
         let expected = self.shallow(expected);
         match self.tys.kind(expected) {
-            Kind::Associated(id, _, l)
+            Kind::Associated(id, _, l, _)
                 if Some(id) == self.cx.sigs.model_trait && self.tys.len(l) == 1 =>
             {
                 let receiver = self.tys.at(l, 0);
@@ -3345,7 +3372,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             };
         }
-        let Kind::Associated(tr, _, l) = self.tys.kind(t) else {
+        let Kind::Associated(tr, _, l, _) = self.tys.kind(t) else {
             return None;
         };
         if Some(tr) != self.cx.sigs.model_trait || self.tys.len(l) != 1 {
@@ -4844,13 +4871,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> bool {
         fn escapes(f: &Fcx<'_, '_>, ty: Ty, destination: u32, returning: bool) -> bool {
             match f.kind(ty) {
-                Kind::ScopedIndex(key, _) => f.lending_blocks.get(&key).is_some_and(|span| {
-                    returning || destination <= span.start || destination >= span.end
-                }),
-                Kind::Adt(_, args)
-                | Kind::Tuple(args)
-                | Kind::Std(_, args)
-                | Kind::Associated(_, _, args) => f
+                Kind::ScopedIndex(key, _) | Kind::ScopeKey(key) => {
+                    f.lending_blocks.get(&key).is_some_and(|span| {
+                        returning || destination <= span.start || destination >= span.end
+                    })
+                }
+                // a projection at a block's key mentions it (`gen.assoc`)
+                Kind::Associated(_, _, args, own) => f
+                    .tys
+                    .list(args)
+                    .iter()
+                    .chain(f.tys.list(own))
+                    .any(|&t| escapes(f, t, destination, returning)),
+                Kind::Adt(_, args) | Kind::Tuple(args) | Kind::Std(_, args) => f
                     .tys
                     .list(args)
                     .iter()
@@ -7607,7 +7640,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // of a trait member called through `Self`): the argument is
                 // typed on its own here, and elaboration and Core check it
                 // against the member's parameter at the selected receiver
-                let open = matches!(self.kind(ty), Kind::Associated(_, _, l)
+                let open = matches!(self.kind(ty), Kind::Associated(_, _, l, _)
                     if self.tys.list(l).first().is_some_and(|&r| matches!(self.kind(r), Kind::Var(_))));
                 if open {
                     self.logical(|s| s.check(given, None));
@@ -8975,7 +9008,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // equality check still diagnoses a conflicting or unresolved input.
         if receiver.is_some() && f.trait_owner.is_some() {
             for e in &f.equalities {
-                if let Kind::Associated(_, _, parts) = self.tys.kind(e.projection)
+                if let Kind::Associated(_, _, parts, _) = self.tys.kind(e.projection)
                     && self.tys.list(parts).first().copied() == f.self_ty
                 {
                     let projection = self.tys.subst(e.projection, &targs);
@@ -10164,7 +10197,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn available_method_bounds(&mut self, receiver: Ty) -> Vec<TraitApplication> {
         let actual = self.zonk(receiver);
         let mut available = self.f.bounds.clone();
-        if let Kind::Associated(owner, member, args) = self.kind(actual) {
+        if let Kind::Associated(owner, member, args, _) = self.kind(actual) {
             let args = self.tys.list(args).to_vec();
             if let Some(assoc) = self
                 .cx
@@ -11061,6 +11094,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..)
+            | Kind::ScopeKey(_)
             | Kind::LocalIndex(..)
             | Kind::Numeral(_)
             | Kind::Constant(_)
@@ -12100,7 +12134,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.unify(is, value) {
                     continue;
                 }
-                let Kind::Associated(tr, member, _) = self.kind(projection) else {
+                let Kind::Associated(tr, member, ..) = self.kind(projection) else {
                     continue;
                 };
                 let member = self
@@ -12148,15 +12182,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     out.push((t, g.kind != crate::items::GenericKind::Logical));
                 }
             }
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+            Kind::ScopedIndex(..) | Kind::ScopeKey(_) | Kind::LocalIndex(..) => {
                 if !out.iter().any(|(n, _)| *n == t) {
                     out.push((t, false));
+                }
+            }
+            Kind::Associated(_, _, l, own) => {
+                for p in list(self, l).into_iter().chain(list(self, own)) {
+                    self.open_names(p, out);
                 }
             }
             Kind::Tuple(l)
             | Kind::Adt(_, l)
             | Kind::Std(_, l)
-            | Kind::Associated(_, _, l)
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => {
                 for p in list(self, l) {

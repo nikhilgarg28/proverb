@@ -3041,6 +3041,25 @@ fn a_proof_held_at_any_depth_does_not_hide_the_model() {
         );
     }
 }
+/// A loop over an iterator whose permission holds a struct of the library:
+/// the implementation's associated types are read again once the structs
+/// they name are declared.
+#[test]
+fn a_loop_over_an_iterator_that_needs_a_lifetime_and_its_source() {
+    for adapter in ["copied", "cloned"] {
+        expect_accepted(&format!(
+            "use std::lifetime::Lend; use std::iter::once; \
+             fn f(x: &u32) -> u32 {{ \
+                 let mut total = 0u32; \
+                 using x.lend() as r {{ \
+                     for n in once(r).{adapter}() {{ total = total.wrapping_add(n); }} \
+                 }} \
+                 total \
+             }}"
+        ));
+    }
+}
+
 /// A `?` that leaves to a `try` block inside a scope leaves the scope
 /// entered, so its place is still held (`ops.try.cleanup`).
 #[test]

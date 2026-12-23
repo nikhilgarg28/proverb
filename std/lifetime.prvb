@@ -118,7 +118,7 @@ pub trait Scope {
     type Key: Logical;
 
     // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>: ?Discard;
+    type Inside<k: Self::Key>;
 
     // The permission held while inside (`ops.using.deed`).
     type Held<k: Self::Key>: ?Discard + Fungible;
@@ -177,7 +177,7 @@ pub trait ScopeMut {
     type Key: Logical;
 
     // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>: ?Discard;
+    type Inside<k: Self::Key>;
 
     // The permission held while inside (`ops.using.deed`).
     type Held<k: Self::Key>: ?Discard + Fungible;

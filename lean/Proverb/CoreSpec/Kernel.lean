@@ -1896,21 +1896,26 @@ partial def tupleScope (P : Program) (T : Ty) (I : String) (args : List Ty) : Bo
       Us.all (implementsTy P · I)
   | _ => false
 
-/-- Variables for snapshot types in an implementation's logical bindings,
-of its parameters `params` and of their associated types, are instantiated
-together with its indices. Only compute the shapes actually mentioned by
-these bindings. -/
+/-- The logical variables an implementation's logical bindings name, of its
+parameters `params` and of their associated types, are instantiated together
+with its indices: each one's snapshot type, model type, model function and
+layout (`typeVarTerms`). Only compute the terms actually mentioned by these
+bindings. -/
 partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
     (params : List TyParam) (bindings : List Ty) : List (String × KTm) :=
   let mentions (p : String → Bool) := bindings.any fun
     | .logical A => A.anyVar p
     | _ => false
   let image (T : Ty) : KTm := Shape.asType (shapeWithin P [] fuel T)
+  let model (T : Ty) : KTm := (modelWithin P [] fuel T).getD (image T)
   -- one with logical parameters of the types `Us` is a function of them
-  let term := fun (x, T, (Us : List Ty)) =>
-    if mentions (· == x) then
-      some (x, Us.foldr (fun U b => .lam ((modelWithin P [] fuel U).getD (image U)) b) (image T))
-    else none
+  let terms := fun (v, T, (Us : List Ty)) =>
+    let of (x : String) (t : Unit → KTm) : Option (String × KTm) :=
+      if mentions (· == x) then some (x, Us.foldr (fun U b => .lam (model U) b) (t ())) else none
+    [of v fun _ => image T, of (modelName v) fun _ => model T,
+     of (modelFnName v) fun _ =>
+       modelFnWith P (shapeWithin P [] fuel) (modelWithin P [] fuel) [] fuel T,
+     of (layoutName v) fun _ => layoutTerm P T].filterMap id
   ι ++ σ.flatMap fun (a, T) =>
     let assocs := if !mentions (·.startsWith (a ++ "::")) then [] else
       (params.filter (·.name == a)).flatMap (boundSlots P) |>.flatMap fun (key, formal) =>
@@ -1918,7 +1923,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
         (P.traits.filter (·.name == b.trait)).flatMap fun t => t.assocs.map fun N =>
           let Us := t.assocIndexTys N T
           (assocName a key N, .assoc b.trait N (T :: b.args) (boundIndices Us.length), Us)
-    ((a, T, []) :: assocs).filterMap term
+    ((a, T, []) :: assocs).flatMap terms
 
 /-- The types an implementation's parameters take for the receiver and
 arguments `ts`, and the terms its indices take, when its head matches them

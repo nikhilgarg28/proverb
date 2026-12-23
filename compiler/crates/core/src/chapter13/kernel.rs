@@ -2392,9 +2392,10 @@ impl<'p> Impls<'p, '_> {
     }
 
     /// An associated snapshot may mention an implementation parameter, one
-    /// of `params`, or an associated type of one, even when the trait has
-    /// no indices. Instantiate those variables in both the requirements
-    /// and the outputs of an implementation (`Kernel.bindingTerms`).
+    /// of `params`, or an associated type of one, by its snapshot type,
+    /// model type, model function or layout, even when the trait has no
+    /// indices. Instantiate those variables in both the requirements and
+    /// the outputs of an implementation (`Kernel.bindingTerms`).
     fn binding_terms<'a>(
         &self,
         st: &mut Store,
@@ -2445,30 +2446,40 @@ impl<'p> Impls<'p, '_> {
         }
         let mut terms = indices.to_vec();
         let mut shapes = None;
-        for (name, t, over) in &variables {
-            if !mentions(st, &|x| x == name) {
-                continue;
+        for (variable, t, over) in &variables {
+            // what the variable's type gives each of its logical variables
+            // (`type_var_context`, `Kernel::type_terms`)
+            let of_type: [(String, fn(&Kernel, &mut Store, &Ty) -> Tm); 4] = [
+                (variable.clone(), |k, st, t| k.image(st, t)),
+                (model_name(variable), |k, st, t| k.model_image(st, t)),
+                (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
+                (layout_name(variable), |k, st, t| k.layout(st, t)),
+            ];
+            for (name, term) in of_type {
+                if !mentions(st, &|x| x == name) {
+                    continue;
+                }
+                // Shape construction uses the program and scope only. It
+                // must not admit the program as part of resolving a trait.
+                let k = shapes.get_or_insert_with(|| {
+                    Kernel::from_admission(
+                        self.program,
+                        Err(Unadmitted {
+                            decl: String::new(),
+                            why: "shape calculation only".into(),
+                            binding: None,
+                        }),
+                        Functions::default(),
+                    )
+                    .scoped(self.scope.to_vec())
+                });
+                let term = term(k, st, t);
+                let term = over.iter().rev().fold(term, |body, u| {
+                    let domain = k.model_image(st, u);
+                    mk::lam(st, domain, body)
+                });
+                terms.push((name, term));
             }
-            // Shape construction uses the program and scope only. It
-            // must not admit the program as part of resolving a trait.
-            let k = shapes.get_or_insert_with(|| {
-                Kernel::from_admission(
-                    self.program,
-                    Err(Unadmitted {
-                        decl: String::new(),
-                        why: "shape calculation only".into(),
-                        binding: None,
-                    }),
-                    Functions::default(),
-                )
-                .scoped(self.scope.to_vec())
-            });
-            let term = k.image(st, t);
-            let term = over.iter().rev().fold(term, |body, u| {
-                let domain = k.model_image(st, u);
-                mk::lam(st, domain, body)
-            });
-            terms.push((name.clone(), term));
         }
         terms
     }

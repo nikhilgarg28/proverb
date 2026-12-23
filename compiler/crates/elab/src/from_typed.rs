@@ -1406,9 +1406,12 @@ impl Env {
         // for the calls that pass it.
         // An implementation's witness may hold those of the implementations
         // meeting its trait's `where` bounds: built in rounds.
+        // An associated type's terms can wait for the shape of a struct of
+        // this program, declared below: those still missing are tried again.
         let mut pending = implementations;
+        let mut incomplete = vec![];
         let mut collect_witnesses = |env: &mut Env| {
-            while !pending.is_empty() {
+            loop {
                 let mut found = vec![];
                 pending.retain(|&(d, i, tr)| {
                     let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
@@ -1422,22 +1425,33 @@ impl Env {
                     let Ok(w) = tys.witness(d.node, iface, i, tr) else {
                         return true;
                     };
-                    let terms = i
-                        .assoc_tys
-                        .iter()
-                        .filter_map(|(n, u)| {
-                            Some((n.clone(), tys.type_arg_terms(d.node, *u).ok()?))
-                        })
-                        .collect();
-                    found.push((path.to_string(), w, terms));
+                    found.push((path.to_string(), w));
+                    incomplete.push((d, i));
                     false
                 });
-                if found.is_empty() {
+                let mut added = !found.is_empty();
+                env.witnesses.extend(found);
+                incomplete.retain(|&(d, i)| {
+                    let path = d.path_of(d.path);
+                    let mut terms = env.assoc_terms.get(path).cloned().unwrap_or_default();
+                    let known = terms.len();
+                    let tys = Types::new(env, d);
+                    for (n, u) in &i.assoc_tys {
+                        if terms.iter().all(|(m, _)| m != n)
+                            && let Ok(t) = tys.type_arg_terms(d.node, *u)
+                        {
+                            terms.push((n.clone(), t));
+                        }
+                    }
+                    let whole = terms.len() == i.assoc_tys.len();
+                    if terms.len() > known {
+                        added = true;
+                        env.assoc_terms.insert(path.to_string(), terms);
+                    }
+                    !whole
+                });
+                if !added {
                     break;
-                }
-                for (path, w, terms) in found {
-                    env.assoc_terms.insert(path.clone(), terms);
-                    env.witnesses.insert(path, w);
                 }
             }
         };

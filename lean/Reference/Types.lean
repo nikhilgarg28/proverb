@@ -560,6 +560,16 @@ def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
   let .item key := d | return false
   return w.lang.get? "model" == some key
 
+/-- Whether an associated type takes indices of its own, `type Inside<k: Key>`.
+They are part of the type (`gen.assoc`), and `Ty.assoc` does not hold them. -/
+def associatedHasIndices (w : World) (traitKey member : String) : Bool := (do
+  let (file, node) ← w.locate traitKey
+  let f := (← w.files[file]?).src
+  let members ← f.child node "ItemList"
+  let declared ← (f.nodes members).find? fun m =>
+    f.kind m == "TypeItem" && (f.child m "Ident").map f.text == some member
+  f.child declared "Generics").isSome
+
 /-- A body can represent a value index by its logical binder's position.
 A literal, scoped value or absent argument still needs a term identity. -/
 partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bool
@@ -577,6 +587,7 @@ partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bo
   | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (unrepresentedIndices w scope)
   | .any parts body => parts.any (unrepresentedIndices w scope) || unrepresentedIndices w scope body
   | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => unrepresentedIndices w scope t
+  | .assoc key member args => associatedHasIndices w key member || args.any (unrepresentedIndices w scope)
   | .equal a b => unrepresentedIndices w scope a || unrepresentedIndices w scope b
   | .fnPtr ps r _ => ps.any (unrepresentedIndices w scope) || unrepresentedIndices w scope r
   | _ => false
