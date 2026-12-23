@@ -4223,7 +4223,7 @@ fn data(
     let self_ty = sigs.interner.mk(Kind::Adt(id, l));
     let mut lower = Lower {
         heads: &sigs.short_heads,
-        reader: reader,
+        reader,
         interner: &mut sigs.interner,
         file,
         generics: &generics,
@@ -4481,7 +4481,7 @@ fn interface(
     }
     let mut lower = Lower {
         heads: &sigs.short_heads,
-        reader: reader,
+        reader,
         interner: &mut sigs.interner,
         file: item.file,
         generics: &outer,
@@ -4576,7 +4576,7 @@ fn value(
     };
     let mut lower = Lower {
         heads: &sigs.short_heads,
-        reader: reader,
+        reader,
         interner: &mut sigs.interner,
         file: item.file,
         generics: &[],
