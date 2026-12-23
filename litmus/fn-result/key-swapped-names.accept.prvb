@@ -1,0 +1,15 @@
+//~ question: May an implementation swap the names its trait gives two results?
+//~ spec: fn.result.logical, core.check.trait
+//~ rfc: 0077
+
+trait Pair {
+    fn both(&self) -> (a: u32, b: u32) gives(@(a <= b));
+}
+
+struct Range { low: u32 }
+
+impl Pair for Range {
+    fn both(&self) -> (b: u32, a: u32) gives(@(b <= a)) { (self.low, self.low) }
+}
+
+fn main() {}

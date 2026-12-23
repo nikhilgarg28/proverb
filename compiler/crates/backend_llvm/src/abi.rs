@@ -123,7 +123,7 @@ impl Abi {
     }
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
         let f = &p.functions[id];
-        Self::new(
+        let mut abi = Self::new(
             p,
             layouts,
             &f.params
@@ -132,7 +132,17 @@ impl Abi {
                 .collect::<Vec<_>>(),
             f.result,
             foreign,
-        )
+        );
+        if !foreign {
+            for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
+                if let Some(limits) = a.limits
+                    && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
+                {
+                    *ext = range(bits, limits);
+                }
+            }
+        }
+        abi
     }
     pub fn ret(&self) -> String {
         match &self.result {
@@ -163,4 +173,13 @@ impl Abi {
         }
         ps
     }
+}
+/// LLVM's `range` ends just after `most`, and after the largest value at 0.
+fn range(bits: u32, Limits { least, most }: Limits) -> String {
+    let end = if most == IntegerValue::unsigned_max(bits) {
+        0
+    } else {
+        most + 1
+    };
+    format!("range(i{bits} {least}, {end})")
 }
