@@ -10,7 +10,7 @@
 [RFC 0104](../design/rfcs/0104-proof-holes.md) gives a rule for which steps a
 hole `_` takes by itself, now that heavier ones can be asked for by name
 ([RFC 0101](../design/rfcs/0101-proof-strategies.md)). The owner has made
-all but H6 and H8. H2 changes what existing programs mean.
+all but H6. H2 changes what existing programs mean.
 
 | # | Question | Options | Chosen |
 |---|---|---|---|
@@ -21,7 +21,7 @@ all but H6 and H8. H2 changes what existing programs mean.
 | H5 | `_` proves a `forall` goal for a new variable, and puts known values into facts as well as goals, and no rule says so. | (a) add the rules; (b) remove the steps | (a): both meet H1. 8% of the proofs measured use the first, and 6% use known values |
 | H6 | Accept RFC 0104? | accept; reject | open: after a fresh review, and after RFC 0101, whose steps it needs |
 | H7 | Does `_` prove `f(a) === f(b)` from `a === b`, and `b === a` from `a === b`? | (a) both; (b) neither, and the programmer writes `congr` and `sym`, as now; (c) also `a === c` through a `b` in the facts | (a): both meet H1. The owner was told that with (c) the hole would have to pick `b`, which is not so: see H8 |
-| H8 | `logic.hole.laws` proves `a == c` from facts `a == b` and `b == c`, in one step that does not chain. Does `_` do the same for `===`? | (a) yes, one step; (b) no, and `==` keeps its step; (c) no, and `==` loses its step | open. (a) is recommended: the facts give `b`, so it meets H1, and in a trial it cost no measurable time. The text follows (b) until the owner answers |
+| H8 | `logic.hole.laws` proves `a == c` from facts `a == b` and `b == c`, in one step that does not chain. Does `_` do the same for `===`? | (a) yes, one step; (b) no, and `==` keeps its step; (c) no, and `==` loses its step | (a): the facts give `b`, so it meets H1, and in a trial it cost no measurable time |
 
 ## Said by the owner
 
@@ -62,3 +62,7 @@ false proposition accepted. It found that the list of steps left out some that
 accepted rules give (chapters 2, 22, 39 and 84), that the rule for known values was
 narrower than RFC 0039's, and that `either`, a decided example, needs two cases by
 the rule and so changes with `range`. It also raised H8.
+
+H8 (a): the owner was told that the earlier reason against the step was wrong, and
+was asked whether `_` should prove `a === c` "in one step, as it already does for
+`==`". The answer was "Sure".

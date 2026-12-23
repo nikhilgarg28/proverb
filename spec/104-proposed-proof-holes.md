@@ -130,13 +130,16 @@ of a `||` fact, or in each value of a `bool` atom that a fact mentions, each cas
 with the facts it decides (a `bool` equation and a `||` goal included)" becomes "and
 a side that `logic.hole.ruled-out` leaves". It gains: "A fact on `bool` is read through `!`:
 `!b === false` is `b === true`. A fact `a === b` is also the fact `b === a`. A
-proposition and its negation, both facts, prove any goal." "Each case is searched
+goal `a === c` holds when `a === b` and `b === c` are facts for some `b`; this takes
+one step and does not chain. A proposition and its negation, both facts, prove any
+goal." "Each case is searched
 like the hole itself" is removed, and so are the examples `either` and `range`,
 which need two cases.
 
 `logic.eq.use`: after "A hole does not perform general equality rewriting", the
-exceptions gain "putting in a known value, and proving `f(a) === f(b)` from
-`a === b` (`logic.hole.goal`)".
+exceptions gain "putting in a known value, proving `f(a) === f(b)` from `a === b`
+(`logic.hole.goal`), and proving `a === c` from two facts `a === b` and `b === c`
+(`logic.hole.fact`)".
 
 `logic.hole.narrow`: after "A hole runs the strategy `check` and no other" it gains
 "The list of its steps is closed: a step is added only by a rule, and only if it
