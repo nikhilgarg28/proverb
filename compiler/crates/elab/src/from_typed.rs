@@ -2675,7 +2675,7 @@ pub(crate) fn elaborate_program_over(
     if !pending.is_empty() || !sigs.is_empty() || !propositions.is_empty() {
         fill_definitions(st, &mut p, pending, propositions, sigs, base, env, &sites)?;
     }
-    in_admission_order(&mut p);
+    in_admission_order(&mut p, base);
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
@@ -3538,7 +3538,7 @@ fn shorten_paths(text: &str) -> String {
 /// before its definitions, except that a declared proposition whose
 /// conditions use a definition follows it (`core.decl.prop`), as does what
 /// uses that proposition.
-fn in_admission_order(p: &mut c::Program) {
+fn in_admission_order(p: &mut c::Program, base: &c::Program) {
     use proverb_core::proof_kernel::{Definition, Inductive};
     enum Item {
         Inductive(Inductive),
@@ -3551,6 +3551,11 @@ fn in_admission_order(p: &mut c::Program) {
         .flat_map(|i| props::owned(i).map(|x| (x, i.name.clone())))
         .collect();
     let belongs = |x: &str| owners.get(x).cloned().unwrap_or_else(|| x.to_string());
+    let own: BTreeSet<String> = inductives
+        .iter()
+        .map(|i| i.name.clone())
+        .chain(definitions.iter().map(|d| d.name.clone()))
+        .collect();
     let items: Vec<(String, BTreeSet<String>, Item)> = inductives
         .into_iter()
         .map(|i| {
@@ -3575,9 +3580,35 @@ fn in_admission_order(p: &mut c::Program) {
         },
     );
     // Each definition so far by its place, and what each declaration that
-    // follows one follows.
+    // follows one follows: first those of `base` the declarations use.
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     let mut names: Vec<String> = vec![];
+    let mut wanted: BTreeSet<&str> = sorted
+        .iter()
+        .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+        .flat_map(|(_, used, _)| used.iter().map(String::as_str))
+        .filter(|u| !own.contains(*u))
+        .collect();
+    if !wanted.is_empty() {
+        let follows: BTreeMap<&str, &str> = base
+            .inductives
+            .iter()
+            .filter(|i| wanted.contains(i.name.as_str()))
+            .filter_map(|i| Some((i.name.as_str(), i.after.as_deref()?)))
+            .collect();
+        wanted.extend(follows.values());
+        for d in base.definitions.iter() {
+            if wanted.contains(d.name.as_str()) {
+                places.insert(d.name.clone(), names.len());
+                names.push(d.name.clone());
+            }
+        }
+        for (name, after) in follows {
+            if let Some(&at) = places.get(after) {
+                places.insert(name.to_string(), at);
+            }
+        }
+    }
     for (name, used, item) in sorted {
         match item {
             Item::Definition(d) => {

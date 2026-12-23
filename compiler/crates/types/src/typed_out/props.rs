@@ -279,7 +279,7 @@ impl<'a> Emit<'a> {
                     sub: None,
                 }
             }
-            _ => return unsupported(w, "a pattern inside a witness of a proof"),
+            _ => return unsupported(w, "a pattern in the place of a witness's name"),
         };
         let ty = match &kind {
             t::PatKind::Bind { local, .. } => self.locals[local.0 as usize].ty,

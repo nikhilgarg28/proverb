@@ -218,6 +218,10 @@ impl<'r> Fcx<'_, 'r> {
         let def = last_segment(path).and_then(|t| self.cx.reader.def(self.file, t.index()));
         let Some((prop, i)) = self.arm_of(def) else {
             self.check(built, None);
+            // a name that means nothing here is reported already
+            if matches!(def, None | Some(Def::Unresolved)) {
+                return proof;
+            }
             self.report(Diagnostic::new(
                 codes::MISMATCH,
                 "`@` builds a proof from an arm of a proposition",
@@ -292,9 +296,7 @@ impl<'r> Fcx<'_, 'r> {
                 at,
                 format!("{given} {noun}s"),
             )
-            .note(
-                "the parts of an arm are the operands of the chain of `&&` that ends its condition",
-            )
+            .note("the parts of an arm are what the condition that ends it joins with `&&`")
             .help(help),
         );
     }
@@ -637,7 +639,7 @@ impl<'r> Fcx<'_, 'r> {
         let (place, help) = match at.kind() {
             K::ParenExpr => (
                 "inside a parenthesized part".to_string(),
-                "remove the parentheses, so that each operand of `&&` is a part of its own",
+                "remove the parentheses, so that each side of `&&` is a part of its own",
             ),
             K::PrefixExpr => (
                 "under `!`".to_string(),
@@ -686,7 +688,7 @@ impl<'r> Fcx<'_, 'r> {
             at.span(),
             "the proposition refers to itself here",
         )
-        .note("a proposition refers to itself only as a whole operand of the `&&` that ends an arm, or the end of a `forall` or `==>` that is one");
+        .note("a proposition refers to itself only as a whole part of an arm's condition, one side of its `&&`, or as what a `forall` or `==>` that is such a part ends in");
         if !help.is_empty() {
             report = report.help(help);
         }

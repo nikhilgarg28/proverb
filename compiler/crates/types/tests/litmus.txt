@@ -130,6 +130,19 @@ logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
 logic-match-refine/enum-matches-evidence-variant-4.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
 logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
+logic-prop/declared-props-arm-evidence-variant-10.reject.prvb: P0232
+logic-prop/declared-props-arm-evidence-variant-3.reject.prvb: P0239
+logic-prop/declared-props-arm-evidence-variant-6.reject.prvb: P0232
+logic-prop/declared-props-arm-evidence-variant-7.reject.prvb: P0201
+logic-prop/declared-props-arm-evidence-variant-8.reject.prvb: P0201
+logic-prop/declared-props-arm-evidence-variant-9.reject.prvb: P0214
+logic-prop/declared-props-arm-evidence.reject.prvb: P0214
+logic-prop/recursive-propositions-erase.accept.prvb: P0239
+logic-prop/recursive-props-positive-variant-2.reject.prvb: P0239
+logic-prop/recursive-props-positive-variant-4.reject.prvb: P0239
+logic-prop/recursive-props-positive-variant-6.reject.prvb: P0239
+logic-prop/recursive-props-positive.reject.prvb: P0239
+logic-prop/witness-leaves-proof.reject.prvb: P0232
 logic-unreachable/diverging-initializers-variant-2.reject.prvb: P0200
 logic-unreachable/diverging-initializers-variant-3.reject.prvb: P0200
 logic-unreachable/diverging-initializers.reject.prvb: P0255 P0200

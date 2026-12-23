@@ -267,7 +267,7 @@ impl Whole {
     }
 
     /// A proof of the whole from one of each part.
-    fn from_parts(&self, proofs: &[c::TmTree]) -> c::TmTree {
+    fn of_parts(&self, proofs: &[c::TmTree]) -> c::TmTree {
         let mut whole = proofs[0].clone();
         for ((left, right, dependent), h) in self.steps.iter().zip(&proofs[1..]) {
             let h = if *dependent {
@@ -727,6 +727,7 @@ impl<'a> Types<'a> {
 
     /// `Arm(w, ..) @ h` and `Arm(w, ..) @ (h1, .., hn)`
     /// (`logic.prop.build`): the constructor, proving `goal`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn build_proof(
         &self,
         e: &t::Expr,
@@ -1088,7 +1089,7 @@ impl<'a> Types<'a> {
                 .map(|(i, p)| shift_outside(p, i, by))
                 .collect();
             let whole = Whole::of(&parts);
-            let value = whole.from_parts(&proved);
+            let value = whole.of_parts(&proved);
             lets.push((*x, whole.ty, value, end));
         }
         if let t::PatKind::Bind {
@@ -1639,10 +1640,15 @@ fn indices_at(r: &Family, at: &[c::TmTree]) -> Vec<(String, c::TmTree)> {
         .collect()
 }
 
+/// The definition of a proposition's case analysis, and what recursion on
+/// its proofs needs beside it, if it refers to itself: a family that also
+/// holds the results of the smaller proofs, and the definitions over it.
+type Derived = (Definition, Option<(Inductive, Vec<Definition>)>);
+
 /// What stands beside the declared proposition `i` in Core: definitions,
 /// and for one that refers to itself the declaration `R.$with`, which the
 /// definitions after the first use. None where one of them does not lower.
-pub(super) fn derived(i: &Inductive) -> Option<(Definition, Option<(Inductive, Vec<Definition>)>)> {
+pub(super) fn derived(i: &Inductive) -> Option<Derived> {
     let r = Family::new(i);
     let own_cases = cases(&r)?;
     let fields: Vec<Fields> = r

@@ -300,7 +300,7 @@ logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb:4 P0206: reported
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb:6 P0206: reported
 logic-eq/equivalence-selected-relation-variant-2.reject.prvb:11 P0312: reported
-logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: stopped: P0907 on line 6
+logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: wrong: reports P0312
 logic-eq/exact-disequality-variant-3.reject.prvb:10 P0312: reported
 logic-eq/exact-disequality-variant-4.reject.prvb:4 P0200: reported
 logic-facts/anonymous-facts-end-at-block-variant-2.reject.prvb:9 P0312: reported
@@ -397,7 +397,7 @@ logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
 logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
-logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
+logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: wrong: reports P0312
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
@@ -462,16 +462,16 @@ logic-prop/biconditional-both-directions-variant-2.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-3.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-4.reject.prvb:4 P0200: reported
 logic-prop/biconditional-both-directions-variant-5.reject.prvb:4 P0312: reported
-logic-prop/declared-props-arm-evidence-variant-10.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-2.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-3.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-4.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-5.reject.prvb:27 P0312: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-6.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-7.reject.prvb:27 P0201: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-8.reject.prvb:31 P0201: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-9.reject.prvb:4 P0214: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence.reject.prvb:30 P0214: not yet: a proposition with its ways to prove it
+logic-prop/declared-props-arm-evidence-variant-10.reject.prvb:4 P0200: wrong: reports P0232
+logic-prop/declared-props-arm-evidence-variant-2.reject.prvb:4 P0200: reported
+logic-prop/declared-props-arm-evidence-variant-3.reject.prvb:4 P0200: wrong: reports P0239
+logic-prop/declared-props-arm-evidence-variant-4.reject.prvb:4 P0200: reported
+logic-prop/declared-props-arm-evidence-variant-5.reject.prvb:27 P0312: reported
+logic-prop/declared-props-arm-evidence-variant-6.reject.prvb:4 P0200: wrong: reports P0232
+logic-prop/declared-props-arm-evidence-variant-7.reject.prvb:27 P0201: reported
+logic-prop/declared-props-arm-evidence-variant-8.reject.prvb:31 P0201: reported
+logic-prop/declared-props-arm-evidence-variant-9.reject.prvb:4 P0214: reported
+logic-prop/declared-props-arm-evidence.reject.prvb:30 P0214: reported
 logic-prop/implications-in-contracts-variant-2.reject.prvb:13 P0312: reported
 logic-prop/implications-in-contracts-variant-3.reject.prvb:26 P0312: reported
 logic-prop/implications-in-contracts-variant-4.reject.prvb:16 P0312: reported
@@ -480,15 +480,15 @@ logic-prop/quantified-result-instantiation.reject.prvb:4 P0312: reported
 logic-prop/quantified-signatures-variant-2.reject.prvb:4 P0312: reported
 logic-prop/quantified-signatures-variant-3.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-prop/quantified-signatures.reject.prvb:34 P0312: reported
-logic-prop/recursive-props-positive-variant-2.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/recursive-props-positive-variant-3.reject.prvb:4 P0312: not yet: a proposition with its ways to prove it
-logic-prop/recursive-props-positive-variant-4.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive-variant-5.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive-variant-6.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
+logic-prop/recursive-props-positive-variant-2.reject.prvb:4 P0200: wrong: reports P0239
+logic-prop/recursive-props-positive-variant-3.reject.prvb:4 P0312: reported
+logic-prop/recursive-props-positive-variant-4.reject.prvb:4 P0300: wrong: reports P0239
+logic-prop/recursive-props-positive-variant-5.reject.prvb:4 P0300: wrong: reports P0239
+logic-prop/recursive-props-positive-variant-6.reject.prvb:4 P0300: wrong: reports P0239
+logic-prop/recursive-props-positive.reject.prvb:4 P0200: wrong: reports P0239
 logic-prop/std-propositions.reject.prvb:4 P0103: reported
 logic-prop/visible-proposition-arms-variant-2.reject.prvb:8 P0102: reported
-logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: a proposition with its ways to prove it
+logic-prop/witness-leaves-proof.reject.prvb:11 P0232: reported
 logic-rewrite/different-value.reject.prvb:9 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
@@ -1152,7 +1152,7 @@ values-match/nested-arm-equation-variant-3.reject.prvb:47 P0200: reported
 values-match/nested-arm-equation.reject.prvb:47 P0200: reported
 values-match/nested-constructor-not-binding-variant-2.reject.prvb:7 P0300: reported
 values-match/nested-constructor-not-binding-variant-3.reject.prvb:6 P0241: reported
-values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0300: wrong: reported on line 4
+values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0300: reported
 values-match/nested-enum-reference-capability.reject.prvb:12 P0224: reported
 values-match/nested-linear-transfers-once-variant-2.reject.prvb:44 P0310: reported
 values-match/nested-linear-transfers-once-variant-3.reject.prvb:44 P0311: reported
