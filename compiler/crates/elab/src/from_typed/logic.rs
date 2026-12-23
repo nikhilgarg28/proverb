@@ -3671,7 +3671,8 @@ impl Types<'_> {
     /// The hole `id`, left at `node`, with what the strategy written there
     /// reads (`logic.prove.strategy`).
     pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
-        use super::strategy::{COMPUTE, LINEAR, request};
+        use super::strategy::{COMPUTE, LINEAR, crate_of, request};
+        let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),
             Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
@@ -3684,11 +3685,11 @@ impl Types<'_> {
                 let given = std::mem::replace(&mut s.given, outer);
                 s.goal = goal;
                 s.strategies.push((id, node));
-                return Ok(request(id, strategy?, self.named_binders(s), given));
+                return Ok(request(id, strategy?, within, self.named_binders(s), given));
             }
         };
         s.strategies.push((id, node));
-        Ok(request(id, strategy, self.named_binders(s), vec![]))
+        Ok(request(id, strategy, within, self.named_binders(s), vec![]))
     }
 
     /// The binders in scope and what the program calls them.

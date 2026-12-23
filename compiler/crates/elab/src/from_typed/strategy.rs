@@ -122,22 +122,32 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tm {
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
 
-/// The hole `id` for a proof that `strategy` finds. `locals` are those of
-/// its place whose names here are not the program's own.
+/// The hole `id` for a proof that `strategy` finds, in a declaration of the
+/// crate `within`. `locals` are those of its place whose names here are not
+/// the program's own.
 pub(super) fn request(
     id: u32,
     strategy: Tm,
+    within: &str,
     locals: impl IntoIterator<Item = (String, Tm)>,
     names: Vec<Tm>,
 ) -> Tm {
-    let locals = locals.into_iter().fold(nat(0), |all, (name, local)| {
+    let within = konst(&format!("{WITHIN}{within}"));
+    let place = locals.into_iter().fold(within, |all, (name, local)| {
         apps(all, [konst(&format!("{NAMED}{name}")), local])
     });
-    apps(Tm::Hole { id }, [strategy, locals].into_iter().chain(names))
+    apps(Tm::Hole { id }, [strategy, place].into_iter().chain(names))
 }
 
+/// Before the name of the crate, in a request.
+const WITHIN: &str = "$within ";
 /// Before the program's name for a local, in a request.
 const NAMED: &str = "$named ";
+
+/// The crate of the declaration `path`.
+pub(super) fn crate_of(path: &str) -> &str {
+    path.split_once("::").map_or(path, |(first, _)| first)
+}
 
 fn arguments(mut t: &Tm) -> (&Tm, Vec<&Tm>) {
     let mut args = vec![];
@@ -259,6 +269,8 @@ struct Host<'a, 'p> {
     /// The hole it fills.
     hole: u32,
     search: &'a ProofSearch,
+    /// The crate being checked.
+    within: String,
     /// `std::proof::`, the module of the types.
     module: String,
     /// The program's names for locals.
@@ -291,7 +303,7 @@ pub(super) fn prove(
     want: &c::LogicalTy,
 ) -> Result<c::Tm, Why> {
     let (id, args) = arguments(hole);
-    let (Tm::Hole { id }, [strategy, locals, given @ ..]) = (id, args.as_slice()) else {
+    let (Tm::Hole { id }, [strategy, place, given @ ..]) = (id, args.as_slice()) else {
         return Err(Why::Broken("a proof left to find without a strategy".into()));
     };
     let Some(want) = prop_of(st, want) else {
@@ -332,7 +344,11 @@ pub(super) fn prove(
         })?;
         &filled
     };
-    let locals = arguments(locals).1;
+    let (within, locals) = arguments(place);
+    let within = match within {
+        Tm::Const { name, .. } => name.strip_prefix(WITHIN),
+        _ => None,
+    };
     let names = locals.chunks(2).filter_map(|pair| match pair {
         [Tm::Const { name, .. }, Tm::Var { x }] => {
             Some((x.clone(), name.strip_prefix(NAMED)?.to_string()))
@@ -344,6 +360,7 @@ pub(super) fn prove(
         logic: Logic::new(k, st),
         hole: *id,
         search,
+        within: within.unwrap_or_default().to_string(),
         module: String::new(),
         names,
         given: given.iter().map(|t| (*t).clone()).collect(),
@@ -428,6 +445,13 @@ impl Host<'_, '_> {
             .map_err(|_| Stop::Broken("a strategy of this form"))
     }
 
+    /// Whether a strategy may run the body of `name`
+    /// (`logic.strategy.crate`). A name with no crate is the logic's own.
+    fn runs(&self, name: &str) -> bool {
+        let of = crate_of(name);
+        of == name || of == self.within || of == "std"
+    }
+
     // ---- what the diagnostic says ----
 
     fn why(&mut self, stop: Option<Stop>, due: GoalId) -> Why {
@@ -455,12 +479,20 @@ impl Host<'_, '_> {
                 "Name fewer definitions, or prove a part of the goal as a lemma.",
             ),
             Some(Stop::Closed(name)) => {
-                let last = name.rsplit("::").next().unwrap_or(&name).to_string();
-                let krate = name.split("::").next().unwrap_or_default().to_string();
+                let last = name.rsplit("::").next().unwrap_or(&name);
+                if self.runs(&name) {
+                    return plain(
+                        "the strategy runs a logic fn that has no body".into(),
+                        &format!("`{last}` has no body"),
+                        "A strategy may run any logic fn that has a body, and the steps of `std::proof`.",
+                    );
+                }
+                // a crate of a dependency is told from others by `#n`
+                let of = crate_of(&name).split('#').next().unwrap_or_default();
                 plain(
-                    format!("the strategy runs `{last}`, whose body is not known here"),
-                    &format!("`{name}` is reached from here"),
-                    &format!("A strategy may run the logic fns of this crate and of std that have a body. Write the steps of `{krate}` that it needs here."),
+                    "the strategy runs a logic fn of another crate".into(),
+                    &format!("`{last}` is in another crate, `{of}`"),
+                    &format!("A strategy may run the logic fns of this crate and of std. Write the steps that it needs from `{of}` here."),
                 )
             }
             Some(Stop::Elsewhere) => plain(
@@ -1434,7 +1466,10 @@ impl run::Host for Host<'_, '_> {
     }
 
     fn body(&mut self, name: &str) -> R<Term> {
-        let body = self.logic.k.body_of(self.logic.st, name);
+        let mut body = None;
+        if self.runs(name) {
+            body = self.logic.k.body_of(self.logic.st, name);
+        }
         body.ok_or_else(|| Stop::Closed(name.to_string()))
     }
 
