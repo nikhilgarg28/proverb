@@ -400,8 +400,29 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
     apps(st, f, [l, r])
 }
 
-/// The list of a sequence's snapshot `x`.
+/// The two parts of a sequence's snapshot written as a pair.
+fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let (f, h) = app(x)?;
+    let (f, l) = app(f)?;
+    let (f, _) = app(f)?;
+    let (f, _) = app(f)?;
+    match st.tm_view(f) {
+        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
+        _ => None,
+    }
+}
+
+/// The list of a sequence's snapshot `x`: of a pair its first part, so that
+/// the content of a place written over and over holds each earlier one once
+/// and not once for every projection of it.
 pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((l, _)) = seq_pair(st, x) {
+        return l;
+    }
     let f = c(st, "PSigma.fst", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
@@ -409,6 +430,9 @@ pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
 
 /// The proof a sequence's snapshot `x` carries, of `R` at its list.
 pub fn seq_proof(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((_, h)) = seq_pair(st, x) {
+        return h;
+    }
     let f = c(st, "PSigma.snd", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
