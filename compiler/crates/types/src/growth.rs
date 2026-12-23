@@ -59,7 +59,7 @@ fn uses(sigs: &Sigs, t: Ty, out: &mut Vec<(Operation, List, Ty)>) {
                 out.push((Operation::Adt(id), l, t));
             }
         }
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, ..) => {
             all(l);
             out.push((Operation::Associated(tr, member), l, t));
         }
