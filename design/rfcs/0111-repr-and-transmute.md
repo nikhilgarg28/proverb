@@ -115,9 +115,10 @@ scalar's alignment is therefore part of the target's description, checked
 against its C compiler where there is one, and never computed from the
 scalar's size.
 
-The compiler does compute it from the size today, in the rule its backends
+The compiler on main computes it from the size, in the rule its backends
 share and in the Lean model, so its rule gives that struct 16 bytes on both
-targets. The build corrects this for every type, with a `repr` or without.
+targets. PR 546 corrects this for every type, with a `repr` or without, on the
+branch of PR 463.
 
 A field of a `repr(C)` struct may be of a type with no `repr`. Its size and
 alignment are known, so the fields after it have known offsets, and nothing
@@ -472,7 +473,7 @@ by byte unless it asks to.
 | Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
 | Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
 | Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
-| C interoperability | `extern struct` keeps its rules. Which types may cross to C is unchanged: a `repr(u8)` enum still may not be a parameter of a function C calls, since C could pass a tag that is no variant. |
+| C interoperability | `extern struct` keeps its rules. Which types may cross to C is unchanged: a `repr(u8)` enum still may not be a parameter of a function C calls, since C could pass a tag that is no variant. RFC 0115 proposes `extern enum`, which may cross and has the layout that `layout.repr` gives it. |
 | Diagnostics | New errors: a `repr` that does not fit its declaration, a derive a type cannot have, two types of different sizes. Each names the field or the sizes. |
 | Trust model and Lean model | The table above. |
 
