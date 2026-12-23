@@ -262,8 +262,9 @@ fn emit_function(
         .chain(&f.logical_results)
         .cloned()
         .collect();
-    let extra = std::cell::OnceCell::new();
+    let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
+    e.extra = Some(&extra);
     e.owner = f.owner;
     e.equalities = &f.equalities;
     e.assumed = &f.bounds;
@@ -276,7 +277,7 @@ fn emit_function(
     let (mut kind, end) = e.fn_decl(decl, f)?;
     // the types evidence names may be indexed by the declaration's locals
     e.locals = std::mem::take(&mut kind.locals);
-    e.type_impls(decl, &extra)?;
+    e.type_impls(decl)?;
     kind.locals = std::mem::take(&mut e.locals);
     let kind = if f.logic {
         t::DeclKind::LogicFn(kind)
@@ -423,8 +424,9 @@ pub fn emit_impl(
         local: store.into_local(),
         ..Body::default()
     };
-    let extra = std::cell::OnceCell::new();
+    let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.extra = Some(&extra);
     e.owner = Some(id);
     e.equalities = &imp.equalities;
     e.assumed = &imp.bounds;
@@ -573,7 +575,7 @@ pub fn emit_impl(
             .collect::<R<Vec<_>>>()?;
         member_impls.push((name.clone(), refs));
     }
-    e.type_impls(decl, &extra)?;
+    e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -596,9 +598,18 @@ pub fn emit_impl(
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
 
+/// The types found while a declaration is emitted, each addition holding
+/// those before it: what the view read stays readable.
+#[derive(Default)]
+struct Extra(std::cell::OnceCell<Box<(crate::ty::Interner, Extra)>>);
+
 struct Emit<'a> {
     owner: Option<crate::items::ImplId>,
     projecting: Vec<Ty>,
+    /// Where the types found while emitting are kept.
+    extra: Option<&'a Extra>,
+    /// [`Emit::closed_projection`] of each projection asked for.
+    closed: FastMap<Ty, Option<Ty>>,
     resolved: &'a Resolved,
     sigs: &'a Sigs,
     body: &'a Body,
@@ -756,6 +767,8 @@ impl<'a> Emit<'a> {
         Emit {
             owner: None,
             projecting: Vec::new(),
+            extra: None,
+            closed: FastMap::default(),
             resolved,
             sigs,
             body,
@@ -821,16 +834,43 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Read the types of `local`, which are the view's own and more.
+    fn read_more(&mut self, at: Node<'_>, local: crate::ty::Interner) -> R<()> {
+        let Some(extra) = self.extra else {
+            return unsupported(at, "a type found outside a declaration");
+        };
+        let next = extra.0.get_or_init(|| Box::new((local, Extra::default())));
+        self.view.local = &next.0;
+        self.extra = Some(&next.1);
+        Ok(())
+    }
+
+    /// The type the projection `ty` is by the implementations it goes
+    /// through, `u8` for `<Wrap<Bytes> as Source>::Item`, where that names
+    /// no associated type: elaboration then sees the classes the type
+    /// checker did. One that depends on a parameter is left to Core.
+    fn closed_projection(&mut self, at: Node<'_>, ty: Ty) -> R<Option<Ty>> {
+        if self.extra.is_none() {
+            return Ok(None);
+        }
+        if let Some(known) = self.closed.get(&ty) {
+            return Ok(*known);
+        }
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let found = crate::founded::closed_projection(self.sigs, &mut store, self.owner, ty);
+        if found.is_some() {
+            self.read_more(at, store.into_local())?;
+        }
+        self.closed.insert(ty, found);
+        Ok(found)
+    }
+
     /// What meets the bounds of each bounded struct or enum instance the
     /// declaration wrote (`TypedDecl.type_impls`, `core.check.evidence`):
     /// found under its bounds, in its types and the more the search makes,
-    /// which `extra` holds and the view then reads. An instance first
+    /// which the view then reads ([`Extra`]). An instance first
     /// written by that evidence itself has none recorded.
-    fn type_impls(
-        &mut self,
-        at: Node<'_>,
-        extra: &'a std::cell::OnceCell<crate::ty::Interner>,
-    ) -> R<()> {
+    fn type_impls(&mut self, at: Node<'_>) -> R<()> {
         if self.bounded.is_empty() && self.projected.is_empty() {
             return Ok(());
         }
@@ -863,8 +903,7 @@ impl<'a> Emit<'a> {
                 )
             })
             .collect();
-        let _ = extra.set(store.into_local());
-        self.view.local = extra.get().expect("set above");
+        self.read_more(at, store.into_local())?;
         for ((id, _, _), met) in bounded.iter().zip(found) {
             let id = *id;
             let mut refs = vec![];
@@ -1232,6 +1271,12 @@ impl<'a> Emit<'a> {
                     let result = self.ty_in(at, value, args);
                     self.projecting.pop();
                     return result;
+                }
+                if args.is_none()
+                    && Some(item) != self.sigs.model_trait
+                    && let Some(value) = self.closed_projection(at, ty)?
+                {
+                    return self.ty_in(at, value, None);
                 }
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
@@ -6585,7 +6630,7 @@ pub fn emit_adt(
     let decl = file.parsed.tree.node(it.node);
     require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
-    let extra = std::cell::OnceCell::new();
+    let extra = Extra::default();
     let mut e = Emit::new(
         resolved,
         sigs,
@@ -6593,6 +6638,7 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.extra = Some(&extra);
     e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
@@ -6670,7 +6716,7 @@ pub fn emit_adt(
                 }
             }
             let fields = out;
-            e.type_impls(decl, &extra)?;
+            e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 c_abi: decl.child(K::Extern).is_some(),
@@ -6704,7 +6750,7 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
-            e.type_impls(decl, &extra)?;
+            e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,

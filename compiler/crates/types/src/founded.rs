@@ -1363,6 +1363,19 @@ pub(crate) fn instance_evidence(
     out
 }
 
+/// The type the projection `t` is by the implementations whose heads it
+/// matches, where it depends on no parameter and what is found names no
+/// associated type.
+pub(crate) fn closed_projection(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    t: Ty,
+) -> Option<Ty> {
+    let found = Solver::new(sigs, own).resolve(store, t, 0);
+    (!names_associated(store, found)).then_some(found)
+}
+
 /// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`
 /// whose receiver is not a type parameter, under the bounds `assumed`:
 /// the evidence Core normalizes the projection by

@@ -3309,8 +3309,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-/// `bounds` with, after each bound on a type parameter, the simple
-/// supertraits of its trait at that parameter, transitively, each once.
+/// `bounds` with, after each bound on a type parameter or an associated
+/// type, the simple supertraits of its trait at that type, transitively, each once.
 fn explicit_supers(
     interner: &crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
@@ -3322,7 +3322,10 @@ fn explicit_supers(
         let b = &bounds[i];
         i += 1;
         let receiver = b.receiver;
-        if !matches!(interner.global_kind(receiver), Kind::Param(_)) {
+        if !matches!(
+            interner.global_kind(receiver),
+            Kind::Param(_) | Kind::Associated(..)
+        ) {
             continue;
         }
         let Some(tr) = traits.get(&b.interface) else {
