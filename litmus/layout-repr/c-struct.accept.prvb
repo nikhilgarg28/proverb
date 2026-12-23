@@ -1,0 +1,22 @@
+//~ question: Does a proof know the size and the field offsets of a `repr(C)` struct?
+//~ spec: layout.repr, layout.repr.c, layout.offset
+//~ rfc: 0111
+
+use foundation::mem::{layout_size, offset_of};
+
+#[repr(C)]
+struct Row {
+    flag: u8,
+    count: u32, // at 4, the next multiple of its alignment
+    last: u8,
+}
+
+logic fn size() -> @(layout_size<Row>() === 12) {
+    _
+}
+
+logic fn offsets() -> @(offset_of!(Row, count) === 4 && offset_of!(Row, last) === 8) {
+    _
+}
+
+fn main() {}

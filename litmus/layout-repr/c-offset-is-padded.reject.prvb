@@ -1,0 +1,17 @@
+//~ question: Is a field of a `repr(C)` struct placed right after the one before it, whatever its alignment?
+//~ spec: layout.repr.c
+//~ rfc: 0111
+
+use foundation::mem::offset_of;
+
+#[repr(C)]
+struct Row {
+    flag: u8,
+    count: u32,
+}
+
+logic fn packed() -> @(offset_of!(Row, count) === 1) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -1,0 +1,13 @@
+//~ question: Does a bound `FromBytes` give the proof in generic code?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{layout_size, transmute, FromBytes};
+
+fn read<B: FromBytes>(p: [u8; 8]) -> B
+    needs(@(layout_size<B>() === 8))
+{
+    transmute(p)
+}
+
+fn main() {}

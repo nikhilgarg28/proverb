@@ -1,0 +1,16 @@
+//~ question: Can a proof read four bytes in the order that the target of the build does not have?
+//~ spec: bytes.order
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+#[cfg(target_endian = "little")]
+fn one() -> u32 {
+    let b = [0u8, 0u8, 0u8, 1u8];
+    let n: u32 = transmute(b);
+    let sum = u32::sum_of_bytes(snap!(b));
+    prove!(n === 1); //~ error[P0312]: cannot prove
+    n
+}
+
+fn main() {}

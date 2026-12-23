@@ -1,0 +1,13 @@
+//~ question: Does a value come back from its bytes unchanged?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::Snap;
+use foundation::mem::{bytes_valid, value_of_bytes, IntoBytes, TryFromBytes};
+
+logic fn back<T: IntoBytes + TryFromBytes>(x: Snap<T>)
+    -> @(T::value(T::bytes(x), bytes_valid<T>(x)) === x) {
+    value_of_bytes<T>(x, bytes_valid<T>(x))
+}
+
+fn main() {}

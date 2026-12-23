@@ -1,0 +1,17 @@
+//~ question: May a type with a destructor have `IntoBytes`?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C)]
+#[derive(IntoBytes)] //~ error[P0297]: `Drop`
+struct File {
+    fd: i32,
+}
+
+impl Drop for File {
+    fn drop(&mut self) {}
+}
+
+fn main() {}

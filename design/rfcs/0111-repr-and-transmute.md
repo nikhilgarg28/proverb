@@ -19,8 +19,8 @@ proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112 specifies.
 
 Nothing in this RFC has been built or run. Its choices are T1 to T8 in the
-issue; the text below takes the owner's answer to each, or the recommended
-one where he has not answered yet.
+issue, and the text below takes the owner's answer to each. The rules are in
+[chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
 
@@ -331,8 +331,8 @@ four promises instead, because what is written through
 `b` is read back as an `A`: bytes that the write leaves as padding would
 not be data. When the loan ends, `a` holds the value of the bytes left in
 `b`. `view_slice` and `view_slice_mut` do the same for `[A]` and `[B]` when
-the size of `B` divides the size of `A`, and `view_as_array` for `[u8]` and
-a type of alignment 1.
+the size of `B` divides the size of `A`. Any bytes must be a value of `B`
+there, so that no proof speaks of every element of a slice.
 
 The alignment is compared between types, because no proof can speak of a
 borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
@@ -343,7 +343,7 @@ aligned data says so in its type:
 #[derive(FromBytes, IntoBytes)]
 struct Page { bytes: [u8; 4096] }
 
-fn rows(p: &Page) -> &[Row; 256] { view(p) }          // Row: 16 bytes, alignment 8
+fn rows(p: &Page) -> &[Row; 256] { view(&p) }          // Row: 16 bytes, alignment 8
 ```
 
 A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
@@ -354,7 +354,7 @@ length and the bytes at run time, and gives `None` when one does not fit. A
 
 ```proverb
 pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
-    needs(&Alive(k));
+    needs(&Alive<k>);
 ```
 
 Reusing a heap cell at another type is a `take`, a `transmute` and an
@@ -402,20 +402,34 @@ by byte unless it asks to.
 
 ## Rules
 
-The rules and examples are written once the choices are made. These are
-the identifiers the specification chapter will define.
-
-| Rule | About |
+| Rule | Examples |
 |---|---|
-| `layout.repr` | the attribute, its forms and where each may stand |
-| `layout.repr.tag` | tag types and tag values |
-| `layout.repr.align` | `align(N)` |
-| `layout.offset` | `offset_of!` |
-| `bytes.class` | the three classes and what a derive checks |
-| `bytes.value` | `bytes`, `valid` and `value` for each type |
-| `transmute.value` | `transmute`, `try_transmute` |
-| `transmute.proof` | the steps by which a hole proves `valid` |
-| `transmute.view` | the views |
+| `layout.repr` | `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb` |
+| `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb` |
+| `layout.repr.transparent` | `litmus/layout-repr/transparent-generic.accept.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb` |
+| `layout.repr.tag` | `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb`, `litmus/layout-repr/enum-tag-out-of-range.reject.prvb`, `litmus/layout-repr/enum-tag-repeated.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-tag-without-repr.reject.prvb`, `litmus/transmute/enum-tag.accept.prvb` |
+| `layout.repr.align` | `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
+| `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
+| `bytes.class.derive` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/token-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb` |
+| `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb` |
+| `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
+| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb` |
+| `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
+| `transmute.proof` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/enum-not-a-tag.reject.prvb`, `litmus/transmute/enum-tag.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
+| `transmute.view` | `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
+| `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-row.accept.prvb` |
+| `transmute.view.try` | `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try.accept.prvb` |
+| `types.struct` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `syntax.attr` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/packed.reject.prvb` |
+| `syntax.data` | `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-tag-without-repr.reject.prvb` |
+| `trust.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `mem.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-offset-is-padded.reject.prvb` |
+| `mach.value` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
+| `mach.value.size` | `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb` |
+| `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
+| `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
+| `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
 ## Interactions
 
@@ -468,8 +482,8 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T1 to T8 are in [the issue](../../issues/repr-and-transmute.md), with their
-recommendations. The build, once they are decided, in order:
+None. T1 to T8 are settled in [the issue](../../issues/repr-and-transmute.md).
+The build, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
    of PR 463). `u64` is aligned to 4 on i686 and `u128` to 8 on s390x, for

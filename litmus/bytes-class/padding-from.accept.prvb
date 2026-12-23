@@ -1,0 +1,18 @@
+//~ question: May a struct with padding have `FromBytes`?
+//~ spec: bytes.class.derive, bytes.value
+//~ rfc: 0111
+
+use foundation::mem::{transmute, FromBytes};
+
+#[repr(C)]
+#[derive(FromBytes)]
+struct Gap {
+    a: u8,
+    b: u32,
+}
+
+fn read(p: [u8; 8]) -> Gap {
+    transmute(p) // the three bytes after `a` may be anything
+}
+
+fn main() {}

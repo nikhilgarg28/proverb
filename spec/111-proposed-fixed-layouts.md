@@ -173,7 +173,7 @@ trait FromBytes: TryFromBytes {
 
 | Type | `valid(b)` | `value(b)` |
 |---|---|---|
-| an integer | always | the integer with those bytes, in the target's byte order |
+| an integer | always | the integer that `from_ne_bytes` gives (`ops.int.bytes`), so in the target's byte order |
 | `f32`, `f64` | always | the float with the bits of that integer |
 | `bool` | the byte is 0 or 1 | `false` or `true` |
 | `char` | the `u32` is a Unicode scalar value | that `char` |
@@ -181,9 +181,30 @@ trait FromBytes: TryFromBytes {
 | a struct | the bytes of each field, at its offset, are valid | the struct of their values |
 | an enum | the tag is a variant's, and the bytes of that variant's payload are valid | that variant |
 
-Bytes that belong to no field may be anything. `len(bytes(x))` is
-`layout_size<Self>()`. For a type with both `IntoBytes` and `TryFromBytes`,
-`valid(bytes(x))` holds, `value(bytes(x))` is `x`, and `bytes(value(b))` is `b`.
+Bytes that belong to no field may be anything. `unfold!` opens a member to what the
+table says, in terms of the members of the parts. Where the type and the bytes, or
+the value, are known, `compute` evaluates it.
+
+The laws have names in `foundation::mem`, so that a program can use them:
+
+```
+logic fn bytes_len<T: IntoBytes>(x: Snap<T>) -> @(len(T::bytes(x)) === layout_size<T>());
+logic fn bytes_valid<T: IntoBytes + TryFromBytes>(x: Snap<T>) -> @(T::valid(T::bytes(x)));
+logic fn value_of_bytes<T: IntoBytes + TryFromBytes>(x: Snap<T>, v: @(T::valid(T::bytes(x))))
+    -> @(T::value(T::bytes(x), v) === x);
+logic fn bytes_of_value<T: IntoBytes + TryFromBytes>(b: List<Snap<u8>>, v: @(T::valid(b)))
+    -> @(T::bytes(T::value(b, v)) === b);
+```
+
+Each integer type `I` also has a law that says which number its bytes are, with the
+sum of `ops.int.bytes` for the target's byte order. For `u32` and a little-endian
+target:
+
+```
+logic fn u32::sum_of_bytes(b: Snap<[u8; 4]>)
+    -> @(u32::model(u32::value(<[u8; 4]>::bytes(b), _))
+         === b[0] + 256 * b[1] + 65536 * b[2] + 16777216 * b[3]);
+```
 
 These are facts about the snapshot, which keeps every bit of a float, and not
 about the model, in which two NaNs are the same.
@@ -193,6 +214,14 @@ A proof knows the target's byte order, as it knows the pointer width
 (`types.target.proofs`). That the bytes `[1, 0, 0, 0]` are the `u32` 1 is provable
 in a build for a little-endian target, and not in one for a big-endian target.
 A proof or cached artifact that used it is reused only for targets with the same order.
+A hole does not open `value`, so the proof names the law:
+
+```
+let b = [1u8, 0u8, 0u8, 0u8];
+let n: u32 = transmute(b);
+let sum = u32::sum_of_bytes(snap!(b));     // n is b[0] + 256 * b[1] + ..
+prove!(n === 1);                           // accept on x86-64, reject on s390x
+```
 
 ## Transmute
 
@@ -238,8 +267,8 @@ of a type:
 1. `B::valid(b)`, where there is evidence that `B` is `FromBytes`, holds when
    `len(b) === layout_size<B>()` does, by `B::any`.
 2. `B::valid(A::bytes(n))`, where `B` is `bool`, `char` or an enum whose `repr` is
-   an integer type alone, and `A` is the unsigned integer `u8`, `u32` or that integer type,
-   holds when the condition on the number `n` does: `n < 2` for `bool`; `n < 0xD800 ||
+   an integer type alone, and `A` is `u8` for `bool`, `u32` for `char` and that integer
+   type for an enum, holds when the condition on the number `n` does: `n < 2` for `bool`; `n < 0xD800 ||
    0xE000 <= n && n < 0x110000` for `char`; and that `n` is one of the tags,
    `n === 1 || n === 4 || n === 5`, for an enum.
 
@@ -276,9 +305,17 @@ alignment is compared between the types, since no proof speaks of the address
 of a borrow (`mem.no-local-ptr`). A buffer that is viewed as aligned data says so in
 its type, with `align(N)`.
 
-`view_slice<A, B>(a: &[A]) -> &[B]` does the same for a slice when the size of `A`
-is a multiple of that of `B`, which is not 0. The result has that many elements for
-each of `a`.
+`view_slice` does the same for a slice, whose elements may be split:
+
+```
+pub fn view_slice<A: IntoBytes, B: FromBytes>(a: &[A]) -> (b: &[B])
+    needs(@(layout_size<B>() > 0 && layout_size<A>() % layout_size<B>() === 0),
+          @(layout_align<B>() <= layout_align<A>()))
+    gives(@(b.len() * layout_size<B>() === a.len() * layout_size<A>()));
+```
+
+It also gives that element `j` of `b` is the value of the `layout_size<B>()` bytes that begin at
+`j * layout_size<B>()` in the bytes of the elements of `a`, one after another.
 
 r[transmute.view.mut]
 `view_mut<A, B>(a: &mut A) -> (b: &mut B)` needs both types to be `IntoBytes` and
@@ -286,7 +323,7 @@ r[transmute.view.mut]
 `A`, so every value of each type must be a value of the other. When the access
 ends, `a` holds the value of the bytes left in `b`:
 `reads<A>(B::bytes(snap!(final!(b))), snap!(final!(a)))`. `view_slice_mut` does the same for
-slices, as `view_slice` does.
+slices, with the sizes and the alignments that `view_slice` needs.
 
 r[transmute.view.try]
 A run of bytes from a file or a device has the type `[u8]`, whose alignment is 1
@@ -295,7 +332,7 @@ at run time:
 
 ```
 pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
-    needs(&Alive(k));
+    needs(&Alive<k>);
 ```
 
 It takes and gives a `Ref`, since an `Option` holds no borrow (`values.second-class`). A `Some`

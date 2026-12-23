@@ -1,0 +1,26 @@
+//~ question: Does a write through a view change the place that was viewed?
+//~ spec: transmute.view.mut
+//~ rfc: 0111
+
+use foundation::mem::{view_mut, FromBytes, IntoBytes};
+
+#[repr(C, align(8))]
+#[derive(FromBytes, IntoBytes)]
+struct Page {
+    bytes: [u8; 4096],
+}
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Row {
+    key: u64,
+    count: u32,
+    kind: u32,
+}
+
+fn bump(p: &mut Page) {
+    let rows = &mut view_mut<Page, [Row; 256]>(&mut p);
+    rows[0].kind = 7;
+}
+
+fn main() {}

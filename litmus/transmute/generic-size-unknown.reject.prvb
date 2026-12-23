@@ -1,0 +1,11 @@
+//~ question: Must generic code know that the sizes are equal?
+//~ spec: transmute.value
+//~ rfc: 0111
+
+use foundation::mem::{transmute, FromBytes, IntoBytes};
+
+fn cast<A: IntoBytes, B: FromBytes>(a: A) -> B {
+    transmute(a) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

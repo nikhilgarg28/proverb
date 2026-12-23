@@ -1,0 +1,13 @@
+//~ question: May a struct with no `repr` have `FromBytes`?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::FromBytes;
+
+#[derive(FromBytes)] //~ error[P0297]: `Free` has no fixed layout
+struct Free {
+    a: u8,
+    b: u8,
+}
+
+fn main() {}

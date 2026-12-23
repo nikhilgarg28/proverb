@@ -1,0 +1,17 @@
+//~ question: Does `try_view` read a value out of a run of bytes that may not be aligned?
+//~ spec: transmute.view.try
+//~ rfc: 0111
+
+use foundation::mem::try_view;
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn first<k: Lifetime>(b: Ref<k, [u8]>) -> Option<u32>
+    needs(&Alive<k>)
+{
+    match try_view<k, u32>(b) {
+        Some(n) => Some(n.get()),
+        None => None, // the length is not 4, or the address no multiple of 4
+    }
+}
+
+fn main() {}

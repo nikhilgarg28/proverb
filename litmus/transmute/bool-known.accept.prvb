@@ -1,0 +1,13 @@
+//~ question: Is a byte known to be below 2 accepted as a `bool` with nothing written?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn flag(n: u8) -> bool
+    needs(@(n < 2))
+{
+    transmute(n)
+}
+
+fn main() {}

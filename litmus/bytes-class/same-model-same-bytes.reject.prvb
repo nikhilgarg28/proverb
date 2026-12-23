@@ -1,0 +1,13 @@
+//~ question: Do two floats with equal models have the same bytes?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn same(a: f32, b: f32)
+    needs(@(a === b)) // also holds of two NaNs with different bits
+{
+    prove!(f32::bytes(snap!(a)) === f32::bytes(snap!(b))); //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -1,0 +1,11 @@
+//~ question: May the two types of a `transmute` have different sizes?
+//~ spec: transmute.value
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn widen(b: [u8; 4]) -> u64 {
+    transmute(b) //~ error[P0312]: 4 bytes
+}
+
+fn main() {}

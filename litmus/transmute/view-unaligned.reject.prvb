@@ -1,0 +1,12 @@
+//~ question: May bytes be viewed as a type that has a larger alignment?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::view;
+
+fn words(b: &[u8; 16]) -> &[u64; 2] {
+    view(&b) //~ error[P0312]: alignment
+}
+
+fn main() {}
+//~ if-run: reads a `u64` at an address that may not be a multiple of 8

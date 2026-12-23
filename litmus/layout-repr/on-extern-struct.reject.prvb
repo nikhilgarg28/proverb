@@ -1,0 +1,12 @@
+//~ question: May an `extern struct`, which has the layout of C already, have a `repr` too?
+//~ spec: layout.repr
+//~ rfc: 0111
+
+#[repr(C)] //~ error[P0294]: `extern struct`
+#[derive(Copy)]
+extern struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn main() {}

@@ -66,7 +66,7 @@ neither for now.
 
 ### 2026-12-23 16:42Z, the owner on T6
 Views of `&A` as `&B` and of `&mut A` as `&mut B` are in this RFC. The other two
-answers were `&` only, and a later RFC. He was shown `try_view`, which tests a
+answers were `&` only, and a later RFC. The owner was shown `try_view`, which tests a
 slice's address at run time, with the choice.
 
 ### 2026-12-23 16:43Z, the owner on T7
@@ -75,5 +75,17 @@ so that only round trips could be proved.
 
 ### 2026-12-23 16:45Z, the owner on T8
 Both steps. The other answer was only the first, with a library lemma named at
-each call for `bool`, `char` and enums. He was told that they extend the
-closed list of steps in RFC 0104, which he accepted the same day.
+each call for `bool`, `char` and enums. The owner was told that they extend the
+closed list of steps in RFC 0104, accepted the same day.
+
+### 2026-12-23, found while the examples were written
+- RFC 0104's list needs no change: the two steps go into `logic.hole.laws`,
+  which that list already names. The thread that builds RFC 0104 agreed.
+- With T7 the owner was shown `prove!(n === 1)` directly after a `transmute` from
+  `[1, 0, 0, 0]`. A hole opens no definition, so it needs one line before it
+  that names the law `u32::sum_of_bytes`. The text of `bytes.order` has that line.
+- `view_slice` needs any bytes to be a value of the target, so that no proof
+  speaks of every element.
+- `view_all(&mut p)[0].kind = 7`, a write through an index of an accessor's result,
+  makes the compiler of PR 463 emit core that its checker refuses (P0907,
+  `core.check.clear`). With `let rows = &mut view_all(&mut p);` first, it checks.

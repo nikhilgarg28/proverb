@@ -1,0 +1,14 @@
+//~ question: May an enum with a payload have `IntoBytes`?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+#[repr(C, u8)]
+#[derive(IntoBytes)] //~ error[P0297]: `Line` has a payload
+enum Shape {
+    Dot,
+    Line(u32),
+}
+
+fn main() {}

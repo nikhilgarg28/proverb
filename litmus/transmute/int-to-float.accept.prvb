@@ -1,0 +1,11 @@
+//~ question: Is every `u32` accepted as the bits of an `f32`, with the proof found by the compiler?
+//~ spec: transmute.value, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn bits(n: u32) -> f32 {
+    transmute(n)
+}
+
+fn main() {}

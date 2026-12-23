@@ -1,0 +1,15 @@
+//~ question: May the viewed place be written while the view is in use?
+//~ spec: transmute.view
+//~ rfc: 0111
+
+use foundation::mem::view;
+
+fn stale() -> u8 {
+    let mut b = 7u32;
+    let v = &view<u32, [u8; 4]>(&b);
+    b = 0; //~ error[P0307]: `b`
+    v[0]
+}
+
+fn main() {}
+//~ if-run: reads through a view of a place that has changed since

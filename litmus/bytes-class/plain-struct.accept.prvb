@@ -1,0 +1,19 @@
+//~ question: May a `repr(C)` struct of integers without padding have `FromBytes` and `IntoBytes`?
+//~ spec: bytes.class, bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header {
+    kind: [u8; 2],
+    len: [u8; 2],
+    id: u32,
+}
+
+fn both<T: FromBytes + IntoBytes>() {}
+
+fn main() {
+    both<Header>()
+}

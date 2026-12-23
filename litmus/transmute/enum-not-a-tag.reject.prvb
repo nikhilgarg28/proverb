@@ -1,0 +1,18 @@
+//~ question: Is a number that is no tag accepted as the enum?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{transmute, TryFromBytes};
+
+#[repr(u8)]
+#[derive(Copy, TryFromBytes)]
+enum Kind {
+    Data = 1,
+    Ack = 4,
+}
+
+fn neither() -> Kind {
+    transmute(2u8) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

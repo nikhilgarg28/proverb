@@ -1,0 +1,13 @@
+//~ question: May a struct that holds a pointer be made from bytes?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::mem::TryFromBytes;
+
+#[repr(C)]
+#[derive(TryFromBytes)] //~ error[P0297]: `Ptr<u32>`
+struct Node {
+    next: Ptr<u32>,
+}
+
+fn main() {}

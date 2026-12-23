@@ -1,0 +1,27 @@
+//~ question: Is a `repr(transparent)` struct as large as its field, for a type parameter too?
+//~ spec: layout.repr.transparent
+//~ rfc: 0111
+
+use foundation::mem::{layout_align, layout_size};
+
+#[repr(transparent)]
+struct Wrapper<T> {
+    inner: T,
+}
+
+#[repr(transparent)]
+struct Even {
+    n: u32,
+    h: @(n % 2 === 0),
+}
+
+logic fn same<T>() -> @(layout_size<Wrapper<T>>() === layout_size<T>()
+    && layout_align<Wrapper<T>>() === layout_align<T>()) {
+    _
+}
+
+logic fn even() -> @(layout_size<Even>() === layout_size<u32>()) {
+    _
+}
+
+fn main() {}

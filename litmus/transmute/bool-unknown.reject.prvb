@@ -1,0 +1,14 @@
+//~ question: Is a byte that may be 2 accepted as a `bool`?
+//~ spec: transmute.value, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn flag(n: u8) -> bool
+    needs(@(n < 3))
+{
+    transmute(n) //~ error[P0312]: cannot prove
+}
+
+fn main() {}
+//~ if-run: at 2, makes a `bool` that is neither `false` nor `true`
