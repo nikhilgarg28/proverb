@@ -1649,6 +1649,17 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- Whether the type `t` of a named result of the function `n` is a logical
+associated type of the enclosing trait (`k: Self::Key`): a logical result of
+a run-time function (`fn.result.logical`), no part of the value. -/
+def memberResult (w : World) (fi n t : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  !f.has n "Logic" && f.kind t == "PathType" &&
+  (let last := (segments f t).1.back?
+   (last.bind (tf.names[·]?)) == some .member &&
+     last.any fun tok => logicalMember w fi n (f.text tok))
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -1696,16 +1707,8 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | none => (Mode.val, unit, [])
     | some r => match f.child r "NamedRet" with
       | some nr =>
-        -- a named result of a logical associated type of the enclosing
-        -- trait (`k: Self::Key`) is a logical result of a run-time
-        -- function (`fn.result.logical`): it is no part of the value
-        let memberResult (t : Nat) : Bool :=
-          !f.has n "Logic" && f.kind t == "PathType" &&
-          (let last := (segments f t).1.back?
-           (last.bind (tf.names[·]?)) == some .member &&
-             last.any fun tok => logicalMember w fi n (f.text tok))
         let parts := (f.nodes nr).filterMap fun p =>
-          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult ·)
+          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult w fi n ·)
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           (mode, ty)

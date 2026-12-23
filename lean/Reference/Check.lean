@@ -5407,7 +5407,17 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
-        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
+        let written (p : Nat) := (f.nodes p).find? (fun c => isType (f.kind c))
+        let logicalPart (p : Nat) := (written p).any (memberResult w s.file s.node ·)
+        let results := (f.nodes named).filter (f.kind · == "Param")
+        -- a logical result is a value of its written type, and no part of
+        -- the function's result type (`fn.result.logical`)
+        for p in results.filter logicalPart do
+          let some name := f.child p "Ident" | continue
+          let some t := written p | continue
+          let ty := (modeTy w sc t).2
+          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
+        let names := (results.filter (!logicalPart ·)).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]
