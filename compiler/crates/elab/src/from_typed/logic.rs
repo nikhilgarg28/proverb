@@ -4503,6 +4503,11 @@ impl Types<'_> {
             t::Ty::Ptr(target) => Ok(t_::app(t_::c("Ptr", &[]), self.model_type(node, *target)?)),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
+            // so is a model, whatever type it is the model of: a call may
+            // find its type argument as the model `ModelOf<T>` of a value
+            t::Ty::Assoc { r#trait, .. } if self.d.path_of(*r#trait) == super::MODEL => {
+                self.model_type(node, ty)
+            }
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
@@ -4518,7 +4523,7 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
-            } if self.d.path_of(*r#trait) != super::MODEL => {
+            } => {
                 let tr = self.d.path_of(*r#trait);
                 let Some(t::Ty::Param(a)) = args.first().map(|a| self.d.ty(*a)) else {
                     return unsupported(node, "the snapshot of this associated type");
