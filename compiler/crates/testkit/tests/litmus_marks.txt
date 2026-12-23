@@ -166,7 +166,7 @@ gen-assoc/assoc-outputs-logical-witness.reject.prvb:21 P0312: reported
 gen-assoc/copy-item-not-copy.reject.prvb:15 P0225: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
-gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: core rejects
+gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb:14 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
@@ -682,7 +682,7 @@ ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
 ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
-ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: core rejects
+ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
 ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported

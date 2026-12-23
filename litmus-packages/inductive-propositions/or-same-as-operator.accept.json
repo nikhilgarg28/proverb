@@ -1,0 +1,13 @@
+{
+  "question": "Are `p || q` and `Or(p, q)` one proposition?",
+  "spec": [
+    "logic.prop.or",
+    "logic.prop.forms",
+    "core.check.bound"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn named(p: Prop, q: Prop, h: @(p || q)) -> @Or(p, q) { h }\n\nlogic fn written(p: Prop, q: Prop, h: @Or(p, q)) -> @(p || q) { h }\n\nfn main() {}\n"
+  }
+}
