@@ -2372,6 +2372,24 @@ fn bounded_numerals(
     Some(solve_grown(k, st, l, &inner, goal).and_then(wrap))
 }
 
+/// `t` as `pow(2, n)` for one of the library's powers `pows`: which, and
+/// `n`.
+fn power_of_two<'t>(t: &'t c::TmTree, pows: &'t [String]) -> Option<(&'t str, &'t c::TmTree)> {
+    let c::TmTree::App { f, a: n } = t else {
+        return None;
+    };
+    let c::TmTree::App { f: head, a: two } = &**f else {
+        return None;
+    };
+    match (&**head, &**two) {
+        (c::TmTree::Const { name, .. }, c::TmTree::Nat { n: two }) if two == "2" => {
+            let pow = pows.iter().find(|pow| *pow == name)?;
+            Some((pow, n))
+        }
+        _ => None,
+    }
+}
+
 /// The closed applications in `t` whose head is a constant.
 fn pow_apps<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
     if let c::TmTree::App { f, a } = t {
@@ -2731,6 +2749,14 @@ fn pow2_equations(
             _ => None,
         }
     };
+    // Which fn is `pow(2, _)` is read off its body, never found by asking
+    // the kernel whether an application converts to one: that would compute
+    // `pow2` at whatever numeral some unrelated constant is applied to.
+    let body_of = |st: &mut Store, call: &c::TmTree, g: &str| {
+        let id = c::tree::id(st, call);
+        let body = k.unfold_head(st, l, &id, g)?;
+        Some(c::tree::tree(st, body))
+    };
     let mut cands = vec![];
     for t in &props {
         pow_apps(t, &mut cands);
@@ -2751,11 +2777,14 @@ fn pow2_equations(
         {
             continue;
         }
-        // one argument converting to `pow(2, n)`
-        if let c::TmTree::App { f, a: n } = &call
-            && matches!(&**f, c::TmTree::Const { .. })
-            && (aliases.contains(&g) || !skipped.contains(&g))
-            && let Some(e) = pows.iter().find_map(|pow| equation(st, &call, n, pow))
+        // the body of the fn applied, one layer
+        let Some(body) = body_of(st, &call, &g) else {
+            skipped.push(g);
+            continue;
+        };
+        // a body that is `pow(2, n)`: the application is `pow2(n)`
+        if let Some((pow, n)) = power_of_two(&body, &pows)
+            && let Some(e) = equation(st, &call, n, pow)
         {
             out.push(e);
             if !aliases.contains(&g) {
@@ -2763,13 +2792,7 @@ fn pow2_equations(
             }
             continue;
         }
-        // a body naming `pow` or an alias, one layer
-        let id = c::tree::id(st, &call);
-        let Some(body) = k.unfold_head(st, l, &id, &g) else {
-            skipped.push(g);
-            continue;
-        };
-        let body = c::tree::tree(st, body);
+        // a body naming `pow` or an alias
         let mut inner = vec![];
         pow_apps(&body, &mut inner);
         let mut names_pow = inner
@@ -2779,11 +2802,13 @@ fn pow2_equations(
             if names_pow {
                 break;
             }
-            if let c::TmTree::App { f, a: n } = t
+            if let c::TmTree::App { f, .. } = t
                 && let c::TmTree::Const { name: h, .. } = &**f
                 && h != "pow2"
                 && !skipped.contains(h)
-                && pows.iter().any(|pow| equation(st, t, n, pow).is_some())
+                && let Some(layer) = body_of(st, t, h)
+                && let Some((pow, n)) = power_of_two(&layer, &pows)
+                && equation(st, t, n, pow).is_some()
             {
                 aliases.push(h.clone());
                 names_pow = true;
@@ -4912,7 +4937,8 @@ pub(super) fn split_advice(fact: &c::TmTree, names: &[(String, String)]) -> Stri
     let fact = named.map_or("a fact in scope".to_owned(), |x| format!("the fact `{x}`"));
     format!(
         "it holds in each case of {fact}, but `_` does not try two cases; \
-         write an `if` on the condition of that fact, with the proof in each branch"
+         write an `if` on the condition of that fact, or a `match` on it where it is \
+         a `||`, with the proof in each branch"
     )
 }
 
@@ -6729,6 +6755,7 @@ mod comparison_tests {
                     },
                 },
             ],
+            after: None,
         });
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, &program);
@@ -6832,6 +6859,7 @@ mod comparison_tests {
                     },
                 })
                 .into(),
+            after: None,
         });
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, &program);
