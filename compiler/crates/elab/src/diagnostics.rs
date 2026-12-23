@@ -171,6 +171,27 @@ pub fn rejection<'a>(
         .help(failure.help);
         return Ok((f.file, d));
     }
+    let holes = match &e.cause {
+        Some(Cause::Hole(id)) => std::slice::from_ref(id),
+        Some(Cause::Holes(ids)) => ids,
+        _ => &[],
+    };
+    if let &[id] = holes
+        && crate::from_typed::by_compute_hole(id)
+        && let Some(node) = f.origins.node_at(&e.path)
+    {
+        let mut goals = vec![];
+        by_compute(tree.node(node.0), text, &mut goals);
+        // one statement can have several, and the error is of one of them
+        let error = SourceError::cannot_compute(f.file);
+        return Ok((
+            f.file,
+            match goals.as_slice() {
+                [goal] => source_error(&error, *goal, text),
+                _ => failure.at(tree.node(node.0), text),
+            },
+        ));
+    }
     // a written proof returned along the rewrites in force that does not
     // prove the result: the return's failure, as without them
     if let Some(Cause::Hole(id)) = &e.cause
@@ -217,6 +238,22 @@ pub fn rejection<'a>(
         );
     }
     Ok((f.file, failure.at(at, text)))
+}
+
+/// The propositions `P` of each `prove!(P) by compute` in `at`.
+fn by_compute<'t>(at: Node<'t>, text: &str, out: &mut Vec<Node<'t>>) {
+    if at.kind() == Kind::ProveExpr
+        && at
+            .children()
+            .last()
+            .is_some_and(|n| n.text(text) == "compute")
+        && let Some(goal) = at.child(Kind::ParenExpr)
+    {
+        out.extend(goal.children().find(|n| !n.is_token()));
+    }
+    for n in at.children() {
+        by_compute(n, text, out);
+    }
 }
 
 /// Source diagnostics for failed premises of the checked program. A
@@ -387,7 +424,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this method's `needs` and `gives` are not the contract its trait declares",
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
         ),
-        None => match e.rule {
+        None | Some(Cause::Holes(_)) => match e.rule {
             Rule::ElabHole => Failure::new(
                 312,
                 "no fact in scope proves what this needs",

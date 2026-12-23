@@ -130,7 +130,7 @@ fn vars(xs: &[String]) -> Vec<c::TmTree> {
 
 /// `t`, a term over the binders `xs` (outermost first), with each of them
 /// written as its name.
-fn named(t: &c::TmTree, xs: &[String]) -> c::TmTree {
+pub(super) fn named(t: &c::TmTree, xs: &[String]) -> c::TmTree {
     let n = xs.len() as u32;
     map_free(t, 0, &|j, d| {
         if j < n {

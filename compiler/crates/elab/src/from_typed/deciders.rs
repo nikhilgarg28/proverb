@@ -52,6 +52,12 @@ impl Decider<'_> {
     }
 }
 
+/// The call `d` of a decider.
+pub(super) fn call(d: &Tm) -> Option<Decider<'_>> {
+    let (name, _, args) = spine(d)?;
+    Some(Decider { name, args })
+}
+
 /// The decider that the `bool` term `d` is a call of, and the proposition
 /// it decides there. Only the name at the head of `d` tells: a call of the
 /// `bool` fn that a decider is defined as is not one (`logic.decide.facts`).

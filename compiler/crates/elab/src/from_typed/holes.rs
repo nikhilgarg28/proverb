@@ -304,6 +304,20 @@ pub(super) fn fill(
     walk.term(t)
 }
 
+/// [`fill`], for a value with the marks that a decider reads
+/// ([`super::deciding`]).
+pub(super) fn fill_marked(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: &c::TmTree,
+    parameters: &[String],
+) -> Result<c::TmTree, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.marked = true;
+    walk.term(t)
+}
+
 /// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
@@ -340,6 +354,9 @@ struct Walk<'a, 'p> {
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
     names: Vec<(String, String)>,
+    /// Whether the term has marks, which a binder's type in the context is
+    /// without.
+    marked: bool,
 }
 
 impl<'a, 'p> Walk<'a, 'p> {
@@ -359,6 +376,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             open: vec![t.clone()],
             parameters: &[],
             names: vec![],
+            marked: false,
         }
     }
 
@@ -496,7 +514,10 @@ impl<'a, 'p> Walk<'a, 'p> {
     /// The body of a binder of type `domain`, its variable a named local
     /// while the walk is under it.
     fn under(&mut self, domain: &c::TmTree, body: &c::TmTree) -> Result<c::TmTree, Unfilled> {
-        let domain = search::prop(self.st, domain);
+        let domain = match self.marked {
+            true => search::entry(self.st, &super::deciding::plain(domain)),
+            false => search::entry(self.st, domain),
+        };
         self.open_binder(domain, body)
     }
 
@@ -509,7 +530,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         body: &c::TmTree,
     ) -> Result<c::TmTree, Unfilled> {
         let defined = c::LogicalTy::Defined {
-            r#type: std::sync::Arc::new(search::prop(self.st, ty)),
+            r#type: std::sync::Arc::new(search::entry(self.st, ty)),
             value: c::tree::id(self.st, value),
         };
         self.open_binder(defined, body)

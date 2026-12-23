@@ -272,6 +272,8 @@ pub enum Cause {
     /// A hole left to search, identified within its body, that no proof
     /// was found for.
     Hole(u32),
+    /// The holes of one term, which search did not fill together.
+    Holes(Vec<u32>),
     IndexProof,
     RangeProof,
     ArithmeticProof {

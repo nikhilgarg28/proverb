@@ -634,10 +634,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .search
                 .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
             let Some(fs) = found else {
-                fail!(
+                return Err(CoreError::new(
                     Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+                    "no fact in scope proves what the hole needs",
+                )
+                .because(Cause::Holes(open)));
             };
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
@@ -3608,7 +3609,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         .map_err(|e| {
             // A raw hole ID identifies the failed search. At a return the
             // guarantee gives the diagnostic its more specific context.
-            if e.rule == Rule::ElabHole && matches!(e.cause, None | Some(Cause::Hole(_))) {
+            if e.rule == Rule::ElabHole
+                && matches!(e.cause, None | Some(Cause::Hole(_) | Cause::Holes(_)))
+            {
                 e.because(Cause::ReturnGuarantee)
             } else {
                 e
