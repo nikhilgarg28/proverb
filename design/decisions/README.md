@@ -231,5 +231,6 @@ when it is out of date.
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
+| [`unfold!` stays usable wherever a term is, in proofs and in signatures, also once strategies can open definitions](unfold-is-usable-anywhere.md) | 2026-12-23 09:02Z | `logic.unfold.application`, `logic.unfold.open`, `logic.unfold.signature` | — |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
