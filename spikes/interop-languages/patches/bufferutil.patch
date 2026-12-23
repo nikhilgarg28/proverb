@@ -1,0 +1,181 @@
+--- a/src/bufferutil.c	2026-12-23 17:27:13.674828003 +0000
++++ b/src/bufferutil.c	2026-12-23 17:47:20.138959173 +0000
+@@ -1,6 +1,11 @@
+ #define NAPI_VERSION 1
+ #include <assert.h>
+ #include <node_api.h>
++#include "hosted.h"
++
++static bool apart(const uint8_t *a, const uint8_t *b, size_t n) {
++  return (uintptr_t)a + n <= (uintptr_t)b || (uintptr_t)b + n <= (uintptr_t)a;
++}
+ 
+ napi_value Mask(napi_env env, napi_callback_info info) {
+   napi_status status;
+@@ -10,19 +15,18 @@
+   status = napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+   assert(status == napi_ok);
+ 
+-  uint8_t *source;
+-  uint8_t *mask;
+-  uint8_t *destination;
++  uint8_t *source, *mask, *destination;
++  size_t source_len, mask_len, destination_len;
+   uint32_t offset;
+   uint32_t length;
+ 
+-  status = napi_get_buffer_info(env, argv[0], (void **)&source, NULL);
++  status = napi_get_buffer_info(env, argv[0], (void **)&source, &source_len);
+   assert(status == napi_ok);
+ 
+-  status = napi_get_buffer_info(env, argv[1], (void **)&mask, NULL);
++  status = napi_get_buffer_info(env, argv[1], (void **)&mask, &mask_len);
+   assert(status == napi_ok);
+ 
+-  status = napi_get_buffer_info(env, argv[2], (void **)&destination, NULL);
++  status = napi_get_buffer_info(env, argv[2], (void **)&destination, &destination_len);
+   assert(status == napi_ok);
+ 
+   status = napi_get_value_uint32(env, argv[3], &offset);
+@@ -31,54 +35,20 @@
+   status = napi_get_value_uint32(env, argv[4], &length);
+   assert(status == napi_ok);
+ 
+-  destination += offset;
+-  uint32_t index = 0;
+-
+-  //
+-  // Alignment preamble.
+-  //
+-  while (index < length && ((size_t)source % 8)) {
+-    *destination++ = *source++ ^ mask[index % 4];
+-    index++;
+-  }
+-
+-  length -= index;
+-  if (!length)
++  if (length > source_len || offset > destination_len ||
++      length > destination_len - offset) {
++    napi_throw_range_error(env, NULL, "mask: out of range");
+     return NULL;
+-
+-  //
+-  // Realign mask and convert to 64 bit.
+-  //
+-  uint8_t maskAlignedArray[8];
+-
+-  for (uint8_t i = 0; i < 8; i++, index++) {
+-    maskAlignedArray[i] = mask[index % 4];
+-  }
+-
+-  //
+-  // Apply 64 bit mask in 8 byte chunks.
+-  //
+-  uint32_t loop = length / 8;
+-  uint64_t *pMask8 = (uint64_t *)maskAlignedArray;
+-
+-  while (loop--) {
+-    uint64_t *pFrom8 = (uint64_t *)source;
+-    uint64_t *pTo8 = (uint64_t *)destination;
+-    *pTo8 = *pFrom8 ^ *pMask8;
+-    source += 8;
+-    destination += 8;
+   }
++  destination += offset;
+ 
+-  //
+-  // Apply mask to remaining data.
+-  //
+-  uint8_t *pmaskAlignedArray = maskAlignedArray;
+-
+-  length %= 8;
+-  while (length--) {
+-    *destination++ = *source++ ^ *pmaskAlignedArray++;
++  if (source == destination) {
++    mask_in_place(destination, length, mask, mask_len);
++  } else if (apart(source, destination, length)) {
++    mask_copy(destination, length, source, length, mask, mask_len);
++  } else {
++    napi_throw_range_error(env, NULL, "mask: the buffers overlap");
+   }
+-
+   return NULL;
+ }
+ 
+@@ -90,61 +60,16 @@
+   status = napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+   assert(status == napi_ok);
+ 
+-  uint8_t *source;
+-  size_t length;
+-  uint8_t *mask;
++  uint8_t *source, *mask;
++  size_t length, mask_len;
+ 
+   status = napi_get_buffer_info(env, argv[0], (void **)&source, &length);
+   assert(status == napi_ok);
+ 
+-  status = napi_get_buffer_info(env, argv[1], (void **)&mask, NULL);
++  status = napi_get_buffer_info(env, argv[1], (void **)&mask, &mask_len);
+   assert(status == napi_ok);
+ 
+-  uint32_t index = 0;
+-
+-  //
+-  // Alignment preamble.
+-  //
+-  while (index < length && ((size_t)source % 8)) {
+-    *source++ ^= mask[index % 4];
+-    index++;
+-  }
+-
+-  length -= index;
+-  if (!length)
+-    return NULL;
+-
+-  //
+-  // Realign mask and convert to 64 bit.
+-  //
+-  uint8_t maskAlignedArray[8];
+-
+-  for (uint8_t i = 0; i < 8; i++, index++) {
+-    maskAlignedArray[i] = mask[index % 4];
+-  }
+-
+-  //
+-  // Apply 64 bit mask in 8 byte chunks.
+-  //
+-  uint32_t loop = length / 8;
+-  uint64_t *pMask8 = (uint64_t *)maskAlignedArray;
+-
+-  while (loop--) {
+-    uint64_t *pSource8 = (uint64_t *)source;
+-    *pSource8 ^= *pMask8;
+-    source += 8;
+-  }
+-
+-  //
+-  // Apply mask to remaining data.
+-  //
+-  uint8_t *pmaskAlignedArray = maskAlignedArray;
+-
+-  length %= 8;
+-  while (length--) {
+-    *source++ ^= *pmaskAlignedArray++;
+-  }
+-
++  mask_in_place(source, length, mask, mask_len);
+   return NULL;
+ }
+ 
+--- a/binding.gyp	2026-12-23 17:27:13.674828003 +0000
++++ b/binding.gyp	2026-12-23 18:05:50.535089651 +0000
+@@ -2,7 +2,7 @@
+   'targets': [
+     {
+       'target_name': 'bufferutil',
+-      'sources': ['src/bufferutil.c'],
++      'sources': ['src/bufferutil.c', 'src/hosted.c'],
+       'cflags': ['-std=c99'],
+       'conditions': [
+         ["OS=='mac'", {

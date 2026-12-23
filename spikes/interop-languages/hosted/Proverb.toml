@@ -1,0 +1,5 @@
+[package]
+name = "hosted"
+
+[lib]
+path = "hosted.prvb"

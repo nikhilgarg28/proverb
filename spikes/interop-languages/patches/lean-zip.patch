@@ -1,0 +1,82 @@
+--- a/c/extend_within_ffi.c	2026-12-23 17:57:21.818356490 +0000
++++ b/c/extend_within_ffi.c	2026-12-23 17:58:59.255915578 +0000
+@@ -37,6 +37,7 @@
+ 
+ #include <lean/lean.h>
+ #include <stdint.h>
++#include "hosted.inc"
+ 
+ /* No <string.h>: the toolchain clang compiles this file with -nostdinc
+  * (freestanding headers only, so the object can join the library's LTO
+@@ -83,25 +84,9 @@
+     }
+     lean_sarray_set_size(r, newsz);
+ 
+-    uint8_t *p   = lean_sarray_cptr(r);
+-    uint8_t *dst = p + oldsz;
+-    if (period == 1) {                                  /* RLE broadcast */
+-        __builtin_memset(dst, p[src_off], len);
+-        return r;
+-    }
+-    /* Copy the window once (source [src_off, src_off+period) ends at or before
+-     * oldsz, dst = oldsz: disjoint), then smear it forward by doublings. The
+-     * first copy is clamped to `len`: when `len <= period` the reference body's
+-     * `fillDouble` returns the window and `.extract 0 len` keeps only `len`
+-     * bytes, so nothing past `dst[len)` is written. */
+-    size_t first = period < len ? period : len;
+-    __builtin_memcpy(dst, p + src_off, first);
+-    size_t filled = first;
+-    while (filled < len) {
+-        size_t chunk = filled;
+-        if (chunk > len - filled) chunk = len - filled;
+-        __builtin_memcpy(dst + filled, dst, chunk);   /* dest starts filled>=chunk past src */
+-        filled += chunk;
+-    }
++    /* The new bytes are not set yet, and `&mut [u8]` asks for set ones. */
++    uint8_t *p = lean_sarray_cptr(r);
++    __builtin_memset(p + oldsz, 0, len);
++    if (!repeat_within(p, newsz, src_off, period, oldsz, len)) __builtin_trap();
+     return r;
+ }
+--- a/c/inflate_fast_ffi.c	2026-12-23 17:57:21.818356490 +0000
++++ b/c/inflate_fast_ffi.c	2026-12-23 17:58:59.256149396 +0000
+@@ -34,6 +34,7 @@
+ 
+ #include <lean/lean.h>
+ #include <stdint.h>
++#include "hosted.inc"
+ 
+ /* No <string.h>: the toolchain clang compiles this file with -nostdinc
+  * (freestanding headers only, so the object can join the library's LTO
+@@ -78,30 +79,7 @@
+         a = c;
+     }
+ 
+-    uint8_t *p   = lean_sarray_cptr(a);
+-    uint8_t *dst = p + dest_off;
+-    uint8_t *win = p + dest_off - distance;   /* the `distance`-byte window */
+-
+-    if (len <= distance) {                     /* non-overlapping: disjoint memcpy */
+-        __builtin_memcpy(dst, win, len);
+-        return a;
+-    }
+-    if (distance == 1) {                        /* RLE broadcast */
+-        __builtin_memset(dst, win[0], len);
+-        return a;
+-    }
+-    /* Overlapping: smear the window forward by doublings (mirrors extendWithin).
+-     * win = [destOff-distance, destOff) and dst = [destOff, ...) are adjacent
+-     * and disjoint for the first `distance` bytes, so the seeding memcpy is
+-     * well-defined; each doubling copies an already-written prefix forward. */
+-    __builtin_memcpy(dst, win, distance);
+-    size_t filled = distance;
+-    while (filled < len) {
+-        size_t chunk = filled;
+-        if (chunk > len - filled) chunk = len - filled;
+-        __builtin_memcpy(dst + filled, dst, chunk);
+-        filled += chunk;
+-    }
++    repeat_within(lean_sarray_cptr(a), sz, dest_off - distance, distance, dest_off, len);
+     return a;
+ }
+ 

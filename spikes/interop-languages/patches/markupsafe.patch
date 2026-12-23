@@ -1,0 +1,210 @@
+--- a/src/markupsafe/_speedups.c	2026-12-23 17:27:14.525775144 +0000
++++ b/src/markupsafe/_speedups.c	2026-12-23 17:48:43.716481274 +0000
+@@ -1,150 +1,58 @@
+ #include <Python.h>
+ 
+-#define GET_DELTA(inp, inp_end, delta) \
+-	while (inp < inp_end) { \
+-		switch (*inp++) { \
+-		case '"': \
+-		case '\'': \
+-		case '&': \
+-			delta += 4; \
+-			break; \
+-		case '<': \
+-		case '>': \
+-			delta += 3; \
+-			break; \
+-		} \
+-	}
+-
+-#define DO_ESCAPE(inp, inp_end, outp) \
+-	{ \
+-		Py_ssize_t ncopy = 0; \
+-		while (inp < inp_end) { \
+-			switch (*inp) { \
+-			case '"': \
+-				memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-				outp += ncopy; ncopy = 0; \
+-				*outp++ = '&'; \
+-				*outp++ = '#'; \
+-				*outp++ = '3'; \
+-				*outp++ = '4'; \
+-				*outp++ = ';'; \
+-				break; \
+-			case '\'': \
+-				memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-				outp += ncopy; ncopy = 0; \
+-				*outp++ = '&'; \
+-				*outp++ = '#'; \
+-				*outp++ = '3'; \
+-				*outp++ = '9'; \
+-				*outp++ = ';'; \
+-				break; \
+-			case '&': \
+-				memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-				outp += ncopy; ncopy = 0; \
+-				*outp++ = '&'; \
+-				*outp++ = 'a'; \
+-				*outp++ = 'm'; \
+-				*outp++ = 'p'; \
+-				*outp++ = ';'; \
+-				break; \
+-			case '<': \
+-				memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-				outp += ncopy; ncopy = 0; \
+-				*outp++ = '&'; \
+-				*outp++ = 'l'; \
+-				*outp++ = 't'; \
+-				*outp++ = ';'; \
+-				break; \
+-			case '>': \
+-				memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-				outp += ncopy; ncopy = 0; \
+-				*outp++ = '&'; \
+-				*outp++ = 'g'; \
+-				*outp++ = 't'; \
+-				*outp++ = ';'; \
+-				break; \
+-			default: \
+-				ncopy++; \
+-			} \
+-			inp++; \
+-		} \
+-		memcpy(outp, inp-ncopy, sizeof(*outp)*ncopy); \
+-	}
++#include "hosted.h"
+ 
+ static PyObject*
+-escape_unicode_kind1(PyUnicodeObject *in)
++escape_unicode_kind1(PyObject *in)
+ {
+-	Py_UCS1 *inp = PyUnicode_1BYTE_DATA(in);
+-	Py_UCS1 *inp_end = inp + PyUnicode_GET_LENGTH(in);
+-	Py_UCS1 *outp;
+-	PyObject *out;
+-	Py_ssize_t delta = 0;
+-
+-	GET_DELTA(inp, inp_end, delta);
+-	if (!delta) {
+-		Py_INCREF(in);
+-		return (PyObject*)in;
+-	}
++	size_t len = PyUnicode_GET_LENGTH(in);
++	size_t extra = escape_extra8(PyUnicode_1BYTE_DATA(in), len);
++	if (!extra)
++		return Py_NewRef(in);
++	if (extra > PY_SSIZE_T_MAX - len)
++		return PyErr_NoMemory();
+ 
+-	out = PyUnicode_New(PyUnicode_GET_LENGTH(in) + delta,
+-						PyUnicode_IS_ASCII(in) ? 127 : 255);
++	PyObject *out = PyUnicode_New(len + extra, PyUnicode_IS_ASCII(in) ? 127 : 255);
+ 	if (!out)
+ 		return NULL;
+-
+-	inp = PyUnicode_1BYTE_DATA(in);
+-	outp = PyUnicode_1BYTE_DATA(out);
+-	DO_ESCAPE(inp, inp_end, outp);
++	escape_into8(PyUnicode_1BYTE_DATA(out), len + extra,
++		PyUnicode_1BYTE_DATA(in), len);
+ 	return out;
+ }
+ 
+ static PyObject*
+-escape_unicode_kind2(PyUnicodeObject *in)
++escape_unicode_kind2(PyObject *in)
+ {
+-	Py_UCS2 *inp = PyUnicode_2BYTE_DATA(in);
+-	Py_UCS2 *inp_end = inp + PyUnicode_GET_LENGTH(in);
+-	Py_UCS2 *outp;
+-	PyObject *out;
+-	Py_ssize_t delta = 0;
+-
+-	GET_DELTA(inp, inp_end, delta);
+-	if (!delta) {
+-		Py_INCREF(in);
+-		return (PyObject*)in;
+-	}
++	size_t len = PyUnicode_GET_LENGTH(in);
++	size_t extra = escape_extra16(PyUnicode_2BYTE_DATA(in), len);
++	if (!extra)
++		return Py_NewRef(in);
++	if (extra > PY_SSIZE_T_MAX - len)
++		return PyErr_NoMemory();
+ 
+-	out = PyUnicode_New(PyUnicode_GET_LENGTH(in) + delta, 65535);
++	PyObject *out = PyUnicode_New(len + extra, 65535);
+ 	if (!out)
+ 		return NULL;
+-
+-	inp = PyUnicode_2BYTE_DATA(in);
+-	outp = PyUnicode_2BYTE_DATA(out);
+-	DO_ESCAPE(inp, inp_end, outp);
++	escape_into16(PyUnicode_2BYTE_DATA(out), len + extra,
++		PyUnicode_2BYTE_DATA(in), len);
+ 	return out;
+ }
+ 
+-
+ static PyObject*
+-escape_unicode_kind4(PyUnicodeObject *in)
++escape_unicode_kind4(PyObject *in)
+ {
+-	Py_UCS4 *inp = PyUnicode_4BYTE_DATA(in);
+-	Py_UCS4 *inp_end = inp + PyUnicode_GET_LENGTH(in);
+-	Py_UCS4 *outp;
+-	PyObject *out;
+-	Py_ssize_t delta = 0;
+-
+-	GET_DELTA(inp, inp_end, delta);
+-	if (!delta) {
+-		Py_INCREF(in);
+-		return (PyObject*)in;
+-	}
++	size_t len = PyUnicode_GET_LENGTH(in);
++	size_t extra = escape_extra32(PyUnicode_4BYTE_DATA(in), len);
++	if (!extra)
++		return Py_NewRef(in);
++	if (extra > PY_SSIZE_T_MAX - len)
++		return PyErr_NoMemory();
+ 
+-	out = PyUnicode_New(PyUnicode_GET_LENGTH(in) + delta, 1114111);
++	PyObject *out = PyUnicode_New(len + extra, 1114111);
+ 	if (!out)
+ 		return NULL;
+-
+-	inp = PyUnicode_4BYTE_DATA(in);
+-	outp = PyUnicode_4BYTE_DATA(out);
+-	DO_ESCAPE(inp, inp_end, outp);
++	escape_into32(PyUnicode_4BYTE_DATA(out), len + extra,
++		PyUnicode_4BYTE_DATA(in), len);
+ 	return out;
+ }
+ 
+@@ -160,11 +68,11 @@
+ 
+ 	switch (PyUnicode_KIND(s)) {
+ 	case PyUnicode_1BYTE_KIND:
+-		return escape_unicode_kind1((PyUnicodeObject*) s);
++		return escape_unicode_kind1(s);
+ 	case PyUnicode_2BYTE_KIND:
+-		return escape_unicode_kind2((PyUnicodeObject*) s);
++		return escape_unicode_kind2(s);
+ 	case PyUnicode_4BYTE_KIND:
+-		return escape_unicode_kind4((PyUnicodeObject*) s);
++		return escape_unicode_kind4(s);
+ 	}
+ 	assert(0);  /* shouldn't happen */
+ 	return NULL;
+--- a/setup.py	2026-12-23 17:27:14.525425786 +0000
++++ b/setup.py	2026-12-23 17:48:43.716587781 +0000
+@@ -9,7 +9,7 @@
+ from setuptools.errors import ExecError
+ from setuptools.errors import PlatformError
+ 
+-ext_modules = [Extension("markupsafe._speedups", ["src/markupsafe/_speedups.c"])]
++ext_modules = [Extension("markupsafe._speedups", ["src/markupsafe/_speedups.c", "src/markupsafe/hosted.c"])]
+ 
+ 
+ class BuildFailed(Exception):

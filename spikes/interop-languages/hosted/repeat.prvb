@@ -1,0 +1,50 @@
+//! The copy behind LZ77 back-references, for lean-zip (Lean).
+
+/// Writes `len` bytes at `dst`: the `period` bytes at `src`, over and over.
+/// Returns false, and writes nothing, unless the source ends at or before `dst`
+/// and the result fits.
+pub extern fn repeat_within(
+    data: &mut [u8],
+    src: usize,
+    period: usize,
+    dst: usize,
+    len: usize,
+) -> bool {
+    let n = data.len();
+    if period == 0 {
+        return false;
+    }
+    if dst > n {
+        return false;
+    }
+    if src > dst {
+        return false;
+    }
+    let room = n - dst;
+    if len > room {
+        return false;
+    }
+    let gap = dst - src;
+    if period > gap {
+        return false;
+    }
+    let end = prove!(dst + room === n);
+    let from = prove!(src + gap === dst);
+    // The first `period` bytes come from `src`, and the rest from what was
+    // written `period` bytes before.
+    let mut i = 0usize;
+    while i < len {
+        prove(dst + i < n);
+        let at = dst + i;
+        let back = if i < period {
+            src + i
+        } else {
+            at - period
+        };
+        if back < data.len() && at < data.len() {
+            data[at] = data[back];
+        }
+        i = i + 1;
+    }
+    true
+}
