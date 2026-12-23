@@ -22,7 +22,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
 use proverb_typed as t;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3294,6 +3294,10 @@ impl Types<'_> {
                 },
                 None => self.model(e, s),
             },
+            K::FreshField { .. } => unsupported(
+                e.node,
+                "a proof read straight off a value, except in a `let` or as the result; bind it with a `let` first",
+            ),
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -6699,10 +6703,12 @@ impl super::LogicalAdt {
     }
 }
 
-/// Remove leaves first. Only a cycle and the models depending on a
-/// cycle can have unresolved fields when the worklist empties. Repeated
-/// references contribute one edge and one decrement per occurrence.
-fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
+/// Which of `models` can be declared, where the ones named in `omitted`
+/// are not. Remove leaves first. Only a cycle, an omitted model and the
+/// models depending on either can have unresolved fields when the worklist
+/// empties. Repeated references contribute one edge and one decrement per
+/// occurrence.
+fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) -> Vec<bool> {
     let index: BTreeMap<_, _> = models
         .iter()
         .enumerate()
@@ -6712,11 +6718,15 @@ fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
     let mut pending = vec![0usize; models.len()];
     let mut ready = Vec::new();
     for (i, model) in models.iter().enumerate() {
+        // An omitted model waits for a field no model resolves.
+        pending[i] += usize::from(omitted.contains(&model.name));
         for (_, fields) in &model.ctors {
             for (_, ty) in fields {
                 any_const(ty, &mut |name| {
                     if let Some(&j) = index.get(name) {
                         users[j].push(i);
+                        pending[i] += 1;
+                    } else if omitted.contains(name) {
                         pending[i] += 1;
                     }
                     false
@@ -6742,14 +6752,18 @@ impl super::Env {
     /// The models of runtime structs and enums (`logic.model`): each
     /// declaration's constructors over its fields' models, and an
     /// inductive type for each. A declaration keeps none when a field's
-    /// model does not lower, when its model is recursive (through any
-    /// other models), or when the kernel type does not lower.
+    /// type has none or its model does not lower, when its model is
+    /// recursive (through any other models), or when the kernel type does
+    /// not lower.
     pub(super) fn declare_models(&mut self, aggregates: &[&t::TypedDecl]) {
         // Collect before mutating the environment so that every field
         // sees the same set of model declarations. Only the aggregate
         // owns its model, even when a function has the same name.
         let mut owners = vec![];
-        let mut omitted = vec![];
+        // The models no declaration keeps, by name. The constructors below
+        // are lowered while all are still listed, so they may name one.
+        let mut omitted = BTreeSet::new();
+        let mut unlisted = vec![];
         for &d in aggregates {
             let tys = Types {
                 model_binders: true,
@@ -6762,46 +6776,46 @@ impl super::Env {
             if self.models.contains_key(path) {
                 match ctors {
                     Ok(cs) => owners.push((path, d, cs)),
-                    Err(_) => omitted.push(path),
+                    Err(_) => unlisted.push(path),
                 }
             }
         }
-        for path in omitted {
-            self.models.remove(path);
-        }
-        if owners.is_empty() {
-            return;
+        for path in unlisted {
+            omitted.extend(self.models.remove(path).map(|a| a.name));
         }
         for (path, _, cs) in &mut owners {
             self.models.get_mut(*path).unwrap().ctors = std::mem::take(cs);
         }
-        // A checked prefix cannot name this client's models. Its nodes
-        // therefore cannot participate in any new cycle.
-        let models: Vec<_> = owners
-            .iter()
-            .map(|(path, _, _)| &self.models[*path])
-            .collect();
-        let finite = finite_models(&models);
-        for ((path, _, _), keep) in owners.iter().zip(finite) {
-            if !keep {
-                self.models.remove(*path);
+        let inductives = loop {
+            // A checked prefix cannot name this client's models. Its nodes
+            // therefore cannot participate in any new cycle.
+            let models: Vec<_> = owners
+                .iter()
+                .map(|(path, _, _)| &self.models[*path])
+                .collect();
+            let mut keep = declarable_models(&models, &omitted).into_iter();
+            owners.retain(|(path, _, _)| {
+                let kept = keep.next().expect("one answer for each model");
+                if !kept {
+                    omitted.extend(self.models.remove(*path).map(|a| a.name));
+                }
+                kept
+            });
+            let mut inductives = vec![];
+            let mut unlowered = vec![];
+            for (path, d, _) in &owners {
+                let a = &self.models[*path];
+                match Types::new(self, d).inductive_from(&a.name, &a.params, a.ctors.clone()) {
+                    Ok(i) => inductives.push(i),
+                    Err(_) => unlowered.push(a.name.clone()),
+                }
             }
-        }
-        let mut inductives = vec![];
-        let mut omitted = vec![];
-        for (path, d, _) in owners {
-            let Some(a) = self.models.get(path) else {
-                continue;
-            };
-            let tys = Types::new(self, d);
-            match tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
-                Ok(i) => inductives.push(i),
-                Err(_) => omitted.push(path),
+            // The models that name one of these go with it.
+            if unlowered.is_empty() {
+                break inductives;
             }
-        }
-        for path in omitted {
-            self.models.remove(path);
-        }
+            omitted.extend(unlowered);
+        };
         self.model_inductives.extend(inductives);
     }
 }
@@ -6996,11 +7010,14 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
 
 #[cfg(test)]
 mod model_tests {
-    use super::{finite_models, t_};
+    use super::{declarable_models, t_};
     use crate::from_typed::LogicalAdt;
+    use std::collections::BTreeSet;
 
+    /// A model is declared unless it reaches a cycle or an omitted model,
+    /// whether the omitted one is among the models or not.
     #[test]
-    fn finite_models_agree_with_reachability_for_every_three_node_graph() {
+    fn declarable_models_agree_with_reachability_for_every_three_node_graph() {
         let names = ["A.model", "B.model", "C.model"];
         for mask in 0..512 {
             let mut reaches = [[false; 3]; 3];
@@ -7027,9 +7044,28 @@ mod model_tests {
                     }
                 }
             }
-            let expected = reaches.map(|row| !(0..3).any(|j| row[j] && reaches[j][j]));
-            let actual = finite_models(&models.iter().collect::<Vec<_>>());
-            assert_eq!(actual, expected, "edges: {mask:09b}");
+            for omitted in 0..8 {
+                let gone = |j: usize| omitted & (1 << j) != 0;
+                let named = (0..3).filter(|j| gone(*j)).map(|j| names[j].to_owned());
+                let named: BTreeSet<String> = named.collect();
+                let bad = |j: usize| reaches[j][j] || gone(j);
+                let expected: Vec<bool> = (0..3)
+                    .map(|i| !bad(i) && !(0..3).any(|j| reaches[i][j] && bad(j)))
+                    .collect();
+                let listed = declarable_models(&models.iter().collect::<Vec<_>>(), &named);
+                assert_eq!(
+                    listed, expected,
+                    "edges: {mask:09b}, omitted: {omitted:03b}"
+                );
+                let kept: Vec<usize> = (0..3).filter(|j| !gone(*j)).collect();
+                let rest: Vec<_> = kept.iter().map(|&j| &models[j]).collect();
+                let expected: Vec<bool> = kept.iter().map(|&j| expected[j]).collect();
+                let actual = declarable_models(&rest, &named);
+                assert_eq!(
+                    actual, expected,
+                    "edges: {mask:09b}, removed: {omitted:03b}"
+                );
+            }
         }
     }
 }

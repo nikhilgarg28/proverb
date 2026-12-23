@@ -1970,6 +1970,34 @@ impl CheckedLogicEnv {
         }
     }
 
+    /// Whether this environment was made in `st` or a store it extends,
+    /// after exactly these inductive types and reserved names. A checker
+    /// can then start from its definitions ([`Self::revise`]).
+    pub(crate) fn declared_after<'a>(
+        &self,
+        st: &Store,
+        inductives: impl Iterator<Item = &'a Inductive>,
+        reserved: impl Iterator<Item = &'a String>,
+    ) -> bool {
+        let made_in = self.kernel.lineage.iter().map(|l| l.serial);
+        let here = st.lineage();
+        here.iter()
+            .map(|l| l.serial)
+            .take(self.kernel.lineage.len())
+            .eq(made_in)
+            && self.inductives.iter().eq(inductives)
+            && self.reserved.iter().eq(reserved)
+    }
+
+    /// How many leading definitions include every one that was taken as
+    /// checked ([`Self::admit_checked`]), not checked here.
+    pub(crate) fn assumed(&self) -> usize {
+        self.definitions
+            .iter()
+            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
+            .map_or(0, |last| last + 1)
+    }
+
     /// Recheck the suffix in declaration order. The caller has established
     /// the exact prefix and store lineage. Through opaque value edits the
     /// visible prefix remains equal, so an unchanged row keeps its checked
@@ -2127,8 +2155,7 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
-    /// may use this to construct candidates; later core admission remains
-    /// independent of any judgement retained by the elaborator.
+    /// may use this to construct candidates.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;

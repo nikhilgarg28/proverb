@@ -1,0 +1,19 @@
+//~ question: Is an implementation's index taken for the parameter the trait's member gives that name?
+//~ spec: core.check.trait, core.syntax.functions
+//~ rfc: 0077
+
+struct Tag<n: Nat> { v: u32 }
+
+trait Keep {
+    type Kept;
+    fn keep<n: Nat>(&self, tag: Tag<n>) -> Self::Kept;
+}
+
+struct Store<n: Nat> { v: u32 }
+
+impl<n: Nat> Keep for Store<n> {
+    type Kept = Tag<n>;
+    fn keep<m: Nat>(&self, tag: Tag<m>) -> Tag<m> { tag } //~ error[P0200]: `Kept` is `Tag<n>`, at the index of the store
+}
+
+fn main() {}

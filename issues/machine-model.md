@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the first memory slice (RFC 0082's phase 1), and through it `Box` and `Vec`
-- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `place.trait`, `ptr.via`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
+- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `corp.claim`, `ptr.borrow`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
 
 RFC 0082 was accepted on 2026-12-19. Q4 remains open.
 

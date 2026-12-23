@@ -30,6 +30,10 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+/// The allocator `proverb` uses, so that a benchmark measures what it runs.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = repo::root();

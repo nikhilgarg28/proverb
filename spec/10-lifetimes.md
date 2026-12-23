@@ -49,6 +49,14 @@ Reading the storage through the reference still needs `&Alive(k)`.
 Equal models provide no address, lifetime-key or permission equality.
 The captured model erases.
 
+The model of `RefMut<k, T>` is likewise the referent's model at the time
+the reference was made. It is not the place's current value: no rule
+relates `model!(r)` to the place after a write through `r`, or after any
+call that takes `r` by `&mut`. The value in the place now is read through
+the reference, and the value when the borrow ends is `final!(r)`
+([life.final](#rules)). Freeze and Split give references whose models no
+rule states.
+
 ## Trusted rules
 
 r[life.rules]
@@ -80,7 +88,7 @@ values, so the names prove nothing about distinctness.
 | Project | A `Ref<k, T>` gives a `Ref<k, U>` with the model of the place a selector yields for the referent, and a `RefMut<k, T>` becomes a `RefMut<k, U>` to a part of its referent |
 | Split | A `RefMut<k, T>` becomes two `RefMut`s to disjoint parts of its referent |
 | Final value | When a `RefMut` is given up, its final value is the value then in the place |
-| Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>`, provided `Alive(k)` is consumed while the place is still held |
+| Lend held | A place held by `&` gives a `Ref<k, T>` with the held value's model for a fresh `k`, and one held by `&mut` a `RefMut<k, T>` with the held value's model as its starting model, provided `Alive(k)` is consumed while the place is still held |
 
 The rules are stated over any permission, not only memory.
 
@@ -193,31 +201,43 @@ over a lent place. The body is ordinary code of the enclosing function, so
 `return`, `break` and `?` behave as usual.
 
 ```
-struct Lending<T: ?Discard> { .. }         // T, seen as something to lend
-struct LendingMut<T: ?Discard> { .. }
+struct Lending<T: ?Discard> { value: T }   // T, seen as something to lend, at T's address
+struct LendingMut<T: ?Discard> { value: T }
 
-trait Lend    { fn lend(&self) -> &Lending<Self>; }            // one implementation, for every type
-trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+trait Lend    { fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self)); }                // one implementation, for every type
+trait LendMut { fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self)); }
 
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Share<k> = Alive(k);
+    type Held<k> = Alive(k);
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, r: ModelOf<Ref<k, T>>) -> Prop { r === s.value }
 
-    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
+    fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k), @(r === self.value));
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
 }
 
+impl<T: ?Discard> ScopeMut for LendingMut<T> {
+    type Key = Lifetime;
+    type Inside<k> = RefMut<k, T>;
+    type Held<k> = Alive(k);
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, r: ModelOf<RefMut<k, T>>) -> Prop { r === s.value }
+
+    fn enter(&mut self) -> (k: Lifetime, r: RefMut<k, T>) gives(Alive(k), @(r === self.value));
+    fn exit<k: Lifetime>(&mut self) needs(alive: Alive(k)) { end(alive); }
+}
+
 let mut n = 5u32;
-{
-    using r = n.lend_mut();                // r: RefMut<k, u32>; n cannot be touched
+using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be touched
+    prove!(model!(r) === 5u32);            // from the fact entering gives; n cannot be named here
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```
 
 `Lend` and `LendMut` are derived traits
-([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut` and the two
-`enter` functions are trusted; they are the rule *Lend held*. Its condition
+([gen.impl.no-blanket](07-generics.md)). `lend`, `lend_mut`, and
+`begin_shared` and `begin_mutable`, which the two `enter` functions call,
+are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
 `Alive(k)` at every exit from it: the core checks both, by
 [core.check.hold](13-core.md) and [core.check.enter.pinned](13-core.md),
@@ -229,8 +249,9 @@ reference to a tuple is split into references to its parts, by the rules
 Project and Split.
 
 ```
-using r = (&xs, &allowed).lend();
-let (xs, allowed) = r.split();             // Ref<k, Vec<User>>, Ref<k, Set<Id>>
+using (&xs, &allowed).lend() as r {
+    let (xs, allowed) = r.split();         // Ref<k, Vec<User>>, Ref<k, Set<Id>>
+}
 ```
 
 r[life.one-lifetime]
@@ -240,7 +261,9 @@ a type are lent under one lifetime.
 
 r[life.lend.final]
 When a `LendingMut` scope exits, the value then in the place is the final
-value of the `RefMut` it lent.
+value of the `RefMut` it lent. The core gives the place a new content at
+the exit and no fact that relates it to `final!(r)`, so nothing about what
+the block wrote can be proved after it.
 
 ## Lookups
 
@@ -256,10 +279,11 @@ result may be absent.
 | A position | An index returned with a fact about it, as `str::find` does |
 
 ```
-using m = map.lend();
-match m.get(&id) {
-    Some(u) => u.score,
-    None    => 0,
+using map.lend() as m {
+    match m.get(&id) {
+        Some(u) => u.score,
+        None    => 0,
+    }
 }
 ```
 
