@@ -47,7 +47,9 @@ of alternatives is written `x @ (p | q)`.
 What stands before `@` decides the form. A new name makes this binding. A
 constructor of a proposition, including a unit arm that a single name
 resolves to (as for [ops.pat.const](#patterns)), makes the proof pattern
-of `logic.prop.match`, after which comes a name or `_`. `x @ y` where both
+of `logic.prop.match`, after which comes a name, `_`, or names in
+parentheses (`logic.prop.match.parts`): `Arm @ (a, b)` is never the binding
+`x @ (p | q)`. `x @ y` where both
 are new names is an error: it binds one value twice.
 
 ```
