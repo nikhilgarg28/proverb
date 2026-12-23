@@ -489,6 +489,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn later_definitions_see_only_their_predecessors() {
+        let st = &mut c::new_store();
+        let [a, b, f, outer] = ["a", "b", "F", "outer"].map(|x| mk::var(st, x));
+        let one = mk::nat(st, 1);
+        let body = tm!(st, [fun b [pi a [a [b {0}]]]]);
+        let (of_a, same) = (tm!(st, [f a]), tm!(st, [fun a a]));
+        let defs = [("a".to_string(), outer, one), ("b".to_string(), of_a, same)];
+        let body_at = tm!(st, [fun {0} [pi {2} [{3} [{2} {0}]]]]);
+        let (of_a, same) = (tm!(st, [f {0}]), tm!(st, [fun {0} {1}]));
+        let inner = mk::let_e(st, of_a, same, body_at);
+        let expected = mk::let_e(st, outer, one, inner);
+        assert_eq!(lets(st, body, &defs), Some(expected));
+    }
+
+    #[test]
     fn abstraction_counts_record_fields_but_not_enum_alternatives() {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
