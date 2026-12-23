@@ -16,7 +16,7 @@ code is involved.
 This is the second phase that RFC 0082 planned. It adds rules and changes
 the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
 proofs computing the size and alignment of every concrete type, which the
-owner chose on 2026-12-23 and which amends `mach.value` separately.
+owner chose on 2026-12-23 and which RFC 0112 specifies.
 
 Nothing in this RFC has been built or run. Its open choices are T1 to T7 in
 the issue; the text below takes the recommended answer to each.
@@ -316,7 +316,7 @@ let n = u32::from_be_bytes(r.count);
 
 | Trusted | Checked by |
 |---|---|
-| The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts size, alignment and offsets |
+| The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
 | `bytes`, `valid` and `value` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
 | `transmute_valid` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
 | `view`, `view_mut` and their slice forms | the same theorem at a borrowed place |
@@ -400,7 +400,9 @@ recommendations. The build, once they are decided, in order:
 
 1. Two corrections to today's layout rule, in Lean first and then in the
    backends and the proof rule: scalar alignments from the target, and
-   `Option<Ptr<T>>` as a nullable pointer.
+   `Option<Ptr<T>>` as a nullable pointer. Today a scalar is aligned to its
+   width, which C does not do for `u64` on i686 (4) or `u128` on armv7 and
+   s390x (8).
 2. `repr`, tag values and `offset_of!`, in the same order, with the front
    end.
 3. The three traits, their derives and their logical members, with the
@@ -409,11 +411,11 @@ recommendations. The build, once they are decided, in order:
    `try_transmute` on top.
 5. The views.
 
-It needs the computed sizes of PR 463. That branch also has
+It needs the computed sizes of RFC 0112. The branch that builds them has
 `std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's
 `convert_at`, which build the new value through a representation the caller
 chooses. They are removed if `transmute` covers their uses.
 
 Verification: random types laid out by the Lean rule, the C compiler,
-Cranelift and LLVM must agree, on 32-bit x86 and a big-endian target too;
+Cranelift and LLVM must agree, on 32-bit x86, 32-bit Arm and s390x too;
 every accepted example runs on each backend and on the Lean interpreter.
