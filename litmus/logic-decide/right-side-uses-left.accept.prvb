@@ -1,0 +1,8 @@
+//~ question: May the right side of a decided `&&` rely on its left side?
+//~ spec: logic.decide.forms
+//~ rfc: 0113
+use std::logical::{List, len};
+
+logic fn zero_at(l: List<Nat>, i: Nat) -> bool { decide!(i < len(l) && l[i] === 0) }
+
+fn main() {}
