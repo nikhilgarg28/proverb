@@ -1037,6 +1037,8 @@ struct CheckedBody {
     call_input_indices: Vec<(u32, Vec<usize>)>,
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
     lends: Vec<(u32, u32, Mode, ItemId)>,
+    /// each name of a `names!`, by position among the names
+    strategy_names: Vec<(u32, FnId)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
     unwritten: Vec<u32>,
@@ -1267,6 +1269,10 @@ pub(crate) fn encode_body(
             },
         )
         .collect::<Option<_>>()?;
+    let strategy_names = sorted(&body.names)
+        .into_iter()
+        .map(|(&index, &f)| Some((node(index)?, fn_name(f)?)))
+        .collect::<Option<_>>()?;
     let implementations = body
         .implementations
         .iter()
@@ -1289,6 +1295,7 @@ pub(crate) fn encode_body(
         call_input_indices,
         builtins,
         lends,
+        strategy_names,
         props,
         to_nat,
         unwritten,
@@ -1324,6 +1331,7 @@ pub(crate) fn decode_body(
         call_input_indices,
         builtins,
         lends,
+        strategy_names,
         props,
         to_nat,
         unwritten,
@@ -1472,6 +1480,10 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
+    let strategy_names = strategy_names
+        .into_iter()
+        .map(|(index, f)| Some((node(index)?, fn_of(f)?)))
+        .collect::<Option<_>>()?;
     let summaries = summaries
         .into_iter()
         .map(|(span, name, ty)| {
@@ -1490,6 +1502,7 @@ pub(crate) fn decode_body(
         call_input_indices,
         builtins,
         lends,
+        names: strategy_names,
         props,
         to_nat,
         unwritten,

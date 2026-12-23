@@ -520,13 +520,24 @@ impl Tm {
         }
     }
 
+    /// The hole that `self` is, alone or applied to its request: what the
+    /// search is asked to find a proof with (`logic.prove.strategy`).
+    pub fn hole(&self) -> Option<u32> {
+        match self {
+            Tm::Hole { id } => Some(*id),
+            Tm::App { f, .. } => f.hole(),
+            _ => None,
+        }
+    }
+
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
-    /// (`elab.hole`).
+    /// (`elab.hole`). A hole goes with its request ([`Self::hole`]).
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
         let b = |t: &Tm| Box::new(t.fill(fs));
         let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
         match self {
             Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
+            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| find(&id)) => t,
             Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
@@ -577,7 +588,8 @@ impl Tm {
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
-    /// id, in order.
+    /// id, in order. A hole in the request of another is the search's to
+    /// fill, and is not listed ([`Self::hole`]).
     pub fn holes(&self) -> Vec<(u32, Option<String>)> {
         let mut out = vec![];
         self.holes_into(&mut out);
@@ -588,6 +600,11 @@ impl Tm {
         match self {
             Tm::Hole { id } => out.push((*id, None)),
             Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } if self.hole().is_some() => {
+                f.holes_into(out);
+                let request = a.holes().into_iter();
+                out.extend(request.filter(|(_, x)| x.is_some()));
+            }
             Tm::App { f, a } => {
                 f.holes_into(out);
                 a.holes_into(out);

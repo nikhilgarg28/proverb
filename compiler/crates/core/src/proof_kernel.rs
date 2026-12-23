@@ -1939,6 +1939,13 @@ impl CheckedLogicEnv {
             telescope: Context::default(),
         })
     }
+    /// The value of the admitted definition `name`. Reading it decides
+    /// nothing.
+    pub fn value_of(&mut self, name: &str) -> Option<Term> {
+        self.kernel.read_in(name).ok()?;
+        let value = self.kernel.definitions.get(name)?.value;
+        Some(self.kernel.output(value))
+    }
     /// Reserve the admitted inductive types `names` to the prelude: their
     /// constructors and recursor may not be named in what is checked or
     /// admitted from now on (`core.check.bound`).

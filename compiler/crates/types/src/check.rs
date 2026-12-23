@@ -12,6 +12,7 @@ use crate::exposure::Use;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+mod strategy;
 mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
@@ -99,6 +100,9 @@ pub(crate) enum VarKind {
     Any,
     Int,
     Float,
+    /// what follows `by`: a proof or a strategy, which its type tells
+    /// (`logic.prove.strategy`)
+    Evidence,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +177,15 @@ struct Local {
     /// `let x;`: declared without a value, to be assigned one later
     deferred: bool,
     origin: Origin,
+}
+
+/// A `_`, or a `prove!(_) by e`, whose place does not yet say that a proof
+/// is expected there.
+#[derive(Clone, Copy, Debug)]
+struct OpenHole {
+    span: Span,
+    ty: Ty,
+    prove: bool,
 }
 
 /// A type a destructure introduced (`gen.any.destructure`).
@@ -334,6 +347,8 @@ pub struct Body {
     /// Primitive operation and operand node, indexed by call.
     pub builtins: FastMap<u32, (BuiltinOp, u32)>,
     pub lends: FastMap<u32, Lending>,
+    /// The logic fn each name of a `names!` is, by the name's node.
+    pub names: FastMap<u32, FnId>,
     /// The expressions of logical code whose `bool` value stands where a
     /// proposition is expected, and is the proposition `b === true`
     /// (`types.logical.bool`), sorted.
@@ -645,6 +660,11 @@ struct Fcx<'c, 'r> {
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     lends: FastMap<u32, Lending>,
+    /// the logic fn each name of a `names!` is, by the name's node
+    names: FastMap<u32, FnId>,
+    /// inside a closure that is the strategy after `by`, where `names!` is
+    /// written (`logic.strategy.names`)
+    names_allowed: bool,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -660,7 +680,7 @@ struct Fcx<'c, 'r> {
     /// each `_` that nothing expected to be a proof where it was checked,
     /// with its type: reported in [`Self::finish`] unless inference made
     /// it a proof (`types.tuple.dependent`)
-    open_holes: Vec<(Span, Ty)>,
+    open_holes: Vec<OpenHole>,
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
@@ -982,6 +1002,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_agreements: FastMap::default(),
             builtins: FastMap::default(),
             lends: FastMap::default(),
+            names: FastMap::default(),
+            names_allowed: false,
             props: Vec::new(),
             to_nat: Vec::new(),
             lending_blocks: FastMap::default(),
@@ -1557,7 +1579,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn fits(&self, var: u32, t: Ty) -> bool {
         let v = self.vars[var as usize];
         match v.kind {
-            VarKind::Any => true,
+            VarKind::Any | VarKind::Evidence => true,
             // a number written where a logical number is expected is one
             VarKind::Int => match self.tys.kind(t) {
                 Kind::Int(_) | Kind::Nat | Kind::LogicInt => true,
@@ -2017,7 +2039,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
                 VarKind::Float => "{float}".to_string(),
-                VarKind::Any => "_".to_string(),
+                VarKind::Any | VarKind::Evidence => "_".to_string(),
             },
             Kind::Unknown | Kind::Error => "_".to_string(),
             Kind::Any(l, b) => {
@@ -2241,6 +2263,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
         }
         d = self.default_notes(d, n, &[exp.ty, found]);
+        if let (Kind::Proof, Kind::Adt(id, _)) = (kw, kg)
+            && ["proof.proof", "proof.fact"]
+                .iter()
+                .any(|lang| self.cx.reader.is_lang(id, lang))
+        {
+            d = d
+                .note(format!("`{got}` describes a proof and is none"))
+                .help("only `prove!(..) by` makes a proof of what a strategy finds");
+        }
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -3576,7 +3607,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // `_` stands for a proof, or for the proposition expected, as in
         // `assume!(_)` (`logic.hole`); where nothing says that a proof is
         // expected, it stands for nothing (`types.tuple.dependent`)
-        for (span, ty) in std::mem::take(&mut self.open_holes) {
+        for OpenHole { span, ty, prove } in std::mem::take(&mut self.open_holes) {
             let ty = self.zonk(ty);
             // a type in error is reported already; one type checking does
             // not compute, such as a proof function's premise, is checked
@@ -3585,7 +3616,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             let d = match self.kind(ty) {
-                Kind::Proof | Kind::Prop => continue,
+                Kind::Proof => continue,
+                _ if prove => {
+                    self.nothing_due(span);
+                    continue;
+                }
+                Kind::Prop => continue,
                 Kind::Var(_) => Diagnostic::new(
                     codes::HOLE_NOT_PROOF,
                     "nothing says which proof this `_` stands for",
@@ -4165,6 +4201,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_input_indices: self.call_input_indices,
                 builtins: self.builtins,
                 lends: self.lends,
+                names: self.names,
                 props: {
                     let mut props = self.props;
                     props.sort_unstable();
@@ -4805,12 +4842,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             if let Some(&proof) = parts.get(2) {
-                let ty = s.mk(Kind::Proof);
-                let exp = Exp {
-                    ty,
-                    why: s.why(proof.span(), Reason::Said("`by` gives a proof")),
-                };
-                s.check(proof, Some(&exp));
+                s.evidence(proof);
             }
         });
         self.unit()
@@ -5823,23 +5855,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PathExpr
                 if let Some(exp) = exp
-                    && matches!(
-                        self.kind(self.shallow(exp.ty)),
-                        Kind::FnPtr(..) | Kind::Arrow(..)
-                    )
+                    && let expected = self.kind(self.shallow(exp.ty))
+                    && (matches!(expected, Kind::FnPtr(..) | Kind::Arrow(..))
+                        || self.asks_for_evidence(exp.ty))
                     && let Some(last) = last_segment(n)
                     && let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index())
                     && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id) =>
             {
-                match self.kind(self.shallow(exp.ty)) {
-                    Kind::Arrow(..) => self.logical_function_item(n, exp, fid),
-                    _ => self.function_pointer(n, exp, fid),
+                match expected {
+                    Kind::FnPtr(..) => self.function_pointer(n, exp, fid),
+                    _ => self.logical_function_item(n, exp, fid),
                 }
             }
             K::Lit => {
                 let t = self.lit(n);
                 self.expect(n, t, exp);
                 t
+            }
+            K::ClosureExpr
+                if self.logic
+                    && let Some(e) = exp
+                    && self.asks_for_evidence(e.ty) =>
+            {
+                self.evidence_closure(n, e)
             }
             // a closure where a proof is expected proves a `forall` or an
             // implication, one parameter per binder (`logic.prop.forall`)
@@ -5900,7 +5938,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(e) => e.ty,
                     None => self.fresh(VarKind::Any),
                 };
-                self.open_holes.push((n.span(), ty));
+                self.open_holes.push(OpenHole {
+                    span: n.span(),
+                    ty,
+                    prove: false,
+                });
                 ty
             }
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
@@ -5936,9 +5978,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, b, exp);
                 b
             }
+            K::NamesExpr => {
+                let t = self.names_form(n);
+                self.expect(n, t, exp);
+                t
+            }
+            K::ProveExpr if exprs(n).first().is_some_and(|p| p.kind() == K::Hole) => {
+                self.due_proof(n, exp)
+            }
             K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
-                let proof = self.mk(Kind::Proof);
                 let parts = exprs(n);
                 self.logical(|s| match n.kind() {
                     K::ProveExpr => {
@@ -5949,12 +5998,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             };
                             s.check(*p, Some(&exp));
                         }
-                        if let Some(by) = parts.get(1).filter(|b| b.kind() != K::ComputeProof) {
-                            let exp = Exp {
-                                ty: proof,
-                                why: s.why(by.span(), Reason::Said("`by` gives a proof")),
-                            };
-                            s.check(*by, Some(&exp));
+                        if let Some(&by) = parts.get(1) {
+                            s.evidence(by);
                         }
                     }
                     K::AssumeExpr => {
@@ -10190,7 +10235,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 VarKind::Int => true,
                 VarKind::Float => !ints_only,
                 // nothing is known of it yet
-                VarKind::Any => true,
+                VarKind::Any | VarKind::Evidence => true,
             },
             _ => false,
         }
@@ -12698,7 +12743,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || f.ret_mode != Mode::Val
         {
             Some("does not have a nonempty list of value arguments and a value result")
-        } else if self.f.file == f.file && self.f.node == f.node {
+        } else if self.f.file == f.file
+            && self.f.node == f.node
+            // a strategy that its own definition runs is refused where it
+            // is run (`logic.strategy.names`)
+            && !self.asks_for_evidence(exp.ty)
+        {
             Some("is being defined here and must be called directly to check termination")
         } else {
             None

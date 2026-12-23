@@ -330,6 +330,9 @@ pub struct SearchContext<'a, 'p> {
     /// The elaborator's opaque identifier for a single hole. For a
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
+    /// The hole as written, applied to its request, where it has one
+    /// (`logic.prove.strategy`). The checker does not look at a request.
+    pub request: Option<Tm>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut BodyReads,
 }
@@ -596,7 +599,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         self.term_here(s, proof, want).map_err(|err| {
             // A subgoal inside an explicit proof need not itself be a bound.
             if err.rule == Rule::ElabHole
-                && let View::Hole { id } = self.st.tm_view(*proof)
+                && let Some(id) = super::terms::hole(self.st, *proof)
             {
                 return err.because(Cause::MissingBounds(id));
             }
@@ -612,10 +615,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let t = t.fill(self.st, &vs);
         let mut context = SearchContext {
             hole: None,
+            request: None,
             kernel: self.k,
             reads: &mut self.reads,
         };
-        let View::Hole { id } = self.st.tm_view(t) else {
+        let Some(id) = super::terms::hole(self.st, t) else {
             let open: Vec<u32> = t.holes(self.st).into_iter().map(|(i, _)| i).collect();
             if open.is_empty() {
                 return Ok(t);
@@ -648,6 +652,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Ok(*p);
         }
         context.hole = Some(id);
+        context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
         let found = match self.search {
             Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
             None => Err(None),
@@ -690,6 +695,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             None => {
                 let context = SearchContext {
                     hole: Some(id),
+                    request: None,
                     kernel: self.k,
                     reads: &mut self.reads,
                 };
@@ -1960,7 +1966,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
                         if err.rule == Rule::ElabHole
-                            && matches!(self.st.tm_view(*t), View::Hole { .. })
+                            && super::terms::hole(self.st, *t).is_some()
                         {
                             proof_argument_error(fs, err)
                         } else {
@@ -2384,6 +2390,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             let context = SearchContext {
                 hole: None,
+                request: None,
                 kernel: self.k,
                 reads: &mut self.reads,
             };

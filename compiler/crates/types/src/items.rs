@@ -84,6 +84,9 @@ pub struct VariantSig {
     pub name: String,
     pub payload: Vec<Ty>,
     pub span: Span,
+    /// It stands for the forms with no name of their own.
+    #[serde(default)]
+    pub unlisted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -3663,6 +3666,8 @@ fn collect_file(
                             name: name.text(text).to_string(),
                             payload,
                             span: name.span(),
+                            unlisted: v.child(K::Attr).is_some()
+                                && proverb_resolve::package::unlisted_variant(v, text),
                         });
                     }
                 }
