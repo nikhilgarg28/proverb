@@ -88,12 +88,35 @@ impl Lower<'_> {
         }
         if let Some(s) = scalar(self.p, v.ty) {
             self.ins(format!("store {s} {}, ptr {p}, align 1", v.v));
+        } else if let Some(s) = self.wrapped_scalar(v.ty) {
+            // A wrapper around one scalar moves as that scalar. As bytes,
+            // LLVM would move a wrapped pointer as an integer and lose
+            // track of what it points into.
+            let x = self.expr(format!("load {s}, ptr {}, align 1", v.v));
+            self.ins(format!("store {s} {x}, ptr {p}, align 1"));
         } else {
             self.ins(format!(
                 "call void @llvm.memmove.p0.p0.i64(ptr {p}, ptr {}, i64 {size}, i1 false)",
                 v.v
             ));
         }
+    }
+    /// The scalar a struct wraps, when it is the only part with a
+    /// size.
+    fn wrapped_scalar(&self, t: TypeId) -> Option<String> {
+        if let Some(s) = scalar(self.p, t) {
+            return Some(s.to_string());
+        }
+        let parts: Vec<TypeId> = match &self.p.types[t.0] {
+            Type::Struct(s) => self.p.structs[*s].fields.iter().map(|f| f.ty).collect(),
+            _ => return None,
+        };
+        let mut sized = parts.into_iter().filter(|t| self.layouts[t.0].size > 0);
+        let only = sized.next()?;
+        if sized.next().is_some() || self.layouts[only.0].size != self.layouts[t.0].size {
+            return None;
+        }
+        self.wrapped_scalar(only)
     }
     fn zero(&mut self, p: &str, size: u32) {
         if size > 0 {

@@ -11691,12 +11691,11 @@ impl<'a> Body<'a> {
                 if matches!(
                     name.as_str(),
                     "std::lifetime::Ref" | "std::lifetime::RefMut"
-                ) && projection::reference(self.tys.env, self.tys.d, e, name.ends_with("RefMut"))
-                    .is_none()
+                ) && !matches!(&self.tys.d.kind, t::DeclKind::Fn(f) if f.attrs.trusted)
                 {
                     return unsupported(
                         e.node,
-                        "a reference constructor without a checked projection",
+                        "a reference constructor outside a trusted function",
                     );
                 }
                 // Evaluate in source order. Core takes the resulting
