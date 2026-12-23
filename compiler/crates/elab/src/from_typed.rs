@@ -59,6 +59,8 @@ mod order;
 mod ranges;
 mod results;
 mod search;
+mod term;
+mod trees;
 mod unused;
 
 pub use linear::PlanStore;
@@ -611,7 +613,7 @@ impl Interface {
             .rev()
             .fold(whole, |body, (x, domain)| c::TmTree::Lam {
                 domain: Box::new(domain),
-                body: Box::new(search::abstract_var(&body, &x, 0).unwrap_or(body)),
+                body: Box::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
             })
     }
 
@@ -3680,7 +3682,7 @@ fn semantic_memory(
                 .map(|n| &mut n.ty)
                 .chain(closed.gives.iter_mut().map(|(_, t)| t))
             {
-                if let Some(mut term) = search::prop_of(st, ty) {
+                if let Some(mut term) = trees::prop_of(st, ty) {
                     tys.specialize_large(&mut term, 16);
                     if let Some(("Eq", _, args)) = opening::spine(&term)
                         && let [carrier, lhs, rhs] = args.as_slice()
@@ -3688,7 +3690,7 @@ fn semantic_memory(
                     {
                         term = env.eq((*carrier).clone(), (*lhs).clone(), (*rhs).clone());
                     }
-                    *ty = search::prop(st, &term);
+                    *ty = trees::prop(st, &term);
                 }
             }
             out.push((format!("$semantic.{name}.{path}"), closed));
@@ -12132,7 +12134,7 @@ impl<'a> Body<'a> {
             ] = types.as_slice()
             && args.is_empty()
             && ks.is_empty()
-            && let Some(stake) = search::prop_of(self.st, ty)
+            && let Some(stake) = trees::prop_of(self.st, ty)
             && self.tys.env.large(&stake)
         {
             return Ok(c::Target {

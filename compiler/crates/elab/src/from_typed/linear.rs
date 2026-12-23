@@ -1185,7 +1185,7 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
 /// case at its fields (iota, which the kernel's conversion confirms).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
-pub(super) fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
+fn projected_tree(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     let (head, args) = spine(t)?;
     let major = *args.last()?;
     let (inner, inner_args) = spine(major)?;
@@ -1290,11 +1290,11 @@ fn normal(
         && u64::from(e) <= BITS
     {
         let value = num(num_traits::Pow::pow(Z::from(2), e));
-        if super::search::same(k, st, l, &t, &value) {
+        if super::trees::same(k, st, l, &t, &value) {
             return value;
         }
     }
-    match projected(k, &t) {
+    match projected_tree(k, &t) {
         Some(u) => normal(k, st, l, &u),
         None => t,
     }
@@ -1329,7 +1329,7 @@ fn nat_facts(
         && let [_, _, c::TmTree::Var { x }] = args.as_slice()
         && let Some(c::LogicalTy::Defined { value, .. }) = c::kernel::lookup(l, x.as_str())
         && let Some(value) = snapshot_number(&c::tree::tree(st, *value))
-            .or_else(|| super::search::reduce_head(k, st, l, a))
+            .or_else(|| super::trees::reduce_head(k, st, l, a))
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
@@ -1352,7 +1352,7 @@ fn nat_facts(
         && head.ends_with(".rec")
         && let Some(c::TmTree::Var { x }) = args.last()
         && let Some(c::LogicalTy::Defined { .. }) = c::kernel::lookup(l, x.as_str())
-        && let Some(value) = super::search::reduce_head(k, st, l, a)
+        && let Some(value) = super::trees::reduce_head(k, st, l, a)
         && numeral(&value).is_some()
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
@@ -1383,7 +1383,7 @@ fn nat_facts(
         && let [d, h0] = args.as_slice()
         && let Some(("Int.subNatNat", ab)) = spine(d)
         && let [m, s] = ab.as_slice()
-        && let Some(h) = super::search::order_le(k, st, l, s, m)
+        && let Some(h) = super::trees::order_le(k, st, l, s, m)
     {
         let sum = add(a.clone(), (*s).clone());
         let eq = apps(
@@ -1924,7 +1924,7 @@ fn share_order(
         let i = (0..shared.len())
             .find(|&i| {
                 !(0..shared.len())
-                    .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
+                    .any(|j| j != i && super::trees::occurs(&shared[i].0, &shared[j].0))
             })
             .unwrap_or(0);
         let def = shared.swap_remove(i);
@@ -1996,31 +1996,28 @@ pub(super) fn prove(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
-) -> Result<c::TmTree, GaveUp> {
-    prove_with(k, st, l, goal, None)
+    goal: c::Tm,
+) -> Result<c::Tm, GaveUp> {
+    prove_id(k, st, l, goal, None)
 }
 
-pub(super) fn prove_with(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
-    store: Option<&Plans>,
-) -> Result<c::TmTree, GaveUp> {
-    let (id, tree) = checked(k, st, l, goal, store, Output::Tree)?;
-    Ok(tree.unwrap_or_else(|| c::tree::tree(st, id)))
-}
-
-/// An explicit hole can keep the ID already checked by the kernel.
+/// [`prove`], with the cancellation plans that `store` keeps.
 pub(super) fn prove_id(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
+    goal: c::Tm,
     store: Option<&Plans>,
 ) -> Result<c::Tm, GaveUp> {
-    checked(k, st, l, goal, store, Output::Stored).map(|(id, _)| id)
+    let goal = c::tree::tree(st, goal);
+    checked(k, st, l, &goal, store, Output::Stored).map(|(id, _)| id)
+}
+
+/// [`projected_tree`], of a term of the store.
+pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: c::Tm) -> Option<c::Tm> {
+    let t = c::tree::tree(st, t);
+    let r = projected_tree(k, &t)?;
+    Some(c::tree::id(st, &r))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2050,7 +2047,7 @@ fn checked(
     output: Output,
 ) -> Result<(c::Tm, Option<c::TmTree>), GaveUp> {
     let goal = normal(k, st, l, goal);
-    let a = super::search::prop(st, &goal);
+    let a = super::trees::prop(st, &goal);
     // A kernel rejection can fall back to the previous encoding. A
     // numeric search failure, including any cap, always returns at once.
     for encoding in [
@@ -2091,7 +2088,7 @@ fn build(
     let compact = encoding != Encoding::Canonical;
     // Reachability may visit a premise in many rounds, and equality
     // goals run it in both directions. Read each premise's atoms once.
-    let candidates: Vec<_> = super::search::facts_in_scope(st, l)
+    let candidates: Vec<_> = super::trees::facts_in_scope(st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .map(|f| {
@@ -2291,7 +2288,7 @@ mod tests {
 
     #[test]
     fn both_encodings_check_and_the_compact_one_needs_its_actual_premises() {
-        use super::super::search::{has_type, occurs, prop};
+        use super::super::trees::{has_type, occurs, prop};
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         // 2*x + y <= 5 and 3 <= x. The second fact must be scaled by two.
@@ -2324,7 +2321,7 @@ mod tests {
 
     #[test]
     fn parity_contradiction_keeps_the_checked_rounding_steps() {
-        use super::super::search::{has_type, occurs, prop};
+        use super::super::trees::{has_type, occurs, prop};
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let twice = apps(konst("Nat.mul"), [num(2), var("x")]);

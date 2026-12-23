@@ -965,7 +965,7 @@ impl Types<'_> {
             // only a proof of `False` has no ways to be proved
             // (`logic.prop.match.proof`, `ops.match.exhaustive`)
             let prop = self.proof_type(scrutinee, &proof, s)?;
-            if super::search::beta_head(prop) != t_::c("False", &[]) {
+            if super::trees::beta_head(prop) != t_::c("False", &[]) {
                 return Err(super::Unsupported {
                     node: e.node,
                     construct:
@@ -1089,7 +1089,7 @@ impl Types<'_> {
                 // proves it at its constructor
                 let n = s.binders.len() as u32;
                 let x = close_binders(&self.term(scrutinee, s)?, n);
-                let body = super::search::abstract_term(&close_binders(&result, n), &x, 0)
+                let body = super::trees::abstract_term(&close_binders(&result, n), &x, 0)
                     .and_then(|b| open_binders(&b, n, 1));
                 let Some(body) = body else {
                     return unsupported(e.node, "a proof by `match` of a proposition of this form");
@@ -2223,7 +2223,7 @@ impl Types<'_> {
             });
         }
         let shape = self.snapshot_shape(node, ty, &mut vec![])?;
-        let Some((name, _, models)) = super::search::spine(&model) else {
+        let Some((name, _, models)) = super::trees::spine(&model) else {
             return unsupported(node, "a structural model without a constructor");
         };
         // Keep the formal positions distinct even when two parameters
@@ -2272,7 +2272,7 @@ impl Types<'_> {
         let Some(adt) = self.env.models.get(name) else {
             return Ok(structural());
         };
-        let Some((target, _, args)) = super::search::spine(formal) else {
+        let Some((target, _, args)) = super::trees::spine(formal) else {
             return Ok(structural());
         };
         if target != adt.name || args.len() != adt.params.len() {
@@ -3330,7 +3330,7 @@ impl Types<'_> {
                     .fold(whole.clone(), |body, (n, f)| c::TmTree::Pi {
                         domain: Box::new(f.clone()),
                         body: Box::new(
-                            super::search::abstract_var(&body, &field_var(n), 0).unwrap_or(body),
+                            super::trees::abstract_var(&body, &field_var(n), 0).unwrap_or(body),
                         ),
                     });
                 let ty = t_::lower_under(params, &ty).or_else(|_| {
@@ -3455,7 +3455,7 @@ impl PartialWitness<'_, '_> {
         // the application spine. All later arguments remain applications.
         if let T::App { a, .. } = term
             && matches!(&**a, T::Var {x} if *x == self.dict)
-            && let Some((path, [], args)) = super::search::spine(term)
+            && let Some((path, [], args)) = super::trees::spine(term)
         {
             *term = self.specialize(path, args.into_iter())?;
             return Ok(());
@@ -3499,7 +3499,7 @@ pub(super) fn project_field(
         i: (fields.len() - 1 - at) as u32,
     };
     for (name, ty) in fields.iter().rev() {
-        let body = super::search::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
+        let body = super::trees::abstract_var(&minor, &field_var(name), 0).unwrap_or(minor);
         minor = c::TmTree::Lam {
             domain: Box::new(subst_under(ty, &inst)),
             body: Box::new(body),
@@ -3884,7 +3884,7 @@ impl Types<'_> {
             }
             K::ByProcedure(t::Procedure::Compute, p) => {
                 let goal = self.written_goal(p, s)?;
-                let Some(proof) = super::search::by_compute(&goal) else {
+                let Some(proof) = super::trees::by_compute(&goal) else {
                     return Err(super::Unsupported {
                         node: p.node,
                         file: None,
@@ -4176,7 +4176,7 @@ impl Types<'_> {
     ) -> Option<(c::TmTree, Vec<c::TmTree>)> {
         let (owner, _) = path.rsplit_once("::")?;
         let interface = self.env.interfaces.get(owner)?;
-        let (head, _, args) = super::search::spine(value)?;
+        let (head, _, args) = super::trees::spine(value)?;
         if head.strip_suffix(".rec") != Some(interface.name.as_str()) {
             return None;
         }
@@ -4211,10 +4211,10 @@ impl Types<'_> {
         for r in &s.rewrites {
             let at_use = |t| close_binders(&super::holes::shift(t, n - r.depth as u32), n);
             let from = at_use(&r.from);
-            if !super::search::occurs(&from, &closed) {
+            if !super::trees::occurs(&from, &closed) {
                 continue;
             }
-            let Some(open) = super::search::abstract_term(&closed, &from, 0) else {
+            let Some(open) = super::trees::abstract_term(&closed, &from, 0) else {
                 return unsupported(node, "a rewrite in a written proof of this form");
             };
             closed = super::holes::instantiate(&open, &at_use(&r.to));
@@ -4265,7 +4265,7 @@ impl Types<'_> {
             .collect();
         let unsupported_form = || unsupported(node, "a rewrite in a proposition of this form");
         let replaced = |p: &c::TmTree, t: &c::TmTree, u: &c::TmTree| {
-            super::search::abstract_term(p, t, 0).map(|open| super::holes::instantiate(&open, u))
+            super::trees::abstract_term(p, t, 0).map(|open| super::holes::instantiate(&open, u))
         };
         let original = value;
         let mut moved = false;
@@ -4275,16 +4275,16 @@ impl Types<'_> {
             let Some(actual) = &mut actual else {
                 break;
             };
-            if !super::search::occurs(t, actual) {
+            if !super::trees::occurs(t, actual) {
                 continue;
             }
             let (Some(body), Some(next)) = (
-                super::search::abstract_term(actual, t, 1),
+                super::trees::abstract_term(actual, t, 1),
                 replaced(actual, t, u),
             ) else {
                 return unsupported_form();
             };
-            value = super::search::forward_at(
+            value = super::trees::forward_at(
                 1 + u32::from(self.env.large(ty)),
                 ty,
                 t,
@@ -4300,7 +4300,7 @@ impl Types<'_> {
         let mut dues = vec![close_binders(&evaluated(due, s), n)];
         for [t, u, ..] in &steps {
             let last = dues.last().unwrap();
-            let next = if super::search::occurs(t, last) {
+            let next = if super::trees::occurs(t, last) {
                 match replaced(last, t, u) {
                     Some(next) => next,
                     None => return unsupported_form(),
@@ -4311,13 +4311,13 @@ impl Types<'_> {
             dues.push(next);
         }
         for (i, [t, u, ty, h]) in steps.iter().enumerate().rev() {
-            if !super::search::occurs(t, &dues[i]) {
+            if !super::trees::occurs(t, &dues[i]) {
                 continue;
             }
-            let Some(body) = super::search::abstract_term(&dues[i], t, 1) else {
+            let Some(body) = super::trees::abstract_term(&dues[i], t, 1) else {
                 return unsupported_form();
             };
-            value = super::search::transport_at(
+            value = super::trees::transport_at(
                 1 + u32::from(self.env.large(ty)),
                 ty,
                 t,
@@ -5434,7 +5434,7 @@ impl Types<'_> {
             s.goal = Some(goal);
             return self.term(body, s);
         };
-        let c::TmTree::Pi { domain, body: cod } = super::search::beta_head(goal) else {
+        let c::TmTree::Pi { domain, body: cod } = super::trees::beta_head(goal) else {
             return unsupported(
                 node,
                 "a closure with more parameters than its proposition binds",
@@ -5649,7 +5649,7 @@ impl Types<'_> {
                 (t::ExprKind::Hole, Some(c::TmTree::Pi { domain, .. })) => {
                     // at a parameter typed by a function argument, the
                     // application reduced: `p(a)` at `|x| e` is `e` at `a`
-                    self.hole(a.node, super::search::beta_head((**domain).clone()), "", s)?
+                    self.hole(a.node, super::trees::beta_head((**domain).clone()), "", s)?
                 }
                 // a proof whose proposition is the one due here, as a
                 // block: it proves the callee's parameter
@@ -5657,7 +5657,7 @@ impl Types<'_> {
                     if matches!(self.d.ty(a.ty), t::Ty::Proof(p)
                         if matches!(self.d.term(*p).kind, t::ExprKind::Hole)) =>
                 {
-                    s.goal = Some(super::search::beta_head((**domain).clone()));
+                    s.goal = Some(super::trees::beta_head((**domain).clone()));
                     self.term(a, s)?
                 }
                 // a run-time value at a parameter of run-time type: its
@@ -5703,7 +5703,7 @@ impl Types<'_> {
                         true => Some(self.arg_type(a, &t, s)?),
                         false => None,
                     };
-                    let due = super::search::beta_head((**domain).clone());
+                    let due = super::trees::beta_head((**domain).clone());
                     t = self.along_rewrites(a.node, t, actual.as_ref(), &due, s)?;
                 }
                 // A `Nat` where the callee takes an `Int` is that `Int`.
@@ -5785,7 +5785,7 @@ impl Types<'_> {
                 ty = next(ty, v);
             }
             let domain = match ty {
-                Some(c::TmTree::Pi { domain, .. }) => Some(super::search::beta_head(*domain)),
+                Some(c::TmTree::Pi { domain, .. }) => Some(super::trees::beta_head(*domain)),
                 _ => None,
             };
             (domain, domains)
@@ -5819,11 +5819,11 @@ impl Types<'_> {
             let h = self.hole(node, goal, "", s)?;
             let close = |t: &c::TmTree| close_binders(t, n);
             let Some(body) =
-                super::search::abstract_term(&close(&motive), &c::TmTree::Var { x: AT.into() }, 1)
+                super::trees::abstract_term(&close(&motive), &c::TmTree::Var { x: AT.into() }, 1)
             else {
                 return unsupported_form();
             };
-            let moved = super::search::forward(
+            let moved = super::trees::forward(
                 &close(&ty),
                 &close(&found[k]),
                 &close(standing),
@@ -6809,12 +6809,12 @@ impl Types<'_> {
     /// `Int`.
     fn recursive_arg(&self, a: &t::Expr, domain: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         if matches!(a.kind, t::ExprKind::Hole) {
-            return self.hole(a.node, super::search::beta_head(domain.clone()), "", s);
+            return self.hole(a.node, super::trees::beta_head(domain.clone()), "", s);
         }
         if matches!(self.d.ty(a.ty), t::Ty::Proof(p)
             if matches!(self.d.term(*p).kind, t::ExprKind::Hole))
         {
-            s.goal = Some(super::search::beta_head(domain.clone()));
+            s.goal = Some(super::trees::beta_head(domain.clone()));
             return self.term(a, s);
         }
         let t = self.term(a, s)?;
@@ -7250,7 +7250,7 @@ impl Types<'_> {
                 "a rewrite where what is to be proved is not known",
             );
         };
-        let goal = &super::search::beta_head(goal.clone());
+        let goal = &super::trees::beta_head(goal.clone());
         // propositions are rewritten along an equation of them; `<==>`
         // would need propositional extensionality, which Core lacks
         let is_prop = match self.inferred_type(from, s) {
@@ -7320,7 +7320,7 @@ impl Types<'_> {
         let unsupported_form = || unsupported(from.node, "a rewrite in a proposition of this form");
         // `P` with `t` replaced by `u`, closed
         let replaced = |p: &c::TmTree| {
-            super::search::abstract_term(p, &t_c, 0)
+            super::trees::abstract_term(p, &t_c, 0)
                 .map(|open| super::holes::instantiate(&open, &u_c))
         };
         // Each proof in scope whose proposition mentions `t` is moved along
@@ -7361,11 +7361,10 @@ impl Types<'_> {
                 _ => continue,
             };
             let p = close_binders(&evaluated(&p, s), n);
-            if !super::search::occurs(&t_c, &p) {
+            if !super::trees::occurs(&t_c, &p) {
                 continue;
             }
-            let (Some(body), Some(at_u)) =
-                (super::search::abstract_term(&p, &t_c, 1), replaced(&p))
+            let (Some(body), Some(at_u)) = (super::trees::abstract_term(&p, &t_c, 1), replaced(&p))
             else {
                 return unsupported_form();
             };
@@ -7379,7 +7378,7 @@ impl Types<'_> {
                 },
                 (None, None) => continue,
             };
-            let moved = super::search::forward_at(
+            let moved = super::trees::forward_at(
                 1 + u32::from(self.env.large(&ty_c)),
                 &ty_c,
                 &t_c,
@@ -7408,10 +7407,10 @@ impl Types<'_> {
         let result = self.rebound(&lets, 0, &at_u, rest, tail, s);
         s.rewrites.pop();
         let p = result?;
-        let Some(body) = super::search::abstract_term(&goal_c, &t_c, 1) else {
+        let Some(body) = super::trees::abstract_term(&goal_c, &t_c, 1) else {
             return unsupported_form();
         };
-        let moved = super::search::transport_at(
+        let moved = super::trees::transport_at(
             1 + u32::from(self.env.large(&ty_c)),
             &ty_c,
             &t_c,
@@ -7804,14 +7803,14 @@ impl Types<'_> {
         let mut value = value;
         for (x, domain) in binders.iter().rev() {
             let (Some(t), Some(v)) = (
-                super::search::abstract_var(&ty, x, 0),
-                super::search::abstract_var(&value, x, 0),
+                super::trees::abstract_var(&ty, x, 0),
+                super::trees::abstract_var(&value, x, 0),
             ) else {
                 return unsupported(node, "a generic logic fn with this body");
             };
             if let Some(pair) = &mut adapter {
                 let close = |v: &c::TmTree| {
-                    super::search::abstract_var(v, x, 0)
+                    super::trees::abstract_var(v, x, 0)
                         .ok_or(())
                         .or_else(|_| unsupported(node, "a generic restated contract"))
                 };
