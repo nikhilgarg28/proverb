@@ -731,13 +731,11 @@ impl Body<'_> {
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
-            let proved = fx.join_kept(&j, &mut params)?;
+            let kept = fx.join_kept(&j, &mut params)?;
             if common {
                 fx.keep_common(&mut params);
             }
-            for h in proved {
-                fx.save_reads(h)?;
-            }
+            fx.after_kept(kept)?;
             let saved = mem::take(&mut fx.seg.frames);
             let start = fx.standing(known);
             Ok((saved, start, other(fx, came)?))

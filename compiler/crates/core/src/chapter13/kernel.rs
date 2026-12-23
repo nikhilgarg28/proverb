@@ -3935,33 +3935,6 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    pub fn infer_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<Term, String> {
-        self.with_env(st, |env| env.infer_in_context(domains, term))
-    }
-
-    pub fn whnf_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<Term, String> {
-        self.with_env(st, |env| env.whnf_in_context(domains, term))
-    }
-
-    pub fn sort_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<u32, String> {
-        self.with_env(st, |env| env.sort_in_context(domains, term))
-    }
-
     fn with_env<T>(
         &self,
         st: &mut Store,
@@ -4285,6 +4258,29 @@ impl<'p> Kernel<'p> {
             })
             .ok()?;
         Some((embed_named_id(st, a.into(), &names, 0), w))
+    }
+
+    /// The weak head normal form of `t` under `l`, named definitions
+    /// unfolded; `None` when the kernel does not type `t`. A proof-building
+    /// convenience: what is built from it is checked when admitted.
+    pub fn whnf(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let (w, names) = self
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
+                Ok((env.whnf_id_here(lowered)?, scope.names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named_id(st, w.into(), &names, 0))
+    }
+
+    /// The universe the type `t` is in, under `l`; `None` when the kernel
+    /// does not take it as a type.
+    pub fn sort_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<u32> {
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            env.sort_id_here(lowered)
+        })
+        .ok()
     }
 
     /// `w`, a value of the type `motive` states with `z := a`, cast along
