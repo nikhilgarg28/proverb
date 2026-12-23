@@ -3725,1045 +3725,1057 @@ std/tuple.prvb:
   2448:5 y: @(..)
   2449:5 u: @(..)
   2450:5 v: @(..)
-  2455:24 p: Prop
-  2455:33 q: Prop
-  2455:42 r: Prop
-  2455:51 u: @(..)
-  2455:66 v: @(..)
-  2455:81 w: @(..)
-  2469:17 a: (A0, A1, A2)
-  2469:26 b: (A0, A1, A2)
-  2473:22 a: (A0, A1, A2)
-  2477:27 a: (A0, A1, A2)
-  2477:36 b: (A0, A1, A2)
-  2483:23 a: (A0, A1, A2)
-  2483:32 b: (A0, A1, A2)
-  2490:9 a: (A0, A1, A2)
-  2491:9 b: (A0, A1, A2)
-  2492:9 c: (A0, A1, A2)
-  2493:9 ab: @(..)
-  2494:9 bc: @(..)
-  2506:9 a: (A0, A1, A2)
-  2507:9 b: (A0, A1, A2)
-  2508:9 ab: @(..)
-  2509:9 ba: @(..)
-  2514:26 a: (A0, A1, A2)
-  2514:35 b: (A0, A1, A2)
-  2514:44 eq: @(..)
-  2527:17 a: (A0, A1, A2, A3)
-  2527:26 b: (A0, A1, A2, A3)
-  2531:22 a: (A0, A1, A2, A3)
-  2535:27 a: (A0, A1, A2, A3)
-  2535:36 b: (A0, A1, A2, A3)
-  2544:23 a: (A0, A1, A2, A3)
-  2544:32 b: (A0, A1, A2, A3)
-  2551:9 a: (A0, A1, A2, A3)
-  2552:9 b: (A0, A1, A2, A3)
-  2553:9 c: (A0, A1, A2, A3)
-  2554:9 ab: @(..)
-  2555:9 bc: @(..)
-  2567:9 a: (A0, A1, A2, A3)
-  2568:9 b: (A0, A1, A2, A3)
-  2569:9 ab: @(..)
-  2570:9 ba: @(..)
-  2580:26 a: (A0, A1, A2, A3)
-  2580:35 b: (A0, A1, A2, A3)
-  2580:44 eq: @(..)
-  2598:17 a: (A0, A1, A2, A3, A4)
-  2598:26 b: (A0, A1, A2, A3, A4)
-  2605:22 a: (A0, A1, A2, A3, A4)
-  2609:27 a: (A0, A1, A2, A3, A4)
-  2609:36 b: (A0, A1, A2, A3, A4)
-  2618:23 a: (A0, A1, A2, A3, A4)
-  2618:32 b: (A0, A1, A2, A3, A4)
-  2628:9 a: (A0, A1, A2, A3, A4)
-  2629:9 b: (A0, A1, A2, A3, A4)
-  2630:9 c: (A0, A1, A2, A3, A4)
-  2631:9 ab: @(..)
-  2632:9 bc: @(..)
-  2644:9 a: (A0, A1, A2, A3, A4)
-  2645:9 b: (A0, A1, A2, A3, A4)
-  2646:9 ab: @(..)
-  2647:9 ba: @(..)
-  2657:26 a: (A0, A1, A2, A3, A4)
-  2657:35 b: (A0, A1, A2, A3, A4)
-  2657:44 eq: @(..)
-  2676:17 a: (A0, A1, A2, A3, A4, A5)
-  2676:26 b: (A0, A1, A2, A3, A4, A5)
-  2683:22 a: (A0, A1, A2, A3, A4, A5)
-  2687:27 a: (A0, A1, A2, A3, A4, A5)
-  2687:36 b: (A0, A1, A2, A3, A4, A5)
-  2696:23 a: (A0, A1, A2, A3, A4, A5)
-  2696:32 b: (A0, A1, A2, A3, A4, A5)
-  2706:9 a: (A0, A1, A2, A3, A4, A5)
-  2707:9 b: (A0, A1, A2, A3, A4, A5)
-  2708:9 c: (A0, A1, A2, A3, A4, A5)
-  2709:9 ab: @(..)
-  2710:9 bc: @(..)
-  2722:9 a: (A0, A1, A2, A3, A4, A5)
-  2723:9 b: (A0, A1, A2, A3, A4, A5)
-  2724:9 ab: @(..)
-  2725:9 ba: @(..)
-  2735:26 a: (A0, A1, A2, A3, A4, A5)
-  2735:35 b: (A0, A1, A2, A3, A4, A5)
-  2735:44 eq: @(..)
-  2755:17 a: (A0, A1, A2, A3, A4, A5, A6)
-  2755:26 b: (A0, A1, A2, A3, A4, A5, A6)
-  2762:22 a: (A0, A1, A2, A3, A4, A5, A6)
-  2768:27 a: (A0, A1, A2, A3, A4, A5, A6)
-  2768:36 b: (A0, A1, A2, A3, A4, A5, A6)
-  2777:23 a: (A0, A1, A2, A3, A4, A5, A6)
-  2777:32 b: (A0, A1, A2, A3, A4, A5, A6)
-  2787:9 a: (A0, A1, A2, A3, A4, A5, A6)
-  2788:9 b: (A0, A1, A2, A3, A4, A5, A6)
-  2789:9 c: (A0, A1, A2, A3, A4, A5, A6)
-  2790:9 ab: @(..)
-  2791:9 bc: @(..)
-  2803:9 a: (A0, A1, A2, A3, A4, A5, A6)
-  2804:9 b: (A0, A1, A2, A3, A4, A5, A6)
-  2805:9 ab: @(..)
-  2806:9 ba: @(..)
-  2816:26 a: (A0, A1, A2, A3, A4, A5, A6)
-  2816:35 b: (A0, A1, A2, A3, A4, A5, A6)
-  2816:44 eq: @(..)
-  2837:17 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2837:26 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2844:22 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2850:27 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2850:36 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2859:23 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2859:32 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2869:9 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2870:9 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2871:9 c: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2872:9 ab: @(..)
-  2873:9 bc: @(..)
-  2885:9 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2886:9 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2887:9 ab: @(..)
-  2888:9 ba: @(..)
-  2898:26 a: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2898:35 b: (A0, A1, A2, A3, A4, A5, A6, A7)
-  2898:44 eq: @(..)
-  2920:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2920:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2927:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2933:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2933:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2942:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2942:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2952:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2953:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2954:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2955:9 ab: @(..)
-  2956:9 bc: @(..)
-  2968:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2969:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2970:9 ab: @(..)
-  2971:9 ba: @(..)
-  2981:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2981:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
-  2981:44 eq: @(..)
-  3004:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3004:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3011:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3017:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3017:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3026:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3026:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3036:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3037:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3038:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3039:9 ab: @(..)
-  3040:9 bc: @(..)
-  3052:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3053:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3054:9 ab: @(..)
-  3055:9 ba: @(..)
-  3065:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3065:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
-  3065:44 eq: @(..)
-  3089:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3089:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3096:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3102:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3102:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3111:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3111:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3121:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3122:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3123:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3124:9 ab: @(..)
-  3125:9 bc: @(..)
-  3137:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3138:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3139:9 ab: @(..)
-  3140:9 ba: @(..)
-  3150:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3150:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
-  3150:44 eq: @(..)
-  3175:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3175:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3182:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3188:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3188:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3197:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3197:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3207:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3208:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3209:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3210:9 ab: @(..)
-  3211:9 bc: @(..)
-  3223:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3224:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3225:9 ab: @(..)
-  3226:9 ba: @(..)
-  3236:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3236:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
-  3236:44 eq: @(..)
-  3250:41 a: T
-  3250:47 b: T
-  3250:53 same: Prop
-  3250:65 r: <Ordering as Model>::M
-  3260:5 a: T
-  3261:5 b: T
-  3262:5 same: Prop
-  3263:5 r: <Ordering as Model>::M
-  3264:5 c: <Ordering as Model>::M
-  3265:5 h: @(..)
-  3266:5 e: @(..)
-  3276:5 p: P
-  3277:5 q: P
-  3278:5 x: L
-  3279:5 y: L
-  3280:5 s: Prop
-  3281:5 t: Prop
-  3282:5 first: <Ordering as Model>::M
+  2453:20 hp: @(..)
+  2454:24 hq: @(..)
+  2455:28 hr: @(..)
+  2456:29 hs: @(..)
+  2458:25 nq: @(..)
+  2460:21 np: @(..)
+  2464:24 p: Prop
+  2464:33 q: Prop
+  2464:42 r: Prop
+  2464:51 u: @(..)
+  2464:66 v: @(..)
+  2464:81 w: @(..)
+  2468:20 hp: @(..)
+  2469:24 hq: @(..)
+  2470:28 hr: @(..)
+  2471:29 nr: @(..)
+  2473:25 nq: @(..)
+  2475:21 np: @(..)
+  2487:17 a: (A0, A1, A2)
+  2487:26 b: (A0, A1, A2)
+  2491:22 a: (A0, A1, A2)
+  2495:27 a: (A0, A1, A2)
+  2495:36 b: (A0, A1, A2)
+  2501:23 a: (A0, A1, A2)
+  2501:32 b: (A0, A1, A2)
+  2508:9 a: (A0, A1, A2)
+  2509:9 b: (A0, A1, A2)
+  2510:9 c: (A0, A1, A2)
+  2511:9 ab: @(..)
+  2512:9 bc: @(..)
+  2524:9 a: (A0, A1, A2)
+  2525:9 b: (A0, A1, A2)
+  2526:9 ab: @(..)
+  2527:9 ba: @(..)
+  2532:26 a: (A0, A1, A2)
+  2532:35 b: (A0, A1, A2)
+  2532:44 eq: @(..)
+  2545:17 a: (A0, A1, A2, A3)
+  2545:26 b: (A0, A1, A2, A3)
+  2549:22 a: (A0, A1, A2, A3)
+  2553:27 a: (A0, A1, A2, A3)
+  2553:36 b: (A0, A1, A2, A3)
+  2562:23 a: (A0, A1, A2, A3)
+  2562:32 b: (A0, A1, A2, A3)
+  2569:9 a: (A0, A1, A2, A3)
+  2570:9 b: (A0, A1, A2, A3)
+  2571:9 c: (A0, A1, A2, A3)
+  2572:9 ab: @(..)
+  2573:9 bc: @(..)
+  2585:9 a: (A0, A1, A2, A3)
+  2586:9 b: (A0, A1, A2, A3)
+  2587:9 ab: @(..)
+  2588:9 ba: @(..)
+  2598:26 a: (A0, A1, A2, A3)
+  2598:35 b: (A0, A1, A2, A3)
+  2598:44 eq: @(..)
+  2616:17 a: (A0, A1, A2, A3, A4)
+  2616:26 b: (A0, A1, A2, A3, A4)
+  2623:22 a: (A0, A1, A2, A3, A4)
+  2627:27 a: (A0, A1, A2, A3, A4)
+  2627:36 b: (A0, A1, A2, A3, A4)
+  2636:23 a: (A0, A1, A2, A3, A4)
+  2636:32 b: (A0, A1, A2, A3, A4)
+  2646:9 a: (A0, A1, A2, A3, A4)
+  2647:9 b: (A0, A1, A2, A3, A4)
+  2648:9 c: (A0, A1, A2, A3, A4)
+  2649:9 ab: @(..)
+  2650:9 bc: @(..)
+  2662:9 a: (A0, A1, A2, A3, A4)
+  2663:9 b: (A0, A1, A2, A3, A4)
+  2664:9 ab: @(..)
+  2665:9 ba: @(..)
+  2675:26 a: (A0, A1, A2, A3, A4)
+  2675:35 b: (A0, A1, A2, A3, A4)
+  2675:44 eq: @(..)
+  2694:17 a: (A0, A1, A2, A3, A4, A5)
+  2694:26 b: (A0, A1, A2, A3, A4, A5)
+  2701:22 a: (A0, A1, A2, A3, A4, A5)
+  2705:27 a: (A0, A1, A2, A3, A4, A5)
+  2705:36 b: (A0, A1, A2, A3, A4, A5)
+  2714:23 a: (A0, A1, A2, A3, A4, A5)
+  2714:32 b: (A0, A1, A2, A3, A4, A5)
+  2724:9 a: (A0, A1, A2, A3, A4, A5)
+  2725:9 b: (A0, A1, A2, A3, A4, A5)
+  2726:9 c: (A0, A1, A2, A3, A4, A5)
+  2727:9 ab: @(..)
+  2728:9 bc: @(..)
+  2740:9 a: (A0, A1, A2, A3, A4, A5)
+  2741:9 b: (A0, A1, A2, A3, A4, A5)
+  2742:9 ab: @(..)
+  2743:9 ba: @(..)
+  2753:26 a: (A0, A1, A2, A3, A4, A5)
+  2753:35 b: (A0, A1, A2, A3, A4, A5)
+  2753:44 eq: @(..)
+  2773:17 a: (A0, A1, A2, A3, A4, A5, A6)
+  2773:26 b: (A0, A1, A2, A3, A4, A5, A6)
+  2780:22 a: (A0, A1, A2, A3, A4, A5, A6)
+  2786:27 a: (A0, A1, A2, A3, A4, A5, A6)
+  2786:36 b: (A0, A1, A2, A3, A4, A5, A6)
+  2795:23 a: (A0, A1, A2, A3, A4, A5, A6)
+  2795:32 b: (A0, A1, A2, A3, A4, A5, A6)
+  2805:9 a: (A0, A1, A2, A3, A4, A5, A6)
+  2806:9 b: (A0, A1, A2, A3, A4, A5, A6)
+  2807:9 c: (A0, A1, A2, A3, A4, A5, A6)
+  2808:9 ab: @(..)
+  2809:9 bc: @(..)
+  2821:9 a: (A0, A1, A2, A3, A4, A5, A6)
+  2822:9 b: (A0, A1, A2, A3, A4, A5, A6)
+  2823:9 ab: @(..)
+  2824:9 ba: @(..)
+  2834:26 a: (A0, A1, A2, A3, A4, A5, A6)
+  2834:35 b: (A0, A1, A2, A3, A4, A5, A6)
+  2834:44 eq: @(..)
+  2855:17 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2855:26 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2862:22 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2868:27 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2868:36 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2877:23 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2877:32 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2887:9 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2888:9 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2889:9 c: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2890:9 ab: @(..)
+  2891:9 bc: @(..)
+  2903:9 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2904:9 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2905:9 ab: @(..)
+  2906:9 ba: @(..)
+  2916:26 a: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2916:35 b: (A0, A1, A2, A3, A4, A5, A6, A7)
+  2916:44 eq: @(..)
+  2938:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2938:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2945:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2951:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2951:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2960:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2960:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2970:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2971:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2972:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2973:9 ab: @(..)
+  2974:9 bc: @(..)
+  2986:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2987:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2988:9 ab: @(..)
+  2989:9 ba: @(..)
+  2999:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2999:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)
+  2999:44 eq: @(..)
+  3022:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3022:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3029:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3035:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3035:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3044:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3044:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3054:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3055:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3056:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3057:9 ab: @(..)
+  3058:9 bc: @(..)
+  3070:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3071:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3072:9 ab: @(..)
+  3073:9 ba: @(..)
+  3083:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3083:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)
+  3083:44 eq: @(..)
+  3107:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3107:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3114:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3120:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3120:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3129:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3129:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3139:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3140:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3141:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3142:9 ab: @(..)
+  3143:9 bc: @(..)
+  3155:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3156:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3157:9 ab: @(..)
+  3158:9 ba: @(..)
+  3168:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3168:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)
+  3168:44 eq: @(..)
+  3193:17 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3193:26 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3200:22 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3206:27 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3206:36 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3215:23 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3215:32 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3225:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3226:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3227:9 c: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3228:9 ab: @(..)
+  3229:9 bc: @(..)
+  3241:9 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3242:9 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3243:9 ab: @(..)
+  3244:9 ba: @(..)
+  3254:26 a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3254:35 b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)
+  3254:44 eq: @(..)
+  3268:41 a: T
+  3268:47 b: T
+  3268:53 same: Prop
+  3268:65 r: <Ordering as Model>::M
+  3278:5 a: T
+  3279:5 b: T
+  3280:5 same: Prop
+  3281:5 r: <Ordering as Model>::M
+  3282:5 c: <Ordering as Model>::M
   3283:5 h: @(..)
   3284:5 e: @(..)
-  3286:9 prefix: @(..)
-  3287:9 both: @(..)
-  3296:5 p: P
-  3297:5 q: P
-  3298:5 x: L
-  3299:5 y: L
-  3300:5 s: Prop
-  3301:5 t: Prop
-  3302:5 first: <Ordering as Model>::M
-  3303:5 h: @(..)
-  3304:5 e: @(..)
-  3306:9 prefix: @(..)
-  3308:9 both: @(..)
-  3317:5 p: P
-  3318:5 q: P
-  3319:5 x: L
-  3320:5 y: L
-  3321:5 s: Prop
-  3322:5 t: Prop
-  3323:5 first: <Ordering as Model>::M
-  3324:5 h: @(..)
-  3325:5 e: @(..)
-  3326:5 k: @(..)
-  3328:9 prefix: @(..)
-  3329:9 last: @(..)
-  3330:9 both: @(..)
-  3339:5 p: P
-  3340:5 q: P
-  3341:5 x: L
-  3342:5 y: L
-  3343:5 s: Prop
-  3344:5 t: Prop
-  3345:5 first: <Ordering as Model>::M
-  3346:5 h: @(..)
-  3347:5 e: @(..)
-  3348:5 k: @(..)
-  3350:9 prefix: @(..)
-  3351:9 last: @(..)
-  3352:9 both: @(..)
-  3360:5 p: P
-  3361:5 q: P
-  3362:5 x: L
-  3363:5 y: L
-  3364:5 s: Prop
-  3365:5 t: Prop
-  3366:5 first: <Ordering as Model>::M
-  3367:5 h: @(..)
-  3368:5 e: @(..)
-  3369:5 k: @(..)
-  3371:9 prefix: @(..)
-  3372:9 last: @(..)
-  3373:9 both: @(..)
-  3383:5 p: P
-  3384:5 q: P
-  3385:5 x: L
-  3386:5 y: L
-  3387:5 s: Prop
-  3388:5 t: Prop
-  3389:5 first: <Ordering as Model>::M
-  3390:5 r: <Ordering as Model>::M
-  3391:5 h: @(..)
-  3392:5 e: @(..)
-  3393:5 k: @(..)
-  3404:24 r: bool
-  3404:33 p: Prop
-  3404:42 q: Prop
-  3404:51 h: @(..)
-  3404:67 no: @(..)
-  3411:5 r: bool
-  3412:5 s: bool
-  3413:5 p: Prop
-  3414:5 q: Prop
-  3415:5 h: @(..)
-  3416:5 yes: @(..)
-  3417:5 k: @(..)
-  3423:59 a0: A0
-  3423:67 a1: A1
-  3428:5 a0: <A0 as Model>::M
-  3429:5 b0: <A0 as Model>::M
-  3430:5 a1: <A1 as Model>::M
-  3431:5 b1: <A1 as Model>::M
-  3437:5 a0: A0, held by `&`
-  3438:5 b0: A0, held by `&`
-  3439:5 a1: A1, held by `&`
-  3440:5 b1: A1, held by `&`
-  3441:7 r: bool
-  3444:9 first: bool
-  3444:17 h: @(..)
-  3445:8 same: @(..)
-  3446:13 last: bool
-  3446:20 k: @(..)
-  3447:13 decided: @(..)
-  3459:13 decided: @(..)
-  3471:54 a0: A0, held by `&`
-  3471:63 b0: A0, held by `&`
-  3471:72 a1: A1, held by `&`
-  3471:81 b1: A1, held by `&`
-  3472:5 r: Ordering
-  3476:9 first: Ordering
-  3476:17 h: @(..)
-  3478:9 less: @(..)
-  3479:17 decided: @(..)
-  3493:9 tie: @(..)
-  3494:17 second: Ordering
-  3494:26 k: @(..)
-  3495:17 decided: @(..)
-  3511:9 greater: @(..)
-  3512:17 decided: @(..)
-  3531:5 a0: A0
-  3532:5 a1: A1
-  3533:5 a2: A2
-  3539:5 a0: <A0 as Model>::M
-  3540:5 b0: <A0 as Model>::M
-  3541:5 a1: <A1 as Model>::M
-  3542:5 b1: <A1 as Model>::M
-  3543:5 a2: <A2 as Model>::M
-  3544:5 b2: <A2 as Model>::M
-  3550:5 a0: A0, held by `&`
-  3551:5 b0: A0, held by `&`
-  3552:5 a1: A1, held by `&`
-  3553:5 b1: A1, held by `&`
-  3554:5 a2: A2, held by `&`
-  3555:5 b2: A2, held by `&`
-  3556:7 r: bool
-  3559:9 first: bool
-  3559:17 h: @(..)
-  3560:8 same: @(..)
-  3561:13 last: bool
-  3561:20 k: @(..)
-  3562:13 decided: @(..)
-  3574:13 decided: @(..)
-  3587:5 a0: A0, held by `&`
-  3588:5 b0: A0, held by `&`
-  3589:5 a1: A1, held by `&`
-  3590:5 b1: A1, held by `&`
-  3591:5 a2: A2, held by `&`
-  3592:5 b2: A2, held by `&`
-  3593:7 r: Ordering
-  3605:9 first: Ordering
-  3605:17 h: @(..)
-  3607:9 less: @(..)
-  3608:17 decided: @(..)
-  3622:9 tie: @(..)
-  3623:17 second: Ordering
-  3623:26 k: @(..)
-  3624:17 decided: @(..)
-  3640:9 greater: @(..)
-  3641:17 decided: @(..)
-  3660:5 a0: A0
-  3661:5 a1: A1
-  3662:5 a2: A2
-  3663:5 a3: A3
-  3674:5 a0: <A0 as Model>::M
-  3675:5 b0: <A0 as Model>::M
-  3676:5 a1: <A1 as Model>::M
-  3677:5 b1: <A1 as Model>::M
-  3678:5 a2: <A2 as Model>::M
-  3679:5 b2: <A2 as Model>::M
-  3680:5 a3: <A3 as Model>::M
-  3681:5 b3: <A3 as Model>::M
-  3691:3 a0: A0, held by `&`
-  3691:12 b0: A0, held by `&`
-  3691:21 a1: A1, held by `&`
-  3691:30 b1: A1, held by `&`
-  3691:39 a2: A2, held by `&`
-  3691:48 b2: A2, held by `&`
-  3691:57 a3: A3, held by `&`
-  3691:66 b3: A3, held by `&`
-  3691:79 r: bool
-  3694:9 first: bool
-  3694:17 h: @(..)
-  3695:8 same: @(..)
-  3696:13 last: bool
-  3696:20 k: @(..)
-  3697:13 decided: @(..)
-  3709:13 decided: @(..)
-  3722:5 a0: A0, held by `&`
-  3723:5 b0: A0, held by `&`
-  3724:5 a1: A1, held by `&`
-  3725:5 b1: A1, held by `&`
-  3726:5 a2: A2, held by `&`
-  3727:5 b2: A2, held by `&`
-  3728:5 a3: A3, held by `&`
-  3729:5 b3: A3, held by `&`
-  3730:7 r: Ordering
-  3742:9 first: Ordering
-  3742:17 h: @(..)
-  3744:9 less: @(..)
-  3745:17 decided: @(..)
-  3759:9 tie: @(..)
-  3760:17 second: Ordering
-  3760:26 k: @(..)
-  3761:17 decided: @(..)
-  3777:9 greater: @(..)
-  3778:17 decided: @(..)
-  3802:3 a0: A0
-  3802:11 a1: A1
-  3802:19 a2: A2
-  3802:27 a3: A3
-  3802:35 a4: A4
-  3813:5 a0: <A0 as Model>::M
-  3814:5 b0: <A0 as Model>::M
-  3815:5 a1: <A1 as Model>::M
-  3816:5 b1: <A1 as Model>::M
-  3817:5 a2: <A2 as Model>::M
-  3818:5 b2: <A2 as Model>::M
-  3819:5 a3: <A3 as Model>::M
-  3820:5 b3: <A3 as Model>::M
-  3821:5 a4: <A4 as Model>::M
-  3822:5 b4: <A4 as Model>::M
-  3833:3 a0: A0, held by `&`
-  3833:12 b0: A0, held by `&`
-  3833:21 a1: A1, held by `&`
-  3833:30 b1: A1, held by `&`
-  3833:39 a2: A2, held by `&`
-  3833:48 b2: A2, held by `&`
-  3833:57 a3: A3, held by `&`
-  3833:66 b3: A3, held by `&`
-  3833:75 a4: A4, held by `&`
-  3833:84 b4: A4, held by `&`
-  3834:5 r: bool
-  3838:9 first: bool
-  3838:17 h: @(..)
-  3839:8 same: @(..)
-  3840:13 last: bool
-  3840:20 k: @(..)
-  3841:13 decided: @(..)
-  3853:13 decided: @(..)
-  3871:3 a0: A0, held by `&`
-  3871:12 b0: A0, held by `&`
-  3871:21 a1: A1, held by `&`
-  3871:30 b1: A1, held by `&`
-  3871:39 a2: A2, held by `&`
-  3871:48 b2: A2, held by `&`
-  3871:57 a3: A3, held by `&`
-  3871:66 b3: A3, held by `&`
-  3871:75 a4: A4, held by `&`
-  3871:84 b4: A4, held by `&`
-  3872:5 r: Ordering
-  3885:9 first: Ordering
-  3885:17 h: @(..)
-  3887:9 less: @(..)
-  3888:17 decided: @(..)
-  3902:9 tie: @(..)
-  3903:17 second: Ordering
-  3903:26 k: @(..)
-  3904:17 decided: @(..)
-  3920:9 greater: @(..)
-  3921:17 decided: @(..)
-  3946:3 a0: A0
-  3946:11 a1: A1
-  3946:19 a2: A2
-  3946:27 a3: A3
-  3946:35 a4: A4
-  3946:43 a5: A5
-  3958:5 a0: <A0 as Model>::M
-  3959:5 b0: <A0 as Model>::M
-  3960:5 a1: <A1 as Model>::M
-  3961:5 b1: <A1 as Model>::M
-  3962:5 a2: <A2 as Model>::M
-  3963:5 b2: <A2 as Model>::M
-  3964:5 a3: <A3 as Model>::M
-  3965:5 b3: <A3 as Model>::M
-  3966:5 a4: <A4 as Model>::M
-  3967:5 b4: <A4 as Model>::M
-  3968:5 a5: <A5 as Model>::M
-  3969:5 b5: <A5 as Model>::M
-  3982:5 a0: A0, held by `&`
-  3983:5 b0: A0, held by `&`
-  3984:5 a1: A1, held by `&`
-  3985:5 b1: A1, held by `&`
-  3986:5 a2: A2, held by `&`
-  3987:5 b2: A2, held by `&`
-  3988:5 a3: A3, held by `&`
-  3989:5 b3: A3, held by `&`
-  3990:5 a4: A4, held by `&`
-  3991:5 b4: A4, held by `&`
-  3992:5 a5: A5, held by `&`
-  3993:5 b5: A5, held by `&`
-  3994:7 r: bool
-  3997:9 first: bool
-  3997:17 h: @(..)
-  3998:8 same: @(..)
-  3999:13 last: bool
-  3999:20 k: @(..)
-  4000:13 decided: @(..)
-  4012:13 decided: @(..)
-  4032:5 a0: A0, held by `&`
-  4033:5 b0: A0, held by `&`
-  4034:5 a1: A1, held by `&`
-  4035:5 b1: A1, held by `&`
-  4036:5 a2: A2, held by `&`
-  4037:5 b2: A2, held by `&`
-  4038:5 a3: A3, held by `&`
-  4039:5 b3: A3, held by `&`
-  4040:5 a4: A4, held by `&`
-  4041:5 b4: A4, held by `&`
-  4042:5 a5: A5, held by `&`
-  4043:5 b5: A5, held by `&`
-  4044:7 r: Ordering
-  4058:9 first: Ordering
-  4058:17 h: @(..)
-  4060:9 less: @(..)
-  4061:17 decided: @(..)
-  4090:9 tie: @(..)
-  4091:17 second: Ordering
-  4091:26 k: @(..)
-  4092:17 decided: @(..)
-  4123:9 greater: @(..)
-  4124:17 decided: @(..)
-  4165:3 a0: A0
-  4165:11 a1: A1
-  4165:19 a2: A2
-  4165:27 a3: A3
-  4165:35 a4: A4
-  4165:43 a5: A5
-  4165:51 a6: A6
-  4178:5 a0: <A0 as Model>::M
-  4179:5 b0: <A0 as Model>::M
-  4180:5 a1: <A1 as Model>::M
-  4181:5 b1: <A1 as Model>::M
-  4182:5 a2: <A2 as Model>::M
-  4183:5 b2: <A2 as Model>::M
-  4184:5 a3: <A3 as Model>::M
-  4185:5 b3: <A3 as Model>::M
-  4186:5 a4: <A4 as Model>::M
-  4187:5 b4: <A4 as Model>::M
-  4188:5 a5: <A5 as Model>::M
-  4189:5 b5: <A5 as Model>::M
-  4190:5 a6: <A6 as Model>::M
-  4191:5 b6: <A6 as Model>::M
-  4205:5 a0: A0, held by `&`
-  4206:5 b0: A0, held by `&`
-  4207:5 a1: A1, held by `&`
-  4208:5 b1: A1, held by `&`
-  4209:5 a2: A2, held by `&`
-  4210:5 b2: A2, held by `&`
-  4211:5 a3: A3, held by `&`
-  4212:5 b3: A3, held by `&`
-  4213:5 a4: A4, held by `&`
-  4214:5 b4: A4, held by `&`
-  4215:5 a5: A5, held by `&`
-  4216:5 b5: A5, held by `&`
-  4217:5 a6: A6, held by `&`
-  4218:5 b6: A6, held by `&`
-  4219:7 r: bool
-  4224:9 first: bool
-  4224:17 h: @(..)
-  4225:8 same: @(..)
-  4226:13 last: bool
-  4226:20 k: @(..)
-  4227:13 decided: @(..)
-  4239:13 decided: @(..)
-  4260:5 a0: A0, held by `&`
-  4261:5 b0: A0, held by `&`
-  4262:5 a1: A1, held by `&`
-  4263:5 b1: A1, held by `&`
-  4264:5 a2: A2, held by `&`
-  4265:5 b2: A2, held by `&`
-  4266:5 a3: A3, held by `&`
-  4267:5 b3: A3, held by `&`
-  4268:5 a4: A4, held by `&`
-  4269:5 b4: A4, held by `&`
-  4270:5 a5: A5, held by `&`
-  4271:5 b5: A5, held by `&`
-  4272:5 a6: A6, held by `&`
-  4273:5 b6: A6, held by `&`
-  4274:7 r: Ordering
-  4296:9 first: Ordering
-  4296:17 h: @(..)
-  4298:9 less: @(..)
-  4299:17 decided: @(..)
-  4330:9 tie: @(..)
-  4331:17 second: Ordering
-  4331:26 k: @(..)
-  4332:17 decided: @(..)
-  4365:9 greater: @(..)
-  4366:17 decided: @(..)
-  4410:3 a0: A0
-  4410:11 a1: A1
-  4410:19 a2: A2
-  4410:27 a3: A3
-  4410:35 a4: A4
-  4410:43 a5: A5
-  4410:51 a6: A6
-  4410:59 a7: A7
-  4433:5 a0: <A0 as Model>::M
-  4434:5 b0: <A0 as Model>::M
-  4435:5 a1: <A1 as Model>::M
-  4436:5 b1: <A1 as Model>::M
-  4437:5 a2: <A2 as Model>::M
-  4438:5 b2: <A2 as Model>::M
-  4439:5 a3: <A3 as Model>::M
-  4440:5 b3: <A3 as Model>::M
-  4441:5 a4: <A4 as Model>::M
-  4442:5 b4: <A4 as Model>::M
-  4443:5 a5: <A5 as Model>::M
-  4444:5 b5: <A5 as Model>::M
-  4445:5 a6: <A6 as Model>::M
-  4446:5 b6: <A6 as Model>::M
-  4447:5 a7: <A7 as Model>::M
-  4448:5 b7: <A7 as Model>::M
-  4463:5 a0: A0, held by `&`
-  4464:5 b0: A0, held by `&`
-  4465:5 a1: A1, held by `&`
-  4466:5 b1: A1, held by `&`
-  4467:5 a2: A2, held by `&`
-  4468:5 b2: A2, held by `&`
-  4469:5 a3: A3, held by `&`
-  4470:5 b3: A3, held by `&`
-  4471:5 a4: A4, held by `&`
-  4472:5 b4: A4, held by `&`
-  4473:5 a5: A5, held by `&`
-  4474:5 b5: A5, held by `&`
-  4475:5 a6: A6, held by `&`
-  4476:5 b6: A6, held by `&`
-  4477:5 a7: A7, held by `&`
-  4478:5 b7: A7, held by `&`
-  4479:7 r: bool
-  4489:9 first: bool
-  4489:17 h: @(..)
-  4490:8 same: @(..)
-  4491:13 last: bool
-  4491:20 k: @(..)
-  4492:13 decided: @(..)
-  4519:13 decided: @(..)
-  4556:5 a0: A0, held by `&`
-  4557:5 b0: A0, held by `&`
-  4558:5 a1: A1, held by `&`
-  4559:5 b1: A1, held by `&`
-  4560:5 a2: A2, held by `&`
-  4561:5 b2: A2, held by `&`
-  4562:5 a3: A3, held by `&`
-  4563:5 b3: A3, held by `&`
-  4564:5 a4: A4, held by `&`
-  4565:5 b4: A4, held by `&`
-  4566:5 a5: A5, held by `&`
-  4567:5 b5: A5, held by `&`
-  4568:5 a6: A6, held by `&`
-  4569:5 b6: A6, held by `&`
-  4570:5 a7: A7, held by `&`
-  4571:5 b7: A7, held by `&`
-  4572:7 r: Ordering
-  4596:9 first: Ordering
-  4596:17 h: @(..)
-  4598:9 less: @(..)
-  4599:17 decided: @(..)
-  4655:9 tie: @(..)
-  4656:17 second: Ordering
-  4656:26 k: @(..)
-  4657:17 decided: @(..)
-  4715:9 greater: @(..)
-  4716:17 decided: @(..)
-  4786:3 a0: A0
-  4786:11 a1: A1
-  4786:19 a2: A2
-  4786:27 a3: A3
-  4786:35 a4: A4
-  4786:43 a5: A5
-  4786:51 a6: A6
-  4786:59 a7: A7
-  4786:67 a8: A8
-  4811:5 a0: <A0 as Model>::M
-  4812:5 b0: <A0 as Model>::M
-  4813:5 a1: <A1 as Model>::M
-  4814:5 b1: <A1 as Model>::M
-  4815:5 a2: <A2 as Model>::M
-  4816:5 b2: <A2 as Model>::M
-  4817:5 a3: <A3 as Model>::M
-  4818:5 b3: <A3 as Model>::M
-  4819:5 a4: <A4 as Model>::M
-  4820:5 b4: <A4 as Model>::M
-  4821:5 a5: <A5 as Model>::M
-  4822:5 b5: <A5 as Model>::M
-  4823:5 a6: <A6 as Model>::M
-  4824:5 b6: <A6 as Model>::M
-  4825:5 a7: <A7 as Model>::M
-  4826:5 b7: <A7 as Model>::M
-  4827:5 a8: <A8 as Model>::M
-  4828:5 b8: <A8 as Model>::M
-  4845:5 a0: A0, held by `&`
-  4846:5 b0: A0, held by `&`
-  4847:5 a1: A1, held by `&`
-  4848:5 b1: A1, held by `&`
-  4849:5 a2: A2, held by `&`
-  4850:5 b2: A2, held by `&`
-  4851:5 a3: A3, held by `&`
-  4852:5 b3: A3, held by `&`
-  4853:5 a4: A4, held by `&`
-  4854:5 b4: A4, held by `&`
-  4855:5 a5: A5, held by `&`
-  4856:5 b5: A5, held by `&`
-  4857:5 a6: A6, held by `&`
-  4858:5 b6: A6, held by `&`
-  4859:5 a7: A7, held by `&`
-  4860:5 b7: A7, held by `&`
-  4861:5 a8: A8, held by `&`
-  4862:5 b8: A8, held by `&`
-  4863:7 r: bool
-  4874:9 first: bool
-  4874:17 h: @(..)
-  4876:8 same: @(..)
-  4877:13 last: bool
-  4877:20 k: @(..)
-  4878:13 decided: @(..)
-  4907:13 decided: @(..)
-  4947:5 a0: A0, held by `&`
-  4948:5 b0: A0, held by `&`
-  4949:5 a1: A1, held by `&`
-  4950:5 b1: A1, held by `&`
-  4951:5 a2: A2, held by `&`
-  4952:5 b2: A2, held by `&`
-  4953:5 a3: A3, held by `&`
-  4954:5 b3: A3, held by `&`
-  4955:5 a4: A4, held by `&`
-  4956:5 b4: A4, held by `&`
-  4957:5 a5: A5, held by `&`
-  4958:5 b5: A5, held by `&`
-  4959:5 a6: A6, held by `&`
-  4960:5 b6: A6, held by `&`
-  4961:5 a7: A7, held by `&`
-  4962:5 b7: A7, held by `&`
-  4963:5 a8: A8, held by `&`
-  4964:5 b8: A8, held by `&`
-  4965:7 r: Ordering
-  4991:9 first: Ordering
-  4991:17 h: @(..)
-  4994:9 less: @(..)
-  4995:17 decided: @(..)
-  5056:9 tie: @(..)
-  5057:17 second: Ordering
-  5057:26 k: @(..)
-  5058:17 decided: @(..)
-  5121:9 greater: @(..)
-  5122:17 decided: @(..)
-  5198:3 a0: A0
-  5198:11 a1: A1
-  5198:19 a2: A2
-  5198:27 a3: A3
-  5198:35 a4: A4
-  5198:43 a5: A5
-  5198:51 a6: A6
-  5198:59 a7: A7
-  5198:67 a8: A8
-  5198:75 a9: A9
-  5225:5 a0: <A0 as Model>::M
-  5226:5 b0: <A0 as Model>::M
-  5227:5 a1: <A1 as Model>::M
-  5228:5 b1: <A1 as Model>::M
-  5229:5 a2: <A2 as Model>::M
-  5230:5 b2: <A2 as Model>::M
-  5231:5 a3: <A3 as Model>::M
-  5232:5 b3: <A3 as Model>::M
-  5233:5 a4: <A4 as Model>::M
-  5234:5 b4: <A4 as Model>::M
-  5235:5 a5: <A5 as Model>::M
-  5236:5 b5: <A5 as Model>::M
-  5237:5 a6: <A6 as Model>::M
-  5238:5 b6: <A6 as Model>::M
-  5239:5 a7: <A7 as Model>::M
-  5240:5 b7: <A7 as Model>::M
-  5241:5 a8: <A8 as Model>::M
-  5242:5 b8: <A8 as Model>::M
-  5243:5 a9: <A9 as Model>::M
-  5244:5 b9: <A9 as Model>::M
-  5263:5 a0: A0, held by `&`
-  5264:5 b0: A0, held by `&`
-  5265:5 a1: A1, held by `&`
-  5266:5 b1: A1, held by `&`
-  5267:5 a2: A2, held by `&`
-  5268:5 b2: A2, held by `&`
-  5269:5 a3: A3, held by `&`
-  5270:5 b3: A3, held by `&`
-  5271:5 a4: A4, held by `&`
-  5272:5 b4: A4, held by `&`
-  5273:5 a5: A5, held by `&`
-  5274:5 b5: A5, held by `&`
-  5275:5 a6: A6, held by `&`
-  5276:5 b6: A6, held by `&`
-  5277:5 a7: A7, held by `&`
-  5278:5 b7: A7, held by `&`
-  5279:5 a8: A8, held by `&`
-  5280:5 b8: A8, held by `&`
-  5281:5 a9: A9, held by `&`
-  5282:5 b9: A9, held by `&`
-  5283:7 r: bool
-  5295:9 first: bool
-  5295:17 h: @(..)
-  5316:8 same: @(..)
-  5317:13 last: bool
-  5317:20 k: @(..)
-  5318:13 decided: @(..)
-  5349:13 decided: @(..)
-  5392:5 a0: A0, held by `&`
-  5393:5 b0: A0, held by `&`
-  5394:5 a1: A1, held by `&`
-  5395:5 b1: A1, held by `&`
-  5396:5 a2: A2, held by `&`
-  5397:5 b2: A2, held by `&`
-  5398:5 a3: A3, held by `&`
-  5399:5 b3: A3, held by `&`
-  5400:5 a4: A4, held by `&`
-  5401:5 b4: A4, held by `&`
-  5402:5 a5: A5, held by `&`
-  5403:5 b5: A5, held by `&`
-  5404:5 a6: A6, held by `&`
-  5405:5 b6: A6, held by `&`
-  5406:5 a7: A7, held by `&`
-  5407:5 b7: A7, held by `&`
-  5408:5 a8: A8, held by `&`
-  5409:5 b8: A8, held by `&`
-  5410:5 a9: A9, held by `&`
-  5411:5 b9: A9, held by `&`
-  5412:7 r: Ordering
-  5440:9 first: Ordering
-  5440:17 h: @(..)
-  5462:9 less: @(..)
-  5463:17 decided: @(..)
-  5529:9 tie: @(..)
-  5530:17 second: Ordering
-  5530:26 k: @(..)
-  5531:17 decided: @(..)
-  5599:9 greater: @(..)
-  5600:17 decided: @(..)
-  5682:3 a0: A0
-  5682:11 a1: A1
-  5682:19 a2: A2
-  5682:27 a3: A3
-  5682:35 a4: A4
-  5682:43 a5: A5
-  5682:51 a6: A6
-  5682:59 a7: A7
-  5682:67 a8: A8
-  5682:75 a9: A9
-  5682:83 a10: A10
-  5711:5 a0: <A0 as Model>::M
-  5712:5 b0: <A0 as Model>::M
-  5713:5 a1: <A1 as Model>::M
-  5714:5 b1: <A1 as Model>::M
-  5715:5 a2: <A2 as Model>::M
-  5716:5 b2: <A2 as Model>::M
-  5717:5 a3: <A3 as Model>::M
-  5718:5 b3: <A3 as Model>::M
-  5719:5 a4: <A4 as Model>::M
-  5720:5 b4: <A4 as Model>::M
-  5721:5 a5: <A5 as Model>::M
-  5722:5 b5: <A5 as Model>::M
-  5723:5 a6: <A6 as Model>::M
-  5724:5 b6: <A6 as Model>::M
-  5725:5 a7: <A7 as Model>::M
-  5726:5 b7: <A7 as Model>::M
-  5727:5 a8: <A8 as Model>::M
-  5728:5 b8: <A8 as Model>::M
-  5729:5 a9: <A9 as Model>::M
-  5730:5 b9: <A9 as Model>::M
-  5731:5 a10: <A10 as Model>::M
-  5732:5 b10: <A10 as Model>::M
-  5753:5 a0: A0, held by `&`
-  5754:5 b0: A0, held by `&`
-  5755:5 a1: A1, held by `&`
-  5756:5 b1: A1, held by `&`
-  5757:5 a2: A2, held by `&`
-  5758:5 b2: A2, held by `&`
-  5759:5 a3: A3, held by `&`
-  5760:5 b3: A3, held by `&`
-  5761:5 a4: A4, held by `&`
-  5762:5 b4: A4, held by `&`
-  5763:5 a5: A5, held by `&`
-  5764:5 b5: A5, held by `&`
-  5765:5 a6: A6, held by `&`
-  5766:5 b6: A6, held by `&`
-  5767:5 a7: A7, held by `&`
-  5768:5 b7: A7, held by `&`
-  5769:5 a8: A8, held by `&`
-  5770:5 b8: A8, held by `&`
-  5771:5 a9: A9, held by `&`
-  5772:5 b9: A9, held by `&`
-  5773:5 a10: A10, held by `&`
-  5774:5 b10: A10, held by `&`
-  5775:7 r: bool
-  5788:9 first: bool
-  5788:17 h: @(..)
-  5811:8 same: @(..)
-  5812:13 last: bool
-  5812:20 k: @(..)
-  5813:13 decided: @(..)
-  5846:13 decided: @(..)
-  5892:5 a0: A0, held by `&`
-  5893:5 b0: A0, held by `&`
-  5894:5 a1: A1, held by `&`
-  5895:5 b1: A1, held by `&`
-  5896:5 a2: A2, held by `&`
-  5897:5 b2: A2, held by `&`
-  5898:5 a3: A3, held by `&`
-  5899:5 b3: A3, held by `&`
-  5900:5 a4: A4, held by `&`
-  5901:5 b4: A4, held by `&`
-  5902:5 a5: A5, held by `&`
-  5903:5 b5: A5, held by `&`
-  5904:5 a6: A6, held by `&`
-  5905:5 b6: A6, held by `&`
-  5906:5 a7: A7, held by `&`
-  5907:5 b7: A7, held by `&`
-  5908:5 a8: A8, held by `&`
-  5909:5 b8: A8, held by `&`
-  5910:5 a9: A9, held by `&`
-  5911:5 b9: A9, held by `&`
-  5912:5 a10: A10, held by `&`
-  5913:5 b10: A10, held by `&`
-  5914:7 r: Ordering
-  5944:9 first: Ordering
-  5944:17 h: @(..)
-  5968:9 less: @(..)
-  5969:17 decided: @(..)
-  6040:9 tie: @(..)
-  6041:17 second: Ordering
-  6041:26 k: @(..)
-  6042:17 decided: @(..)
-  6115:9 greater: @(..)
-  6116:17 decided: @(..)
-  6205:5 a0: A0
-  6206:5 a1: A1
-  6207:5 a2: A2
-  6208:5 a3: A3
-  6209:5 a4: A4
-  6210:5 a5: A5
-  6211:5 a6: A6
-  6212:5 a7: A7
-  6213:5 a8: A8
-  6214:5 a9: A9
-  6215:5 a10: A10
-  6216:5 a11: A11
-  6235:5 a0: <A0 as Model>::M
-  6236:5 b0: <A0 as Model>::M
-  6237:5 a1: <A1 as Model>::M
-  6238:5 b1: <A1 as Model>::M
-  6239:5 a2: <A2 as Model>::M
-  6240:5 b2: <A2 as Model>::M
-  6241:5 a3: <A3 as Model>::M
-  6242:5 b3: <A3 as Model>::M
-  6243:5 a4: <A4 as Model>::M
-  6244:5 b4: <A4 as Model>::M
-  6245:5 a5: <A5 as Model>::M
-  6246:5 b5: <A5 as Model>::M
-  6247:5 a6: <A6 as Model>::M
-  6248:5 b6: <A6 as Model>::M
-  6249:5 a7: <A7 as Model>::M
-  6250:5 b7: <A7 as Model>::M
-  6251:5 a8: <A8 as Model>::M
-  6252:5 b8: <A8 as Model>::M
-  6253:5 a9: <A9 as Model>::M
-  6254:5 b9: <A9 as Model>::M
-  6255:5 a10: <A10 as Model>::M
-  6256:5 b10: <A10 as Model>::M
-  6257:5 a11: <A11 as Model>::M
-  6258:5 b11: <A11 as Model>::M
-  6281:5 a0: A0, held by `&`
-  6282:5 b0: A0, held by `&`
-  6283:5 a1: A1, held by `&`
-  6284:5 b1: A1, held by `&`
-  6285:5 a2: A2, held by `&`
-  6286:5 b2: A2, held by `&`
-  6287:5 a3: A3, held by `&`
-  6288:5 b3: A3, held by `&`
-  6289:5 a4: A4, held by `&`
-  6290:5 b4: A4, held by `&`
-  6291:5 a5: A5, held by `&`
-  6292:5 b5: A5, held by `&`
-  6293:5 a6: A6, held by `&`
-  6294:5 b6: A6, held by `&`
-  6295:5 a7: A7, held by `&`
-  6296:5 b7: A7, held by `&`
-  6297:5 a8: A8, held by `&`
-  6298:5 b8: A8, held by `&`
-  6299:5 a9: A9, held by `&`
-  6300:5 b9: A9, held by `&`
-  6301:5 a10: A10, held by `&`
-  6302:5 b10: A10, held by `&`
-  6303:5 a11: A11, held by `&`
-  6304:5 b11: A11, held by `&`
-  6305:7 r: bool
-  6319:9 first: bool
-  6319:17 h: @(..)
-  6344:8 same: @(..)
-  6345:13 last: bool
-  6345:20 k: @(..)
-  6346:13 decided: @(..)
-  6381:13 decided: @(..)
-  6430:5 a0: A0, held by `&`
-  6431:5 b0: A0, held by `&`
-  6432:5 a1: A1, held by `&`
-  6433:5 b1: A1, held by `&`
-  6434:5 a2: A2, held by `&`
-  6435:5 b2: A2, held by `&`
-  6436:5 a3: A3, held by `&`
-  6437:5 b3: A3, held by `&`
-  6438:5 a4: A4, held by `&`
-  6439:5 b4: A4, held by `&`
-  6440:5 a5: A5, held by `&`
-  6441:5 b5: A5, held by `&`
-  6442:5 a6: A6, held by `&`
-  6443:5 b6: A6, held by `&`
-  6444:5 a7: A7, held by `&`
-  6445:5 b7: A7, held by `&`
-  6446:5 a8: A8, held by `&`
-  6447:5 b8: A8, held by `&`
-  6448:5 a9: A9, held by `&`
-  6449:5 b9: A9, held by `&`
-  6450:5 a10: A10, held by `&`
-  6451:5 b10: A10, held by `&`
-  6452:5 a11: A11, held by `&`
-  6453:5 b11: A11, held by `&`
-  6454:7 r: Ordering
-  6486:9 first: Ordering
-  6486:17 h: @(..)
-  6512:9 less: @(..)
-  6513:17 decided: @(..)
-  6589:9 tie: @(..)
-  6590:17 second: Ordering
-  6590:26 k: @(..)
-  6591:17 decided: @(..)
-  6669:9 greater: @(..)
-  6670:17 decided: @(..)
+  3294:5 p: P
+  3295:5 q: P
+  3296:5 x: L
+  3297:5 y: L
+  3298:5 s: Prop
+  3299:5 t: Prop
+  3300:5 first: <Ordering as Model>::M
+  3301:5 h: @(..)
+  3302:5 e: @(..)
+  3304:9 prefix: @(..)
+  3305:9 both: @(..)
+  3314:5 p: P
+  3315:5 q: P
+  3316:5 x: L
+  3317:5 y: L
+  3318:5 s: Prop
+  3319:5 t: Prop
+  3320:5 first: <Ordering as Model>::M
+  3321:5 h: @(..)
+  3322:5 e: @(..)
+  3324:9 prefix: @(..)
+  3326:9 both: @(..)
+  3335:5 p: P
+  3336:5 q: P
+  3337:5 x: L
+  3338:5 y: L
+  3339:5 s: Prop
+  3340:5 t: Prop
+  3341:5 first: <Ordering as Model>::M
+  3342:5 h: @(..)
+  3343:5 e: @(..)
+  3344:5 k: @(..)
+  3346:9 prefix: @(..)
+  3347:9 last: @(..)
+  3348:9 both: @(..)
+  3357:5 p: P
+  3358:5 q: P
+  3359:5 x: L
+  3360:5 y: L
+  3361:5 s: Prop
+  3362:5 t: Prop
+  3363:5 first: <Ordering as Model>::M
+  3364:5 h: @(..)
+  3365:5 e: @(..)
+  3366:5 k: @(..)
+  3368:9 prefix: @(..)
+  3369:9 last: @(..)
+  3370:9 both: @(..)
+  3378:5 p: P
+  3379:5 q: P
+  3380:5 x: L
+  3381:5 y: L
+  3382:5 s: Prop
+  3383:5 t: Prop
+  3384:5 first: <Ordering as Model>::M
+  3385:5 h: @(..)
+  3386:5 e: @(..)
+  3387:5 k: @(..)
+  3389:9 prefix: @(..)
+  3390:9 last: @(..)
+  3391:9 both: @(..)
+  3401:5 p: P
+  3402:5 q: P
+  3403:5 x: L
+  3404:5 y: L
+  3405:5 s: Prop
+  3406:5 t: Prop
+  3407:5 first: <Ordering as Model>::M
+  3408:5 r: <Ordering as Model>::M
+  3409:5 h: @(..)
+  3410:5 e: @(..)
+  3411:5 k: @(..)
+  3422:24 r: bool
+  3422:33 p: Prop
+  3422:42 q: Prop
+  3422:51 h: @(..)
+  3422:67 no: @(..)
+  3429:5 r: bool
+  3430:5 s: bool
+  3431:5 p: Prop
+  3432:5 q: Prop
+  3433:5 h: @(..)
+  3434:5 yes: @(..)
+  3435:5 k: @(..)
+  3441:59 a0: A0
+  3441:67 a1: A1
+  3446:5 a0: <A0 as Model>::M
+  3447:5 b0: <A0 as Model>::M
+  3448:5 a1: <A1 as Model>::M
+  3449:5 b1: <A1 as Model>::M
+  3455:5 a0: A0, held by `&`
+  3456:5 b0: A0, held by `&`
+  3457:5 a1: A1, held by `&`
+  3458:5 b1: A1, held by `&`
+  3459:7 r: bool
+  3462:9 first: bool
+  3462:17 h: @(..)
+  3463:8 same: @(..)
+  3464:13 last: bool
+  3464:20 k: @(..)
+  3465:13 decided: @(..)
+  3477:13 decided: @(..)
+  3489:54 a0: A0, held by `&`
+  3489:63 b0: A0, held by `&`
+  3489:72 a1: A1, held by `&`
+  3489:81 b1: A1, held by `&`
+  3490:5 r: Ordering
+  3494:9 first: Ordering
+  3494:17 h: @(..)
+  3496:9 less: @(..)
+  3497:17 decided: @(..)
+  3511:9 tie: @(..)
+  3512:17 second: Ordering
+  3512:26 k: @(..)
+  3513:17 decided: @(..)
+  3529:9 greater: @(..)
+  3530:17 decided: @(..)
+  3549:5 a0: A0
+  3550:5 a1: A1
+  3551:5 a2: A2
+  3557:5 a0: <A0 as Model>::M
+  3558:5 b0: <A0 as Model>::M
+  3559:5 a1: <A1 as Model>::M
+  3560:5 b1: <A1 as Model>::M
+  3561:5 a2: <A2 as Model>::M
+  3562:5 b2: <A2 as Model>::M
+  3568:5 a0: A0, held by `&`
+  3569:5 b0: A0, held by `&`
+  3570:5 a1: A1, held by `&`
+  3571:5 b1: A1, held by `&`
+  3572:5 a2: A2, held by `&`
+  3573:5 b2: A2, held by `&`
+  3574:7 r: bool
+  3577:9 first: bool
+  3577:17 h: @(..)
+  3578:8 same: @(..)
+  3579:13 last: bool
+  3579:20 k: @(..)
+  3580:13 decided: @(..)
+  3592:13 decided: @(..)
+  3605:5 a0: A0, held by `&`
+  3606:5 b0: A0, held by `&`
+  3607:5 a1: A1, held by `&`
+  3608:5 b1: A1, held by `&`
+  3609:5 a2: A2, held by `&`
+  3610:5 b2: A2, held by `&`
+  3611:7 r: Ordering
+  3623:9 first: Ordering
+  3623:17 h: @(..)
+  3625:9 less: @(..)
+  3626:17 decided: @(..)
+  3640:9 tie: @(..)
+  3641:17 second: Ordering
+  3641:26 k: @(..)
+  3642:17 decided: @(..)
+  3658:9 greater: @(..)
+  3659:17 decided: @(..)
+  3678:5 a0: A0
+  3679:5 a1: A1
+  3680:5 a2: A2
+  3681:5 a3: A3
+  3692:5 a0: <A0 as Model>::M
+  3693:5 b0: <A0 as Model>::M
+  3694:5 a1: <A1 as Model>::M
+  3695:5 b1: <A1 as Model>::M
+  3696:5 a2: <A2 as Model>::M
+  3697:5 b2: <A2 as Model>::M
+  3698:5 a3: <A3 as Model>::M
+  3699:5 b3: <A3 as Model>::M
+  3709:3 a0: A0, held by `&`
+  3709:12 b0: A0, held by `&`
+  3709:21 a1: A1, held by `&`
+  3709:30 b1: A1, held by `&`
+  3709:39 a2: A2, held by `&`
+  3709:48 b2: A2, held by `&`
+  3709:57 a3: A3, held by `&`
+  3709:66 b3: A3, held by `&`
+  3709:79 r: bool
+  3712:9 first: bool
+  3712:17 h: @(..)
+  3713:8 same: @(..)
+  3714:13 last: bool
+  3714:20 k: @(..)
+  3715:13 decided: @(..)
+  3727:13 decided: @(..)
+  3740:5 a0: A0, held by `&`
+  3741:5 b0: A0, held by `&`
+  3742:5 a1: A1, held by `&`
+  3743:5 b1: A1, held by `&`
+  3744:5 a2: A2, held by `&`
+  3745:5 b2: A2, held by `&`
+  3746:5 a3: A3, held by `&`
+  3747:5 b3: A3, held by `&`
+  3748:7 r: Ordering
+  3760:9 first: Ordering
+  3760:17 h: @(..)
+  3762:9 less: @(..)
+  3763:17 decided: @(..)
+  3777:9 tie: @(..)
+  3778:17 second: Ordering
+  3778:26 k: @(..)
+  3779:17 decided: @(..)
+  3795:9 greater: @(..)
+  3796:17 decided: @(..)
+  3820:3 a0: A0
+  3820:11 a1: A1
+  3820:19 a2: A2
+  3820:27 a3: A3
+  3820:35 a4: A4
+  3831:5 a0: <A0 as Model>::M
+  3832:5 b0: <A0 as Model>::M
+  3833:5 a1: <A1 as Model>::M
+  3834:5 b1: <A1 as Model>::M
+  3835:5 a2: <A2 as Model>::M
+  3836:5 b2: <A2 as Model>::M
+  3837:5 a3: <A3 as Model>::M
+  3838:5 b3: <A3 as Model>::M
+  3839:5 a4: <A4 as Model>::M
+  3840:5 b4: <A4 as Model>::M
+  3851:3 a0: A0, held by `&`
+  3851:12 b0: A0, held by `&`
+  3851:21 a1: A1, held by `&`
+  3851:30 b1: A1, held by `&`
+  3851:39 a2: A2, held by `&`
+  3851:48 b2: A2, held by `&`
+  3851:57 a3: A3, held by `&`
+  3851:66 b3: A3, held by `&`
+  3851:75 a4: A4, held by `&`
+  3851:84 b4: A4, held by `&`
+  3852:5 r: bool
+  3856:9 first: bool
+  3856:17 h: @(..)
+  3857:8 same: @(..)
+  3858:13 last: bool
+  3858:20 k: @(..)
+  3859:13 decided: @(..)
+  3871:13 decided: @(..)
+  3889:3 a0: A0, held by `&`
+  3889:12 b0: A0, held by `&`
+  3889:21 a1: A1, held by `&`
+  3889:30 b1: A1, held by `&`
+  3889:39 a2: A2, held by `&`
+  3889:48 b2: A2, held by `&`
+  3889:57 a3: A3, held by `&`
+  3889:66 b3: A3, held by `&`
+  3889:75 a4: A4, held by `&`
+  3889:84 b4: A4, held by `&`
+  3890:5 r: Ordering
+  3903:9 first: Ordering
+  3903:17 h: @(..)
+  3905:9 less: @(..)
+  3906:17 decided: @(..)
+  3920:9 tie: @(..)
+  3921:17 second: Ordering
+  3921:26 k: @(..)
+  3922:17 decided: @(..)
+  3938:9 greater: @(..)
+  3939:17 decided: @(..)
+  3964:3 a0: A0
+  3964:11 a1: A1
+  3964:19 a2: A2
+  3964:27 a3: A3
+  3964:35 a4: A4
+  3964:43 a5: A5
+  3976:5 a0: <A0 as Model>::M
+  3977:5 b0: <A0 as Model>::M
+  3978:5 a1: <A1 as Model>::M
+  3979:5 b1: <A1 as Model>::M
+  3980:5 a2: <A2 as Model>::M
+  3981:5 b2: <A2 as Model>::M
+  3982:5 a3: <A3 as Model>::M
+  3983:5 b3: <A3 as Model>::M
+  3984:5 a4: <A4 as Model>::M
+  3985:5 b4: <A4 as Model>::M
+  3986:5 a5: <A5 as Model>::M
+  3987:5 b5: <A5 as Model>::M
+  4000:5 a0: A0, held by `&`
+  4001:5 b0: A0, held by `&`
+  4002:5 a1: A1, held by `&`
+  4003:5 b1: A1, held by `&`
+  4004:5 a2: A2, held by `&`
+  4005:5 b2: A2, held by `&`
+  4006:5 a3: A3, held by `&`
+  4007:5 b3: A3, held by `&`
+  4008:5 a4: A4, held by `&`
+  4009:5 b4: A4, held by `&`
+  4010:5 a5: A5, held by `&`
+  4011:5 b5: A5, held by `&`
+  4012:7 r: bool
+  4015:9 first: bool
+  4015:17 h: @(..)
+  4016:8 same: @(..)
+  4017:13 last: bool
+  4017:20 k: @(..)
+  4018:13 decided: @(..)
+  4030:13 decided: @(..)
+  4050:5 a0: A0, held by `&`
+  4051:5 b0: A0, held by `&`
+  4052:5 a1: A1, held by `&`
+  4053:5 b1: A1, held by `&`
+  4054:5 a2: A2, held by `&`
+  4055:5 b2: A2, held by `&`
+  4056:5 a3: A3, held by `&`
+  4057:5 b3: A3, held by `&`
+  4058:5 a4: A4, held by `&`
+  4059:5 b4: A4, held by `&`
+  4060:5 a5: A5, held by `&`
+  4061:5 b5: A5, held by `&`
+  4062:7 r: Ordering
+  4076:9 first: Ordering
+  4076:17 h: @(..)
+  4078:9 less: @(..)
+  4079:17 decided: @(..)
+  4108:9 tie: @(..)
+  4109:17 second: Ordering
+  4109:26 k: @(..)
+  4110:17 decided: @(..)
+  4141:9 greater: @(..)
+  4142:17 decided: @(..)
+  4183:3 a0: A0
+  4183:11 a1: A1
+  4183:19 a2: A2
+  4183:27 a3: A3
+  4183:35 a4: A4
+  4183:43 a5: A5
+  4183:51 a6: A6
+  4196:5 a0: <A0 as Model>::M
+  4197:5 b0: <A0 as Model>::M
+  4198:5 a1: <A1 as Model>::M
+  4199:5 b1: <A1 as Model>::M
+  4200:5 a2: <A2 as Model>::M
+  4201:5 b2: <A2 as Model>::M
+  4202:5 a3: <A3 as Model>::M
+  4203:5 b3: <A3 as Model>::M
+  4204:5 a4: <A4 as Model>::M
+  4205:5 b4: <A4 as Model>::M
+  4206:5 a5: <A5 as Model>::M
+  4207:5 b5: <A5 as Model>::M
+  4208:5 a6: <A6 as Model>::M
+  4209:5 b6: <A6 as Model>::M
+  4223:5 a0: A0, held by `&`
+  4224:5 b0: A0, held by `&`
+  4225:5 a1: A1, held by `&`
+  4226:5 b1: A1, held by `&`
+  4227:5 a2: A2, held by `&`
+  4228:5 b2: A2, held by `&`
+  4229:5 a3: A3, held by `&`
+  4230:5 b3: A3, held by `&`
+  4231:5 a4: A4, held by `&`
+  4232:5 b4: A4, held by `&`
+  4233:5 a5: A5, held by `&`
+  4234:5 b5: A5, held by `&`
+  4235:5 a6: A6, held by `&`
+  4236:5 b6: A6, held by `&`
+  4237:7 r: bool
+  4242:9 first: bool
+  4242:17 h: @(..)
+  4243:8 same: @(..)
+  4244:13 last: bool
+  4244:20 k: @(..)
+  4245:13 decided: @(..)
+  4257:13 decided: @(..)
+  4278:5 a0: A0, held by `&`
+  4279:5 b0: A0, held by `&`
+  4280:5 a1: A1, held by `&`
+  4281:5 b1: A1, held by `&`
+  4282:5 a2: A2, held by `&`
+  4283:5 b2: A2, held by `&`
+  4284:5 a3: A3, held by `&`
+  4285:5 b3: A3, held by `&`
+  4286:5 a4: A4, held by `&`
+  4287:5 b4: A4, held by `&`
+  4288:5 a5: A5, held by `&`
+  4289:5 b5: A5, held by `&`
+  4290:5 a6: A6, held by `&`
+  4291:5 b6: A6, held by `&`
+  4292:7 r: Ordering
+  4314:9 first: Ordering
+  4314:17 h: @(..)
+  4316:9 less: @(..)
+  4317:17 decided: @(..)
+  4348:9 tie: @(..)
+  4349:17 second: Ordering
+  4349:26 k: @(..)
+  4350:17 decided: @(..)
+  4383:9 greater: @(..)
+  4384:17 decided: @(..)
+  4428:3 a0: A0
+  4428:11 a1: A1
+  4428:19 a2: A2
+  4428:27 a3: A3
+  4428:35 a4: A4
+  4428:43 a5: A5
+  4428:51 a6: A6
+  4428:59 a7: A7
+  4451:5 a0: <A0 as Model>::M
+  4452:5 b0: <A0 as Model>::M
+  4453:5 a1: <A1 as Model>::M
+  4454:5 b1: <A1 as Model>::M
+  4455:5 a2: <A2 as Model>::M
+  4456:5 b2: <A2 as Model>::M
+  4457:5 a3: <A3 as Model>::M
+  4458:5 b3: <A3 as Model>::M
+  4459:5 a4: <A4 as Model>::M
+  4460:5 b4: <A4 as Model>::M
+  4461:5 a5: <A5 as Model>::M
+  4462:5 b5: <A5 as Model>::M
+  4463:5 a6: <A6 as Model>::M
+  4464:5 b6: <A6 as Model>::M
+  4465:5 a7: <A7 as Model>::M
+  4466:5 b7: <A7 as Model>::M
+  4481:5 a0: A0, held by `&`
+  4482:5 b0: A0, held by `&`
+  4483:5 a1: A1, held by `&`
+  4484:5 b1: A1, held by `&`
+  4485:5 a2: A2, held by `&`
+  4486:5 b2: A2, held by `&`
+  4487:5 a3: A3, held by `&`
+  4488:5 b3: A3, held by `&`
+  4489:5 a4: A4, held by `&`
+  4490:5 b4: A4, held by `&`
+  4491:5 a5: A5, held by `&`
+  4492:5 b5: A5, held by `&`
+  4493:5 a6: A6, held by `&`
+  4494:5 b6: A6, held by `&`
+  4495:5 a7: A7, held by `&`
+  4496:5 b7: A7, held by `&`
+  4497:7 r: bool
+  4507:9 first: bool
+  4507:17 h: @(..)
+  4508:8 same: @(..)
+  4509:13 last: bool
+  4509:20 k: @(..)
+  4510:13 decided: @(..)
+  4537:13 decided: @(..)
+  4574:5 a0: A0, held by `&`
+  4575:5 b0: A0, held by `&`
+  4576:5 a1: A1, held by `&`
+  4577:5 b1: A1, held by `&`
+  4578:5 a2: A2, held by `&`
+  4579:5 b2: A2, held by `&`
+  4580:5 a3: A3, held by `&`
+  4581:5 b3: A3, held by `&`
+  4582:5 a4: A4, held by `&`
+  4583:5 b4: A4, held by `&`
+  4584:5 a5: A5, held by `&`
+  4585:5 b5: A5, held by `&`
+  4586:5 a6: A6, held by `&`
+  4587:5 b6: A6, held by `&`
+  4588:5 a7: A7, held by `&`
+  4589:5 b7: A7, held by `&`
+  4590:7 r: Ordering
+  4614:9 first: Ordering
+  4614:17 h: @(..)
+  4616:9 less: @(..)
+  4617:17 decided: @(..)
+  4673:9 tie: @(..)
+  4674:17 second: Ordering
+  4674:26 k: @(..)
+  4675:17 decided: @(..)
+  4733:9 greater: @(..)
+  4734:17 decided: @(..)
+  4804:3 a0: A0
+  4804:11 a1: A1
+  4804:19 a2: A2
+  4804:27 a3: A3
+  4804:35 a4: A4
+  4804:43 a5: A5
+  4804:51 a6: A6
+  4804:59 a7: A7
+  4804:67 a8: A8
+  4829:5 a0: <A0 as Model>::M
+  4830:5 b0: <A0 as Model>::M
+  4831:5 a1: <A1 as Model>::M
+  4832:5 b1: <A1 as Model>::M
+  4833:5 a2: <A2 as Model>::M
+  4834:5 b2: <A2 as Model>::M
+  4835:5 a3: <A3 as Model>::M
+  4836:5 b3: <A3 as Model>::M
+  4837:5 a4: <A4 as Model>::M
+  4838:5 b4: <A4 as Model>::M
+  4839:5 a5: <A5 as Model>::M
+  4840:5 b5: <A5 as Model>::M
+  4841:5 a6: <A6 as Model>::M
+  4842:5 b6: <A6 as Model>::M
+  4843:5 a7: <A7 as Model>::M
+  4844:5 b7: <A7 as Model>::M
+  4845:5 a8: <A8 as Model>::M
+  4846:5 b8: <A8 as Model>::M
+  4863:5 a0: A0, held by `&`
+  4864:5 b0: A0, held by `&`
+  4865:5 a1: A1, held by `&`
+  4866:5 b1: A1, held by `&`
+  4867:5 a2: A2, held by `&`
+  4868:5 b2: A2, held by `&`
+  4869:5 a3: A3, held by `&`
+  4870:5 b3: A3, held by `&`
+  4871:5 a4: A4, held by `&`
+  4872:5 b4: A4, held by `&`
+  4873:5 a5: A5, held by `&`
+  4874:5 b5: A5, held by `&`
+  4875:5 a6: A6, held by `&`
+  4876:5 b6: A6, held by `&`
+  4877:5 a7: A7, held by `&`
+  4878:5 b7: A7, held by `&`
+  4879:5 a8: A8, held by `&`
+  4880:5 b8: A8, held by `&`
+  4881:7 r: bool
+  4892:9 first: bool
+  4892:17 h: @(..)
+  4894:8 same: @(..)
+  4895:13 last: bool
+  4895:20 k: @(..)
+  4896:13 decided: @(..)
+  4925:13 decided: @(..)
+  4965:5 a0: A0, held by `&`
+  4966:5 b0: A0, held by `&`
+  4967:5 a1: A1, held by `&`
+  4968:5 b1: A1, held by `&`
+  4969:5 a2: A2, held by `&`
+  4970:5 b2: A2, held by `&`
+  4971:5 a3: A3, held by `&`
+  4972:5 b3: A3, held by `&`
+  4973:5 a4: A4, held by `&`
+  4974:5 b4: A4, held by `&`
+  4975:5 a5: A5, held by `&`
+  4976:5 b5: A5, held by `&`
+  4977:5 a6: A6, held by `&`
+  4978:5 b6: A6, held by `&`
+  4979:5 a7: A7, held by `&`
+  4980:5 b7: A7, held by `&`
+  4981:5 a8: A8, held by `&`
+  4982:5 b8: A8, held by `&`
+  4983:7 r: Ordering
+  5009:9 first: Ordering
+  5009:17 h: @(..)
+  5012:9 less: @(..)
+  5013:17 decided: @(..)
+  5074:9 tie: @(..)
+  5075:17 second: Ordering
+  5075:26 k: @(..)
+  5076:17 decided: @(..)
+  5139:9 greater: @(..)
+  5140:17 decided: @(..)
+  5216:3 a0: A0
+  5216:11 a1: A1
+  5216:19 a2: A2
+  5216:27 a3: A3
+  5216:35 a4: A4
+  5216:43 a5: A5
+  5216:51 a6: A6
+  5216:59 a7: A7
+  5216:67 a8: A8
+  5216:75 a9: A9
+  5243:5 a0: <A0 as Model>::M
+  5244:5 b0: <A0 as Model>::M
+  5245:5 a1: <A1 as Model>::M
+  5246:5 b1: <A1 as Model>::M
+  5247:5 a2: <A2 as Model>::M
+  5248:5 b2: <A2 as Model>::M
+  5249:5 a3: <A3 as Model>::M
+  5250:5 b3: <A3 as Model>::M
+  5251:5 a4: <A4 as Model>::M
+  5252:5 b4: <A4 as Model>::M
+  5253:5 a5: <A5 as Model>::M
+  5254:5 b5: <A5 as Model>::M
+  5255:5 a6: <A6 as Model>::M
+  5256:5 b6: <A6 as Model>::M
+  5257:5 a7: <A7 as Model>::M
+  5258:5 b7: <A7 as Model>::M
+  5259:5 a8: <A8 as Model>::M
+  5260:5 b8: <A8 as Model>::M
+  5261:5 a9: <A9 as Model>::M
+  5262:5 b9: <A9 as Model>::M
+  5281:5 a0: A0, held by `&`
+  5282:5 b0: A0, held by `&`
+  5283:5 a1: A1, held by `&`
+  5284:5 b1: A1, held by `&`
+  5285:5 a2: A2, held by `&`
+  5286:5 b2: A2, held by `&`
+  5287:5 a3: A3, held by `&`
+  5288:5 b3: A3, held by `&`
+  5289:5 a4: A4, held by `&`
+  5290:5 b4: A4, held by `&`
+  5291:5 a5: A5, held by `&`
+  5292:5 b5: A5, held by `&`
+  5293:5 a6: A6, held by `&`
+  5294:5 b6: A6, held by `&`
+  5295:5 a7: A7, held by `&`
+  5296:5 b7: A7, held by `&`
+  5297:5 a8: A8, held by `&`
+  5298:5 b8: A8, held by `&`
+  5299:5 a9: A9, held by `&`
+  5300:5 b9: A9, held by `&`
+  5301:7 r: bool
+  5313:9 first: bool
+  5313:17 h: @(..)
+  5334:8 same: @(..)
+  5335:13 last: bool
+  5335:20 k: @(..)
+  5336:13 decided: @(..)
+  5367:13 decided: @(..)
+  5410:5 a0: A0, held by `&`
+  5411:5 b0: A0, held by `&`
+  5412:5 a1: A1, held by `&`
+  5413:5 b1: A1, held by `&`
+  5414:5 a2: A2, held by `&`
+  5415:5 b2: A2, held by `&`
+  5416:5 a3: A3, held by `&`
+  5417:5 b3: A3, held by `&`
+  5418:5 a4: A4, held by `&`
+  5419:5 b4: A4, held by `&`
+  5420:5 a5: A5, held by `&`
+  5421:5 b5: A5, held by `&`
+  5422:5 a6: A6, held by `&`
+  5423:5 b6: A6, held by `&`
+  5424:5 a7: A7, held by `&`
+  5425:5 b7: A7, held by `&`
+  5426:5 a8: A8, held by `&`
+  5427:5 b8: A8, held by `&`
+  5428:5 a9: A9, held by `&`
+  5429:5 b9: A9, held by `&`
+  5430:7 r: Ordering
+  5458:9 first: Ordering
+  5458:17 h: @(..)
+  5480:9 less: @(..)
+  5481:17 decided: @(..)
+  5547:9 tie: @(..)
+  5548:17 second: Ordering
+  5548:26 k: @(..)
+  5549:17 decided: @(..)
+  5617:9 greater: @(..)
+  5618:17 decided: @(..)
+  5700:3 a0: A0
+  5700:11 a1: A1
+  5700:19 a2: A2
+  5700:27 a3: A3
+  5700:35 a4: A4
+  5700:43 a5: A5
+  5700:51 a6: A6
+  5700:59 a7: A7
+  5700:67 a8: A8
+  5700:75 a9: A9
+  5700:83 a10: A10
+  5729:5 a0: <A0 as Model>::M
+  5730:5 b0: <A0 as Model>::M
+  5731:5 a1: <A1 as Model>::M
+  5732:5 b1: <A1 as Model>::M
+  5733:5 a2: <A2 as Model>::M
+  5734:5 b2: <A2 as Model>::M
+  5735:5 a3: <A3 as Model>::M
+  5736:5 b3: <A3 as Model>::M
+  5737:5 a4: <A4 as Model>::M
+  5738:5 b4: <A4 as Model>::M
+  5739:5 a5: <A5 as Model>::M
+  5740:5 b5: <A5 as Model>::M
+  5741:5 a6: <A6 as Model>::M
+  5742:5 b6: <A6 as Model>::M
+  5743:5 a7: <A7 as Model>::M
+  5744:5 b7: <A7 as Model>::M
+  5745:5 a8: <A8 as Model>::M
+  5746:5 b8: <A8 as Model>::M
+  5747:5 a9: <A9 as Model>::M
+  5748:5 b9: <A9 as Model>::M
+  5749:5 a10: <A10 as Model>::M
+  5750:5 b10: <A10 as Model>::M
+  5771:5 a0: A0, held by `&`
+  5772:5 b0: A0, held by `&`
+  5773:5 a1: A1, held by `&`
+  5774:5 b1: A1, held by `&`
+  5775:5 a2: A2, held by `&`
+  5776:5 b2: A2, held by `&`
+  5777:5 a3: A3, held by `&`
+  5778:5 b3: A3, held by `&`
+  5779:5 a4: A4, held by `&`
+  5780:5 b4: A4, held by `&`
+  5781:5 a5: A5, held by `&`
+  5782:5 b5: A5, held by `&`
+  5783:5 a6: A6, held by `&`
+  5784:5 b6: A6, held by `&`
+  5785:5 a7: A7, held by `&`
+  5786:5 b7: A7, held by `&`
+  5787:5 a8: A8, held by `&`
+  5788:5 b8: A8, held by `&`
+  5789:5 a9: A9, held by `&`
+  5790:5 b9: A9, held by `&`
+  5791:5 a10: A10, held by `&`
+  5792:5 b10: A10, held by `&`
+  5793:7 r: bool
+  5806:9 first: bool
+  5806:17 h: @(..)
+  5829:8 same: @(..)
+  5830:13 last: bool
+  5830:20 k: @(..)
+  5831:13 decided: @(..)
+  5864:13 decided: @(..)
+  5910:5 a0: A0, held by `&`
+  5911:5 b0: A0, held by `&`
+  5912:5 a1: A1, held by `&`
+  5913:5 b1: A1, held by `&`
+  5914:5 a2: A2, held by `&`
+  5915:5 b2: A2, held by `&`
+  5916:5 a3: A3, held by `&`
+  5917:5 b3: A3, held by `&`
+  5918:5 a4: A4, held by `&`
+  5919:5 b4: A4, held by `&`
+  5920:5 a5: A5, held by `&`
+  5921:5 b5: A5, held by `&`
+  5922:5 a6: A6, held by `&`
+  5923:5 b6: A6, held by `&`
+  5924:5 a7: A7, held by `&`
+  5925:5 b7: A7, held by `&`
+  5926:5 a8: A8, held by `&`
+  5927:5 b8: A8, held by `&`
+  5928:5 a9: A9, held by `&`
+  5929:5 b9: A9, held by `&`
+  5930:5 a10: A10, held by `&`
+  5931:5 b10: A10, held by `&`
+  5932:7 r: Ordering
+  5962:9 first: Ordering
+  5962:17 h: @(..)
+  5986:9 less: @(..)
+  5987:17 decided: @(..)
+  6058:9 tie: @(..)
+  6059:17 second: Ordering
+  6059:26 k: @(..)
+  6060:17 decided: @(..)
+  6133:9 greater: @(..)
+  6134:17 decided: @(..)
+  6223:5 a0: A0
+  6224:5 a1: A1
+  6225:5 a2: A2
+  6226:5 a3: A3
+  6227:5 a4: A4
+  6228:5 a5: A5
+  6229:5 a6: A6
+  6230:5 a7: A7
+  6231:5 a8: A8
+  6232:5 a9: A9
+  6233:5 a10: A10
+  6234:5 a11: A11
+  6253:5 a0: <A0 as Model>::M
+  6254:5 b0: <A0 as Model>::M
+  6255:5 a1: <A1 as Model>::M
+  6256:5 b1: <A1 as Model>::M
+  6257:5 a2: <A2 as Model>::M
+  6258:5 b2: <A2 as Model>::M
+  6259:5 a3: <A3 as Model>::M
+  6260:5 b3: <A3 as Model>::M
+  6261:5 a4: <A4 as Model>::M
+  6262:5 b4: <A4 as Model>::M
+  6263:5 a5: <A5 as Model>::M
+  6264:5 b5: <A5 as Model>::M
+  6265:5 a6: <A6 as Model>::M
+  6266:5 b6: <A6 as Model>::M
+  6267:5 a7: <A7 as Model>::M
+  6268:5 b7: <A7 as Model>::M
+  6269:5 a8: <A8 as Model>::M
+  6270:5 b8: <A8 as Model>::M
+  6271:5 a9: <A9 as Model>::M
+  6272:5 b9: <A9 as Model>::M
+  6273:5 a10: <A10 as Model>::M
+  6274:5 b10: <A10 as Model>::M
+  6275:5 a11: <A11 as Model>::M
+  6276:5 b11: <A11 as Model>::M
+  6299:5 a0: A0, held by `&`
+  6300:5 b0: A0, held by `&`
+  6301:5 a1: A1, held by `&`
+  6302:5 b1: A1, held by `&`
+  6303:5 a2: A2, held by `&`
+  6304:5 b2: A2, held by `&`
+  6305:5 a3: A3, held by `&`
+  6306:5 b3: A3, held by `&`
+  6307:5 a4: A4, held by `&`
+  6308:5 b4: A4, held by `&`
+  6309:5 a5: A5, held by `&`
+  6310:5 b5: A5, held by `&`
+  6311:5 a6: A6, held by `&`
+  6312:5 b6: A6, held by `&`
+  6313:5 a7: A7, held by `&`
+  6314:5 b7: A7, held by `&`
+  6315:5 a8: A8, held by `&`
+  6316:5 b8: A8, held by `&`
+  6317:5 a9: A9, held by `&`
+  6318:5 b9: A9, held by `&`
+  6319:5 a10: A10, held by `&`
+  6320:5 b10: A10, held by `&`
+  6321:5 a11: A11, held by `&`
+  6322:5 b11: A11, held by `&`
+  6323:7 r: bool
+  6337:9 first: bool
+  6337:17 h: @(..)
+  6362:8 same: @(..)
+  6363:13 last: bool
+  6363:20 k: @(..)
+  6364:13 decided: @(..)
+  6399:13 decided: @(..)
+  6448:5 a0: A0, held by `&`
+  6449:5 b0: A0, held by `&`
+  6450:5 a1: A1, held by `&`
+  6451:5 b1: A1, held by `&`
+  6452:5 a2: A2, held by `&`
+  6453:5 b2: A2, held by `&`
+  6454:5 a3: A3, held by `&`
+  6455:5 b3: A3, held by `&`
+  6456:5 a4: A4, held by `&`
+  6457:5 b4: A4, held by `&`
+  6458:5 a5: A5, held by `&`
+  6459:5 b5: A5, held by `&`
+  6460:5 a6: A6, held by `&`
+  6461:5 b6: A6, held by `&`
+  6462:5 a7: A7, held by `&`
+  6463:5 b7: A7, held by `&`
+  6464:5 a8: A8, held by `&`
+  6465:5 b8: A8, held by `&`
+  6466:5 a9: A9, held by `&`
+  6467:5 b9: A9, held by `&`
+  6468:5 a10: A10, held by `&`
+  6469:5 b10: A10, held by `&`
+  6470:5 a11: A11, held by `&`
+  6471:5 b11: A11, held by `&`
+  6472:7 r: Ordering
+  6504:9 first: Ordering
+  6504:17 h: @(..)
+  6530:9 less: @(..)
+  6531:17 decided: @(..)
+  6607:9 tie: @(..)
+  6608:17 second: Ordering
+  6608:26 k: @(..)
+  6609:17 decided: @(..)
+  6687:9 greater: @(..)
+  6688:17 decided: @(..)
 std/iter/api.prvb:
   43:22 self: Self
   47:14 self: Self
@@ -7753,1677 +7765,1689 @@ std/slice/slice.prvb:
   2386:13 u: @(..)
   2391:52 _v: T
   2391:87 _v: T
-  2401:21 n: Nat
-  2401:29 i: Nat
-  2401:37 m: Nat
-  2401:45 e: @(..)
-  2401:60 b: @(..)
-  2407:5 orig: List<T>
-  2408:5 xs: List<T>
-  2409:5 start: Nat
-  2410:5 end: Nat
-  2411:5 lo: Nat
-  2412:5 hi: Nat
-  2413:5 closed: @(..)
-  2414:5 size: @(..)
-  2415:5 f: T -> M
-  2416:5 ends: @(..)
-  2417:17 m: Nat
-  2418:21 n: Nat
-  2423:45 u: @(..)
-  2424:45 v: @(..)
-  2428:13 i: Nat
-  2429:17 a: @(..)
-  2430:21 j: Nat
-  2431:25 b: @(..)
-  2444:6 i: Nat
-  2444:9 a: @(..)
-  2444:12 j: _
-  2444:15 b: _
-  2444:18 l: _
-  2444:21 h: _
-  2444:24 m: _
-  2451:39 s: [T], held by `&mut`
-  2451:52 start: usize
-  2451:66 end: usize
-  2456:21 i: Nat
-  2458:33 j: Nat
-  2463:19 k: Nat
-  2466:9 n: usize
-  2467:9 orig: List<Snap<T>>
-  2468:13 lo: usize
-  2469:13 hi: usize
-  2470:13 size: @(..)
-  2471:13 balance: @(..)
-  2472:13 low: @(..)
-  2473:13 high: @(..)
-  2474:13 keep: @(..)
-  2475:17 k: Nat
-  2477:29 a: @(..)
-  2478:29 b: @(..)
-  2482:10 _k: _
-  2482:14 _g: _
-  2482:18 _u: _
-  2482:22 _v: _
-  2483:13 center: @(..)
-  2484:17 k: Nat
-  2487:33 a: @(..)
-  2488:33 b: @(..)
-  2492:10 _k: _
-  2492:14 _l: _
-  2492:18 _h: _
-  2492:22 _a: _
-  2492:26 _b: _
-  2493:13 ends: @(..)
-  2494:17 k: Nat
-  2495:21 j: Nat
-  2500:45 a: @(..)
-  2501:45 b: @(..)
-  2505:10 _k: _
-  2505:14 _j: _
-  2505:18 _l: _
-  2505:22 _h: _
-  2505:26 _o: _
-  2505:30 _m: _
-  2505:34 _a: _
-  2505:38 _b: _
-  2507:13 r: usize
-  2508:13 cut: @(..)
-  2509:13 prev: List<Snap<T>>
-  2510:13 plen: @(..)
-  2511:13 live: @(..)
-  2512:13 bi: @(..)
-  2513:13 br: @(..)
-  2514:13 vx: Snap<T>
-  2515:13 vy: Snap<T>
-  2516:13 xi: @(..)
-  2517:13 yr: @(..)
-  2520:13 after: List<Snap<T>>
-  2521:13 expected: List<Snap<T>>
-  2521:49 _v: Snap<T>
-  2521:71 _v: Snap<T>
-  2522:13 exact: @(..)
-  2523:13 lengths: @(..)
-  2524:32 ys: List<Snap<T>>
-  2525:13 middle: @(..)
-  2526:21 k: Nat
-  2529:37 a: @(..)
-  2530:37 b: @(..)
-  2534:14 k: Nat
-  2534:17 l: @(..)
-  2534:20 h: @(..)
-  2534:23 a: @(..)
-  2534:26 b: @(..)
-  2544:22 v: Snap<T>
-  2555:22 v: Snap<T>
-  2565:13 outer: @(..)
-  2566:21 k: Nat
-  2567:25 j: Nat
-  2572:49 a: @(..)
-  2573:49 b: @(..)
-  2577:14 k: Nat
-  2577:17 j: Nat
-  2577:20 l: @(..)
-  2577:23 h: @(..)
-  2577:26 o: @(..)
-  2577:29 m: @(..)
-  2577:32 a: @(..)
-  2577:35 b: @(..)
-  2587:22 v: Snap<T>
-  2607:22 v: Snap<T>
-  2620:13 unchanged: @(..)
-  2621:21 k: Nat
-  2623:33 a: @(..)
-  2624:33 b: @(..)
-  2628:14 k: Nat
-  2628:17 g: _
-  2628:20 a: @(..)
-  2628:23 b: @(..)
-  2638:22 v: Snap<T>
-  2641:74 v: Snap<T>
-  2659:9 now: List<Snap<T>>
-  2660:9 frame: @(..)
-  2661:17 k: Nat
-  2662:21 b: @(..)
-  2667:10 k: Nat
-  2667:13 b: @(..)
-  2667:16 g: _
-  2680:18 v: Snap<T>
-  2687:22 i: Nat
-  2687:30 j: Nat
-  2687:38 n: Nat
-  2687:46 h: @(..)
-  2691:22 i: Nat
-  2695:37 s: [T], held by `&mut`
-  2699:21 i: Nat
-  2701:33 j: Nat
-  2706:9 n: usize
-  2707:9 orig: List<Snap<T>>
-  2709:9 now: List<Snap<T>>
-  2710:9 size: @(..)
-  2711:9 whole: @(..)
-  2712:17 i: Nat
-  2713:21 u: @(..)
-  2714:25 j: Nat
-  2715:29 v: @(..)
-  2728:9 proof: @(..)
-  2729:17 i: Nat
-  2730:21 u: @(..)
-  2731:25 j: Nat
-  2732:29 v: @(..)
-  2739:10 i: Nat
-  2739:13 u: _
-  2739:16 j: Nat
-  2739:19 v: _
-  2739:22 _g: @(..)
-  2747:30 it: Range<usize>, held by `&mut`
-  2747:53 s: [T], held by `&`
-  2747:66 x: T
-  2751:9 i: usize
-  2756:34 it: Range<usize>, held by `&mut`
-  2756:57 s: [T], held by `&mut`
-  2756:74 x: T
-  2765:9 i: usize
-  2770:35 it: Range<usize>, held by `&mut`
-  2770:58 i: usize
-  2770:68 s: [T], held by `&`
-  2770:81 x: T
-  2778:39 it: Range<usize>, held by `&mut`
-  2778:62 i: usize
-  2778:72 s: [T], held by `&mut`
-  2778:89 x: T
-  2793:33 s: [T], held by `&`
-  2793:42 cut: usize
-  2793:58 chunk: [T]
-  2797:9 h: @(..)
-  2798:9 xs: List<Snap<T>>
-  2799:9 left: @(..)
-  2805:44 xs: List<X>
-  2805:57 s: List<X>
-  2805:69 i: Nat
-  2808:20 x: X
-  2808:23 rest: List<X>
-  2808:67 _y: X
-  2812:50 xs: List<X>
-  2812:63 x: X
-  2812:69 s: List<X>
-  2812:81 i: Nat
-  2818:20 y: X
-  2818:23 rest: List<X>
-  2818:76 _y: X
-  2822:39 s: List<X>
-  2825:20 _x: X
-  2825:24 _l: List<X>
-  2830:5 tail: List<X>
-  2831:5 y: X
-  2832:5 rest: List<X>
-  2833:5 kept: @(..)
-  2838:9 eq: @(..)
-  2843:9 head: @(..)
-  2847:20 l: List<X>
-  2848:9 tail_eq: @(..)
-  2852:22 l: List<X>
-  2857:5 s: List<X>
-  2858:5 y: X
-  2859:5 rest: List<X>
-  2860:5 ih: @(..)
-  2861:17 t: List<X>
-  2869:56 _v: X
-  2874:23 _h: _
-  2875:17 z: @(..)
-  2876:17 n: @(..)
-  2877:17 lower: @(..)
-  2878:17 no: @(..)
-  2881:20 _x: X
-  2881:24 tail: List<X>
-  2881:34 _h: _
-  2882:17 prior: @(..)
-  2887:17 n: @(..)
-  2888:17 m: @(..)
-  2889:17 kept: @(..)
-  2898:44 xs: List<X>
-  2898:57 s: List<X>
-  2902:23 _h: _
-  2903:20 y: X
-  2903:23 rest: List<X>
-  2903:56 t: List<X>
-  2908:5 old: List<X>
-  2909:5 xs: List<X>
-  2910:5 n: Nat
-  2911:5 bound: @(..)
-  2912:5 full: @(..)
-  2916:9 h: @(..)
-  2924:44 old: List<X>
-  2924:58 n: Nat
-  2924:66 b: @(..)
-  2925:13 xs: List<X>
-  2928:6 xs: List<X>
-  2928:10 h: @(..)
-  2929:13 size: @(..)
-  2934:37 s: [T], held by `&mut`
-  2934:50 cut: usize
-  2934:66 chunk: [T]
-  2948:9 old: List<Snap<T>>
-  2949:9 b: @(..)
-  2950:9 l: @(..)
-  2957:14 future: Snap<[T]>
-  2961:39 s: [T], held by `&`
-  2961:48 cut: usize
-  2961:64 chunk: [T]
-  2961:77 rest: [T]
-  2970:9 h: @(..)
-  2971:9 xs: List<Snap<T>>
-  2972:9 left: @(..)
-  2973:9 right: @(..)
-  2978:43 s: [T], held by `&mut`
-  2978:56 cut: usize
-  2979:5 chunk: [T]
-  2980:5 rest: [T]
-  2991:9 h: @(..)
-  2992:9 xs: List<Snap<T>>
-  2993:9 left: @(..)
-  2994:9 right: @(..)
-  2999:32 s: [T], held by `&`
-  2999:41 cut: usize
-  2999:57 chunk: [T]
-  3003:9 h: @(..)
-  3004:9 xs: List<Snap<T>>
-  3005:9 right: @(..)
-  3010:36 s: [T], held by `&mut`
-  3010:49 cut: usize
-  3010:65 chunk: [T]
-  3018:9 h: @(..)
-  3019:9 xs: List<Snap<T>>
-  3020:9 right: @(..)
-  3025:38 s: [T], held by `&`
-  3025:47 cut: usize
-  3025:63 rest: [T]
-  3025:75 chunk: [T]
-  3034:9 h: @(..)
-  3035:9 xs: List<Snap<T>>
-  3036:9 left: @(..)
-  3037:9 right: @(..)
-  3042:42 s: [T], held by `&mut`
-  3042:55 cut: usize
-  3043:5 rest: [T]
-  3044:5 chunk: [T]
-  3055:9 h: @(..)
-  3056:9 xs: List<Snap<T>>
-  3057:9 left: @(..)
-  3058:9 right: @(..)
-  3065:5 xs: List<T>
-  3066:5 orig: List<T>
-  3067:5 i: Nat
-  3068:5 x: T
-  3069:5 size: @(..)
-  3070:5 prev: @(..)
-  3071:17 k: Nat
-  3073:29 a: @(..)
-  3074:29 b: @(..)
-  3077:13 k: Nat
-  3079:25 a: @(..)
-  3079:56 _t: T
-  3080:25 b: @(..)
-  3081:44 _t: T
-  3083:6 k: Nat
-  3083:9 _h: _
-  3083:13 a: @(..)
-  3083:16 b: @(..)
-  3090:5 xs: List<T>
-  3091:5 src: List<T>
-  3092:5 i: Nat
-  3093:5 x: T
-  3094:5 size: @(..)
-  3095:5 hi: @(..)
-  3096:5 si: @(..)
-  3097:5 value: @(..)
-  3098:5 prev: @(..)
-  3099:17 k: Nat
-  3101:29 a: @(..)
-  3102:29 b: @(..)
-  3105:13 k: Nat
-  3107:25 a: @(..)
-  3107:56 _t: T
-  3108:25 b: @(..)
-  3109:44 _t: T
-  3111:9 after: List<T>
-  3111:32 _t: T
-  3112:6 k: Nat
-  3112:9 _h: _
-  3112:13 a: @(..)
-  3112:16 b: @(..)
-  3113:13 u: @(..)
-  3127:5 xs: List<T>
-  3128:5 src: List<T>
-  3129:5 i: Nat
-  3130:5 f: T -> M
-  3131:5 size: @(..)
-  3132:5 done: @(..)
-  3133:5 filled: @(..)
-  3134:17 k: Nat
-  3136:29 a: @(..)
-  3137:29 b: @(..)
-  3140:13 k: Nat
-  3141:17 b: @(..)
-  3145:6 k: _
-  3145:9 b: _
-  3148:45 a: [T], held by `&mut`
-  3148:58 b: [T], held by `&mut`
-  3153:19 k: Nat
-  3154:19 k: Nat
-  3157:9 n: usize
-  3158:13 i: usize
-  3159:9 b0: List<Snap<T>>
-  3160:9 a0: List<Snap<T>>
-  3161:13 a_size: @(..)
-  3162:13 a_done: @(..)
-  3163:17 k: Nat
-  3165:29 u: @(..)
-  3166:29 v: @(..)
-  3169:10 _k: _
-  3169:14 _h: _
-  3169:18 _u: _
-  3169:22 _v: _
-  3170:13 a_rest: @(..)
-  3171:17 k: Nat
-  3173:29 u: @(..)
-  3174:29 v: @(..)
-  3177:10 _k: _
-  3177:14 _h: _
-  3177:18 _u: _
-  3177:22 _v: _
-  3178:13 b_size: @(..)
-  3179:13 b_done: @(..)
-  3180:17 k: Nat
-  3182:29 u: @(..)
-  3183:29 v: @(..)
-  3186:10 _k: _
-  3186:14 _h: _
-  3186:18 _u: _
-  3186:22 _v: _
-  3187:13 b_rest: @(..)
-  3188:17 k: Nat
-  3190:29 u: @(..)
-  3191:29 v: @(..)
-  3194:10 _k: _
-  3194:14 _h: _
-  3194:18 _u: _
-  3194:22 _v: _
-  3196:13 live: @(..)
-  3197:13 al: @(..)
-  3198:13 bl: @(..)
-  3199:13 a_before: List<Snap<T>>
-  3200:13 a_bound: @(..)
-  3202:13 a_value: Snap<T>
-  3203:13 a_old: @(..)
-  3204:13 a_source: @(..)
-  3205:13 b_before: List<Snap<T>>
-  3206:13 b_bound: @(..)
-  3208:13 b_value: Snap<T>
-  3209:13 b_old: @(..)
-  3210:13 b_source: @(..)
-  3212:17 ax: T, held by `&mut`
-  3213:17 bx: T, held by `&mut`
-  3214:17 tmp: T
-  3219:13 a_next: @(..)
-  3220:21 k: Nat
-  3222:33 u: @(..)
-  3223:33 v: @(..)
-  3227:13 a_suffix: @(..)
-  3228:21 k: Nat
-  3230:33 u: @(..)
-  3231:33 v: @(..)
-  3236:13 b_next: @(..)
-  3237:21 k: Nat
-  3239:33 u: @(..)
-  3240:33 v: @(..)
-  3244:13 b_suffix: @(..)
-  3245:21 k: Nat
-  3247:33 u: @(..)
-  3248:33 v: @(..)
-  3258:9 alast: @(..)
-  3259:9 blast: @(..)
-  3260:9 ac: @(..)
-  3261:9 bc: @(..)
-  3262:9 enda: @(..)
-  3263:9 endb: @(..)
-  3272:18 v: Snap<T>
-  3281:18 v: Snap<T>
-  3292:21 n: Nat
-  3292:29 i: Nat
-  3292:37 b: @(..)
-  3292:50 h: @(..)
-  3299:5 a: List<T>
-  3300:5 b: List<T>
-  3301:5 c: List<T>
-  3302:5 d: List<T>
-  3303:5 left: Nat
-  3304:5 right: Nat
-  3305:5 n: Nat
-  3306:5 f: T -> M
-  3307:5 n0: @(..)
-  3308:5 sum: @(..)
-  3309:5 bsize: @(..)
-  3310:5 csize: @(..)
-  3311:5 dsize: @(..)
-  3312:5 final_size: @(..)
-  3313:5 first: @(..)
-  3314:17 i: Nat
-  3315:21 u: @(..)
-  3316:25 j: Nat
-  3317:29 v: @(..)
-  3330:5 tail: @(..)
-  3331:17 i: Nat
-  3332:21 u: @(..)
-  3337:5 last: @(..)
-  3338:17 i: Nat
-  3339:21 u: @(..)
-  3340:25 j: Nat
-  3341:29 v: @(..)
-  3354:5 head: @(..)
-  3355:17 i: Nat
-  3356:21 u: @(..)
-  3361:5 all: @(..)
-  3362:17 i: Nat
-  3363:21 u: @(..)
-  3364:25 j: Nat
-  3365:29 v: @(..)
-  3370:5 i: Nat
-  3371:5 u: @(..)
-  3372:5 j: Nat
-  3373:5 v: @(..)
-  3374:5 cond: @(..)
-  3378:9 h: @(..)
-  3379:9 k: Nat
-  3380:9 mirror: @(..)
-  3381:9 ka: @(..)
-  3382:9 kb: @(..)
-  3383:9 kc: @(..)
-  3384:9 ic: @(..)
-  3389:13 jb: @(..)
-  3394:38 s: [T], held by `&mut`
-  3394:51 left: usize
-  3394:64 right: usize
-  3399:21 i: Nat
-  3401:33 j: Nat
-  3407:21 i: Nat
-  3409:33 j: Nat
-  3416:9 n: usize
-  3417:9 a: List<Snap<T>>
-  3419:9 b: List<Snap<T>>
-  3420:9 bsize: @(..)
-  3421:9 first: @(..)
-  3422:17 i: Nat
-  3423:21 u: @(..)
-  3424:25 j: Nat
-  3425:29 v: @(..)
-  3438:9 tail: @(..)
-  3439:17 i: Nat
-  3440:21 u: @(..)
-  3446:9 c: List<Snap<T>>
-  3447:9 csize: @(..)
-  3448:9 last: @(..)
-  3449:17 i: Nat
-  3450:21 u: @(..)
-  3451:25 j: Nat
-  3452:29 v: @(..)
-  3465:9 head: @(..)
-  3466:17 i: Nat
-  3467:21 u: @(..)
-  3473:9 d: List<Snap<T>>
-  3474:9 dsize: @(..)
-  3475:9 all: @(..)
-  3476:17 i: Nat
-  3477:21 u: @(..)
-  3478:25 j: Nat
-  3479:29 v: @(..)
-  3486:9 size: @(..)
-  3487:9 proof: @(..)
-  3488:17 i: Nat
-  3489:21 u: @(..)
-  3490:25 j: Nat
-  3491:29 v: @(..)
-  3498:10 i: Nat
-  3498:13 u: @(..)
-  3498:16 j: Nat
-  3498:19 v: @(..)
-  3498:22 _g: _
-  3506:14 v: Snap<T>
-  3524:9 right_proof: @(..)
-  3525:17 i: Nat
-  3526:21 u: @(..)
-  3527:25 j: Nat
-  3528:29 v: @(..)
-  3535:10 i: Nat
-  3535:13 u: @(..)
-  3535:16 j: Nat
-  3535:19 v: @(..)
-  3535:22 _g: _
-  3543:14 v: Snap<T>
-  3564:41 s: [T], held by `&mut`
-  3564:54 left: usize
-  3569:21 i: Nat
-  3571:33 j: Nat
-  3578:9 right: usize
-  3582:42 s: [T], held by `&mut`
-  3582:55 right: usize
-  3587:21 i: Nat
-  3589:33 j: Nat
-  3596:9 left: usize
-  3603:5 xs: List<T>
-  3604:5 orig: List<T>
-  3605:5 x: T
-  3606:5 i: Nat
-  3607:5 lo: Nat
-  3608:5 hi: Nat
-  3609:5 l: Nat
-  3610:5 h: Nat
-  3611:5 size: @(..)
-  3612:5 left: @(..)
-  3613:5 right: @(..)
-  3614:5 inside: @(..)
-  3615:5 below: @(..)
-  3616:5 prev: @(..)
-  3617:17 k: Nat
-  3619:29 u: @(..)
-  3620:29 v: @(..)
-  3623:13 k: Nat
-  3625:25 u: @(..)
-  3625:56 _z: T
-  3626:25 v: @(..)
-  3627:44 _z: T
-  3629:9 after: List<T>
-  3629:32 _z: T
-  3630:9 same: @(..)
-  3630:73 _z: T
-  3631:6 k: Nat
-  3631:9 _g: _
-  3631:13 u: @(..)
-  3631:16 v: @(..)
-  3645:5 xs: List<T>
-  3646:5 orig: List<T>
-  3647:5 x: T
-  3648:5 i: Nat
-  3649:5 lo: Nat
-  3650:5 hi: Nat
-  3651:5 l: Nat
-  3652:5 h: Nat
-  3653:5 size: @(..)
-  3654:5 left: @(..)
-  3655:5 right: @(..)
-  3656:5 inside: @(..)
-  3657:5 below: @(..)
-  3658:5 src: Nat
-  3659:5 dst: Nat
-  3660:5 j: Nat
-  3661:5 link: @(..)
-  3662:5 lower: @(..)
-  3663:5 upper: @(..)
-  3664:5 near: @(..)
-  3665:5 far: @(..)
-  3666:5 a: @(..)
-  3667:5 b: @(..)
-  3668:5 value: @(..)
-  3669:5 le: @(..)
-  3670:5 ge: @(..)
-  3671:5 prev: @(..)
-  3672:17 k: Nat
-  3673:21 j: Nat
-  3677:41 u: @(..)
-  3678:41 v: @(..)
-  3682:13 k: Nat
-  3683:17 j: Nat
-  3687:37 u: @(..)
-  3687:68 _z: T
-  3688:37 v: @(..)
-  3689:56 _z: T
-  3691:9 after: List<T>
-  3691:32 _z: T
-  3692:9 same: @(..)
-  3692:73 _z: T
-  3693:6 k: Nat
-  3693:9 t: Nat
-  3693:12 _g: _
-  3693:16 _p: _
-  3693:20 _q: _
-  3693:24 u: @(..)
-  3693:27 v: @(..)
-  3694:13 ai: @(..)
-  3700:13 p: @(..)
-  3706:5 xs: List<T>
-  3707:5 orig: List<T>
-  3708:5 dst: Nat
-  3709:5 count: Nat
-  3710:5 lo: Nat
-  3711:5 hi: Nat
-  3712:5 size: @(..)
-  3713:5 l: @(..)
-  3714:5 h: @(..)
-  3715:5 f: T -> M
-  3716:5 prev: @(..)
-  3717:17 k: Nat
-  3719:29 u: @(..)
-  3720:29 v: @(..)
-  3723:13 k: Nat
-  3724:17 b: @(..)
+  2394:13 apart: @(..)
+  2406:21 n: Nat
+  2406:29 i: Nat
+  2406:37 m: Nat
+  2406:45 e: @(..)
+  2406:60 b: @(..)
+  2412:5 orig: List<T>
+  2413:5 xs: List<T>
+  2414:5 start: Nat
+  2415:5 end: Nat
+  2416:5 lo: Nat
+  2417:5 hi: Nat
+  2418:5 closed: @(..)
+  2419:5 size: @(..)
+  2420:5 f: T -> M
+  2421:5 ends: @(..)
+  2422:17 m: Nat
+  2423:21 n: Nat
+  2428:45 u: @(..)
+  2429:45 v: @(..)
+  2433:13 i: Nat
+  2434:17 a: @(..)
+  2435:21 j: Nat
+  2436:25 b: @(..)
+  2449:6 i: Nat
+  2449:9 a: @(..)
+  2449:12 j: _
+  2449:15 b: _
+  2449:18 l: _
+  2449:21 h: _
+  2449:24 m: _
+  2458:5 k: Nat
+  2459:5 i: Nat
+  2460:5 start: Nat
+  2461:5 end: Nat
+  2462:5 outside: @(..)
+  2463:5 from: @(..)
+  2464:5 until: @(..)
+  2473:39 s: [T], held by `&mut`
+  2473:52 start: usize
+  2473:66 end: usize
+  2478:21 i: Nat
+  2480:33 j: Nat
+  2485:19 k: Nat
+  2488:9 n: usize
+  2489:9 orig: List<Snap<T>>
+  2490:13 lo: usize
+  2491:13 hi: usize
+  2492:13 size: @(..)
+  2493:13 balance: @(..)
+  2494:13 low: @(..)
+  2495:13 high: @(..)
+  2496:13 keep: @(..)
+  2497:17 k: Nat
+  2499:29 a: @(..)
+  2500:29 b: @(..)
+  2504:10 _k: _
+  2504:14 _g: _
+  2504:18 _u: _
+  2504:22 _v: _
+  2505:13 center: @(..)
+  2506:17 k: Nat
+  2509:33 a: @(..)
+  2510:33 b: @(..)
+  2514:10 _k: _
+  2514:14 _l: _
+  2514:18 _h: _
+  2514:22 _a: _
+  2514:26 _b: _
+  2515:13 ends: @(..)
+  2516:17 k: Nat
+  2517:21 j: Nat
+  2522:45 a: @(..)
+  2523:45 b: @(..)
+  2527:10 _k: _
+  2527:14 _j: _
+  2527:18 _l: _
+  2527:22 _h: _
+  2527:26 _o: _
+  2527:30 _m: _
+  2527:34 _a: _
+  2527:38 _b: _
+  2529:13 r: usize
+  2530:13 cut: @(..)
+  2531:13 prev: List<Snap<T>>
+  2532:13 plen: @(..)
+  2533:13 live: @(..)
+  2534:13 bi: @(..)
+  2535:13 br: @(..)
+  2536:13 vx: Snap<T>
+  2537:13 vy: Snap<T>
+  2538:13 xi: @(..)
+  2539:13 yr: @(..)
+  2542:13 after: List<Snap<T>>
+  2543:13 expected: List<Snap<T>>
+  2543:49 _v: Snap<T>
+  2543:71 _v: Snap<T>
+  2544:13 exact: @(..)
+  2545:13 lengths: @(..)
+  2546:32 ys: List<Snap<T>>
+  2547:13 middle: @(..)
+  2548:21 k: Nat
+  2551:37 a: @(..)
+  2552:37 b: @(..)
+  2556:14 k: Nat
+  2556:17 l: @(..)
+  2556:20 h: @(..)
+  2556:23 a: @(..)
+  2556:26 b: @(..)
+  2566:22 v: Snap<T>
+  2577:22 v: Snap<T>
+  2587:13 outer: @(..)
+  2588:21 k: Nat
+  2589:25 j: Nat
+  2594:49 a: @(..)
+  2595:49 b: @(..)
+  2599:14 k: Nat
+  2599:17 j: Nat
+  2599:20 l: @(..)
+  2599:23 h: @(..)
+  2599:26 o: @(..)
+  2599:29 m: @(..)
+  2599:32 a: @(..)
+  2599:35 b: @(..)
+  2609:22 v: Snap<T>
+  2629:22 v: Snap<T>
+  2642:13 unchanged: @(..)
+  2643:21 k: Nat
+  2645:33 a: @(..)
+  2646:33 b: @(..)
+  2650:14 k: Nat
+  2650:17 g: @(..)
+  2650:20 a: @(..)
+  2650:23 b: @(..)
+  2660:22 v: Snap<T>
+  2663:74 v: Snap<T>
+  2681:9 now: List<Snap<T>>
+  2682:9 frame: @(..)
+  2683:17 k: Nat
+  2684:21 b: @(..)
+  2689:10 k: Nat
+  2689:13 b: @(..)
+  2689:16 g: _
+  2702:18 v: Snap<T>
+  2709:22 i: Nat
+  2709:30 j: Nat
+  2709:38 n: Nat
+  2709:46 h: @(..)
+  2713:22 i: Nat
+  2717:37 s: [T], held by `&mut`
+  2721:21 i: Nat
+  2723:33 j: Nat
+  2728:9 n: usize
+  2729:9 orig: List<Snap<T>>
+  2731:9 now: List<Snap<T>>
+  2732:9 size: @(..)
+  2733:9 whole: @(..)
+  2734:17 i: Nat
+  2735:21 u: @(..)
+  2736:25 j: Nat
+  2737:29 v: @(..)
+  2750:9 proof: @(..)
+  2751:17 i: Nat
+  2752:21 u: @(..)
+  2753:25 j: Nat
+  2754:29 v: @(..)
+  2761:10 i: Nat
+  2761:13 u: _
+  2761:16 j: Nat
+  2761:19 v: _
+  2761:22 _g: @(..)
+  2769:30 it: Range<usize>, held by `&mut`
+  2769:53 s: [T], held by `&`
+  2769:66 x: T
+  2773:9 i: usize
+  2778:34 it: Range<usize>, held by `&mut`
+  2778:57 s: [T], held by `&mut`
+  2778:74 x: T
+  2787:9 i: usize
+  2792:35 it: Range<usize>, held by `&mut`
+  2792:58 i: usize
+  2792:68 s: [T], held by `&`
+  2792:81 x: T
+  2800:39 it: Range<usize>, held by `&mut`
+  2800:62 i: usize
+  2800:72 s: [T], held by `&mut`
+  2800:89 x: T
+  2815:33 s: [T], held by `&`
+  2815:42 cut: usize
+  2815:58 chunk: [T]
+  2819:9 h: @(..)
+  2820:9 xs: List<Snap<T>>
+  2821:9 left: @(..)
+  2827:44 xs: List<X>
+  2827:57 s: List<X>
+  2827:69 i: Nat
+  2830:20 x: X
+  2830:23 rest: List<X>
+  2830:67 _y: X
+  2834:50 xs: List<X>
+  2834:63 x: X
+  2834:69 s: List<X>
+  2834:81 i: Nat
+  2840:20 y: X
+  2840:23 rest: List<X>
+  2840:76 _y: X
+  2844:39 s: List<X>
+  2847:20 _x: X
+  2847:24 _l: List<X>
+  2852:5 tail: List<X>
+  2853:5 y: X
+  2854:5 rest: List<X>
+  2855:5 kept: @(..)
+  2860:9 eq: @(..)
+  2865:9 head: @(..)
+  2869:20 l: List<X>
+  2870:9 tail_eq: @(..)
+  2874:22 l: List<X>
+  2879:5 s: List<X>
+  2880:5 y: X
+  2881:5 rest: List<X>
+  2882:5 ih: @(..)
+  2883:17 t: List<X>
+  2891:56 _v: X
+  2896:23 _h: _
+  2897:17 z: @(..)
+  2898:17 n: @(..)
+  2899:17 lower: @(..)
+  2900:17 no: @(..)
+  2903:20 _x: X
+  2903:24 tail: List<X>
+  2903:34 _h: _
+  2904:17 prior: @(..)
+  2909:17 n: @(..)
+  2910:17 m: @(..)
+  2911:17 kept: @(..)
+  2920:44 xs: List<X>
+  2920:57 s: List<X>
+  2924:23 _h: _
+  2925:20 y: X
+  2925:23 rest: List<X>
+  2925:56 t: List<X>
+  2930:5 old: List<X>
+  2931:5 xs: List<X>
+  2932:5 n: Nat
+  2933:5 bound: @(..)
+  2934:5 full: @(..)
+  2938:9 h: @(..)
+  2946:44 old: List<X>
+  2946:58 n: Nat
+  2946:66 b: @(..)
+  2947:13 xs: List<X>
+  2950:6 xs: List<X>
+  2950:10 h: @(..)
+  2951:13 size: @(..)
+  2956:37 s: [T], held by `&mut`
+  2956:50 cut: usize
+  2956:66 chunk: [T]
+  2970:9 old: List<Snap<T>>
+  2971:9 b: @(..)
+  2972:9 l: @(..)
+  2979:14 future: Snap<[T]>
+  2983:39 s: [T], held by `&`
+  2983:48 cut: usize
+  2983:64 chunk: [T]
+  2983:77 rest: [T]
+  2992:9 h: @(..)
+  2993:9 xs: List<Snap<T>>
+  2994:9 left: @(..)
+  2995:9 right: @(..)
+  3000:43 s: [T], held by `&mut`
+  3000:56 cut: usize
+  3001:5 chunk: [T]
+  3002:5 rest: [T]
+  3013:9 h: @(..)
+  3014:9 xs: List<Snap<T>>
+  3015:9 left: @(..)
+  3016:9 right: @(..)
+  3021:32 s: [T], held by `&`
+  3021:41 cut: usize
+  3021:57 chunk: [T]
+  3025:9 h: @(..)
+  3026:9 xs: List<Snap<T>>
+  3027:9 right: @(..)
+  3032:36 s: [T], held by `&mut`
+  3032:49 cut: usize
+  3032:65 chunk: [T]
+  3040:9 h: @(..)
+  3041:9 xs: List<Snap<T>>
+  3042:9 right: @(..)
+  3047:38 s: [T], held by `&`
+  3047:47 cut: usize
+  3047:63 rest: [T]
+  3047:75 chunk: [T]
+  3056:9 h: @(..)
+  3057:9 xs: List<Snap<T>>
+  3058:9 left: @(..)
+  3059:9 right: @(..)
+  3064:42 s: [T], held by `&mut`
+  3064:55 cut: usize
+  3065:5 rest: [T]
+  3066:5 chunk: [T]
+  3077:9 h: @(..)
+  3078:9 xs: List<Snap<T>>
+  3079:9 left: @(..)
+  3080:9 right: @(..)
+  3087:5 xs: List<T>
+  3088:5 orig: List<T>
+  3089:5 i: Nat
+  3090:5 x: T
+  3091:5 size: @(..)
+  3092:5 prev: @(..)
+  3093:17 k: Nat
+  3095:29 a: @(..)
+  3096:29 b: @(..)
+  3099:13 k: Nat
+  3101:25 a: @(..)
+  3101:56 _t: T
+  3102:25 b: @(..)
+  3103:44 _t: T
+  3105:6 k: Nat
+  3105:9 _h: _
+  3105:13 a: @(..)
+  3105:16 b: @(..)
+  3112:5 xs: List<T>
+  3113:5 src: List<T>
+  3114:5 i: Nat
+  3115:5 x: T
+  3116:5 size: @(..)
+  3117:5 hi: @(..)
+  3118:5 si: @(..)
+  3119:5 value: @(..)
+  3120:5 prev: @(..)
+  3121:17 k: Nat
+  3123:29 a: @(..)
+  3124:29 b: @(..)
+  3127:13 k: Nat
+  3129:25 a: @(..)
+  3129:56 _t: T
+  3130:25 b: @(..)
+  3131:44 _t: T
+  3133:9 after: List<T>
+  3133:32 _t: T
+  3134:6 k: Nat
+  3134:9 _h: _
+  3134:13 a: @(..)
+  3134:16 b: @(..)
+  3135:13 u: @(..)
+  3149:5 xs: List<T>
+  3150:5 src: List<T>
+  3151:5 i: Nat
+  3152:5 f: T -> M
+  3153:5 size: @(..)
+  3154:5 done: @(..)
+  3155:5 filled: @(..)
+  3156:17 k: Nat
+  3158:29 a: @(..)
+  3159:29 b: @(..)
+  3162:13 k: Nat
+  3163:17 b: @(..)
+  3167:6 k: _
+  3167:9 b: _
+  3170:45 a: [T], held by `&mut`
+  3170:58 b: [T], held by `&mut`
+  3175:19 k: Nat
+  3176:19 k: Nat
+  3179:9 n: usize
+  3180:13 i: usize
+  3181:9 b0: List<Snap<T>>
+  3182:9 a0: List<Snap<T>>
+  3183:13 a_size: @(..)
+  3184:13 a_done: @(..)
+  3185:17 k: Nat
+  3187:29 u: @(..)
+  3188:29 v: @(..)
+  3191:10 _k: _
+  3191:14 _h: _
+  3191:18 _u: _
+  3191:22 _v: _
+  3192:13 a_rest: @(..)
+  3193:17 k: Nat
+  3195:29 u: @(..)
+  3196:29 v: @(..)
+  3199:10 _k: _
+  3199:14 _h: _
+  3199:18 _u: _
+  3199:22 _v: _
+  3200:13 b_size: @(..)
+  3201:13 b_done: @(..)
+  3202:17 k: Nat
+  3204:29 u: @(..)
+  3205:29 v: @(..)
+  3208:10 _k: _
+  3208:14 _h: _
+  3208:18 _u: _
+  3208:22 _v: _
+  3209:13 b_rest: @(..)
+  3210:17 k: Nat
+  3212:29 u: @(..)
+  3213:29 v: @(..)
+  3216:10 _k: _
+  3216:14 _h: _
+  3216:18 _u: _
+  3216:22 _v: _
+  3218:13 live: @(..)
+  3219:13 al: @(..)
+  3220:13 bl: @(..)
+  3221:13 a_before: List<Snap<T>>
+  3222:13 a_bound: @(..)
+  3224:13 a_value: Snap<T>
+  3225:13 a_old: @(..)
+  3226:13 a_source: @(..)
+  3227:13 b_before: List<Snap<T>>
+  3228:13 b_bound: @(..)
+  3230:13 b_value: Snap<T>
+  3231:13 b_old: @(..)
+  3232:13 b_source: @(..)
+  3234:17 ax: T, held by `&mut`
+  3235:17 bx: T, held by `&mut`
+  3236:17 tmp: T
+  3241:13 a_next: @(..)
+  3242:21 k: Nat
+  3244:33 u: @(..)
+  3245:33 v: @(..)
+  3249:13 a_suffix: @(..)
+  3250:21 k: Nat
+  3252:33 u: @(..)
+  3253:33 v: @(..)
+  3258:13 b_next: @(..)
+  3259:21 k: Nat
+  3261:33 u: @(..)
+  3262:33 v: @(..)
+  3266:13 b_suffix: @(..)
+  3267:21 k: Nat
+  3269:33 u: @(..)
+  3270:33 v: @(..)
+  3280:9 alast: @(..)
+  3281:9 blast: @(..)
+  3282:9 ac: @(..)
+  3283:9 bc: @(..)
+  3284:9 enda: @(..)
+  3285:9 endb: @(..)
+  3294:18 v: Snap<T>
+  3303:18 v: Snap<T>
+  3314:21 n: Nat
+  3314:29 i: Nat
+  3314:37 b: @(..)
+  3314:50 h: @(..)
+  3321:5 a: List<T>
+  3322:5 b: List<T>
+  3323:5 c: List<T>
+  3324:5 d: List<T>
+  3325:5 left: Nat
+  3326:5 right: Nat
+  3327:5 n: Nat
+  3328:5 f: T -> M
+  3329:5 n0: @(..)
+  3330:5 sum: @(..)
+  3331:5 bsize: @(..)
+  3332:5 csize: @(..)
+  3333:5 dsize: @(..)
+  3334:5 final_size: @(..)
+  3335:5 first: @(..)
+  3336:17 i: Nat
+  3337:21 u: @(..)
+  3338:25 j: Nat
+  3339:29 v: @(..)
+  3352:5 tail: @(..)
+  3353:17 i: Nat
+  3354:21 u: @(..)
+  3359:5 last: @(..)
+  3360:17 i: Nat
+  3361:21 u: @(..)
+  3362:25 j: Nat
+  3363:29 v: @(..)
+  3376:5 head: @(..)
+  3377:17 i: Nat
+  3378:21 u: @(..)
+  3383:5 all: @(..)
+  3384:17 i: Nat
+  3385:21 u: @(..)
+  3386:25 j: Nat
+  3387:29 v: @(..)
+  3392:5 i: Nat
+  3393:5 u: @(..)
+  3394:5 j: Nat
+  3395:5 v: @(..)
+  3396:5 cond: @(..)
+  3400:9 h: @(..)
+  3401:9 k: Nat
+  3402:9 mirror: @(..)
+  3403:9 ka: @(..)
+  3404:9 kb: @(..)
+  3405:9 kc: @(..)
+  3406:9 ic: @(..)
+  3409:13 wrapped: @(..)
+  3416:13 jb: @(..)
+  3417:13 shifted: @(..)
+  3426:38 s: [T], held by `&mut`
+  3426:51 left: usize
+  3426:64 right: usize
+  3431:21 i: Nat
+  3433:33 j: Nat
+  3439:21 i: Nat
+  3441:33 j: Nat
+  3448:9 n: usize
+  3449:9 a: List<Snap<T>>
+  3451:9 b: List<Snap<T>>
+  3452:9 bsize: @(..)
+  3453:9 first: @(..)
+  3454:17 i: Nat
+  3455:21 u: @(..)
+  3456:25 j: Nat
+  3457:29 v: @(..)
+  3470:9 tail: @(..)
+  3471:17 i: Nat
+  3472:21 u: @(..)
+  3478:9 c: List<Snap<T>>
+  3479:9 csize: @(..)
+  3480:9 last: @(..)
+  3481:17 i: Nat
+  3482:21 u: @(..)
+  3483:25 j: Nat
+  3484:29 v: @(..)
+  3497:9 head: @(..)
+  3498:17 i: Nat
+  3499:21 u: @(..)
+  3505:9 d: List<Snap<T>>
+  3506:9 dsize: @(..)
+  3507:9 all: @(..)
+  3508:17 i: Nat
+  3509:21 u: @(..)
+  3510:25 j: Nat
+  3511:29 v: @(..)
+  3518:9 size: @(..)
+  3519:9 proof: @(..)
+  3520:17 i: Nat
+  3521:21 u: @(..)
+  3522:25 j: Nat
+  3523:29 v: @(..)
+  3530:10 i: Nat
+  3530:13 u: @(..)
+  3530:16 j: Nat
+  3530:19 v: @(..)
+  3530:22 _g: _
+  3538:14 v: Snap<T>
+  3556:9 right_proof: @(..)
+  3557:17 i: Nat
+  3558:21 u: @(..)
+  3559:25 j: Nat
+  3560:29 v: @(..)
+  3567:10 i: Nat
+  3567:13 u: @(..)
+  3567:16 j: Nat
+  3567:19 v: @(..)
+  3567:22 _g: _
+  3575:14 v: Snap<T>
+  3600:41 s: [T], held by `&mut`
+  3600:54 left: usize
+  3605:21 i: Nat
+  3607:33 j: Nat
+  3614:9 right: usize
+  3618:42 s: [T], held by `&mut`
+  3618:55 right: usize
+  3623:21 i: Nat
+  3625:33 j: Nat
+  3632:9 left: usize
+  3639:5 xs: List<T>
+  3640:5 orig: List<T>
+  3641:5 x: T
+  3642:5 i: Nat
+  3643:5 lo: Nat
+  3644:5 hi: Nat
+  3645:5 l: Nat
+  3646:5 h: Nat
+  3647:5 size: @(..)
+  3648:5 left: @(..)
+  3649:5 right: @(..)
+  3650:5 inside: @(..)
+  3651:5 below: @(..)
+  3652:5 prev: @(..)
+  3653:17 k: Nat
+  3655:29 u: @(..)
+  3656:29 v: @(..)
+  3659:13 k: Nat
+  3661:25 u: @(..)
+  3661:56 _z: T
+  3662:25 v: @(..)
+  3663:44 _z: T
+  3665:9 after: List<T>
+  3665:32 _z: T
+  3666:9 same: @(..)
+  3666:73 _z: T
+  3667:6 k: Nat
+  3667:9 _g: _
+  3667:13 u: @(..)
+  3667:16 v: @(..)
+  3681:5 xs: List<T>
+  3682:5 orig: List<T>
+  3683:5 x: T
+  3684:5 i: Nat
+  3685:5 lo: Nat
+  3686:5 hi: Nat
+  3687:5 l: Nat
+  3688:5 h: Nat
+  3689:5 size: @(..)
+  3690:5 left: @(..)
+  3691:5 right: @(..)
+  3692:5 inside: @(..)
+  3693:5 below: @(..)
+  3694:5 src: Nat
+  3695:5 dst: Nat
+  3696:5 j: Nat
+  3697:5 link: @(..)
+  3698:5 lower: @(..)
+  3699:5 upper: @(..)
+  3700:5 near: @(..)
+  3701:5 far: @(..)
+  3702:5 a: @(..)
+  3703:5 b: @(..)
+  3704:5 value: @(..)
+  3705:5 le: @(..)
+  3706:5 ge: @(..)
+  3707:5 prev: @(..)
+  3708:17 k: Nat
+  3709:21 j: Nat
+  3713:41 u: @(..)
+  3714:41 v: @(..)
+  3718:13 k: Nat
+  3719:17 j: Nat
+  3723:37 u: @(..)
+  3723:68 _z: T
+  3724:37 v: @(..)
+  3725:56 _z: T
+  3727:9 after: List<T>
+  3727:32 _z: T
+  3728:9 same: @(..)
+  3728:73 _z: T
   3729:6 k: Nat
-  3729:9 b: @(..)
+  3729:9 t: Nat
   3729:12 _g: _
-  3737:5 xs: List<T>
-  3738:5 orig: List<T>
-  3739:5 src: Nat
-  3740:5 dst: Nat
-  3741:5 count: Nat
-  3742:5 lo: Nat
-  3743:5 hi: Nat
-  3744:5 size: @(..)
-  3745:5 l: @(..)
-  3746:5 h: @(..)
-  3747:5 f: T -> M
-  3748:5 prev: @(..)
-  3749:17 k: Nat
-  3750:21 j: Nat
-  3754:41 u: @(..)
-  3755:41 v: @(..)
-  3759:13 k: Nat
-  3760:17 a: @(..)
-  3761:21 j: Nat
-  3762:25 b: @(..)
+  3729:16 _p: _
+  3729:20 _q: _
+  3729:24 u: @(..)
+  3729:27 v: @(..)
+  3730:13 ai: @(..)
+  3736:13 p: @(..)
+  3737:13 from: @(..)
+  3742:13 until: @(..)
+  3752:5 xs: List<T>
+  3753:5 orig: List<T>
+  3754:5 dst: Nat
+  3755:5 count: Nat
+  3756:5 lo: Nat
+  3757:5 hi: Nat
+  3758:5 size: @(..)
+  3759:5 l: @(..)
+  3760:5 h: @(..)
+  3761:5 f: T -> M
+  3762:5 prev: @(..)
+  3763:17 k: Nat
+  3765:29 u: @(..)
+  3766:29 v: @(..)
+  3769:13 k: Nat
+  3770:17 b: @(..)
   3775:6 k: Nat
-  3775:9 a: @(..)
-  3775:12 j: _
-  3775:15 b: _
-  3775:18 _l: _
-  3775:22 _h: _
-  3775:26 m: _
-  3781:37 s: [T], held by `&mut`
-  3781:50 src: usize
-  3781:62 count: usize
-  3781:76 dst: usize
-  3785:19 k: Nat
-  3787:21 k: Nat
-  3789:33 j: Nat
-  3797:9 n: usize
-  3798:9 orig: List<Snap<T>>
-  3799:9 end: usize
-  3801:17 pos: usize
-  3802:17 size: @(..)
-  3803:17 low: @(..)
-  3804:17 high: @(..)
-  3805:17 frame: @(..)
-  3806:21 k: Nat
-  3808:33 u: @(..)
-  3809:33 v: @(..)
-  3812:14 _k: _
-  3812:18 _g: _
-  3812:22 _u: _
-  3812:26 _v: _
-  3813:17 block: @(..)
-  3814:21 k: Nat
-  3815:25 j: Nat
-  3819:45 u: @(..)
-  3820:45 v: @(..)
-  3824:14 _k: _
-  3824:18 _t: _
-  3824:22 _l: _
-  3824:26 _h: _
-  3824:30 _m: _
-  3824:34 _u: _
-  3824:38 _v: _
-  3826:17 i: usize
-  3827:17 dec: @(..)
-  3828:17 off: usize
-  3829:17 offset: @(..)
-  3830:17 j: usize
-  3831:17 link: @(..)
-  3832:17 xs: List<Snap<T>>
-  3833:17 same: @(..)
-  3834:17 ib: @(..)
-  3835:17 jb: @(..)
-  3836:17 a: @(..)
-  3837:17 b: @(..)
-  3838:17 c: @(..)
-  3839:17 cell: T
-  3840:17 x: Snap<T>
-  3841:17 old: @(..)
-  3842:17 value: @(..)
-  3845:17 outside: @(..)
-  3846:25 k: Nat
-  3848:37 u: @(..)
-  3849:37 v: @(..)
-  3868:17 filled: @(..)
-  3869:25 k: Nat
-  3870:29 j: Nat
-  3874:49 u: @(..)
-  3875:49 v: @(..)
-  3914:13 closed: @(..)
-  3915:13 now: List<Snap<T>>
-  3916:13 same: @(..)
-  3930:22 v: Snap<T>
-  3944:22 v: Snap<T>
-  3949:13 pos: usize
-  3950:13 size: @(..)
-  3951:13 low: @(..)
-  3952:13 high: @(..)
-  3953:13 frame: @(..)
-  3954:17 k: Nat
-  3956:29 u: @(..)
-  3957:29 v: @(..)
-  3960:10 _k: _
-  3960:14 _g: _
-  3960:18 _u: _
-  3960:22 _v: _
-  3961:13 block: @(..)
-  3962:17 k: Nat
-  3963:21 j: Nat
-  3967:41 u: @(..)
-  3968:41 v: @(..)
-  3971:10 _k: _
-  3971:14 _t: _
-  3971:18 _l: _
-  3971:22 _h: _
-  3971:26 _m: _
-  3971:30 _u: _
-  3971:34 _v: _
-  3973:13 i: usize
-  3974:13 next: usize
-  3975:13 off: usize
-  3976:13 offset: @(..)
-  3977:13 j: usize
-  3978:13 link: @(..)
-  3979:13 xs: List<Snap<T>>
-  3980:13 same: @(..)
-  3981:13 ib: @(..)
-  3982:13 jb: @(..)
-  3983:13 a: @(..)
-  3984:13 b: @(..)
-  3985:13 c: @(..)
-  3986:13 cell: T
-  3987:13 x: Snap<T>
-  3988:13 old: @(..)
-  3989:13 value: @(..)
-  3992:13 outside: @(..)
-  3993:21 k: Nat
-  3995:33 u: @(..)
-  3996:33 v: @(..)
-  4015:13 filled: @(..)
-  4016:21 k: Nat
-  4017:25 j: Nat
-  4021:45 u: @(..)
-  4022:45 v: @(..)
-  4061:9 closed: @(..)
-  4062:9 now: List<Snap<T>>
-  4063:9 same: @(..)
-  4077:18 v: Snap<T>
-  4091:18 v: Snap<T>
-  4099:38 s: [T], held by `&`
-  4099:51 v: [T]
-  4106:42 s: [T], held by `&mut`
-  4106:59 v: [T]
-  4113:40 s: [T], held by `&`
-  4113:49 start: usize
-  4113:63 end: usize
-  4113:79 v: [T]
-  4117:9 xs: List<Snap<T>>
-  4118:9 span: @(..)
-  4120:9 exact: @(..)
-  4124:44 s: [T], held by `&mut`
-  4124:57 start: usize
-  4124:71 end: usize
-  4124:87 v: [T]
-  4132:9 xs: List<Snap<T>>
-  4133:9 span: @(..)
-  4135:9 exact: @(..)
-  4141:45 orig: List<X>
-  4141:60 xs: List<X>
-  4142:13 p: List<X> -> Prop
-  4145:25 zs: List<X>
-  4145:38 u: Nat
-  4145:46 v: Nat
-  4146:29 hu: @(..)
-  4146:52 hv: @(..)
-  4150:52 _x: X
-  4152:38 _y: X
-  4161:5 orig: List<X>
-  4162:5 xs: List<X>
-  4163:5 prior: @(..)
-  4165:13 p: List<X> -> Prop
-  4168:25 zs: List<X>
-  4168:38 u: Nat
-  4168:46 v: Nat
-  4169:29 hu: @(..)
-  4169:52 hv: @(..)
-  4173:52 _x: X
-  4175:38 _y: X
-  4181:78 q: Prop
-  4185:5 orig: List<X>
-  4186:5 xs: List<X>
-  4187:5 h: @(..)
-  4188:17 p: List<X> -> Prop
-  4191:29 zs: List<X>
-  4191:42 u: Nat
-  4191:50 v: Nat
-  4192:33 hu: @(..)
-  4192:56 hv: @(..)
-  4196:56 _x: X
-  4198:42 _y: X
-  4205:83 q: Prop
-  4208:39 xs: List<X>
-  4212:6 _p: _
-  4212:10 h: @(..)
-  4212:13 _step: _
-  4216:5 xs: List<X>
-  4217:5 i: Nat
-  4218:5 j: Nat
-  4219:5 a: @(..)
-  4220:5 b: @(..)
-  4221:5 p: List<X> -> Prop
-  4222:5 h: @(..)
-  4223:5 step: @(..)
-  4224:17 zs: List<X>
-  4224:30 u: Nat
-  4224:38 v: Nat
-  4225:21 hu: @(..)
-  4225:44 hv: @(..)
-  4229:44 _x: X
-  4231:30 _y: X
-  4235:32 _x: X
-  4235:63 _y: X
-  4240:5 orig: List<X>
-  4241:5 xs: List<X>
-  4242:5 i: Nat
-  4243:5 j: Nat
-  4244:5 a: @(..)
-  4245:5 b: @(..)
-  4246:5 prior: @(..)
-  4250:31 _x: X
-  4250:62 _y: X
-  4253:9 result: List<X>
-  4253:40 _x: X
-  4253:71 _y: X
-  4254:9 expanded: @(..)
-  4255:17 p: List<X> -> Prop
-  4258:29 zs: List<X>
-  4258:42 u: Nat
-  4258:50 v: Nat
-  4259:33 hu: @(..)
-  4259:56 hv: @(..)
-  4263:56 _x: X
-  4265:42 _y: X
-  4275:10 p: List<X> -> Prop
-  4275:13 h: _
-  4275:16 step: @(..)
-  4284:11 lo: usize
-  4284:22 hi: usize
-  4284:37 m: usize
-  4285:9 half: usize
-  4292:56 s: [T], held by `&`
-  4292:65 predicate: F, held by `&mut`
-  4292:88 i: usize
-  4295:13 lo: usize
-  4296:13 hi: usize
-  4297:13 left: @(..)
-  4298:13 right: @(..)
-  4300:13 m: usize
-  4312:33 s: [T], held by `&`
-  4312:46 ok: bool
-  4313:13 i: usize
-  4314:13 pos: @(..)
-  4325:60 s: [T], held by `&`
-  4325:69 compare: F, held by `&mut`
-  4325:90 ok: bool
-  4328:13 i: usize
-  4329:13 pos: @(..)
-  4341:5 s: [T], held by `&`
-  4342:5 key: F, held by `&mut`
-  4343:7 ok: bool
-  4349:13 a: K
-  4350:13 i: usize
-  4351:13 pos: @(..)
-  4353:13 b: K
-  4366:26 p: Prop
-  4366:35 j: Nat
-  4366:43 k: Nat
-  4366:51 h: @(..)
-  4366:64 l: @(..)
-  4367:9 z: @(..)
-  4368:9 e: @(..)
-  4369:9 no: @(..)
-  4373:39 x: T, held by `&`
-  4373:46 y: T, held by `&`
-  4373:57 r: bool
-  4384:48 s: [T], held by `&`
-  4384:61 ok: bool
-  4389:29 j: Nat
-  4391:41 k: Nat
-  4397:13 i: usize
-  4398:13 pos: @(..)
-  4399:13 prior: @(..)
-  4400:17 j: Nat
-  4403:33 k: Nat
-  4406:10 j: Nat
-  4406:13 h: @(..)
-  4406:16 _b: _
-  4406:20 k: Nat
-  4406:23 lt: @(..)
-  4406:27 _bk: _
-  4414:13 p: usize
-  4415:13 good: bool
-  4417:17 _no: @(..)
-  4419:29 j: Nat
-  4421:41 k: Nat
-  4426:21 all: @(..)
-  4435:25 known: @(..)
-  4436:33 j: Nat
-  4438:45 k: Nat
-  4443:25 _bad: @(..)
-  4444:25 _yes: @(..)
-  4449:13 step: @(..)
-  4450:13 next: @(..)
-  4451:21 k: Nat
-  4453:14 k: Nat
-  4453:17 _lt: _
-  4454:18 _bk: _
-  4455:25 before: @(..)
-  4460:22 u: Nat
-  4464:22 _bk: _
-  4467:13 extended: @(..)
-  4468:21 j: Nat
-  4471:37 k: Nat
-  4474:14 j: Nat
-  4474:17 _h: _
-  4478:22 z: Nat
-  4479:37 k: Nat
-  4484:22 _b: _
-  4491:9 _all: @(..)
-  4492:17 j: Nat
-  4494:29 k: Nat
-  4497:10 j: _
-  4497:13 b: _
-  4501:27 p: Prop
-  4501:36 a: Nat
-  4501:44 b: Nat
-  4501:52 lt: @(..)
-  4501:66 ge: @(..)
-  4502:9 _bad: @(..)
-  4507:37 s: [T], held by `&`
-  4507:46 key: T, held by `&`
-  4507:59 i: usize
-  4509:9 sorted: @(..)
-  4510:21 j: Nat
-  4512:33 k: Nat
-  4518:19 k: Nat
-  4519:19 k: Nat
-  4522:13 lo: usize
-  4523:13 hi: usize
-  4524:13 span: @(..)
-  4525:13 end: @(..)
-  4526:13 small: @(..)
-  4527:17 k: Nat
-  4529:10 k: Nat
-  4529:13 lt: @(..)
-  4529:17 _b: _
-  4536:13 large: @(..)
-  4537:17 k: Nat
-  4539:10 k: Nat
-  4539:13 _ge: _
-  4539:18 b: @(..)
-  4541:13 m: usize
-  4542:13 le: bool
-  4544:17 hit: @(..)
-  4545:17 left: @(..)
-  4546:25 k: Nat
-  4549:18 k: Nat
-  4549:21 _lt: _
-  4550:22 _b: _
-  4551:29 before: @(..)
-  4556:26 z: Nat
-  4560:26 _b: _
-  4567:17 miss: @(..)
-  4568:18 _h: _
-  4569:25 _yes: @(..)
-  4572:17 right: @(..)
-  4573:25 k: Nat
-  4576:18 k: usize
-  4576:21 _ge: _
-  4577:22 _b: _
-  4577:26 bad: @(..)
-  4578:29 after: @(..)
-  4583:26 z: Nat
-  4587:26 _b: _
-  4596:9 _above: @(..)
-  4597:17 k: Nat
-  4599:10 k: _
-  4599:13 _ge: _
-  4599:18 b: _
-  4603:40 x: T, held by `&`
-  4603:47 key: T, held by `&`
-  4603:60 r: bool
-  4615:49 s: [T], held by `&`
-  4615:58 key: T, held by `&`
-  4615:71 found: bool
-  4615:84 i: usize
-  4617:9 sorted: @(..)
-  4618:21 j: Nat
-  4620:33 k: Nat
-  4628:19 k: Nat
-  4629:19 k: Nat
-  4632:29 k: Nat
-  4637:29 k: Nat
-  4642:9 cut: usize
-  4643:9 left: @(..)
-  4644:17 k: Nat
-  4646:9 right: @(..)
-  4647:17 k: Nat
-  4649:9 _hi: @(..)
-  4650:17 k: Nat
-  4652:10 k: _
-  4652:13 _h: _
-  4652:17 b: _
-  4654:13 p: usize
-  4655:13 h: @(..)
-  4656:13 b: @(..)
-  4657:13 _before: @(..)
-  4658:13 equal: bool
-  4660:17 _lo: @(..)
-  4661:25 k: Nat
-  4663:18 k: _
-  4663:21 _h: _
-  4663:25 b: _
-  4664:17 _hi: @(..)
-  4665:25 k: Nat
-  4667:18 k: _
-  4667:21 _h: _
-  4667:25 b: _
-  4670:13 miss: @(..)
-  4671:13 below: @(..)
-  4672:21 k: Nat
-  4674:14 k: Nat
-  4674:17 _h: _
-  4675:18 _b: _
-  4675:22 bad: @(..)
-  4676:25 before: @(..)
-  4681:22 z: Nat
-  4685:22 _b: _
-  4690:9 _strict: @(..)
-  4691:17 k: Nat
-  4693:10 k: Nat
-  4693:13 lt: @(..)
-  4693:17 _b: _
-  4704:5 s: [T], held by `&`
-  4705:5 compare: F, held by `&mut`
-  4706:7 found: bool
-  4706:20 i: usize
-  4709:13 lo: usize
-  4710:13 hi: usize
-  4711:13 left: @(..)
-  4712:13 right: @(..)
-  4714:13 m: usize
-  4715:13 greater: bool
-  4728:13 i: usize
-  4729:13 same: bool
-  4741:5 s: [T], held by `&`
-  4742:5 key: K, held by `&`
-  4743:5 extract: F, held by `&mut`
-  4744:7 found: bool
-  4744:20 i: usize
-  4747:13 lo: usize
-  4748:13 hi: usize
-  4749:13 left: @(..)
-  4750:13 right: @(..)
-  4752:13 m: usize
-  4753:13 value: K
-  4754:13 greater: bool
-  4767:13 i: usize
-  4768:13 value: K
-  4784:5 le: (X, X) -> Prop
-  4785:5 orig: List<X>
-  4786:5 xs: List<X>
-  4788:13 p: List<X> -> Prop
-  4791:25 zs: List<X>
-  4791:38 u: Nat
-  4791:46 v: Nat
-  4792:29 hu: @(..)
-  4792:52 hv: @(..)
-  4798:60 _x: X
-  4800:46 _y: X
-  4809:5 le: (X, X) -> Prop
-  4810:5 orig: List<X>
-  4811:5 xs: List<X>
-  4812:5 prior: @(..)
-  4814:13 p: List<X> -> Prop
-  4817:25 zs: List<X>
-  4817:38 u: Nat
-  4817:46 v: Nat
-  4818:29 hu: @(..)
-  4818:52 hv: @(..)
-  4824:60 _x: X
-  4826:46 _y: X
-  4834:10 q: Prop
-  4840:5 le: (X, X) -> Prop
-  4841:5 orig: List<X>
-  4842:5 xs: List<X>
-  4843:5 h: @(..)
-  4844:17 p: List<X> -> Prop
-  4847:29 zs: List<X>
-  4847:42 u: Nat
-  4847:50 v: Nat
-  4848:33 hu: @(..)
-  4848:56 hv: @(..)
-  4854:64 _x: X
-  4856:50 _y: X
-  4865:10 q: Prop
-  4870:40 le: (X, X) -> Prop
-  4870:60 xs: List<X>
-  4876:6 _p: _
-  4876:10 h: @(..)
-  4876:13 _step: _
-  4880:5 le: (X, X) -> Prop
-  4881:5 xs: List<X>
-  4882:5 i: Nat
-  4883:5 j: Nat
-  4884:5 a: @(..)
-  4885:5 b: @(..)
-  4886:5 adjacent: @(..)
-  4887:5 inverted: @(..)
-  4888:5 p: List<X> -> Prop
+  3775:9 b: @(..)
+  3775:12 _g: _
+  3783:5 xs: List<T>
+  3784:5 orig: List<T>
+  3785:5 src: Nat
+  3786:5 dst: Nat
+  3787:5 count: Nat
+  3788:5 lo: Nat
+  3789:5 hi: Nat
+  3790:5 size: @(..)
+  3791:5 l: @(..)
+  3792:5 h: @(..)
+  3793:5 f: T -> M
+  3794:5 prev: @(..)
+  3795:17 k: Nat
+  3796:21 j: Nat
+  3800:41 u: @(..)
+  3801:41 v: @(..)
+  3805:13 k: Nat
+  3806:17 a: @(..)
+  3807:21 j: Nat
+  3808:25 b: @(..)
+  3821:6 k: Nat
+  3821:9 a: @(..)
+  3821:12 j: _
+  3821:15 b: _
+  3821:18 _l: _
+  3821:22 _h: _
+  3821:26 m: _
+  3827:37 s: [T], held by `&mut`
+  3827:50 src: usize
+  3827:62 count: usize
+  3827:76 dst: usize
+  3831:19 k: Nat
+  3833:21 k: Nat
+  3835:33 j: Nat
+  3843:9 n: usize
+  3844:9 orig: List<Snap<T>>
+  3845:9 end: usize
+  3847:17 pos: usize
+  3848:17 size: @(..)
+  3849:17 low: @(..)
+  3850:17 high: @(..)
+  3851:17 frame: @(..)
+  3852:21 k: Nat
+  3854:33 u: @(..)
+  3855:33 v: @(..)
+  3858:14 _k: _
+  3858:18 _g: _
+  3858:22 _u: _
+  3858:26 _v: _
+  3859:17 block: @(..)
+  3860:21 k: Nat
+  3861:25 j: Nat
+  3865:45 u: @(..)
+  3866:45 v: @(..)
+  3870:14 _k: _
+  3870:18 _t: _
+  3870:22 _l: _
+  3870:26 _h: _
+  3870:30 _m: _
+  3870:34 _u: _
+  3870:38 _v: _
+  3872:17 i: usize
+  3873:17 dec: @(..)
+  3874:17 off: usize
+  3875:17 offset: @(..)
+  3876:17 j: usize
+  3877:17 link: @(..)
+  3878:17 xs: List<Snap<T>>
+  3879:17 same: @(..)
+  3880:17 ib: @(..)
+  3881:17 jb: @(..)
+  3882:17 a: @(..)
+  3883:17 b: @(..)
+  3884:17 c: @(..)
+  3885:17 cell: T
+  3886:17 x: Snap<T>
+  3887:17 old: @(..)
+  3888:17 value: @(..)
+  3891:17 outside: @(..)
+  3892:25 k: Nat
+  3894:37 u: @(..)
+  3895:37 v: @(..)
+  3914:17 filled: @(..)
+  3915:25 k: Nat
+  3916:29 j: Nat
+  3920:49 u: @(..)
+  3921:49 v: @(..)
+  3960:13 closed: @(..)
+  3961:13 now: List<Snap<T>>
+  3962:13 same: @(..)
+  3976:22 v: Snap<T>
+  3990:22 v: Snap<T>
+  3995:13 pos: usize
+  3996:13 size: @(..)
+  3997:13 low: @(..)
+  3998:13 high: @(..)
+  3999:13 frame: @(..)
+  4000:17 k: Nat
+  4002:29 u: @(..)
+  4003:29 v: @(..)
+  4006:10 _k: _
+  4006:14 _g: _
+  4006:18 _u: _
+  4006:22 _v: _
+  4007:13 block: @(..)
+  4008:17 k: Nat
+  4009:21 j: Nat
+  4013:41 u: @(..)
+  4014:41 v: @(..)
+  4017:10 _k: _
+  4017:14 _t: _
+  4017:18 _l: _
+  4017:22 _h: _
+  4017:26 _m: _
+  4017:30 _u: _
+  4017:34 _v: _
+  4019:13 i: usize
+  4020:13 next: usize
+  4021:13 off: usize
+  4022:13 offset: @(..)
+  4023:13 j: usize
+  4024:13 link: @(..)
+  4025:13 xs: List<Snap<T>>
+  4026:13 same: @(..)
+  4027:13 ib: @(..)
+  4028:13 jb: @(..)
+  4029:13 a: @(..)
+  4030:13 b: @(..)
+  4031:13 c: @(..)
+  4032:13 cell: T
+  4033:13 x: Snap<T>
+  4034:13 old: @(..)
+  4035:13 value: @(..)
+  4038:13 outside: @(..)
+  4039:21 k: Nat
+  4041:33 u: @(..)
+  4042:33 v: @(..)
+  4061:13 filled: @(..)
+  4062:21 k: Nat
+  4063:25 j: Nat
+  4067:45 u: @(..)
+  4068:45 v: @(..)
+  4107:9 closed: @(..)
+  4108:9 now: List<Snap<T>>
+  4109:9 same: @(..)
+  4123:18 v: Snap<T>
+  4137:18 v: Snap<T>
+  4145:38 s: [T], held by `&`
+  4145:51 v: [T]
+  4152:42 s: [T], held by `&mut`
+  4152:59 v: [T]
+  4159:40 s: [T], held by `&`
+  4159:49 start: usize
+  4159:63 end: usize
+  4159:79 v: [T]
+  4163:9 xs: List<Snap<T>>
+  4164:9 span: @(..)
+  4166:9 exact: @(..)
+  4170:44 s: [T], held by `&mut`
+  4170:57 start: usize
+  4170:71 end: usize
+  4170:87 v: [T]
+  4178:9 xs: List<Snap<T>>
+  4179:9 span: @(..)
+  4181:9 exact: @(..)
+  4187:45 orig: List<X>
+  4187:60 xs: List<X>
+  4188:13 p: List<X> -> Prop
+  4191:25 zs: List<X>
+  4191:38 u: Nat
+  4191:46 v: Nat
+  4192:29 hu: @(..)
+  4192:52 hv: @(..)
+  4196:52 _x: X
+  4198:38 _y: X
+  4207:5 orig: List<X>
+  4208:5 xs: List<X>
+  4209:5 prior: @(..)
+  4211:13 p: List<X> -> Prop
+  4214:25 zs: List<X>
+  4214:38 u: Nat
+  4214:46 v: Nat
+  4215:29 hu: @(..)
+  4215:52 hv: @(..)
+  4219:52 _x: X
+  4221:38 _y: X
+  4227:78 q: Prop
+  4231:5 orig: List<X>
+  4232:5 xs: List<X>
+  4233:5 h: @(..)
+  4234:17 p: List<X> -> Prop
+  4237:29 zs: List<X>
+  4237:42 u: Nat
+  4237:50 v: Nat
+  4238:33 hu: @(..)
+  4238:56 hv: @(..)
+  4242:56 _x: X
+  4244:42 _y: X
+  4251:83 q: Prop
+  4254:39 xs: List<X>
+  4258:6 _p: _
+  4258:10 h: @(..)
+  4258:13 _step: _
+  4262:5 xs: List<X>
+  4263:5 i: Nat
+  4264:5 j: Nat
+  4265:5 a: @(..)
+  4266:5 b: @(..)
+  4267:5 p: List<X> -> Prop
+  4268:5 h: @(..)
+  4269:5 step: @(..)
+  4270:17 zs: List<X>
+  4270:30 u: Nat
+  4270:38 v: Nat
+  4271:21 hu: @(..)
+  4271:44 hv: @(..)
+  4275:44 _x: X
+  4277:30 _y: X
+  4281:32 _x: X
+  4281:63 _y: X
+  4286:5 orig: List<X>
+  4287:5 xs: List<X>
+  4288:5 i: Nat
+  4289:5 j: Nat
+  4290:5 a: @(..)
+  4291:5 b: @(..)
+  4292:5 prior: @(..)
+  4296:31 _x: X
+  4296:62 _y: X
+  4299:9 result: List<X>
+  4299:40 _x: X
+  4299:71 _y: X
+  4300:9 expanded: @(..)
+  4301:17 p: List<X> -> Prop
+  4304:29 zs: List<X>
+  4304:42 u: Nat
+  4304:50 v: Nat
+  4305:33 hu: @(..)
+  4305:56 hv: @(..)
+  4309:56 _x: X
+  4311:42 _y: X
+  4321:10 p: List<X> -> Prop
+  4321:13 h: _
+  4321:16 step: @(..)
+  4330:11 lo: usize
+  4330:22 hi: usize
+  4330:37 m: usize
+  4331:9 half: usize
+  4338:56 s: [T], held by `&`
+  4338:65 predicate: F, held by `&mut`
+  4338:88 i: usize
+  4341:13 lo: usize
+  4342:13 hi: usize
+  4343:13 left: @(..)
+  4344:13 right: @(..)
+  4346:13 m: usize
+  4358:33 s: [T], held by `&`
+  4358:46 ok: bool
+  4359:13 i: usize
+  4360:13 pos: @(..)
+  4371:60 s: [T], held by `&`
+  4371:69 compare: F, held by `&mut`
+  4371:90 ok: bool
+  4374:13 i: usize
+  4375:13 pos: @(..)
+  4387:5 s: [T], held by `&`
+  4388:5 key: F, held by `&mut`
+  4389:7 ok: bool
+  4395:13 a: K
+  4396:13 i: usize
+  4397:13 pos: @(..)
+  4399:13 b: K
+  4412:26 p: Prop
+  4412:35 j: Nat
+  4412:43 k: Nat
+  4412:51 h: @(..)
+  4412:64 l: @(..)
+  4413:9 z: @(..)
+  4414:9 e: @(..)
+  4415:9 no: @(..)
+  4419:39 x: T, held by `&`
+  4419:46 y: T, held by `&`
+  4419:57 r: bool
+  4430:48 s: [T], held by `&`
+  4430:61 ok: bool
+  4435:29 j: Nat
+  4437:41 k: Nat
+  4443:13 i: usize
+  4444:13 pos: @(..)
+  4445:13 prior: @(..)
+  4446:17 j: Nat
+  4449:33 k: Nat
+  4452:10 j: Nat
+  4452:13 h: @(..)
+  4452:16 _b: _
+  4452:20 k: Nat
+  4452:23 lt: @(..)
+  4452:27 _bk: _
+  4460:13 p: usize
+  4461:13 good: bool
+  4463:17 _no: @(..)
+  4465:29 j: Nat
+  4467:41 k: Nat
+  4472:21 all: @(..)
+  4481:25 known: @(..)
+  4482:33 j: Nat
+  4484:45 k: Nat
+  4489:25 _bad: @(..)
+  4490:25 _yes: @(..)
+  4495:13 step: @(..)
+  4496:13 next: @(..)
+  4497:21 k: Nat
+  4499:14 k: Nat
+  4499:17 _lt: _
+  4500:18 _bk: _
+  4501:25 before: @(..)
+  4506:22 u: Nat
+  4510:22 _bk: _
+  4513:13 extended: @(..)
+  4514:21 j: Nat
+  4517:37 k: Nat
+  4520:14 j: Nat
+  4520:17 _h: _
+  4524:22 z: Nat
+  4525:37 k: Nat
+  4530:22 _b: _
+  4537:9 _all: @(..)
+  4538:17 j: Nat
+  4540:29 k: Nat
+  4543:10 j: _
+  4543:13 b: _
+  4547:27 p: Prop
+  4547:36 a: Nat
+  4547:44 b: Nat
+  4547:52 lt: @(..)
+  4547:66 ge: @(..)
+  4548:9 _bad: @(..)
+  4553:37 s: [T], held by `&`
+  4553:46 key: T, held by `&`
+  4553:59 i: usize
+  4555:9 sorted: @(..)
+  4556:21 j: Nat
+  4558:33 k: Nat
+  4564:19 k: Nat
+  4565:19 k: Nat
+  4568:13 lo: usize
+  4569:13 hi: usize
+  4570:13 span: @(..)
+  4571:13 end: @(..)
+  4572:13 small: @(..)
+  4573:17 k: Nat
+  4575:10 k: Nat
+  4575:13 lt: @(..)
+  4575:17 _b: _
+  4582:13 large: @(..)
+  4583:17 k: Nat
+  4585:10 k: Nat
+  4585:13 _ge: _
+  4585:18 b: @(..)
+  4587:13 m: usize
+  4588:13 le: bool
+  4590:17 hit: @(..)
+  4591:17 left: @(..)
+  4592:25 k: Nat
+  4595:18 k: Nat
+  4595:21 _lt: _
+  4596:22 _b: _
+  4597:29 before: @(..)
+  4602:26 z: Nat
+  4606:26 _b: _
+  4613:17 miss: @(..)
+  4614:18 _h: _
+  4615:25 _yes: @(..)
+  4618:17 right: @(..)
+  4619:25 k: Nat
+  4622:18 k: usize
+  4622:21 _ge: _
+  4623:22 _b: _
+  4623:26 bad: @(..)
+  4624:29 after: @(..)
+  4629:26 z: Nat
+  4633:26 _b: _
+  4642:9 _above: @(..)
+  4643:17 k: Nat
+  4645:10 k: _
+  4645:13 _ge: _
+  4645:18 b: _
+  4649:40 x: T, held by `&`
+  4649:47 key: T, held by `&`
+  4649:60 r: bool
+  4661:49 s: [T], held by `&`
+  4661:58 key: T, held by `&`
+  4661:71 found: bool
+  4661:84 i: usize
+  4663:9 sorted: @(..)
+  4664:21 j: Nat
+  4666:33 k: Nat
+  4674:19 k: Nat
+  4675:19 k: Nat
+  4678:29 k: Nat
+  4683:29 k: Nat
+  4688:9 cut: usize
+  4689:9 left: @(..)
+  4690:17 k: Nat
+  4692:9 right: @(..)
+  4693:17 k: Nat
+  4695:9 _hi: @(..)
+  4696:17 k: Nat
+  4698:10 k: _
+  4698:13 _h: _
+  4698:17 b: _
+  4700:13 p: usize
+  4701:13 h: @(..)
+  4702:13 b: @(..)
+  4703:13 _before: @(..)
+  4704:13 equal: bool
+  4706:17 _lo: @(..)
+  4707:25 k: Nat
+  4709:18 k: _
+  4709:21 _h: _
+  4709:25 b: _
+  4710:17 _hi: @(..)
+  4711:25 k: Nat
+  4713:18 k: _
+  4713:21 _h: _
+  4713:25 b: _
+  4716:13 miss: @(..)
+  4717:13 below: @(..)
+  4718:21 k: Nat
+  4720:14 k: Nat
+  4720:17 _h: _
+  4721:18 _b: _
+  4721:22 bad: @(..)
+  4722:25 before: @(..)
+  4727:22 z: Nat
+  4731:22 _b: _
+  4736:9 _strict: @(..)
+  4737:17 k: Nat
+  4739:10 k: Nat
+  4739:13 lt: @(..)
+  4739:17 _b: _
+  4750:5 s: [T], held by `&`
+  4751:5 compare: F, held by `&mut`
+  4752:7 found: bool
+  4752:20 i: usize
+  4755:13 lo: usize
+  4756:13 hi: usize
+  4757:13 left: @(..)
+  4758:13 right: @(..)
+  4760:13 m: usize
+  4761:13 greater: bool
+  4774:13 i: usize
+  4775:13 same: bool
+  4787:5 s: [T], held by `&`
+  4788:5 key: K, held by `&`
+  4789:5 extract: F, held by `&mut`
+  4790:7 found: bool
+  4790:20 i: usize
+  4793:13 lo: usize
+  4794:13 hi: usize
+  4795:13 left: @(..)
+  4796:13 right: @(..)
+  4798:13 m: usize
+  4799:13 value: K
+  4800:13 greater: bool
+  4813:13 i: usize
+  4814:13 value: K
+  4830:5 le: (X, X) -> Prop
+  4831:5 orig: List<X>
+  4832:5 xs: List<X>
+  4834:13 p: List<X> -> Prop
+  4837:25 zs: List<X>
+  4837:38 u: Nat
+  4837:46 v: Nat
+  4838:29 hu: @(..)
+  4838:52 hv: @(..)
+  4844:60 _x: X
+  4846:46 _y: X
+  4855:5 le: (X, X) -> Prop
+  4856:5 orig: List<X>
+  4857:5 xs: List<X>
+  4858:5 prior: @(..)
+  4860:13 p: List<X> -> Prop
+  4863:25 zs: List<X>
+  4863:38 u: Nat
+  4863:46 v: Nat
+  4864:29 hu: @(..)
+  4864:52 hv: @(..)
+  4870:60 _x: X
+  4872:46 _y: X
+  4880:10 q: Prop
+  4886:5 le: (X, X) -> Prop
+  4887:5 orig: List<X>
+  4888:5 xs: List<X>
   4889:5 h: @(..)
-  4890:5 step: @(..)
-  4891:17 zs: List<X>
-  4891:30 u: Nat
-  4891:38 v: Nat
-  4892:21 hu: @(..)
-  4892:44 hv: @(..)
-  4898:52 _x: X
-  4900:38 _y: X
-  4904:32 _x: X
-  4904:63 _y: X
-  4909:5 le: (X, X) -> Prop
-  4910:5 orig: List<X>
-  4911:5 xs: List<X>
-  4912:5 i: Nat
-  4913:5 j: Nat
-  4914:5 a: @(..)
-  4915:5 b: @(..)
-  4916:5 adjacent: @(..)
-  4917:5 inverted: @(..)
-  4918:5 prior: @(..)
-  4923:31 _x: X
-  4923:62 _y: X
-  4926:9 result: List<X>
-  4926:40 _x: X
-  4926:71 _y: X
-  4927:9 expanded: @(..)
-  4928:17 p: List<X> -> Prop
-  4931:29 zs: List<X>
-  4931:42 u: Nat
-  4931:50 v: Nat
-  4932:33 hu: @(..)
-  4932:56 hv: @(..)
-  4938:64 _x: X
-  4940:50 _y: X
-  4951:10 p: List<X> -> Prop
-  4951:13 h: _
-  4951:16 step: @(..)
-  4969:5 le: (X, X) -> Prop
-  4970:5 xs: List<X>
-  4971:5 end: Nat
-  4972:5 hole: Nat
-  4974:13 r: Nat
-  4977:29 br: @(..)
-  4978:29 l: Nat
-  4980:41 bl: @(..)
-  4985:5 le: (X, X) -> Prop
-  4986:5 a: X
-  4987:5 b: X
-  4988:5 x: X
-  4989:5 y: X
-  4990:5 h: @(..)
-  4991:5 u: @(..)
-  4992:5 v: @(..)
-  5000:5 xs: List<X>
-  5001:5 x: X
-  5002:5 j: Nat
-  5003:5 k: Nat
-  5004:5 h: @(..)
-  5005:5 b: @(..)
-  5006:5 a: @(..)
-  5007:5 known: @(..)
-  5009:9 base: @(..)
-  5009:25 f: @(..)
-  5009:75 _f: _
-  5010:9 at_k: @(..)
-  5010:25 f: @(..)
-  5011:24 t: Nat
-  5011:40 f: @(..)
-  5019:5 le: (X, X) -> Prop
-  5020:5 xs: List<X>
-  5021:5 ys: List<X>
-  5022:5 end: Nat
-  5023:5 j: Nat
-  5024:5 p: Nat
-  5025:5 adj: @(..)
-  5026:5 inside: @(..)
-  5027:5 a: @(..)
-  5028:5 b: @(..)
-  5029:5 c: @(..)
-  5030:5 d: @(..)
-  5031:5 after_p: @(..)
-  5032:5 after_j: @(..)
-  5033:5 size: @(..)
-  5034:5 frame: @(..)
-  5035:17 k: Nat
-  5036:21 u: @(..)
-  5037:25 v: @(..)
-  5040:5 pair: @(..)
-  5041:5 prior: @(..)
-  5043:9 before: @(..)
-  5044:17 r: Nat
-  5047:33 br: @(..)
-  5048:33 l: Nat
-  5050:45 bl: @(..)
-  5055:14 q: Prop
-  5059:6 r: Nat
-  5059:9 reach: _
-  5059:16 not_p: _
-  5059:23 br: @(..)
-  5059:27 l: Nat
-  5059:30 lt: _
-  5059:34 bl: @(..)
-  5060:13 y: @(..)
-  5062:17 x: @(..)
-  5074:17 u: @(..)
-  5075:17 x: @(..)
-  5076:17 h: @(..)
-  5089:13 v: @(..)
-  5090:13 y: @(..)
-  5092:17 x: @(..)
-  5093:17 h: @(..)
-  5106:21 x: @(..)
-  5107:21 h: @(..)
-  5119:21 u: @(..)
-  5120:21 x: @(..)
-  5121:21 h: @(..)
-  5140:5 le: (X, X) -> Prop
-  5141:5 xs: List<X>
-  5142:5 end: Nat
-  5143:5 j: Nat
-  5144:5 p: Nat
-  5145:5 adj: @(..)
-  5146:5 inside: @(..)
-  5147:5 a: @(..)
-  5148:5 b: @(..)
-  5149:5 step: @(..)
-  5150:5 transitive: @(..)
-  5150:27 x: X
-  5150:33 y: X
-  5150:39 z: X
-  5151:5 prior: @(..)
-  5153:9 before: @(..)
-  5154:17 r: Nat
-  5157:33 br: @(..)
-  5158:33 l: Nat
-  5160:45 bl: @(..)
-  5165:14 q: Prop
-  5169:6 r: Nat
-  5169:9 reach: _
-  5169:16 _not_end: _
-  5169:26 br: @(..)
-  5169:30 l: Nat
-  5169:33 lt: _
-  5169:37 bl: @(..)
-  5170:13 y: @(..)
-  5172:17 x: @(..)
-  5184:17 h: @(..)
-  5185:17 u: @(..)
-  5203:5 le: (X, X) -> Prop
-  5204:5 xs: List<X>
-  5205:5 i: Nat
-  5206:5 prior: @(..)
-  5208:9 before: @(..)
-  5209:17 r: Nat
-  5212:33 br: @(..)
-  5213:33 l: Nat
-  5215:45 bl: @(..)
-  5220:14 q: Prop
-  5224:6 r: _
-  5224:9 _reach: _
-  5224:17 diff: _
-  5224:23 br: _
-  5224:27 l: _
-  5224:30 lt: _
-  5224:34 bl: _
-  5228:5 le: (X, X) -> Prop
-  5229:5 xs: List<X>
-  5230:5 end: Nat
-  5231:5 j: Nat
-  5232:5 z: @(..)
-  5233:5 prior: @(..)
-  5235:9 before: @(..)
-  5236:17 r: Nat
-  5239:33 br: @(..)
-  5240:33 l: Nat
-  5242:45 bl: @(..)
-  5247:14 q: Prop
-  5251:6 r: _
-  5251:9 reach: _
-  5251:16 _diff: _
-  5251:23 br: _
-  5251:27 l: _
-  5251:30 lt: _
-  5251:34 bl: _
-  5256:5 le: (X, X) -> Prop
-  5257:5 xs: List<X>
-  5258:5 ys: List<X>
-  5259:5 end: Nat
-  5260:5 j: Nat
-  5261:5 p: Nat
-  5262:5 adj: @(..)
-  5263:5 inside: @(..)
-  5264:5 a: @(..)
-  5265:5 b: @(..)
-  5266:5 size: @(..)
-  5267:5 exact: @(..)
-  5267:43 _q: X
-  5267:74 _q: X
-  5268:5 pair: @(..)
-  5269:5 prior: @(..)
-  5271:9 x: X
-  5272:9 y: X
-  5273:9 mid: List<X>
-  5273:30 _q: X
-  5274:9 result: List<X>
-  5274:34 _q: X
-  5275:9 mb: @(..)
-  5276:9 last: @(..)
-  5277:9 c: @(..)
-  5278:9 d: @(..)
-  5279:9 from_j: @(..)
-  5281:9 other: @(..)
-  5282:60 v: X
-  5283:9 apart: @(..)
-  5284:10 _h: _
-  5285:17 _bad: @(..)
-  5288:9 keep: @(..)
-  5289:17 k: Nat
-  5290:21 v: @(..)
-  5296:57 q: X
-  5313:10 k: _
-  5313:13 _u: _
-  5313:17 v: _
-  5313:20 dj: _
-  5313:24 dp: _
-  5319:41 le: (X, X) -> Prop
-  5319:61 xs: List<X>
-  5323:6 r: Nat
-  5323:9 h: @(..)
-  5323:12 _d: _
-  5323:16 br: @(..)
-  5323:20 l: Nat
-  5323:23 _lt: _
-  5323:28 bl: @(..)
-  5333:5 le: (X, X) -> Prop
-  5334:5 xs: List<X>
-  5335:5 i: Nat
-  5336:5 full: @(..)
-  5337:5 done: @(..)
-  5339:13 r: Nat
-  5340:17 br: @(..)
-  5341:21 l: Nat
-  5343:33 bl: @(..)
-  5345:9 before: @(..)
-  5346:17 r: Nat
-  5349:33 br: @(..)
-  5350:33 l: Nat
-  5352:45 bl: @(..)
-  5357:14 q: Prop
-  5360:6 r: _
-  5360:9 br: _
-  5360:13 l: _
-  5360:16 lt: _
-  5360:20 bl: _
-  5363:40 x: T, held by `&`
-  5363:47 y: T, held by `&`
-  5363:58 r: bool
-  5381:5 s: [T], held by `&mut`
-  5382:5 j: usize
-  5383:7 next: usize
-  5388:9 pending: @(..)
-  5390:18 pair: (Snap<T>, Snap<T>)
-  5399:9 perm: @(..)
-  5400:9 stable: @(..)
-  5402:18 pair: (Snap<T>, Snap<T>)
-  5415:18 pair: (Snap<T>, Snap<T>)
-  5428:18 pair: (Snap<T>, Snap<T>)
-  5438:9 prev: usize
-  5439:9 broken: bool
-  5441:13 before: List<Snap<T>>
-  5442:13 a: @(..)
-  5443:13 b: @(..)
-  5444:13 bad: @(..)
-  5450:13 adjacent: @(..)
-  5451:13 pair: @(..)
-  5457:13 inside: @(..)
-  5458:13 moved: @(..)
-  5460:18 pair: (Snap<T>, Snap<T>)
-  5475:13 after: List<Snap<T>>
-  5476:13 changed: @(..)
-  5477:13 exact: @(..)
-  5480:40 _x: Snap<T>
-  5482:22 _y: Snap<T>
-  5485:13 _perm: @(..)
-  5485:40 l: List<Snap<T>>
-  5486:13 _stable: @(..)
-  5489:18 l: List<Snap<T>>
-  5490:22 pair: (Snap<T>, Snap<T>)
-  5499:13 _row: @(..)
-  5501:18 pair: (Snap<T>, Snap<T>)
-  5521:9 aa: @(..)
-  5522:9 bb: @(..)
-  5523:9 next_pair: @(..)
-  5524:9 adjacent: @(..)
-  5525:9 inside: @(..)
-  5526:9 _done: @(..)
-  5528:14 pair: (Snap<T>, Snap<T>)
-  5541:14 x: Snap<T>
-  5541:17 y: Snap<T>
-  5541:20 z: Snap<T>
-  5541:23 h: @(..)
-  5541:26 k: @(..)
-  5553:40 s: [T], held by `&mut`
-  5556:21 j: Nat
-  5558:33 k: Nat
-  5567:18 pair: (Snap<T>, Snap<T>)
-  5577:9 original: List<Snap<T>>
-  5578:13 perm: @(..)
-  5579:13 stable: @(..)
-  5581:14 pair: (Snap<T>, Snap<T>)
-  5590:14 pair: (Snap<T>, Snap<T>)
-  5596:9 n: usize
-  5597:13 i: usize
-  5598:13 size: @(..)
-  5599:13 done: @(..)
-  5601:14 pair: (Snap<T>, Snap<T>)
-  5611:14 pair: (Snap<T>, Snap<T>)
-  5618:17 j: usize
-  5619:17 valid: @(..)
-  5620:17 inside: @(..)
-  5621:17 pending: @(..)
-  5623:18 pair: (Snap<T>, Snap<T>)
-  5633:18 pair: (Snap<T>, Snap<T>)
-  5642:17 next: usize
-  5651:13 complete: @(..)
-  5653:18 pair: (Snap<T>, Snap<T>)
-  5666:9 full: @(..)
-  5667:9 _sorted: @(..)
-  5669:14 pair: (Snap<T>, Snap<T>)
-  5681:55 s: [T], held by `&mut`
-  5681:68 compare: F, held by `&mut`
-  5687:9 original: List<Snap<T>>
-  5688:13 perm: @(..)
-  5689:9 n: usize
-  5690:13 i: usize
-  5691:13 size: @(..)
-  5693:17 j: usize
-  5694:17 valid: @(..)
-  5696:17 prev: usize
-  5697:17 less: bool
-  5702:21 before: List<Snap<T>>
-  5703:21 a: @(..)
-  5704:21 b: @(..)
-  5706:21 after: List<Snap<T>>
-  5707:21 changed: @(..)
-  5708:21 exact: @(..)
-  5711:48 _x: Snap<T>
-  5713:30 _y: Snap<T>
-  5716:43 l: List<Snap<T>>
-  5733:21 self: ByKey<T, K, F>, held by `&mut`
-  5733:27 x: T, held by `&`
-  5733:34 y: T, held by `&`
-  5734:13 a: K
-  5735:13 b: K
-  5741:5 s: [T], held by `&mut`
-  5742:5 key: F
-  5749:13 order: ByKey<T, K, F>
-  5755:49 s: [T], held by `&mut`
-  5758:21 j: Nat
-  5760:33 k: Nat
-  5772:64 s: [T], held by `&mut`
-  5772:77 compare: F, held by `&mut`
-  5782:5 s: [T], held by `&mut`
-  5783:5 key: F
-  5790:13 order: ByKey<T, K, F>
-  5797:5 le: (X, X) -> Prop
-  5798:5 xs: List<X>
-  5799:5 i: Nat
-  5800:5 hi: @(..)
-  5801:5 size: @(..)
-  5802:5 order: @(..)
-  5803:17 j: Nat
-  5804:21 hj: @(..)
-  5805:25 k: Nat
-  5807:37 hk: @(..)
-  5811:13 k: Nat
-  5812:17 hk: @(..)
-  5815:6 k: Nat
-  5815:9 hk: @(..)
-  5816:13 lt: @(..)
-  5817:13 fits: @(..)
-  5818:13 eq: @(..)
-  5820:25 y: X
-  5825:5 le: (X, X) -> Prop
-  5826:5 xs: List<X>
-  5827:5 i: Nat
-  5828:5 n: Nat
-  5829:5 hi: @(..)
-  5830:5 size: @(..)
-  5831:5 right: @(..)
-  5832:5 order: @(..)
-  5833:17 j: Nat
-  5834:21 hj: @(..)
-  5835:25 k: Nat
-  5837:37 hk: @(..)
-  5841:13 k: Nat
-  5842:17 hk: @(..)
-  5845:6 k: Nat
-  5845:14 hk: @(..)
-  5846:13 lt: @(..)
-  5847:13 fits: @(..)
-  5848:13 lim: @(..)
-  5849:13 full: @(..)
-  5850:13 h: @(..)
-  5851:13 e: @(..)
-  5856:13 f: @(..)
-  5860:14 y: X
-  5867:5 xs: List<X>
-  5868:5 i: Nat
-  5869:5 count: Nat
-  5870:5 a: List<X>
-  5871:5 x: X
-  5872:5 b: List<X>
-  5877:73 _old: X
-  5886:5 n: Nat
-  5887:5 ys: List<X>
-  5888:5 zs: List<X>
-  5889:5 same: @(..)
-  5890:5 i: Nat
-  5891:5 m: Nat
-  5892:5 pos: @(..)
-  5893:5 eq: @(..)
-  5894:5 a: List<X>
-  5895:5 x: X
-  5896:5 b: List<X>
-  5901:73 _old: X
-  5914:55 s: [T], held by `&mut`
-  5914:68 i: usize
-  5915:5 a: [T]
-  5916:5 x: T
-  5917:5 b: [T]
-  5929:19 k: Nat
-  5930:19 k: Nat
-  5945:9 n: usize
-  5946:9 bound: @(..)
-  5947:9 old: List<Snap<T>>
-  5949:9 sorted: List<Snap<T>>
-  5950:9 size: @(..)
-  5951:9 len: @(..)
-  5952:9 h: @(..)
-  5953:9 perm: @(..)
-  5954:9 left_len: @(..)
-  5955:9 fit: @(..)
-  5956:9 fits: @(..)
-  5957:9 right_len: @(..)
-  5958:9 _apart: @(..)
-  5959:9 eq: @(..)
-  5964:9 order: @(..)
-  5965:17 j: Nat
-  5966:21 hj: @(..)
-  5967:25 k: Nat
-  5969:37 hk: @(..)
-  5975:9 count: usize
-  5976:9 pos: @(..)
-  5977:9 diff: @(..)
-  5982:29 ys: List<Snap<T>>
-  5984:18 pair: (Snap<T>, Snap<T>)
-  5995:18 pair: (Snap<T>, Snap<T>)
-  6008:14 a: Snap<[T]>
-  6008:28 x: Snap<T>
-  6008:40 b: Snap<[T]>
-  6029:5 s: [T], held by `&mut`
-  6030:5 i: usize
-  6031:5 cmp: F
-  6032:7 a: [T]
-  6032:20 x: T
-  6032:31 b: [T]
-  6057:9 n: usize
-  6058:9 bound: @(..)
-  6059:9 old: List<Snap<T>>
-  6060:13 compare: F
-  6062:9 sorted: List<Snap<T>>
-  6063:9 size: @(..)
-  6064:9 len: @(..)
-  6065:9 h: @(..)
-  6066:9 perm: @(..)
-  6067:9 left_len: @(..)
-  6068:9 fit: @(..)
-  6069:9 fits: @(..)
-  6070:9 right_len: @(..)
-  6071:9 _apart: @(..)
-  6072:9 eq: @(..)
-  6077:9 count: usize
-  6078:9 pos: @(..)
-  6079:9 diff: @(..)
-  6084:29 ys: List<Snap<T>>
-  6086:14 a: Snap<[T]>
-  6086:28 x: Snap<T>
-  6086:40 b: Snap<[T]>
-  6107:5 s: [T], held by `&mut`
-  6108:5 i: usize
-  6109:5 key: F
-  6110:7 a: [T]
-  6110:20 x: T
-  6110:31 b: [T]
-  6135:9 order: ByKey<T, K, F>
+  4890:17 p: List<X> -> Prop
+  4893:29 zs: List<X>
+  4893:42 u: Nat
+  4893:50 v: Nat
+  4894:33 hu: @(..)
+  4894:56 hv: @(..)
+  4900:64 _x: X
+  4902:50 _y: X
+  4911:10 q: Prop
+  4916:40 le: (X, X) -> Prop
+  4916:60 xs: List<X>
+  4922:6 _p: _
+  4922:10 h: @(..)
+  4922:13 _step: _
+  4926:5 le: (X, X) -> Prop
+  4927:5 xs: List<X>
+  4928:5 i: Nat
+  4929:5 j: Nat
+  4930:5 a: @(..)
+  4931:5 b: @(..)
+  4932:5 adjacent: @(..)
+  4933:5 inverted: @(..)
+  4934:5 p: List<X> -> Prop
+  4935:5 h: @(..)
+  4936:5 step: @(..)
+  4937:17 zs: List<X>
+  4937:30 u: Nat
+  4937:38 v: Nat
+  4938:21 hu: @(..)
+  4938:44 hv: @(..)
+  4944:52 _x: X
+  4946:38 _y: X
+  4950:32 _x: X
+  4950:63 _y: X
+  4955:5 le: (X, X) -> Prop
+  4956:5 orig: List<X>
+  4957:5 xs: List<X>
+  4958:5 i: Nat
+  4959:5 j: Nat
+  4960:5 a: @(..)
+  4961:5 b: @(..)
+  4962:5 adjacent: @(..)
+  4963:5 inverted: @(..)
+  4964:5 prior: @(..)
+  4969:31 _x: X
+  4969:62 _y: X
+  4972:9 result: List<X>
+  4972:40 _x: X
+  4972:71 _y: X
+  4973:9 expanded: @(..)
+  4974:17 p: List<X> -> Prop
+  4977:29 zs: List<X>
+  4977:42 u: Nat
+  4977:50 v: Nat
+  4978:33 hu: @(..)
+  4978:56 hv: @(..)
+  4984:64 _x: X
+  4986:50 _y: X
+  4997:10 p: List<X> -> Prop
+  4997:13 h: _
+  4997:16 step: @(..)
+  5015:5 le: (X, X) -> Prop
+  5016:5 xs: List<X>
+  5017:5 end: Nat
+  5018:5 hole: Nat
+  5020:13 r: Nat
+  5023:29 br: @(..)
+  5024:29 l: Nat
+  5026:41 bl: @(..)
+  5031:5 le: (X, X) -> Prop
+  5032:5 a: X
+  5033:5 b: X
+  5034:5 x: X
+  5035:5 y: X
+  5036:5 h: @(..)
+  5037:5 u: @(..)
+  5038:5 v: @(..)
+  5046:5 xs: List<X>
+  5047:5 x: X
+  5048:5 j: Nat
+  5049:5 k: Nat
+  5050:5 h: @(..)
+  5051:5 b: @(..)
+  5052:5 a: @(..)
+  5053:5 known: @(..)
+  5055:9 base: @(..)
+  5055:25 f: @(..)
+  5055:75 _f: _
+  5056:9 at_k: @(..)
+  5056:25 f: @(..)
+  5057:24 t: Nat
+  5057:40 f: @(..)
+  5065:5 le: (X, X) -> Prop
+  5066:5 xs: List<X>
+  5067:5 ys: List<X>
+  5068:5 end: Nat
+  5069:5 j: Nat
+  5070:5 p: Nat
+  5071:5 adj: @(..)
+  5072:5 inside: @(..)
+  5073:5 a: @(..)
+  5074:5 b: @(..)
+  5075:5 c: @(..)
+  5076:5 d: @(..)
+  5077:5 after_p: @(..)
+  5078:5 after_j: @(..)
+  5079:5 size: @(..)
+  5080:5 frame: @(..)
+  5081:17 k: Nat
+  5082:21 u: @(..)
+  5083:25 v: @(..)
+  5086:5 pair: @(..)
+  5087:5 prior: @(..)
+  5089:9 before: @(..)
+  5090:17 r: Nat
+  5093:33 br: @(..)
+  5094:33 l: Nat
+  5096:45 bl: @(..)
+  5101:14 q: Prop
+  5105:6 r: Nat
+  5105:9 reach: _
+  5105:16 not_p: _
+  5105:23 br: @(..)
+  5105:27 l: Nat
+  5105:30 lt: _
+  5105:34 bl: @(..)
+  5106:13 y: @(..)
+  5108:17 x: @(..)
+  5120:17 u: @(..)
+  5121:17 x: @(..)
+  5122:17 h: @(..)
+  5135:13 v: @(..)
+  5136:13 y: @(..)
+  5138:17 x: @(..)
+  5139:17 h: @(..)
+  5152:21 x: @(..)
+  5153:21 h: @(..)
+  5165:21 u: @(..)
+  5166:21 x: @(..)
+  5167:21 h: @(..)
+  5186:5 le: (X, X) -> Prop
+  5187:5 xs: List<X>
+  5188:5 end: Nat
+  5189:5 j: Nat
+  5190:5 p: Nat
+  5191:5 adj: @(..)
+  5192:5 inside: @(..)
+  5193:5 a: @(..)
+  5194:5 b: @(..)
+  5195:5 step: @(..)
+  5196:5 transitive: @(..)
+  5196:27 x: X
+  5196:33 y: X
+  5196:39 z: X
+  5197:5 prior: @(..)
+  5199:9 before: @(..)
+  5200:17 r: Nat
+  5203:33 br: @(..)
+  5204:33 l: Nat
+  5206:45 bl: @(..)
+  5211:14 q: Prop
+  5215:6 r: Nat
+  5215:9 reach: _
+  5215:16 _not_end: _
+  5215:26 br: @(..)
+  5215:30 l: Nat
+  5215:33 lt: _
+  5215:37 bl: @(..)
+  5216:13 y: @(..)
+  5218:17 x: @(..)
+  5230:17 h: @(..)
+  5231:17 u: @(..)
+  5249:5 le: (X, X) -> Prop
+  5250:5 xs: List<X>
+  5251:5 i: Nat
+  5252:5 prior: @(..)
+  5254:9 before: @(..)
+  5255:17 r: Nat
+  5258:33 br: @(..)
+  5259:33 l: Nat
+  5261:45 bl: @(..)
+  5266:14 q: Prop
+  5270:6 r: _
+  5270:9 _reach: _
+  5270:17 diff: _
+  5270:23 br: _
+  5270:27 l: _
+  5270:30 lt: _
+  5270:34 bl: _
+  5274:5 le: (X, X) -> Prop
+  5275:5 xs: List<X>
+  5276:5 end: Nat
+  5277:5 j: Nat
+  5278:5 z: @(..)
+  5279:5 prior: @(..)
+  5281:9 before: @(..)
+  5282:17 r: Nat
+  5285:33 br: @(..)
+  5286:33 l: Nat
+  5288:45 bl: @(..)
+  5293:14 q: Prop
+  5297:6 r: _
+  5297:9 reach: _
+  5297:16 _diff: _
+  5297:23 br: _
+  5297:27 l: _
+  5297:30 lt: _
+  5297:34 bl: _
+  5302:5 le: (X, X) -> Prop
+  5303:5 xs: List<X>
+  5304:5 ys: List<X>
+  5305:5 end: Nat
+  5306:5 j: Nat
+  5307:5 p: Nat
+  5308:5 adj: @(..)
+  5309:5 inside: @(..)
+  5310:5 a: @(..)
+  5311:5 b: @(..)
+  5312:5 size: @(..)
+  5313:5 exact: @(..)
+  5313:43 _q: X
+  5313:74 _q: X
+  5314:5 pair: @(..)
+  5315:5 prior: @(..)
+  5317:9 x: X
+  5318:9 y: X
+  5319:9 mid: List<X>
+  5319:30 _q: X
+  5320:9 result: List<X>
+  5320:34 _q: X
+  5321:9 mb: @(..)
+  5322:9 last: @(..)
+  5323:9 c: @(..)
+  5324:9 d: @(..)
+  5325:9 from_j: @(..)
+  5327:9 other: @(..)
+  5328:60 v: X
+  5329:9 apart: @(..)
+  5330:10 _h: _
+  5331:17 _bad: @(..)
+  5334:9 keep: @(..)
+  5335:17 k: Nat
+  5336:21 v: @(..)
+  5342:57 q: X
+  5359:10 k: _
+  5359:13 _u: _
+  5359:17 v: _
+  5359:20 dj: _
+  5359:24 dp: _
+  5365:41 le: (X, X) -> Prop
+  5365:61 xs: List<X>
+  5369:6 r: Nat
+  5369:9 h: @(..)
+  5369:12 _d: _
+  5369:16 br: @(..)
+  5369:20 l: Nat
+  5369:23 _lt: _
+  5369:28 bl: @(..)
+  5379:5 le: (X, X) -> Prop
+  5380:5 xs: List<X>
+  5381:5 i: Nat
+  5382:5 full: @(..)
+  5383:5 done: @(..)
+  5385:13 r: Nat
+  5386:17 br: @(..)
+  5387:21 l: Nat
+  5389:33 bl: @(..)
+  5391:9 before: @(..)
+  5392:17 r: Nat
+  5395:33 br: @(..)
+  5396:33 l: Nat
+  5398:45 bl: @(..)
+  5403:14 q: Prop
+  5406:6 r: _
+  5406:9 br: _
+  5406:13 l: _
+  5406:16 lt: _
+  5406:20 bl: _
+  5409:40 x: T, held by `&`
+  5409:47 y: T, held by `&`
+  5409:58 r: bool
+  5427:5 s: [T], held by `&mut`
+  5428:5 j: usize
+  5429:7 next: usize
+  5434:9 pending: @(..)
+  5436:18 pair: (Snap<T>, Snap<T>)
+  5445:9 perm: @(..)
+  5446:9 stable: @(..)
+  5448:18 pair: (Snap<T>, Snap<T>)
+  5461:18 pair: (Snap<T>, Snap<T>)
+  5474:18 pair: (Snap<T>, Snap<T>)
+  5484:9 prev: usize
+  5485:9 broken: bool
+  5487:13 before: List<Snap<T>>
+  5488:13 a: @(..)
+  5489:13 b: @(..)
+  5490:13 bad: @(..)
+  5496:13 adjacent: @(..)
+  5497:13 pair: @(..)
+  5503:13 inside: @(..)
+  5504:13 moved: @(..)
+  5506:18 pair: (Snap<T>, Snap<T>)
+  5521:13 after: List<Snap<T>>
+  5522:13 changed: @(..)
+  5523:13 exact: @(..)
+  5526:40 _x: Snap<T>
+  5528:22 _y: Snap<T>
+  5531:13 _perm: @(..)
+  5531:40 l: List<Snap<T>>
+  5532:13 _stable: @(..)
+  5535:18 l: List<Snap<T>>
+  5536:22 pair: (Snap<T>, Snap<T>)
+  5545:13 _row: @(..)
+  5547:18 pair: (Snap<T>, Snap<T>)
+  5567:9 aa: @(..)
+  5568:9 bb: @(..)
+  5569:9 next_pair: @(..)
+  5570:9 adjacent: @(..)
+  5571:9 inside: @(..)
+  5572:9 _done: @(..)
+  5574:14 pair: (Snap<T>, Snap<T>)
+  5587:14 x: Snap<T>
+  5587:17 y: Snap<T>
+  5587:20 z: Snap<T>
+  5587:23 h: @(..)
+  5587:26 k: @(..)
+  5599:40 s: [T], held by `&mut`
+  5602:21 j: Nat
+  5604:33 k: Nat
+  5613:18 pair: (Snap<T>, Snap<T>)
+  5623:9 original: List<Snap<T>>
+  5624:13 perm: @(..)
+  5625:13 stable: @(..)
+  5627:14 pair: (Snap<T>, Snap<T>)
+  5636:14 pair: (Snap<T>, Snap<T>)
+  5642:9 n: usize
+  5643:13 i: usize
+  5644:13 size: @(..)
+  5645:13 done: @(..)
+  5647:14 pair: (Snap<T>, Snap<T>)
+  5657:14 pair: (Snap<T>, Snap<T>)
+  5664:17 j: usize
+  5665:17 valid: @(..)
+  5666:17 inside: @(..)
+  5667:17 pending: @(..)
+  5669:18 pair: (Snap<T>, Snap<T>)
+  5679:18 pair: (Snap<T>, Snap<T>)
+  5688:17 next: usize
+  5697:13 complete: @(..)
+  5699:18 pair: (Snap<T>, Snap<T>)
+  5712:9 full: @(..)
+  5713:9 _sorted: @(..)
+  5715:14 pair: (Snap<T>, Snap<T>)
+  5727:55 s: [T], held by `&mut`
+  5727:68 compare: F, held by `&mut`
+  5733:9 original: List<Snap<T>>
+  5734:13 perm: @(..)
+  5735:9 n: usize
+  5736:13 i: usize
+  5737:13 size: @(..)
+  5739:17 j: usize
+  5740:17 valid: @(..)
+  5742:17 prev: usize
+  5743:17 less: bool
+  5748:21 before: List<Snap<T>>
+  5749:21 a: @(..)
+  5750:21 b: @(..)
+  5752:21 after: List<Snap<T>>
+  5753:21 changed: @(..)
+  5754:21 exact: @(..)
+  5757:48 _x: Snap<T>
+  5759:30 _y: Snap<T>
+  5762:43 l: List<Snap<T>>
+  5779:21 self: ByKey<T, K, F>, held by `&mut`
+  5779:27 x: T, held by `&`
+  5779:34 y: T, held by `&`
+  5780:13 a: K
+  5781:13 b: K
+  5787:5 s: [T], held by `&mut`
+  5788:5 key: F
+  5795:13 order: ByKey<T, K, F>
+  5801:49 s: [T], held by `&mut`
+  5804:21 j: Nat
+  5806:33 k: Nat
+  5818:64 s: [T], held by `&mut`
+  5818:77 compare: F, held by `&mut`
+  5828:5 s: [T], held by `&mut`
+  5829:5 key: F
+  5836:13 order: ByKey<T, K, F>
+  5843:5 le: (X, X) -> Prop
+  5844:5 xs: List<X>
+  5845:5 i: Nat
+  5846:5 hi: @(..)
+  5847:5 size: @(..)
+  5848:5 order: @(..)
+  5849:17 j: Nat
+  5850:21 hj: @(..)
+  5851:25 k: Nat
+  5853:37 hk: @(..)
+  5857:13 k: Nat
+  5858:17 hk: @(..)
+  5861:6 k: Nat
+  5861:9 hk: @(..)
+  5862:13 lt: @(..)
+  5863:13 fits: @(..)
+  5864:13 eq: @(..)
+  5866:25 y: X
+  5871:5 le: (X, X) -> Prop
+  5872:5 xs: List<X>
+  5873:5 i: Nat
+  5874:5 n: Nat
+  5875:5 hi: @(..)
+  5876:5 size: @(..)
+  5877:5 right: @(..)
+  5878:5 order: @(..)
+  5879:17 j: Nat
+  5880:21 hj: @(..)
+  5881:25 k: Nat
+  5883:37 hk: @(..)
+  5887:13 k: Nat
+  5888:17 hk: @(..)
+  5891:6 k: Nat
+  5891:14 hk: @(..)
+  5892:13 lt: @(..)
+  5893:13 fits: @(..)
+  5894:13 lim: @(..)
+  5895:13 full: @(..)
+  5896:13 h: @(..)
+  5897:13 e: @(..)
+  5902:13 f: @(..)
+  5906:14 y: X
+  5913:5 xs: List<X>
+  5914:5 i: Nat
+  5915:5 count: Nat
+  5916:5 a: List<X>
+  5917:5 x: X
+  5918:5 b: List<X>
+  5923:73 _old: X
+  5932:5 n: Nat
+  5933:5 ys: List<X>
+  5934:5 zs: List<X>
+  5935:5 same: @(..)
+  5936:5 i: Nat
+  5937:5 m: Nat
+  5938:5 pos: @(..)
+  5939:5 eq: @(..)
+  5940:5 a: List<X>
+  5941:5 x: X
+  5942:5 b: List<X>
+  5947:73 _old: X
+  5960:55 s: [T], held by `&mut`
+  5960:68 i: usize
+  5961:5 a: [T]
+  5962:5 x: T
+  5963:5 b: [T]
+  5975:19 k: Nat
+  5976:19 k: Nat
+  5991:9 n: usize
+  5992:9 bound: @(..)
+  5993:9 old: List<Snap<T>>
+  5995:9 sorted: List<Snap<T>>
+  5996:9 size: @(..)
+  5997:9 len: @(..)
+  5998:9 h: @(..)
+  5999:9 perm: @(..)
+  6000:9 left_len: @(..)
+  6001:9 fit: @(..)
+  6002:9 fits: @(..)
+  6003:9 right_len: @(..)
+  6004:9 _apart: @(..)
+  6005:9 eq: @(..)
+  6010:9 order: @(..)
+  6011:17 j: Nat
+  6012:21 hj: @(..)
+  6013:25 k: Nat
+  6015:37 hk: @(..)
+  6021:9 count: usize
+  6022:9 pos: @(..)
+  6023:9 diff: @(..)
+  6028:29 ys: List<Snap<T>>
+  6030:18 pair: (Snap<T>, Snap<T>)
+  6041:18 pair: (Snap<T>, Snap<T>)
+  6054:14 a: Snap<[T]>
+  6054:28 x: Snap<T>
+  6054:40 b: Snap<[T]>
+  6075:5 s: [T], held by `&mut`
+  6076:5 i: usize
+  6077:5 cmp: F
+  6078:7 a: [T]
+  6078:20 x: T
+  6078:31 b: [T]
+  6103:9 n: usize
+  6104:9 bound: @(..)
+  6105:9 old: List<Snap<T>>
+  6106:13 compare: F
+  6108:9 sorted: List<Snap<T>>
+  6109:9 size: @(..)
+  6110:9 len: @(..)
+  6111:9 h: @(..)
+  6112:9 perm: @(..)
+  6113:9 left_len: @(..)
+  6114:9 fit: @(..)
+  6115:9 fits: @(..)
+  6116:9 right_len: @(..)
+  6117:9 _apart: @(..)
+  6118:9 eq: @(..)
+  6123:9 count: usize
+  6124:9 pos: @(..)
+  6125:9 diff: @(..)
+  6130:29 ys: List<Snap<T>>
+  6132:14 a: Snap<[T]>
+  6132:28 x: Snap<T>
+  6132:40 b: Snap<[T]>
+  6153:5 s: [T], held by `&mut`
+  6154:5 i: usize
+  6155:5 key: F
+  6156:7 a: [T]
+  6156:20 x: T
+  6156:31 b: [T]
+  6181:9 order: ByKey<T, K, F>
 std/slice/sort.prvb:
   45:21 a: Nat
   45:29 b: Nat
