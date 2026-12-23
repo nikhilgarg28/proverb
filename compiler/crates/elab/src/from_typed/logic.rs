@@ -17,6 +17,7 @@
 //! `Prop` are both `Eq`; `!p` is `p -> False`; `p ==> q` is `p -> q`;
 //! `p <==> q` is `(p -> q) && (q -> p)`; `forall x: A. p` is `(x: A) -> p`.
 
+use super::props::{Recursion, Smaller};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
@@ -116,6 +117,12 @@ pub(super) struct Scope<'s> {
     /// the position of the binder in `binders` and the value over the
     /// binders before it, as [`Self::evaluated`] reads them.
     let_values: Vec<(usize, c::TmTree)>,
+    /// In a lemma that recurses on a proof (`logic.fn.total.prop`), the
+    /// recursion and the smaller names in scope, the innermost last.
+    recursion: Option<Recursion>,
+    smaller: Vec<Smaller>,
+    /// The first recursive call met that is on nothing smaller.
+    not_smaller: Option<t::NodeId>,
     /// The proofs in scope bound with no name (`prove(P);` as a
     /// statement): the position of the binder in `binders` and the
     /// proposition over the binders before it, which a `rewrite` moves as
@@ -420,6 +427,9 @@ impl<'s> Scope<'s> {
             stated: &[],
             inferred: vec![],
             rewrites: vec![],
+            recursion: None,
+            smaller: vec![],
+            not_smaller: None,
         }
     }
 
@@ -431,8 +441,20 @@ impl<'s> Scope<'s> {
         }
     }
 
+    /// The type of local `x` where no written type says it: its binder's,
+    /// or what a `rewrite` has since made of it.
+    fn known_type(&self, x: t::LocalId) -> Option<c::TmTree> {
+        let (_, depth, ty) = self.inferred.iter().rev().find(|(y, ..)| *y == x)?;
+        let newer = self.rewritten.iter().rev().find(|(y, ..)| *y == x);
+        let (depth, ty) = match newer {
+            Some((_, d, p)) if d > depth => (d, p),
+            _ => (depth, ty),
+        };
+        Some(super::holes::shift(ty, (self.binders.len() - depth) as u32))
+    }
+
     /// The binder of local `x` where a term stands.
-    fn local_at(&self, x: t::LocalId) -> Option<c::TmTree> {
+    pub(super) fn local_at(&self, x: t::LocalId) -> Option<c::TmTree> {
         let i = self.binders.iter().rev().position(|b| *b == Some(x));
         // An arm's constructor stands for the variable it refines, unless
         // a binder of the arm shadows it.
@@ -455,6 +477,72 @@ impl<'s> Scope<'s> {
     /// Whether `x` is a tuple's component bound here: a snapshot.
     fn is_component(&self, x: t::LocalId) -> bool {
         self.components.contains(&x) && self.binders.contains(&Some(x))
+    }
+
+    /// What the next term lowered proves.
+    pub(super) fn set_goal(&mut self, goal: c::TmTree) {
+        self.goal = Some(goal);
+    }
+
+    /// `f` under the binders `xs`.
+    pub(super) fn under_each<T>(
+        &mut self,
+        xs: &[Option<t::LocalId>],
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<T> {
+        let base = self.binders.len();
+        self.binders.extend_from_slice(xs);
+        let outer = std::mem::take(&mut self.openings);
+        let r = f(self);
+        self.openings = outer;
+        self.binders.truncate(base);
+        r
+    }
+
+    /// Stand under one more binder, of type `ty`, that `x` names. What it
+    /// names proves is the binder's type, as no written type says it.
+    /// [`Self::reset`] takes it off.
+    pub(super) fn push_named(&mut self, x: Option<t::LocalId>, ty: &c::TmTree) {
+        if let Some(x) = x {
+            self.inferred.push((x, self.binders.len(), ty.clone()));
+        }
+        self.binders.push(x);
+    }
+
+    /// How many types and smaller names are in scope, for [`Self::reset`].
+    pub(super) fn marks(&self) -> (usize, usize) {
+        (self.inferred.len(), self.smaller.len())
+    }
+
+    /// Back to `base` binders and the marks taken there.
+    pub(super) fn reset(&mut self, base: usize, (inferred, smaller): (usize, usize)) {
+        self.binders.truncate(base);
+        self.inferred.truncate(inferred);
+        self.smaller.truncate(smaller);
+    }
+
+    pub(super) fn push_smaller(&mut self, m: Smaller) {
+        self.smaller.push(m);
+    }
+
+    pub(super) fn smaller_named(&self, x: t::LocalId) -> Option<&Smaller> {
+        self.smaller.iter().rev().find(|m| m.is(x))
+    }
+
+    /// Whether a `rewrite` below the binder `position` changed what `x`
+    /// proves.
+    pub(super) fn rewritten_since(&self, x: t::LocalId, position: usize) -> bool {
+        self.rewritten
+            .iter()
+            .any(|(y, depth, _)| *y == x && *depth > position)
+    }
+
+    pub(super) fn recursion(&self) -> Option<&Recursion> {
+        self.recursion.as_ref()
+    }
+
+    pub(super) fn set_recursion(&mut self, r: Option<Recursion>) {
+        self.recursion = r;
     }
 
     /// Remember where `value`, a proof written for the stated `prop`, comes
@@ -486,7 +574,11 @@ impl<'s> Scope<'s> {
         self.binders.truncate(n);
     }
 
-    fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(super) fn under<T>(
+        &mut self,
+        b: Option<t::LocalId>,
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<T> {
         self.binders.push(b);
         let outer = std::mem::take(&mut self.openings);
         let r = f(self);
@@ -609,7 +701,7 @@ pub(super) fn named_local(a: &t::Expr) -> Option<t::LocalId> {
 }
 
 /// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
-fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
+pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     let motive = c::TmTree::Lam {
         domain: Box::new(t_::c("Bool", &[])),
         body: Box::new(t_::c("Bool", &[])),
@@ -688,6 +780,31 @@ pub(super) fn quotient_gives(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::Tm
 /// at a numeral, whose `1 <= m` the kernel decides by computing.
 pub(super) fn quotient_gives_positive(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::TmTree); 2] {
     quotient_facts(a, m, true)
+}
+
+/// What the run-time `a / m` or `a % m` gives, `nonzero` a proof of `m !=
+/// 0`: `a / m <= a` or `a % m < m`, as its proposition and proof. A program
+/// has many divisions, so both are built in the store, where the operands
+/// are shared.
+pub(super) fn quotient_result(
+    st: &mut proverb_store::terms::Store,
+    op: c::ArithOp,
+    a: c::Tm,
+    m: c::Tm,
+    nonzero: c::Tm,
+) -> (c::Tm, c::Tm) {
+    use c::terms::mk;
+    let div = op == c::ArithOp::Div;
+    let lemma = mk::c(st, if div { "Nat.div_le" } else { "Nat.mod_lt" }, &[]);
+    let proof = mk::apps(st, lemma, [a, m]);
+    if div {
+        let quotient = k::nat_op(st, "Nat.div", a, m);
+        return (k::nat_le(st, quotient, a), proof);
+    }
+    let positive = mk::c(st, "Nat.pos_of_ne_zero'", &[]);
+    let positive = mk::apps(st, positive, [m, nonzero]);
+    let rest = k::nat_op(st, "Nat.mod", a, m);
+    (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
 }
 
 fn quotient_facts(a: &c::TmTree, m: &c::TmTree, positive: bool) -> [(c::TmTree, c::TmTree); 2] {
@@ -1040,6 +1157,15 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::TmTree> {
         let proves = matches!(self.d.ty(e.ty), t::Ty::Proof(_));
+        if matches!(self.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let proof = self.term(scrutinee, s)?;
+            if let Some(prop) = self.taken_apart(scrutinee, &proof, s)? {
+                return self.match_arms(e, scrutinee, proof, &prop, arms, goal, s);
+            }
+            if !arms.is_empty() {
+                return unsupported(e.node, "a `match` on a proof of this proposition");
+            }
+        }
         // `match p {}` on a proof of `False`: what is due here, from it
         if arms.is_empty() && matches!(self.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
             let proof = self.term(scrutinee, s)?;
@@ -1477,6 +1603,84 @@ impl Types<'_> {
         ))
     }
 
+    /// A `match` on `proof`, a proof of the declared proposition `prop`
+    /// (`logic.prop.match`).
+    #[allow(clippy::too_many_arguments)]
+    fn match_arms(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        proof: c::TmTree,
+        prop: &c::TmTree,
+        arms: &[t::Arm],
+        goal: Option<c::TmTree>,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        for a in arms {
+            if a.guard.is_some() || a.name.is_some() {
+                return unsupported(a.pat.node, "a guard or a name on an arm that takes a proof");
+            }
+        }
+        let proves = matches!(self.d.ty(e.ty), t::Ty::Proof(_) | t::Ty::Never);
+        let is_false = t_::c("False", &[]);
+        let due = match goal {
+            Some(g) if proves && !s.goal_is_type => g,
+            // no way to prove it: a value due here follows from `False`
+            _ if arms.is_empty() => is_false.clone(),
+            _ => {
+                return unsupported(
+                    e.node,
+                    "a proof by `match` whose proposition is not known here",
+                );
+            }
+        };
+        let chosen = |name: &str| {
+            arms.iter().find(|a| match &a.pat.kind {
+                t::PatKind::Proof { arm, .. } => arm == name,
+                t::PatKind::Wild | t::PatKind::Bind { sub: None, .. } => true,
+                _ => false,
+            })
+        };
+        let value = self.match_proof(
+            e.node,
+            scrutinee,
+            proof,
+            prop,
+            &due,
+            &mut |name| chosen(name).map(|a| &a.pat),
+            &mut |name, due, s| {
+                let arm = chosen(name).expect("an arm with a pattern");
+                self.proof_of(&arm.body, due, s)
+            },
+            s,
+        )?;
+        if due != is_false || proves {
+            return Ok(value);
+        }
+        let ty = self.logical_type(e.node, e.ty)?;
+        Ok(t_::apps(t_::c("False.elim", &[1]), [ty, value]))
+    }
+
+    /// `e`, a proof due at `goal`.
+    fn proof_of(&self, e: &t::Expr, goal: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+        self.logic_stmts(&[], e, Some(&goal), s)
+    }
+
+    /// Whether `e` is a `Nat`.
+    pub(super) fn is_nat(&self, e: &t::Expr) -> R<bool> {
+        Ok(self.sort(e.node, e.ty)? == Sort::Nat)
+    }
+
+    /// The proposition the type of the proof `e` states.
+    pub(super) fn stated_proposition(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        match self.d.ty(e.ty) {
+            t::Ty::Proof(p) if !matches!(self.d.term(*p).kind, t::ExprKind::Hole) => {
+                self.stated_or_term(*p, s)
+            }
+            _ => unsupported(e.node, "a proof built where its proposition is not known"),
+        }
+    }
+
     /// `matches!(e, p if g)` in logic (`logic.matches`): the proposition
     /// that `e`'s model has the shape `p` and `g` holds, `p`'s bindings
     /// naming its parts. `e` is bound once; each constructor pattern is its
@@ -1697,7 +1901,7 @@ impl Types<'_> {
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } => {
+            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Proof { .. } => {
                 unsupported(p.node, "this pattern in `matches!` in logic")
             }
         }
@@ -2226,6 +2430,7 @@ impl Types<'_> {
             t::DeclKind::Impl(i) => &i.type_params,
             t::DeclKind::Struct(s) => &s.type_params,
             t::DeclKind::Enum(e) => &e.type_params,
+            t::DeclKind::Prop(p) => &p.type_params,
             _ => &[],
         }
     }
@@ -2855,6 +3060,7 @@ impl Types<'_> {
             params: params.len() as u32,
             r#type: over_params(sort1()),
             ctors,
+            after: None,
         })
     }
 }
@@ -3109,6 +3315,13 @@ impl Types<'_> {
             K::Local(x) if s.is_component(*x) && !self.logical_value(e.ty) => self.model(e, s),
             K::Local(x) => {
                 if let Some(v) = s.local_at(*x) {
+                    if let Some(due) = goal.as_ref().and_then(|g| self.declared(g))
+                        && let Ok(known) = self.proof_type(e, &v, s)
+                        && let Some(found) = self.declared(&known)
+                        && found != due
+                    {
+                        return Err(self.other_proposition(e.node, found, due));
+                    }
                     return Ok(v);
                 }
                 if s.logical.contains(x) {
@@ -3135,7 +3348,13 @@ impl Types<'_> {
                 binders,
                 body,
             } => self.forall(binders, body, s),
-            K::Quant { .. } => unsupported(e.node, "an existential proposition"),
+            K::Quant { binders, body, .. } => self.exists(e.node, binders, body, s),
+            K::PropBuild {
+                prop,
+                arm,
+                witnesses,
+                proofs,
+            } => self.build_proof(e, *prop, arm, witnesses, proofs, goal, s),
             K::FnItem(callee) if matches!(self.d.ty(e.ty), t::Ty::Arrow { .. }) => {
                 let path = self.d.path_of(callee.item);
                 let args = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
@@ -3181,14 +3400,7 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Unfold { call } => self.unfold(call, s),
-            // an opaque proposition at its arguments (`logic.prop.opaque`)
-            K::PropApp { prop, args } => {
-                let mut f = t_::c(self.d.path_of(*prop), &[]);
-                for a in args {
-                    f = t_::app(f, self.term(a, s)?);
-                }
-                Ok(f)
-            }
+            K::PropApp { prop, types, args } => self.prop_app(e.node, *prop, types, args, s),
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
@@ -3469,7 +3681,13 @@ impl Types<'_> {
             // (`logic.prop.forall`, `logic.hole`)
             let mut t = match &a.kind {
                 t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
-                _ => self.term(a, s)?,
+                _ => {
+                    // a proof written as a function proves the premise
+                    if matches!(self.d.ty(a.ty), t::Ty::Proof(_)) {
+                        s.goal = Some(super::search::beta_head((*domain).clone()));
+                    }
+                    self.term(a, s)?
+                }
             };
             if *domain == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                 t = t_::int_of_nat(t);
@@ -3494,13 +3712,12 @@ impl Types<'_> {
             },
             _ => return None,
         };
-        let (_, depth, ty) = s.inferred.iter().rev().find(|(x, ..)| *x == l)?;
-        Some(super::holes::shift(ty, (s.binders.len() - depth) as u32))
+        s.known_type(l)
     }
 
     /// The proposition `p` of a proof's type: the one its name was bound
     /// with where it was written, else `p` read where it stands.
-    fn stated_or_term(&self, p: t::TermId, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn stated_or_term(&self, p: t::TermId, s: &mut Scope) -> R<c::TmTree> {
         match s.stated.iter().find(|(q, _)| *q == p) {
             Some((_, prop)) => Ok(super::holes::shift(prop, s.binders.len() as u32)),
             None => self.term(self.d.term(p), s),
@@ -3516,7 +3733,25 @@ impl Types<'_> {
         if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
             return self.stated_or_term(*p, s);
         }
+        if let Some(prop) = self.inferred_type(e, s) {
+            return Ok(prop);
+        }
         match &e.kind {
+            // The recursion on a proof has no hypothesis to read the call
+            // back from.
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            } if s.recursion().is_some()
+                && s.this
+                    .as_ref()
+                    .is_some_and(|this| this.path == self.d.path_of(callee.item)) =>
+            {
+                let vals = self.recursion_values(e, args, needs, s)?;
+                let this = s.this.as_ref().expect("in a logic fn");
+                Ok(rebase(&this.ret, this.locals.len(), &vals))
+            }
             t::ExprKind::Call { callee, .. } => {
                 let path = self.d.path_of(callee.item);
                 match &s.this {
@@ -3657,6 +3892,30 @@ impl Types<'_> {
                 if !self.env.unreachable_fns.contains(self.d.path_of(callee.item)))
     }
 
+    /// A proof of `due` left to the search, compared along the rewrites in
+    /// force (`logic.rewrite.compare`).
+    pub(super) fn found_at(&self, node: t::NodeId, due: &c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+        let goal = self.rewritten(node, due.clone(), s)?;
+        let found = self.hole(node, goal, "", s)?;
+        self.along_rewrites(node, found, None, due, s)
+    }
+
+    /// The written proof `e`, whose term is `value`, as one of `due`,
+    /// compared along the rewrites in force.
+    pub(super) fn written_at(
+        &self,
+        e: &t::Expr,
+        value: c::TmTree,
+        due: &c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let actual = match !s.rewrites.is_empty() && self.lemma_call(e) {
+            true => Some(self.proof_type(e, &value, s)?),
+            false => None,
+        };
+        self.along_rewrites(e.node, value, actual.as_ref(), due, s)
+    }
+
     /// `value`, a proof of `actual`, as a proof of `due`, the two compared
     /// along the rewrites in force (`logic.rewrite.compare`): moved forward
     /// along each rewrite whose left side `actual` mentions, then back
@@ -3741,11 +4000,38 @@ impl Types<'_> {
     /// A proof of `goal` for the search to find where it stands, in a
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
-    fn hole(&self, node: t::NodeId, goal: c::TmTree, callee: &str, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn hole(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
             return Ok(proof);
         }
         self.proof_request(node, goal, callee, None, s)
+    }
+
+    /// The id of a new hole at `node`.
+    pub(super) fn fresh_hole(&self, node: t::NodeId, s: &mut Scope) -> R<u32> {
+        let Some(holes) = &mut s.holes else {
+            let Some(id) = s.next_id else {
+                return unsupported(node, "a proof left to find here");
+            };
+            s.next_id = Some(id + 1);
+            return Ok(super::holes::request(id, None));
+        };
+        if holes.len() >= super::holes::LIMIT as usize {
+            return unsupported(node, "too many proof slots in one declaration");
+        }
+        let id = super::holes::request(holes.len() as u32, None);
+        holes.push(super::holes::Hole {
+            id,
+            node,
+            callee: String::new(),
+        });
+        Ok(id)
     }
 
     fn proof_request(
@@ -4577,7 +4863,7 @@ impl Types<'_> {
         // A quantified value already has a checked carrier, even when
         // the body ignores it. Never replace that type with the goal's.
         // A parameter nothing types has the binder's type.
-        if matches!(self.d.ty(*ty), t::Ty::Infer) {
+        if matches!(self.d.ty(*ty), t::Ty::Infer | t::Ty::Proof(_)) {
             s.inferred.push((*x, s.binders.len(), (*domain).clone()));
             let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s));
             s.inferred.pop();
@@ -4586,42 +4872,39 @@ impl Types<'_> {
                 body: Box::new(inner?),
             });
         }
-        if !matches!(self.d.ty(*ty), t::Ty::Proof(_)) {
-            let at = self.d_fn_local(node, *x)?.node;
-            let actual = self.logical_type(at, *ty)?;
-            if actual != *domain {
-                let help = match (&*domain, &actual) {
-                    (
-                        c::TmTree::Const { name: expected, .. },
-                        c::TmTree::Const { name: found, .. },
-                    ) if expected != found => {
-                        let spelling = |name: &str| match name {
-                            "Bool" => "bool".to_string(),
-                            other => other.to_string(),
-                        };
-                        format!(
-                            "The proposition binds a value of type `{}`, but this parameter has type `{}`. Use the type in the proposition.",
-                            spelling(expected),
-                            spelling(found)
-                        )
-                    }
-                    _ => "Use the same parameter type as in the proposition being proved.".into(),
-                };
-                return Err(super::Unsupported {
-                    node: at,
-                    file: None,
-                    construct: "a mismatched proof parameter".into(),
-                    diagnostic: Some(super::SourceError {
-                        file: self.d.file,
-                        code: proverb_types::codes::MISMATCH.0,
-                        message: super::SourceMessage::Plain(
-                            "this parameter's type does not match the proposition",
-                        ),
-                        help,
-                    }),
-                    internal: false,
-                });
-            }
+        let at = self.d_fn_local(node, *x)?.node;
+        let actual = self.logical_type(at, *ty)?;
+        if actual != *domain {
+            let help = match (&*domain, &actual) {
+                (c::TmTree::Const { name: expected, .. }, c::TmTree::Const { name: found, .. })
+                    if expected != found =>
+                {
+                    let spelling = |name: &str| match name {
+                        "Bool" => "bool".to_string(),
+                        other => other.to_string(),
+                    };
+                    format!(
+                        "The proposition binds a value of type `{}`, but this parameter has type `{}`. Use the type in the proposition.",
+                        spelling(expected),
+                        spelling(found)
+                    )
+                }
+                _ => "Use the same parameter type as in the proposition being proved.".into(),
+            };
+            return Err(super::Unsupported {
+                node: at,
+                file: None,
+                construct: "a mismatched proof parameter".into(),
+                diagnostic: Some(super::SourceError {
+                    file: self.d.file,
+                    code: proverb_types::codes::MISMATCH.0,
+                    message: super::SourceMessage::Plain(
+                        "this parameter's type does not match the proposition",
+                    ),
+                    help,
+                }),
+                internal: false,
+            });
         }
         let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s))?;
         Ok(c::TmTree::Lam {
@@ -5487,6 +5770,18 @@ impl Types<'_> {
         if let Some(measure) = this.fuel.clone() {
             return self.fuel_call(e, args, needs, measure, s);
         }
+        if let Some(r) = s.recursion() {
+            let (locals, logical) = (this.locals.clone(), this.logical);
+            let smaller = r.param() - logical;
+            let vals = self.recursion_values(e, args, needs, s)?;
+            return match self.call_on_smaller(&args[smaller], &vals, &locals, s) {
+                Some(result) => result,
+                None => {
+                    s.not_smaller.get_or_insert(e.node);
+                    unsupported(e.node, "a recursive call that is not structural")
+                }
+            };
+        }
         let same = |j: usize| named_local(&args[j]) == Some(params[j]);
         let at_field = |h: &&Hypothesis| {
             named_local(&args[h.param]) == Some(h.field)
@@ -5512,6 +5807,7 @@ impl Types<'_> {
             ..
         }) = at_fields.find(means_the_call)
         else {
+            s.not_smaller.get_or_insert(e.node);
             return unsupported(e.node, otherwise);
         };
         let ih = c::TmTree::Bound {
@@ -5520,6 +5816,27 @@ impl Types<'_> {
         if !general {
             return Ok(ih);
         }
+        let (locals, logical) = {
+            let this = s.this.as_ref().expect("in a logic fn");
+            (this.locals.clone(), this.logical)
+        };
+        let vals = self.recursion_values(e, args, needs, s)?;
+        // The hypothesis takes the generalized binders in order.
+        let p_local = params[p];
+        let taken = (logical..locals.len())
+            .filter(|&j| locals[j] != p_local)
+            .map(|j| vals[j].clone());
+        Ok(t_::apps(ih, taken))
+    }
+
+    /// Each of the fn's binders at a recursive call of it.
+    fn recursion_values(
+        &self,
+        e: &t::Expr,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
         let (locals, domains, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
             (this.locals.clone(), this.domains.clone(), this.logical)
@@ -5560,12 +5877,7 @@ impl Types<'_> {
         if vals.len() != locals.len() {
             return unsupported(e.node, "a recursive call with this many proofs");
         }
-        // The hypothesis takes the generalized binders in order.
-        let p_local = params[p];
-        let taken = (logical..locals.len())
-            .filter(|&j| locals[j] != p_local)
-            .map(|j| vals[j].clone());
-        Ok(t_::apps(ih, taken))
+        Ok(vals)
     }
 
     /// A recursive call of a fn with a measure: the recursion applied to
@@ -5876,6 +6188,40 @@ impl Types<'_> {
                 body: Box::new(body),
             });
         }
+        // `let P::Arm(w) @ h = e;`: the rest under that arm
+        // (`logic.prop.match`)
+        if let t::Stmt::Let {
+            pat,
+            init: Some(e),
+            els: None,
+            ..
+        } = first
+            && matches!(pat.kind, t::PatKind::Proof { .. })
+        {
+            let Some(goal) = expect else {
+                return unsupported(
+                    pat.node,
+                    "a proof taken apart where what is to be proved is not known",
+                );
+            };
+            s.goal = None;
+            let proof = self.term(e, s)?;
+            let Some(prop) = self.taken_apart(e, &proof, s)? else {
+                return unsupported(pat.node, "a `let` on a proof of this proposition");
+            };
+            return self.match_proof(
+                pat.node,
+                e,
+                proof,
+                &prop,
+                goal,
+                &mut |name| {
+                    matches!(&pat.kind, t::PatKind::Proof { arm, .. } if arm == name).then_some(pat)
+                },
+                &mut |_, due, s| self.logic_stmts(rest, tail, Some(&due), s),
+                s,
+            );
+        }
         let t::Stmt::Let {
             pat:
                 t::Pat {
@@ -6082,7 +6428,10 @@ impl Types<'_> {
                     match s.rewritten.iter().rev().find(|(l, ..)| *l == x) {
                         // already rewritten: its proposition at the depth it was bound
                         Some((_, depth, p)) => super::holes::shift(p, n - *depth as u32),
-                        None => self.term(self.d.term(prop), s)?,
+                        None => match s.known_type(x) {
+                            Some(p) => p,
+                            None => self.term(self.d.term(prop), s)?,
+                        },
                     }
                 }
                 _ => continue,
@@ -6410,18 +6759,44 @@ impl Types<'_> {
                 let under = u32::from(measure.is_some());
                 let expect = (proof || never).then(|| super::holes::shift(&ret, under));
                 scope.goal_is_type = never && !proof;
-                let lower_body = |s: &mut Scope| {
+                let lower_body = |expect: Option<&c::TmTree>, s: &mut Scope| {
                     s.openings
                         .extend(return_openings.iter().map(|o| o.shift(under)));
                     match &b.tail {
-                        Some(tail) => self.logic_stmts(&b.stmts, tail, expect.as_ref(), s),
+                        Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
                         None => self.logic_block(b, s),
                     }
                 };
-                let mut body = self.under_all(&locals, &mut scope, |s| match measure {
-                    Some(_) => s.under(None, lower_body),
-                    None => lower_body(s),
-                })?;
+                let lowered = self.under_all(&locals, &mut scope, |s| match measure {
+                    Some(_) => s.under(None, |s| lower_body(expect.as_ref(), s)),
+                    None => lower_body(expect.as_ref(), s),
+                });
+                // A lemma whose recursive call is on nothing smaller among
+                // its values may recurse on a proof it takes
+                // (`logic.fn.total.prop`).
+                let mut body = match (lowered, scope.not_smaller) {
+                    (Err(_), Some(call)) if lemma && measure.is_none() => {
+                        let on = self.proof_parameters(&domains);
+                        let again = |p: usize| {
+                            let mut s = new_scope();
+                            s.this = scope.this.take();
+                            s.holes = Some(vec![]);
+                            let body = self.recurse_on_proof(
+                                p,
+                                &locals,
+                                &domains,
+                                &ret,
+                                &mut s,
+                                &mut |due, s| lower_body(Some(&due), s),
+                            );
+                            let not_smaller = s.not_smaller;
+                            scope = s;
+                            Ok((body, not_smaller))
+                        };
+                        self.first_recursion(call, &on, &locals, again)?
+                    }
+                    (lowered, _) => lowered?,
+                };
                 // A `Nat` body of a fn returning `Int` is that `Int`.
                 let body_ty = b.tail.as_ref().map(|t| t.ty).unwrap_or(b.ty);
                 if self.sort(node, f.ret).ok() == Some(Sort::Int)
@@ -6508,6 +6883,10 @@ impl Types<'_> {
                 internal: false,
             });
         }
+        let mut parameters: Vec<String> = binders.into_iter().map(|(x, _)| x).collect();
+        for x in &locals {
+            parameters.push(self.d_fn_local(node, *x)?.name);
+        }
         Ok(super::LogicDef {
             proof_sites,
             adapter,
@@ -6521,7 +6900,7 @@ impl Types<'_> {
                     .env
                     .source_logic
                     .contains_key(self.d.path_of(self.d.path)),
-            arity: binders.len() + domains.len(),
+            parameters,
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
                 0
@@ -6533,7 +6912,48 @@ impl Types<'_> {
         })
     }
 
-    fn under_all<T>(
+    /// The body of a lemma that recurses on a proof, by the first of its
+    /// parameters `on` that every recursive call is smaller at, each tried
+    /// by `lower`.
+    fn first_recursion(
+        &self,
+        call: t::NodeId,
+        on: &[usize],
+        locals: &[t::LocalId],
+        mut lower: impl FnMut(usize) -> R<(R<c::TmTree>, Option<t::NodeId>)>,
+    ) -> R<c::TmTree> {
+        let mut not_smaller = None;
+        for &p in on {
+            match lower(p)? {
+                (Err(_), Some(node)) => {
+                    not_smaller.get_or_insert((p, node));
+                }
+                (body, _) => return body,
+            }
+        }
+        let Some((p, node)) = not_smaller else {
+            return unsupported(call, "a recursive call that is not structural");
+        };
+        let name = self.d_fn_local(node, locals[p])?.name;
+        Err(super::Unsupported {
+            node,
+            file: None,
+            construct: "a recursive call that is not structural".into(),
+            diagnostic: Some(super::SourceError {
+                file: self.d.file,
+                code: crate::codes::PROOF_NOT_FOUND.0,
+                message: super::SourceMessage::Text(
+                    format!("this recursive call is not on a smaller part of `{name}`").into(),
+                ),
+                help: format!(
+                    "Take `{name}` apart with a `match`, name the proof of the part that states the same proposition, and pass that name."
+                ),
+            }),
+            internal: false,
+        })
+    }
+
+    pub(super) fn under_all<T>(
         &self,
         xs: &[t::LocalId],
         s: &mut Scope,
@@ -6565,9 +6985,13 @@ impl Types<'_> {
         Ok(t)
     }
 
-    fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
+    pub(super) fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => match f.locals.get(x.0 as usize) {
+                Some(l) => Ok(l.clone()),
+                None => unsupported(node, "a binder this declaration does not declare"),
+            },
+            t::DeclKind::Prop(p) => match p.locals.get(x.0 as usize) {
                 Some(l) => Ok(l.clone()),
                 None => unsupported(node, "a binder this declaration does not declare"),
             },
