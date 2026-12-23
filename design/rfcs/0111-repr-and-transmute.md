@@ -171,21 +171,23 @@ picks, `int` on most and one byte on some.
 
 ### Which bytes are values (`bytes.class`)
 
-Three traits of `foundation::mem` say how a type's values relate to its
-bytes. They have the names and the meaning of Rust's `zerocopy`.
+Three classes of `foundation::mem`, derived by the compiler as `Copy` is, say how
+a type's values relate to its bytes. They have the names and the meaning of
+the traits of Rust's `zerocopy`.
 
-| Trait | Promise | Holds for |
+| Class | Promise | Holds for |
 |---|---|---|
 | `IntoBytes` | every byte of every value is data | integers, floats, `bool`, `char`, tag-only enums |
 | `TryFromBytes` | which bytes are values is known | the types above, and enums with a `repr` |
 | `FromBytes` | every run of bytes of the right length is a value | integers and floats |
 
-An array has each trait its element has. A struct or an enum has one only
+An array has each class its element has. A struct or an enum has one only
 when its declaration derives it. The compiler checks the derive, and no
 implementation can be written by hand:
 
 - the type has a `repr`, or is an `extern struct`;
-- each field with bytes has the trait;
+- each field has the class, also one with no bytes: a private `struct Token {}`
+  that only its module makes must not come out of nothing;
 - there is no logical field, no `Drop`, and the type is not `!Discard`;
 - for `IntoBytes`, there is no padding on the target, and an enum has no
   payload.
@@ -207,18 +209,18 @@ declarations that take a `File` rely on that not happening.
 
 ### What proofs know (`bytes.value`)
 
-Each trait has logical members, which the derive defines:
+Each class has logical members, which the type fixes:
 
 ```proverb
 pub trait IntoBytes {
-    logic fn bytes(x: Snap<Self>) -> List<u8>;             // first byte first
+    logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;             // first byte first
 }
 pub trait TryFromBytes {
-    logic fn valid(b: List<u8>) -> Prop;                   // these bytes are a value
-    logic fn value(b: List<u8>, h: @(Self::valid(b))) -> Snap<Self>;
+    logic fn valid(b: List<Snap<u8>>) -> Prop;                   // these bytes are a value
+    logic fn value(b: List<Snap<u8>>, h: @(Self::valid(b))) -> Snap<Self>;
 }
 pub trait FromBytes: TryFromBytes {
-    logic fn any(b: List<u8>, n: @(len(b) === layout_size<Self>())) -> @(Self::valid(b));
+    logic fn any(b: List<Snap<u8>>, n: @(len(b) === layout_size<Self>())) -> @(Self::valid(b));
 }
 ```
 
@@ -233,7 +235,8 @@ pub trait FromBytes: TryFromBytes {
 | an enum | the tag is a variant's, and that variant's payload is valid | that variant |
 
 For a type with both `IntoBytes` and `TryFromBytes`, `value(bytes(x)) === x`
-and `bytes(value(b)) === b`.
+and `bytes(value(b)) === b`. These speak of snapshots, which keep every bit of a
+float. The models of two NaNs are the same.
 
 Byte order is a fact about the target, as pointer width is
 (`types.target.proofs`). A proof that `[1, 0, 0, 0]` reads as the `u32` 1
@@ -244,18 +247,18 @@ This makes the order of a scalar's bytes in memory part of what a backend
 promises. Where the C compiler has no 128-bit integer, the C backend uses a
 struct of two `u64`, today with the high half first on every target. Its
 fields must follow the target's byte order before a `u128` has any of the
-three traits.
+three classes.
 
 ### Transmute (`transmute.value`)
 
 ```proverb
 pub fn transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()), v: @(B::valid(A::bytes(a))))
-    gives(@(b === B::value(A::bytes(a), v)));
+    needs(@(layout_size<A>() === layout_size<B>()), v: @(B::valid(A::bytes(snap!(a)))))
+    gives(@(snap!(b) === B::value(A::bytes(snap!(a)), v)));
 
 pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
     needs(@(layout_size<A>() === layout_size<B>()))
-    gives(@(matches!(r, Ok(_)) <==> B::valid(A::bytes(a))), ..);
+    gives(..);       // `Ok` of the value of the bytes, or `Err(a)` where they are not valid
 ```
 
 `transmute` is the only primitive, and every call owes the same two proofs.
@@ -284,9 +287,9 @@ its size needs no lemma, for a type parameter as well.
 ### Finding the proof (`transmute.proof`)
 
 The second proof is usually left out, and a hole finds it (T8). A hole
-opens no definition and calls no lemma (`logic.hole.narrow`), so it needs
-two new steps. Each is of the kind `logic.hole.laws` has: evidence that a
-type has a trait lets the hole use that trait's law.
+opens no definition and calls no lemma (`logic.hole.narrow`), so
+`logic.hole.laws` gains two steps. They are of the kind it has: evidence that a type
+has a trait lets the hole use that trait's law.
 
 1. A goal `B::valid(b)`, where `B` has `FromBytes` evidence, holds when
    `len(b) === layout_size<B>()` does (by `B::any`). For a call of
@@ -305,8 +308,9 @@ fn known(n: u8) -> bool needs(@(n < 2)) { transmute(n) }    // step 2, then the 
 ```
 
 Both meet the two conditions of RFC 0104: the goal says which law, and what
-is left is one smaller goal. They run only on a goal whose head is `valid`,
-so no other proof costs more. For the rest, such as `[u8; 2]` to a struct of
+is left is one other goal, proved once. That RFC's list of steps names
+`logic.hole.laws` already. They run only on a goal whose head is `valid`, so any
+other goal costs one comparison more. For the rest, such as `[u8; 2]` to a struct of
 two `bool`s, the caller writes the proof from the laws of the parts, or
 uses `try_transmute`.
 
@@ -315,7 +319,7 @@ uses `try_transmute`.
 ```proverb
 pub fn view<A: IntoBytes, B: TryFromBytes>(a: &A) -> (b: &B)
     needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()),
-          @(B::valid(A::bytes(a))));
+          @(B::valid(A::bytes(snap!(a)))));
 
 pub fn view_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut A) -> (b: &mut B)
     needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
@@ -344,11 +348,13 @@ fn rows(p: &Page) -> &[Row; 256] { view(p) }          // Row: 16 bytes, alignmen
 
 A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
 its address may well be a multiple of 8. `try_view` tests the address, the
-length and the bytes at run time, and gives `None` when one does not fit. What
-it gives says nothing about the address to a proof:
+length and the bytes at run time, and gives `None` when one does not fit. A
+`None` proves nothing. It takes and gives a `Ref` of `std::lifetime`, since an
+`Option` cannot hold a borrow:
 
 ```proverb
-pub fn try_view<B: TryFromBytes>(a: &[u8]) -> (b: Option<&B>);
+pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
+    needs(&Alive(k));
 ```
 
 Reusing a heap cell at another type is a `take`, a `transmute` and an
@@ -405,7 +411,7 @@ the identifiers the specification chapter will define.
 | `layout.repr.tag` | tag types and tag values |
 | `layout.repr.align` | `align(N)` |
 | `layout.offset` | `offset_of!` |
-| `bytes.class` | the three traits and what a derive checks |
+| `bytes.class` | the three classes and what a derive checks |
 | `bytes.value` | `bytes`, `valid` and `value` for each type |
 | `transmute.value` | `transmute`, `try_transmute` |
 | `transmute.proof` | the steps by which a hole proves `valid` |
@@ -416,7 +422,7 @@ the identifiers the specification chapter will define.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `repr` and tag values are new in declarations. The derives are part of a type's public interface: removing one, or changing the fields of a type that has one, breaks clients. |
-| Contracts, logic and proofs | New logical members on three traits, and two steps of a hole that run only on a goal `B::valid(..)`. |
+| Contracts, logic and proofs | Three classes with logical members, and two steps of `logic.hole.laws` that run only on a goal `B::valid(..)`. |
 | Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
 | Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
 | Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
@@ -471,10 +477,11 @@ recommendations. The build, once they are decided, in order:
 2. `repr`, tag values and `offset_of!`, in Lean first and then in the
    backends and the proof rule, with the front end.
 3. The C backend's portable `u128` in the target's byte order, then the
-   three traits, their derives and their logical members, with the
+   three classes, their derives and their logical members, with the
    round-trip laws proved in Lean.
-4. `transmute` in Core and the backends, the two steps of a hole, and
-   `try_transmute` on top.
+4. `transmute` in Core and the backends, the two steps of a hole on top of RFC
+   0104's build (PR 518), and `try_transmute`. The check of std is timed
+   before and after the steps.
 5. The views.
 
 It needs the computed sizes of RFC 0112. The branch that builds them has
