@@ -129,6 +129,9 @@ pub struct Local {
     pub name: String,
     pub ty: TypeId,
 }
+/// How a parameter is passed. A borrowed place is exclusive for the whole
+/// call, as Core checked (`core.check.call`): no other argument overlaps it,
+/// unless both are `Shared`. A backend may rely on that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Value,
@@ -422,6 +425,9 @@ pub enum Stmt {
     Block(Vec<StmtId>),
     Assign(Place, Value),
     If(Operand, StmtId, StmtId),
+    /// Branch on the tag of a value. An arm's `binds` name each runtime
+    /// field of its payload, or are empty: the arm leaves the value alone
+    /// (`core.check.case`, `V => s`).
     Case(Operand, Vec<Arm>),
     /// Load only the tag. The verifier requires empty payload bindings.
     CasePlace(Place, Vec<Arm>),
@@ -433,6 +439,7 @@ pub enum Stmt {
     Break(usize),
     Continue(usize),
     Return(Operand),
+    /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
     End(LocalId),

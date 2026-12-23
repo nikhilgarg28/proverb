@@ -1,0 +1,10 @@
+//~ question: Can an accessor return by `&mut` a place that a shared alias it also returns names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive
+
+struct Pair { a: u32, b: u32 }
+
+fn two(p: &mut Pair) -> (a: &u32, b: &mut u32) {
+    let x = &p.a;
+    (x, p.a) //~ error[P0307]: `p.a` is only read while `x` lasts
+}
+//~ if-run: a write through `b` changes the value read through `a`

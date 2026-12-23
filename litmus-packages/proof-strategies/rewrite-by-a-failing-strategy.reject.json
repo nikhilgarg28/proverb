@@ -1,0 +1,16 @@
+{
+  "question": "Is a rewrite rejected when its strategy finds no proof of the equation?",
+  "spec": [
+    "logic.rewrite.by"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }\n\nlogic fn turned(p: Nat -> Prop, a: Nat, b: Nat, h: @(p(b))) -> @(p(a)) {\n    rewrite a => b by arithmetic;\n    h\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}

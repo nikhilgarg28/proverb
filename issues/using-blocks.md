@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner’s acceptance of RFC 0030 on 2026-12-09, recorded on PR #134
 - **Blocks:** RFC 0030; the compiler foundations task's generic scope work
-- **Rules:** `ops.using`, `ops.using.as`, `ops.using.head`, `ops.using.key`, `ops.using.only`, `ops.using.deed`, `ops.using.order`, `ops.using.block`, `ops.using.pattern`, `gen.scope.tuple`, `core.check.enter.tuple`, `perm.tuple`, `ops.for.lend`, `life.lend`, `elab.table`
+- **Rules:** `ops.using`, `ops.using.as`, `ops.using.head`, `ops.using.key`, `ops.using.only`, `ops.using.deed`, `ops.using.order`, `gen.scope.tuple`, `core.check.enter.tuple`, `perm.tuple`, `ops.for.lend`, `life.lend`, `elab.table`
 
 ## Question
 
@@ -58,3 +58,9 @@ now revised rather than replaced, and `ops.using.block` and
 
 The owner accepted RFC 0030 (2026-12-09, 05:27 UTC) with W1 (a), W2 (c)
 and W3 (a) as decided above.
+
+### 2026-12-13, rules moved into the chapters
+
+Chapter 32's rules joined chapters 6, 7, 8, 13 and 14 ahead of the build.
+`ops.using.block` and `ops.using.pattern` are removed, so they leave this
+issue's rule list.

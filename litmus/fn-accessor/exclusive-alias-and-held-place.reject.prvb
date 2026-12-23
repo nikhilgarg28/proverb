@@ -1,0 +1,10 @@
+//~ question: Can an accessor return an exclusive alias together with the place it names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive
+
+struct Pair { a: u32, b: u32 }
+
+fn two(p: &mut Pair) -> (a: &mut u32, b: &mut u32) {
+    let x = &mut p.a;
+    (x, p.a) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
+}
+//~ if-run: two exclusive results name one place, so a write through `b` changes `a`
