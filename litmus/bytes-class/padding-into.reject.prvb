@@ -1,5 +1,5 @@
 //~ question: May a struct with padding have `IntoBytes`?
-//~ spec: bytes.class.derive
+//~ spec: bytes.class.derive, types.class.derive.compiler
 //~ rfc: 0111
 
 use foundation::mem::IntoBytes;

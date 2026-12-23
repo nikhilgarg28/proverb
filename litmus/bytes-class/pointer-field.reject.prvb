@@ -1,5 +1,5 @@
 //~ question: May a struct that holds a pointer be made from bytes?
-//~ spec: bytes.class.derive
+//~ spec: bytes.class.derive, mem.retype
 //~ rfc: 0111
 
 use foundation::mem::TryFromBytes;

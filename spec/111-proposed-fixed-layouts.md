@@ -149,8 +149,8 @@ function pointer, or a type that holds one: an integer never becomes a pointer
 
 A derive is part of the type's interface. It lets code that cannot see the
 type's fields make a value of it. That is why a field with no bytes counts: if
-`struct Token {}` is made only by the functions of its module, a type that holds
-one is not made from bytes. A logical parameter that no field mentions is not
+`pub struct Token { seal: () }` is made only by the functions of its module, a type that
+holds one is not made from bytes. A logical parameter that no field mentions is not
 checked: whoever derives `FromBytes` for `struct Tag<k: Lifetime> { id: u32 }` lets every
 module make a `Tag<k>` for any `k`.
 

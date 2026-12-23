@@ -1,5 +1,5 @@
 //~ question: May bytes be viewed as a type that has a larger alignment?
-//~ spec: transmute.view
+//~ spec: transmute.view, types.array
 //~ rfc: 0111
 
 use foundation::mem::view;

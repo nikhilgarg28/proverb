@@ -1,5 +1,5 @@
 //~ question: Does a proof know the size and the field offsets of a `repr(C)` struct?
-//~ spec: layout.repr, layout.repr.c, layout.offset
+//~ spec: layout.repr, layout.repr.c, layout.offset, types.struct, syntax.attr, builtin.syntax, const.expr, trust.layout, mem.layout
 //~ rfc: 0111
 
 use foundation::mem::layout_size;

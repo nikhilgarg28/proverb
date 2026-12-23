@@ -1,0 +1,18 @@
+{
+  "question": "Must a tag be a value of the tag type?",
+  "spec": [
+    "layout.repr.tag"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[repr(u8)]\nenum Kind {\n    Last = 255,\n    Next,\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "256 is not a `u8`"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}

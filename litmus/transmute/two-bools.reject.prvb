@@ -1,5 +1,5 @@
 //~ question: Does a hole take the bytes of a struct of `bool`s apart?
-//~ spec: transmute.proof
+//~ spec: transmute.proof, logic.unfold.lookup, logic.hole.laws
 //~ rfc: 0111
 
 use foundation::mem::{transmute, TryFromBytes};

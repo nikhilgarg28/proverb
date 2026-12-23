@@ -1,0 +1,15 @@
+{
+  "question": "Can a proof say which variant a number became?",
+  "spec": [
+    "bytes.value",
+    "transmute.value"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::{reads_bytes, reads_one, transmute, IntoBytes, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes, IntoBytes)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n}\n\nfn ack() {\n    let n = 4u8;\n    let k = transmute<u8, Kind>(n);\n    let v = Kind::Ack;\n    prove!(Kind::bytes(snap!(v)) === unfold!(Kind::bytes(snap!(v)))); // the byte 4\n    rewrite Kind::bytes(snap!(v)) => u8::bytes(snap!(n));\n    let r = reads_bytes<Kind>(snap!(v));\n    let same = reads_one<Kind>(u8::bytes(snap!(n)), snap!(k), snap!(v), _, r, _);\n    prove!(k === Kind::Ack);\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}

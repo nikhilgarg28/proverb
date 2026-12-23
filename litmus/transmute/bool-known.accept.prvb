@@ -1,5 +1,5 @@
 //~ question: Is a byte known to be below 2 accepted as a `bool` with nothing written?
-//~ spec: transmute.proof
+//~ spec: transmute.proof, logic.hole.laws
 //~ rfc: 0111
 
 use foundation::mem::transmute;

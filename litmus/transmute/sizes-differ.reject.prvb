@@ -1,5 +1,5 @@
 //~ question: May the two types of a `transmute` have different sizes?
-//~ spec: transmute.value
+//~ spec: transmute.value, mach.value.size
 //~ rfc: 0111
 
 use foundation::mem::transmute;

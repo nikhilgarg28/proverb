@@ -1,5 +1,5 @@
 //~ question: Has a field with no bytes an offset?
-//~ spec: layout.offset
+//~ spec: layout.offset, const.expr
 //~ rfc: 0111
 
 #[repr(C)]

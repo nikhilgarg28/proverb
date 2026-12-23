@@ -1,0 +1,18 @@
+{
+  "question": "Is a number that is no tag accepted as the enum?",
+  "spec": [
+    "transmute.proof"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::{transmute, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n}\n\nfn neither() -> Kind {\n    transmute<u8, Kind>(2)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}

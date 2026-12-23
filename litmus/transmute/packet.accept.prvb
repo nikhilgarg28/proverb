@@ -1,5 +1,5 @@
 //~ question: Is a struct read from bytes and written as bytes with nothing written for the proof?
-//~ spec: transmute.value, transmute.proof
+//~ spec: transmute.value, transmute.proof, trust.base, mod.std.trusted, mach.value
 //~ rfc: 0111
 
 use foundation::mem::{transmute, FromBytes, IntoBytes};

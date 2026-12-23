@@ -1,5 +1,5 @@
 //~ question: May a `repr(C)` struct of integers without padding have `FromBytes` and `IntoBytes`?
-//~ spec: bytes.class, bytes.class.derive
+//~ spec: bytes.class, bytes.class.derive, types.class.derive.compiler
 //~ rfc: 0111
 
 use foundation::mem::{FromBytes, IntoBytes};

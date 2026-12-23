@@ -1,5 +1,5 @@
 //~ question: Does `align(N)` raise an alignment and round the size up, and never lower an alignment?
-//~ spec: layout.repr.align
+//~ spec: layout.repr.align, mach.value.size
 //~ rfc: 0111
 
 use foundation::mem::{layout_align, layout_size};

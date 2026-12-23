@@ -1,5 +1,5 @@
 //~ question: Does a proof know which number four bytes are, on the target of the build?
-//~ spec: bytes.order, bytes.value
+//~ spec: bytes.order, bytes.value, types.target.proofs
 //~ rfc: 0111
 
 use foundation::mem::transmute;

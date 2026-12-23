@@ -1,5 +1,5 @@
 //~ question: Can a proof read four bytes in the order that the target of the build does not have?
-//~ spec: bytes.order
+//~ spec: bytes.order, types.target.proofs
 //~ rfc: 0111
 
 use foundation::mem::transmute;

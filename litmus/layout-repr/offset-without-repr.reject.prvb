@@ -1,5 +1,5 @@
 //~ question: Is the offset of a field known in a struct without a `repr`?
-//~ spec: layout.offset, layout.repr
+//~ spec: layout.offset, layout.repr, types.struct, builtin.syntax, trust.layout
 //~ rfc: 0111
 
 struct Row {

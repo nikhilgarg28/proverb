@@ -1,5 +1,5 @@
 //~ question: Is a field of a `repr(C)` struct placed right after the one before it, whatever its alignment?
-//~ spec: layout.repr.c
+//~ spec: layout.repr.c, mem.layout
 //~ rfc: 0111
 
 #[repr(C)]

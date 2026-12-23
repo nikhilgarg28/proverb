@@ -1,5 +1,5 @@
 //~ question: Can a program prove itself that two bytes are a struct of two `bool`s?
-//~ spec: transmute.proof, bytes.value
+//~ spec: transmute.proof, bytes.value, types.array, logic.unfold.lookup
 //~ rfc: 0111
 
 use foundation::logical::{List, Snap};
