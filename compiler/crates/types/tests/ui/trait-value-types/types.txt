@@ -5437,277 +5437,277 @@ std/lifetime.prvb:
   958:32 a: @(..)
   959:69 p: Prop
   960:17 found: @(..)
-  961:48 a: @(..)
-  966:17 h: @(..)
-  967:17 no: @(..)
-  967:81 p: Prop
-  968:17 far: @(..)
-  1032:9 s: <At as Model>::M
-  1033:9 w: <[T] as Model>::M
-  1039:9 s: <At as Model>::M
-  1040:9 w: <[T] as Model>::M
-  1041:9 v: <T as Model>::M
-  1044:26 a: @(..)
-  1053:17 s: <At as Model>::M
-  1053:35 w: <[T] as Model>::M
-  1057:20 s: <At as Model>::M
-  1057:38 w: <[T] as Model>::M
-  1057:55 v: <T as Model>::M
-  1058:17 a: @(..)
-  1061:14 self: At
-  1061:20 whole: [T], held by `&`
-  1061:37 b: bool
-  1067:13 xs: List<Snap<T>>
-  1068:13 w: List<<T as Model>::M>
-  1068:48 v: Snap<T>
-  1069:13 size: @(..)
-  1069:40 v: Snap<T>
-  1070:13 i: usize
-  1072:17 b: @(..)
-  1073:17 c: @(..)
-  1073:57 n: Nat
-  1074:17 h: @(..)
-  1074:105 p: Prop
-  1077:17 b: @(..)
-  1078:17 c: @(..)
-  1078:60 n: Nat
-  1079:17 h: @(..)
-  1079:106 p: Prop
-  1084:12 self: At
-  1084:18 whole: [T], held by `&`
-  1084:35 r: T
-  1085:15 h: @(..)
-  1088:13 xs: List<Snap<T>>
-  1089:13 w: List<<T as Model>::M>
-  1089:48 v: Snap<T>
-  1090:13 size: @(..)
-  1090:40 v: Snap<T>
-  1091:13 i: usize
-  1092:13 a: @(..)
-  1092:73 p: Prop
-  1093:13 b: @(..)
-  1093:50 n: Nat
-  1094:13 slot: T, held by `&`
-  1095:13 same: @(..)
-  1096:13 all: @(..)
-  1096:28 a: @(..)
-  1097:14 a: _
-  1097:51 x: Snap<T>
-  1098:13 got: @(..)
-  1099:73 p: Prop
-  1105:16 self: At
-  1105:22 whole: [T], held by `&mut`
-  1105:55 h: @(..)
-  1106:13 xs: List<Snap<T>>
-  1107:13 w: List<<T as Model>::M>
-  1107:48 v: Snap<T>
-  1108:13 size: @(..)
-  1108:40 v: Snap<T>
-  1109:13 i: usize
-  1110:13 a: @(..)
-  1110:73 p: Prop
-  1111:13 b: @(..)
-  1111:50 n: Nat
-  1125:9 s: <Span as Model>::M
-  1126:9 w: <[T] as Model>::M
-  1132:9 s: <Span as Model>::M
-  1133:9 w: <[T] as Model>::M
-  1134:9 v: <[T] as Model>::M
-  1146:17 s: <Span as Model>::M
-  1146:35 w: <[T] as Model>::M
-  1150:20 s: <Span as Model>::M
-  1150:38 w: <[T] as Model>::M
-  1150:55 v: <[T] as Model>::M
-  1154:14 self: Span
-  1154:20 whole: [T], held by `&`
-  1154:37 b: bool
-  1160:13 xs: List<Snap<T>>
-  1161:13 w: List<<T as Model>::M>
-  1161:48 v: Snap<T>
-  1162:13 size: @(..)
-  1162:40 v: Snap<T>
-  1163:13 start: usize
-  1164:13 end: usize
-  1166:17 no: @(..)
-  1167:17 h: @(..)
-  1167:108 p: Prop
-  1170:13 ordered: @(..)
-  1172:17 past: @(..)
-  1173:17 beyond: @(..)
-  1173:64 n: Nat
-  1174:17 no: @(..)
-  1175:17 h: @(..)
-  1175:108 p: Prop
-  1178:13 fits: @(..)
-  1179:13 inside: @(..)
-  1179:61 n: Nat
-  1180:13 both: @(..)
-  1181:13 h: @(..)
-  1181:103 p: Prop
-  1185:12 self: Span
-  1185:18 whole: [T], held by `&`
-  1185:35 r: [T]
-  1186:15 h: @(..)
-  1189:13 xs: List<Snap<T>>
-  1190:13 w: List<<T as Model>::M>
-  1190:48 v: Snap<T>
-  1191:13 size: @(..)
-  1191:40 v: Snap<T>
-  1192:13 start: usize
-  1193:13 end: usize
-  1194:13 both: @(..)
-  1195:53 p: Prop
-  1196:13 ordered: @(..)
-  1197:13 inside: @(..)
-  1198:13 b: @(..)
-  1198:53 n: Nat
-  1199:13 r: [T], held by `&`
-  1200:13 rs: List<<T as Model>::M>
-  1200:69 v: Snap<T>
-  1201:13 view: @(..)
-  1202:60 v: Snap<T>
-  1207:18 v: Snap<T>
-  1213:13 seen: @(..)
-  1214:60 v: Snap<T>
-  1217:13 all: @(..)
-  1218:13 got: @(..)
-  1219:65 p: Prop
-  1230:9 s: <Uncons as Model>::M
-  1231:9 w: <[T] as Model>::M
-  1242:17 s: <Uncons as Model>::M
-  1242:35 w: <[T] as Model>::M
-  1246:14 self: Uncons
-  1246:20 whole: [T], held by `&`
-  1246:37 b: bool
-  1249:13 xs: List<Snap<T>>
-  1250:13 w: List<<T as Model>::M>
-  1250:48 v: Snap<T>
-  1251:13 size: @(..)
-  1251:40 v: Snap<T>
-  1253:17 b: @(..)
-  1254:17 c: @(..)
-  1254:57 n: Nat
-  1255:17 h: @(..)
-  1256:64 p: Prop
-  1262:14 self: Uncons
-  1262:20 whole: [T], held by `&mut`
-  1262:41 a: T
-  1262:52 b: [T]
-  1263:15 h: @(..)
-  1265:13 xs: List<Snap<T>>
-  1266:13 w: List<<T as Model>::M>
-  1266:48 v: Snap<T>
-  1267:13 size: @(..)
-  1267:40 v: Snap<T>
-  1268:13 c: @(..)
-  1268:77 p: Prop
-  1269:13 b: @(..)
-  1269:50 n: Nat
-  1282:9 s: <Cut as Model>::M
-  1283:9 w: <[T] as Model>::M
-  1294:17 s: <Cut as Model>::M
-  1294:35 w: <[T] as Model>::M
-  1298:14 self: Cut
-  1298:20 whole: [T], held by `&`
-  1298:37 b: bool
-  1301:13 xs: List<Snap<T>>
-  1302:13 w: List<<T as Model>::M>
-  1302:48 v: Snap<T>
-  1303:13 size: @(..)
-  1303:40 v: Snap<T>
-  1304:13 mid: usize
-  1306:17 b: @(..)
-  1307:17 c: @(..)
-  1307:60 n: Nat
-  1308:17 h: @(..)
-  1309:61 p: Prop
-  1315:14 self: Cut
-  1315:20 whole: [T], held by `&mut`
-  1315:41 a: [T]
-  1315:54 b: [T]
-  1316:15 h: @(..)
-  1318:13 xs: List<Snap<T>>
-  1319:13 w: List<<T as Model>::M>
-  1319:48 v: Snap<T>
-  1320:13 size: @(..)
-  1320:40 v: Snap<T>
-  1321:13 mid: usize
-  1322:13 c: @(..)
-  1322:77 p: Prop
-  1323:13 b: @(..)
-  1323:53 n: Nat
-  1337:61 whole: Ref<k, T>
-  1337:79 part: P
-  1338:5 out: Ref<k, <P as Part<T>>::Out>
-  1343:9 given: @(..)
-  1344:9 s: T, held by `&`
-  1345:9 link: @(..)
-  1346:9 here: @(..)
-  1347:27 z: <T as Model>::M
-  1348:9 x: <P as Part<T>>::Out, held by `&`
-  1349:9 shown: @(..)
-  1350:9 known: @(..)
-  1351:22 z: T
-  1352:23 r: Ref<the scope's lifetime, <P as Part<T>>::Out>
-  1353:13 back: @(..)
-  1354:13 same: @(..)
-  1355:13 found: @(..)
-  1356:26 v: <P as Part<T>>::Out
-  1362:62 whole: Ref<k, T>
-  1362:80 part: P
-  1363:5 out: Option<Ref<k, <P as Part<T>>::Out>>
-  1369:22 r: Ref<k, <P as Part<T>>::Out>
-  1375:9 s: T, held by `&`
-  1376:9 link: @(..)
-  1378:13 here: @(..)
-  1379:13 h: @(..)
-  1380:26 z: T
-  1381:13 r: Ref<k, <P as Part<T>>::Out>
-  1382:13 found: @(..)
-  1385:9 here: @(..)
-  1386:9 h: @(..)
-  1387:22 z: T
-  1393:68 whole: RefMut<k, T>
-  1393:89 part: P
-  1400:13 s: T, held by `&mut`
-  1402:17 x: <P as Part<T>>::Out, held by `&mut`
-  1403:35 r: RefMut<the scope's lifetime, <P as Part<T>>::Out>
-  1413:64 whole: RefMut<k, T>
-  1413:85 part: P
-  1420:13 s: T, held by `&mut`
-  1422:18 x: <P as Split<T>>::Left, held by `&mut`
-  1422:21 y: <P as Split<T>>::Right, held by `&mut`
-  1423:35 a: RefMut<the scope's lifetime, <P as Split<T>>::Left>
-  1424:39 b: RefMut<the scope's lifetime, <P as Split<T>>::Right>
-  1435:67 parent: RefMut<k, [T]>
-  1444:58 parent: RefMut<k, [T]>
-  1450:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
-  1460:20 s: Snap<RefMut<k, T>>
-  1466:48 parent: Ref<k, [T]>
-  1466:69 start: usize
-  1466:83 end: usize
-  1467:5 out: Option<Ref<k, [T]>>
-  1474:22 value: Ref<k, [T]>
-  1480:9 part: Span
-  1481:9 w: List<<T as Model>::M>
-  1483:14 r: Ref<k, [T]>
-  1484:17 h: @(..)
-  1485:17 got: @(..)
-  1486:17 both: @(..)
-  1487:57 p: Prop
-  1488:17 same: @(..)
-  1489:71 p: Prop
-  1490:17 found: @(..)
-  1497:17 h: @(..)
-  1498:17 no: @(..)
-  1499:57 p: Prop
-  1500:17 past: @(..)
-  1500:49 _b: _
-  1501:21 both: @(..)
-  1504:17 far: @(..)
-  1512:55 parent: RefMut<k, [T]>
-  1512:79 mid: usize
-  1518:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  962:33 a: @(..)
+  967:17 h: @(..)
+  968:17 no: @(..)
+  968:81 p: Prop
+  969:17 far: @(..)
+  1029:33 s: <At as Model>::M
+  1029:49 w: <[T] as Model>::M
+  1035:36 s: <At as Model>::M
+  1035:52 w: <[T] as Model>::M
+  1035:69 v: <T as Model>::M
+  1037:26 a: @(..)
+  1046:17 s: <At as Model>::M
+  1046:35 w: <[T] as Model>::M
+  1050:20 s: <At as Model>::M
+  1050:38 w: <[T] as Model>::M
+  1050:55 v: <T as Model>::M
+  1051:17 a: @(..)
+  1054:14 self: At
+  1054:20 whole: [T], held by `&`
+  1054:37 b: bool
+  1060:13 xs: List<Snap<T>>
+  1061:13 w: List<<T as Model>::M>
+  1061:48 v: Snap<T>
+  1062:13 size: @(..)
+  1062:40 v: Snap<T>
+  1063:13 i: usize
+  1065:17 b: @(..)
+  1066:17 c: @(..)
+  1066:57 n: Nat
+  1067:17 h: @(..)
+  1068:60 p: Prop
+  1071:17 b: @(..)
+  1072:17 c: @(..)
+  1072:60 n: Nat
+  1073:17 h: @(..)
+  1074:60 p: Prop
+  1079:12 self: At
+  1079:18 whole: [T], held by `&`
+  1079:35 r: T
+  1080:15 h: @(..)
+  1083:13 xs: List<Snap<T>>
+  1084:13 w: List<<T as Model>::M>
+  1084:48 v: Snap<T>
+  1085:13 size: @(..)
+  1085:40 v: Snap<T>
+  1086:13 i: usize
+  1087:13 a: @(..)
+  1087:73 p: Prop
+  1088:13 b: @(..)
+  1088:50 n: Nat
+  1089:13 slot: T, held by `&`
+  1090:13 same: @(..)
+  1091:13 all: @(..)
+  1091:28 a: @(..)
+  1092:14 a: _
+  1094:39 x: Snap<T>
+  1096:13 got: @(..)
+  1097:73 p: Prop
+  1103:16 self: At
+  1103:22 whole: [T], held by `&mut`
+  1103:55 h: @(..)
+  1104:13 xs: List<Snap<T>>
+  1105:13 w: List<<T as Model>::M>
+  1105:48 v: Snap<T>
+  1106:13 size: @(..)
+  1106:40 v: Snap<T>
+  1107:13 i: usize
+  1108:13 a: @(..)
+  1108:73 p: Prop
+  1109:13 b: @(..)
+  1109:50 n: Nat
+  1122:33 s: <Span as Model>::M
+  1122:51 w: <[T] as Model>::M
+  1128:36 s: <Span as Model>::M
+  1128:54 w: <[T] as Model>::M
+  1128:71 v: <[T] as Model>::M
+  1139:17 s: <Span as Model>::M
+  1139:35 w: <[T] as Model>::M
+  1143:20 s: <Span as Model>::M
+  1143:38 w: <[T] as Model>::M
+  1143:55 v: <[T] as Model>::M
+  1147:14 self: Span
+  1147:20 whole: [T], held by `&`
+  1147:37 b: bool
+  1153:13 xs: List<Snap<T>>
+  1154:13 w: List<<T as Model>::M>
+  1154:48 v: Snap<T>
+  1155:13 size: @(..)
+  1155:40 v: Snap<T>
+  1156:13 start: usize
+  1157:13 end: usize
+  1159:17 no: @(..)
+  1160:17 h: @(..)
+  1161:62 p: Prop
+  1164:13 ordered: @(..)
+  1166:17 past: @(..)
+  1167:17 beyond: @(..)
+  1167:64 n: Nat
+  1168:17 no: @(..)
+  1169:17 h: @(..)
+  1170:62 p: Prop
+  1173:13 fits: @(..)
+  1174:13 inside: @(..)
+  1174:61 n: Nat
+  1175:13 both: @(..)
+  1176:13 h: @(..)
+  1177:58 p: Prop
+  1181:12 self: Span
+  1181:18 whole: [T], held by `&`
+  1181:35 r: [T]
+  1182:15 h: @(..)
+  1185:13 xs: List<Snap<T>>
+  1186:13 w: List<<T as Model>::M>
+  1186:48 v: Snap<T>
+  1187:13 size: @(..)
+  1187:40 v: Snap<T>
+  1188:13 start: usize
+  1189:13 end: usize
+  1190:13 both: @(..)
+  1191:53 p: Prop
+  1192:13 ordered: @(..)
+  1193:13 inside: @(..)
+  1194:13 b: @(..)
+  1194:53 n: Nat
+  1195:13 r: [T], held by `&`
+  1196:13 rs: List<<T as Model>::M>
+  1197:46 v: Snap<T>
+  1198:13 view: @(..)
+  1199:60 v: Snap<T>
+  1204:18 v: Snap<T>
+  1210:13 seen: @(..)
+  1211:60 v: Snap<T>
+  1214:13 all: @(..)
+  1215:13 got: @(..)
+  1216:65 p: Prop
+  1226:33 s: <Uncons as Model>::M
+  1226:53 w: <[T] as Model>::M
+  1238:17 s: <Uncons as Model>::M
+  1238:35 w: <[T] as Model>::M
+  1242:14 self: Uncons
+  1242:20 whole: [T], held by `&`
+  1242:37 b: bool
+  1245:13 xs: List<Snap<T>>
+  1246:13 w: List<<T as Model>::M>
+  1246:48 v: Snap<T>
+  1247:13 size: @(..)
+  1247:40 v: Snap<T>
+  1249:17 b: @(..)
+  1250:17 c: @(..)
+  1250:57 n: Nat
+  1251:17 h: @(..)
+  1252:64 p: Prop
+  1258:14 self: Uncons
+  1258:20 whole: [T], held by `&mut`
+  1258:41 a: T
+  1258:52 b: [T]
+  1259:15 h: @(..)
+  1261:13 xs: List<Snap<T>>
+  1262:13 w: List<<T as Model>::M>
+  1262:48 v: Snap<T>
+  1263:13 size: @(..)
+  1263:40 v: Snap<T>
+  1264:13 c: @(..)
+  1264:77 p: Prop
+  1265:13 b: @(..)
+  1265:50 n: Nat
+  1277:33 s: <Cut as Model>::M
+  1277:50 w: <[T] as Model>::M
+  1289:17 s: <Cut as Model>::M
+  1289:35 w: <[T] as Model>::M
+  1293:14 self: Cut
+  1293:20 whole: [T], held by `&`
+  1293:37 b: bool
+  1296:13 xs: List<Snap<T>>
+  1297:13 w: List<<T as Model>::M>
+  1297:48 v: Snap<T>
+  1298:13 size: @(..)
+  1298:40 v: Snap<T>
+  1299:13 mid: usize
+  1301:17 b: @(..)
+  1302:17 c: @(..)
+  1302:60 n: Nat
+  1303:17 h: @(..)
+  1304:61 p: Prop
+  1310:14 self: Cut
+  1310:20 whole: [T], held by `&mut`
+  1310:41 a: [T]
+  1310:54 b: [T]
+  1311:15 h: @(..)
+  1313:13 xs: List<Snap<T>>
+  1314:13 w: List<<T as Model>::M>
+  1314:48 v: Snap<T>
+  1315:13 size: @(..)
+  1315:40 v: Snap<T>
+  1316:13 mid: usize
+  1317:13 c: @(..)
+  1317:77 p: Prop
+  1318:13 b: @(..)
+  1318:53 n: Nat
+  1332:61 whole: Ref<k, T>
+  1332:79 part: P
+  1333:5 out: Ref<k, <P as Part<T>>::Out>
+  1338:9 given: @(..)
+  1339:9 s: T, held by `&`
+  1340:9 link: @(..)
+  1341:9 here: @(..)
+  1342:27 z: <T as Model>::M
+  1343:9 x: <P as Part<T>>::Out, held by `&`
+  1344:9 shown: @(..)
+  1345:9 known: @(..)
+  1346:22 z: T
+  1347:23 r: Ref<the scope's lifetime, <P as Part<T>>::Out>
+  1348:13 back: @(..)
+  1349:13 same: @(..)
+  1350:13 found: @(..)
+  1353:18 v: <P as Part<T>>::Out
+  1361:62 whole: Ref<k, T>
+  1361:80 part: P
+  1362:5 out: Option<Ref<k, <P as Part<T>>::Out>>
+  1368:22 r: Ref<k, <P as Part<T>>::Out>
+  1374:9 s: T, held by `&`
+  1375:9 link: @(..)
+  1377:13 here: @(..)
+  1378:13 h: @(..)
+  1379:26 z: T
+  1380:13 r: Ref<k, <P as Part<T>>::Out>
+  1381:13 found: @(..)
+  1384:9 here: @(..)
+  1385:9 h: @(..)
+  1386:22 z: T
+  1393:9 whole: RefMut<k, T>
+  1394:5 part: P
+  1399:13 s: T, held by `&mut`
+  1401:17 x: <P as Part<T>>::Out, held by `&mut`
+  1402:35 r: RefMut<the scope's lifetime, <P as Part<T>>::Out>
+  1413:9 whole: RefMut<k, T>
+  1414:5 part: P
+  1419:13 s: T, held by `&mut`
+  1421:18 x: <P as Split<T>>::Left, held by `&mut`
+  1421:21 y: <P as Split<T>>::Right, held by `&mut`
+  1422:35 a: RefMut<the scope's lifetime, <P as Split<T>>::Left>
+  1423:39 b: RefMut<the scope's lifetime, <P as Split<T>>::Right>
+  1433:67 parent: RefMut<k, [T]>
+  1442:58 parent: RefMut<k, [T]>
+  1448:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
+  1458:20 s: Snap<RefMut<k, T>>
+  1464:48 parent: Ref<k, [T]>
+  1464:69 start: usize
+  1464:83 end: usize
+  1465:5 out: Option<Ref<k, [T]>>
+  1472:22 value: Ref<k, [T]>
+  1478:9 part: Span
+  1479:9 w: List<<T as Model>::M>
+  1481:14 r: Ref<k, [T]>
+  1482:17 h: @(..)
+  1483:17 got: @(..)
+  1484:17 both: @(..)
+  1485:57 p: Prop
+  1486:17 same: @(..)
+  1487:71 p: Prop
+  1488:17 found: @(..)
+  1495:17 h: @(..)
+  1496:17 no: @(..)
+  1497:57 p: Prop
+  1498:17 past: @(..)
+  1499:18 _b: _
+  1500:25 both: @(..)
+  1503:17 far: @(..)
+  1511:55 parent: RefMut<k, [T]>
+  1511:79 mid: usize
+  1517:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
 std/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

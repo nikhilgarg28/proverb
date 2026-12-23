@@ -95,6 +95,15 @@ pub fn elaboration(
     }
 }
 
+/// The proof written for a range does not prove its bounds.
+fn range_proof() -> Failure {
+    Failure::new(
+        312,
+        "this term does not prove the range is in bounds",
+        "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
+    )
+}
+
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
@@ -152,7 +161,9 @@ pub fn rejection<'a>(
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
     };
-    if let Some(Cause::MissingBounds(id)) = &e.cause
+    // A range's bounds are a fact stated before the range itself, so its
+    // proof is a hole of that fact, or is refused as that fact's.
+    if let Some(Cause::MissingBounds(id) | Cause::Hole(id)) = &e.cause
         && let Some(node) = f.origins.bounds.get(id)
     {
         let at = tree.node(node.0);
@@ -165,6 +176,12 @@ pub fn rejection<'a>(
         )
         .help(failure.help);
         return Ok((f.file, d));
+    }
+    if matches!(e.cause, Some(Cause::BindingType))
+        && let Some(range) = f.origins.node_at(&e.path)
+        && f.origins.ranges.contains(&range)
+    {
+        return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
     // a written proof returned along the rewrites in force that does not
     // prove the result: the return's failure, as without them
@@ -314,11 +331,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this term does not prove the index is in bounds",
             "For `xs[i]`, pass a proof of `i < xs.len()` at this access.",
         ),
-        Some(Cause::RangeProof) => Failure::new(
-            312,
-            "this term does not prove the range is in bounds",
-            "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
-        ),
+        Some(Cause::RangeProof) => range_proof(),
         Some(Cause::FieldIndex(info)) => {
             let proverb_core::chapter13::error::FieldIndex {
                 field,
