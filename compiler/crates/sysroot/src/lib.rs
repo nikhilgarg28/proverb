@@ -23,6 +23,7 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
+use proverb_core::shared::Tree;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
@@ -67,18 +68,17 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `st`, its
-    /// logical declarations admitted in a layer over `st`.
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over it.
     fn new(
         target: Target,
-        st: Store,
+        terms: Arc<Store>,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
     ) -> Library {
         // shared by each build's view, not copied into it
         env.freeze();
         program.freeze();
-        let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
         let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
             .ok()
@@ -244,7 +244,7 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Ok(Library::kept(target, &st, program, env))
+    Library::kept(target, &st, program, env)
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -302,12 +302,19 @@ impl Library {
         st: &Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    ) -> Result<Library, String> {
         let mut kept = c::new_store();
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env)
+        for d in program.definitions.iter() {
+            d.r#type.intern(&mut kept)?;
+            d.value.intern(&mut kept)?;
+        }
+        for t in env.shared() {
+            t.intern(&mut kept)?;
+        }
+        Ok(Library::new(target, Arc::new(kept), program, env))
     }
 }
 
@@ -363,7 +370,7 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::ELAB_ENV)?,
     );
     let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let mut st = Store::over(Arc::new(frozen));
+    let st = Arc::new(Store::over(Arc::new(frozen)));
     if !st.extends(c::prelude_store()) {
         return None;
     }
@@ -371,7 +378,7 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
+                c::terms::with_stored(&st, || {
                     Some((
                         postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
                         postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
@@ -447,7 +454,10 @@ mod tests {
         let bytes = |threads| {
             let target = Target::LITTLE_64;
             let (st, program, env) = made(target, threads).expect("the standard library is made");
-            Library::kept(target, &st, program, env).write().unwrap()
+            Library::kept(target, &st, program, env)
+                .unwrap()
+                .write()
+                .unwrap()
         };
         let (one, many) = std::thread::scope(|s| {
             let one = s.spawn(|| bytes(1));
@@ -470,7 +480,8 @@ mod tests {
                 .any(|s| s.name == "std::range::Range"),
             "the library is not named by its own module tree"
         );
-        let library = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let kept = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let library = kept.unwrap();
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {

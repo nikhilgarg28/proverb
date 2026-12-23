@@ -419,8 +419,8 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
     p.definitions.push(Definition {
         name: "ok".into(),
-        r#type: Term::Sort { level: 0 },
-        value: k("Bool.true"),
+        r#type: Term::Sort { level: 0 }.into(),
+        value: k("Bool.true").into(),
         opaque_body: false,
     });
     let e = super::check::check_program(&mut super::new_store(), &p).expect_err("not admitted");

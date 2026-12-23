@@ -435,8 +435,8 @@ pub fn quotient_definitions() -> Vec<super::Definition> {
     };
     let def = |name: &str, ty: T, value: T| super::Definition {
         name: name.into(),
-        r#type: close(&ty, &mut vec![]),
-        value: close(&value, &mut vec![]),
+        r#type: close(&ty, &mut vec![]).into(),
+        value: close(&value, &mut vec![]).into(),
         opaque_body: false,
     };
     vec![

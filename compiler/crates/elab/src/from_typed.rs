@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
+use proverb_core::shared::SharedTm;
 use std::fmt;
 use std::mem;
 
@@ -358,6 +359,12 @@ impl Env {
             .values_mut()
             .for_each(|(_, ty)| ty.ids(m));
         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
+    }
+
+    /// The terms it holds that a library's store keeps
+    /// ([`proverb_core::shared`]).
+    pub fn shared(&self) -> impl Iterator<Item = &SharedTm> {
+        self.logic_fns.values().flat_map(|d| [&d.ty, &d.value])
     }
 }
 
@@ -1336,8 +1343,8 @@ impl<'a> DeclarationIndex<'a> {
 /// holes its value leaves to the search (`elab.hole`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
-    pub ty: c::TmTree,
-    pub value: c::TmTree,
+    pub ty: SharedTm,
+    pub value: SharedTm,
     pub holes: Vec<holes::Hole>,
     #[serde(skip)]
     proof_sites: ProofSites,
@@ -1863,9 +1870,9 @@ fn elaborate_with_reads(
                 return unsupported(d.node, "a recursive logic fn");
             }
             let definition = proverb_core::proof_kernel::Definition {
-                r#type: lower(&ty)?,
+                r#type: lower(&ty)?.into(),
                 name,
-                value,
+                value: value.into(),
                 opaque_body: opaque,
             };
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
@@ -2322,8 +2329,8 @@ fn elaborate_with_reads(
             Ok(Elaborated::Definitions(vec![
                 proverb_core::proof_kernel::Definition {
                     name,
-                    r#type: lower(&ty)?,
-                    value: lower(&value)?,
+                    r#type: lower(&ty)?.into(),
+                    value: lower(&value)?.into(),
                     opaque_body: true,
                 },
             ]))
@@ -2740,8 +2747,8 @@ pub(crate) fn elaborate_program_over(
                 };
                 p.definitions.push(proverb_core::proof_kernel::Definition {
                     name: restate::name(&path),
-                    r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?,
+                    r#type: lower(&adapter.0)?.into(),
+                    value: lower(&adapter.1)?.into(),
                     opaque_body: true,
                 });
             }
@@ -3261,15 +3268,15 @@ fn fill_definition(
         let functional = lower(&value)?;
         let mut defs = vec![proverb_core::proof_kernel::Definition {
             name: fuel::body_name(name),
-            r#type: lower(&fuel::body_type(shape))?,
-            value: functional.clone(),
+            r#type: lower(&fuel::body_type(shape))?.into(),
+            value: functional.clone().into(),
             opaque_body: false,
         }];
         for f in fuel::definitions(name, shape) {
             defs.push(proverb_core::proof_kernel::Definition {
                 name: f.name,
-                r#type: lower(&f.ty)?,
-                value: lower(&f.value)?,
+                r#type: lower(&f.ty)?.into(),
+                value: lower(&f.value)?.into(),
                 opaque_body: false,
             });
         }
@@ -3289,8 +3296,8 @@ fn fill_definition(
                 for t in theorems {
                     let d = proverb_core::proof_kernel::Definition {
                         name: t.name,
-                        r#type: lower(&t.ty)?,
-                        value: lower(&t.value)?,
+                        r#type: lower(&t.ty)?.into(),
+                        value: lower(&t.value)?.into(),
                         opaque_body: false,
                     };
                     if k.admit_definition(st, d.clone()).is_err() {
@@ -3311,8 +3318,8 @@ fn fill_definition(
                         .map(|(n, ty, v)| {
                             let d = proverb_core::proof_kernel::Definition {
                                 name: n,
-                                r#type: c::tree::lower_closed(&ty).ok()?,
-                                value: c::tree::lower_closed(&v).ok()?,
+                                r#type: c::tree::lower_closed(&ty).ok()?.into(),
+                                value: c::tree::lower_closed(&v).ok()?.into(),
                                 opaque_body: false,
                             };
                             k.admit_definition(st, d.clone()).ok()?;
@@ -3339,8 +3346,8 @@ fn fill_definition(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
-        r#type: lower(&def.ty)?,
-        value: lower(&value)?,
+        r#type: lower(&def.ty)?.into(),
+        value: lower(&value)?.into(),
         name: name.clone(),
         opaque_body: def.opaque,
     };

@@ -262,8 +262,8 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
     }
     let mut output = vec![Definition {
         name: bundle_name.clone(),
-        r#type: bundle_type(fields, &mut vec![]),
-        value: bundle_value(fields, &mut vec![]),
+        r#type: bundle_type(fields, &mut vec![]).into(),
+        value: bundle_value(fields, &mut vec![]).into(),
         opaque_body: true,
     }];
     let mut current = constant(&bundle_name, vec![]);
@@ -274,7 +274,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
         output.push(Definition {
             name: field.name.clone(),
             r#type: field.r#type.clone(),
-            value: apps("PSigma.fst", levels.clone(), args.clone()),
+            value: apps("PSigma.fst", levels.clone(), args.clone()).into(),
             opaque_body: false,
         });
         if i + 1 < fields.len() {
@@ -284,8 +284,8 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
             let tail_name = format!("{bundle_name} tail {}", i + 1);
             output.push(Definition {
                 name: tail_name.clone(),
-                r#type: bundle_type(&fields[i + 1..], &mut vec![]),
-                value: apps("PSigma.snd", levels, args),
+                r#type: bundle_type(&fields[i + 1..], &mut vec![]).into(),
+                value: apps("PSigma.snd", levels, args).into(),
                 opaque_body: false,
             });
             current = constant(&tail_name, vec![]);
