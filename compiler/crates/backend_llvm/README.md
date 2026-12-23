@@ -47,6 +47,11 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
   foreign function carries no such promise.
+- Every element of a borrowed slice parameter is `dereferenceable`, so that a
+  search may load several elements before it knows that it needs them all.
+  This needs LLVM 23: LLVM 19 accepts only a constant size there.
+  LLVM 23 uses it only where it cannot see how the slice was cut out of a
+  larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.
 - An `absurd` statement is `unreachable`. A match checks its tag apart from
   choosing an arm, so that an impossible arm leaves no test behind. A tag that
   names no variant still aborts.

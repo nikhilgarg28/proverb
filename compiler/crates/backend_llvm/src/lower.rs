@@ -18,6 +18,7 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    llvm: u32,
     abi: Abi,
     allocas: String,
     body: String,
@@ -995,7 +996,11 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                self.locals[a.local.0] = format!("%a{next}");
+                let place = format!("%a{next}");
+                if let Type::Slice(element) = self.p.types[ty.0] {
+                    self.readable(&place, element);
+                }
+                self.locals[a.local.0] = place;
                 next += 1;
                 continue;
             }
@@ -1021,6 +1026,23 @@ impl Lower<'_> {
             }
         }
     }
+    /// Tells LLVM that every element of a borrowed slice can be read, so that
+    /// it may load several elements before a loop knows it needs them all.
+    fn readable(&mut self, slice: &str, element: TypeId) {
+        let size = self.layouts[element.0].size;
+        // LLVM 19 accepts only a constant number of bytes here.
+        if size == 0 || self.llvm < 23 {
+            return;
+        }
+        let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
+        let len = self.offset(slice, 8);
+        let len = self.expr(format!("load i32, ptr {len}, align 4"));
+        let len = self.expr(format!("zext i32 {len} to i64"));
+        let bytes = self.expr(format!("mul nuw nsw i64 {len}, {size}"));
+        self.ins(format!(
+            "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr {elements}, i64 {bytes}) ]"
+        ));
+    }
     fn finish(self, name: &str, linkage: &str) -> String {
         let params = self
             .abi
@@ -1042,6 +1064,7 @@ pub(crate) fn function(
     prepared: &Prepared<'_>,
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
+    llvm: u32,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1054,6 +1077,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
+        llvm,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

@@ -140,6 +140,42 @@ pub fn main() -> u32 {{ kernel(7) }}"
     }
 }
 
+/// A borrowed slice can be read in full, so a search may load elements after
+/// the one it stops at. LLVM 19 has no way to say so for a length that is not
+/// a constant.
+#[test]
+fn llvm_knows_a_borrowed_slice_can_be_read_in_full() {
+    let text = llvm_kernel(
+        "fn find(xs: &[u32], x: u32) -> usize {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if xs[i] == x { return i; }
+        i = i + 1;
+    }
+    xs.len()
+}
+pub fn kernel(n: u32) -> u32 {
+    let xs = [n; 9];
+    u32::truncate(find(&xs[..], 7))
+}
+pub fn main() -> u32 { kernel(7) }",
+        false,
+    );
+    let facts = text.matches("[ \"dereferenceable\"(ptr ").count();
+    let known = proverb_backend_llvm::llvm_major().unwrap() >= 23;
+    assert_eq!(facts, usize::from(known), "{text}");
+    if known {
+        let fact = text
+            .lines()
+            .position(|l| l.contains("[ \"dereferenceable\""));
+        let before = text.lines().nth(fact.unwrap() - 1).unwrap();
+        assert!(
+            before.contains("mul nuw nsw i64") && before.ends_with(", 4"),
+            "{before}"
+        );
+    }
+}
+
 /// A match arm with a proof that it cannot run costs nothing: neither the
 /// arm nor a test for it is left. LLVM cannot see here that `slot <= i`.
 #[test]
