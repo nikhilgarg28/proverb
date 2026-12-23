@@ -3,5 +3,5 @@
 
 prop One() { Intro(n: Nat) => { n === n } }
         logic fn read(h: @One()) -> @(0 === 0) {
-            match h { One::Intro(None) @ fact => _ } //~ error[P0300]: the compiler cannot translate a nested proof witness pattern yet
+            match h { One::Intro(None) @ fact => _ } //~ error[P0200]: expected `Nat`, found `Option<_>`
         }
