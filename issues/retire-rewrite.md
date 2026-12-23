@@ -65,3 +65,41 @@ themselves. W2 (a) was recommended. The owner chose (b): "Unfold makes sense tho
 once it's in the language we should permit its usage anywhere not just
 signatures". `unfold!(f(x))` is a term for the body of `f`, and a term may be written
 wherever a term may.
+
+### 2026-12-23, project thread "Build proof strategies"
+
+Step 2, for logic fns. Two sets of proofs were converted by hand and by script, on
+branch `claude/project-thread-uwy26i`: those about lifetimes, and the first 4,949
+lines of the heap's proofs from pull request 463, which have 136 lemmas with a
+`rewrite`. Work is counted in instructions of a release build on one thread, less
+the 1.13 billion that an empty package takes.
+
+| Proofs | Lines | Work to check |
+|---|---|---|
+| Lifetimes, with `rewrite` | 738 | 0.32 billion |
+| Lifetimes, a strategy for each `rewrite` | 511 | 0.35 billion, 10% more |
+| Lifetimes, one `search` for each lemma | 99 | 1.14 billion, 3.5 times as much |
+| Heap, with `rewrite` | 4,949 (4,353) | 11.6 billion |
+| Heap, with strategies | 2,290 | 14.3 billion, 23% more |
+
+The heap with `rewrite` was counted with 17 of its lemmas already converted, the
+4,353 lines, since the compiler refused those as written when the comparison began.
+
+132 of the 136 lemmas are left without a `rewrite`. Most are a single `search` that
+names the definitions and lemmas it needs. The extra work is spread over the terms
+that `search` builds, and no part of it stands out. How `search` is
+asked matters: for `distinct_cells`, one `search` with ten names takes 0.7 billion
+more than two, the first for an equation that the second then uses.
+
+No strategy was found for the other four:
+
+| Lemma | What is missing |
+|---|---|
+| `stride_of` | Replacing equals in a fact: the goal is about `n`, the lemma about `layout_size<T>()`, and `substitute` rewrites the goal only. `fact.with` does it in a strategy written for this |
+| `CellSides::none_of` | `search` does not see that a struct equals a literal when it learns so from what a call returns |
+| `coherent_swap`, `coherent_carve` | Not known. They are the longest, with 8 and 14 rewrites |
+
+So the proofs are less than half as long, and slower to check. W1 is not answered
+yet: a `rewrite` in the body of a run-time fn also reaches the proofs of `a + b` and
+of what the fn returns, and no such body has been converted. std has 220 rewrites,
+and `Vec` comes with pull request 463.

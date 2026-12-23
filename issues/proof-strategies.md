@@ -111,12 +111,13 @@ review:
 | The forms of a `Term` that have no name | A last variant `Unlisted`, which only `std::proof` may name. A `match` elsewhere that has an arm for every named form is told that it lacks one for the rest |
 | What a built-in step is to the kernel | An opaque definition with a fixed value (`None`, `false`, or its argument), so there is no new axiom, and nothing can be proved from what a step returns |
 | The limit of a run | 4,000,000 units of work. An evaluation step is one, and a search for a hole is 1,000 and 10 for each node of the terms it reads. A run that only evaluates gets there in 0.3 s in a release build |
-| The bounds of `search` | 12 rounds between two case splits, 6 splits deep, 400 facts in one branch and 4,000 steps in all |
+| The bounds of `search` | 12 rounds between two case splits, 6 splits deep, 400 facts in one branch, 128 goals on the way from the first to the one being tried, and 4,000 steps in all. A fact that no single call has all variables of is matched by at most 8 choices of calls that have them together |
 | Error codes | P0327 for a `names!` that is misplaced or too long, and P0328 for a run that cannot go on: an unknown value, the limit, a body it may not read, or a proof of another goal. A run that finds nothing is P0312, as a hole is |
 | `by compute` and `by linear` that fail | They are strategies, so they have the error of one, which shows the goal |
 | Proofs in the signature of a logic fn | Each is held as a definition of its own beside the fn. A strategy can then prove one, and so can `_` |
 | Type arguments in a `Term` | They are part of the `Symbol`, so `Call` has arguments that are values only. Two uses of a fn at different types have different symbols |
 | A lemma that only a trait states | `names!` refuses it, both through a bound (`T::comm`) and where a type takes the trait's default. The rule allows it, as it allows any lemma that may be called, so this is still to build. Until then a call of it bound with `let` is a fact that a strategy has |
+| The fields of a struct in an error | A strategy that fails shows `match a { .. }` for a field `a.left` that it opened, since the terms it works on do not hold the names of fields |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
 
 `mod.prelude` and `syntax.expr.builtin` change when the RFC is accepted. Until then
