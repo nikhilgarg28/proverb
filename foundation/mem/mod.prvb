@@ -84,43 +84,6 @@ impl<T: ?Discard> Ptr<T> {
     pub logic fn addr(self) -> Addr { self.loc().addr() }
 }
 
-// A readable cell permission (`place.trait`). Its inherent logic method
-// `load_ok` must prove reads at the stake computed from its fields.
-pub trait Place<T: ?Discard, a: Loc> {
-    logic fn ready(self: Snap<Self>) -> Prop;
-
-    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T>;
-}
-
-// A mutable place proves writes in its inherent `store_ok` method. The
-// compiler also checks the frame at its actual setter result.
-pub trait PlaceMut<T: ?Discard, a: Loc>: Place<T, a> {
-    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self>;
-
-    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v)));
-
-    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
-        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
-    );
-}
-
-// The only access through a pointer (`ptr.via`): built in, lowered to the
-// pointer itself.
-impl<T: ?Discard> Ptr<T> {
-    #[attr(Lang { item: "mem.via" })]
-    pub fn via<a: Loc, P: ?Discard + Place<T, a>>(self, c: &P) -> (e: &T)
-        needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
-        gives(@(snap!(e) === P::value(snap!(c), r)));
-
-    #[attr(Lang { item: "mem.via_mut" })]
-    pub fn via_mut<a: Loc, P: ?Discard + PlaceMut<T, a>>(self, c: &mut P) -> (e: &mut T)
-        needs(@(self.loc() === a), r: @(P::ready(snap!(c))))
-        gives(
-            @(snap!(e) === P::value(snap!(c), r)),
-            @(snap!(final!(c)) === P::set(snap!(c), snap!(final!(e)))),
-        );
-}
-
 // The whole of a cell. The design writes it as the literal `1`; until
 // `Frac` has numerals it is this logical constant (`const.logical`).
 pub const FULL: Frac = Frac { num: 1, den: 1 };

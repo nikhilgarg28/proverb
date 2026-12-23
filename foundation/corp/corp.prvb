@@ -667,3 +667,56 @@ pub logic fn reads_frame<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: L
             access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(_)
         })
 }
+
+// A state `G` says which stake it stands for.
+pub trait State<S: Charter> {
+    logic fn stake(self: Snap<Self>) -> S;
+}
+
+// A claim whose stake is a function of the state it carries.
+#[derive(Phantom, !Discard)]
+pub struct Claim<S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>> {
+    pub state: Snap<G>,
+    held: Holding<S, K, {G::stake(state)}>,
+}
+
+pub logic fn may_write<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
+    x: Snap<G>, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
+    forall |v: Snap<T>| writes<K, Snap<T>>(G::stake(x), a, old, v, copyable<T>(), G::stake(next(v)))
+}
+
+pub logic fn may_read<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
+    x: Snap<G>, a: Loc, v: Snap<T>) -> Prop {
+    reads<K, Snap<T>>(G::stake(x), a, v, copyable<T>())
+}
+
+#[attr(Lang { item: "mem.via" })]
+pub fn borrow<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
+    p: Ptr<T>, c: &Claim<S, K, G>, v: Snap<T>) -> (e: &T)
+    needs(@(may_read<T, S, K, G>(c.state, p.loc(), v)))
+    gives(@(snap!(e) === v));
+
+#[attr(Lang { item: "mem.via_mut" })]
+pub fn borrow_mut<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
+    p: Ptr<T>, c: &mut Claim<S, K, G>, old: Snap<T>, next: (Snap<T> -> Snap<G>)) -> (e: &mut T)
+    needs(@(may_write<T, S, K, G>(c.state, p.loc(), old, next)))
+    gives(@(snap!(e) === old), @(final!(c).state === next(snap!(final!(e)))));
+
+// Another state for the same stake.
+pub fn restate<S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>, H: ?Discard + State<S>>(
+    c: Claim<S, K, G>, next: Snap<H>) -> (out: Claim<S, K, H>)
+    needs(same: @(G::stake(c.state) === H::stake(next)))
+    gives(@(out.state === next))
+{
+    let c0 = snap!(c);
+    let Claim { state, held } = c;
+    let here: @(G::stake(state) === H::stake(next)) = { let e: @(state === c0.state) = _; rewrite state => c0.state by e; same };
+    let held = Holding::exchange(held, H::stake(next), keep<S, K>(G::stake(state), H::stake(next), here));
+    Claim { state: next, held }
+}
+
+logic fn keep<S: Charter, K: Corp<Stake = S>>(x: S, y: S, e: @(x === y)) -> @(exchanges<K>(x, y)) {
+    rewrite x => y by e;
+    exchanges_by<K>(y, y, |v: View| |r: S| |ok: @(K::books(v, S::join(y, r)))| ok)
+}
+

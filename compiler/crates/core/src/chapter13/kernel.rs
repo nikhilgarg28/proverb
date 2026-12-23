@@ -5956,6 +5956,10 @@ impl Lo<'_> {
             }
         };
         let ctx = Self::context(bound, k)?;
+        // a value kept as a snapshot, such as a logical field, is its own model
+        if &here(&self.shape(&ctx, source)?, 0)? == r {
+            return Ok(value);
+        }
         if self.plain_deep(source) {
             let shape = self.lowered(&ctx, source)?.map(&|t| here(t, 0))?;
             return model_term(self.inds, &shape, value, r);
@@ -6419,6 +6423,10 @@ fn model_term(
     value: Term,
     r: &Term,
 ) -> Result<Term, String> {
+    // a value kept as a snapshot, such as a logical field, is its own model
+    if r == &x.ty {
+        return Ok(value);
+    }
     match &x.kind {
         // An integer snapshot is its value with a proof of its fit, and
         // its model is the value; a value of a type variable `a` at `a`'s
@@ -6426,7 +6434,7 @@ fn model_term(
         // model.
         LoweredKind::Scalar {
             model_of: Some(f), ..
-        } if r != &x.ty => Ok(Term::App {
+        } => Ok(Term::App {
             r#fn: Box::new(f.clone()),
             arg: Box::new(value),
         }),
@@ -6495,9 +6503,6 @@ fn model_term(
             // a tuple of models (`Kernel::model_of_ty`): the product of its
             // components' models, each the model of the component
             if let Some((rs, rtail)) = tuple_parts(r) {
-                if r == &x.ty {
-                    return Ok(value);
-                }
                 if rs.len() != fields.len() {
                     return Err("the model of a tuple with a different number of components".into());
                 }

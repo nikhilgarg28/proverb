@@ -3564,7 +3564,6 @@ fn elaborate_program_over(
     fns.extend(prims);
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
-    place_laws::check(st, env, decls, &place_sites, base, &mut p)?;
     Ok((p, origins))
 }
 

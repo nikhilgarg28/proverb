@@ -216,6 +216,7 @@ const JOIN_PROOF_HELP: &str =
     "After changing a value, update the proof about it on every path before continuing.";
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
+    if std::env::var_os("PDBG").is_some() { eprintln!("CORE {e:?}"); }
     match e.cause.clone() {
         Some(Cause::UnavailableCopy) => Failure::new(
             303,

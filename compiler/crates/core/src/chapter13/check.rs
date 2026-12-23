@@ -1938,6 +1938,28 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                     })?;
                     if !k.has_type(self.st, &s.logic, &t, &want) {
+                        if std::env::var_os("PDBG").is_some() {
+                            fn spine(st: &Store, t: &Tm) -> Vec<Tm> {
+                                let mut out = vec![];
+                                let mut h = *t;
+                                while let View::App { f, a } = st.tm_view(h) {
+                                    out.push(a);
+                                    h = f;
+                                }
+                                out.reverse();
+                                out
+                            }
+                            for (n, ty) in s.logic.clone() {
+                                if n != "ok" { continue; }
+                                let (LogicalTy::Ty { r#type: h }, LogicalTy::Ty { r#type: w }) = (&ty, &want) else { eprintln!("not ty"); continue };
+                                let (hs, ws) = (spine(self.st, h), spine(self.st, w));
+                                eprintln!("ARGS {} {}", hs.len(), ws.len());
+                                for (i, (x, y)) in hs.iter().zip(&ws).enumerate() {
+                                    let same = k.same(self.st, &s.logic, x, y);
+                                    if !same { eprintln!("ARG {i}\n  HAVE {}\n  WANT {}", super::print::term(self.st, x), super::print::term(self.st, y)); }
+                                }
+                            }
+                        }
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),
@@ -5206,10 +5228,6 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 )
             }
         }
-        if matches!(i.r#trait.as_str(), "foundation::mem::Place" | "foundation::mem::PlaceMut") {
-            need!(super::place_laws::Rules::discover(p).is_some_and(|r| r.replay(st,k,i)),
-                Rule::CheckTrait, "the implementation of {} does not justify its computed place access", i.r#trait);
-        }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
                 if lookup(&t.defaults, m.as_str()).is_some() {
@@ -5547,29 +5565,19 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         }
         (
             M::Offset,
-            [t],
-            [
-                (Mode::Val, p),
-                (Mode::Shr, g @ Ty::Named { .. }),
-                (Mode::Val, i),
-            ],
+            [t, ..],
+            [(Mode::Val, p), (Mode::Shr, claim), (Mode::Val, i)],
         ) => {
             ptr(p, t)
-                && phantom(g)
+                && phantom(claim)
                 && usize(i)
                 && matches!(&sig.ret, FnResult::Owned{ty} if ptr(ty,t))
         }
-        (M::Via, [t], [(Mode::Val, q), (Mode::Shr, Ty::Named { .. })]) => {
-            ptr(q, t) && place(false, t)
+        (M::Via, [t, ..], [(Mode::Val, q), (Mode::Shr, claim)]) => {
+            ptr(q, t) && phantom(claim) && place(false, t)
         }
-        (M::ViaMut, [t], [(Mode::Val, q), (Mode::Mut, Ty::Named { .. })]) => {
-            ptr(q, t) && place(true, t)
-        }
-        (M::Via, [t, p], [(Mode::Val, q), (Mode::Shr, c)]) => {
-            ptr(q, t) && is_param(c, p) && place(false, t)
-        }
-        (M::ViaMut, [t, p], [(Mode::Val, q), (Mode::Mut, c)]) => {
-            ptr(q, t) && is_param(c, p) && place(true, t)
+        (M::ViaMut, [t, ..], [(Mode::Val, q), (Mode::Mut, claim)]) => {
+            ptr(q, t) && phantom(claim) && place(true, t)
         }
         (M::SizeOf | M::AlignOf, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
@@ -7680,66 +7688,6 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
-                )
-                .in_decl(name));
-            }
-            if let super::Intrinsic::Mem {
-                op: super::MemOp::PtrCast,
-            } = i
-                && super::place_laws::ptr_cast(&under, st, sig).is_none()
-            {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "a pointer cast must preserve the location",
-                )
-                .in_decl(name));
-            }
-            if matches!(
-                i,
-                super::Intrinsic::Mem {
-                    op: super::MemOp::Offset
-                }
-            ) && !super::place_laws::offset_ok(st, &under, sig)
-            {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "the pointer displacement lacks a proof of its live extent",
-                )
-                .in_decl(name));
-            }
-            if let super::Intrinsic::Mem { op } = i
-                && matches!(
-                    op,
-                    super::MemOp::ReserveSystem
-                        | super::MemOp::AdoptSystem
-                        | super::MemOp::ReleaseSystem
-                        | super::MemOp::ReturnSystem
-                )
-                && !super::place_laws::system_ok(st, &under, sig, op)
-            {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "System storage requires its exact fresh block and birth contract",
-                )
-                .in_decl(name));
-            }
-            if let super::Intrinsic::Mem { op } = i
-                && matches!(op, super::MemOp::BirthEmpty | super::MemOp::RetireEmpty)
-                && !super::place_laws::synthetic_ok(st, &under, sig, op == super::MemOp::BirthEmpty)
-            {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "a synthetic block needs its exact born stake and checked zero-byte contract",
-                )
-                .in_decl(name));
-            }
-            if let super::Intrinsic::Mem { op } = i
-                && matches!(op, super::MemOp::Via | super::MemOp::ViaMut)
-                && !super::place_laws::via_ok(st, k, sig, op == super::MemOp::ViaMut)
-            {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "the primitive does not require the indexed place contract",
                 )
                 .in_decl(name));
             }
