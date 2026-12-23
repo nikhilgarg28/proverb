@@ -3376,6 +3376,7 @@ fn derive_reporting(
             .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| linear(st))
+            .or_else(|| comparison_false(k, st, l, goal))
             .or_else(|| equations::reversed(k, st, l, goal, known))
             .or_else(|| equations::through(k, st, l, goal, known))
             .or_else(|| equations::arguments(k, st, l, goal)),
@@ -3647,9 +3648,9 @@ fn reflect(
 }
 
 /// `D x y = true` from a proof of the comparison `D` decides, by the
-/// decider's `complete` lemma, and `d = v` for a decider at `false` and for
-/// a connective `d` of `bool`s, from a proof of what it decides or of its
-/// negation.
+/// decider's `complete` lemma, and `d = v` for a connective `d` of `bool`s,
+/// from a proof of what it decides or of its negation. For a comparison at
+/// `false` see [`comparison_false`].
 fn complete(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3675,7 +3676,28 @@ fn complete(
             [x.clone(), y.clone(), p],
         ));
     }
+    if !decisions::is_connective(t) {
+        return None;
+    }
     decisions::goal(t, value, |p| derive_t(k, st, l, p))
+}
+
+/// `D x y = false` from a proof that the comparison `D` decides does not
+/// hold. It searches for that proof, so it comes after the steps that only
+/// compute: a rewrite often leaves such a goal between two numerals.
+fn comparison_false(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let (t, false) = decided(goal)? else {
+        return None;
+    };
+    if decisions::is_connective(t) {
+        return None;
+    }
+    decisions::goal(t, false, |p| derive_t(k, st, l, p))
 }
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
