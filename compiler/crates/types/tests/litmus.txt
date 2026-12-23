@@ -14,6 +14,8 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203
+fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
@@ -24,26 +26,25 @@ fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
+fn-contract/proof-requirement-shared-record-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200
+fn-contract/proof-requirement-shared-record-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200
+fn-contract/proof-requirement-shared-record.accept.prvb: P0200 P0202 P0200 P0202 P0200
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
-fn-result/key-as-tuple.accept.prvb: P0200
-fn-result/key-bound-by-tuple.accept.prvb: P0200 P0200 P0200
-fn-result/key-from-tail-call.accept.prvb: P0200 P0200 P0200 P0200
+fn-result/key-beside-place.reject.prvb: P0211
+fn-result/key-bound-by-tuple.accept.prvb: P0200
 fn-result/key-function-pointer.reject.prvb: P0200
-fn-result/key-gives-not-held.reject.prvb: P0200 P0200
-fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0234 P0200 P0200 P0200
-fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0234 P0200 P0200
-fn-result/key-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-later-call.accept.prvb: P0200 P0200 P0200 P0200 P0200
+fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0200
+fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0200
+fn-result/key-left-out.reject.prvb: P0200
+fn-result/key-of-later-call.accept.prvb: P0200
 fn-result/key-of-member-left-out.reject.prvb: P0200 P0200
 fn-result/key-of-member.accept.prvb: P0200
-fn-result/key-of-other-call.reject.prvb: P0200 P0200 P0200
-fn-result/key-of-own-type.accept.prvb: P0200
-fn-result/key-per-arm.accept.prvb: P0200 P0200 P0200 P0200
+fn-result/key-of-other-call.reject.prvb: P0200 P0200
 fn-result/scope-mut-own-key.accept.prvb: P0201 P0200 P0201
 fn-result/scope-own-false-fact.reject.prvb: P0200
 fn-result/scope-own-key.accept.prvb: P0200
@@ -57,16 +58,10 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
-gen-equiv-laws/derive-writes-laws.accept.prvb: P0203
-gen-equiv-laws/helper-cycle.reject.prvb: P0225
-gen-equiv-laws/helper-relation.accept.prvb: P0225
-gen-equiv-laws/order-not-symmetric.reject.prvb: P0225
-gen-equiv-laws/parenthesized-relation.accept.prvb: P0225
-gen-equiv-laws/self-proof.reject.prvb: P0225
-gen-exact-equiv/generic-bound.accept.prvb: P0225 P0206 P0225 P0206
-gen-exact-equiv/list.accept.prvb: P0225 P0206
-gen-exact-equiv/rewrite-helper.accept.prvb: P0225 P0206
-gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
+gen-equiv-laws/symm-missing.reject.prvb: P0225
+gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/refl-missing.reject.prvb: P0225
+gen-impl/concrete-equality-conditional-impls.reject.prvb: P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0206 P0206 P0206 P0225
 gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
 gen-impl/member-contract-matching-variant-2.reject.prvb: P0200
@@ -114,6 +109,9 @@ logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb: P0206
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb: P0206
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb: P0206
+logic-eq/equivalence-selected-relation-variant-2.reject.prvb: P0225
+logic-eq/equivalence-selected-relation.accept.prvb: P0225
+logic-eq/equivalence-structural-model.accept.prvb: P0225 P0225
 logic-eq/exact-disequality-variant-4.reject.prvb: P0200
 logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
 logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255
@@ -156,7 +154,14 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
-mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
+machine/birth-foreign-grant.reject.prvb: P0290
+machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
+machine/claim-forge.reject.prvb: P0204
+machine/claim-from-snapshot.reject.prvb: P0200
+machine/claim-other-index.reject.prvb: P0200
+machine/grant-write-half.reject.prvb: P0200
+mem-alloc/free-interior.reject.prvb: P0203
+mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
 mod-method/two-traits-still-clash.reject.prvb: P0219
@@ -167,6 +172,7 @@ name-binding/nearest-call.reject.prvb: P0209
 name-binding/ordinary-method-other-file.reject.prvb: P0204
 name-binding/struct-field-hidden.reject.prvb: P0204
 ops-deref/deref-argument.reject.prvb: P0201
+ops-for/for-consume.accept.prvb: P0203
 ops-int/shift-by-signed.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 ops-reachable/after-return.reject.prvb: P0255
@@ -183,7 +189,6 @@ ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
-ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
@@ -247,33 +252,73 @@ perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: P0200 P0200
-perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0200
-perm-fungible/concrete-fungible-law-records.reject.prvb: P0200 P0200
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266 P0200
+perm-fungible/charter-fungible.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/concrete-fungible-law-records.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266
 perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0200
 perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0200
 perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0200
 perm-fungible/opaque-permission-contract.accept.prvb: P0200
-perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
-perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
+perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb: P0200 P0230 P0230
+perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0200 P0230 P0230
+perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0200 P0230 P0230
+perm-fungible/pure-fungible-snapshot-equality-variant-5.accept.prvb: P0200 P0230 P0230
+perm-fungible/pure-fungible-snapshot-equality.accept.prvb: P0200 P0230 P0230
+perm-fungible/record-requirement-fungible-variant-2.accept.prvb: P0200 P0202 P0200 P0202 P0200
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0266
-perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0200
-perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0266
-perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0202
-perm-fungible/unit-fungible-witness.accept.prvb: P0202 P0202
-perm-record/charter-bounded-permission.accept.prvb: P0200 P0200
+perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0200
+perm-fungible/record-requirement-fungible-variant-5.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-fungible.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0266
+perm-fungible/record-requirement-law-bounds.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0230 P0230 P0202 P0202
+perm-fungible/unit-fungible-witness.accept.prvb: P0230 P0230 P0202 P0202
+perm-record/calls-shared-permission-requirements-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/calls-shared-permission-requirements-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/calls-shared-permission-requirements.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/charter-record-needs.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/charter-record-proof-needs.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/charter-runtime-record-needs.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record-variant-3.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record-variant-4.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-output-rebinds-record.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/contract-record-output-key-variant-2.accept.prvb: P0200
+perm-record/contract-record-output-key-variant-3.reject.prvb: P0200
+perm-record/contract-record-output-key.accept.prvb: P0200
 perm-record/declared.reject.prvb: P0201
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb: P0200
 perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0210
-perm-record/indexed-permission-live-key.reject.prvb: P0200
+perm-record/exclusive-record-reborrow-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/exclusive-record-reborrow.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/indexed-permission-live-key.reject.prvb: P0200 P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/nominal-permission-carrier-bound.reject.prvb: P0200
+perm-record/omitted-record-requirements-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/omitted-record-requirements-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/omitted-record-requirements.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/owned-record-transfer-variant-2.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/owned-record-transfer-variant-3.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/owned-record-transfer-variant-4.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/owned-record-transfer-variant-5.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/owned-record-transfer.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-record/owned-wrapper-identity-variant-4.reject.prvb: P0200
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index.accept.prvb: P0200 P0200
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/packed-permissions-opaque-index.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-2.accept.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-4.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values-variant-5.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/requirements-shared-permission-values.accept.prvb: P0200 P0202 P0200 P0202 P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0202
 perm-record/shared-permission-tuples-variant-3.reject.prvb: P0266
+perm-record/shared-permissions-in-bodies-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200
+perm-record/shared-permissions-in-bodies.accept.prvb: P0200 P0202 P0200 P0202 P0200
 perm-record/struct-with-indices.reject.prvb: P0201
+perm-record/whole-record-transfers-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/whole-record-transfers-variant-3.reject.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
+perm-record/whole-record-transfers.accept.prvb: P0200 P0202 P0200 P0202 P0200 P0202 P0200 P0202 P0200
 perm-struct/entry-runtime-type.reject.prvb: P0266
 perm-struct/erase-runtime-parameter.reject.prvb: P0265
 perm-struct/index-expression.reject.prvb: P0201
@@ -284,6 +329,7 @@ range-loops/range-ends-differ.reject.prvb: P0200
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
+trust-conditional/conditional-result-perm.accept.prvb: P0201 P0200 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206
 type-numeric/cast-domain.reject.prvb: P0206
@@ -371,11 +417,17 @@ unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
+values-alias/alias-read-keeps-root-readable.accept.prvb: P0230
+values-alias/alias-returned-final.accept.prvb: P0230 P0203 P0230 P0203
+values-alias/alias-root-read-in-proof.reject.prvb: P0230
+values-alias/alias-root-used.reject.prvb: P0230
+values-alias/alias-slice.accept.prvb: P0230
 values-drop/drop-concrete-argument.reject.prvb: P0259
 values-drop/drop-extra-bound.reject.prvb: P0259
 values-drop/drop-missing-bound.reject.prvb: P0259
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
+values-exclusive/two-mut-vec-elements.reject.prvb: P0230 P0230
 values-fresh-field/assigned.reject.prvb: P0220
 values-fresh-field/lent-mut.reject.prvb: P0220
 values-fresh-field/lent.reject.prvb: P0220
@@ -397,4 +449,7 @@ values-match/nested-constructor-not-binding-variant-3.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
 values-match/sibling-tag-decisions.reject.prvb: P0214
+values-open/open-and-restore.accept.prvb: P0216
+values-open/open-at-end-of-borrow.reject.prvb: P0216
+values-open/states-differ-at-join.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217
