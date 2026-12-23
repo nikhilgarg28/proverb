@@ -3,7 +3,7 @@
 `std::slice` gives slices the operations Rust gives them, as methods on
 `[T]` with Rust's names and argument order. This chapter states what holds
 for all of them and where they differ from Rust. The contracts are the
-signatures in [std](../std/slice/slice.prvb) itself, which every caller
+signatures in [std](../std/slice/api.prvb) itself, which every caller
 checks against. They are not repeated here.
 
 The methods follow the existing rules for the [slice type](02-types.md),
