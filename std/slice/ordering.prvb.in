@@ -234,7 +234,14 @@ fn boundaries<T: ?Discard + Model + Ord>(s: &[T], x: &T, y: &T) {
         return;
     }
     match s.binary_search(&x) {
-        Ok(_) => {},
+        Ok(i) => {
+            let _upto: @(
+                forall |k: Nat| k < i ==> k < s.len() ==> <ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+            let _after: @(
+                forall |k: Nat| i < k ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(s[k], x)
+            ) = _;
+        },
         Err(i) => {
             let _lower: @(
                 forall |k: Nat| k < i ==> k < s.len() ==> !<ModelOf<T> as TotalOrder>::le(x, s[k])

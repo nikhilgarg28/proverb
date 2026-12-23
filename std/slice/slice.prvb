@@ -4610,7 +4610,19 @@ impl<T: ?Discard + Model + Ord> [T] {
         gives(
             @(
                 match r {
-                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key),
+                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key)
+                        && (
+                            forall |k: Nat|
+                                k < i
+                                    ==> k < self.len()
+                                        ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
+                        )
+                        && (
+                            forall |k: Nat|
+                                i < k
+                                    ==> k < self.len()
+                                        ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                        ),
                     Err(i) => i <= self.len()
                         && (
                             forall |k: Nat|
