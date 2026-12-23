@@ -1,0 +1,65 @@
+//~ question: May a selector for a shared part return a static, which outlives every lifetime?
+//~ spec: life.project, static.read, core.check.accessor-def
+//~ rfc: 0105
+
+use std::lifetime::{Part, find_ref};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+static OTHER: u32 = 42;
+
+#[derive(Copy)]
+struct Second {}
+
+impl Part<Pair> for Second {
+    type Out = u32;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair>) -> Prop {
+        0 === 0
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Pair>, v: ModelOf<u32>) -> Prop {
+        0 === 0
+    }
+
+    fn check(self, whole: &Pair) -> (b: bool)
+        gives(
+            @(b === true ==> Self::ok(self, whole)),
+            @(b === false ==> !Self::ok(self, whole)),
+        )
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
+        let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn get(self, whole: &Pair) -> (r: &u32)
+        needs(@(Self::ok(self, whole)))
+        gives(@(Self::shows(self, whole, r)))
+    {
+        let x = &OTHER;
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
+        let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);
+        x # (shows)
+    }
+}
+
+fn main() -> u32 {
+    let p = Pair { a: 1, b: 9 };
+    let mut o = 0u32;
+    using p.lend() as r {
+        match find_ref(r, Second {}) {
+            Some(second) => { o = second.get(); }
+            None => { o = 7; }
+        }
+    }
+    o
+}
+
+//~ run: main() => 42
