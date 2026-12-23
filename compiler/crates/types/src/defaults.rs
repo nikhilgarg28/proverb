@@ -122,6 +122,8 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty,
             diags: &mut scratch,
             aliases,
@@ -253,9 +255,14 @@ fn default_error(
 fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
     match types.kind(t) {
         Kind::Param(j) => j == i,
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
             types.list(l).iter().any(|&t| mentions(types, t, i))
         }
+        Kind::Associated(_, _, l, own) => types
+            .list(l)
+            .iter()
+            .chain(types.list(own))
+            .any(|&t| mentions(types, t, i)),
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
         Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
         Kind::FnPtr(l, r, _) => {

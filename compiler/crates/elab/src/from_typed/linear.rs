@@ -1243,19 +1243,25 @@ fn normal(
     t: &c::TmTree,
 ) -> c::TmTree {
     let t = match t {
+        // A redex reads as what it reduces to, so that one value is one
+        // atom however a contract instantiated it: `(fun x => model x) v`
+        // is the model of `v`.
         c::TmTree::App { f, a } => {
             let f = normal(k, st, l, f);
-            c::tree::app(f, normal(k, st, l, a))
+            let a = normal(k, st, l, a);
+            if let c::TmTree::Lam { body, .. } = &f {
+                return normal(k, st, l, &super::holes::instantiate(body, &a));
+            }
+            c::tree::app(f, a)
         }
-        c::TmTree::Field { .. } => {
-            let id = c::tree::id(st, t);
-            return match k.as_read(st, l, &id) {
-                Some(r) if r != id => {
-                    let r = c::tree::tree(st, r);
-                    normal(k, st, l, &r)
-                }
-                _ => t.clone(),
-            };
+        // A field, a snapshot type and a function (a model function, as a
+        // contract writes it) read as the kernel reads them
+        // (`core.model`): the kernel computes each to that form, so atoms
+        // that differ only so are one atom. A model itself stays as
+        // written: the facts in scope state models so, and the kernel's
+        // form of one unfolds the fields under it.
+        c::TmTree::Field { .. } | c::TmTree::ShapeTy { .. } | c::TmTree::Lam { .. } => {
+            return read(k, st, l, t);
         }
         _ => return t.clone(),
     };
@@ -1275,6 +1281,24 @@ fn normal(
     match projected(k, &t) {
         Some(u) => normal(k, st, l, &u),
         None => t,
+    }
+}
+
+/// [`normal`] of `t` as the kernel reads it, or `t` when the kernel
+/// reads it as it is.
+fn read(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> c::TmTree {
+    let id = c::tree::id(st, t);
+    match k.as_read(st, l, &id) {
+        Some(r) if r != id => {
+            let r = c::tree::tree(st, r);
+            normal(k, st, l, &r)
+        }
+        _ => t.clone(),
     }
 }
 

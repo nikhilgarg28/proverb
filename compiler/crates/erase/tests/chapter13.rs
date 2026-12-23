@@ -1549,7 +1549,7 @@ fn phantom_values_erase_to_nothing() {
             serde_json::json!({
                 "typeParams": tps, "generic": [], "params": params, "needs": [],
                 "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-                "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+                "cAbi": false, "dropDef": false,
                 "erased": erased,
             })
         };
@@ -1861,7 +1861,7 @@ fn an_abort_call_ends_the_run() {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
             "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-            "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+            "cAbi": false, "dropDef": false,
             "erased": false, "intrinsic": intrinsic,
         })
     };

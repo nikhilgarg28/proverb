@@ -442,8 +442,13 @@ structure Logic (Tm LT : Type) where
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
   /-- The content of the range `lo..hi` of an array or a slice of content
   `t`, a slice, given `f`, a proof that `hi` fits `usize`
-  (`core.check.element`). -/
+  (`core.check.element`). A range that `covers` an array has the element
+  list of `t` itself. -/
   range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The range `lo..hi` covers an array of length `n`
+  (`core.check.element`): `lo` is the literal 0 and `hi` is `n`, the same
+  literal or the same const parameter. Nothing is computed or proved. -/
+  covers : Tm → Tm → Tm → Bool := fun _ _ _ => false
   /-- The proof that the model of an index, a snapshot of the unsigned type
   of the width given, fits `usize`. -/
   indexFits : Nat → Tm → Tm
@@ -583,6 +588,16 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
+  /-- The callee is `Scope::enter`: the member of the trait that is the
+  language item `scope`, or the function an implementation of it names for
+  `enter` (`core.check.enter`). -/
+  scopeEnter : Callee Tm LT → Bool := fun _ => false
+  /-- The callee is `Scope::exit`, likewise (`core.check.enter.pinned`). -/
+  scopeExit : Callee Tm LT → Bool := fun _ => false
+  /-- For a target of `Scope::enter` and the key it gave, the target of the
+  `exit` the same implementation names, at that key
+  (`core.check.enter.pinned`). -/
+  exitOf : Target Tm LT → Tm → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
@@ -788,6 +803,10 @@ structure Hold (Tm LT : Type) where
   /-- The place pinned by `enter`, until `exit` moves it: held by `&`
   meanwhile (`core.check.enter.pinned`). -/
   pinned : Option (RPlace Tm) := none
+  /-- The hold's own place while a scope is entered through it by `&mut`:
+  held by `&mut` until `exit`, so nothing reads or writes it past what the
+  scope lent (`core.check.enter.exclusive`). -/
+  own : Option (RPlace Tm) := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -854,13 +873,22 @@ def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
 def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
   { S with locals := S.locals ++ [(x, l)] }
 
+/-- The held place `x`, of type `T`, after a function that takes it by
+`&mut` may have written it: its content is the new variable `w`
+(`core.check.enter.exclusive`). -/
+def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) (x : String)
+    (T : CTy Tm LT) (w : String) : State Tm LT :=
+  (S.addLogic [(w, snap T)]).setContent x (.whole (var w))
+
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
 /-- Every place a hold in force keeps held, with its mode; a pinned place
-is held by `&` (`core.check.enter.pinned`). -/
+is held by `&` (`core.check.enter.pinned`), and an exclusive scope's own
+place by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
-  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList
+  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList ++
+    (h.own.map fun p => (p, Mode.mut)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.

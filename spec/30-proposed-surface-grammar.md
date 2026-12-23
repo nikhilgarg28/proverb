@@ -287,7 +287,7 @@ r[syntax.pattern]
 The patterns of chapter 3 and chapter 5 are:
 
 ```
-pattern     = pattern1 (`@` (name | `_`))?             -- logic.prop.match
+pattern     = pattern1 (`@` (name | `_` | `(` list(name | `_`) `)`))?   -- logic.prop.match
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? pattern
             | `(` list(attr* pattern) `)`
@@ -297,7 +297,9 @@ pattern1    = `_` | literal | `-` number | `mut`? name
 
 `@` after a pattern names the proof of a proposition's arm
 (`logic.prop.match`); the pattern before it is a constructor of a
-proposition, which name resolution checks. An expression that is not a
+proposition, which name resolution checks. `@ (..)` with two or more names
+names the proof of each part of the arm (`logic.prop.match.parts`), and
+`@ (h)` is the one name `h`. An expression that is not a
 literal is not a pattern. Chapter 31 adds or-patterns, ranges, slices,
 constant patterns and Rust's value binding `name @ pattern`, told from a
 proof's name by what stands before the `@`.

@@ -1,4 +1,4 @@
-use std::logical::{List, project, trans, project_length, snapshots, project_read, project_view};
+use std::logical::{List, project, project_length, snapshots, project_read, project_view};
 
 impl<k: Lifetime> Fungible for Alive<k> {
     logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
@@ -9,6 +9,26 @@ impl<k: Lifetime> Fungible for Alive<k> {
 impl<k: Lifetime, T: Copy> Ref<k, T> {
     fn get(self) -> (value: T) needs(&Alive<k>) gives(@(value === self)) {
         read(self)
+    }
+}
+
+impl<T: ?Discard> Scope for Lending<T> {
+    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
+        begin_shared(&self.value)
+    }
+
+    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>) {
+        end_shared<k, T>(&self.value);
+    }
+}
+
+impl<T: ?Discard> ScopeMut for LendingMut<T> {
+    fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
+        begin_mutable(&mut self.value)
+    }
+
+    fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>) {
+        end_mutable<k, T>(&mut self.value);
     }
 }
 
