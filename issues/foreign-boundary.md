@@ -66,3 +66,10 @@ wording, and none changes a choice above: a permission ties foreign objects that
 refer to each other (`foreign.frame.kept`), each callback pointer type has one C type
 (`foreign.callback.type`), and names in the generated header are fixed
 (`foreign.names`).
+
+A second fresh review read the rules changed in answer to the first and reported 12
+findings, also answered. Two answers narrow what a choice above might have
+suggested. `Own<T>` (I3) holds only a struct type that an import declares, since an
+owned number or `char *` would not say which library frees it. And a callback (I6)
+cannot use an object connected with one that its caller has in use, because pointer
+types list roots only. RFC 0115 is `proposed`.

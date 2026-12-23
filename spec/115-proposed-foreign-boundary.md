@@ -105,11 +105,12 @@ length, in this order.
 
 r[foreign.borrow.header]
 The comparison of a declaration with its header (`trust.import.check`) makes
-these allowances for a parameter or result that is a borrow, and no others:
+these allowances for a parameter or result that is a borrow, a `Box` or an `Own`,
+and no others:
 
 - For what is lent with `&`, the header may leave out `const`. The declaration
   then asserts that the function does not write through the pointer.
-- A borrow of one value or object matches a pointer to `void`.
+- A borrow of one value or object, a `Box` and an `Own` match a pointer to `void`.
 - `&[u8]`, `&mut [u8]` and `&str` match a pointer to `void` or to any character
   type.
 
@@ -132,29 +133,35 @@ because it needs a name in C.
 r[foreign.object.foreign]
 The type of a foreign object has no known size. It may stand behind `&` and
 `&mut`, and as the argument of `Ptr`, `Own` and `Snap`, and nowhere else: not as
-the type of a parameter by value, a local or a field, nor as an argument for any
-other type parameter. No expression builds one, and none is moved, copied or
-exchanged with another.
+the type of a parameter by value, a local or a field. No expression builds a
+foreign object, its snapshot or its model, and none is moved, copied or exchanged
+with another.
+
+A type parameter stands for one only in the declarations, implementations and
+members of `Ptr`, `Own` and `Snap` in the standard library. To give one to any other
+type parameter, written or inferred, is an error, and so is a trait implementation
+for one. Outside `std::ffi`, no type parameter is the argument of `Own`.
 
 r[foreign.object.fields]
 The logical fields of a foreign object say what contracts may speak of. They have
 no counterpart in C, and the header check passes over them. A struct with logical
 and other fields in one import is an error.
 
-- A logical field is data. Its type is no proof type and no permission, and no
-  tuple, struct or enum with a field of one, other than `Nat`, a snapshot type and
-  the collections of `std::logical`.
+- A logical field is data. Its type is `Int`, `Nat`, the snapshot type of a plain
+  value, a collection of `std::logical` of such types, or a tuple of such types or a
+  struct or enum declared `Logical` with fields of such types and at least one
+  variant. A function type, a proof and a permission are errors at any depth.
 - Proverb code reads the fields in logical code and changes none. One that is
   assigned, moved out or borrowed with `&mut` is an error.
 - The fields are not all there is to the object. That two objects agree in every
-  declared field does not prove their snapshots equal, and no pattern takes a
-  foreign object or its snapshot apart.
+  declared field proves neither their snapshots nor their models equal, and no
+  pattern takes a foreign object, its snapshot or its model apart.
 - A call that borrows the object with `&mut` may change every field, and what the
   declaration gives is all that is known afterwards. No other call changes one.
 
 ```proverb
 import c "list.h" {
-    pub struct list { len: Nat }
+    pub struct list { pub len: Nat }
 
     trusted "adds x at the end"
     fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
@@ -164,11 +171,13 @@ import c "list.h" {
 ```
 
 r[foreign.own]
-`std::ffi::Own<T>` owns one object or plain value that foreign code made and that
-foreign code ends. `T` is a foreign object or a plain value. An `Own` is not
-`Discard`, and its fields are private to `std::ffi`, which has no function that
-makes or ends one. So one comes only from a trusted declaration, and is given up
-only to one.
+`std::ffi::Own<T>` owns one object that foreign code made and that foreign code
+ends. `T` is a struct type that an import declares, with its fields or as a foreign
+object. An `Own` is not `Discard`, and its fields are private to `std::ffi`, which
+has no function that makes or ends one. So one comes only from foreign code, as the
+result of a trusted declaration or as an argument of a defined `extern fn`, and is
+given up only to foreign code. A declaration that ends an `Own<T>` asserts that it
+can end every `Own` of this `T`, whichever function made it.
 
 ```proverb
 impl<T> Own<T> {
@@ -247,17 +256,17 @@ C type does not depend on what a type parameter stands for.
 
 Where the header gives a function pointer another C type, `foreign.borrow.header`
 applies to its parameters, and there `void` also matches a pointer to anything. The
-argument is then the name of a function, and C receives the address of a function
-that has the header's type. Any other argument is an error, and so is such a
-difference in a result or in the field of a struct.
+argument is then the name of a function, `Some` of one, or `None`, and C receives the
+address of a function that has the header's type. Any other argument is an error, and
+so is such a difference in a result or in the field of a struct.
 
 r[foreign.callback.pointer]
 An `extern fn` pointer type may have a `needs` block that lists borrowed roots, as
-`foreign.roots` allows: `extern fn(&mut C) needs(&Abort)`. The name of a function
-gives an address of that type if the function has that signature, needs no root
-that the type does not list, and has no other `needs` entry. After the result type
-of a function, a `needs` block is the function's; a pointer type there that has one
-of its own is in parentheses.
+`foreign.roots` allows: `extern fn(&mut C) needs(&Abort)`. Where such a type is
+expected, the name of a function gives its address under the conditions of
+`fn.pointer.from`, except that the function may need the listed roots, and nothing
+else. After the result type of a function, a `needs` block is the function's; a
+pointer type there that has one of its own is in parentheses.
 
 ## Rights
 
@@ -273,7 +282,8 @@ A Proverb function that an imported function calls, through a pointer or by name
 counts as part of what the imported function does. So a trusted declaration
 borrows every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)).
 It is an error if the type of a parameter lists a root, as
-`f: extern fn(&u32) needs(&Abort)` does, that the declaration does not borrow.
+`f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
+borrow.
 
 ## Names in C
 
@@ -288,12 +298,13 @@ The generated C header gives a name to what has none of its own in C:
 | the length of a slice `x` | the parameter `x_len` |
 
 In such a name, a scalar, a struct and an enum stand by their own name, `()` by
-`unit`, `Ptr<T>`, `Box<T>` and `Own<T>` by `Ptr_T`, `Box_T` and `Own_T`, and a function
-pointer by `Fn` and the names of its parameters and result. A parameter whose name
+`unit`, `Ptr<T>`, `Box<T>` and `Own<T>` by `Ptr_T`, `Box_T` and `Own_T`, `&T` and
+`&mut T` by `Ref_T` and `RefMut_T`, a slice, a text, an `Option` and a `Result` by the
+names above, and a function pointer by `Fn` and the names of its parameters and
+result. A parameter whose name
 is a reserved word of C or is taken gets an underscore at its end. A struct whose
 name contains built-in types only is defined under a guard, so the headers of two
-packages may both define it. One C name for two types or two functions in one
-header is an error.
+packages may both define it. One C name for two things in one header is an error.
 
 ## What is trusted
 
@@ -313,9 +324,9 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    it keeps the loan, and leaves a value of the type in what a `&mut` result covers.
 3. **Objects.** A pointer to an object points to a live object of that type: a
    Proverb object that Proverb gave out, or a foreign one from its library. A
-   pointer passed as a `Box` or an `Own` is one that was given out as that and has
-   not been given back since. It overlaps no other argument, and the caller does
-   not use it afterwards.
+   pointer passed as a `Box` was given out as one and has not been given back since.
+   An object passed as an `Own` has no other owner. Neither overlaps another
+   argument, and the caller does not use it afterwards.
 4. **Rights.** The program may do what the borrowed roots authorize.
 5. **Order.** Promises 2 and 3 hold against every thread. Two calls that take an
    object or a type parameter, or that borrow `&Globals`, do not run at the same
@@ -335,9 +346,11 @@ whatever its signature is. The function:
 - writes to what it is lent only where it is lent with `&mut`, and neither reads
   nor writes inside a Proverb object or a type parameter, whose layout it cannot
   know;
-- touches nothing else for which Proverb code holds a right, except by calling
-  Proverb functions. What its library keeps for itself, `errno` and the C heap are
-  not such things, unless a declaration makes them so (`trust.import.state`);
+- touches nothing else for which Proverb code holds a right, except what a
+  permission in its `needs` block stands for, as that permission allows, and except
+  by calling Proverb functions. What its library keeps for itself, `errno` and the C
+  heap are not such things, unless a declaration makes them so
+  (`trust.import.state`);
 - leaves a value of the type in all that it is lent with `&mut`, and returns a
   value of its result type, so an object with the declared fields exists. What it
   returns or passes on as an `Own` or a `Box` has no other owner and, for a `Box`,
@@ -351,22 +364,39 @@ whatever its signature is. The function:
   Proverb code, and no jump skips a Proverb function.
 
 A foreign object is everything that its library reaches through the pointer to it,
-not only the memory that the pointer names. Whatever the function leaves behind
+except another object to which it keeps a pointer under `foreign.frame.kept`. Whatever the function leaves behind
 when it returns, such as a thread, a signal handler or a stored callback, is bound
 by the same list. Proverb code does not unwind into foreign code.
 
 r[foreign.frame.kept]
-One foreign object may keep a pointer to another, as a statement does to its
-database. The import then declares a permission for the second object, as
-`trust.import.state` does for state. Every declared function that uses that object,
-through the pointer or directly, has the permission in its `needs` block: with `&`
-if it reads the object, with `&mut` if it changes the object or what a borrowed
-result covers, and by value if it ends the object.
+Foreign objects may keep pointers to one another, as a statement does to its
+database. The module with the import then declares one sealed permission
+(`perm.struct`) for all the objects that are connected in this way, directly or
+through others, as `trust.import.state` does for state. Every declared function that
+uses one of these objects, through a kept pointer or directly, has the permission in
+its `needs` block:
+
+- with `&` if it changes none of them;
+- with `&mut` if it changes one and every kept pointer stays good;
+- by value if a kept pointer does not stay good, because the function ends, moves or
+  replaces what it points to. If objects remain in use, the function returns the
+  permission with another index, and every function that uses a kept pointer asks for
+  the index under which the pointer was made.
+
+An object that connects two such groups, as a copy from one database to another does,
+asks for the permission of each.
+
+A function changes nothing that a contract says of the fields of an object unless it
+borrows that object with `&mut`. What another function may change is an index of the
+permission, not a field.
 
 ```proverb
+#[derive(Phantom, !Discard)]
+pub struct Connected<id: Nat> { _seal: () }
+
 import c "db.h" {
-    pub struct db { id: Nat }
-    pub struct stmt { of: Nat }
+    pub struct db { pub id: Nat }
+    pub struct stmt { pub of: Nat }
 
     trusted "opens a database"
     fn db_open() -> (id: Nat, d: Own<db>, right: Connected<id>, is: @(d.value().id === id));
@@ -385,7 +415,9 @@ import c "db.h" {
 ```
 
 A program that closes the database first has no permission left with which to end
-the statement, and an `Own` that is never ended is an error.
+the statement, and an `Own` that is never ended is an error. A callback cannot have
+the permission, because a pointer type lists roots only. So a callback uses no object
+that is connected with one which its caller has in use.
 
 r[foreign.report]
 The trust report of a build ([trust.assume.report](11-trust-and-c.md)) has an entry
@@ -495,8 +527,14 @@ an `extern fn` whose `needs` holds shared borrows of roots", and "or
 `extern fn(T, ..) -> T`" becomes "or `extern fn(M T, ..) -> T needs(&R, ..)`".
 
 `erase.phantom`: "A reference to a `Phantom` value passed as a parameter or a `needs`
-entry erases too" gains ", except one that stands for a type parameter of an
-imported function (`foreign.callback`)".
+entry erases too" gains ", except one whose declared type in a crossing function is a
+borrow of a type parameter (`foreign.callback`)".
+
+`types.param.type`, as RFC 0052 amends it to let a type parameter stand for a sized
+type only, gains the exception of `foreign.object.foreign`. `types.logical.snapshot`
+and `types.logical.model.structural` gain: "The snapshot and the model of a foreign
+object (`foreign.object`) are abstract types with its logical fields. They have
+further content that no field shows."
 
 `fn.entry.roots`: "A root permission comes to exist in no other way" gains "; a
 defined `extern fn` that foreign code calls has shared borrows of roots that

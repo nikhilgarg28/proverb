@@ -15,6 +15,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a logical field of a foreign object is data"
+    "contains": "a logical field of a foreign object holds plain data"
   }
 }

@@ -1,6 +1,6 @@
 # RFC 0115: One boundary for every other language
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/foreign-boundary.md
 - **Supersedes:** none
 
@@ -100,7 +100,7 @@ Proverb calls C:
 
 ```proverb
 import c "list.h" {
-    pub struct list { len: Nat }        // C's to look inside; contracts speak of `len`
+    pub struct list { pub len: Nat }    // C's to look inside; contracts speak of `len`
 
     trusted "an empty list"
     fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));
@@ -231,16 +231,18 @@ in both directions:
 
 **A foreign object.** `struct sqlite3;` in an import block is a type with no
 known size. It may now have logical fields, which say what contracts may speak
-of. They are data: no proof and no permission. They have no C counterpart, and the
+of. They are plain data: no function, proof or permission. They have no C counterpart, and the
 header check ignores them:
 
 ```proverb
-pub struct list { len: Nat }
+pub struct list { pub len: Nat }
 ```
 
 Such a type is unsized, as `[T]` is. It exists behind a pointer or a borrow, no
 expression builds one, and none is copied or moved. It is given for a type
-parameter only in `Ptr`, `Own` and `Snap`, so `std::mem::swap` cannot exchange two. Nor
+parameter only in `Ptr`, `Own` and `Snap`, so `std::mem::swap` cannot exchange two. It
+implements no trait, and code outside `std::ffi` is not generic over `Own<T>`, since
+a method could then do the same. Nor
 may Proverb code assign one of its logical fields or borrow it with `&mut`: swapping
 the `len` of two lists would change what is proved about them and nothing in C. So
 the fields change only where a trusted declaration says they do. After a call that takes `&mut list` and gives nothing about it, they may be
@@ -253,10 +255,13 @@ equal but a contract that says so, and no pattern takes one apart.
 
 **Objects that refer to each other.** `sqlite3_prepare` returns a statement that
 keeps a pointer to its database, and `sqlite3_step` changes the database although
-only the statement is passed. A permission ties the two, as `trust.import.state`
-already does for state in globals:
+only the statement is passed. One permission stands for the two and all that is
+connected with them, as `trust.import.state` already does for state in globals:
 
 ```proverb
+#[derive(Phantom, !Discard)]
+pub struct Connected<id: Nat> { _seal: () }
+
 fn db_open() -> (id: Nat, d: Own<db>, right: Connected<id>, is: @(d.value().id === id));
 fn db_prepare<id: Nat>(d: &mut db) -> (s: Own<stmt>)
     needs(&mut Connected<id>, @(d.id === id)) gives(@(s.value().of === id), ..);
@@ -269,8 +274,20 @@ fn db_close<id: Nat>(d: Own<db>) needs(right: Connected<id>, @(d.value().id === 
 `db_close` takes the permission, so a program that closes the database while a
 statement is left cannot end that statement, and does not compile. A text borrowed
 from the database borrows the permission too, so it cannot be in use across
-`stmt_step`. The rule is `foreign.frame.kept`. It costs the author one permission for
-each such library, and the callers a proof that `_` finds.
+`stmt_step`.
+
+Changing an object can also spoil a pointer to it: a vector that grows moves its
+items away from under a cursor. A function that does this takes the permission by
+value and returns it with another index, `Live<id, now>` for `Live<id, at>`, and the
+cursor asks for the index it was made under. So a cursor made before the change is
+refused after it.
+
+The rule is `foreign.frame.kept`. It costs the author one permission for each such
+library, and callers a proof that `_` finds. It has one limit. A callback cannot have
+the permission, because the type of a callback lists roots only. An event loop whose
+callbacks stop their own timers is therefore not declared this way yet. Letting a
+callback borrow a permission that the import borrows would lift that, and is left for
+a later RFC.
 
 **A Proverb object.** Any struct or enum may stand behind `&`, `&mut` or `Box` in
 the signature of an `extern fn`. One that is exported by name needs a C name for the
@@ -285,12 +302,14 @@ function may take one the same way, and can only pass it on to Proverb.
 `Box<T>` and `Own<T>` cross as one pointer that is never null. `Option` of
 either is the same pointer, null for `None`.
 
-`Own<T>`, in `std::ffi`, is the right to one object that foreign code made. It
-is linear, so a program that forgets to end the object does not compile, and
+`Own<T>`, in `std::ffi`, is the right to one object that foreign code made, of a
+struct type that an import declares. A number or a text has no such type: which
+function frees a `char *` depends on the library that made it, so each library's text
+gets a struct of its own. `Own` is linear, so a program that forgets to end the object does not compile, and
 neither does one that uses it afterwards. As with `Box`, `get` and `get_mut`
-lend the object, and `value` is what it holds, for proofs. Only a trusted
-declaration makes an `Own`, and only one consumes it: what ends the object is a
-foreign function, named in the program.
+lend the object, and `value` is what it holds, for proofs. Only foreign code makes
+an `Own`, and only foreign code consumes it: what ends the object is a foreign
+function, named in the program.
 
 `Box<T>` in an `extern fn` gives foreign code a Proverb value to keep. The
 package exports the function that takes it back, such as `parser_free` above.
@@ -343,7 +362,7 @@ fn order(items: &mut [u32], ranks: &mut Ranks) { sort_by(&mut items, &mut ranks,
   thing is a `void *`, whatever it points to, and a function that forwards a callback
   of a generic type has the C type right. Many headers are more precise, as
   `sort.h` here, whose `less` takes two `const uint32_t *`. Then the argument is the
-  name of a function, and the compiler gives C one with the header's type. A callback
+  name of a function, or `None` where one may be left out, and the compiler gives C one with the header's type. A callback
   held in a variable is an error there, because its C type is already fixed.
 - **Generic callbacks.** An `extern fn` that is not exported by name may have
   type parameters, fixed where its address is taken. A library can then pass a
@@ -397,8 +416,9 @@ by name or through a pointer, it promises:
    is `&mut` do not overlap. What comes back as a borrow is used only while the
    loan is kept, and holds a value of its type when the caller has written to it.
 3. **Objects.** A pointer to an object is one that was given out for that type, and
-   the object is still live. A `Box` or an `Own` was given out as one, has not been
-   given back since, overlaps no other argument, and is not used afterwards.
+   the object is still live. A `Box` was given out as one and has not been given back
+   since. An `Own` has no other owner. Neither overlaps another argument or is used
+   afterwards.
 4. **Rights.** The program may do what the borrowed roots allow.
 5. **Order.** Promises 2 and 3 cover other threads too. Two calls that take an
    object or a context, or that borrow `&Globals`, do not run at the same time on
@@ -440,8 +460,9 @@ RFC adds. An imported function:
 
 - writes to what it is lent only where it is lent with `&mut`, and looks inside
   neither a Proverb object nor a context, whose layout it does not know;
-- touches nothing else for which Proverb holds a right, except by calling Proverb
-  functions, and calls those as `foreign.caller` says. Its library's own state,
+- touches nothing else for which Proverb holds a right, except what a permission in
+  its `needs` block stands for and by calling Proverb functions. It calls those as
+  `foreign.caller` says. Its library's own state,
   `errno` and the C heap are not such things;
 - leaves a value of the type in all it was lent with `&mut`, and returns a value
   of its result type. An `Own` that it returns has no other owner;
@@ -560,22 +581,22 @@ functions.
 | `foreign.borrow.result` | `litmus-packages/foreign-boundary/borrowed-result.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/borrowed-result-in-use.reject.json` |
 | `foreign.borrow.header` | `litmus-packages/foreign-boundary/header-bytes-as-void.accept.json`, `litmus-packages/foreign-boundary/header-without-const.accept.json`, `litmus-packages/foreign-boundary/header-items-as-void.reject.json`, `litmus-packages/foreign-boundary/header-length-as-int.reject.json`, `litmus-packages/foreign-boundary/header-write-through-const.reject.json` |
 | `foreign.object` | `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/proverb-object-by-value.reject.json`, `litmus-packages/foreign-boundary/proverb-object-with-parameter.reject.json` |
-| `foreign.object.foreign` | `litmus-packages/foreign-boundary/foreign-object-behind-borrows.accept.json`, `litmus-packages/foreign-boundary/foreign-object-as-type-argument.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built.reject.json`, `litmus-packages/foreign-boundary/foreign-object-by-value.reject.json`, `litmus-packages/foreign-boundary/foreign-objects-exchanged.reject.json` |
-| `foreign.object.fields` | `litmus-packages/foreign-boundary/foreign-fields-in-contracts.accept.json`, `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/foreign-field-changed.reject.json`, `litmus-packages/foreign-boundary/foreign-field-holds-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-after-a-call.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-equal.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-mixed.reject.json`, `litmus-packages/foreign-boundary/foreign-object-taken-apart.reject.json` |
+| `foreign.object.foreign` | `litmus-packages/foreign-boundary/foreign-object-behind-borrows.accept.json`, `litmus-packages/foreign-boundary/foreign-object-as-type-argument.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built-in-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built.reject.json`, `litmus-packages/foreign-boundary/foreign-object-by-value.reject.json`, `litmus-packages/foreign-boundary/foreign-objects-exchanged.reject.json`, `litmus-packages/foreign-boundary/own-in-generic-code.reject.json`, `litmus-packages/foreign-boundary/trait-for-a-foreign-object.reject.json` |
+| `foreign.object.fields` | `litmus-packages/foreign-boundary/foreign-fields-in-contracts.accept.json`, `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/foreign-field-changed.reject.json`, `litmus-packages/foreign-boundary/foreign-field-holds-a-function.reject.json`, `litmus-packages/foreign-boundary/foreign-field-holds-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-after-a-call.reject.json`, `litmus-packages/foreign-boundary/foreign-fields-mixed.reject.json`, `litmus-packages/foreign-boundary/foreign-object-built-in-a-proof.reject.json`, `litmus-packages/foreign-boundary/foreign-object-taken-apart.reject.json` |
 | `foreign.own` | `litmus-packages/foreign-boundary/foreign-object.accept.json`, `litmus-packages/foreign-boundary/own-in-a-borrow.accept.json`, `litmus-packages/foreign-boundary/own-built.reject.json`, `litmus-packages/foreign-boundary/own-forgotten.reject.json`, `litmus-packages/foreign-boundary/own-of-a-proverb-object.reject.json`, `litmus-packages/foreign-boundary/own-used-after-its-end.reject.json` |
 | `foreign.own.cross` | `litmus-packages/foreign-boundary/box-may-be-null.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/box-after-it-was-given.reject.json` |
 | `foreign.result` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/result-with-error.accept.json`, `litmus-packages/foreign-boundary/option-as-parameter.reject.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json` |
 | `foreign.result.right` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/right-beside-a-result.accept.json`, `litmus-packages/foreign-boundary/right-from-an-export.reject.json` |
 | `foreign.callback` | `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
 | `foreign.callback.generic` | `litmus-packages/foreign-boundary/closure-as-context.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/exported-generic.reject.json` |
-| `foreign.callback.type` | `litmus-packages/foreign-boundary/callback-in-a-variable.accept.json`, `litmus-packages/foreign-boundary/callback-variable-of-another-type.reject.json` |
+| `foreign.callback.type` | `litmus-packages/foreign-boundary/callback-in-a-variable.accept.json`, `litmus-packages/foreign-boundary/callback-left-out.accept.json`, `litmus-packages/foreign-boundary/callback-variable-of-another-type.reject.json` |
 | `foreign.callback.pointer` | `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/pointer-type-in-parentheses.accept.json`, `litmus-packages/foreign-boundary/callback-needs-more.reject.json` |
 | `foreign.roots` | `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json` |
 | `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
 | `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
 | `foreign.frame` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/state-as-an-object.accept.json` |
-| `foreign.frame.kept` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/object-ended-while-kept.reject.json` |
+| `foreign.frame.kept` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/pointer-kept-until-a-change.accept.json`, `litmus-packages/foreign-boundary/object-ended-while-kept.reject.json`, `litmus-packages/foreign-boundary/pointer-kept-over-a-change.reject.json` |
 | `foreign.report` | `litmus-packages/foreign-boundary/evidence-is-only-reported.accept.json` |
 | `pkg.native.link` | `litmus-packages/foreign-boundary/native-library.accept.json`, `litmus-packages/foreign-boundary/native-named-twice.accept.json`, `litmus-packages/foreign-boundary/native-absolute-path.reject.json`, `litmus-packages/foreign-boundary/native-outside-the-package.reject.json`, `litmus-packages/foreign-boundary/native-two-providers.reject.json`, `litmus-packages/foreign-boundary/native-without-link.reject.json` |
 
@@ -587,7 +608,8 @@ since the compiler cannot see a promise broken in C.
 The rules these amend are listed at the end of
 [the proposed chapter](../../spec/115-proposed-foreign-boundary.md) with their new
 words: `mod.use.c`, `mod.use.reserved`, `syntax.lex.names`, `syntax.item`,
-`syntax.type`, `trust.abi`, `trust.base`, `trust.import.check`, `trust.import.struct`,
+`syntax.type`, `trust.abi`, `trust.base`, `types.param.type`,
+`types.logical.snapshot`, `types.logical.model.structural`, `trust.import.check`, `trust.import.struct`,
 `trust.import.all-trusted`, `trust.abi.definition`, `trust.abi.values`,
 `trust.abi.type`, `trust.abi.checks`, `trust.abi.callback`, `trust.abi.foreign`,
 `fn.pointer.from`, `fn.pointer.extern`, `core.check.fn-address`, `erase.phantom`, `fn.entry.roots`, `pkg.native.providers`
@@ -691,18 +713,21 @@ with the answers.
 
 **What has been run.** No compiler reads this syntax. The accepted examples were
 checked on `main` (`d4ebe1587`) with foreign code replaced by ordinary functions
-and types of the same signatures and `extern` removed. 34 of the 36 pass; the
+and types of the same signatures and `extern` removed. 36 of the 38 pass; the
 pointer types that list a root, in `callback-with-a-root` and
 `pointer-type-in-parentheses`, have no counterpart there. That tests the Proverb
 around the boundary and none of the new rules.
 
-**What a review found.** A review in a fresh session read the first version of the
-chapter and reported 20 findings, 7 of them serious. Among these were a proof of
-something false by exchanging the logical fields of two objects, promises that left
-out `Box`, borrowed results and signal handlers, and objects that refer to each
-other, which the frame forbade. All are addressed in the text, and each one that a
-compiler can see has an example. The review did not read the Lean model, RFC 0111's layouts or real
-headers.
+**What reviews found.** Two reviews in fresh sessions read the chapter. The first
+covered all of it and reported 20 findings, 7 of them serious. The second covered
+the rules changed in answer to the first and reported 12, 6 of them serious. The
+serious ones were ways to prove something false by exchanging, comparing or rebuilding
+foreign objects; promises that left out `Box`, borrowed results and signal handlers;
+and pointers that one object keeps to another. All are answered in the text, and each
+one that a compiler can see has an example. The answers to the second review were
+checked by their author only. Neither review read the Lean model, RFC 0111's layouts
+or real headers, and of the C only the header
+above and those in the examples were compiled, as C11 and as C++17.
 
 **Proofs through `Own`.** In the same trial, with `Own` as an ordinary struct, `_`
 did not prove `v.x.len === 1` after `list_push(&mut v.x, 40)`, though it proves the

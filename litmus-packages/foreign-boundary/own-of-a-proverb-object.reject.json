@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::ffi::Own;\n\npub struct Parser { depth: u32, seen: usize }\n\npub extern fn parser_seen(p: &Own<Parser>) -> usize { p.get().seen }\n"
+    "app/src/lib.prvb": "use std::ffi::Own;\n\npub struct Parser { depth: u32, seen: usize }\n\npub fn parser_seen(p: &Own<Parser>) -> usize { p.get().seen }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
