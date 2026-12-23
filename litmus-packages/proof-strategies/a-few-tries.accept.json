@@ -1,0 +1,12 @@
+{
+  "question": "Does a recursive strategy that ends in few steps run?",
+  "spec": [
+    "logic.strategy.run"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof, or_else};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\n/// Tries arithmetic after opening one name more each time.\nlogic fn one_by_one(g: Goal, names: List<Name>) -> Option<Proof> {\n    match names {\n        List::Nil => g.split(|yes| yes.linear(), |no| no.linear()),\n        List::Cons(n, rest) => or_else(g.linear(), one_by_one(g.open(List::Cons(n, List::Nil)), rest)),\n    }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(_) by |g: Goal| one_by_one(g, names!(max))\n}\n"
+  }
+}
