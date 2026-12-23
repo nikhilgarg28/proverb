@@ -1309,7 +1309,7 @@ fn equation(
 }
 
 /// Reflexivity: an equation whose sides are the same up to conversion.
-fn reflexivity(
+pub(super) fn reflexivity(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],

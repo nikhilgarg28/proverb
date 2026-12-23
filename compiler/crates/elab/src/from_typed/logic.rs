@@ -6619,33 +6619,36 @@ impl Types<'_> {
                 })
             }
         };
-        // Over the generic binders, each named variable abstracted.
-        let mut ty = ty;
-        let mut value = value;
-        for (x, domain) in binders.iter().rev() {
-            let (Some(t), Some(v)) = (
-                super::search::abstract_var(&ty, x, 0),
-                super::search::abstract_var(&value, x, 0),
-            ) else {
-                return unsupported(node, "a generic logic fn with this body");
+        // Over the generic binders: each part closed over all of them at
+        // once, and a binder's domain over those before it.
+        let mut names: Vec<String> = binders.iter().map(|(x, _)| x.clone()).collect();
+        let close = |t: c::TmTree, names: &[String], construct| {
+            super::binding::under(t, names)
+                .ok_or(())
+                .or_else(|_| unsupported(node, construct))
+        };
+        const BODY: &str = "a generic logic fn with this body";
+        let mut ty = close(ty, &names, BODY)?;
+        let mut value = close(value, &names, BODY)?;
+        if let Some(pair) = &mut adapter {
+            const CONTRACT: &str = "a generic restated contract";
+            let (t, v) = std::mem::replace(&mut **pair, (t_::c("True", &[]), t_::c("True", &[])));
+            **pair = (close(t, &names, CONTRACT)?, close(v, &names, CONTRACT)?);
+        }
+        for (_, domain) in binders.iter().rev() {
+            names.pop();
+            let domain = close(domain.clone(), &names, BODY)?;
+            let lam = |body| c::TmTree::Lam {
+                domain: Box::new(domain.clone()),
+                body: Box::new(body),
             };
             if let Some(pair) = &mut adapter {
-                let close = |v: &c::TmTree| {
-                    super::search::abstract_var(v, x, 0)
-                        .ok_or(())
-                        .or_else(|_| unsupported(node, "a generic restated contract"))
-                };
-                pair.0 = pi(domain.clone(), close(&pair.0)?);
-                pair.1 = c::TmTree::Lam {
-                    domain: Box::new(domain.clone()),
-                    body: Box::new(close(&pair.1)?),
-                };
+                let (t, v) =
+                    std::mem::replace(&mut **pair, (t_::c("True", &[]), t_::c("True", &[])));
+                **pair = (pi(domain.clone(), t), lam(v));
             }
-            ty = pi(domain.clone(), t);
-            value = c::TmTree::Lam {
-                domain: Box::new(domain.clone()),
-                body: Box::new(v),
-            };
+            value = lam(value);
+            ty = pi(domain, ty);
         }
         // All usable fields are bound by this point. A remaining
         // reference to a field of Self would require the very witness

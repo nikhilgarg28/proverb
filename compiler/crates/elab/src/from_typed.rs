@@ -310,9 +310,14 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
-        for def in self.logic_fns.values_mut() {
-            def.proof_sites = None;
-            def.adapter = None;
+        // a library read back holds neither, and to change an entry copies
+        // the whole map
+        let kept = |d: &LogicDef| d.proof_sites.is_some() || d.adapter.is_some();
+        if self.logic_fns.values().any(kept) {
+            for def in self.logic_fns.values_mut() {
+                def.proof_sites = None;
+                def.adapter = None;
+            }
         }
         self.adts.0.freeze();
         self.adts.1.freeze();
