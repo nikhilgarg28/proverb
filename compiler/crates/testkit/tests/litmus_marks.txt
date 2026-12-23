@@ -1099,6 +1099,7 @@ values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/drop-concrete-argument.reject.prvb:6 P0259: reported
 values-drop/drop-extra-bound.reject.prvb:6 P0259: reported
 values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
+values-drop/drop-self-overwritten-open.reject.prvb:12 P0304: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported

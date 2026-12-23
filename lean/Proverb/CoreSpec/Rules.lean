@@ -734,14 +734,17 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
 
 /-- `core.check.end`, `core.check.return`, `core.check.drop-def`: the
 content may be discarded with no action. It is moved-out, or of a plain
-type, or open with its enclosing obligation consumed and every field so. -/
+type, or open with its enclosing obligation consumed and every field so. A
+place whose type implements `Drop` does not end open: its `drop` takes the
+whole value (`values.open.owned`). -/
 inductive Discardable : CTy Tm LT → Content Tm LT → Prop
   | plain {T c} : D.plain T → Discardable T c
   | moved {T} : Discardable T .moved
   /-- `core.any.exit`: with owned access, an open trait value whose payload
   is moved out is moved-out. -/
   | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
-  | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
+  | opened {T fs} : D.dropImpl T = false → (∀ e ∈ fs, Discardable e.2.1 e.2.2) →
+      Discardable T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
 its final content. The `self` of a `Drop` implementation's `drop` is not
