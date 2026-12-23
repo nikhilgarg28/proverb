@@ -24,8 +24,8 @@ jobs:
         with:
           workspaces: compiler
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install LLVM
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Test benchmark tooling and negative controls
         run: python3 -m unittest discover -s perf/runtime -p 'test_*.py'
       - name: Build compiler
@@ -47,9 +47,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Install measurement dependencies on hosted runner
         if: vars.RUNTIME_BENCH_RUNNER == ''
-        run: sudo apt-get update && sudo apt-get install -y libllvm19 valgrind linux-tools-generic
+        run: sudo apt-get update && sudo apt-get install -y valgrind linux-tools-generic
       - name: Build compiler
         working-directory: compiler
         run: cargo build --release -p proverb-driver

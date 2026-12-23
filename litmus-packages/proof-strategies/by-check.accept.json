@@ -1,0 +1,14 @@
+{
+  "question": "Is `check` the search that a hole does, by name and as a step?",
+  "spec": [
+    "logic.prove.strategy",
+    "logic.strategy.steps",
+    "logic.hole"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn hole(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { _ }\nlogic fn named(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(_) by check }\nlogic fn stepped(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(_) by |g: Goal| g.check() }\n"
+  }
+}
