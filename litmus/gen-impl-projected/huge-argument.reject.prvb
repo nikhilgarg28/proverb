@@ -1,0 +1,24 @@
+//~ question: Is the size of a type limited while an associated type is worked out?
+//~ spec: core.check.impl.founded.limit
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Show {}
+impl Show for u8 {}
+
+// the destination doubles at each Wrap, and the result is u8
+trait Pump<D> { type Out; }
+struct Leaf {}
+impl<D> Pump<D> for Leaf { type Out = u8; }
+struct Wrap<T> { value: T }
+impl<D, T: Pump<(D, D)>> Pump<D> for Wrap<T> { type Out = <T as Pump<(D, D)>>::Out; }
+
+struct Grow<T> { value: T }
+impl<T> Source for Grow<T> { type Item = Grow<Wrap<T>>; }
+impl<T: Pump<u8>> Show for Grow<T>
+where <T as Pump<u8>>::Out: Show, <Grow<T> as Source>::Item: Show {}
+
+fn need<T: Show>(t: &T) {}
+fn f(g: &Grow<Leaf>) {
+    need(g); //~ error[P0288]: Show
+}

@@ -76,17 +76,17 @@ impl Source for Loop { type Item = Wrap<Loop>; }
 
 These implementations are accepted, and needing `Wrap<Loop>: Show` is an
 error (P0288) where the program needs it. After the first projected bound,
-the compiler counts every bound it follows and stops above 65536, or at a
-goal of size above 4096.
+the compiler counts every bound under it and stops above 65536, or at a type
+of size above 4096.
 
-Plain bounds count too from there on. With two plain bounds on `Wrap<T>`, a
+Plain bounds count too there. With two plain bounds on `Wrap<T>`, a
 projected bound that adds one `Wrap` at each step reaches 2^k goals after k
 steps, so counting only projected bounds would not stop it in time.
 
 ### Why the search ends
 
 Before the first projected bound a search follows plain bounds only, and ends
-by RFC 0044's measure. After it, every bound counts. Working out an
+by RFC 0044's measure. Under one, every bound counts. Working out an
 associated type matches implementation heads only and never searches for
 bounds, so it ends by `core.check.impl.founded.assoc` alone.
 
@@ -95,17 +95,30 @@ bounds, so it ends by `core.check.impl.founded.assoc` alone.
 A search that ends is not enough for soundness. If `Sub: Bad`, and
 `Bad for Wrap<I>` is implemented from `I::Item: Sub`, then at `Loop` the
 implementation of `Sub` gets its `Bad` from an implementation that takes its
-law from that same `Sub`. RFC 0044 excluded this only because bounds had to
-get smaller. `core.check.trait.acyclic` now excludes it directly: no
-implementation is built from itself. This is a check for a cycle among the
-implementations named in evidence that is found anyway.
+law from that same `Sub`. `core.check.trait.acyclic` now excludes this
+directly: no implementation or logical definition is built from itself.
+
+RFC 0044's bounds that get smaller exclude the program above, but not this
+one, which has the same flaw through a bound of an associated type:
+
+```
+trait Source { type Item: Bad; }
+impl<I: Source> Bad for Wrap<I> { logic fn bad() -> @(0 === 1) { <I::Item as Bad>::bad() } }
+impl Source for Loop { type Item = Wrap<Loop>; }
+```
+
+P0326 already reports logical definitions that lead back to themselves.
+Whether it catches these programs today was not tested. The check finds a cycle
+among definitions that are found anyway, and skips traits that carry no laws,
+so `trait Node { type Child: Node; }` can still have a recursive
+implementation.
 
 ### Compile time
 
 - Checking an implementation's form stays a few passes over its bounds.
 - A search that follows no projected bound does the work it does today.
-- After a projected bound, the cost is one integer kept with each remembered
-  result, including failures. Meeting a result again adds its count without
+- After a projected bound, the cost is two integers kept with each remembered
+  result, including failures. Meeting a result again adds its counts without
   repeating the search, so the limit bounds the new work.
 - The size limit stops types that double at each step, which would exhaust
   memory after a few dozen steps. It is checked while a type is worked out.
@@ -133,8 +146,8 @@ stays.
 |---|---|
 | `core.check.impl.founded` | `litmus/gen-impl-projected/bound-on-item.accept.prvb`, `litmus/gen-impl-projected/fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/named-by-head.accept.prvb`, `litmus/gen-impl-projected/nested-item.accept.prvb`, `litmus/gen-impl-projected/item-in-argument.accept.prvb`, `litmus/gen-impl-projected/exact-structural-model.accept.prvb`, `litmus/gen-impl-projected/unfixed-parameter.reject.prvb`, `litmus/gen-impl-projected/circular-fixing.reject.prvb`, `litmus/gen-impl-projected/two-bindings.reject.prvb`, `litmus/gen-impl-projected/unmet-at-item.reject.prvb` |
 | `core.check.impl.founded.assoc` | `litmus/gen-impl-projected/item-is-fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/item-of-fixed-parameter.reject.prvb` |
-| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb`, `litmus/gen-impl-projected/endless-growing.reject.prvb`, `litmus/gen-impl-projected/endless-doubling.reject.prvb`, `litmus/gen-impl-projected/endless-plain-fan-out.reject.prvb` |
-| `core.check.trait.acyclic` | `litmus/gen-impl-projected/law-from-item.accept.prvb`, `litmus/gen-impl-projected/law-from-itself.reject.prvb`, `litmus/gen-impl-projected/law-from-each-other.reject.prvb` |
+| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb`, `litmus/gen-impl-projected/endless-growing.reject.prvb`, `litmus/gen-impl-projected/endless-doubling.reject.prvb`, `litmus/gen-impl-projected/endless-plain-fan-out.reject.prvb`, `litmus/gen-impl-projected/huge-argument.reject.prvb` |
+| `core.check.trait.acyclic` | `litmus/gen-impl-projected/law-from-item.accept.prvb`, `litmus/gen-impl-projected/recursive-item.accept.prvb`, `litmus/gen-impl-projected/law-from-item-bound.reject.prvb`, `litmus/gen-impl-projected/law-through-helper.reject.prvb`, `litmus/gen-impl-projected/law-from-itself.reject.prvb`, `litmus/gen-impl-projected/law-from-each-other.reject.prvb` |
 
 Two other rules get matching wording when this is built. `core.check.trait`
 says every parameter of an implementation occurs in its head, and
@@ -155,7 +168,7 @@ and `litmus-packages/impl-termination/bound-fresh-parameter.reject.json`.
 | Erasure and runtime behavior | None: the instance is chosen from the same evidence. |
 | Modules, compilation and caching | The limits are fixed numbers of the language and the count belongs to the goal, so separate compilation and caches can't change a verdict. A package can define an implementation that is an error only at some type in another package. |
 | C interoperability | None. |
-| Diagnostics | P0288, a new planned code, for the limit, naming the goals that led to it. P0236 keeps the plain and unfixed cases and covers an implementation built from itself. The last paragraph of its page changes, since it says a bound names no associated type. |
+| Diagnostics | P0288, a new planned code, for the limit, naming the goals that led to it. P0236 keeps the plain and unfixed cases. P0326 (a logical definition that depends on itself) covers an implementation built from itself. The last paragraph of P0236's page changes, since it says a bound names no associated type. |
 | Trust model and Lean model | See below. |
 
 ### Trust
@@ -167,8 +180,8 @@ for itself, and would need the same limit in Lean and in Rust.
 
 Core does need the check that no implementation is built from itself, because
 soundness depends on it. In Core an implementation's laws are one definition
-that names the definitions it is built from, so the check is that definitions
-have an order in which each uses only earlier ones. The build states and
+that names the definitions it is built from, so the check is that all logical
+definitions have an order in which each uses only earlier ones. The build states and
 checks this in the Lean model first, with the programs above.
 
 ## Alternatives
@@ -183,7 +196,7 @@ checks this in the Lean model first, with the programs above.
 - **Limit the depth, as Rust does.** A chain of 128 steps with two bounds at
   each can take 2^128 steps. The total bounds the work.
 - **Count different goals only.** It never charges twice for a goal, but each
-  remembered result needs the set of its goals instead of one integer.
+  remembered result needs the set of its goals instead of two integers.
 - **Bring back the size-change analysis for these bounds only.** It costs
   compile time and still rejects `I::Item: Clone`, whose size is unknown.
 

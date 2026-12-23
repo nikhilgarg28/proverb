@@ -15,5 +15,5 @@ struct Left {}
 struct Right {}
 impl Source for Left { type Item = Wrap<Right>; }
 impl Source for Right { type Item = Wrap<Left>; }
-impl Sub for Wrap<Left> {} //~ error[P0236]: Sub for Wrap<Left>
+impl Sub for Wrap<Left> {} //~ error[P0326]: itself
 impl Sub for Wrap<Right> {}

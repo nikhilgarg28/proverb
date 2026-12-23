@@ -1,0 +1,8 @@
+//~ question: May an associated type that must implement its own trait be the implementing type?
+//~ spec: core.check.trait.acyclic
+//~ rfc: 0099
+
+trait Node { type Child: Node; }
+
+struct Tree {}
+impl Node for Tree { type Child = Tree; }
