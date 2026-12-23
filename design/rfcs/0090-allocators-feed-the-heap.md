@@ -213,6 +213,11 @@ both: the record, so that the `Fresh` it gives back is the one that was
 adopted, and the Holding of the whole born stake, so that no part of the
 block stays in a live claim.
 
+A `Holding` is linear (`!Discard`). Dropping one would lose whatever the
+cells it covers hold, such as a linear value stored in them, and the block
+could never be released. An empty claim is split off or joined back by
+`Holding::exchange`; it is never dropped.
+
 Both are declared once, in foundation, for every Corp, and any module may
 call them. That is safe because the caller chooses nothing. The stake is
 `K::born(a.start(), n, al)`, which `K`'s own module defines, and the laws that make
