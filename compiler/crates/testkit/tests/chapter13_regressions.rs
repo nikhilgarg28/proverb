@@ -2910,6 +2910,40 @@ fn a_place_an_accessor_yields_is_held_for_a_call() {
     }
 }
 
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
 /// A `?` that leaves to a `try` block inside a scope leaves the scope
 /// entered, so its place is still held (`ops.try.cleanup`).
 #[test]
@@ -2926,4 +2960,37 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
          }",
         "P0307",
     );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
 }
