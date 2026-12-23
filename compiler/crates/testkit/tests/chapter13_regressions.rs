@@ -678,12 +678,7 @@ fn a_constructed_receiver_can_break_default_dispatch_recursion() {
     for receiver in ["Wrap<T>", "Wrap<Wrap<T>>"] {
         let cycle = source.replace("{ _ }", &format!("{{ helper<{receiver}>(n) }}"));
         let report = litmus::report(&cycle);
-        assert!(
-            report
-                .all()
-                .any(|e| e.message.contains("recursive") || e.message.contains("cycle")),
-            "{receiver}"
-        );
+        assert!(report.all().any(|e| e.code == "P0326"), "{receiver}");
     }
 }
 

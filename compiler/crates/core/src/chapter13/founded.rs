@@ -479,6 +479,72 @@ mod tests {
                 "core.check.impl.founded",
             ),
             (
+                "bound on a parameter a binding fixes",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "bound on an associated type through two bindings",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("V")]]}]},
+                        {"name": "V", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "ok",
+            ),
+            (
+                "binding to a type over a fresh parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", wrap(param("U"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "binding to an associated type",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", assoc("Src", "Item", param("T"))]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([]),
+                ),
+                "core.check.impl.founded",
+            ),
+            (
+                "associated type of a fixed parameter",
+                imp(
+                    wrap(t.clone()),
+                    "Tr",
+                    json!([
+                        {"name": "T", "bounds": [{"trait": "Src", "args": [], "bindings": [["Item", param("U")]]}]},
+                        {"name": "U", "bounds": [{"trait": "Tr", "args": []}]}
+                    ]),
+                    json!([["N", assoc("Src", "Item", param("U"))]]),
+                ),
+                "core.check.impl.founded.assoc",
+            ),
+            (
                 "head names an associated type",
                 imp(
                     assoc("Src", "Item", t.clone()),

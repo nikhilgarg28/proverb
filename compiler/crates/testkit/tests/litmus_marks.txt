@@ -169,7 +169,7 @@ gen-impl/impl-cannot-change-contract.reject.prvb:27 P0200: reported
 gen-impl/impl-laws-bound-evidence-variant-2.reject.prvb:20 P0312: reported
 gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb:20 P0312: reported
 gen-impl/impl-model-distinct-parameters.reject.prvb:25 P0200: stopped: P0907 on line 25
-gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: not yet: a recursive logic fn
+gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: wrong: reports P0326
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:11 P0200: reported
 gen-impl/member-contract-matching-variant-3.reject.prvb:11 P0200: reported
