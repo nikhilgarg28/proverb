@@ -307,6 +307,15 @@ impl<K: Ord + Clone> LayeredSet<K> {
         self.0.insert(k, ()).is_none()
     }
 
+    /// Whether `k` was a member.
+    pub fn remove<Q>(&mut self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.0.remove(k).is_some()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.0.keys()
     }
@@ -392,6 +401,18 @@ impl<T: Clone> Tail<T> {
         match self {
             Self::Dense(v) => &mut v[i],
             Self::Shared(v) => &mut v[i],
+        }
+    }
+    fn push(&mut self, row: T) {
+        match self {
+            Self::Dense(v) => v.push(row),
+            Self::Shared(v) => v.push(row),
+        }
+    }
+    fn swap_remove(&mut self, i: usize) -> T {
+        match self {
+            Self::Dense(v) => v.swap_remove(i),
+            Self::Shared(v) => v.swap_remove(i),
         }
     }
     fn dense(&mut self) -> &mut Vec<T> {
@@ -497,13 +518,14 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
-    /// Exact changes in current numbering. Return None unless both
-    /// suffixes are shared tables with the same frozen prefix and shape.
+    /// Every position at which the lists differ, in order, with those that
+    /// only the longer one has. Return None unless both suffixes are shared
+    /// tables with the same frozen prefix.
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>>
     where
         T: Eq,
     {
-        if !Arc::ptr_eq(&self.base, &other.base) || self.len() != other.len() {
+        if !Arc::ptr_eq(&self.base, &other.base) {
             return None;
         }
         let (Tail::Shared(a), Tail::Shared(b)) = (&*self.own, &*other.own) else {
@@ -705,7 +727,14 @@ impl<T: Clone> LayeredVec<T> {
     }
 
     pub fn push(&mut self, item: T) {
-        self.own.edit().dense().push(item)
+        self.own.edit().push(item)
+    }
+
+    /// Take away an item added after the base. The last one stands in its
+    /// place then.
+    pub fn swap_remove(&mut self, i: usize) -> T {
+        let i = i.checked_sub(self.base.len());
+        self.own.edit().swap_remove(i.expect("an item of its own"))
     }
 
     pub fn clear(&mut self) {

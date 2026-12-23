@@ -164,7 +164,7 @@ fn pending_declarations<'a>(
     resolved: &'a proverb_resolve::Resolved,
     sigs: &'a proverb_types::items::Sigs,
 ) -> impl Iterator<Item = (String, (usize, Span))> + 'a {
-    sigs.fns.iter().enumerate().filter_map(move |(i, f)| {
+    sigs.fns.numbered().filter_map(move |(id, f)| {
         let file = resolved.world.file(f.file);
         (resolved.world.in_std(file.module)
             && file
@@ -175,7 +175,7 @@ fn pending_declarations<'a>(
                 .is_some_and(proverb_resolve::to_come))
         .then(|| {
             (
-                proverb_types::typed_out::fn_path(resolved, sigs, proverb_types::FnId(i as u32)),
+                proverb_types::typed_out::fn_path(resolved, sigs, id),
                 (f.file.0 as usize, f.name_span),
             )
         })
@@ -1831,14 +1831,10 @@ pub fn load_in(
     });
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
+        for (id, f) in checked.sigs.fns.numbered() {
             let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
             if decl.child(proverb_syntax::Kind::TrustedNote).is_some() {
-                let name = proverb_types::typed_out::fn_path(
-                    &resolved,
-                    &checked.sigs,
-                    proverb_types::FnId(i as u32),
-                );
+                let name = proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id);
                 trust_origins.insert(name, (f.file.0, f.node));
             }
         }

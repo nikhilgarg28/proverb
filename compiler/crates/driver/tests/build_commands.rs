@@ -7618,6 +7618,9 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
                         hits >= 2 && misses == 1,
                         "edit {code}: {hits} hits, {misses} misses"
                     );
+                } else if code == 13 && !verify {
+                    // The edited body, the other header and its one caller.
+                    assert_eq!(misses, 3, "edit {code}: {hits} hits");
                 } else {
                     assert_eq!(hits, 0, "edit {code}");
                 }
@@ -8649,7 +8652,10 @@ fn chapter13_live_function_lists_keep_other_results() {
         if verify {
             args.push("--verify-incremental");
         }
-        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut failed = false;
         // What is checked again, in the library and in its tests: what
         // stands in the edited source, and what calls a moved function.
         for (step, (text, codes, checked)) in [
@@ -8687,19 +8693,179 @@ fn chapter13_live_function_lists_keep_other_results() {
                 .map(|e| e["code"].as_u64().unwrap())
                 .collect();
             results.sort();
-            assert_eq!(results, codes.unwrap_or_default(), "{step}: {events:?}");
+            assert_eq!(
+                results,
+                codes.clone().unwrap_or_default(),
+                "{step}: {events:?}"
+            );
             if let Some(expected) = checked {
                 let stages = done["stages"].as_array().unwrap();
-                let fresh: Vec<_> = revision_counts(stages, "checked-body")
-                    .into_iter()
-                    .map(|(_, fresh)| fresh)
-                    .collect();
-                assert_eq!(fresh, expected, "{step}, verify {verify}");
+                let fresh = |stage| -> Vec<_> {
+                    let counts = revision_counts(stages, stage).into_iter();
+                    counts.map(|(_, fresh)| fresh).collect()
+                };
+                assert_eq!(fresh("checked-body"), expected, "{step}, verify {verify}");
+                // The stages before it go straight to the same functions,
+                // unless they have to look at everything for a comparison
+                // or after an error. A function that moved is another tree,
+                // and the bound of `pair` is a name of the edited file.
+                if cfg!(feature = "kv") && !verify && !failed {
+                    for stage in ["typed-export", "elaborated-decl"] {
+                        let mut fresh = fresh(stage).into_iter().zip(expected);
+                        let few = fresh.all(|(n, e)| (e..=e + 2).contains(&n));
+                        assert!(few, "{step}: {stages:?}");
+                    }
+                    let mut ready = stages.iter().filter(|s| s["stage"] == "elaboration-ready");
+                    assert!(ready.all(|s| s["sparse"] == true), "{step}: {stages:?}");
+                }
             }
+            failed = codes.is_none();
         }
         drop(request);
         child.wait().unwrap();
     }
+}
+
+/// What a function declares is read by its callers: the proofs that it
+/// takes and gives, the places that it lends and the texts that it holds.
+/// Debug builds compare each of these programs with one elaborated as a
+/// whole. A revision that elaboration refuses leaves the last one in place.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_headers_reach_their_callers_alone() {
+    #[derive(Clone)]
+    struct Source {
+        low: &'static str,
+        first: &'static str,
+        find: &'static str,
+        tail: &'static str,
+    }
+    impl Source {
+        fn text(&self) -> String {
+            let Source {
+                low,
+                first,
+                find,
+                tail,
+            } = self;
+            format!(
+                "struct Pair {{ a: u32, b: u32 }}
+                 fn same(x: u32) -> (r: u32) gives(@(r === x)) {{ x }}
+                 fn low(x: u32, h: @(x < {low})) -> u32 {{ x + 1 by linear }}
+                 fn first(p: &Pair) {first}
+                 fn find(limit: u32) -> Option<(x: u32, @({find}))> {{
+                     if 3u32 < limit {{ Some((3u32, _)) }} else {{ None }}
+                 }}
+                 fn caller() -> u32 {{
+                     let p = Pair {{ a: 5u32, b: 6u32 }};
+                     let k: u32 = first(&p);
+                     let r = same(4u32);
+                     k.wrapping_add(low(r, _))
+                 }}
+                 fn found() -> u32 {{
+                     match find(7u32) {{ Some((x, h)) => low(x, _), None => 0u32 }}
+                 }}
+                 {tail}
+                 #[test] fn report() -> Result<(), u32> {{ Err(caller().wrapping_add(found())) }}"
+            )
+        }
+    }
+    let plain = Source {
+        low: "10",
+        first: "-> &u32 { &p.a }",
+        find: "x < limit",
+        tail: "",
+    };
+    let with = |edit: fn(&mut Source)| {
+        let mut source = plain.clone();
+        edit(&mut source);
+        source.text()
+    };
+    // A generic function whose result holds a proof cannot be called yet.
+    const REFUSED: &str = "fn pick<T: Copy>(limit: u32, _t: T) -> Option<(x: u32, @(x < limit))> {
+             if 3u32 < limit { Some((3u32, _)) } else { None }
+         }
+         fn wrong() -> u32 { match pick(7u32, true) { Some((x, h)) => x, None => 0u32 } }";
+    let steps = [
+        (with(|_| ()), Ok(None)),
+        // a value in place of a place that is lent
+        (with(|s| s.first = "-> u32 { p.a }"), Ok(Some(2))),
+        (with(|_| ()), Ok(Some(2))),
+        // the condition that callers prove
+        (with(|s| s.low = "12"), Ok(Some(3))),
+        (with(|s| s.low = "4"), Err("cannot prove the condition")),
+        (with(|_| ()), Ok(Some(3))),
+        // the proof in a result
+        (with(|s| s.find = "x < limit + 1"), Ok(Some(2))),
+        (with(|_| ()), Ok(Some(2))),
+        // texts that come, change and go
+        (
+            with(|s| s.tail = "fn text() -> usize { \"one\".len() }"),
+            Ok(Some(1)),
+        ),
+        (
+            with(|s| s.tail = "fn text() -> usize { \"other\".len().wrapping_add(\"two\".len()) }"),
+            Ok(Some(1)),
+        ),
+        (with(|_| ()), Ok(Some(0))),
+        (
+            with(|s| {
+                s.tail = "fn twice(x: u32) -> (r: u32) gives(@(r === x)) { same(same(x)) }";
+            }),
+            Ok(Some(1)),
+        ),
+        // refused, with other edits next to it
+        (with(|s| s.tail = REFUSED), Err("a generic call")),
+        (
+            with(|s| {
+                s.tail = REFUSED;
+                s.first = "-> u32 { p.a }";
+                s.low = "12";
+            }),
+            Err("a generic call"),
+        ),
+        (
+            with(|s| {
+                s.first = "-> u32 { p.a }";
+                s.low = "12";
+            }),
+            Ok(Some(4)),
+        ),
+        (with(|_| ()), Ok(Some(4))),
+    ];
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
+    let mut command = w.command(&["test", "--session", "--timings"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (step, (text, expected)) in steps.into_iter().enumerate() {
+        w.write("src/lib.prvb", text);
+        let (events, done) = request();
+        let results: Vec<_> = events
+            .iter()
+            .filter(|e| e["event"] == "finished")
+            .map(|e| e["code"].as_u64().unwrap())
+            .collect();
+        match expected {
+            Err(message) => {
+                let given = |e: &Value| e["message"].as_str().is_some_and(|m| m.contains(message));
+                assert!(events.iter().any(given), "{step}: {events:?}");
+                assert!(results.is_empty(), "{step}");
+            }
+            Ok(fresh) => {
+                assert_eq!(results, [14], "{step}: {events:?}");
+                let Some(fresh) = fresh else { continue };
+                let stages = done["stages"].as_array().unwrap();
+                let (_, elaborated) = *revision_counts(stages, "elaborated-decl").last().unwrap();
+                assert!(elaborated <= fresh, "{step}: {elaborated}");
+                let mut ready = stages.iter().filter(|s| s["stage"] == "elaboration-ready");
+                assert!(ready.all(|s| s["sparse"] == true), "{step}: {stages:?}");
+            }
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
 }
 
 /// A test that takes roots is run through an entry that no source declares.

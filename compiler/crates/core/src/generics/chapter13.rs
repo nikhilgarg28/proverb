@@ -89,16 +89,22 @@ struct Pages {
     bodies: crate::chapter13::Bodies,
 }
 impl Pages {
+    /// Whether no generic function, nor the body of one, is new, gone or
+    /// another now.
     fn preserves(&self, p: &Program, old: &Finite) -> bool {
-        self.functions
-            .client_changes(&p.fns)
-            .is_some_and(|diff| diff.is_empty())
-            && self.bodies.client_changes(&p.bodies).is_some_and(|diff| {
-                diff.into_iter().all(|i| {
-                    let name = &self.bodies[i].0;
-                    name == &p.bodies[i].0 && !old.names.contains(name)
-                })
-            })
+        let functions = |i: usize| self.functions.get(i).into_iter().chain(p.fns.get(i));
+        let bodies = |i: usize| {
+            let name = |bodies: &crate::chapter13::Bodies| {
+                (i < bodies.len()).then(|| old.names.contains(bodies.name(i)))
+            };
+            name(&self.bodies).into_iter().chain(name(&p.bodies))
+        };
+        (self.functions.client_changes(&p.fns)).is_some_and(|diff| {
+            diff.into_iter()
+                .flat_map(functions)
+                .all(|row| !generic(row))
+        }) && (self.bodies.client_changes(&p.bodies))
+            .is_some_and(|diff| !diff.into_iter().flat_map(bodies).any(|generic| generic))
     }
 }
 

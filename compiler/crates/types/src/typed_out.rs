@@ -99,7 +99,7 @@ pub enum SourceProblem {
 }
 
 impl Unsupported {
-    fn new(node: u32, what: impl Into<String>) -> Self {
+    pub(crate) fn new(node: u32, what: impl Into<String>) -> Self {
         Self {
             node,
             what: what.into(),
@@ -6859,7 +6859,7 @@ fn emit_static(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> 
 
 /// A declaration whose tree can be completed without any function
 /// body. Variant order is the publication order shared with batch export.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Header {
     Adt(ItemId),
     Static(ItemId),
@@ -7015,11 +7015,11 @@ fn emit_where(
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let sigs = &checked.sigs;
     let mut out = non_functions(resolved, checked, &wanted);
-    for (i, f) in sigs.fns.iter().enumerate() {
+    for (id, f) in sigs.fns.numbered() {
         if f.restated_by.is_some() || !wanted(f.file) {
             continue;
         }
-        let id = FnId(i as u32);
+        let i = id.0 as usize;
         let body = checked
             .bodies
             .get(i)

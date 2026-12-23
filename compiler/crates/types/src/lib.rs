@@ -6,6 +6,7 @@
 //! are checked in parallel. What this stage does and leaves to later
 //! stages is written out in `TYPES.md`.
 
+mod advance;
 mod associated;
 mod check;
 pub mod codes;
@@ -123,10 +124,12 @@ pub struct ExportVersion {
     revision: u32,
 }
 
+/// An export that is new or another one than before.
 #[derive(Clone)]
 pub struct Replacement {
     site: (FileId, u32),
-    pub index: usize,
+    /// what the export is filed under
+    pub key: identity::Identity,
     pub tree: Arc<proverb_typed::TypedDecl>,
     pub end: typed_out::SignatureEnd,
     pub inputs: replay::BodyInputs,
@@ -139,20 +142,46 @@ struct ExportRevision {
     version: ExportVersion,
     /// the last revision in which a position moved
     relocated: u32,
-    /// the functions with other bodies by export, and since which revision
-    changes: BTreeMap<usize, (u32, Replacement)>,
+    /// the last revision in which more than bodies of functions changed
+    declared: u32,
+    /// the functions that changed, with none for one that is gone, and
+    /// since which revision
+    changes: FastMap<identity::Identity, (u32, Option<Replacement>)>,
+}
+
+/// What became of an export since a revision that a consumer knows.
+pub struct Edits<'a> {
+    /// whether more than bodies of functions changed
+    pub declared: bool,
+    /// the functions that are new or other ones, in the order of the source
+    pub changed: Vec<&'a Replacement>,
+    /// The functions that are gone. One can be new since that revision too,
+    /// so that the consumer never knew it.
+    pub gone: Vec<identity::Identity>,
 }
 
 impl ExportRevision {
     /// The revision after this one.
-    fn next(&self, relocated: bool, changes: impl IntoIterator<Item = Replacement>) -> Self {
+    fn next(
+        &self,
+        relocated: bool,
+        declared: bool,
+        changes: impl IntoIterator<Item = Replacement>,
+        gone: impl IntoIterator<Item = identity::Identity>,
+    ) -> Self {
         let mut next = self.clone();
         next.version.revision += 1;
         let revision = next.version.revision;
         if relocated {
             next.relocated = revision;
         }
-        (next.changes).extend(changes.into_iter().map(|c| (c.index, (revision, c))));
+        if declared {
+            next.declared = revision;
+        }
+        let gone = gone.into_iter().map(|key| (key, (revision, None)));
+        next.changes.extend(gone);
+        let changes = changes.into_iter().map(|c| (c.key, (revision, Some(c))));
+        next.changes.extend(changes);
         next
     }
 }
@@ -162,10 +191,15 @@ impl Checked {
         self.export_revision.version.clone()
     }
 
-    /// Whether this edits only bodies of the revision `parent`.
-    pub fn follows(&self, parent: &ExportVersion) -> bool {
+    /// Whether this edits only functions of the revision `parent`.
+    fn edits_functions_of(&self, parent: &ExportVersion) -> bool {
         let version = &self.export_revision.version;
         Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+    }
+
+    /// Whether this edits only bodies of the revision `parent`.
+    pub fn follows(&self, parent: &ExportVersion) -> bool {
+        self.edits_functions_of(parent) && self.export_revision.declared <= parent.revision
     }
 
     /// Byte-position consumers require a stronger guarantee than consumers
@@ -174,18 +208,30 @@ impl Checked {
         self.follows(parent) && self.export_revision.relocated <= parent.revision
     }
 
-    /// The functions with other bodies than in the revision `parent`, in the
-    /// order of the export. None if anything else can differ.
-    pub fn replacements(
-        &self,
-        parent: &ExportVersion,
-    ) -> Option<impl Iterator<Item = &Replacement>> {
+    /// The functions that are not those of the revision `parent`. None if
+    /// anything else can differ.
+    pub fn edits_since(&self, parent: &ExportVersion) -> Option<Edits<'_>> {
+        if !self.edits_functions_of(parent) {
+            return None;
+        }
         let since = parent.revision;
-        self.follows(parent).then(|| {
-            (self.export_revision.changes.values())
-                .filter(move |(revision, _)| *revision > since)
-                .map(|(_, change)| change)
-        })
+        let mut edits = Edits {
+            declared: self.export_revision.declared > since,
+            changed: Vec::new(),
+            gone: Vec::new(),
+        };
+        for (&key, (revision, change)) in &self.export_revision.changes {
+            match change {
+                _ if *revision <= since => {}
+                Some(change) => edits.changed.push(change),
+                None => edits.gone.push(key),
+            }
+        }
+        edits
+            .changed
+            .sort_unstable_by_key(|c| (c.site.0.0, c.site.1));
+        edits.gone.sort_unstable();
+        Some(edits)
     }
 
     /// Function trees handed off by the checking workers for this revision.
@@ -556,7 +602,7 @@ enum Bodies<'a> {
     Export(Option<ExportRequests<'a>>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Job {
     Header(typed_out::Header),
     Function(usize),
@@ -820,6 +866,7 @@ fn run(
     // decoding, storage and differential checks stay off the dispatcher.
     let live_export =
         |i: usize| previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?);
+    let unchecked = parent.and_then(|_| prior?.unchecked.as_ref());
     let replay_export = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
@@ -1103,17 +1150,32 @@ fn run(
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
+        let mut reads = Vec::new();
         let tree = (emit
             && sigs.fns[i].restated_by.is_none()
             && result.diags.iter().all(|(_, d)| d.is_warning()))
         .then(|| {
-            typed_out::function(
-                resolved,
-                &sigs,
-                FnId(i as u32),
-                result.body.as_ref().or(result.logical.as_ref()),
-            )
-            .map(|(tree, end)| {
+            let export = || {
+                typed_out::function(
+                    resolved,
+                    &sigs,
+                    FnId(i as u32),
+                    result.body.as_ref().or(result.logical.as_ref()),
+                )
+            };
+            let exported = match current.as_ref().filter(|_| scope.is_some()) {
+                None => export(),
+                Some(current) => {
+                    let (exported, deps) = record::scoped(export);
+                    let f = &sigs.fns[i];
+                    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                    let keys = current.keys(&deps, f.file, decl);
+                    // a read that has no name can be of anything
+                    reads = keys.unwrap_or_else(|| vec![keys::Key::Whole]);
+                    exported
+                }
+            };
+            exported.map(|(tree, end)| {
                 signature = Some(end);
                 std::sync::Arc::new(tree)
             })
@@ -1138,6 +1200,7 @@ fn run(
                     &result,
                     tree,
                     end,
+                    reads,
                 )),
                 false,
             ))
@@ -1156,13 +1219,41 @@ fn run(
         (result, status, used, text, tree, output)
     };
     // A change set is usable only against its direct parent, whose
-    // declarations are still in place. If any summary changed, run ordinary
+    // declarations are still in place, or that was taken on to the
+    // declarations of this revision. If any summary changed, run ordinary
     // reduction before publishing anything.
     let patch = || {
         let source = resolved.body_revision()?;
         let current = current.as_ref()?;
         let (old, base) = (prior?, parent?);
-        let edits = source.changes_since(&base.source)?;
+        // An opening in a signature shows what a definition uses, and any
+        // of the two can be another now.
+        let hidden = |export: &replay::Export| export.exposure.is_empty();
+        let edits: Vec<_> = match unchecked {
+            None => {
+                let edits = source.changes_since(&base.source)?;
+                let index = |at| base.positions.get(at).copied();
+                edits.iter().map(index).collect::<Option<_>>()?
+            }
+            Some(unchecked) => {
+                let valid = |reader: &&advance::Reader| {
+                    // What the export read is not compared.
+                    let entry = || Some(&old.exports[reader.function].as_ref()?.entry);
+                    let entry = entry().filter(|_| !reader.export);
+                    entry.is_some_and(|e| current.list(&e.keys) == Some(e.revision))
+                };
+                let readers = unchecked.readers.iter().filter(|reader| !valid(reader));
+                let written = unchecked.written.iter().copied();
+                let index = |i: usize| {
+                    let f = &sigs.fns[i];
+                    base.positions.get(&(f.file, f.node)).copied()
+                };
+                written
+                    .chain(readers.map(|reader| reader.function))
+                    .map(index)
+                    .collect::<Option<_>>()?
+            }
+        };
         let moved = source.movement();
         let mut next = base.clone();
         next.incremental.revisions = table.as_ref()?.clone();
@@ -1172,19 +1263,23 @@ fn run(
         let mut warnings = Vec::new();
         let mut calls = Vec::new();
         let mut changes = Vec::new();
-        for at in edits {
-            if base.read.contains(at) {
-                return None;
-            }
-            let index = *base.positions.get(at)?;
+        for &index in &edits {
             let Job::Function(i) = jobs[index] else {
                 return None;
             };
-            let prior = old.exports[i].as_ref()?;
+            let at = &(sigs.fns[i].file, sigs.fns[i].node);
+            if base.read.contains(at) {
+                return None;
+            }
+            let prior = old.exports[i].as_ref();
             let (result, status, used, text, tree, output) = compute(index, false, None);
             let (key, outcome) = status?;
             let (export, _) = output?;
-            if !prior.same_interface(&result) {
+            let same = match (unchecked, prior) {
+                (None, prior) => prior?.same_interface(&result),
+                (_, prior) => prior.is_none_or(|p| hidden(p)) && hidden(&export),
+            };
+            if !same {
                 return None;
             }
             let bodies = current.bodies(&export.entry.keys)?;
@@ -1195,11 +1290,14 @@ fn run(
             warnings.push((index, result.diags));
             calls.push((*at, i));
             next.calls[i] = result.callees;
-            memo.bytes = memo.bytes - prior.entry.wire.bytes.len() + export.entry.wire.bytes.len();
+            let bytes = |export: &Arc<replay::Export>| export.entry.wire.bytes.len();
+            memo.bytes = memo.bytes - prior.map_or(0, bytes) + bytes(&export);
             memo.entries[i] = Some(export.entry.clone());
+            // The tree can be the same as before, and yet name a function
+            // that declares something else now.
             changes.push(Replacement {
                 site: *at,
-                index,
+                key: route(index),
                 tree: export.tree.clone(),
                 end: export.end,
                 inputs: replay::BodyInputs::of(used.as_ref()?)?,
@@ -1212,7 +1310,8 @@ fn run(
             next.incremental.contents[i] = text;
         }
         next.source = source.clone();
-        next.revision = base.revision.next(moved.is_some(), changes);
+        let gone = unchecked.iter().flat_map(|u| u.gone_keys.iter().copied());
+        next.revision = (base.revision).next(moved.is_some(), unchecked.is_some(), changes, gone);
         for (index, _) in &warnings {
             next.reports.jobs.remove(index);
         }
@@ -1221,10 +1320,29 @@ fn run(
         }
         let given = warnings.into_iter().filter(|(_, given)| !given.is_empty());
         next.reports.jobs.extend(given);
+        let gone = unchecked.iter().flat_map(|unchecked| &unchecked.gone);
         let calls: Vec<_> = (calls.iter())
             .map(|&(at, i)| (at, &base.calls[i][..], &next.calls[i][..]))
+            .chain(gone.map(|(at, calls)| (*at, &calls[..], &[][..])))
             .collect();
-        next.reports.imports = base.reports.imports.revise(resolved, &sigs, &calls);
+        let imports = &base.reports.imports;
+        next.reports.imports = imports.revise(resolved, &sigs, &calls, &next.calls);
+        // The next revision asks who reads what. Nothing below fails.
+        let mut readers = old.readers.lock().unwrap().take();
+        if let Some(readers) = &mut readers {
+            for i in edits.iter().filter_map(|&index| match jobs[index] {
+                Job::Function(i) => Some(i),
+                _ => None,
+            }) {
+                if let Some(prior) = &old.exports[i] {
+                    readers.remove(&identities, i, prior);
+                }
+                if let Some(export) = &memo.exports[i] {
+                    readers.add(&identities, i, export);
+                }
+            }
+        }
+        memo.readers = readers.into();
         if !base.reports.is_empty() || !next.reports.is_empty() {
             next.files = Arc::new(next.reports.files(resolved));
         }
@@ -1260,6 +1378,11 @@ fn run(
         ))
     };
     if let Some((checked, mut memo, bodies)) = patch() {
+        if cfg!(debug_assertions) && unchecked.is_some() {
+            let plan = Bodies::Export(None);
+            let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
+            checked.assert_same(&fresh);
+        }
         let initial = resident.take().unwrap();
         memo.declarations = initial.declarations;
         memo.signatures = initial.signatures;
@@ -1379,6 +1502,7 @@ fn run(
     };
     // Reuse the declaration indices needed for replay. Binary search
     // handles holes left by the prefix and filtered declarations.
+    let places_of = std::sync::OnceLock::new();
     let locate = |key: &identity::Identity, offset: usize| {
         // Each declaration exports exactly one typed job.
         if offset != 0 {
@@ -1394,7 +1518,13 @@ fn run(
             let item = identities.item_at(at.0, at.1)?;
             Job::Header(typed_out::Header::item(resolved, &sigs, item)?)
         };
-        jobs.binary_search(&job).ok()
+        // A session adds new declarations at the end.
+        let places = || jobs.iter().copied().zip(0..).collect::<FastMap<_, _>>();
+        let places = || (!jobs.is_sorted()).then(places);
+        match places_of.get_or_init(places) {
+            Some(places) => places.get(&job).copied(),
+            None => jobs.binary_search(&job).ok(),
+        }
     };
     schedule
         .ordered_with_replay(
@@ -1498,7 +1628,7 @@ fn run(
         }
     }
     exposures.check(resolved, &sigs, &mut files);
-    reports.imports = live::TraitImports::new(resolved, &sigs, &callees);
+    reports.imports = live::TraitImports::new(resolved, &sigs, callees.iter());
     for (file, d) in reports.imports.unused(resolved) {
         files[file.0 as usize].diags.push(d);
     }
@@ -1612,6 +1742,47 @@ enum Outcome {
 }
 
 impl Checked {
+    /// Panic unless this says of a program without errors what a check of
+    /// it that knows nothing of earlier revisions does. The two may number
+    /// the functions and order the exports differently.
+    fn assert_same(&self, fresh: &Self) {
+        let exports = |checked: &Self| {
+            let trees = checked.exported.iter().flat_map(|trees| trees.iter());
+            let tree = |(_, tree): &typed_out::SharedExport| {
+                let tree = tree.as_ref().expect("a program without errors").clone();
+                ((tree.file, tree.node.0), tree)
+            };
+            trees.map(tree).collect::<BTreeMap<_, _>>()
+        };
+        let (kept, new) = (exports(self), exports(fresh));
+        assert!(kept.keys().eq(new.keys()));
+        for (kept, new) in kept.values().zip(new.values()) {
+            assert_eq!(kept, new);
+        }
+        for (kept, new) in self.files.iter().zip(fresh.files.iter()) {
+            assert_eq!(kept.diags, new.diags);
+        }
+        let calls = |checked: &Self| {
+            let calls = checked.exported_calls.iter().flat_map(|calls| calls.iter());
+            let place = |f: usize| {
+                let f = &checked.sigs.fns[f];
+                (f.file.0, f.node)
+            };
+            let made = |(i, calls): (usize, &Vec<(u32, FnId)>)| {
+                let mut calls: Vec<_> = (calls.iter())
+                    .map(|&(at, f)| (at, place(f.0 as usize)))
+                    .collect();
+                calls.sort_unstable();
+                (!calls.is_empty()).then(|| (place(i), calls))
+            };
+            calls
+                .enumerate()
+                .filter_map(made)
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(calls(self), calls(fresh));
+    }
+
     /// Every error, as text, in the order of the files.
     pub fn render(&self, resolved: &Resolved) -> String {
         let mut out = String::new();
@@ -1791,6 +1962,18 @@ fn reports(
         .collect()
 }
 
+/// Those of [`reports`] that are about the functions still pending.
+fn function_reports(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let lists = sigs.pending_functions().map(|f| (f.file, &f.generics));
+    copy_parameters(reader, lists)
+        .into_iter()
+        .chain(erased_signatures(reader, sigs))
+        .chain(defaults::check(reader, sigs))
+        .chain(foreign::trusted_roots(reader, sigs))
+        .chain(contract_permissions(reader, sigs))
+        .collect()
+}
+
 fn implied_equalities(sigs: &mut items::Sigs) {
     use ty::Store;
     // Only instantiate bounds that can contribute an associated equality.
@@ -1818,7 +2001,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
             pending.extend_from_slice(next);
         }
     }
-    for f in sigs.done_fns..sigs.fns.len() {
+    for f in sigs.pending_ids() {
         let mut todo: Vec<_> = sigs.fns[f]
             .bounds
             .iter()
@@ -1863,7 +2046,11 @@ fn implied_equalities(sigs: &mut items::Sigs) {
                 });
             }
         }
-        let own = &mut sigs.fns[f].equalities;
+        let own = &mut sigs
+            .fns
+            .original_mut(f)
+            .expect("a client's function")
+            .equalities;
         for e in found {
             if !own.iter().any(|o| o.projection == e.projection) {
                 own.push(e);
@@ -2086,15 +2273,11 @@ fn linear(sigs: &Sigs, t: Ty) -> Option<bool> {
 /// (`types.class.copy`, `types.class.discard.fields`).
 /// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
 /// always dropped freely (`types.class.copy`).
-fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn copy_parameters<'s>(
+    reader: &Reader<'_>,
+    lists: impl Iterator<Item = (FileId, &'s Vec<items::Generic>)>,
+) -> Vec<(FileId, Diagnostic)> {
     let mut seen = std::collections::BTreeSet::new();
-    let lists = sigs
-        .adts
-        .values()
-        .map(|a| (a.file, &a.generics))
-        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
-        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
-        .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
@@ -2122,7 +2305,14 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
 }
 
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let mut out = copy_parameters(reader, sigs);
+    let lists = sigs
+        .adts
+        .values()
+        .map(|a| (a.file, &a.generics))
+        .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
+        .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
+        .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
+    let mut out = copy_parameters(reader, lists);
     let mut adts: Vec<&AdtSig> = sigs.adts.values().collect();
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {

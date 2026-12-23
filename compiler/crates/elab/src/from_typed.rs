@@ -705,8 +705,6 @@ impl Env {
     ) -> Env {
         let mut env = self;
         let mut inputs = DeclarationIndex::default();
-        let mut dependent: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
-        let mut with_results: Vec<(&str, &t::TypedDecl, &t::FnDecl)> = vec![];
         // Preserve declaration order within each dependent pass. Ordinary
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
@@ -739,31 +737,8 @@ impl Env {
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
                         env.unreachable_fns.insert(path.to_string());
                     }
-                    if f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret)
-                    {
-                        dependent.push((path, d, f));
-                    }
-                    if f.ret_mode == t::Mode::Val && !f.logical_results.is_empty() {
-                        with_results.push((path, d, f));
-                    }
-                    if f.ret_mode != t::Mode::Val {
-                        env.accessors.insert(path.to_string());
-                        if !f.ret_places.is_empty() {
-                            env.tuple_accessors.insert(path.to_string());
-                        }
-                    }
-                    if !f.gives.is_empty() || !f.logical_results.is_empty() {
-                        let release = f.gives.iter().filter(|g| g.at_release).count();
-                        env.gives.insert(
-                            path.to_string(),
-                            GiveCounts {
-                                immediate: f.gives.len() - release,
-                                release,
-                                results: f.logical_results.len(),
-                            },
-                        );
-                    }
-                    if f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty)) {
+                    env.declare(d, f);
+                    if described(d, f) {
                         contracts.push((d, f));
                     }
                 }
@@ -1035,54 +1010,9 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
-        for &(path, d, f) in &with_results {
-            let b = Bindings::new(d, f);
-            let tys = Types::new(&env, d);
-            if let Ok(r) = tys.result_tuple(st, f, &b.names, &b.contract) {
-                env.result_tuples.insert(path.to_string(), r);
-            }
-        }
-        for &(path, d, f) in &dependent {
-            let names = local_names(f);
-            let (_, runtime) = proof_params(d, f);
-            let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
-            let contract = Bindings::new(d, f).contract;
-            let mut s = logic::Scope::new(&contract, &modeled, &names);
-            if let Ok(ty) = Types::new(&env, d).ty_in(st, d.node, f.ret, Some(&mut s)) {
-                let params = runtime
-                    .iter()
-                    .map(|p| names[p.local.0 as usize].clone())
-                    .collect();
-                env.dependent_results.insert(path.to_string(), (params, ty));
-            }
-        }
-        // Proof parameters for generic inference and folding written arguments.
-        let mut fn_proofs = BTreeMap::new();
         for (d, f) in contracts {
-            // Only callers need these patterns. Leave the signature and
-            // all its holes to the declaration's own elaboration.
-            let names = signature_names(f);
-            let (proofs, runtime) = proof_params(d, f);
-            let logical = contract_locals(d, f);
-            let modeled: Vec<_> = runtime.iter().map(|p| p.local).collect();
-            let tys = Types::new(&env, d);
-            let mut holes = vec![];
-            let props = proofs
-                .into_iter()
-                .map(|p| {
-                    tys.proof_pattern(p, logic::Scope::new(&logical, &modeled, &names), &mut holes)
-                })
-                .collect::<R<Vec<_>>>();
-            if let Ok(props) = props {
-                let generics = f
-                    .generic
-                    .iter()
-                    .map(|(x, _)| names[x.0 as usize].clone())
-                    .collect();
-                fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
-            }
+            env.describe(st, d, f);
         }
-        env.fn_proofs.extend(fn_proofs);
         for &d in &aggregates {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -1203,6 +1133,131 @@ impl Env {
         env
     }
 
+    /// Add what the form of a run-time function's declaration tells its
+    /// callers.
+    fn declare(&mut self, d: &t::TypedDecl, f: &t::FnDecl) {
+        let path = d.path_of(d.path);
+        if f.ret_mode != t::Mode::Val {
+            self.accessors.insert(path.to_string());
+            if !f.ret_places.is_empty() {
+                self.tuple_accessors.insert(path.to_string());
+            }
+        }
+        if !f.gives.is_empty() || !f.logical_results.is_empty() {
+            let release = f.gives.iter().filter(|g| g.at_release).count();
+            self.gives.insert(
+                path.to_string(),
+                GiveCounts {
+                    immediate: f.gives.len() - release,
+                    release,
+                    results: f.logical_results.len(),
+                },
+            );
+        }
+    }
+
+    /// Add what the proofs of a run-time function's declaration tell its
+    /// callers ([`described`]). This view already has every other kind of
+    /// declaration, and no other function's proofs matter. Tells whether
+    /// something holds terms in `st`.
+    fn describe(&mut self, st: &mut Store, d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+        let path = d.path_of(d.path);
+        let mut terms = false;
+        if whole_result(f) {
+            let b = Bindings::new(d, f);
+            let whole = Types::new(self, d).result_tuple(st, f, &b.names, &b.contract);
+            if let Ok(whole) = whole {
+                self.result_tuples.insert(path.to_string(), whole);
+                terms = true;
+            }
+        }
+        if dependent_result(d, f) {
+            let names = local_names(f);
+            let (_, runtime) = proof_params(d, f);
+            let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
+            let contract = Bindings::new(d, f).contract;
+            let mut s = logic::Scope::new(&contract, &modeled, &names);
+            let ty = Types::new(self, d).ty_in(st, d.node, f.ret, Some(&mut s));
+            if let Ok(ty) = ty {
+                let params = runtime
+                    .iter()
+                    .map(|p| names[p.local.0 as usize].clone())
+                    .collect();
+                self.dependent_results
+                    .insert(path.to_string(), (params, ty));
+                terms = true;
+            }
+        }
+        // Proof parameters for generic inference and folding written arguments.
+        if takes_evidence(d, f) {
+            // Only callers need these patterns. Leave the signature and
+            // all its holes to the declaration's own elaboration.
+            let names = signature_names(f);
+            let (proofs, runtime) = proof_params(d, f);
+            let logical = contract_locals(d, f);
+            let modeled: Vec<_> = runtime.iter().map(|p| p.local).collect();
+            let tys = Types::new(self, d);
+            let mut holes = vec![];
+            let props = proofs
+                .into_iter()
+                .map(|p| {
+                    tys.proof_pattern(p, logic::Scope::new(&logical, &modeled, &names), &mut holes)
+                })
+                .collect::<R<Vec<_>>>();
+            if let Ok(props) = props {
+                let generics = f
+                    .generic
+                    .iter()
+                    .map(|(x, _)| names[x.0 as usize].clone())
+                    .collect();
+                self.fn_proofs.insert(path.to_string(), (generics, props));
+            }
+        }
+        terms
+    }
+
+    /// Take back what [`Env::declare`] and [`Env::describe`] added.
+    fn withdraw(&mut self, path: &str) -> Called {
+        Called {
+            accessor: self.accessors.remove(path),
+            tuple_accessor: self.tuple_accessors.remove(path),
+            gives: self.gives.remove(path),
+            whole: self.result_tuples.remove(path),
+            dependent: self.dependent_results.remove(path),
+            proofs: self.fn_proofs.remove(path),
+        }
+    }
+
+    /// Add again what [`Env::withdraw`] took back.
+    fn restore(&mut self, path: String, called: Called) {
+        let Called {
+            accessor,
+            tuple_accessor,
+            gives,
+            whole,
+            dependent,
+            proofs,
+        } = called;
+        if accessor {
+            self.accessors.insert(path.clone());
+        }
+        if tuple_accessor {
+            self.tuple_accessors.insert(path.clone());
+        }
+        if let Some(gives) = gives {
+            self.gives.insert(path.clone(), gives);
+        }
+        if let Some(whole) = whole {
+            self.result_tuples.insert(path.clone(), whole);
+        }
+        if let Some(dependent) = dependent {
+            self.dependent_results.insert(path.clone(), dependent);
+        }
+        if let Some(proofs) = proofs {
+            self.fn_proofs.insert(path, proofs);
+        }
+    }
+
     /// Core's classes over the declarations as Core has them, under the
     /// type parameters `scope`; an associated type is not looked through,
     /// but is `Copy` where its trait declares it so.
@@ -1237,6 +1292,45 @@ impl Env {
             }
             _ => false,
         }
+    }
+}
+
+/// What a view says of one run-time function to its callers.
+struct Called {
+    accessor: bool,
+    tuple_accessor: bool,
+    gives: Option<GiveCounts>,
+    whole: Option<results::ResultTuple>,
+    dependent: Option<(Vec<String>, c::Ty)>,
+    proofs: Option<(Vec<String>, Vec<c::TmTree>)>,
+}
+
+/// Whether [`Env::describe`] has something to add for a function.
+fn described(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+    whole_result(f) || dependent_result(d, f) || takes_evidence(d, f)
+}
+
+fn whole_result(f: &t::FnDecl) -> bool {
+    f.ret_mode == t::Mode::Val && !f.logical_results.is_empty()
+}
+
+fn dependent_result(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+    f.ret_mode == t::Mode::Val && f.body.is_some() && result_has_proof(d, f.ret)
+}
+
+fn takes_evidence(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+    f.params.iter().any(|p| t::is_evidence(&d.tys, p.ty))
+}
+
+/// The static that holds a text a function writes out.
+fn text_place(name: &str, value: &str) -> c::StaticDecl {
+    c::StaticDecl {
+        name: name.to_owned(),
+        ty: c::Ty::Str,
+        mutable: false,
+        init: c::Const::Str {
+            value: value.to_owned(),
+        },
     }
 }
 
@@ -2492,6 +2586,26 @@ impl FnOrigins {
             .filter_map(|name| Some((name, self.identity?)))
     }
 
+    /// Where the statements of a run-time function's result come from.
+    fn of_function(
+        identity: Option<proverb_types::identity::Identity>,
+        d: &t::TypedDecl,
+        f: &ElabFn,
+    ) -> Self {
+        FnOrigins {
+            identity,
+            name: f.name.clone(),
+            file: d.file,
+            decl: d.node,
+            origins: f.origins.clone(),
+            unwritten: f.unwritten.clone(),
+            proof_result: None,
+            proof_sites: None,
+            logical_bindings: vec![],
+            contract: (f.adapter.as_ref()).map(|pair| Box::new(pair.origins.clone())),
+        }
+    }
+
     /// The error of the proof written at `node` for a stated proposition.
     pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
         let mut sites = self.proof_sites.as_ref()?.iter();
@@ -2693,44 +2807,29 @@ pub(crate) fn elaborate_program_over(
         }
         match elaborated {
             Elaborated::Fn(f) => {
+                let identity =
+                    ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
+                origins.push(FnOrigins::of_function(identity, d, &f));
                 let ElabFn {
                     adapter,
                     name,
                     sig,
                     body,
-                    origins: o,
+                    origins: _,
                     prims: ps,
                     strings,
                     sig_holes,
-                    unwritten,
+                    unwritten: _,
                 } = *f;
                 prims.extend(ps);
                 for (name, value) in strings {
-                    p.statics.push(c::StaticDecl {
-                        name,
-                        ty: c::Ty::Str,
-                        mutable: false,
-                        init: c::Const::Str { value },
-                    });
+                    p.statics.push(text_place(&name, &value));
                 }
-                let contract = adapter.map(|pair| {
+                if let Some(pair) = adapter {
                     let restate::Adapter { sig, body, origins } = *pair;
                     p.fns.push((origins.name.clone(), sig));
-                    p.bodies.push((origins.name.clone(), body));
-                    Box::new(origins)
-                });
-                origins.push(FnOrigins {
-                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
-                    name: name.clone(),
-                    file: d.file,
-                    decl: d.node,
-                    origins: o,
-                    proof_result: None,
-                    proof_sites: None,
-                    logical_bindings: vec![],
-                    contract,
-                    unwritten,
-                });
+                    p.bodies.push((origins.name, body));
+                }
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
                 }

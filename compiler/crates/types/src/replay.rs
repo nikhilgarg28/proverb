@@ -7,8 +7,8 @@ use crate::identity::{Identities, Identity};
 use crate::queries::ScopeEntry;
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
 use crate::{FnId, ImplId, Sigs};
-use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
-use proverb_syntax::{Kind, Node, Span};
+use proverb_resolve::{Def, File, FileId, ItemId, ItemKind, ModuleId, Resolved, Use, World};
+use proverb_syntax::{Kind, Node, Span, hash::FastSet};
 use serde::{Deserialize, Serialize};
 
 #[path = "replay_page.rs"]
@@ -119,6 +119,11 @@ pub(crate) fn prefetch(
 #[derive(Default)]
 pub struct ResidentBodies {
     pub(crate) snapshot: Option<crate::Snapshot>,
+    /// What the snapshot still lacks of the next revision.
+    pub(crate) unchecked: Option<crate::advance::Unchecked>,
+    /// The functions by what their checks and exports read, once a revision
+    /// has asked for them.
+    pub(crate) readers: std::sync::Mutex<Option<crate::advance::Readers>>,
     pub visited: usize,
     pub restart_matches: usize,
     pub restart_recipes: usize,
@@ -166,7 +171,9 @@ pub(crate) struct Export {
     pub end: crate::typed_out::SignatureEnd,
     locals: Vec<(Span, String, String)>,
     callees: Vec<(u32, FnId)>,
-    exposure: Vec<crate::exposure::Use>,
+    pub exposure: Vec<crate::exposure::Use>,
+    /// What the export read, beside what the check did.
+    pub reads: Vec<crate::keys::Key>,
     /// the warnings, where they stood when this was captured
     diags: Vec<(FileId, proverb_syntax::Diagnostic)>,
 }
@@ -178,8 +185,12 @@ impl Export {
         result: &FnResult,
         tree: &std::sync::Arc<proverb_typed::TypedDecl>,
         end: crate::typed_out::SignatureEnd,
+        mut reads: Vec<crate::keys::Key>,
     ) -> Self {
+        reads.retain(|key| entry.keys.binary_search(key).is_err());
+        reads.shrink_to_fit();
         Self {
+            reads,
             entry: entry.clone(),
             at: (signature.file, signature.node),
             tree: tree.clone(),
@@ -318,51 +329,6 @@ impl Candidate {
 }
 
 impl ResidentBodies {
-    /// Advance a uniquely owned signature table across a validated change
-    /// of layout. Leave shared snapshots and disk shards in their old layout.
-    /// A failure discards the private table, never a partially updated result.
-    pub fn project_positions(&mut self, resolved: &Resolved) {
-        let Some(saved) = self.declarations.as_ref() else {
-            return;
-        };
-        let Some(source) = resolved.body_revision() else {
-            return;
-        };
-        let Some(change) = source.displacement(&saved.epoch) else {
-            return;
-        };
-        let Some(base) = self.snapshot.as_ref() else {
-            return;
-        };
-        if source.changes_since(&base.source).is_none() || !saved.sigs.diags.is_empty() {
-            return;
-        }
-        let Some(mut saved) = self.declarations.take() else {
-            return;
-        };
-        let Some(sigs) = std::sync::Arc::get_mut(&mut saved.sigs) else {
-            self.declarations = Some(saved);
-            return;
-        };
-        if sigs
-            .project_positions(change, &saved.positions, resolved)
-            .is_none()
-        {
-            self.snapshot = None;
-            return;
-        }
-        // Units contain declaration identities and node ranges only.
-        // The portable shard hash also covers physical positions.
-        let revisions = std::sync::Arc::make_mut(&mut saved.revisions);
-        for file in change.files() {
-            revisions.signature_files[file.0 as usize].take();
-            self.signatures.remove(&file);
-        }
-        saved.epoch = resolved.declaration_epoch().unwrap().clone();
-        self.declarations = Some(saved);
-        self.namespace = None;
-    }
-
     /// Seed a different configuration with portable candidate bytes only.
     /// Lookup rechecks source and dependencies and remaps every accepted
     /// body. A sibling cannot inherit numbered exports or a live snapshot.
@@ -481,7 +447,7 @@ impl Reuse {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Revisions {
     signature_files: Vec<std::sync::OnceLock<Revision>>,
     bodies: Revision,
@@ -730,7 +696,7 @@ fn project(
 /// members, without function bodies. A unit's revision covers its own
 /// header and, transitively, the headers of the declarations it names,
 /// since lowering a header reads their defaults and definitions.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Units {
     /// each file's units, `(first node, end node, unit)`, by first node
     at: Vec<Vec<(u32, u32, u32)>>,
@@ -745,6 +711,58 @@ pub(crate) struct Units {
     pub(crate) own: Vec<Revision>,
     /// the unit's header with those it names, transitively
     pub(crate) revision: Vec<Revision>,
+    /// what kind of declaration the unit is: none for one that is gone,
+    /// whose number no other unit is given
+    kind: Vec<Option<Kind>>,
+    /// the units that each unit's header names, in order
+    edges: Vec<Vec<usize>>,
+    /// the units whose headers name each unit
+    users: Vec<Vec<usize>>,
+}
+
+/// One declaration at the root of a file, without function bodies.
+struct Header {
+    key: Revision,
+    /// the items that it names
+    named: Vec<ItemId>,
+    bodies: Vec<(u32, u32, u32)>,
+}
+
+impl Header {
+    fn of(file: &File, decl: Node<'_>, uses: &mut HeaderUses<'_>, names: Names<'_>) -> Self {
+        let mut hash = Hasher::new();
+        let (mut named, mut bodies) = (Vec::new(), Vec::new());
+        project(
+            decl,
+            &file.text,
+            uses,
+            decl.index(),
+            &mut hash,
+            &mut named,
+            &mut bodies,
+            names,
+        );
+        limit_bodies(file, &mut bodies);
+        Self {
+            key: finish(hash),
+            named,
+            bodies,
+        }
+    }
+}
+
+/// End each function body where the addresses of its function end.
+fn limit_bodies(file: &File, bodies: &mut [(u32, u32, u32)]) {
+    let tree = &file.parsed.tree;
+    for (block, end, owner) in bodies {
+        let (function, body) = (tree.node(*owner), tree.node(*block).end_index());
+        let last = *block < body && body == function.end_index();
+        *end = if last {
+            function.declaration_limit()
+        } else {
+            body
+        };
+    }
 }
 
 /// Where a declaration's revision comes from.
@@ -780,22 +798,135 @@ impl Units {
         })
     }
 
-    /// Each unit's revision: its own header, the revisions of the units it
-    /// names, and for a cycle of units, every header on it.
-    fn close(&mut self, edges: &[Vec<usize>]) {
+    fn push(
+        &mut self,
+        file: FileId,
+        decl: Node<'_>,
+        identity: Option<Identity>,
+        own: Revision,
+        bodies: Vec<(u32, u32, u32)>,
+    ) {
+        self.file.push(file);
+        self.root.push(decl.index());
+        self.kind.push(Some(decl.kind()));
+        self.identity.push(identity);
+        self.own.push(own);
+        self.bodies.push(bodies);
+    }
+
+    /// The units that declare some items.
+    fn named(&self, standard: &[bool], world: &World, items: &[ItemId]) -> Vec<usize> {
+        let unit = |id: &ItemId| {
+            let item = world.items.get(id.0 as usize)?;
+            match self.place(standard, item.file, item.node)? {
+                Place::Unit(unit) => Some(unit as usize),
+                _ => None,
+            }
+        };
+        let mut units: Vec<_> = items.iter().filter_map(unit).collect();
+        units.sort_unstable();
+        units.dedup();
+        units
+    }
+
+    /// Work out every unit's revision, given the units that each one names.
+    fn close(&mut self, edges: Vec<Vec<usize>>) {
         self.revision = vec![[0; 32]; self.own.len()];
-        let mut done = vec![false; self.own.len()];
+        self.users = vec![Vec::new(); self.own.len()];
+        for (unit, named) in edges.iter().enumerate() {
+            for &named in named {
+                self.users[named].push(unit);
+            }
+        }
+        let units: Vec<_> = (0..self.own.len()).collect();
+        self.close_over(&units, &edges, &edges);
+        self.edges = edges;
+    }
+
+    /// The unit whose declaration starts at `node`, and what kind it is.
+    pub(crate) fn root_at(&self, file: FileId, node: u32) -> Option<(usize, Kind)> {
+        let units = self.at.get(file.0 as usize)?;
+        let k = units.binary_search_by_key(&node, |&(start, _, _)| start);
+        let unit = units[k.ok()?].2 as usize;
+        Some((unit, self.kind[unit]?))
+    }
+
+    pub(crate) fn kind(&self, unit: usize) -> Option<Kind> {
+        self.kind[unit]
+    }
+
+    /// Say which units the header of `unit` names now.
+    fn name(&mut self, unit: usize, named: Vec<usize>) {
+        for old in std::mem::replace(&mut self.edges[unit], named) {
+            self.users[old].retain(|user| *user != unit);
+        }
+        for &named in &self.edges[unit] {
+            self.users[named].push(unit);
+        }
+    }
+
+    /// Take away the unit of a function or an import that is gone. None for
+    /// any other. Its number stays empty.
+    fn remove(&mut self, unit: usize) -> Option<()> {
+        if !matches!(self.kind[unit], Some(Kind::FnItem | Kind::UseItem)) {
+            return None;
+        }
+        self.name(unit, Vec::new());
+        self.kind[unit] = None;
+        self.identity[unit] = None;
+        self.own[unit] = [0; 32];
+        self.revision[unit] = [0; 32];
+        self.bodies[unit].clear();
+        Some(())
+    }
+
+    /// These units and all whose headers name them, directly or not.
+    fn dependents(&self, units: &[usize]) -> Vec<usize> {
+        let mut seen: FastSet<usize> = units.iter().copied().collect();
+        let mut found = units.to_vec();
+        let mut next = 0;
+        while let Some(&unit) = found.get(next) {
+            next += 1;
+            for &user in &self.users[unit] {
+                if seen.insert(user) {
+                    found.push(user);
+                }
+            }
+        }
+        found
+    }
+
+    /// Work out again the revisions of some units, which hold every unit
+    /// that names one of them.
+    fn close_again(&mut self, units: &[usize]) {
+        let at: FastMap<usize, usize> = units.iter().copied().zip(0..).collect();
+        let inside = |unit: &usize| {
+            let named = self.edges[*unit].iter();
+            named.filter_map(|named| at.get(named).copied()).collect()
+        };
+        let inner: Vec<Vec<usize>> = units.iter().map(inside).collect();
+        let edges = std::mem::take(&mut self.edges);
+        self.close_over(units, &edges, &inner);
+        self.edges = edges;
+    }
+
+    /// Each unit's revision: its own header, the revisions of the units it
+    /// names, and for a cycle of units, every header on it. `inner` has the
+    /// edges between `units`, by their places in it.
+    fn close_over(&mut self, units: &[usize], edges: &[Vec<usize>], inner: &[Vec<usize>]) {
+        let mut todo = vec![false; self.own.len()];
+        units.iter().for_each(|&unit| todo[unit] = true);
         let mut own = Vec::new();
         let mut named = Vec::new();
-        proverb_work::graph::components(edges, |members| {
+        proverb_work::graph::components(inner, |members| {
             own.clear();
             named.clear();
-            for &m in members {
+            for m in members.iter().map(|&m| units[m]) {
                 own.push((self.identity[m], self.own[m]));
                 // Every external successor has already been published.
                 // Internal edges do not contribute a second hash.
                 for &t in &edges[m] {
-                    if done[t] {
+                    if !todo[t] {
                         named.push(self.revision[t]);
                     }
                 }
@@ -813,9 +944,9 @@ impl Units {
                 hash.update(dependency);
             }
             let key = finish(hash);
-            for &m in members {
+            for m in members.iter().map(|&m| units[m]) {
                 self.revision[m] = key;
-                done[m] = true;
+                todo[m] = false;
             }
         });
     }
@@ -828,11 +959,22 @@ fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
         identity: vec![Some([7; 32]), Some([6; 32]), None],
         ..Default::default()
     };
-    units.close(&[vec![1, 2], vec![0, 2], vec![2]]);
+    units.close(vec![vec![1, 2], vec![0, 2], vec![2]]);
     let leaf = *blake3::hash(&[&[0u8; 32][..], &[3; 32], &[1]].concat()).as_bytes();
     let both = *blake3::hash(&[&[6u8; 32][..], &[2; 32], &[7; 32], &[1; 32], &[1], &leaf].concat())
         .as_bytes();
     assert_eq!(units.revision, [both, both, leaf]);
+
+    // Every unit names the last one, so all are worked out again.
+    units.own[2] = [4; 32];
+    let mut dependents = units.dependents(&[2]);
+    dependents.sort_unstable();
+    assert_eq!(dependents, [0, 1, 2]);
+    units.close_again(&dependents);
+    let again = std::mem::take(&mut units.revision);
+    units.close(vec![vec![1, 2], vec![0, 2], vec![2]]);
+    assert_eq!(units.revision, again);
+    assert_ne!(again[0], both);
 }
 
 /// File numbers only select candidates. A different revision, including
@@ -928,20 +1070,8 @@ impl Revisions {
                         );
                     }
                 }
-                let mut header = Hasher::new();
-                let mut dependencies = Vec::new();
-                let mut skipped = Vec::new();
-                project(
-                    decl,
-                    &file.text,
-                    &mut uses,
-                    decl.index(),
-                    &mut header,
-                    &mut dependencies,
-                    &mut skipped,
-                    by_identity,
-                );
-                let key = finish(header);
+                let header = Header::of(file, decl, &mut uses, by_identity);
+                let key = header.key;
                 if decl.kind() == Kind::FnItem
                     && decl.child(Kind::Logic).is_none()
                     && let Some(id) = identities.item_at(FileId(index as u32), decl.index())
@@ -950,28 +1080,19 @@ impl Revisions {
                     function_headers[id.0 as usize] = Some(key);
                 } else if decl.kind() != Kind::UseItem {
                     environment.update(&key);
-                    shared_headers.extend(dependencies.iter().copied());
+                    shared_headers.extend(header.named.iter().copied());
                 }
                 let unit = units.own.len() as u32;
-                let limit = decl.declaration_limit();
-                for (block, end, owner) in &mut skipped {
-                    let function = file.parsed.tree.node(*owner);
-                    if function.kind() == Kind::FnItem
-                        && *block < *end
-                        && *end == function.end_index()
-                    {
-                        *end = function.declaration_limit();
-                    }
-                }
-                at.push((decl.index(), limit, unit));
-                units.bodies.push(skipped);
-                units.file.push(FileId(index as u32));
-                units.root.push(decl.index());
-                units
-                    .identity
-                    .push(identities.of(FileId(index as u32), decl.index()));
-                units.own.push(key);
-                named.push(dependencies);
+                at.push((decl.index(), decl.declaration_limit(), unit));
+                let id = FileId(index as u32);
+                units.push(
+                    id,
+                    decl,
+                    identities.of(id, decl.index()),
+                    key,
+                    header.bodies,
+                );
+                named.push(header.named);
             }
             // a local function's header is part of its enclosing function's
             // text (`Place::Body`); these keep the older keys sound
@@ -994,23 +1115,8 @@ impl Revisions {
             units.at.push(at);
         }
         // the units each unit's header names
-        let edges: Vec<Vec<usize>> = named
-            .iter()
-            .map(|named| {
-                let mut to: Vec<usize> = named
-                    .iter()
-                    .filter_map(|&id| {
-                        let item = world.items.get(id.0 as usize)?;
-                        match units.place(&standard, item.file, item.node)? {
-                            Place::Unit(unit) => Some(unit as usize),
-                            _ => None,
-                        }
-                    })
-                    .collect();
-                to.sort_unstable();
-                to.dedup();
-                to
-            })
+        let edges: Vec<Vec<usize>> = (named.iter())
+            .map(|named| units.named(&standard, world, named))
             .collect();
         // A spec's open declaration and the implementation's copy that
         // completes it are one declaration (`mod.spec`): each one's
@@ -1035,7 +1141,7 @@ impl Revisions {
                 }
             }
         }
-        units.close(&edges);
+        units.close(edges);
         // Alias expansion, layout and method selection can consult these
         // shared declarations indirectly. Include their referenced headers.
         for id in shared_headers {
@@ -1052,6 +1158,143 @@ impl Revisions {
             std: finish(std),
             module_traits: world.modules.iter().map(|_| Default::default()).collect(),
         }
+    }
+
+    /// Go on to a revision that changed declarations of `files`, of which
+    /// only functions and imports: `written` has those that are still there
+    /// and read differently. Tells the units with another revision, new ones
+    /// included. None if anything else is new, or changed with these.
+    pub(crate) fn revise(
+        &mut self,
+        resolved: &Resolved,
+        identities: std::sync::Arc<Identities>,
+        files: &[FileId],
+        written: &FastSet<(FileId, u32)>,
+    ) -> Option<Vec<usize>> {
+        let world = &resolved.world;
+        let names = Names::Identities(&identities, world);
+        let units = std::sync::Arc::make_mut(&mut self.units);
+        let mut history = Hasher::new();
+        history.update(b"edited");
+        history.update(&self.bodies);
+        let mut note = |file, identity: Option<Identity>, own: Option<Revision>| {
+            history.update(&identities.file(file));
+            write(&mut history, &(identity, own));
+        };
+        let mut named = Vec::new();
+        let mut removed = Vec::new();
+        for &id in files {
+            let file = world.file(id);
+            let before = std::mem::take(&mut units.at[id.0 as usize]);
+            let mut before = before.into_iter().peekable();
+            let mut at = Vec::with_capacity(before.len());
+            for decl in file.parsed.tree.root().children() {
+                let start = decl.index();
+                while let Some((_, _, gone)) = before.next_if(|&(old, _, _)| old < start) {
+                    note(id, units.identity[gone as usize], None);
+                    removed.push(gone as usize);
+                }
+                let limit = decl.declaration_limit();
+                let stays = before.next_if(|&(old, _, _)| old == start);
+                if let Some((_, _, unit)) = stays
+                    && !written.contains(&(id, start))
+                {
+                    limit_bodies(file, &mut units.bodies[unit as usize]);
+                    at.push((start, limit, unit));
+                    continue;
+                }
+                let plain = matches!(decl.kind(), Kind::FnItem | Kind::UseItem)
+                    && decl.declarations().next().is_none();
+                if !plain {
+                    return None;
+                }
+                let uses = &resolved.files[id.0 as usize].uses;
+                let mut uses = HeaderUses(uses_in(uses, start, limit));
+                let header = Header::of(file, decl, &mut uses, names);
+                let identity = identities.of(id, start);
+                note(id, identity, Some(header.key));
+                let unit = match stays {
+                    Some((_, _, unit)) if units.kind[unit as usize] == Some(decl.kind()) => {
+                        let unit = unit as usize;
+                        units.own[unit] = header.key;
+                        units.bodies[unit] = header.bodies;
+                        unit
+                    }
+                    Some(_) => return None,
+                    None => {
+                        units.push(id, decl, identity, header.key, header.bodies);
+                        units.revision.push([0; 32]);
+                        units.edges.push(Vec::new());
+                        units.users.push(Vec::new());
+                        units.own.len() - 1
+                    }
+                };
+                at.push((start, limit, unit as u32));
+                named.push((unit, header.named));
+            }
+            for (_, _, gone) in before {
+                note(id, units.identity[gone as usize], None);
+                removed.push(gone as usize);
+            }
+            units.at[id.0 as usize] = at;
+        }
+        self.bodies = finish(history);
+        let changed: Vec<_> = named.iter().map(|(unit, _)| *unit).collect();
+        for (unit, named) in named {
+            let named = units.named(&self.standard, world, &named);
+            units.name(unit, named);
+        }
+        for &unit in &removed {
+            units.remove(unit)?;
+        }
+        // Every name was resolved again, so a declaration that named one of
+        // these is another one now.
+        if removed.iter().any(|&unit| !units.users[unit].is_empty()) {
+            return None;
+        }
+        let dependents = units.dependents(&changed);
+        units.close_again(&dependents);
+        self.identities = identities;
+        Some(dependents)
+    }
+
+    /// The traits that the imports of a module bring into scope, by
+    /// identity.
+    fn traits(&self, world: &World, traits: &FastSet<ItemId>) -> Revision {
+        let mut all: Vec<_> = traits
+            .iter()
+            .map(|&id| self.identities.item(world, id))
+            .collect();
+        all.sort_unstable();
+        let mut hash = Hasher::new();
+        write(&mut hash, &all);
+        finish(hash)
+    }
+
+    /// Whether the imports of a module bring the same traits into scope as
+    /// when its functions were checked.
+    pub(crate) fn same_module_traits(&self, resolved: &Resolved, module: ModuleId) -> bool {
+        let known = self.module_traits[module.0 as usize].get();
+        let now = resolved.module_traits(module);
+        known.copied() == now.map(|traits| self.traits(&resolved.world, traits))
+    }
+
+    /// Whether the body of a function held another declaration.
+    pub(crate) fn body_declares(&self, (file, function): (FileId, u32)) -> bool {
+        let Some(units) = self.units.at.get(file.0 as usize) else {
+            return false;
+        };
+        let k = units.partition_point(|&(start, _, _)| start <= function);
+        let unit = k.checked_sub(1).map(|k| units[k].2 as usize);
+        let bodies = unit.map_or(&[][..], |unit| &self.units.bodies[unit]);
+        (bodies.iter())
+            .filter(|(_, _, owner)| *owner == function)
+            .any(|&(start, end, _)| self.identities.any_within(file, start..end))
+    }
+
+    /// Forget what was worked out from the text and layout of a file.
+    pub(crate) fn forget_signatures(&mut self, file: FileId) {
+        self.signature_files[file.0 as usize].take();
     }
 
     /// Where the revision of the declaration at `node` of `file` comes from.
@@ -1104,7 +1347,7 @@ impl Revisions {
         for (_, item) in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
-        for (file, node) in sigs.fns.locations() {
+        for (_, (file, node)) in sigs.fns.locations() {
             hash.update(&file.0.to_le_bytes());
             hash.update(&node.to_le_bytes());
         }
@@ -1208,22 +1451,11 @@ impl Revisions {
                     span.end as i64 - root as i64,
                 )
             });
-            let identities = |traits: &proverb_syntax::hash::FastSet<ItemId>| {
-                let mut all: Vec<_> = traits
-                    .iter()
-                    .map(|&id| self.identities.item(world, id))
-                    .collect();
-                all.sort_unstable();
-                let mut hash = Hasher::new();
-                write(&mut hash, &all);
-                finish(hash)
-            };
             // a module's own trait imports are the same for all its bodies
             let traits = match relative {
-                None => {
-                    *self.module_traits[file.module.0 as usize].get_or_init(|| identities(traits))
-                }
-                Some(_) => identities(traits),
+                None => *self.module_traits[file.module.0 as usize]
+                    .get_or_init(|| self.traits(world, traits)),
+                Some(_) => self.traits(world, traits),
             };
             write(&mut hash, &(relative, traits));
         });

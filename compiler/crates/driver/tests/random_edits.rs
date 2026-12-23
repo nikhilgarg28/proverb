@@ -53,6 +53,7 @@ struct Function {
 
 /// Parts of a body that lean on more than signatures.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(not(feature = "kv"), expect(dead_code, reason = "for live sessions"))]
 enum Extra {
     /// the length of a text
     Text(usize),
@@ -217,6 +218,7 @@ impl Package {
 
     /// One edit of a package that runs. An error is mended soon, so most
     /// revisions run their tests.
+    #[cfg(feature = "kv")]
     fn live_edit(&mut self, random: &mut Random) -> String {
         let wrong = |e: &Extra| matches!(e, Extra::Error(_));
         let broken = (self.modules.iter_mut())

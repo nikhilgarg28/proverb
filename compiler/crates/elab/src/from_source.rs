@@ -365,12 +365,17 @@ pub fn chapter13_revision(
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     mut cache: Option<&mut crate::from_typed::ElaborationCache>,
-    entries: impl FnOnce(&c::Program) -> Option<Vec<crate::entry::Entry>>,
+    mut entries: impl FnMut(&c::Program) -> Option<Vec<crate::entry::Entry>>,
 ) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
     let checked = checked.into();
     if let Some(live) = cache.as_deref_mut()
-        && let Some(output) = live.replace(st, std_env, library, &checked)
+        && let Some(output) = live.replace(st, std_env, library, &checked, &mut entries)
     {
+        if cfg!(debug_assertions) {
+            assert_replaced(
+                st, resolved, checked, std_env, library, schedule, live, entries, &output,
+            );
+        }
         return output.map_err(elaboration_stop);
     }
     let version = checked.export_version();
@@ -389,15 +394,59 @@ pub fn chapter13_revision(
     let entries = entries(&program);
     // The caller stops at an entry it cannot make.
     let complete = entries.is_some();
-    crate::entry::add(&mut program, entries.unwrap_or_default());
+    let entries = entries.unwrap_or_default();
+    crate::entry::add(&mut program, entries.clone());
     if let Some(live) = cache.as_deref_mut() {
         live.place(library, &mut program, &mut origins);
     }
     let mut origins = origins.into();
     if let Some(live) = cache.filter(|_| complete) {
-        live.retain_assembly(version, library, &mut program, &mut origins);
+        live.retain_assembly(version, library, &mut program, &mut origins, entries);
     }
     Ok((program, origins))
+}
+
+type Revised = Result<
+    (c::Program, proverb_core::layered::LayeredVec<FnOrigins>),
+    crate::from_typed::Unsupported,
+>;
+
+/// Compare a program in which functions were replaced with one elaborated
+/// as a whole. A session chose the order of its rows, never what each is.
+#[allow(clippy::too_many_arguments)]
+fn assert_replaced(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: crate::from_typed::Exported,
+    std_env: &Env,
+    library: &c::Program,
+    schedule: proverb_work::Schedule<'_>,
+    live: &mut crate::from_typed::ElaborationCache,
+    mut entries: impl FnMut(&c::Program) -> Option<Vec<crate::entry::Entry>>,
+    output: &Revised,
+) {
+    let (checked, _) = checked.consume(None);
+    let identities = checked.sigs.identities.clone();
+    let Ok(own) = collect_trees(typed_out::into_shared(resolved, checked)) else {
+        unreachable!("every declaration was exported");
+    };
+    let env = std_env.clone().source(&own).with_inputs(st, &own);
+    let whole = after_with_workers(st, &env, &own, library, schedule, Some(&identities), None);
+    match (whole, output) {
+        (Ok((mut program, mut origins)), Ok((replaced, places))) => {
+            live.assert_environment(&env);
+            let entries = entries(&program).unwrap_or_default();
+            crate::entry::add(&mut program, entries);
+            live.place(library, &mut program, &mut origins);
+            assert!(program == *replaced, "an edit left another program");
+            assert!(
+                origins.iter().eq(places.iter()),
+                "an edit left other origins"
+            );
+        }
+        (Err(_), Err(_)) => {}
+        (whole, _) => panic!("an edit left another verdict: {:?}", whole.err()),
+    }
 }
 
 fn elaborate_client(

@@ -4612,14 +4612,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             F::Bound(i) => {
                 let b = &required[i];
                 let ty = self.show(b.receiver);
-                let name = self
-                    .cx
-                    .reader
-                    .resolved()
-                    .world
-                    .item(b.interface)
-                    .name
-                    .clone();
+                let name = self.cx.reader.item(b.interface).name.clone();
                 let args = b
                     .arguments
                     .iter()
@@ -7190,7 +7183,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             },
             Some(Def::Item(id)) => {
-                let item = self.cx.reader.resolved().world.item(id);
+                let item = self.cx.reader.item(id);
                 match item.kind {
                     ItemKind::Const | ItemKind::Static => self
                         .cx
@@ -11889,14 +11882,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (message, i) = match failure {
             F::Bound(k) => {
                 let (i, b) = &required[k];
-                let name = self
-                    .cx
-                    .reader
-                    .resolved()
-                    .world
-                    .item(b.interface)
-                    .name
-                    .clone();
+                let name = self.cx.reader.item(b.interface).name.clone();
                 let args: Vec<String> = b.arguments.iter().map(|t| self.show(*t)).collect();
                 let bound = if args.is_empty() {
                     name

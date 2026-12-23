@@ -952,11 +952,7 @@ fn standard_projections<const N: usize>(
         &mut dyn FnMut(&str, Vec<model::Term>) -> Result<model::Ty>,
     ) -> Result<[model::Ty; N]>,
 ) -> Result<Option<[Ty; N]>> {
-    let id = reader
-        .resolved()
-        .world
-        .lang_item(lang)
-        .ok_or("missing standard trait")?;
+    let id = (reader.std().lang_item(lang)).ok_or("missing standard trait")?;
     let declared = sigs.traits.get(&id).ok_or("missing standard trait")?;
     if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
         return Err("invalid standard trait".into());
@@ -1260,9 +1256,9 @@ pub(crate) fn fungible_projection(
     let mut bounds = member.bounds.clone();
     bounds.extend_from_slice(&tr.bounds);
     close_bounds(sigs, &mut store, &mut bounds, CLOSURE_LIMIT).is_ok()
-        && bounds.iter().any(|b| {
-            b.receiver == projection && reader.resolved().world.is_lang(b.interface, "fungible")
-        })
+        && bounds
+            .iter()
+            .any(|b| b.receiver == projection && reader.is_lang(b.interface, "fungible"))
 }
 
 /// The full solver checks inherited bounds first, in the same environment.

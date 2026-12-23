@@ -24,7 +24,7 @@ pub mod package;
 pub mod positions;
 mod resolve;
 mod session;
-pub use session::{BodyRevision, DeclarationEpoch, Displacement, ResolutionSession};
+pub use session::{BodyRevision, DeclarationEpoch, Declarations, Displacement, ResolutionSession};
 mod source;
 mod specs;
 

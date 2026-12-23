@@ -243,7 +243,7 @@ impl TargetCache {
         if self.db.is_some() {
             let state = _state;
             self.prior = Some(if state.context == self.item_context {
-                state.bodies.project_positions(_resolved);
+                state.bodies.advance(_resolved);
                 std::mem::take(&mut state.bodies)
             } else {
                 *state = SessionBodies {

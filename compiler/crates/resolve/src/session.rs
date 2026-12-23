@@ -46,6 +46,9 @@ impl Displacement {
 /// of a file, or a member of an implementation or a trait.
 #[derive(Clone, Debug, Default)]
 pub struct Declarations {
+    /// The files whose text differs anywhere, even in what no declaration
+    /// holds.
+    pub files: Vec<FileId>,
     pub added: Vec<(FileId, u32)>,
     /// Those that are gone, by the address that they had.
     pub removed: Vec<(FileId, u32)>,
@@ -441,6 +444,9 @@ impl Snapshot {
             bodies.sort_unstable();
             found.changed.extend(named(&changed));
             found.bodies.extend(named(&bodies));
+            if !change.is_empty() {
+                found.files.push(id);
+            }
             if change.moves() {
                 moved.push((id, change));
             }

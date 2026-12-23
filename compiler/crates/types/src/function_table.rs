@@ -5,7 +5,7 @@ use crate::items::FnSig;
 use crate::record::{Dep, FnKey, Table, record};
 use proverb_resolve::FileId;
 use proverb_resolve::positions::{Anchored, Positions};
-use proverb_syntax::{Span, Tree};
+use proverb_syntax::{Span, Tree, hash::FastSet};
 use std::ops::{Index, IndexMut};
 
 use std::sync::{Arc, OnceLock};
@@ -20,6 +20,10 @@ pub struct Functions {
     image: Option<Arc<Image>>,
     #[serde(skip)]
     view: Option<Arc<View>>,
+    /// The numbers of functions that a live session has seen go. No other
+    /// function is given one of these.
+    #[serde(skip)]
+    gone: FastSet<usize>,
 }
 
 struct View {
@@ -134,11 +138,18 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
-    pub(crate) fn locations(&self) -> impl Iterator<Item = (FileId, u32)> {
+    pub(crate) fn locations(&self) -> impl Iterator<Item = (crate::FnId, (FileId, u32))> {
         self.image
             .iter()
             .flat_map(|p| p.entries.iter().map(|e| e.location))
             .chain(self.rows.unrecorded().iter().map(Anchored::location))
+            .enumerate()
+            .filter(|(i, _)| self.lives(*i))
+            .map(|(i, at)| (crate::FnId(i as u32), at))
+    }
+
+    pub(crate) fn lives(&self, i: usize) -> bool {
+        self.gone.is_empty() || !self.gone.contains(&i)
     }
 
     pub(crate) fn name(&self, i: usize) -> &str {
@@ -151,6 +162,8 @@ impl Functions {
         &self[i].name
     }
 
+    /// A row as it was collected. This is still there when the function is
+    /// gone, for what the last revision says of it.
     pub(crate) fn original(&self, i: usize) -> Option<&FnSig> {
         match i.checked_sub(self.prefix()) {
             None => Some(self.image.as_ref()?.read(i)),
@@ -163,6 +176,29 @@ impl Functions {
     pub(crate) fn original_mut(&mut self, i: usize) -> Option<&mut FnSig> {
         let prefix = self.prefix();
         self.rows.get_mut(i.checked_sub(prefix)?)
+    }
+
+    /// Change some functions and number others, with every other row as it
+    /// is. Each is one that has a number, or a new one. The positions of all
+    /// rows have to follow at once ([`Functions::advance`]).
+    pub(crate) fn revise(
+        &mut self,
+        gone: impl IntoIterator<Item = usize>,
+        now: impl IntoIterator<Item = (Option<usize>, FnSig)>,
+    ) -> Vec<usize> {
+        self.gone.extend(gone);
+        let prefix = self.prefix();
+        let place = |(i, f): (Option<usize>, FnSig)| match i {
+            Some(i) => {
+                self.rows[i - prefix] = f;
+                i
+            }
+            None => {
+                self.rows.push(f);
+                prefix + self.rows.unrecorded().len() - 1
+            }
+        };
+        now.into_iter().map(place).collect()
     }
 
     /// Read the positions of the functions of `moved` files from their trees.
@@ -186,6 +222,7 @@ impl Functions {
         })
     }
 
+    /// One more than the last number, for a table by number.
     pub fn len(&self) -> usize {
         self.prefix() + self.rows.len()
     }
@@ -197,7 +234,7 @@ impl Functions {
     }
     pub fn get(&self, i: usize) -> Option<&FnSig> {
         record(Dep::Fn(crate::FnId(i as u32)));
-        let f = self.original(i)?;
+        let f = self.original(i).filter(|_| self.lives(i))?;
         Some(match &self.view {
             Some(v) if i >= self.prefix() => v.positions.get(i, f),
             _ => f,
@@ -206,6 +243,12 @@ impl Functions {
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &FnSig> {
         self.indexed_from(0).map(|(_, f)| f)
+    }
+
+    /// Every function with its number.
+    pub fn numbered(&self) -> impl DoubleEndedIterator<Item = (crate::FnId, &FnSig)> {
+        self.indexed_from(0)
+            .map(|(i, f)| (crate::FnId(i as u32), f))
     }
 
     /// The functions that no loaded library image holds, with their
@@ -224,13 +267,15 @@ impl Functions {
         record(Dep::Whole);
         let rows = self.current().unrecorded();
         let prefix = self.prefix();
-        (first..prefix + rows.len()).map(move |i| {
-            let f = match i.checked_sub(prefix) {
-                Some(j) => &rows[j],
-                None => self.image.as_ref().unwrap().read(i),
-            };
-            (i, f)
-        })
+        (first..prefix + rows.len())
+            .filter(|i| self.lives(*i))
+            .map(move |i| {
+                let f = match i.checked_sub(prefix) {
+                    Some(j) => &rows[j],
+                    None => self.image.as_ref().unwrap().read(i),
+                };
+                (i, f)
+            })
     }
 
     fn current(&self) -> &Rows {
@@ -239,7 +284,8 @@ impl Functions {
         };
         v.all.get_or_init(|| {
             let mut all = self.rows.clone();
-            for (j, f) in self.rows.unrecorded().iter().enumerate() {
+            let rows = self.rows.unrecorded().iter().enumerate();
+            for (j, f) in rows.filter(|(j, _)| self.lives(j + self.prefix())) {
                 let moved = v.positions.get(j + self.prefix(), f);
                 if !std::ptr::eq(f, moved) {
                     all[j] = moved.clone();
@@ -256,6 +302,7 @@ impl Functions {
         &mut self.rows
     }
     fn flatten(&mut self) -> &mut Rows {
+        assert!(self.gone.is_empty(), "a live table keeps its numbers");
         if self.image.is_some() {
             self.rows = self.iter().cloned().collect::<Vec<_>>().into();
             self.image = None;
@@ -297,7 +344,14 @@ impl IndexMut<usize> for Functions {
 }
 impl serde::Serialize for Functions {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.iter())
+        use serde::ser::SerializeSeq;
+        assert!(self.gone.is_empty(), "a table that no session changed");
+        // An iterator that can pass over rows does not know its length.
+        let mut rows = s.serialize_seq(Some(self.len()))?;
+        for f in self.iter() {
+            rows.serialize_element(f)?;
+        }
+        rows.end()
     }
 }
 impl<'a> IntoIterator for &'a mut Functions {
