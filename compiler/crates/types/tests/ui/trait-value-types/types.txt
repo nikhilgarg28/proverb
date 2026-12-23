@@ -4173,50 +4173,51 @@ std/proof.prvb:
   139:24 self: Goal
   139:30 yes: Goal -> Option<Proof>
   139:58 no: Goal -> Option<Proof>
-  141:26 c: Term
-  147:22 self: Goal
-  147:28 first: Goal -> Option<Proof>
-  147:58 second: Goal -> Option<Proof>
-  152:24 self: Goal
-  152:30 rest: Goal -> Option<Proof>
-  154:26 p: Proof
-  214:23 self: Fact
-  236:22 p: Option<Proof>
-  236:40 q: Option<Proof>
-  238:22 p: Proof
-  244:19 t: Term
-  244:28 f: Term -> Option<Equation>
-  246:20 a: Term
-  246:23 b: Term
-  247:20 a: Term
-  247:23 b: Term
-  248:18 c: Term
-  248:21 a: Term
-  248:24 b: Term
-  249:20 p: Term
-  249:23 q: Term
-  250:22 a: Term
-  250:25 p: Term
-  257:28 a: Option<T>
-  257:42 b: Option<T>
-  259:22 a: T
-  266:20 t: Term
-  268:18 c: Term
-  269:20 f: Term
-  269:23 a: Term
-  270:20 a: Term
-  270:23 b: Term
-  271:20 p: Term
-  271:23 q: Term
-  272:22 a: Term
-  272:25 p: Term
-  278:13 part: Option<Goal>
-  278:33 s: Goal -> Option<Proof>
-  280:22 g: Goal
-  286:15 p: Option<Proof>
-  286:33 q: Option<Proof>
-  288:22 p: Proof
-  289:26 q: Proof
+  143:26 c: Term
+  149:22 self: Goal
+  149:28 first: Goal -> Option<Proof>
+  149:58 second: Goal -> Option<Proof>
+  156:24 self: Goal
+  156:30 rest: Goal -> Option<Proof>
+  157:13 parts: List<Proof>
+  158:26 p: Proof
+  219:23 self: Fact
+  241:22 p: Option<Proof>
+  241:40 q: Option<Proof>
+  243:22 p: Proof
+  249:19 t: Term
+  249:28 f: Term -> Option<Equation>
+  251:20 a: Term
+  251:23 b: Term
+  252:20 a: Term
+  252:23 b: Term
+  253:18 c: Term
+  253:21 a: Term
+  253:24 b: Term
+  254:20 p: Term
+  254:23 q: Term
+  255:22 a: Term
+  255:25 p: Term
+  262:28 a: Option<T>
+  262:42 b: Option<T>
+  264:22 a: T
+  271:20 t: Term
+  273:18 c: Term
+  274:20 f: Term
+  274:23 a: Term
+  275:20 a: Term
+  275:23 b: Term
+  276:20 p: Term
+  276:23 q: Term
+  277:22 a: Term
+  277:25 p: Term
+  283:13 part: Option<Goal>
+  283:33 s: Goal -> Option<Proof>
+  285:22 g: Goal
+  291:15 p: Option<Proof>
+  291:33 q: Option<Proof>
+  293:22 p: Proof
+  294:26 q: Proof
 std/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool
