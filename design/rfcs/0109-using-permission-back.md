@@ -1,6 +1,6 @@
 # RFC 0109: A `using` block may use up the permission it holds, if it holds one again at every exit
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/using-permission-back.md
 - **Supersedes:** none
 
@@ -152,6 +152,13 @@ exit.
 | `core.check.release` | `litmus/ops-using/using-deed-ended.reject.prvb` |
 | `core.sound.trusted` | `litmus/ops-using/deed-issued-again.accept.prvb` |
 | `elab.hold` | `litmus/ops-using/deed-back-named.accept.prvb`, `litmus/ops-using/deed-gone-at-return.reject.prvb` |
+
+*Rationale for the rows with examples on one side.* `perm.tuple` and
+`core.check.enter.tuple` say that the components are separate, and
+`core.sound.trusted` what `exit` may rely on: each permits something, and the
+rejections are those of `ops.using.deed`. `core.ctx.content`,
+`core.check.hold.exit` and `core.check.release` say what a hold records and
+requires: each forbids something, and every accepted example meets them.
 
 `core.check.enter.pinned` keeps its name, so that older records still
 resolve, though nothing is pinned any more.

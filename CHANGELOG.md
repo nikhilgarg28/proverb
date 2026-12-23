@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### A `using` block may use up its permission (RFC 0109, draft)
+### A `using` block may use up its permission (RFC 0109, proposed)
 
 - The block may pass the permission `enter` gave it by value. It must hold
   one of the same type at every exit, whichever one it is
