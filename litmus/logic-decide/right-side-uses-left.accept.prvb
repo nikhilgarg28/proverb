@@ -1,0 +1,10 @@
+//~ question: May the right side of a decided `&&`, `==>` or `||` rely on its left side?
+//~ spec: logic.decide.forms
+//~ rfc: 0113
+use std::logical::{List, len};
+
+logic fn zero_at(l: List<Nat>, i: Nat) -> bool { decide!(i < len(l) && l[i] === 0) }
+logic fn zero_if(l: List<Nat>, i: Nat) -> bool { decide!(i < len(l) ==> l[i] === 0) }
+logic fn out_or_zero(l: List<Nat>, i: Nat) -> bool { decide!(i >= len(l) || l[i] === 0) }
+
+fn main() {}
