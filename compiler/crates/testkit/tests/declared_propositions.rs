@@ -16,7 +16,7 @@ fn the_rfc_examples_check_as_it_says() {
         .map(|e| e.unwrap().path())
         .collect();
     paths.sort();
-    assert!(paths.len() >= 34, "missing examples");
+    assert!(paths.len() >= 35, "missing examples");
     let wrong = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let name = paths[i].file_name().unwrap().to_str().unwrap();
         let text = std::fs::read_to_string(&paths[i]).unwrap();

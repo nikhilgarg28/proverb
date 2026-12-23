@@ -159,7 +159,6 @@ logic-prop/declared-props-arm-evidence-variant-7.reject.prvb: P0201
 logic-prop/declared-props-arm-evidence-variant-8.reject.prvb: P0201
 logic-prop/declared-props-arm-evidence-variant-9.reject.prvb: P0214
 logic-prop/declared-props-arm-evidence.reject.prvb: P0214
-logic-prop/recursive-propositions-erase.accept.prvb: P0239
 logic-prop/recursive-props-positive-variant-2.reject.prvb: P0239
 logic-prop/recursive-props-positive-variant-4.reject.prvb: P0239
 logic-prop/recursive-props-positive-variant-6.reject.prvb: P0239
