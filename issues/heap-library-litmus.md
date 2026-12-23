@@ -3,7 +3,7 @@
 - **Kind:** task
 - **Status:** open
 - **Blocks:** complete source coverage for the container examples
-- **Rules:** `mem.containers`, `logic.fn.kinds`, `place.trait`, `heap.grant`
+- **Rules:** `mem.containers`, `logic.fn.kinds`, `corp.claim`, `heap.grant`
 
 ## Goal
 

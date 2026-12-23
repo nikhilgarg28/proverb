@@ -1826,17 +1826,24 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
       typedBy (fun a => implementsTy P (.param a) "Typed" []) T
     else P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
 
-/-- Variables for snapshot types in an implementation's logical bindings
-are instantiated together with its indices. Only compute the shapes
-actually mentioned by these bindings. -/
+/-- Variables for snapshot types in an implementation's logical bindings,
+of its parameters `params` and of their associated types, are instantiated
+together with its indices. Only compute the shapes actually mentioned by
+these bindings. -/
 partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
-    (bindings : List Ty) : List (String × KTm) :=
-  ι ++ σ.filterMap fun (x, T) =>
-    if bindings.any (fun
-      | .logical A => A.anyVar (· == x)
-      | _ => false)
-    then some (x, Shape.asType (shapeWithin P [] fuel T))
-    else none
+    (params : List TyParam) (bindings : List Ty) : List (String × KTm) :=
+  let mentions (p : String → Bool) := bindings.any fun
+    | .logical A => A.anyVar p
+    | _ => false
+  let term := fun (x, T) =>
+    if mentions (· == x) then some (x, Shape.asType (shapeWithin P [] fuel T)) else none
+  ι ++ σ.flatMap fun (a, T) =>
+    let assocs := if !mentions (·.startsWith (a ++ "::")) then [] else
+      (params.filter (·.name == a)).flatMap (boundSlots P) |>.flatMap fun (key, formal) =>
+        let b := formal.subst σ
+        ((P.traits.filter (·.name == b.trait)).flatMap (·.assocs)).map fun N =>
+          (assocName a key N, .assoc b.trait N (T :: b.args) [])
+    ((a, T) :: assocs).filterMap term
 
 /-- The types an implementation's parameters take for the receiver and
 arguments `ts`, and the terms its indices take, when its head matches them
@@ -1849,7 +1856,7 @@ partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (idx : Option (Lis
   guard (i.typeParams.all fun q => q.bounds.all fun J =>
     match σ.lookup q.name with
     | some U =>
-      let ι := bindingTerms P σ ι (J.bindings.map Prod.snd)
+      let ι := bindingTerms P σ ι i.typeParams (J.bindings.map Prod.snd)
       meets P U
         { J with args := J.args.map (·.subst σ (KTm.subst ι) (KTy.subst ι))
                  indices := J.indices.map (KTm.subst ι)
@@ -1916,7 +1923,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
       | _ =>
         match (implAt P recv I args).bind (fun (i, σ, ι) =>
             (i.assocTys.lookup N).map fun U =>
-              let ι := bindingTerms P σ ι [U]
+              let ι := bindingTerms P σ ι i.typeParams [U]
               U.subst σ (KTm.subst ι) (KTy.subst ι)) with
         | some T => normTyIn P seen T
         | none => .assoc I N ts is
@@ -3215,6 +3222,11 @@ def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
+/-- A struct type with a `Drop` implementation. -/
+def hasDropImpl (P : Program) : Ty → Bool
+  | .named nm _ _ => (P.structs.find? (·.name == nm)).any (·.drop.isSome)
+  | _ => false
+
 /-- Every signature of the program: its functions, the trusted erased
 functions, and the erased functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
@@ -3426,6 +3438,7 @@ def decls (P : Program) : Decls KTm KTy where
   dependedOn T f := dependedOnTy P T f = true
   destructible T m := canDestruct P T m = true
   linear T := isLinearStruct P T
+  dropImpl T := hasDropImpl P T
   variants
     | .never => some []
     | .bool => some [("true", []), ("false", [])]
@@ -3464,6 +3477,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   dependedOn := dependedOnTy P
   destructible := canDestruct P
   linear := isLinearStruct P
+  dropImpl := hasDropImpl P
   complete := foreignValue P P.structs.length
   erasable := isPhantom P
   sealedFrom := isSealedFrom P
@@ -3830,9 +3844,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
         match witnessOf under (typeVarTerms under (image under)) i.ty S.trait S.args with
         | some w => pure w
         | none => throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
-      let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P))
-        (t.assocs.map fun N => modelImage P ((i.assocTys.lookup N).getD .never)) dicts
-      unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
+      let A := t.dictTy (modelImage under i.ty) (i.args.map (modelImage under))
+        (t.assocs.map fun N => modelImage under ((i.assocTys.lookup N).getD .never)) dicts
+      unless accepted (check under (scopeContext under) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do
         let some f := i.members.lookup m

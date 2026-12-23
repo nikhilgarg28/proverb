@@ -575,3 +575,8 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
 fn proofs_know_the_sizes_the_backends_use() {
     assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
 }
+
+#[test]
+fn array_fills_store_the_value_in_every_element() {
+    assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
+}

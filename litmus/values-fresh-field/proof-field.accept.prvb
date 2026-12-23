@@ -1,0 +1,22 @@
+//~ question: Can a proof that is about nothing else in the value be read straight off a call?
+//~ spec: values.place.fresh, values.place.fresh.known
+
+struct Own { n: u32 }
+impl Drop for Own { fn drop(&mut self) {} }
+struct Checked { own: Own, small: @(3 < 10) }
+struct Report { checked: Checked, large: @(3 < 99) }
+
+fn make(k: u32) -> Checked { Checked { own: Own { n: k }, small: _ } }
+fn report(k: u32) -> Report { Report { checked: make(k), large: _ } }
+
+fn bound(k: u32) {
+    let h = make(k).small;
+    prove!(3 < 10) by h;
+}
+
+fn stated(k: u32) {
+    let h: @(3 < 10) = report(k).checked.small;
+    prove!(3 < 10) by h;
+}
+
+fn returned(k: u32) -> @(3 < 10) { make(k).small }

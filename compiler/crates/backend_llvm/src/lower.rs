@@ -170,6 +170,26 @@ impl Lower<'_> {
             t,
         )
     }
+    /// Store the value into each element of a nonempty array, one at a time.
+    /// LLVM turns the loop into a memset or vector stores, and unrolls a short
+    /// one. Copying a filled prefix onto the rest instead makes LLVM track
+    /// each element as a value of its own, which takes it 30 seconds for
+    /// 65,536 elements.
+    fn fill(&mut self, base: &str, elem: &Val, count: u64, stride: u32) {
+        let [before, body, done, next] = [(); 4].map(|_| self.id());
+        self.jump(&before);
+        self.label(&before);
+        self.jump(&body);
+        self.label(&body);
+        let i = self.expr(format!("phi i64 [0, %{before}], [%{next}, %{body}]"));
+        let offset = self.expr(format!("mul i64 {i}, {stride}"));
+        let element = self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}"));
+        self.store(&element, elem);
+        self.ins(format!("%{next} = add i64 {i}, 1"));
+        let last = self.expr(format!("icmp eq i64 %{next}, {count}"));
+        self.ins(format!("br i1 {last}, label %{done}, label %{body}"));
+        self.label(&done);
+    }
     /// The address of a place and its type.
     fn place(&mut self, p: &Place) -> (String, TypeId) {
         let (mut base, mut ty) = match p.root {
@@ -740,19 +760,9 @@ impl Lower<'_> {
                 };
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
-                    self.store(&ptr, &elem);
-                    let mut filled = 1;
-                    while filled < count {
-                        let copy = filled.min(count - filled);
-                        let dst = self.offset(&ptr, filled as u32 * stride);
-                        let size = copy as u32 * stride;
-                        self.ins(format!(
-                            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
-                        ));
-                        filled += copy;
-                    }
+                    self.fill(&ptr, &elem, count, stride);
                 }
                 Val {
                     ty: expected,

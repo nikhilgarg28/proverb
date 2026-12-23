@@ -275,6 +275,12 @@ def main : IO UInt32 := do
       (Run.run (offsetRun base 2) "main" matches .stuck "a memory operation outside its block") do
     IO.println "FAIL pointer displacement or permission erasure"
     bad := bad + 1
+  let growing := traitProgram base growingValue
+  let stopped := Erase.everLarger "Held is used at ever larger types"
+  unless (growing.check matches .ok _) &&
+      (match Erase.link growing with | .ok _ => false | .error e => e.message == stopped) do
+    IO.println "FAIL erasure of a struct that holds itself at larger arguments"
+    bad := bad + 1
   unless wrapperChecks env do
     IO.println "FAIL generic implementation snapshot bindings"
     bad := bad + 1

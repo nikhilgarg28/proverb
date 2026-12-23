@@ -997,6 +997,11 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(Str
     out
 }
 
+/// Whether `x` is a [`model_fn_name`].
+pub fn is_model_fn_name(x: &str) -> bool {
+    x.ends_with("::model_of")
+}
+
 /// A type variable's snapshot type, model type, model function and layout
 /// at the pointer width `w` (`Kernel.typeVarContext`).
 fn type_var_context(st: &mut Store, w: u32, v: &str) -> [(String, LogicalTy); 4] {
@@ -2205,23 +2210,57 @@ impl<'p> Impls<'p, '_> {
             .then_some((s, iota))
     }
 
-    /// An associated snapshot may mention an implementation parameter
-    /// even when the trait has no indices. Instantiate those variables
-    /// in both the requirements and the outputs of an implementation.
+    /// An associated snapshot may mention an implementation parameter, one
+    /// of `params`, or an associated type of one, even when the trait has
+    /// no indices. Instantiate those variables in both the requirements
+    /// and the outputs of an implementation (`Kernel.bindingTerms`).
     fn binding_terms<'a>(
         &self,
         st: &mut Store,
         types: &[(String, Ty)],
         indices: &[(String, Tm)],
+        params: &[TyParam],
         bindings: impl Iterator<Item = &'a Ty> + Clone,
     ) -> Vec<(String, Tm)> {
+        let mentions = |st: &mut Store, p: &dyn Fn(&str) -> bool| {
+            bindings
+                .clone()
+                .any(|u| matches!(u, Ty::Logical { ty } if ty.any_var(st, p)))
+        };
+        let mut variables: Vec<(String, Ty)> = vec![];
+        for (a, t) in types {
+            variables.push((a.clone(), t.clone()));
+            let of_a = |x: &str| {
+                x.strip_prefix(a.as_str())
+                    .is_some_and(|x| x.starts_with("::"))
+            };
+            let Some(q) = params.iter().find(|q| &q.name == a) else {
+                continue;
+            };
+            if !mentions(st, &of_a) {
+                continue;
+            }
+            for (key, formal) in self.bound_slots(st, q) {
+                let b = formal.subst(types);
+                let traits = &self.program.traits;
+                let assocs = traits.iter().find(|tr| tr.name == b.r#trait);
+                for n in assocs.iter().flat_map(|tr| &tr.assocs) {
+                    let assoc = Ty::Assoc {
+                        r#trait: b.r#trait.clone(),
+                        name: n.clone(),
+                        args: std::iter::once(t.clone())
+                            .chain(b.args.iter().cloned())
+                            .collect(),
+                        indices: vec![],
+                    };
+                    variables.push((assoc_name(a, &key, n), assoc));
+                }
+            }
+        }
         let mut terms = indices.to_vec();
         let mut shapes = None;
-        for (name, t) in types {
-            if !bindings.clone().any(|u| {
-                matches!(u, Ty::Logical { ty }
-                if ty.any_var(st, &|x| x == name))
-            }) {
+        for (name, t) in &variables {
+            if !mentions(st, &|x| x == name) {
                 continue;
             }
             // Shape construction uses the program and scope only. It
@@ -2257,7 +2296,13 @@ impl<'p> Impls<'p, '_> {
         m.type_params.iter().all(|q| {
             q.bounds.iter().all(|b| match lookup(s, q.name.as_str()) {
                 Some(u) => {
-                    let terms = self.binding_terms(st, s, iota, b.bindings.iter().map(|(_, t)| t));
+                    let terms = self.binding_terms(
+                        st,
+                        s,
+                        iota,
+                        &m.type_params,
+                        b.bindings.iter().map(|(_, t)| t),
+                    );
                     let b = b.subst_all(st, s, &terms);
                     self.meets_at(st, u, &b, indexed)
                 }
@@ -2354,10 +2399,11 @@ impl<'p> Impls<'p, '_> {
                         match self
                             .impl_at_indices(st, recv, r#trait, rest, None)
                             .and_then(|(m, s, iota)| {
-                                lookup(&m.assoc_tys, name.as_str()).map(|u| (u, s, iota))
+                                lookup(&m.assoc_tys, name.as_str()).map(|u| (m, u, s, iota))
                             })
-                            .map(|(u, s, iota)| {
-                                let terms = self.binding_terms(st, &s, &iota, std::iter::once(u));
+                            .map(|(m, u, s, iota)| {
+                                let own = std::iter::once(u);
+                                let terms = self.binding_terms(st, &s, &iota, &m.type_params, own);
                                 u.subst(st, &s, &terms)
                             }) {
                             Some(u) => self.norm_in(st, &u, seen),
@@ -3628,6 +3674,23 @@ impl<'p> Kernel<'p> {
     /// the identity.
     pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_fn_within(st, &Within::TOP, &Within::TOP, t)
+    }
+
+    /// Whether the definition `f` is some struct's own model
+    /// (`types.logical.model.replace`).
+    pub fn is_own_model(&self, f: &str) -> bool {
+        self.program
+            .structs
+            .iter()
+            .any(|d| d.own.as_ref().is_some_and(|o| o.r#fn == f))
+    }
+
+    /// The definition that is the own model of the struct `name`, which has
+    /// no type parameter.
+    pub fn own_model(&self, name: &str) -> Option<&str> {
+        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
+        Some(&own.r#fn)
     }
 
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
@@ -5263,6 +5326,19 @@ impl<'p> Kernel<'p> {
                 .iter()
                 .find(|d| &d.name == name)
                 .is_some_and(|d| d.linear),
+            _ => false,
+        }
+    }
+
+    /// A struct type with a `Drop` implementation.
+    pub fn has_drop_impl(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.drop.is_some()),
             _ => false,
         }
     }

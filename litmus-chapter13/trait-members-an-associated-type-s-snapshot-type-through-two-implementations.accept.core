@@ -15,10 +15,6 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
-struct Held<T> { at: Ptr<T>, value: T }
-
-struct Grow<T> { v: u8, left: Held<Grow<(T, T)>>, right: Held<Grow<(T, T)>> }
-
 enum Opt { None, Some(bool) }
 
 trait Flag {
@@ -27,10 +23,16 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
-impl Flag for Pair {
+trait Step {
+    interface := fun _: Sort 1 => fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Item;
+    type Image;
+}
+
+impl<I: Step<Image = I::Step::Item>> Step for (I, bool) {
     witness := Bool.true;
-    type Out = bool;
-    get = pair_get;
+    type Item = Step::Item<I>;
+    type Image = I::Step::Item;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -49,10 +51,12 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn pair_get(x: &Pair) -> (result: val bool) {
-    return (copy x.a)
+fn own<J: Step<Item = bool, Image = Bool>>() -> (result: val bool) {
+    return (true)
 }
 
-fn main(x: &Grow<u8>) -> (result: val bool) {
-    return (true)
+fn main<I: Step<Item = bool, Image = Bool>>() -> (result: val bool) {
+    var r: bool;
+    r := own<((I, bool), bool)>();
+    return (copy r)
 }
