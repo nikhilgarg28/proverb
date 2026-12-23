@@ -407,7 +407,7 @@ the type argument `T`. Counts are of `T`s.
 - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
   `T`s to `b`;
 - `via<T>(p: Ptr<T>, c: &C) -> &T` and `via_mut<T>(p: Ptr<T>, c: &mut C)
-  -> &mut T` yield the place at `p` (`ptr.via`), for a claim `C` with no
+  -> &mut T` yield the place at `p` (`ptr.borrow`), for a claim `C` with no
   run-time part.
 
 The core checks the runtime shape only; the contract is `foundation`'s

@@ -1758,6 +1758,40 @@ private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (sh
 private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
   (model T).getD (imageWith shape T)
 
+/-- The structs and enums a type mentions, in every position. -/
+partial def mentioned : Ty → List String
+  | .named n Ts _ => n :: Ts.flatMap mentioned
+  | .tuple Ts .. | .assoc _ _ Ts _ => Ts.flatMap mentioned
+  | .array T _ | .slice T | .ptr T | .any _ _ T => mentioned T
+  | _ => []
+
+/-- Whether the fields of the struct or enum `n` mention it, themselves or
+through the fields of the declarations they mention. -/
+def Program.mentionsItself (P : Program) (n : String) : Bool := Id.run do
+  let fields (m : String) : List Ty :=
+    match P.structs.find? (·.name == m), P.enums.find? (·.name == m) with
+    | some d, _ => d.fields.map (·.2)
+    | _, some d => d.variants.flatMap (·.2)
+    | _, _ => []
+  let mut seen : List String := []
+  let mut next := [n]
+  for _ in [:P.structs.length + P.enums.length + 1] do
+    let names := (next.flatMap fields).flatMap mentioned
+    next := names.eraseDups.filter (!seen.contains ·)
+    seen := seen ++ next
+  seen.contains n
+
+/-- Whether a walk in the fields of the types `inside` is in those of `T`
+already: at the same arguments, or at others when its declaration mentions
+itself, as `struct P<T> { next: Ptr<P<(T, T)>> }` never comes back to the
+same type. -/
+def Program.within (P : Program) (inside : List Ty) (T : Ty) : Bool :=
+  inside.contains T || match T with
+    | .named n .. => inside.any (match · with
+        | .named m .. => m == n
+        | _ => false) && P.mentionsItself n
+    | _ => false
+
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
@@ -2135,13 +2169,13 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     -- variables, applied to the snapshot (`types.logical.model.replace`)
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
-        [imageWith shape U, modelWith shape model U, modelFnWith P shape model inside k U]
+        [imageWith shape U, modelWith shape model U, modelFnWith P shape model inside k U, layoutTerm P U]
       let dom := match shape T' with
         | some s => .shapeTy s
         | none => imageWith shape T'
       .lam dom (apps (c o.fn) (args ++ [.bound 0]))
     | k + 1, _ =>
-      if inside.contains T' then structural T' else
+      if P.within inside T' then structural T' else
       (composedModel P shape model (modelFnWith P shape model (T' :: inside) k) T').getD (structural T')
     | _, _ => structural T'
   | T' => structural T'
@@ -2158,8 +2192,8 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
 
 /-- The snapshot type of a runtime type, where it is represented. The walk
 is in the fields of the types `inside`: a type met again in its own fields
-has no snapshot type, so neither has a recursive struct or enum. The fuel
-bounds the nesting of structs. -/
+(`Program.within`) has no snapshot type, so neither has a recursive struct
+or enum. The fuel bounds the nesting of structs. -/
 partial def shapeWithin (P : Program) (inside : List Ty) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
   | _, .char => some (.scalar charTy)
@@ -2185,7 +2219,7 @@ partial def shapeWithin (P : Program) (inside : List Ty) : Nat → Ty → Option
       | s => s
     some (.record "()" (.ofList (shapes.mapIdx fun i s => (toString i, proofAt i s))))
   | fuel + 1, T@(.named n ts is) => do
-    guard !(inside.contains T)
+    guard !(P.within inside T)
     let inside := T :: inside
     if let some e := P.enums.find? (·.name == n) then
       let vs ← e.variantsAt P (fun T => Shape.asType (shapeWithin P inside fuel T)) ts

@@ -716,7 +716,9 @@ impl Marked<'_> {
         if !st.info(t.0).has_var() || self.seen.insert(t, ()).is_some() {
             return;
         }
-        if let View::Var { x } = st.tm_view(t)
+        // a case analysis also has the shape of its type among its parts
+        if c::terms::is_tm(st, t.0)
+            && let View::Var { x } = st.tm_view(t)
             && let Some(&i) = self.ids.get(&x)
         {
             self.used[i] = true;
@@ -1103,6 +1105,13 @@ impl<'a, 'k> Scope<'a, 'k> {
                 {
                     ints.push(x);
                     int_facts(st, x, &mut own);
+                    if let Some(value) = self.defined_field(st, x) {
+                        let ((px, nx), (pv, nv)) = (int_parts(st, x), int_parts(st, value));
+                        for (part, value) in [(px, pv), (nx, nv)] {
+                            let refl = refl_nat(st, part);
+                            eq_facts(st, part, value, refl, &mut own);
+                        }
+                    }
                 }
                 for f in own {
                     reached.note(&self.fact_atoms(st, f));
@@ -1193,6 +1202,20 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
+    /// A field of a defined variable's model (`core.ctx`), `rec .. x` with
+    /// `x := v`: the field of `v`, as the kernel reduces it (`Eq.refl`) and
+    /// written as the facts write it ([`Self::normal`]). A range's end is a
+    /// field of the range a loop starts from.
+    fn defined_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+        let (head, args) = spine(st, t)?;
+        if !head.ends_with(".rec") {
+            return None;
+        }
+        self.defined(st, *args.last()?)?;
+        let value = self.k.reduce_head(st, self.l, &t)?;
+        Some(self.normal(st, value))
+    }
+
     /// A `Nat` atom's own facts: an integer snapshot's bound,
     /// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
@@ -1210,7 +1233,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let Some((head, args)) = spine(st, a) else {
             return;
         };
-        let (fst, recursor) = (head == "PSigma.fst", head.ends_with(".rec"));
+        let fst = head == "PSigma.fst";
         let to_nat = head == "Int.toNat";
         if fst && let [ty, fam, r] = args[..] {
             if let Some(value) = self.defined(st, r)
@@ -1231,15 +1254,7 @@ impl<'a, 'k> Scope<'a, 'k> {
                 same(st, x, taken);
             }
         }
-        // A field of a defined variable's model (`core.ctx`), `rec .. x` with
-        // `x := v`: the field of `v`, as the kernel reduces it, when that is a
-        // number (`Eq.refl`).
-        if recursor
-            && let Some(x) = args.last()
-            && self.defined(st, *x).is_some()
-            && let Some(value) = self.k.reduce_head(st, self.l, &a)
-            && numeral(st, value).is_some()
-        {
+        if let Some(value) = self.defined_field(st, a) {
             same(st, value, taken);
         }
         sequence_length_facts(st, a, taken);
@@ -1286,17 +1301,18 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
     }
 }
 
-/// `t` one projection step on: `fst (mk x p)` is `x`, and a recursor at a
-/// constructor of an inductive type of the program is that constructor's
-/// case at its fields (iota, which the kernel's conversion confirms).
+/// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
+/// `y`, and a recursor at a constructor of an inductive type of the program
+/// is that constructor's case at its fields (iota, which the kernel's
+/// conversion confirms).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
     let (head, args) = spine(st, t)?;
     let major = *args.last()?;
     let (inner, inner_args) = spine(st, major)?;
-    if head == "PSigma.fst" {
-        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2]);
+    if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
+        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
     }
     let name = head.strip_suffix(".rec")?;
     let ind = k.inductives().find(|i| i.name == name)?;
@@ -2032,6 +2048,39 @@ mod tests {
         );
         let (last, expected) = (id(st, &row(4)), id(st, &expected));
         assert_eq!(p.close(st, last), Some(expected));
+    }
+
+    #[test]
+    fn a_row_named_in_a_case_analysis_or_its_shape_is_marked() {
+        let st = &mut c::new_store();
+        let names = ["scrutinee", "shape", "arm"];
+        let ids = (names.iter().enumerate())
+            .map(|(i, x)| (st.sym(x), i))
+            .collect();
+        let shape = c::ShapeTree::Enum {
+            name: "E".into(),
+            variants: vec![(
+                "E::A".into(),
+                c::ShapeTree::Scalar {
+                    r#type: Box::new(var("shape")),
+                },
+            )],
+        };
+        let t = c::TmTree::Cases {
+            s: shape,
+            t: Box::new(var("scrutinee")),
+            r: Box::new(lam(nat_ty(), nat_ty())),
+            u: 1,
+            arms: vec![var("arm")],
+        };
+        let t = id(st, &t);
+        let mut marked = super::Marked {
+            ids: &ids,
+            used: vec![false; 3],
+            seen: Default::default(),
+        };
+        marked.mark(st, t);
+        assert_eq!(marked.used, [true; 3]);
     }
 
     #[test]

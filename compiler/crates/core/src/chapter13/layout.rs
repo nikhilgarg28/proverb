@@ -94,9 +94,7 @@ impl Rule {
     fn term(self, l: Layout) -> Tm {
         match l {
             Layout::Known { count: 0, log: 0 } => self.call("Layout.zero", []),
-            Layout::Known { log, count } => {
-                self.call("Layout.make", [nat(log.into()), nat(count)])
-            }
+            Layout::Known { log, count } => self.call("Layout.make", [nat(log.into()), nat(count)]),
             Layout::Open(t) => t,
         }
     }
@@ -184,7 +182,11 @@ impl Rule {
     }
 
     fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        self.whole(fields.into_iter().fold(Parts::NONE, |p, l| self.field(p, l)))
+        self.whole(
+            fields
+                .into_iter()
+                .fold(Parts::NONE, |p, l| self.field(p, l)),
+        )
     }
 }
 
@@ -263,9 +265,9 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             let keys = binders
                 .iter()
                 .map(|(bounds, _)| {
-                    let paths = bounds.iter().map(|(r#trait, args)| {
-                        args.is_empty().then(|| typeid::path(r#trait))
-                    });
+                    let paths = bounds
+                        .iter()
+                        .map(|(r#trait, args)| args.is_empty().then(|| typeid::path(r#trait)));
                     Some(typeid::spine(1, paths.collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?;

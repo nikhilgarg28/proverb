@@ -34,6 +34,11 @@ fn two_readers_rejoin_before_the_cell_changes_type() {
 }
 
 #[test]
+fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
+    assert_source_returns_42(include_str!("source-runs/claim-own-wrapper.prvb"));
+}
+
+#[test]
 fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
     let source = r#"
 use foundation::mem::Loc;
@@ -210,6 +215,11 @@ fn float_bits_carry_ghost_predicates_and_preserve_nan_payloads() {
 #[test]
 fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
+}
+
+#[test]
+fn a_loop_indexes_beside_its_counter() {
+    assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
 }
 
 #[test]
@@ -499,6 +509,11 @@ fn checked_snapshot_signatures_erase_in_both_profiles() {
 #[test]
 fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn a_loop_to_a_computed_end_indexes_a_slice() {
+    assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
 
 #[test]

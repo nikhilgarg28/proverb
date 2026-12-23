@@ -1016,7 +1016,10 @@ const FUEL: u32 = 64;
 
 /// Where a walk from a type into the types of its fields stands
 /// (`Within`): how much deeper it may go, and the structs and enums whose
-/// fields it is in. A type met again in its own fields has no snapshot type.
+/// fields it is in. A type met again in its own fields has no snapshot type,
+/// nor has one met there at other arguments when its declaration mentions
+/// itself: `struct P<T> { next: Option<Box<P<(T, T)>>> }` never comes back
+/// to the same type.
 struct Within<'a> {
     fuel: u32,
     inside: Option<(&'a Ty, &'a Within<'a>)>,
@@ -1036,12 +1039,18 @@ impl<'a> Within<'a> {
         }
     }
 
-    /// Into the fields of the struct or enum `t`, unless the walk is in
-    /// them already.
-    fn fields_of(&'a self, t: &'a Ty) -> Option<Within<'a>> {
+    /// Into the fields of the struct or enum `t` named `name`, unless the
+    /// walk is in them already; `recursive` is whether its declaration
+    /// mentions itself.
+    fn fields_of(
+        &'a self,
+        t: &'a Ty,
+        name: &str,
+        recursive: impl Fn() -> bool,
+    ) -> Option<Within<'a>> {
         let mut at = self.inside;
         while let Some((u, outer)) = at {
-            if u == t {
+            if matches!(u, Ty::Named { name: n, .. } if n == name) && (u == t || recursive()) {
                 return None;
             }
             at = outer.inside;
@@ -1226,6 +1235,9 @@ pub struct Kernel<'p> {
     /// Which parameters each struct and enum holds inline, found when a
     /// trait value type first asks (`core.any.type`).
     held: Rc<std::cell::OnceCell<super::founded::Held>>,
+    /// Whether each struct or enum a walk met inside itself mentions itself
+    /// in its declaration ([`Within::fields_of`]).
+    recursive: Rc<RefCell<std::collections::HashMap<String, bool>>>,
     /// Each implementation's head as the kernel spells its image, its
     /// parameters free, by the implementation's index, found when the
     /// search first reads a logical type by them ([`Kernel::logical_witness`]).
@@ -2576,6 +2588,7 @@ impl<'p> Kernel<'p> {
             env: Rc::new(RefCell::new(env)),
             signature_reads: None,
             held: Rc::default(),
+            recursive: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2585,6 +2598,17 @@ impl<'p> Kernel<'p> {
     pub(super) fn held_params(&self) -> &super::founded::Held {
         self.held
             .get_or_init(|| super::founded::held_params(self.program))
+    }
+
+    /// Whether the declaration of the struct or enum `name` mentions itself
+    /// (`founded::mentions_itself`).
+    fn is_recursive(&self, name: &str) -> bool {
+        if let Some(r) = self.recursive.borrow().get(name) {
+            return *r;
+        }
+        let r = super::founded::mentions_itself(self.program, name);
+        self.recursive.borrow_mut().insert(name.to_string(), r);
+        r
     }
 
     /// The logical variables a type parameter of that name with those
@@ -2632,6 +2656,7 @@ impl<'p> Kernel<'p> {
             env: Rc::new(RefCell::new(Ok(logic))),
             signature_reads: None,
             held: Rc::default(),
+            recursive: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2647,6 +2672,7 @@ impl<'p> Kernel<'p> {
             env: Rc::clone(&self.env),
             signature_reads: self.signature_reads.clone(),
             held: Rc::clone(&self.held),
+            recursive: Rc::clone(&self.recursive),
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             scope,
@@ -3325,7 +3351,7 @@ impl<'p> Kernel<'p> {
                 args,
                 indices,
             } if at.fuel > 0 => {
-                let next = &at.fields_of(t)?;
+                let next = &at.fields_of(t, name, || self.is_recursive(name))?;
                 let image = |st: &mut Store, t: &Ty| {
                     let s = self.shape_within(st, next, t);
                     Shape::as_type(st, s)
@@ -3779,6 +3805,7 @@ impl<'p> Kernel<'p> {
                         xs.push(self.image_within(st, at, u));
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
+                        xs.push(self.layout(st, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
@@ -3790,7 +3817,7 @@ impl<'p> Kernel<'p> {
                     return mk::lam(st, domain, body);
                 }
                 // the model of a type met in its own fields is not composed
-                if let Some(walk) = walk.fields_of(ty)
+                if let Some(walk) = walk.fields_of(ty, name, || self.is_recursive(name))
                     && let Some(f) = self.composed_model(st, &walk, at, ty)
                 {
                     return f;

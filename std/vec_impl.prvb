@@ -6,7 +6,6 @@
 
 use foundation::corp;
 use foundation::corp::State;
-use foundation::typed::copyable;
 use foundation::logical;
 use foundation::logical::{every_is, len_cons, len_nil, len_take, skip};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};

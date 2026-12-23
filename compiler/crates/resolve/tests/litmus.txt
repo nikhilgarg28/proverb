@@ -1,6 +1,8 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
+gen-assoc/index-arguments-are-identity.accept.prvb: k
+gen-assoc/index-arguments-are-identity.reject.prvb: k j
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
@@ -37,22 +39,18 @@ machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundat
 machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: Loc a
+machine/claim-swap-states.reject.prvb: std
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
 machine/free-while-init.reject.prvb: std::heap std::heap std::heap
+machine/grant-read-write.accept.prvb: std::heap std::heap std::heap
+machine/grant-write-half.reject.prvb: std::heap std::heap std::heap
 machine/halves-read.accept.prvb: std::heap std::heap std::heap
 machine/heap-cycle.accept.prvb: std::heap std::heap std::heap
 machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap
-machine/place-direct-share-frame.reject.prvb: foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation Addr Loc Asset a c s
-machine/place-own-wrapper.accept.prvb: foundation foundation foundation std::heap std::heap std::heap Loc a
-machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation Loc a
-machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation Loc a
-machine/place-without-proof.reject.prvb: foundation foundation foundation Loc a
 machine/read-after-take.reject.prvb: std::heap std::heap std::heap
 machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap
 machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap
-machine/via-mut-half.reject.prvb: std::heap std::heap std::heap
-machine/via-read-write.accept.prvb: std::heap std::heap std::heap
 mem-alloc/free-with-wrong-allocator.reject.prvb: a b
 mem-cell/cell-freed-with-value-inside.reject.prvb: a
 mem-cell/nested-ownership.accept.prvb: a halves whole
@@ -102,6 +100,7 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
+ops-using/exclusive-names-entered-place.reject.prvb: std::lifetime
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017

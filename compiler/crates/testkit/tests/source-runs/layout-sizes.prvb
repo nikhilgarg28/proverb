@@ -23,7 +23,7 @@ fn sized<T>(size: usize, align: usize) -> bool
 fn main() -> u32 {
     if !sized<u16>(2, 2) { return 1; }
     if !sized<Padded>(12, 4) { return 2; }
-    if !sized<Nested>(40, 8) { return 3; }
+    if !sized<Nested>(32, 8) { return 3; }
     if !sized<Empty>(0, 1) { return 4; }
     if !sized<Marked<u32>>(4, 4) { return 5; }
     if !sized<Color>(4, 4) { return 6; }

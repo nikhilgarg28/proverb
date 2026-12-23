@@ -152,7 +152,10 @@ fn c_checks_the_layout_of_a_type_whose_size_is_not_named() {
     })];
     p.functions[0].body = Some(StmtId(0));
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
-    assert!(c.contains("sizeof(pv_t2) == 16 && _Alignof(pv_t2) == 8"), "{c}");
+    assert!(
+        c.contains("sizeof(pv_t2) == 16 && _Alignof(pv_t2) == 8"),
+        "{c}"
+    );
 }
 
 /// A slot larger than the slot stack aborts on every backend.

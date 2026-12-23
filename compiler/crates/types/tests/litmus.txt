@@ -35,6 +35,8 @@ gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
+gen-assoc/index-arguments-are-identity.accept.prvb: P0201 P0201
+gen-assoc/index-arguments-are-identity.reject.prvb: P0201 P0201
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
@@ -78,6 +80,8 @@ life-alive/lifetime-opaque-type-variant-3.reject.prvb: P0200 P0204
 life-alive/lifetime-opaque-type-variant-5.reject.prvb: P0204 P0200
 life-alive/lifetime-opaque-type-variant-6.reject.prvb: P0200
 life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
+life-lend/mut-model-after-write.reject.prvb: P0200
+life-lend/mut-starting-model.accept.prvb: P0200
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
@@ -138,9 +142,10 @@ logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
 machine/birth-wrapped-grant.reject.prvb: P0216 P0200
-machine/place-own-wrapper.accept.prvb: P0200 P0203 P0203 P0203 P0200 P0200
-machine/place-set-frame.reject.prvb: P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-machine/place-snapshot-stake.reject.prvb: P0200 P0203 P0203 P0203
+machine/claim-forge.reject.prvb: P0204
+machine/claim-from-snapshot.reject.prvb: P0200
+machine/claim-other-index.reject.prvb: P0200
+machine/grant-write-half.reject.prvb: P0200
 mem-alloc/free-interior.reject.prvb: P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
@@ -167,9 +172,14 @@ ops-try/missing-carrier.reject.prvb: P0287
 ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
+ops-using/borrowed-heads.accept.prvb: P0211 P0211
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
 ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
+ops-using/entered-of-generic-scope.accept.prvb: P0203
+ops-using/exclusive-names-entered-place.reject.prvb: P0203
+ops-using/exclusive-of-shared-borrow.reject.prvb: P0211
+ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0203
 ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
@@ -244,7 +254,6 @@ perm-fungible/record-requirement-fungible-variant-4.reject.prvb: P0200
 perm-fungible/record-requirement-law-bounds-variant-2.reject.prvb: P0266
 perm-fungible/unit-fungible-witness-variant-2.reject.prvb: P0200 P0202 P0200 P0202 P0202
 perm-fungible/unit-fungible-witness.accept.prvb: P0202 P0202
-perm-record/charter-bounded-permission.accept.prvb: P0200 P0200
 perm-record/declared.reject.prvb: P0201
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb: P0200
 perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0210

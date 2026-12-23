@@ -229,7 +229,7 @@ fn load_or_make(
     {
         return Ok(library);
     }
-    let library = make(target)?;
+    let library = make(target, 0)?;
     if let Err(e) = store(&path, &library) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
@@ -240,10 +240,10 @@ fn load_or_make(
     Ok(library)
 }
 
-/// Elaborate and check the standard library this compiler carries, on
-/// every core.
-pub fn make(target: Target) -> Result<Library, String> {
-    let (st, program, env) = made(target, 0)?;
+/// Elaborate and check the standard library this compiler carries.
+/// `threads` is a worker count (0 uses every core).
+pub fn make(target: Target, threads: usize) -> Result<Library, String> {
+    let (st, program, env) = made(target, threads)?;
     Ok(Library::kept(target, &st, program, env))
 }
 
@@ -314,7 +314,7 @@ impl Library {
 pub fn rebuild(target: Target) -> Result<(PathBuf, u64), String> {
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let library = make(target)?;
+    let library = make(target, 0)?;
     let path = file(&dir, target);
     let size = store(&path, &library).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path, size))

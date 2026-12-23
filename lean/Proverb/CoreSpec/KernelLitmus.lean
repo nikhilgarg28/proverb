@@ -743,6 +743,25 @@ def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ow
     impls := [flagImpl, { pickImpl arg with witness := w }],
     structs := [decl], definitions := [defn] }
 
+/-- `fn seen<T>(x: &T) -> (bool; pf: @(x.model === x.model))` called at a
+`Wrap<u8>` with its own model, then a proof made beside what it gave. What it
+gave names `wrap_model` at all four of `u8`'s logical variables: with one
+left out it has no type, and nothing beside it checks. -/
+def ownModelGiven : TraitCase :=
+  let m := KTm.app (.var (modelFnName "T")) (v "x")
+  let zero := eq (c "Nat") (.nat 0) (.nat 0)
+  { name := "a struct's own model in what a generic call gives"
+    structs := [ownWrap], definitions := [wrapModelDef]
+    fns := [("pair_get", pairGetSig),
+      ("seen", { typeParams := [{ name := "T" }], params := [("x", .shr, .param "T")], ret := .owned .bool
+                 gives := [("pf", .ty (eq (.var (modelName "T")) m m))] })]
+    bodies := [("pair_get", pairGetBody), ("seen", .ret (.const (.bool true)) [.term (refl (.var (modelName "T")) m)])]
+    sig := { params := [("p", .shr, wrapOf u8)], ret := .owned .bool, gives := [("pf", .ty zero)] }
+    body := .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "seen", types := [wrapOf u8] } [.shr (loc "p")] [] ["h"] [])
+        (.ret (.copy (loc "r")) [.term (refl (c "Nat") (.nat 0))]))
+    expect := "ok" }
+
 /-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
 parameter's model type (`types.logical.model`). -/
 def capDecl : StructDecl :=
@@ -917,17 +936,33 @@ def treeTy : Ty := .named "Tree" [] []
 def treeDecl : StructDecl :=
   { name := "Tree", fields := [("v", u8), ("left", .named "Held" [treeTy] []), ("right", .named "Held" [treeTy] [])] }
 
+/-- `struct Grow<T> { v: u8, left: Held<Grow<(T, T)>>, right: .. }`, which
+reaches itself twice at larger arguments and never at the same ones. -/
+def growDecl : StructDecl :=
+  let grown : Ty := .named "Held" [.named "Grow" [.tuple [.param "T", .param "T"]] []] []
+  { name := "Grow", typeParams := [{ name := "T" }], fields := [("v", u8), ("left", grown), ("right", grown)] }
+
+/-- `struct Nest<T> { v: u8, inner: T }`, inside itself only as an
+argument. -/
+def nestDecl : StructDecl :=
+  { name := "Nest", typeParams := [{ name := "T" }], fields := [("v", u8), ("inner", .param "T")] }
+
 /-- A recursive struct has no snapshot type (`Kernel.shapeWithin`): its
 values are passed around, and no proof speaks of one. -/
 def recursiveCases : List TraitCase :=
-  let case (gives : List (String × KTy)) (args : List (LArg KTm KTy)) (expect name : String) : TraitCase :=
-    { name, structs := [heldDecl, treeDecl], expect
-      body := .ret (.const (.bool true)) args
-      sig := { params := [("x", .shr, treeTy)], ret := .owned .bool, gives } }
-  let field := KTm.field (v "x") "v"
-  [case [] [] "ok" "a value of a struct that holds itself through a pointer",
-   case [("pf", .ty (eq (intTy 8 false) field field))] [.term (refl (intTy 8 false) field)]
-     "core.check.join" "a fact about a value of a struct that holds itself"]
+  let case (structs : List StructDecl) (T : Ty) (fact : Bool) (expect name : String) : TraitCase :=
+    let field := KTm.field (v "x") "v"
+    { name, structs, expect
+      body := .ret (.const (.bool true)) (if fact then [.term (refl (intTy 8 false) field)] else [])
+      sig := { params := [("x", .shr, T)], ret := .owned .bool
+               gives := if fact then [("pf", .ty (eq (intTy 8 false) field field))] else [] } }
+  let tree := case [heldDecl, treeDecl] treeTy
+  let grow := case [heldDecl, growDecl] (.named "Grow" [u8] [])
+  [tree false "ok" "a value of a struct that holds itself through a pointer",
+   tree true "core.check.join" "a fact about a value of a struct that holds itself",
+   grow false "ok" "a value of a struct that holds itself at larger arguments",
+   grow true "core.check.join" "a fact about a value of a struct that holds itself at larger arguments",
+   case [nestDecl] (.named "Nest" [.named "Nest" [u8] []] []) true "ok" "a fact about a struct whose argument is the same struct"]
 
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
@@ -952,6 +987,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ keptModelCases ++ [
   pickOwn (c "Bool.true") "core.check.trait"
     (decl := { wrapDecl with own := some { ty := boolTy, fn := "wrap_model" } })
     "a struct's own model read by a definition of another type",
+  ownModelGiven,
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"

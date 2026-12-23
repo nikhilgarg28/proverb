@@ -6684,7 +6684,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 n.span(),
                                 format!("passes on `{got}`"),
                             )
-                            .help("nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`"),
+                            .help("`?` does not convert failures: `match` on this value instead, and turn its failure into one of the right type there"),
                         );
                     }
                 }

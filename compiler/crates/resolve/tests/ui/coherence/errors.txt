@@ -21,9 +21,9 @@ error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
     |
   8 | impl Copy for Vec<u32> {}
     |      ^^^^^^^^^^^^^^^^^ written here
-   ::: std/vec_impl.prvb:308:8
+   ::: std/vec_impl.prvb:463:8
     |
-308 | struct Vec<T: ?Discard, A: Allocator = Global> {
+463 | struct Vec<T: ?Discard, A: Allocator = Global> {
     |        --- the type, declared here
     |
     = the trait is declared in `std::marker`, the type in `std::vec`, and this module is `app::misc`
