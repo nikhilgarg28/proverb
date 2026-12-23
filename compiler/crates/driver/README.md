@@ -487,6 +487,25 @@ These counts include functions behind an untaken branch.
 
 With `--timings`, the completion event includes the ordered stage records.
 `module-signatures` counts files reused from either memory or storage.
+A live manifest target can retain one resolved environment and its
+numbered declaration tables. `resolved-environment` reports a hit only
+with the same library prefix, package graph and module inputs. The driver
+still reads and selects the current source. The resolver compares tree
+shape, positions, comments, ordinals and text. The only text it can omit
+is literal expressions inside direct top-level function bodies. Changes
+to names, operators, headers or offsets take ordinary resolution. Local
+functions, expansions, resolver diagnostics or a still-borrowed snapshot
+also disable this path.
+
+`declarations_reused` in `resident-bodies` indicates reuse of identities,
+signatures and their revision tables. This requires the same live resolution
+epoch, type prefix and target. Each body still needs matching source and
+valid reads. The function number selects a candidate only. Portable
+entries can move by identity and reads of body contents still require
+current revision checks. A failed body check blocks execution even for
+functions the selected test never calls. `--verify-incremental` resolves
+the current inputs independently for comparison and rebuilds declarations.
+
 The `signature_hits` field of `resident-bodies` counts the subset that
 skipped decoding. A live target saves the portable signature fields on
 fresh collection or on a storage hit, before checking class arguments.

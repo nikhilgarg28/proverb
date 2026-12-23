@@ -19,6 +19,8 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+mod session;
+pub use session::{DeclarationEpoch, ResolutionSession};
 mod source;
 mod specs;
 
@@ -86,6 +88,7 @@ pub struct TraitImport {
 }
 
 pub struct Resolved {
+    epoch: Option<DeclarationEpoch>,
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
@@ -179,6 +182,7 @@ pub fn resolve_parsed(
 /// modules, files and items keep their ids in every program, since the
 /// library is loaded first and resolves the same whatever is beside it.
 pub struct StdPrefix {
+    identity: std::sync::Arc<()>,
     resolved: Resolved,
     target: proverb_target::Target,
 }
@@ -216,7 +220,11 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
-        StdPrefix { resolved, target }
+        StdPrefix {
+            identity: std::sync::Arc::new(()),
+            resolved,
+            target,
+        }
     }
 
     pub fn resolved(&self) -> &Resolved {
@@ -269,7 +277,7 @@ pub fn resolve_organized_beside(
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -367,6 +375,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         trait_imports.splice(0..0, p.trait_imports.iter().cloned());
     }
     Resolved {
+        epoch: None,
         world,
         files,
         trait_imports,

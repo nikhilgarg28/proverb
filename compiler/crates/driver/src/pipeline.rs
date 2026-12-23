@@ -43,16 +43,29 @@ impl Failure {
     }
 }
 pub type Result<T> = std::result::Result<T, Failure>;
-pub struct SourceFile {
-    pub path: String,
-    pub text: String,
-    tree: proverb_syntax::Tree,
-    expansion: Option<proverb_syntax::Expansion>,
+/// Keep a live snapshot until diagnostics finish. A one-shot build can
+/// drop its resolution tables immediately and keep only the files.
+pub enum SourceFile {
+    Owned(proverb_resolve::package::File),
+    Live(std::sync::Arc<proverb_resolve::Resolved>, usize),
 }
+
+impl std::ops::Deref for SourceFile {
+    type Target = proverb_resolve::package::File;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(file) => file,
+            Self::Live(snapshot, index) => &snapshot.world.files[*index],
+        }
+    }
+}
+
 impl SourceFile {
     pub fn trust_reason(&self, node: u32) -> Option<String> {
         use proverb_syntax::Kind;
         let note = self
+            .parsed
             .tree
             .node(node)
             .child(Kind::TrustedNote)?
@@ -61,11 +74,11 @@ impl SourceFile {
     }
 
     pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
-        (&self.tree, &self.text)
+        (&self.parsed.tree, &self.text)
     }
 
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
-        self.tree.node(node).span()
+        self.parsed.tree.node(node).span()
     }
 }
 pub struct Location {
@@ -149,7 +162,7 @@ impl Metadata {
         // The statement's own node where the origins map it, else the
         // function's declaration.
         let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
-        let at = file.tree.node(node.0);
+        let at = file.parsed.tree.node(node.0);
         let d =
             proverb_elab::diagnostics::Failure::new(failure.code, failure.message, failure.help)
                 .at(at, &file.text);
@@ -516,17 +529,58 @@ fn manifest_prefix(
         .then(|| timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)))
 }
 
-/// Resolve packages with manifests: after the library's `prefix`, or with
-/// the library that `--std` names loaded first.
-fn resolve_manifest_sources(
+/// Complete source inputs of the ordinary resolver.
+#[derive(Clone)]
+struct ResolverInputs {
+    sources: Vec<proverb_resolve::PackageSource>,
+    parsed: Vec<proverb_syntax::Parsed>,
+    organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    edges: Vec<proverb_resolve::CrateEdges>,
+}
+
+impl ResolverInputs {
+    /// Resolve after the library's `prefix`, or with a library already
+    /// among the sources.
+    fn resolve(
+        self,
+        prefix: Option<&proverb_sysroot::Prefix>,
+        threads: usize,
+    ) -> proverb_resolve::Resolved {
+        match prefix {
+            Some(prefix) => proverb_resolve::resolve_organized_beside(
+                &prefix.resolved,
+                self.sources,
+                self.parsed,
+                self.organization,
+                self.edges,
+                threads,
+            ),
+            None => proverb_resolve::resolve_organized(
+                self.sources,
+                self.parsed,
+                self.organization,
+                self.edges,
+                threads,
+            ),
+        }
+    }
+}
+
+enum Expanded {
+    /// No callback literal is left to expand. The inputs are not resolved.
+    Ready(ResolverInputs),
+    /// A callback is invalid. The diagnostics are in this resolution.
+    Rejected(Box<proverb_resolve::Resolved>),
+}
+
+/// Lower callback literals of packages with manifests to ordinary items,
+/// after adding the library that `--std` names where there is no `prefix`.
+fn expand_callbacks(
     options: &Options,
     prefix: Option<&proverb_sysroot::Prefix>,
-    mut sources: Vec<proverb_resolve::PackageSource>,
-    mut parsed: Vec<proverb_syntax::Parsed>,
-    mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
-    edges: Vec<proverb_resolve::CrateEdges>,
+    mut inputs: ResolverInputs,
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
-) -> Result<proverb_resolve::Resolved> {
+) -> Result<Expanded> {
     let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
         use proverb_syntax::Kind as K;
         parsed.iter().any(|p| {
@@ -535,42 +589,25 @@ fn resolve_manifest_sources(
                 .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
         })
     };
-    let clients = parsed.len();
-    let packages = sources.len();
+    let clients = inputs.parsed.len();
+    let packages = inputs.sources.len();
     if prefix.is_none() {
-        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+        add_manifest_std(
+            options,
+            &mut inputs.sources,
+            &mut inputs.parsed,
+            &mut inputs.organization,
+        )?;
     }
-    let resolve = |sources, parsed, organization, edges| match prefix {
-        Some(prefix) => proverb_resolve::resolve_organized_beside(
-            &prefix.resolved,
-            sources,
-            parsed,
-            organization,
-            edges,
-            options.threads,
-        ),
-        None => proverb_resolve::resolve_organized(
-            sources,
-            parsed,
-            organization,
-            edges,
-            options.threads,
-        ),
-    };
     // Infer contextual callback signatures from ordinary calls. This pass
     // never admits code. Resolve and check the expanded package as usual.
     // An earlier callback may determine the input of a later one through
     // an associated output. Bindings and closure-typed parameters acquire
     // their call signatures before the literals become concrete records.
-    let first = parsed.len() - clients;
-    let first_package = sources.len() - packages;
-    while requires_expansion(&parsed[first..]) {
-        let mut provisional = resolve(
-            sources.clone(),
-            parsed.clone(),
-            organization.clone(),
-            edges.clone(),
-        );
+    let first = inputs.parsed.len() - clients;
+    let first_package = inputs.sources.len() - packages;
+    while requires_expansion(&inputs.parsed[first..]) {
+        let mut provisional = inputs.clone().resolve(prefix, options.threads);
         if provisional.errors() != 0 {
             break;
         }
@@ -590,20 +627,20 @@ fn resolve_manifest_sources(
         let start = provisional.world.files.len() - clients;
         let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
         if provisional.errors() != 0 {
-            return Ok(provisional);
+            return Ok(Expanded::Rejected(Box::new(provisional)));
         }
         if !callbacks::lower(
             &provisional,
             &checked,
-            &mut sources[first_package..],
-            &mut parsed[first..],
+            &mut inputs.sources[first_package..],
+            &mut inputs.parsed[first..],
             wrappers,
             immediate,
         ) {
             break;
         }
     }
-    Ok(resolve(sources, parsed, organization, edges))
+    Ok(Expanded::Ready(inputs))
 }
 
 pub fn resolve_manifest(
@@ -619,14 +656,17 @@ pub fn resolve_manifest(
         ..
     } = read_manifest_sources(options, &package, &graph, &mut timings, &mut Vec::new())?;
     let prefix = manifest_prefix(options, &mut timings);
-    resolve_manifest_sources(
-        options,
-        prefix.as_deref(),
+    let inputs = ResolverInputs {
         sources,
         parsed,
         organization,
-        graph.edges,
-        &mut [],
+        edges: graph.edges,
+    };
+    Ok(
+        match expand_callbacks(options, prefix.as_deref(), inputs, &mut [])? {
+            Expanded::Ready(inputs) => inputs.resolve(prefix.as_deref(), options.threads),
+            Expanded::Rejected(resolved) => *resolved,
+        },
     )
 }
 
@@ -641,6 +681,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    resolution: proverb_resolve::ResolutionSession,
     growth: proverb_core::generics::chapter13::GrowthSession,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
@@ -683,6 +724,7 @@ pub fn load_in(
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut cache = None;
     let mut frontend_key = None;
+    let mut independent = None;
     // the shipped library resolved and its signatures, once per process,
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
@@ -715,23 +757,65 @@ pub fn load_in(
             }));
         }
         prefix = manifest_prefix(options, timings);
-        let resolved = timings.measure("resolve", || {
-            resolve_manifest_sources(
+        let ready = timings.measure("expand-callbacks", || {
+            expand_callbacks(
                 options,
                 prefix.as_deref(),
-                sources,
-                parsed,
-                organization,
-                graph.edges,
+                ResolverInputs {
+                    sources,
+                    parsed,
+                    organization,
+                    edges: graph.edges,
+                },
                 &mut report_wrappers.files,
             )
         })?;
+        let resolved = match (ready, session.as_mut(), prefix.as_deref()) {
+            // The rejected signatures were already resolved. The session
+            // keeps the last clean revision for the next request.
+            (Expanded::Rejected(resolved), ..) => std::sync::Arc::from(resolved),
+            (Expanded::Ready(inputs), Some((_, state)), Some(std)) => {
+                if options.verify_incremental {
+                    independent = Some(
+                        timings
+                            .measure("verify-resolution", || inputs.clone().resolve(Some(std), 1)),
+                    );
+                }
+                let (resolved, reused) = timings.measure("resolve", || {
+                    state.resolution.resolve(
+                        &std.resolved,
+                        inputs.sources,
+                        inputs.parsed,
+                        inputs.organization,
+                        inputs.edges,
+                        options.threads,
+                    )
+                });
+                timings.reuse(
+                    "resolved-environment",
+                    usize::from(reused),
+                    usize::from(!reused),
+                );
+                if let Some(check) = &independent
+                    && reused
+                    && (check.errors() != 0
+                        || check.warnings() != 0
+                        || check.dump() != resolved.dump())
+                {
+                    return Err(Failure::mismatch("resolution"));
+                }
+                resolved
+            }
+            (Expanded::Ready(inputs), _, prefix) => std::sync::Arc::new(
+                timings.measure("resolve", || inputs.resolve(prefix, options.threads)),
+            ),
+        };
         (resolved, inputs)
     } else {
         let (resolved, inputs) =
             timings.measure("resolve", || load_standard(options, &mut report_wrappers))?;
         protected.extend(inputs.iter().cloned());
-        (resolved, inputs)
+        (std::sync::Arc::new(resolved), inputs)
     };
     for (i, f) in resolved.files.iter().enumerate() {
         for d in &f.diags {
@@ -859,6 +943,7 @@ pub fn load_in(
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,
+                "declarations_reused": next.declarations_reused,
             }));
             cache.end_session(&mut state.bodies, next);
         }
@@ -1037,14 +1122,20 @@ pub fn load_in(
         && let (Some(prefix), Some(library)) = (&prefix, &library)
     {
         timings.measure("verify-elaboration", || {
-            let fresh =
-                proverb_types::check_with_prefix(&prefix.types, &resolved, 1, true, options.target);
+            let reference_source = independent.as_ref().unwrap_or(&resolved);
+            let fresh = proverb_types::check_with_prefix(
+                &prefix.types,
+                reference_source,
+                1,
+                true,
+                options.target,
+            );
             if fresh.errors() != 0 {
                 return Err(Failure::mismatch("type check"));
             }
             let reference = proverb_elab::from_source::chapter13_program_after(
                 st,
-                &resolved,
+                reference_source,
                 &fresh,
                 &library.env,
                 &library.program,
@@ -1174,18 +1265,18 @@ pub fn load_in(
     })
 }
 
-fn source_files(resolved: proverb_resolve::Resolved) -> Vec<SourceFile> {
-    resolved
-        .world
-        .files
-        .into_iter()
-        .map(|f| SourceFile {
-            path: f.path,
-            text: f.text,
-            tree: f.parsed.tree,
-            expansion: f.expansion,
-        })
-        .collect()
+fn source_files(resolved: std::sync::Arc<proverb_resolve::Resolved>) -> Vec<SourceFile> {
+    match std::sync::Arc::try_unwrap(resolved) {
+        Ok(owned) => owned
+            .world
+            .files
+            .into_iter()
+            .map(SourceFile::Owned)
+            .collect(),
+        Err(shared) => (0..shared.world.files.len())
+            .map(|i| SourceFile::Live(shared.clone(), i))
+            .collect(),
+    }
 }
 
 fn discover_tests(
