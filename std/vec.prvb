@@ -16,7 +16,7 @@ use std::perm::{Abort, Heap};
 // elements and gives the block back to `A`.
 #[derive(!Discard)]
 pub struct Vec<T: ?Discard, A: Allocator = Global> {
-    ..
+    ..,
 }
 
 impl<T: ?Discard, A: Allocator> Vec<T, A> {
@@ -41,7 +41,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
                 match snap!(r) {
                     Ok(_) => Self::elems(snap!(final!(self)))
                         === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
-                        && len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1,
+                        && len(Self::elems(snap!(final!(self))))
+                            === len(Self::elems(snap!(self))) + 1,
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
@@ -55,7 +56,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
                 match snap!(r) {
                     Some(x) => Self::elems(snap!(self))
                         === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
-                        && len(Self::elems(snap!(self))) === len(Self::elems(snap!(final!(self)))) + 1,
+                        && len(Self::elems(snap!(self)))
+                            === len(Self::elems(snap!(final!(self)))) + 1,
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
@@ -72,7 +74,10 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         needs(bound: @(i < len(Self::elems(snap!(self)))))
         gives(
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
-            @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
+            @(
+                Self::elems(snap!(final!(self)))
+                    === set(Self::elems(snap!(self)), i, snap!(final!(e)))
+            ),
             @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
         );
 

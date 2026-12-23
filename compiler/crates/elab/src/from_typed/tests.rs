@@ -4012,9 +4012,10 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     sig.intrinsic = Some(c::Intrinsic::Mem {
         op: c::MemOp::Store,
     });
-    for name in ["S", "K"] {
+    for (name, bound) in [("S", "Charter"), ("K", "lib::Corp")] {
         let mut q = sig.type_params[0].clone();
         q.name = name.into();
+        q.bounds.push(c::Bound::new(bound));
         sig.type_params.push(q);
     }
     let index = c::tree::id(st, &c::tree::var("x"));

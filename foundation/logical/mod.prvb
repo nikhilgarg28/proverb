@@ -845,16 +845,19 @@ pub logic fn every_nil<A: Logical + Copy>(x: A) -> @(every_is<A>(List::Nil, x)) 
     _
 }
 
-pub logic fn every_cons<A: Logical + Copy>(x: A, xs: List<A>, y: A, h: @(every_is(List::Cons(x, xs), y)))
-    -> @(x === y && every_is(xs, y))
-{
+pub logic fn every_cons<A: Logical + Copy>(
+    x: A,
+    xs: List<A>,
+    y: A,
+    h: @(every_is(List::Cons(x, xs), y)),
+) -> @(x === y && every_is(xs, y)) {
     let step: @(unfold!(every_is(List::Cons(x, xs), y))) = h;
     _
 }
 
-pub logic fn every_prepend<A: Logical + Copy>(x: A, xs: List<A>, h: @(every_is(xs, x)))
-    -> @(every_is(List::Cons(x, xs), x))
-{
+pub logic fn every_prepend<A: Logical + Copy>(x: A, xs: List<A>, h: @(every_is(xs, x))) -> @(
+    every_is(List::Cons(x, xs), x)
+) {
     rewrite every_is(List::Cons(x, xs), x) => unfold!(every_is(List::Cons(x, xs), x));
     _
 }
@@ -863,15 +866,15 @@ pub logic fn every_prepend<A: Logical + Copy>(x: A, xs: List<A>, h: @(every_is(x
 // polymorphic part recurses structurally on this erased list.
 #[decreases(n)]
 logic fn positions(n: Nat) -> List<Nat> {
-    if decide!(n === 0) { List::Nil } else {
+    if decide!(n === 0) {
+        List::Nil
+    } else {
         let dec: @(pred(n) + 1 === n) = pred_pos(n, _);
         List::Cons(n, positions(pred(n)))
     }
 }
 
-logic fn positions_step(m: Nat)
-    -> @(positions(m + 1) === List::Cons(m + 1, positions(m)))
-{
+logic fn positions_step(m: Nat) -> @(positions(m + 1) === List::Cons(m + 1, positions(m))) {
     rewrite positions(m + 1) => unfold!(positions(m + 1));
     _
 }
@@ -893,7 +896,9 @@ logic fn positions_len(n: Nat) -> @(len(positions(n)) === n) {
             next
         };
         rewrite positions(n) => List::Cons(n, positions(m)) by step;
-        rewrite len(List::Cons(n, positions(m))) => len(positions(m)) + 1 by len_cons(n, positions(m));
+        rewrite len(List::Cons(n, positions(m)))
+            => len(positions(m)) + 1
+            by len_cons(n, positions(m));
         rewrite len(positions(m)) => m by ih;
         eq
     }
@@ -906,9 +911,9 @@ logic fn fill_positions<A: Logical + Copy>(ps: List<Nat>, x: A) -> List<A> {
     }
 }
 
-logic fn filled<A: Logical + Copy>(ps: List<Nat>, x: A)
-    -> @(len(fill_positions(ps, x)) === len(ps) && every_is(fill_positions(ps, x), x))
-{
+logic fn filled<A: Logical + Copy>(ps: List<Nat>, x: A) -> @(
+    len(fill_positions(ps, x)) === len(ps) && every_is(fill_positions(ps, x), x)
+) {
     match ps {
         List::Nil => {
             rewrite fill_positions(List::Nil, x) => unfold!(fill_positions(List::Nil, x));
@@ -918,17 +923,24 @@ logic fn filled<A: Logical + Copy>(ps: List<Nat>, x: A)
             _
         },
         List::Cons(i, rest) => {
-            let ih: @(len(fill_positions(rest, x)) === len(rest) && every_is(fill_positions(rest, x), x)) =
+            let ih: @(
+                len(fill_positions(rest, x)) === len(rest) && every_is(fill_positions(rest, x), x)
+            ) =
                 filled(rest, x);
             let same: @(every_is(List::Cons(x, fill_positions(rest, x)), x)) =
                 every_prepend(x, fill_positions(rest, x), _);
-            rewrite fill_positions(List::Cons(i, rest), x) => List::Cons(x, fill_positions(rest, x))
-                by prove!(fill_positions(List::Cons(i, rest), x) === unfold!(fill_positions(List::Cons(i, rest), x)));
+            rewrite fill_positions(List::Cons(i, rest), x)
+                => List::Cons(x, fill_positions(rest, x))
+                by prove!(
+                    fill_positions(List::Cons(i, rest), x)
+                        === unfold!(fill_positions(List::Cons(i, rest), x))
+                );
             rewrite len(List::Cons(i, rest)) => len(rest) + 1 by len_cons(i, rest);
-            rewrite len(List::Cons(x, fill_positions(rest, x))) => len(fill_positions(rest, x)) + 1
+            rewrite len(List::Cons(x, fill_positions(rest, x)))
+                => len(fill_positions(rest, x)) + 1
                 by len_cons(x, fill_positions(rest, x));
             _
-        }
+        },
     }
 }
 
@@ -936,12 +948,15 @@ pub logic fn repeat<A: Logical + Copy>(n: Nat, x: A) -> List<A> {
     fill_positions(positions(n), x)
 }
 
-pub logic fn repeat_spec<A: Logical + Copy>(n: Nat, x: A)
-    -> @(len(repeat(n, x)) === n && every_is(repeat(n, x), x))
-{
+pub logic fn repeat_spec<A: Logical + Copy>(n: Nat, x: A) -> @(
+    len(repeat(n, x)) === n && every_is(repeat(n, x), x)
+) {
     let size: @(len(positions(n)) === n) = positions_len(n);
-    let copies: @(len(fill_positions(positions(n), x)) === len(positions(n))
-        && every_is(fill_positions(positions(n), x), x)) = filled(positions(n), x);
+    let copies: @(
+        len(fill_positions(positions(n), x)) === len(positions(n))
+            && every_is(fill_positions(positions(n), x), x)
+    ) =
+        filled(positions(n), x);
     rewrite repeat(n, x) => unfold!(repeat(n, x));
     _
 }
@@ -961,7 +976,7 @@ pub logic fn len_zero<T: Logical + Copy>(l: List<T>, h: @(len(l) === 0)) -> @(l 
         List::Cons(x, rest) => {
             let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
             unreachable(_)
-        }
+        },
     }
 }
 
@@ -973,7 +988,9 @@ pub logic fn len_one<T: Logical + Copy>(x: T) -> @(len(List::Cons(x, List::Nil))
 }
 
 // A list of length 1 is its first element alone.
-pub logic fn one_list<T: Logical + Copy>(l: List<T>, d: T, h: @(len(l) === 1)) -> @(l === List::Cons(head_or(l, d), List::Nil)) {
+pub logic fn one_list<T: Logical + Copy>(l: List<T>, d: T, h: @(len(l) === 1)) -> @(
+    l === List::Cons(head_or(l, d), List::Nil)
+) {
     match l {
         List::Nil => {
             let z = prove!(len(l) === unfold!(len(l)));
@@ -983,24 +1000,42 @@ pub logic fn one_list<T: Logical + Copy>(l: List<T>, d: T, h: @(len(l) === 1)) -
             let z = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
             let n: @(len(rest) === 0) = _;
             let e: @(rest === List::Nil) = len_zero(rest, n);
-            let hd = prove!(head_or(List::Cons(x, rest), d) === unfold!(head_or(List::Cons(x, rest), d)));
+            let hd = prove!(
+                head_or(List::Cons(x, rest), d) === unfold!(head_or(List::Cons(x, rest), d))
+            );
             rewrite head_or(List::Cons(x, rest), d) => x by hd;
             rewrite rest => List::Nil by e;
             _
-        }
+        },
     }
 }
 
 // One step of each list function, for proofs outside this module.
 logic fn nat_ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
-    prove!(decide!(i === j) === false) by { if decide!(i === j) { unreachable(_) } else { _ } }
+    prove!(decide!(i === j) === false)
+        by {
+            if decide!(i === j) {
+                unreachable(_)
+            } else {
+                _
+            }
+        }
 }
 
 logic fn nat_eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
-    prove!(decide!(i === j) === true) by { if decide!(i === j) { _ } else { unreachable(_) } }
+    prove!(decide!(i === j) === true)
+        by {
+            if decide!(i === j) {
+                _
+            } else {
+                unreachable(_)
+            }
+        }
 }
 
-pub logic fn len_cons<T: Logical + Copy>(x: T, rest: List<T>) -> @(len(List::Cons(x, rest)) === len(rest) + 1) {
+pub logic fn len_cons<T: Logical + Copy>(x: T, rest: List<T>) -> @(
+    len(List::Cons(x, rest)) === len(rest) + 1
+) {
     prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))))
 }
 
@@ -1008,8 +1043,11 @@ pub logic fn len_nil<T: Logical + Copy>() -> @(len<T>(List::Nil) === 0) {
     prove!(len<T>(List::Nil) === unfold!(len<T>(List::Nil)))
 }
 
-pub logic fn take_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(take(List::Cons(x, rest), k) === List::Cons(x, take(rest, pred(k)))) {
-    rewrite take(List::Cons(x, rest), k) => unfold!(take(List::Cons(x, rest), k))
+pub logic fn take_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(
+    take(List::Cons(x, rest), k) === List::Cons(x, take(rest, pred(k)))
+) {
+    rewrite take(List::Cons(x, rest), k)
+        => unfold!(take(List::Cons(x, rest), k))
         by prove!(take(List::Cons(x, rest), k) === unfold!(take(List::Cons(x, rest), k)));
     rewrite decide!(k === 0) => false by nat_ne_decide(k, 0, _);
     _
@@ -1019,23 +1057,31 @@ pub logic fn take_nil<T: Logical + Copy>(k: Nat) -> @(take<T>(List::Nil, k) === 
     prove!(take<T>(List::Nil, k) === unfold!(take<T>(List::Nil, k)))
 }
 
-
-pub logic fn take_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(take(List::Cons(x, rest), k) === List::Nil) {
-    rewrite take(List::Cons(x, rest), k) => unfold!(take(List::Cons(x, rest), k))
+pub logic fn take_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(
+    take(List::Cons(x, rest), k) === List::Nil
+) {
+    rewrite take(List::Cons(x, rest), k)
+        => unfold!(take(List::Cons(x, rest), k))
         by prove!(take(List::Cons(x, rest), k) === unfold!(take(List::Cons(x, rest), k)));
     rewrite decide!(k === 0) => true by nat_eq_decide(k, 0, z);
     _
 }
 
-pub logic fn take_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(take(List::Cons(x, rest), k + 1) === List::Cons(x, take(rest, k))) {
-    rewrite take(List::Cons(x, rest), k + 1) => unfold!(take(List::Cons(x, rest), k + 1))
+pub logic fn take_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(
+    take(List::Cons(x, rest), k + 1) === List::Cons(x, take(rest, k))
+) {
+    rewrite take(List::Cons(x, rest), k + 1)
+        => unfold!(take(List::Cons(x, rest), k + 1))
         by prove!(take(List::Cons(x, rest), k + 1) === unfold!(take(List::Cons(x, rest), k + 1)));
     rewrite decide!(k + 1 === 0) => false by nat_ne_decide(k + 1, 0, _);
     _
 }
 
-pub logic fn skip_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(skip(List::Cons(x, rest), k) === skip(rest, pred(k))) {
-    rewrite skip(List::Cons(x, rest), k) => unfold!(skip(List::Cons(x, rest), k))
+pub logic fn skip_cons_pos<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, h: @(1 <= k)) -> @(
+    skip(List::Cons(x, rest), k) === skip(rest, pred(k))
+) {
+    rewrite skip(List::Cons(x, rest), k)
+        => unfold!(skip(List::Cons(x, rest), k))
         by prove!(skip(List::Cons(x, rest), k) === unfold!(skip(List::Cons(x, rest), k)));
     rewrite decide!(k === 0) => false by nat_ne_decide(k, 0, _);
     _
@@ -1045,16 +1091,21 @@ pub logic fn skip_nil<T: Logical + Copy>(k: Nat) -> @(skip<T>(List::Nil, k) === 
     prove!(skip<T>(List::Nil, k) === unfold!(skip<T>(List::Nil, k)))
 }
 
-
-pub logic fn skip_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(skip(List::Cons(x, rest), k) === List::Cons(x, rest)) {
-    rewrite skip(List::Cons(x, rest), k) => unfold!(skip(List::Cons(x, rest), k))
+pub logic fn skip_cons_zero<T: Logical + Copy>(x: T, rest: List<T>, k: Nat, z: @(k === 0)) -> @(
+    skip(List::Cons(x, rest), k) === List::Cons(x, rest)
+) {
+    rewrite skip(List::Cons(x, rest), k)
+        => unfold!(skip(List::Cons(x, rest), k))
         by prove!(skip(List::Cons(x, rest), k) === unfold!(skip(List::Cons(x, rest), k)));
     rewrite decide!(k === 0) => true by nat_eq_decide(k, 0, z);
     _
 }
 
-pub logic fn skip_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(skip(List::Cons(x, rest), k + 1) === skip(rest, k)) {
-    rewrite skip(List::Cons(x, rest), k + 1) => unfold!(skip(List::Cons(x, rest), k + 1))
+pub logic fn skip_cons_succ<T: Logical + Copy>(x: T, rest: List<T>, k: Nat) -> @(
+    skip(List::Cons(x, rest), k + 1) === skip(rest, k)
+) {
+    rewrite skip(List::Cons(x, rest), k + 1)
+        => unfold!(skip(List::Cons(x, rest), k + 1))
         by prove!(skip(List::Cons(x, rest), k + 1) === unfold!(skip(List::Cons(x, rest), k + 1)));
     rewrite decide!(k + 1 === 0) => false by nat_ne_decide(k + 1, 0, _);
     _
@@ -1064,34 +1115,40 @@ pub logic fn append_nil<T: Logical + Copy>(b: List<T>) -> @(append(List::Nil, b)
     prove!(append(List::Nil, b) === unfold!(append(List::Nil, b)))
 }
 
-pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> @(append(List::Cons(x, rest), b) === List::Cons(x, append(rest, b))) {
+pub logic fn append_cons<T: Logical + Copy>(x: T, rest: List<T>, b: List<T>) -> @(
+    append(List::Cons(x, rest), b) === List::Cons(x, append(rest, b))
+) {
     prove!(append(List::Cons(x, rest), b) === unfold!(append(List::Cons(x, rest), b)))
 }
 
-pub logic fn set_head<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, z: @(i === 0))
-    -> @(set(List::Cons(x, rest), i, y) === List::Cons(y, rest))
-{
+pub logic fn set_head<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, z: @(i === 0)) -> @(
+    set(List::Cons(x, rest), i, y) === List::Cons(y, rest)
+) {
     rewrite set(List::Cons(x, rest), i, y) => unfold!(set(List::Cons(x, rest), i, y));
     rewrite decide!(i === 0) => true by nat_eq_decide(i, 0, z);
     _
 }
 
-pub logic fn set_tail<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, pos: @(1 <= i))
-    -> @(set(List::Cons(x, rest), i, y) === List::Cons(x, set(rest, pred(i), y)))
-{
+pub logic fn set_tail<X: Logical + Copy>(x: X, rest: List<X>, i: Nat, y: X, pos: @(1 <= i)) -> @(
+    set(List::Cons(x, rest), i, y) === List::Cons(x, set(rest, pred(i), y))
+) {
     rewrite set(List::Cons(x, rest), i, y) => unfold!(set(List::Cons(x, rest), i, y));
     rewrite decide!(i === 0) => false by nat_ne_decide(i, 0, _);
     _
 }
 
 // Replacing the element at a cut changes neither side of it.
-pub logic fn set_at_cut<A: Logical + Copy>(front: List<A>, x: A, tail: List<A>, v: A)
-    -> @(set(append(front, List::Cons(x, tail)), len(front), v) === append(front, List::Cons(v, tail)))
-{
+pub logic fn set_at_cut<A: Logical + Copy>(front: List<A>, x: A, tail: List<A>, v: A) -> @(
+    set(append(front, List::Cons(x, tail)), len(front), v) === append(front, List::Cons(v, tail))
+) {
     match front {
         List::Nil => {
-            rewrite append(List::Nil, List::Cons(x, tail)) => List::Cons(x, tail) by append_nil(List::Cons(x, tail));
-            rewrite append(List::Nil, List::Cons(v, tail)) => List::Cons(v, tail) by append_nil(List::Cons(v, tail));
+            rewrite append(List::Nil, List::Cons(x, tail))
+                => List::Cons(x, tail)
+                by append_nil(List::Cons(x, tail));
+            rewrite append(List::Nil, List::Cons(v, tail))
+                => List::Cons(v, tail)
+                by append_nil(List::Cons(v, tail));
             rewrite len<A>(List::Nil) => 0 by len_nil<A>();
             rewrite set(List::Cons(x, tail), 0, v) => unfold!(set(List::Cons(x, tail), 0, v));
             rewrite decide!(0 === 0) => true by nat_eq_decide(0, 0, _);
@@ -1101,19 +1158,26 @@ pub logic fn set_at_cut<A: Logical + Copy>(front: List<A>, x: A, tail: List<A>, 
             let rest = append(ys, List::Cons(x, tail));
             let ih = set_at_cut(ys, x, tail, v);
             rewrite len(List::Cons(y, ys)) => len(ys) + 1 by len_cons(y, ys);
-            rewrite append(List::Cons(y, ys), List::Cons(x, tail)) => List::Cons(y, append(ys, List::Cons(x, tail))) by append_cons(y, ys, List::Cons(x, tail));
-            rewrite append(List::Cons(y, ys), List::Cons(v, tail)) => List::Cons(y, append(ys, List::Cons(v, tail))) by append_cons(y, ys, List::Cons(v, tail));
-            rewrite set(List::Cons(y, rest), len(ys) + 1, v) => unfold!(set(List::Cons(y, rest), len(ys) + 1, v));
+            rewrite append(List::Cons(y, ys), List::Cons(x, tail))
+                => List::Cons(y, append(ys, List::Cons(x, tail)))
+                by append_cons(y, ys, List::Cons(x, tail));
+            rewrite append(List::Cons(y, ys), List::Cons(v, tail))
+                => List::Cons(y, append(ys, List::Cons(v, tail)))
+                by append_cons(y, ys, List::Cons(v, tail));
+            rewrite set(List::Cons(y, rest), len(ys) + 1, v)
+                => unfold!(set(List::Cons(y, rest), len(ys) + 1, v));
             rewrite decide!(len(ys) + 1 === 0) => false by nat_ne_decide(len(ys) + 1, 0, _);
             rewrite pred(len(ys) + 1) => len(ys) by pred_succ(len(ys));
             rewrite set(rest, len(ys), v) => append(ys, List::Cons(v, tail)) by ih;
             _
-        }
+        },
     }
 }
 
 // The first `k` elements, then what follows them, are the whole list.
-pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(append(take(l, k), skip(l, k)) === l) {
+pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(
+    append(take(l, k), skip(l, k)) === l
+) {
     match l {
         List::Nil => {
             rewrite take<T>(List::Nil, k) => List::Nil by take_nil<T>(k);
@@ -1123,13 +1187,20 @@ pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(append(take(l
         List::Cons(x, rest) => if decide!(k === 0) {
             let z: @(k === 0) = _;
             rewrite take(List::Cons(x, rest), k) => List::Nil by take_cons_zero(x, rest, k, z);
-            rewrite skip(List::Cons(x, rest), k) => List::Cons(x, rest) by skip_cons_zero(x, rest, k, z);
+            rewrite skip(List::Cons(x, rest), k)
+                => List::Cons(x, rest)
+                by skip_cons_zero(x, rest, k, z);
             append_nil(List::Cons(x, rest))
         } else {
             let p: @(1 <= k) = _;
-            let ih: @(append(take(rest, pred(k)), skip(rest, pred(k))) === rest) = take_skip(rest, pred(k));
-            rewrite take(List::Cons(x, rest), k) => List::Cons(x, take(rest, pred(k))) by take_cons_pos(x, rest, k, p);
-            rewrite skip(List::Cons(x, rest), k) => skip(rest, pred(k)) by skip_cons_pos(x, rest, k, p);
+            let ih: @(append(take(rest, pred(k)), skip(rest, pred(k))) === rest) =
+                take_skip(rest, pred(k));
+            rewrite take(List::Cons(x, rest), k)
+                => List::Cons(x, take(rest, pred(k)))
+                by take_cons_pos(x, rest, k, p);
+            rewrite skip(List::Cons(x, rest), k)
+                => skip(rest, pred(k))
+                by skip_cons_pos(x, rest, k, p);
             rewrite append(List::Cons(x, take(rest, pred(k))), skip(rest, pred(k)))
                 => List::Cons(x, append(take(rest, pred(k)), skip(rest, pred(k))))
                 by append_cons(x, take(rest, pred(k)), skip(rest, pred(k)));
@@ -1140,7 +1211,9 @@ pub logic fn take_skip<T: Logical + Copy>(l: List<T>, k: Nat) -> @(append(take(l
 }
 
 // Taking at most the whole list takes exactly `k` elements.
-pub logic fn len_take<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(len(take(l, k)) === k) {
+pub logic fn len_take<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(
+    len(take(l, k)) === k
+) {
     match l {
         List::Nil => {
             let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
@@ -1159,16 +1232,21 @@ pub logic fn len_take<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) 
                 let q: @(pred(k) + 1 === k) = pred_pos(k, p);
                 let hh: @(pred(k) <= len(rest)) = _;
                 let ih: @(len(take(rest, pred(k))) === pred(k)) = len_take(rest, pred(k), hh);
-                rewrite take(List::Cons(x, rest), k) => List::Cons(x, take(rest, pred(k))) by take_cons_pos(x, rest, k, p);
-                let d: @(len(List::Cons(x, take(rest, pred(k)))) === len(take(rest, pred(k))) + 1) = len_cons(x, take(rest, pred(k)));
+                rewrite take(List::Cons(x, rest), k)
+                    => List::Cons(x, take(rest, pred(k)))
+                    by take_cons_pos(x, rest, k, p);
+                let d: @(len(List::Cons(x, take(rest, pred(k)))) === len(take(rest, pred(k))) + 1) =
+                    len_cons(x, take(rest, pred(k)));
                 _
             }
-        }
+        },
     }
 }
 
 // What follows the first `k` elements has the rest of the length.
-pub logic fn len_skip<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(len(skip(l, k)) + k === len(l)) {
+pub logic fn len_skip<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) -> @(
+    len(skip(l, k)) + k === len(l)
+) {
     match l {
         List::Nil => {
             let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
@@ -1179,17 +1257,22 @@ pub logic fn len_skip<T: Logical + Copy>(l: List<T>, k: Nat, h: @(k <= len(l))) 
             let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
             if decide!(k === 0) {
                 let z: @(k === 0) = _;
-                rewrite skip(List::Cons(x, rest), k) => List::Cons(x, rest) by skip_cons_zero(x, rest, k, z);
+                rewrite skip(List::Cons(x, rest), k)
+                    => List::Cons(x, rest)
+                    by skip_cons_zero(x, rest, k, z);
                 _
             } else {
                 let p: @(1 <= k) = _;
                 let q: @(pred(k) + 1 === k) = pred_pos(k, p);
                 let hh: @(pred(k) <= len(rest)) = _;
-                let ih: @(len(skip(rest, pred(k))) + pred(k) === len(rest)) = len_skip(rest, pred(k), hh);
-                rewrite skip(List::Cons(x, rest), k) => skip(rest, pred(k)) by skip_cons_pos(x, rest, k, p);
+                let ih: @(len(skip(rest, pred(k))) + pred(k) === len(rest)) =
+                    len_skip(rest, pred(k), hh);
+                rewrite skip(List::Cons(x, rest), k)
+                    => skip(rest, pred(k))
+                    by skip_cons_pos(x, rest, k, p);
                 _
             }
-        }
+        },
     }
 }
 
@@ -1204,7 +1287,9 @@ logic fn first<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs))) -> T {
     }
 }
 
-logic fn room_after<T: Logical + Copy>(l: List<T>, i: Nat, h: @(i < len(l))) -> @(0 < len(skip(l, i))) {
+logic fn room_after<T: Logical + Copy>(l: List<T>, i: Nat, h: @(i < len(l))) -> @(
+    0 < len(skip(l, i))
+) {
     let enough: @(i <= len(l)) = _;
     let count: @(len(skip(l, i)) + i === len(l)) = len_skip(l, i, enough);
     _
@@ -1217,9 +1302,9 @@ pub logic fn skip_start<A: Logical + Copy>(xs: List<A>) -> @(skip(xs, 0) === xs)
     }
 }
 
-logic fn first_split<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs)))
-    -> @(xs === List::Cons(first(xs, h), skip(xs, 1)))
-{
+logic fn first_split<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs))) -> @(
+    xs === List::Cons(first(xs, h), skip(xs, 1))
+) {
     match xs {
         List::Nil => {
             let zero = len_nil<T>();
@@ -1230,7 +1315,7 @@ logic fn first_split<T: Logical + Copy>(xs: List<T>, h: @(0 < len(xs)))
             rewrite skip(List::Cons(x, tail), 1) => skip(tail, 0) by skip_cons_succ(x, tail, 0);
             rewrite skip(tail, 0) => tail by skip_start(tail);
             _
-        }
+        },
     }
 }
 
@@ -1240,18 +1325,24 @@ pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(h: @(i < len(
     first(skip(l, i), room_after(l, i, h))
 }
 
-logic fn get_split<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < len(xs)))
-    -> @(skip(xs, i) === List::Cons(get(xs, i) # (h), skip(skip(xs, i), 1)))
-{
-    rewrite get(xs, i) # (h) => unfold!(get(xs, i)) by prove!(get(xs, i) # (h) === unfold!(get(xs, i)));
+logic fn get_split<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < len(xs))) -> @(
+    skip(xs, i) === List::Cons(get(xs, i) # (h), skip(skip(xs, i), 1))
+) {
+    rewrite get(xs, i) # (h)
+        => unfold!(get(xs, i))
+        by prove!(get(xs, i) # (h) === unfold!(get(xs, i)));
     first_split(skip(xs, i), room_after(xs, i, h))
 }
 
 // Read an in-bounds element from a known suffix.
-pub logic fn get_from_suffix<X: Logical + Copy>(xs: List<X>, i: Nat, x: X, rest: List<X>,
-    h: @(i < len(xs)), suffix: @(skip(xs, i) === List::Cons(x, rest)))
-    -> @(get(xs, i) # (h) === x)
-{
+pub logic fn get_from_suffix<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    x: X,
+    rest: List<X>,
+    h: @(i < len(xs)),
+    suffix: @(skip(xs, i) === List::Cons(x, rest)),
+) -> @(get(xs, i) # (h) === x) {
     let y = get(xs, i) # (h);
     let tail = skip(skip(xs, i), 1);
     let picked: @(head_or(skip(xs, i), x) === y) = {
@@ -1266,7 +1357,9 @@ pub logic fn get_from_suffix<X: Logical + Copy>(xs: List<X>, i: Nat, x: X, rest:
 }
 
 // Lengths add along `append`.
-pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(len(append(a, b)) === len(a) + len(b)) {
+pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(
+    len(append(a, b)) === len(a) + len(b)
+) {
     match a {
         List::Nil => {
             let n: @(len<T>(List::Nil) === 0) = len_nil<T>();
@@ -1276,23 +1369,32 @@ pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(len(appe
         List::Cons(x, rest) => {
             let ih: @(len(append(rest, b)) === len(rest) + len(b)) = len_append(rest, b);
             let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
-            rewrite append(List::Cons(x, rest), b) => List::Cons(x, append(rest, b)) by append_cons(x, rest, b);
-            let d: @(len(List::Cons(x, append(rest, b))) === len(append(rest, b)) + 1) = len_cons(x, append(rest, b));
+            rewrite append(List::Cons(x, rest), b)
+                => List::Cons(x, append(rest, b))
+                by append_cons(x, rest, b);
+            let d: @(len(List::Cons(x, append(rest, b))) === len(append(rest, b)) + 1) =
+                len_cons(x, append(rest, b));
             _
-        }
+        },
     }
 }
 
 // One more element at the end is one more in the count.
-pub logic fn len_snoc<T: Logical + Copy>(l: List<T>, x: T) -> @(len(append(l, List::Cons(x, List::Nil))) === len(l) + 1) {
-    let both: @(len(append(l, List::Cons(x, List::Nil))) === len(l) + len(List::Cons(x, List::Nil))) =
+pub logic fn len_snoc<T: Logical + Copy>(l: List<T>, x: T) -> @(
+    len(append(l, List::Cons(x, List::Nil))) === len(l) + 1
+) {
+    let both: @(
+        len(append(l, List::Cons(x, List::Nil))) === len(l) + len(List::Cons(x, List::Nil))
+    ) =
         len_append(l, List::Cons(x, List::Nil));
     let one: @(len(List::Cons(x, List::Nil)) === 1) = len_one(x);
     _
 }
 
 // Replacing an element keeps the count, in bounds or not.
-pub logic fn len_set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> @(len(set(l, i, v)) === len(l)) {
+pub logic fn len_set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> @(
+    len(set(l, i, v)) === len(l)
+) {
     match l {
         List::Nil => {
             rewrite set(List::Nil, i, v) => List::Nil by prove!(set(List::Nil, i, v) === List::Nil);
@@ -1302,16 +1404,22 @@ pub logic fn len_set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> @(len(set(l
             let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
             if decide!(i === 0) {
                 let d: @(len(List::Cons(v, rest)) === len(rest) + 1) = len_cons(v, rest);
-                rewrite set(List::Cons(x, rest), i, v) => List::Cons(v, rest) by set_head(x, rest, i, v, _);
+                rewrite set(List::Cons(x, rest), i, v)
+                    => List::Cons(v, rest)
+                    by set_head(x, rest, i, v, _);
                 _
             } else {
                 let ih: @(len(set(rest, pred(i), v)) === len(rest)) = len_set(rest, pred(i), v);
-                let d: @(len(List::Cons(x, set(rest, pred(i), v))) === len(set(rest, pred(i), v)) + 1) =
+                let d: @(
+                    len(List::Cons(x, set(rest, pred(i), v))) === len(set(rest, pred(i), v)) + 1
+                ) =
                     len_cons(x, set(rest, pred(i), v));
-                rewrite set(List::Cons(x, rest), i, v) => List::Cons(x, set(rest, pred(i), v)) by set_tail(x, rest, i, v, _);
+                rewrite set(List::Cons(x, rest), i, v)
+                    => List::Cons(x, set(rest, pred(i), v))
+                    by set_tail(x, rest, i, v, _);
                 _
             }
-        }
+        },
     }
 }
 
@@ -1355,7 +1463,9 @@ pub logic fn funext<A: Logical, B: Logical>(
 // left factor, and does not compare products).
 
 // `(k + 1) * (m + 1)` and `k * (m + 1)` by the step of `*` on its right.
-logic fn succ_step(k: Nat, m: Nat, ih: @((k + 1) * m === k * m + m)) -> @((k + 1) * (m + 1) === k * (m + 1) + (m + 1)) {
+logic fn succ_step(k: Nat, m: Nat, ih: @((k + 1) * m === k * m + m)) -> @(
+    (k + 1) * (m + 1) === k * (m + 1) + (m + 1)
+) {
     let l: @((k + 1) * (m + 1) === (k + 1) * m + (k + 1)) = _;
     let r: @(k * (m + 1) === k * m + k) = _;
     _
@@ -1419,7 +1529,9 @@ pub logic fn mul_comm(k: Nat, n: Nat) -> @(k * n === n * k) {
     }
 }
 
-logic fn add_step(k: Nat, i: Nat, m: Nat, ih: @((k + i) * m === k * m + i * m)) -> @((k + i) * (m + 1) === k * (m + 1) + i * (m + 1)) {
+logic fn add_step(k: Nat, i: Nat, m: Nat, ih: @((k + i) * m === k * m + i * m)) -> @(
+    (k + i) * (m + 1) === k * (m + 1) + i * (m + 1)
+) {
     let l: @((k + i) * (m + 1) === (k + i) * m + (k + i)) = _;
     let x: @(k * (m + 1) === k * m + k) = _;
     let y: @(i * (m + 1) === i * m + i) = _;
@@ -1437,13 +1549,16 @@ pub logic fn add_mul(k: Nat, i: Nat, n: Nat) -> @((k + i) * n === k * n + i * n)
         let p: @(1 <= n) = _;
         let m: Nat = n - 1;
         let e: @(m + 1 === n) = _;
-        let s: @((k + i) * (m + 1) === k * (m + 1) + i * (m + 1)) = add_step(k, i, m, add_mul(k, i, m));
+        let s: @((k + i) * (m + 1) === k * (m + 1) + i * (m + 1)) =
+            add_step(k, i, m, add_mul(k, i, m));
         rewrite m + 1 => n by e;
         s
     }
 }
 
-logic fn le_step(a: Nat, b: Nat, m: Nat, h: @(a <= b), ih: @(a * m <= b * m)) -> @(a * (m + 1) <= b * (m + 1)) {
+logic fn le_step(a: Nat, b: Nat, m: Nat, h: @(a <= b), ih: @(a * m <= b * m)) -> @(
+    a * (m + 1) <= b * (m + 1)
+) {
     let x: @(a * (m + 1) === a * m + a) = _;
     let y: @(b * (m + 1) === b * m + b) = _;
     _
@@ -1466,7 +1581,9 @@ pub logic fn mul_le(a: Nat, b: Nat, c: Nat, h: @(a <= b)) -> @(a * c <= b * c) {
 }
 
 // A cell `k` of `count` cells of `sz` bytes ends inside them.
-pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @(k * sz + sz <= count * sz) {
+pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @(
+    k * sz + sz <= count * sz
+) {
     let e: @((k + 1) * sz === k * sz + sz) = succ_mul(k, sz);
     let le: @(k + 1 <= count) = _;
     let m: @((k + 1) * sz <= count * sz) = mul_le(k + 1, count, sz, le);
@@ -1474,33 +1591,44 @@ pub logic fn cell_ends_inside(k: Nat, count: Nat, sz: Nat, h: @(k < count)) -> @
 }
 
 // Advancing a cut by one element leaves the exact remaining suffix.
-pub logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>)
-    -> @(skip(append(xs, List::Cons(x, ys)), len(xs) + 1) === ys)
-{
+pub logic fn advance_tail<A: Logical + Copy>(xs: List<A>, x: A, ys: List<A>) -> @(
+    skip(append(xs, List::Cons(x, ys)), len(xs) + 1) === ys
+) {
     match xs {
         List::Nil => {
             rewrite len<A>(List::Nil) => 0 by len_nil<A>();
-            rewrite append(List::Nil, List::Cons(x, ys)) => List::Cons(x, ys) by append_nil(List::Cons(x, ys));
+            rewrite append(List::Nil, List::Cons(x, ys))
+                => List::Cons(x, ys)
+                by append_nil(List::Cons(x, ys));
             rewrite skip(List::Cons(x, ys), 0 + 1) => skip(ys, 0) by skip_cons_succ(x, ys, 0);
             skip_start(ys)
         }
         List::Cons(h, t) => {
-            let ih: @(skip(append(t, List::Cons(x, ys)), len(t) + 1) === ys) = advance_tail(t, x, ys);
+            let ih: @(skip(append(t, List::Cons(x, ys)), len(t) + 1) === ys) =
+                advance_tail(t, x, ys);
             rewrite len(List::Cons(h, t)) => len(t) + 1 by len_cons(h, t);
-            rewrite append(List::Cons(h, t), List::Cons(x, ys)) => List::Cons(h, append(t, List::Cons(x, ys)))
+            rewrite append(List::Cons(h, t), List::Cons(x, ys))
+                => List::Cons(h, append(t, List::Cons(x, ys)))
                 by append_cons(h, t, List::Cons(x, ys));
             rewrite skip(List::Cons(h, append(t, List::Cons(x, ys))), len(t) + 1 + 1)
                 => skip(append(t, List::Cons(x, ys)), len(t) + 1)
                 by skip_cons_succ(h, append(t, List::Cons(x, ys)), len(t) + 1);
             ih
-        }
+        },
     }
 }
 
-logic fn finish_split<A: Logical + Copy>(xs: List<A>, k: Nat, left: List<A>, right: List<A>, x: A, tail: List<A>,
-    before: @(len(left) === k), split: @(xs === append(left, right)), parts: @(right === List::Cons(x, tail)))
-    -> @(xs === append(left, List::Cons(x, skip(xs, k + 1))))
-{
+logic fn finish_split<A: Logical + Copy>(
+    xs: List<A>,
+    k: Nat,
+    left: List<A>,
+    right: List<A>,
+    x: A,
+    tail: List<A>,
+    before: @(len(left) === k),
+    split: @(xs === append(left, right)),
+    parts: @(right === List::Cons(x, tail)),
+) -> @(xs === append(left, List::Cons(x, skip(xs, k + 1)))) {
     let shape: @(xs === append(left, List::Cons(x, tail))) = {
         rewrite List::Cons(x, tail) => right by sym(parts);
         split
@@ -1515,22 +1643,31 @@ logic fn finish_split<A: Logical + Copy>(xs: List<A>, k: Nat, left: List<A>, rig
 }
 
 // Expose the selected element and the two unchanged ranges.
-pub logic fn indexed_parts<A: Logical + Copy>(xs: List<A>, k: Nat, bound: @(k < len(xs)))
-    -> @(xs === append(take(xs, k), List::Cons(get(xs, k) # (bound), skip(xs, k + 1))))
-{
-    finish_split(xs, k, take(xs, k), skip(xs, k), get(xs, k) # (bound), skip(skip(xs, k), 1),
-        len_take(xs, k, _), sym(take_skip(xs, k)), get_split(xs, k, bound))
+pub logic fn indexed_parts<A: Logical + Copy>(xs: List<A>, k: Nat, bound: @(k < len(xs))) -> @(
+    xs === append(take(xs, k), List::Cons(get(xs, k) # (bound), skip(xs, k + 1)))
+) {
+    finish_split(
+        xs,
+        k,
+        take(xs, k),
+        skip(xs, k),
+        get(xs, k) # (bound),
+        skip(skip(xs, k), 1),
+        len_take(xs, k, _),
+        sym(take_skip(xs, k)),
+        get_split(xs, k, bound),
+    )
 }
 
-pub logic fn head_cons<T: Logical + Copy>(x: T, tail: List<T>, d: T)
-    -> @(head_or(List::Cons(x, tail), d) === x)
-{
+pub logic fn head_cons<T: Logical + Copy>(x: T, tail: List<T>, d: T) -> @(
+    head_or(List::Cons(x, tail), d) === x
+) {
     prove!(head_or(List::Cons(x, tail), d) === unfold!(head_or(List::Cons(x, tail), d)))
 }
 
-pub logic fn head_split<T: Logical + Copy>(xs: List<T>, d: T, h: @(0 < len(xs)))
-    -> @(xs === List::Cons(head_or(xs, d), skip(xs, 1)))
-{
+pub logic fn head_split<T: Logical + Copy>(xs: List<T>, d: T, h: @(0 < len(xs))) -> @(
+    xs === List::Cons(head_or(xs, d), skip(xs, 1))
+) {
     match xs {
         List::Nil => {
             let zero = len_nil<T>();
@@ -1541,6 +1678,6 @@ pub logic fn head_split<T: Logical + Copy>(xs: List<T>, d: T, h: @(0 < len(xs)))
             rewrite skip(List::Cons(x, tail), 1) => skip(tail, 0) by skip_cons_succ(x, tail, 0);
             rewrite skip(tail, 0) => tail by skip_start(tail);
             _
-        }
+        },
     }
 }

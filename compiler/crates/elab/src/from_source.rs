@@ -541,17 +541,18 @@ mod tests {
         let st = &mut c::new_store();
         let mut env = Env::of(st, 64, &std);
         // Check the real id definitions in isolation. The full view resolves
-        // trait selections, but only these three declarations enter Core.
+        // trait selections, but only the identity type and these definitions
+        // enter Core.
         let ids: Vec<_> = std
             .iter()
             .filter(|d| {
                 let name = d.path_of(d.path);
-                name == "std::alloc::AllocId"
+                name.starts_with("foundation::corp::AllocId")
                     || (name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
             })
             .cloned()
             .collect();
-        assert_eq!(ids.len(), 3);
+        assert_eq!(ids.len(), 5);
         env.freeze();
         let (p, _) = elaborate_program_with_origins(st, &env, &ids).unwrap();
         let mut library = p.after(c::prelude());

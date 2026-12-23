@@ -927,6 +927,8 @@ fn run(
     let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
+    // the calls written in the propositions of types and implementations
+    let mut header_calls: Vec<(FileId, Vec<(u32, FnId)>)> = Vec::new();
     let mut body_reuse = replay::Reuse::default();
     if let (Some(old), Some(next)) = (prior, resident.as_mut()) {
         next.entries.reserve(old.entries.len().min(count));
@@ -1003,18 +1005,21 @@ fn run(
                 }
                 match jobs[index] {
                     Job::Header(h) => {
+                        let (file, _) = h.source(resolved, &sigs);
+                        header_calls.push((file, r.callees));
                         if let Some(tree) = tree {
-                            let (file, _) = h.source(resolved, &sigs);
                             exported.as_mut().unwrap().push((file.0, tree));
                         }
                     }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
                     Job::Struct(item) => {
+                        header_calls.push((sigs.adts[&item].file, r.callees));
                         if let Some(body) = r.logical {
                             structs.insert(item, body);
                         }
                     }
                     Job::ImplHeader(i) => {
+                        header_calls.push((sigs.impls[i].file, r.callees));
                         if let Some(body) = r.logical {
                             impl_headers.insert(i, body);
                         }
@@ -1052,7 +1057,9 @@ fn run(
         )
         .unwrap();
     exposures.check(resolved, &sigs, &mut files);
-    for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
+    let calls = (sigs.fns.iter().map(|f| f.file).zip(&callees))
+        .chain(header_calls.iter().map(|(file, calls)| (*file, calls)));
+    for (file, d) in unused_trait_imports(resolved, &sigs, calls, skipped) {
         files[file.0 as usize].diags.push(d);
     }
     for f in &mut files {
@@ -1131,11 +1138,13 @@ enum Outcome {
 
 /// The trait imports that neither a name nor a method call used (RFC 0050
 /// U1): resolution left them here, since only the checked calls show
-/// which methods went through which trait.
-fn unused_trait_imports(
+/// which methods went through which trait. Nothing is known of a `skipped`
+/// file, whose own check reported it.
+fn unused_trait_imports<'a>(
     resolved: &Resolved,
     sigs: &items::Sigs,
-    callees: &[Vec<(u32, FnId)>],
+    callees: impl Iterator<Item = (FileId, &'a Vec<(u32, FnId)>)>,
+    skipped: impl Fn(FileId) -> bool,
 ) -> Vec<(FileId, Diagnostic)> {
     if resolved.trait_imports.is_empty() {
         return Vec::new();
@@ -1144,8 +1153,8 @@ fn unused_trait_imports(
     // each call of a trait's member, or of a member of its implementation:
     // the trait, and the call's file and place
     let mut through = Vec::new();
-    for (sig, calls) in sigs.fns.iter().zip(callees) {
-        let tree = &world.file(sig.file).parsed.tree;
+    for (file, calls) in callees {
+        let tree = &world.file(file).parsed.tree;
         for &(node, function) in calls {
             let callee = &sigs.fns[function.0 as usize];
             let trait_id = callee.trait_owner.or_else(|| {
@@ -1156,7 +1165,7 @@ fn unused_trait_imports(
                 }
             });
             if let Some(trait_id) = trait_id {
-                through.push((trait_id, sig.file, tree.node(node).span()));
+                through.push((trait_id, file, tree.node(node).span()));
             }
         }
     }
@@ -1165,15 +1174,18 @@ fn unused_trait_imports(
         .trait_imports
         .iter()
         .filter(|import| {
-            !through.iter().any(|&(trait_id, file, at)| {
-                trait_id == import.trait_id
-                    && match import.within {
-                        Some(block) => {
-                            file == import.file && block.start <= at.start && at.end <= block.end
+            !skipped(import.file)
+                && !through.iter().any(|&(trait_id, file, at)| {
+                    trait_id == import.trait_id
+                        && match import.within {
+                            Some(block) => {
+                                file == import.file
+                                    && block.start <= at.start
+                                    && at.end <= block.end
+                            }
+                            None => module(file) == module(import.file),
                         }
-                        None => module(file) == module(import.file),
-                    }
-            })
+                })
         })
         .map(|import| (import.file, import.warning.clone()))
         .collect()
