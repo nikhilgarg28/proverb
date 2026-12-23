@@ -65,12 +65,8 @@ fn sample(
         let write_ms = ms(started);
         let c_compile_ms = tool(
             Command::new(cc)
-                .args([
-                    "-std=c11",
-                    "-fPIC",
-                    "-c",
-                    if optimize { "-O2" } else { "-O0" },
-                ])
+                .args(proverb_backend_c::COMPILER_FLAGS)
+                .args(["-fPIC", "-c", if optimize { "-O2" } else { "-O0" }])
                 .arg(&c_path)
                 .arg("-o")
                 .arg(&object),

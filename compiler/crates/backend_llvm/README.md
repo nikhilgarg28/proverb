@@ -28,6 +28,11 @@ makes output independent of the build machine's optional instructions.
 build machine's own features.
 Objects retain frame pointers. Core target assumptions must match the host.
 
+Every function has LLVM's inline stack probes. A frame of 4 KiB or more touches
+each of its pages in order on entry, so that a stack overflow always faults on
+the guard page and never writes to the memory beyond it. A smaller frame has
+no extra code.
+
 Signed/unsigned overflow intrinsics preserve checked addition, subtraction
 and multiplication at every supported width. Division/remainder use signed
 or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,

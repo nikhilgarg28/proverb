@@ -8,6 +8,7 @@
 
 use super::search;
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
 
 // The IDs belong to elaboration. Keep procedure choice in the identity
@@ -293,8 +294,8 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it: the hole's id.
-    Unproved(u32),
+    /// No fact proves it: the hole's id, and the context it stands in.
+    Unproved(u32, Vec<(String, c::LogicalTy)>),
     /// The walk meets a form it does not look under.
     Form,
 }
@@ -397,8 +398,8 @@ impl Walk<'_, '_> {
                 let f = go(self, f)?;
                 let a = match **a {
                     c::TmTree::Hole { id } => {
-                        let goal =
-                            premise(self.k, self.st, &self.l, &f).ok_or(Unfilled::Unproved(id))?;
+                        let goal = premise(self.k, self.st, &self.l, &f)
+                            .ok_or_else(|| Unfilled::Unproved(id, std::mem::take(&mut self.l)))?;
                         Box::new(self.answer(id, goal)?)
                     }
                     _ => go(self, a)?,
@@ -445,7 +446,9 @@ impl Walk<'_, '_> {
     /// The proof of the hole `id` at `goal`, recorded where answers are
     /// kept.
     fn answer(&mut self, id: u32, goal: c::TmTree) -> Result<c::TmTree, Unfilled> {
-        let proof = self.solve(id, goal).ok_or(Unfilled::Unproved(id))?;
+        let proof = self
+            .solve(id, goal)
+            .ok_or_else(|| Unfilled::Unproved(id, std::mem::take(&mut self.l)))?;
         // Solving the outer hole replaces its entire annotation, including
         // any proofs inside it. Record each answer before that happens,
         // closing only the locals introduced by this walk.
@@ -542,6 +545,87 @@ impl Walk<'_, '_> {
         self.open.pop();
         self.l.pop();
         super::binding::var(filled?, &x).ok_or(Unfilled::Form)
+    }
+}
+
+/// The `let` in a hole's context `l` whose value does not have the type it
+/// states, as the definition writes it. Nothing is proved under such a one.
+pub(super) fn misstated(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Option<Term> {
+    let (x, why) = k.context_error(st, l)?;
+    if !why.ends_with(WRONG_ENTRY) {
+        return None;
+    }
+    let at = l.iter().position(|(y, _)| *y == x)?;
+    let c::LogicalTy::Defined { r#type, value } = &l[at].1 else {
+        return None;
+    };
+    let c::LogicalTy::Ty { r#type } = **r#type else {
+        return None;
+    };
+    let names: Vec<String> = l[..at].iter().map(|(y, _)| y.clone()).collect();
+    let lower = |t| c::kernel::lower_under(st, &names, t).ok().map(Box::new);
+    Some(Term::LetE {
+        r#type: lower(r#type)?,
+        value: lower(*value)?,
+        body: Box::new(Term::Bound { index: 0 }),
+    })
+}
+
+/// A term before its holes are filled, to compare with what it became
+/// ([`Pattern::fits`]).
+pub(super) struct Pattern(Term);
+
+impl Pattern {
+    const ANY: &str = "$any";
+
+    /// `None` for a form the proof checker does not represent.
+    pub fn new(t: &c::TmTree) -> Option<Pattern> {
+        let any = || c::tree::c(Pattern::ANY, &[]);
+        let holes: Vec<_> = t.holes().into_iter().map(|(id, _)| (id, any())).collect();
+        // a generic binder is a name here, and abstracted in the definition
+        let names = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        t.any_var(&|x| {
+            names.borrow_mut().insert(x.to_string());
+            false
+        });
+        let names: Vec<_> = names.into_inner().into_iter().map(|x| (x, any())).collect();
+        c::tree::lower_closed(&t.fill(&holes).subst(&names))
+            .ok()
+            .map(Pattern)
+    }
+
+    /// Whether `t` is the pattern with its holes filled.
+    pub fn fits(&self, t: &Term) -> bool {
+        fn go(p: &Term, t: &Term) -> bool {
+            let any = |p: &Term| matches!(p, Term::Constant { name, .. } if name == Pattern::ANY);
+            match (p, t) {
+                _ if any(p) => true,
+                (Term::LetE { value, .. }, _) if any(value) => true,
+                (Term::App { r#fn: f, arg: a }, Term::App { r#fn: g, arg: b })
+                | (Term::Lam { domain: f, body: a }, Term::Lam { domain: g, body: b })
+                | (Term::Pi { domain: f, body: a }, Term::Pi { domain: g, body: b }) => {
+                    go(f, g) && go(a, b)
+                }
+                (
+                    Term::LetE {
+                        r#type: a,
+                        value: v,
+                        body: e,
+                    },
+                    Term::LetE {
+                        r#type: b,
+                        value: w,
+                        body: f,
+                    },
+                ) => go(a, b) && go(v, w) && go(e, f),
+                _ => p == t,
+            }
+        }
+        go(&self.0, t)
     }
 }
 
