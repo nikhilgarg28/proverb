@@ -1971,7 +1971,7 @@ impl Fx<'_, '_> {
         let args = self.args(&sig.params, args)?;
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
-        // `via`, `via_mut` (RFC 0082 `ptr.via`): the place is at the pointer.
+        // `via`, `via_mut` (RFC 0107 `ptr.borrow`): the place is at the pointer.
         let v = if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {

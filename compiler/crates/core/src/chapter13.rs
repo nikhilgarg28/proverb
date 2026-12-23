@@ -1162,10 +1162,10 @@ pub enum OpMode {
 /// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
 ///   `T`s to `b`;
 /// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.borrow`).
 ///
-/// Core checks the runtime shape. In a program with the foundation place
-/// traits it also checks the indexed via contracts and implementation laws.
+/// Core checks the runtime shape only. The contract is `foundation`'s
+/// declaration's, which the Lean machine model justifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MemOp {

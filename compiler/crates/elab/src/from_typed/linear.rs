@@ -716,7 +716,9 @@ impl Marked<'_> {
         if !st.info(t.0).has_var() || self.seen.insert(t, ()).is_some() {
             return;
         }
-        if let View::Var { x } = st.tm_view(t)
+        // a case analysis also has the shape of its type among its parts
+        if c::terms::is_tm(st, t.0)
+            && let View::Var { x } = st.tm_view(t)
             && let Some(&i) = self.ids.get(&x)
         {
             self.used[i] = true;
@@ -2032,6 +2034,39 @@ mod tests {
         );
         let (last, expected) = (id(st, &row(4)), id(st, &expected));
         assert_eq!(p.close(st, last), Some(expected));
+    }
+
+    #[test]
+    fn a_row_named_in_a_case_analysis_or_its_shape_is_marked() {
+        let st = &mut c::new_store();
+        let names = ["scrutinee", "shape", "arm"];
+        let ids = (names.iter().enumerate())
+            .map(|(i, x)| (st.sym(x), i))
+            .collect();
+        let shape = c::ShapeTree::Enum {
+            name: "E".into(),
+            variants: vec![(
+                "E::A".into(),
+                c::ShapeTree::Scalar {
+                    r#type: Box::new(var("shape")),
+                },
+            )],
+        };
+        let t = c::TmTree::Cases {
+            s: shape,
+            t: Box::new(var("scrutinee")),
+            r: Box::new(lam(nat_ty(), nat_ty())),
+            u: 1,
+            arms: vec![var("arm")],
+        };
+        let t = id(st, &t);
+        let mut marked = super::Marked {
+            ids: &ids,
+            used: vec![false; 3],
+            seen: Default::default(),
+        };
+        marked.mark(st, t);
+        assert_eq!(marked.used, [true; 3]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 /-
-Access through a claim (RFC 0082 `ptr.via`): a claim ties a Corp's stake to
+Access through a claim (RFC 0107 `ptr.borrow`): a claim ties a Corp's stake to
 a state the library chooses. `foundation::corp` declares one shared and one
 exclusive borrow. These theorems are what makes their contracts true.
 -/
