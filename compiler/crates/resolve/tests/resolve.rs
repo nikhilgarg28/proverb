@@ -636,3 +636,70 @@ fn only_production_modules_are_embedded() {
             .collect()
     );
 }
+
+#[test]
+fn organized_imports_beside_the_library_match_clean_resolution() {
+    use proverb_resolve::{
+        StdPrefix, organization::read_embedded_script, organized_foundation, organized_standard,
+        resolve_organized, resolve_organized_beside,
+    };
+    let target = proverb_target::Target::host();
+    let prefix = StdPrefix::organized(target, 1);
+    let (_, library) = prefix.resolved().import_work();
+    assert!(library > 0);
+    for (name, leaves, source) in [
+        ("ok", 1, "use std::option::Option; fn f(x: Option<bool>) {}"),
+        (
+            "ok",
+            2,
+            "use opt::Option; use std::option as opt; fn f(x: Option<bool>) {}",
+        ),
+        ("missing", 1, "use std::option::Absent; fn f(x: Absent) {}"),
+        (
+            "clash",
+            2,
+            "use std::option::Option; use std::option::Option;",
+        ),
+    ] {
+        let client = read_embedded_script("example", source, &Default::default()).unwrap();
+        let crates = [
+            organized_foundation(),
+            organized_standard(target),
+            client.clone(),
+        ];
+        let whole = resolve_organized(
+            crates.iter().map(|c| c.source.clone()).collect(),
+            crates.iter().flat_map(|c| c.parsed.clone()).collect(),
+            crates
+                .into_iter()
+                .flat_map(|c| c.modules)
+                .map(Some)
+                .collect(),
+            vec![],
+            1,
+        );
+        let beside = resolve_organized_beside(
+            &prefix,
+            vec![client.source],
+            client.parsed,
+            client.modules.into_iter().map(Some).collect(),
+            vec![],
+            1,
+        );
+        assert_eq!(
+            whole.files.last().unwrap().diags.is_empty(),
+            name == "ok",
+            "{name}: {}",
+            whole.render()
+        );
+        assert_eq!(whole.import_work(), (0, library + leaves));
+        assert_eq!(beside.import_work(), (library, leaves));
+        for (i, (clean, reused)) in whole.files.iter().zip(&beside.files).enumerate() {
+            assert_eq!(clean.uses.len(), reused.uses.len(), "{name}, file {i}");
+        }
+        assert!(
+            written(&whole) == written(&beside),
+            "{name}: different resolutions"
+        );
+    }
+}

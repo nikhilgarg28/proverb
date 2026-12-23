@@ -293,13 +293,15 @@ pub fn expand_expressions(
         body_parent: None,
         directory: Default::default(),
         offsets: None,
-        elems: elems.into(),
+        elems: std::sync::Arc::new(crate::tree::Elements::Live(elems)),
     };
     if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
         return false;
     }
-    for (at, _) in parsed.ordinals.iter_mut().flatten() {
-        *at = translate(*at);
+    if let Some(ordinals) = &mut parsed.ordinals {
+        for (at, _) in std::sync::Arc::make_mut(ordinals) {
+            *at = translate(*at);
+        }
     }
     remap(&indices, &translate);
     parsed.tree = tree;

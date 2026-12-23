@@ -1042,3 +1042,111 @@ fn sparse_edits_replay_proofs_only_for_unchanged_bodies() {
         }
     }
 }
+
+#[test]
+fn client_types_precede_checked_definitions_and_recheck_generated_names() {
+    use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Term};
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    };
+    let mut base = c::Program::default();
+    for name in ["Alias", "Color.rec", "Color.red"] {
+        base.definitions.push(Definition {
+            name: name.into(),
+            r#type: Term::Sort { level: 1 },
+            value: constant("Bool"),
+            opaque_body: false,
+        });
+    }
+    let mut st = c::new_store();
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let sealed = std::sync::Arc::new(st);
+    for (name, early) in [("Paint", true), ("Color", false), ("Paint", false)] {
+        let mut st = Store::over_sealed(sealed.clone());
+        let mut p = base.clone();
+        p.inductives.push(Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: format!("{name}.red"),
+                r#type: Term::Pi {
+                    domain: Box::new(constant(if early { "Alias" } else { "Bool" })),
+                    body: Box::new(constant(name)),
+                },
+            }],
+        });
+        let clean = c::check::check_program(&mut st, &p);
+        let cached = c::check::check_program_over(&mut st, &p, None, &library).map(|_| ());
+        assert_eq!(cached.is_ok(), !early && name == "Paint", "{cached:?}");
+        if name == "Color" {
+            assert_eq!(cached.as_ref().unwrap_err().decl, "Color.rec");
+        }
+        assert_eq!(cached, clean);
+    }
+}
+
+#[test]
+fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
+    use proverb_core::proof_kernel::{Inductive, Term};
+
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/primitive-operations-a-proved-addition-called-with-a-proof-over-its-operands.accept.json"
+    )).unwrap();
+    let mut st = c::new_store();
+    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let parent = std::sync::Arc::new(st);
+    let mut client = c::Program::default();
+    client.inductives.push(Inductive {
+        name: "ClientOnly".into(),
+        params: 0,
+        r#type: Term::Sort { level: 1 },
+        ctors: vec![],
+    });
+    let mut other = client.clone();
+    other.inductives.make_mut()[0].name = "Different".into();
+    let mut client = client.after(&base);
+    client.inductives.share_clients();
+    let mut other = other.after(&base);
+    other.inductives.share_clients();
+    let work = |p: &c::Program| {
+        let mut st = Store::over_sealed(parent.clone());
+        let mut session = c::check::FillingSession::new(Intro, Some(&library));
+        session.check_and_fill(&mut st, &mut p.clone(), 1).unwrap();
+        session.admission_work().primitive_reuse
+    };
+    let (hits, checked) = work(&client);
+    assert_eq!(hits, 0);
+    assert!(checked > 0);
+    assert_eq!(work(&client), (checked, 0));
+    assert_eq!(work(&other), (0, checked));
+    let mut sibling = Store::over_sealed(parent);
+    let compare = |p: &c::Program, st: &mut Store| {
+        let fresh = c::check::check_program(st, p).unwrap_err();
+        let reused = c::check::check_program_over(st, p, None, &library).unwrap_err();
+        assert_eq!(reused, fresh);
+        assert_eq!(reused.rule.id(), "core.check.prim");
+    };
+    let mut wrong = client.clone();
+    let mut sig = base
+        .fns
+        .iter()
+        .find(|(name, _)| name == "op")
+        .unwrap()
+        .1
+        .clone();
+    sig.needs[0].ty = c::LogicalTy::Ty {
+        r#type: c::terms::mk::c(&mut sibling, "True", &[]),
+    };
+    wrong.fns.push(("wrong".into(), sig));
+    compare(&wrong, &mut sibling);
+    let mut defined = client;
+    defined.bodies.push(("op".into(), base.bodies[0].1.clone()));
+    compare(&defined, &mut sibling);
+}

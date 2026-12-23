@@ -137,8 +137,8 @@ pub struct Loaded {
 /// Source locations, test registration and artifact context remain
 /// available while checking mutates the program and its term store.
 pub struct Metadata {
-    /// Source declarations with a pending body, keyed by Core path.
-    pub pending_std: std::collections::HashMap<String, (usize, Span)>,
+    pub restored_declarations: Option<usize>,
+    pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub declarations: std::sync::Arc<DeclarationIndex>,
     pub tests: Vec<crate::testing::Test>,
@@ -146,6 +146,54 @@ pub struct Metadata {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
+/// Only a missing runtime binding needs a pending declaration's span.
+/// Live sessions already retain the resolution snapshot. One-shot builds
+/// instead release the tables before codegen and keep just the locations.
+#[derive(Default)]
+enum PendingStd {
+    #[default]
+    None,
+    Owned(std::collections::HashMap<String, (usize, Span)>),
+    Live(
+        std::sync::Arc<proverb_resolve::Resolved>,
+        std::sync::Arc<proverb_types::items::Sigs>,
+    ),
+}
+
+fn pending_declarations<'a>(
+    resolved: &'a proverb_resolve::Resolved,
+    sigs: &'a proverb_types::items::Sigs,
+) -> impl Iterator<Item = (String, (usize, Span))> + 'a {
+    sigs.fns.iter().enumerate().filter_map(move |(i, f)| {
+        let file = resolved.world.file(f.file);
+        (resolved.world.in_std(file.module)
+            && file
+                .parsed
+                .tree
+                .node(f.node)
+                .child(proverb_syntax::Kind::Block)
+                .is_some_and(proverb_resolve::to_come))
+        .then(|| {
+            (
+                proverb_types::typed_out::fn_path(resolved, sigs, proverb_types::FnId(i as u32)),
+                (f.file.0 as usize, f.name_span),
+            )
+        })
+    })
+}
+
+impl Metadata {
+    pub(super) fn pending_location(&self, path: &str) -> Option<(usize, Span)> {
+        match &self.pending_std {
+            PendingStd::None => None,
+            PendingStd::Owned(index) => index.get(path).copied(),
+            PendingStd::Live(resolved, sigs) => pending_declarations(resolved, sigs)
+                .filter_map(|(name, location)| (name == path).then_some(location))
+                .last(),
+        }
+    }
+}
+
 impl From<proverb_elab::diagnostics::Failure> for Failure {
     fn from(error: proverb_elab::diagnostics::Failure) -> Self {
         Failure::new(error.code, error.message, error.help)
@@ -181,14 +229,45 @@ impl Metadata {
     }
 }
 
+// The test frontend can finish before production verification. Only its
+// coordinator renders diagnostics. Keep them private until production accepts.
+#[derive(Default)]
+pub(super) struct Diagnostics(Vec<(bool, String)>);
+thread_local! {
+    static PENDING: std::cell::RefCell<Option<Diagnostics>> = const { std::cell::RefCell::new(None) };
+}
+impl Diagnostics {
+    pub(super) fn collect<T>(f: impl FnOnce() -> T) -> (T, Self) {
+        assert!(PENDING.replace(Some(Self::default())).is_none());
+        (f(), PENDING.take().unwrap())
+    }
+    pub(super) fn publish(self) {
+        for (json, message) in self.0 {
+            emit(json, message);
+        }
+    }
+}
+
+pub(super) fn emit(json: bool, message: String) {
+    PENDING.with_borrow_mut(|pending| {
+        if let Some(lines) = pending {
+            lines.0.push((json, message));
+        } else if json {
+            println!("{message}");
+        } else {
+            eprintln!("{message}");
+        }
+    });
+}
+
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
     let source = file
         .text
         .diagnostic_source(&file.path, file.expansion.as_ref());
     if json {
-        println!("{}", proverb_syntax::render_json(&source, d));
+        emit(true, proverb_syntax::render_json(&source, d));
     } else {
-        eprintln!("{}", proverb_syntax::render_text(&source, d));
+        emit(false, proverb_syntax::render_text(&source, d));
     }
 }
 pub(crate) fn report_source(
@@ -200,9 +279,9 @@ pub(crate) fn report_source(
     let f = &resolved.world.files[file];
     let source = f.source();
     if json {
-        println!("{}", proverb_syntax::render_json(&source, d));
+        emit(true, proverb_syntax::render_json(&source, d));
     } else {
-        eprintln!("{}", proverb_syntax::render_text(&source, d));
+        emit(false, proverb_syntax::render_text(&source, d));
     }
 }
 /// Declaration-only products. Body checking and erasure still receive
@@ -215,12 +294,10 @@ struct PackageInterface {
     foreign: proverb_erase::chapter13::Foreign,
     main: Option<String>,
     start: Option<String>,
-    pending_std: std::collections::HashMap<String, (usize, Span)>,
 }
 
 struct InterfaceRevision {
     target: proverb_target::Target,
-    executable: bool,
     version: proverb_types::ExportVersion,
     interface: PackageInterface,
 }
@@ -229,7 +306,6 @@ fn package_interface(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
     options: &Options,
-    executable: bool,
 ) -> Result<PackageInterface> {
     let unbound_import = referenced_import(resolved);
     let (headers, errors) = proverb_c_headers::probes(resolved, &checked.sigs, options.target.c);
@@ -249,29 +325,6 @@ fn package_interface(
         .lang_item("start")
         .and_then(|item| checked.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
-    // Keep pending declarations separate from trusted bindings. Only
-    // executable preparation knows which instances need a runtime body.
-    let mut pending_std = std::collections::HashMap::new();
-    if executable {
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
-            let file = resolved.world.file(f.file);
-            if resolved.world.in_std(file.module)
-                && file
-                    .parsed
-                    .tree
-                    .node(f.node)
-                    .child(proverb_syntax::Kind::Block)
-                    .is_some_and(proverb_resolve::to_come)
-            {
-                let name = proverb_types::typed_out::fn_path(
-                    resolved,
-                    &checked.sigs,
-                    proverb_types::FnId(i as u32),
-                );
-                pending_std.insert(name, (f.file.0 as usize, f.name_span));
-            }
-        }
-    }
     Ok(PackageInterface {
         unbound_import,
         headers,
@@ -279,7 +332,6 @@ fn package_interface(
         foreign,
         main,
         start,
-        pending_std,
     })
 }
 
@@ -429,7 +481,28 @@ pub struct PackageInput<'a> {
     pub root: usize,
 }
 
+// A small restored dependency closure has only a handful of jobs per
+// pass. Stay on the current lane instead of spawning a new pool for
+// each pass. This does not change package concurrency or runner jobs.
+pub(crate) fn projection_threads(requested: usize, restored: Option<usize>) -> usize {
+    if matches!(restored, Some(0..=8)) {
+        1
+    } else {
+        requested
+    }
+}
+
+#[test]
+fn only_small_projections_collapse_pass_pools() {
+    for requested in [0, 1, 2, 16] {
+        assert_eq!(projection_threads(requested, None), requested);
+        assert_eq!(projection_threads(requested, Some(8)), 1);
+        assert_eq!(projection_threads(requested, Some(9)), requested);
+    }
+}
+
 struct ManifestSources {
+    restored_declarations: Option<usize>,
     sources: Vec<proverb_resolve::PackageSource>,
     parsed: Vec<proverb_syntax::Parsed>,
     organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
@@ -438,16 +511,18 @@ struct ManifestSources {
 }
 
 /// Raw parses have no target configuration, ordinals or generated wrappers.
+/// During a pinned edit the test frontend consults the source archive while
+/// production publishes its base. Never hold this lock across a worker join.
 /// Keep only the most recent text per path visited in the current request.
 #[derive(Default, Clone)]
-pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
+pub(super) struct ModuleParses(std::sync::Arc<std::sync::Mutex<ModuleInputs>>);
 #[derive(Default)]
 struct ModuleInputs {
     archives: Vec<(
         std::sync::Arc<crate::restart::archive::Archive>,
         Vec<proverb_syntax::SourceText>,
     )>,
-    pinned: Option<std::rc::Rc<SourceEdit>>,
+    pinned: Option<std::sync::Arc<SourceEdit>>,
     base: Option<String>,
     modules: std::collections::BTreeMap<PathBuf, RawModule>,
     // Set only for the current request. The next plain run reloads disk.
@@ -473,15 +548,15 @@ struct RawModule {
 }
 impl ModuleParses {
     pub(super) fn measure(&self, timings: &mut Timings) {
-        for (archive, sources) in self.0.borrow_mut().archives.drain(..) {
+        for (archive, sources) in self.0.lock().unwrap().archives.drain(..) {
             timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
         }
     }
     pub(super) fn pinned(&self) -> bool {
-        self.0.borrow().pinned.is_some()
+        self.0.lock().unwrap().pinned.is_some()
     }
     pub(super) fn published(&self, id: Option<String>, test: bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         if !test || state.base == id {
             state.base = id;
         } else {
@@ -489,17 +564,17 @@ impl ModuleParses {
         }
     }
     pub(super) fn snapshot(&self) -> Option<String> {
-        self.0.borrow().base.clone()
+        self.0.lock().unwrap().base.clone()
     }
     pub(super) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
         let path = edit.path.canonicalize().ok()?;
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         if let Some(id) = &edit.snapshot {
             if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
                 return None;
             }
             edit.path = path;
-            state.pinned = Some(std::rc::Rc::new(edit));
+            state.pinned = Some(std::sync::Arc::new(edit));
             return Some(());
         }
         let old = state.modules.get(&path)?;
@@ -520,7 +595,7 @@ impl ModuleParses {
     }
 
     fn source(&self, file: &Path) -> std::io::Result<proverb_syntax::SourceText> {
-        let state = self.0.borrow();
+        let state = self.0.lock().unwrap();
         if let Some((path, text)) = &state.edit
             && file == path
         {
@@ -535,7 +610,7 @@ impl ModuleParses {
     }
 
     pub(super) fn finish(&self, discard: bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         state.edit = None;
         state.base = None;
         state.pinned = None;
@@ -550,7 +625,7 @@ impl ModuleParses {
         text: &proverb_syntax::SourceText,
         splices: &mut usize,
     ) -> (proverb_syntax::Parsed, bool) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.0.lock().unwrap();
         let modules = &mut state.modules;
         let mut old = modules.get_mut(file).filter(|m| !m.partial);
         if let Some(previous) = &mut old
@@ -739,8 +814,10 @@ fn read_manifest_sources(
     protected.extend(inputs.iter().cloned());
     let pinned = live
         .as_ref()
-        .and_then(|s| s.modules.0.borrow().pinned.clone());
+        .and_then(|s| s.modules.0.lock().unwrap().pinned.clone());
+    let mut restored_declarations = None;
     let mut projections = 0;
+    let mut external = (0, 0);
     if let Some(state) = &mut live {
         state.roots.resize_with(graph.units.len(), Default::default);
     }
@@ -774,12 +851,19 @@ fn read_manifest_sources(
                     && root.as_ref().is_none_or(|r| r.metadata.is_none())
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
+        let sibling = raw.as_ref().and_then(|r| {
+            r.0.lock()
+                .unwrap()
+                .archives
+                .first()
+                .map(|(archive, _)| archive.clone())
+        });
         let mut work = None;
         let mut builder = crate::restart::Builder::default();
         let mut crate_input = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
-                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()),sibling.as_ref())
                     && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
                         if !path.starts_with(dir) {
                             return None;
@@ -816,9 +900,9 @@ fn read_manifest_sources(
                     if let Ok(input) = projected
                         && input.modules.len() == slice.files.len()
                     {
-                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.available,slice.decoded));
+                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.name_probes,slice.available,slice.decoded));
                         if let Some(raw) = &raw {
-                            let mut state = raw.0.borrow_mut();
+                            let mut state = raw.0.lock().unwrap();
                             if pinned.is_some() {
                                 state.archives.push((record,slice.files.values().map(|(t,_)|t.clone()).collect()));
                             }
@@ -875,14 +959,18 @@ fn read_manifest_sources(
                     } else {
                         &mut state.projection
                     };
-                    projection.read_with(
+                    let input = projection.read_with(
                         dir,
                         &selected.root,
                         &selected.name,
                         &selected.configuration,
                         |path| raw.as_ref().unwrap().source(path),
                         parse,
-                    )
+                    );
+                    let (hits, misses) = projection.external_work();
+                    external.0 += hits;
+                    external.1 += misses;
+                    input
                 } else {
                     proverb_resolve::organization::read_crate_with_parser(
                         dir,
@@ -894,11 +982,17 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
-        if let Some((omitted, restored, record, lookups, available, decoded)) = work {
+        if let Some((omitted, restored, record, lookups, name_probes, available, decoded)) = work {
+            if let Some((_, cache)) = restart {
+                cache.project_library = record.closed_library;
+                if root.is_some() {
+                    restored_declarations = Some(restored);
+                }
+            }
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
             && builder.0.len() == crate_input.modules.len()
         {
@@ -944,6 +1038,7 @@ fn read_manifest_sources(
             projections,
             graph.units.len() - projections,
         );
+        timings.reuse("external-projections", external.0, external.1);
         timings.reuse("module-revisions", parse_reused, splices);
     }
     timings.reuse("parse-files", parse_reused, parse_recomputed);
@@ -953,6 +1048,7 @@ fn read_manifest_sources(
 
     protected.extend(inputs.iter().cloned());
     Ok(ManifestSources {
+        restored_declarations,
         sources,
         parsed,
         organization,
@@ -1231,7 +1327,7 @@ pub struct FrontendSession {
         std::sync::Arc<DeclarationIndex>,
     )>,
     resolution: proverb_resolve::ResolutionSession,
-    growth: proverb_core::generics::chapter13::GrowthSession,
+    growth: Option<proverb_core::generics::chapter13::GrowthSession>,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
@@ -1267,6 +1363,7 @@ pub fn load_in(
         return Ok(Loaded {
             core,
             metadata: Metadata {
+                restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
                 declarations: Default::default(),
@@ -1279,6 +1376,8 @@ pub fn load_in(
     }
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut cache = None;
+    let mut restored_declarations = None;
+    let mut pass_threads = options.threads;
     let mut frontend_key = None;
     let mut cacheable_sources = false;
     let mut independent = None;
@@ -1305,6 +1404,7 @@ pub fn load_in(
             parsed,
             organization,
             inputs,
+            restored_declarations: restored,
             report_wrappers: wrappers,
         } = read_manifest_sources(
             // Consumers requiring full output (including core dumps)
@@ -1321,6 +1421,8 @@ pub fn load_in(
             timings,
             protected,
         )?;
+        restored_declarations = restored;
+        pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
         cacheable_sources =
             cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty());
@@ -1382,7 +1484,7 @@ pub fn load_in(
                         inputs.parsed,
                         inputs.organization,
                         inputs.edges,
-                        options.threads,
+                        pass_threads,
                     )
                 });
                 timings.reuse(
@@ -1446,7 +1548,7 @@ pub fn load_in(
             let (checked, reuse) = proverb_types::check_for_export(
                 prefix,
                 &resolved,
-                options.threads,
+                pass_threads,
                 options.target,
                 cache,
             );
@@ -1486,7 +1588,7 @@ pub fn load_in(
             stream,
             prefix,
             &resolved,
-            options.threads,
+            pass_threads,
             options.target,
             cache,
         )
@@ -1498,7 +1600,7 @@ pub fn load_in(
             }
             let (checked, reuse) = proverb_types::check_with_cache(
                 &resolved,
-                options.threads,
+                pass_threads,
                 options.target,
                 cache,
                 options.verify_incremental,
@@ -1540,6 +1642,12 @@ pub fn load_in(
             reuse.signatures.recomputed,
         );
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
+        if options.timings {
+            let (shared, local) = checked.sigs.identities.item_counts();
+            timings.stages.push(serde_json::json!({
+                "stage": "identity-items", "ms": 0.0, "shared": shared, "local": local
+            }));
+        }
         if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
@@ -1556,10 +1664,8 @@ pub fn load_in(
     } else {
         timings.measure("typecheck", || match &prefix {
             Some(prefix) => export(&prefix.types, None).0,
-            None => {
-                proverb_types::check_for_target(&resolved, options.threads, true, options.target)
-                    .into()
-            }
+            None => proverb_types::check_for_target(&resolved, pass_threads, true, options.target)
+                .into(),
         })
     };
     if checked.exported_functions() != 0 {
@@ -1597,13 +1703,13 @@ pub fn load_in(
         c.pending_components = None;
     }
     if !warnings.is_empty() && !options.json {
-        eprintln!("{}", crate::warning_count(warnings.len()));
+        emit(false, crate::warning_count(warnings.len()));
     }
     if checked.errors() > 0 {
         return Err(Failure::reported());
     }
     if options.deny_warnings && !warnings.is_empty() {
-        eprintln!("{}", crate::denied_warnings(warnings.len()));
+        emit(false, crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
     if let Some(c) = &mut cache
@@ -1683,13 +1789,21 @@ pub fn load_in(
         vec![]
     };
     let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
+    let pending_std = if !executable {
+        PendingStd::None
+    } else if session.is_some() {
+        PendingStd::Live(resolved.clone(), checked.sigs.clone())
+    } else {
+        PendingStd::Owned(timings.measure("pending-declarations", || {
+            pending_declarations(&resolved, &checked.sigs).collect()
+        }))
+    };
     let interface_slot = session.as_mut().map(|(_, state)| &mut state.interface);
     let previous = interface_slot
         .as_deref()
         .and_then(Option::as_ref)
         .filter(|old| {
             old.target == options.target
-                && old.executable == executable
                 && !options.verify_incremental
                 && (checked.retains_positions(&old.version)
                     || (old.interface.unbound_import.is_none()
@@ -1703,7 +1817,7 @@ pub fn load_in(
         old.interface.clone()
     } else {
         timings.measure("package-interface", || {
-            package_interface(&resolved, &checked, options, executable)
+            package_interface(&resolved, &checked, options)
         })?
     };
     if let Some(slot) = interface_slot {
@@ -1717,7 +1831,6 @@ pub fn load_in(
         *slot = interface.headers.is_empty().then(|| InterfaceRevision {
             version: checked.export_version(),
             target: options.target,
-            executable,
             interface: interface.clone(),
         });
     }
@@ -1728,7 +1841,6 @@ pub fn load_in(
         foreign,
         main,
         start,
-        pending_std,
     } = interface;
     let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
@@ -1744,7 +1856,11 @@ pub fn load_in(
         Some((_, s)) => (
             &mut s.terms,
             Some(&mut s.elaboration),
-            Some(&mut s.growth),
+            Some(s.growth.get_or_insert_with(|| {
+                library
+                    .as_ref()
+                    .map_or_else(Default::default, |l| l.growth_session())
+            })),
             Some(&mut s.declarations),
         ),
         None => (&mut fresh, None, None, None),
@@ -1782,7 +1898,7 @@ pub fn load_in(
             &library.env,
             &library.program,
             proverb_work::Schedule {
-                threads: options.threads,
+                threads: pass_threads,
                 requests: requests.as_ref(),
             },
             replay.as_deref_mut(),
@@ -1957,6 +2073,7 @@ pub fn load_in(
             },
         },
         metadata: Metadata {
+            restored_declarations,
             pending_std,
             files: source_files(resolved),
             declarations,

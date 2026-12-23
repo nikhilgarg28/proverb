@@ -679,6 +679,18 @@ recursively. Opening the root allocates no per-page state for unopened
 branches. Each lookup verifies the length and digest of the branches
 it loads. A checksum binds the ordered root hashes and source revision
 ID to the configuration key.
+
+The v7 layout places variable-length dependency edges after the name
+index and source text. Changing the number of test edges leaves those
+tables at the same offsets. Older archives require a new complete run.
+On an explicit edit each target opens its own root and branches. A test
+lookup can borrow a production leaf at the same slot only if it is
+already resident and its verified digest and length match the test
+directory. The lookup never loads a production branch or leaf on behalf
+of the test target. Each borrowed leaf retains its own storage reference.
+The sibling link is weak so retaining a diagnostic does not keep the
+other archive alive.
+
 Readers verify requested page contents. Missing data on an ordinary run
 causes a cache miss. A plain disk run reads the current source bytes,
 compares aligned ranges against the recorded page hashes and fetches
@@ -990,3 +1002,17 @@ The command uses the usual test harness and accepts `--release`.
 Package selection, custom configuration, features and live sessions
 are unavailable for this target. Build and check retain `--std DIR`
 for selecting a replacement library.
+### Library roots in a saved test revision
+
+Version 8 of the checked component index binds one closure flag to the
+checksummed directory of each target. Only a complete live link followed
+by successful interface verification can publish positive evidence.
+The test session consumes it only after validating the corresponding
+body projection. Compiler image, target, package configuration, consumer,
+release policy and backend participate in the key. Sibling targets may
+share immutable source pages but never inherit the other's flag.
+
+When erasure validates the library prefix and extension again, it can
+omit disconnected library roots. Otherwise it collects every root.
+Complete outputs and incremental verification continue to use the full
+path. A projected request cannot publish a new base from a partial graph.

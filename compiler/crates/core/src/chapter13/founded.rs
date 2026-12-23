@@ -6,60 +6,86 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
-use super::kernel::ty_params_of;
 use crate::chapter13::{Program, Ty};
 
 type Chk<T> = Result<T, CoreError>;
 
-/// Each name and type parameter written in a type, each occurrence
-/// counted; logical types count nothing.
-fn size(t: &Ty) -> usize {
-    match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
-            1 + ts.iter().map(size).sum::<usize>()
+/// Count type nodes and parameter occurrences in one walk. Parameter names
+/// are borrowed and repeated once per occurrence. Logical types weigh zero.
+#[derive(Clone, Default)]
+struct Measure<'a> {
+    size: usize,
+    params: Vec<&'a str>,
+    associated: bool,
+}
+
+impl<'a> Measure<'a> {
+    fn add(&mut self, t: &'a Ty) {
+        if matches!(t, Ty::Logical { .. }) {
+            return;
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            1 + size(ret) + params.iter().map(size).sum::<usize>()
+        self.size += 1;
+        match t {
+            Ty::Param { name } => self.params.push(name),
+            Ty::Assoc { .. } => self.associated = true,
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+                self.add(t)
+            }
+            Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
+                self.extend(ts);
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                self.add(ret);
+                self.extend(params);
+            }
+            _ => {}
         }
-        Ty::Logical { .. } => 0,
-        _ => 1,
+    }
+
+    fn extend(&mut self, ts: &'a [Ty]) {
+        for t in ts {
+            self.add(t);
+        }
+    }
+
+    fn parameters_in(&self, other: &Self) -> bool {
+        self.params.iter().all(|a| other.params.contains(a))
+    }
+
+    fn no_more_than(&self, other: &Self) -> bool {
+        let occ = |ps: &[&str], a: &str| ps.iter().filter(|p| **p == a).count();
+        self.size <= other.size
+            && self
+                .params
+                .iter()
+                .all(|a| occ(&self.params, a) <= occ(&other.params, a))
     }
 }
 
-fn params(ts: &[Ty]) -> Vec<String> {
-    let mut out = vec![];
-    ts.iter().for_each(|t| ty_params_of(t, &mut out));
-    out
+/// Compare receivers first. Only a tie in size requires comparing
+/// the complete goals. Both comparisons count parameter multiplicity.
+struct Goal<'a> {
+    receiver: Measure<'a>,
+    full: Measure<'a>,
 }
 
-/// `goal` is smaller (`strict`) or not larger than `head`.
-fn sized_below(strict: bool, goal: &[Ty], head: &[Ty]) -> bool {
-    let (g, h): (usize, usize) = (goal.iter().map(size).sum(), head.iter().map(size).sum());
-    let (gp, hp) = (params(goal), params(head));
-    let occ = |ps: &[String], a: &str| ps.iter().filter(|p| *p == a).count();
-    (if strict { g < h } else { g <= h }) && gp.iter().all(|a| occ(&gp, a) <= occ(&hp, a))
-}
+impl<'a> Goal<'a> {
+    fn new(t: &'a Ty, args: &'a [Ty]) -> Self {
+        let mut receiver = Measure::default();
+        receiver.add(t);
+        Self::with_receiver(receiver, args)
+    }
 
-/// `X, B..` is below `H, A..`: `X` smaller than `H`, or not larger and the
-/// whole goal smaller.
-fn below(goal: &[Ty], head: &[Ty]) -> bool {
-    let (Some(x), Some(h)) = (goal.first(), head.first()) else {
-        return false;
-    };
-    let (x, h) = (std::slice::from_ref(x), std::slice::from_ref(h));
-    sized_below(true, x, h) || (sized_below(false, x, h) && sized_below(true, goal, head))
-}
+    fn with_receiver(receiver: Measure<'a>, args: &'a [Ty]) -> Self {
+        let mut full = receiver.clone();
+        full.extend(args);
+        Self { receiver, full }
+    }
 
-fn names_assoc(t: &Ty) -> bool {
-    match t {
-        Ty::Assoc { .. } => true,
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            names_assoc(ret) || params.iter().any(names_assoc)
-        }
-        _ => false,
+    fn below(&self, head: &Self) -> bool {
+        self.receiver.no_more_than(&head.receiver)
+            && (self.receiver.size < head.receiver.size
+                || (self.full.size < head.full.size && self.full.no_more_than(&head.full)))
     }
 }
 
@@ -84,7 +110,13 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
 /// implementation.
 pub fn founded_ok(p: &Program) -> Chk<()> {
-    for i in &p.impls {
+    check_impls(p.impls.iter())
+}
+
+// The only input to this judgment is the implementation itself. In
+// particular it cannot resolve associated types against later impls.
+pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a super::Impl>) -> Chk<()> {
+    for i in impls {
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
         let owner = i
@@ -98,37 +130,37 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
             )
             .or_decl(owner))
         };
-        let head: Vec<Ty> = std::iter::once(i.ty.clone())
-            .chain(i.args.iter().cloned())
-            .collect();
-        if head.iter().any(names_assoc) {
+        let head = Goal::new(&i.ty, &i.args);
+        if head.full.associated {
             return bad(
                 Rule::CheckImplFounded,
                 "its type or arguments name an associated type".into(),
             );
         }
-        let in_head = params(&head);
         for q in &i.type_params {
             for b in &q.bounds {
-                let goal: Vec<Ty> = std::iter::once(Ty::Param {
-                    name: q.name.clone(),
-                })
-                .chain(b.args.iter().cloned())
-                .collect();
+                let goal = Goal::with_receiver(
+                    Measure {
+                        size: 1,
+                        params: vec![&q.name],
+                        associated: false,
+                    },
+                    &b.args,
+                );
                 let shown = format!("{}: {}", q.name, b.r#trait);
-                if b.args.iter().any(names_assoc) {
+                if goal.full.associated {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} names an associated type"),
                     );
                 }
-                if !params(&goal).iter().all(|a| in_head.contains(a)) {
+                if !goal.full.parameters_in(&head.full) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} names a parameter not in its type or arguments"),
                     );
                 }
-                if !below(&goal, &head) {
+                if !goal.below(&head) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} is not below the implemented type"),
@@ -137,16 +169,15 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                 // a binding `N = U` names no associated type, and only
                 // parameters of the head
                 for (n, u) in &b.bindings {
-                    if names_assoc(u) {
+                    let mut binding = Measure::default();
+                    binding.add(u);
+                    if binding.associated {
                         return bad(
                             Rule::CheckImplFounded,
                             format!("the binding {n} of {shown} names an associated type"),
                         );
                     }
-                    if !params(std::slice::from_ref(u))
-                        .iter()
-                        .all(|a| in_head.contains(a))
-                    {
+                    if !binding.parameters_in(&head.full) {
                         return bad(
                             Rule::CheckImplFounded,
                             format!(
@@ -161,13 +192,14 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
             let mut goals = vec![];
             assoc_goals(t, &mut goals);
             for g in goals {
-                if g.iter().any(names_assoc) {
+                let goal = g.split_first().map(|(t, args)| Goal::new(t, args));
+                if goal.as_ref().is_some_and(|x| x.full.associated) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!("{n} names an associated type of an associated type"),
                     );
                 }
-                if !below(g, &head) {
+                if !goal.is_some_and(|x| x.below(&head)) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!(
@@ -390,6 +422,40 @@ mod tests {
     }
 
     #[test]
+    fn shared_termination_checks_preserve_prefix_and_client_errors() {
+        let good = imp(
+            wrap(param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let bad = imp(
+            assoc("Src", "Item", param("T")),
+            "Tr",
+            json!([{"name":"T","bounds":[]}]),
+            json!([]),
+        );
+        let base = program(json!({"impls":[good]}));
+        let mut extended = base.clone();
+        let invalid = program(json!({"impls":[bad]}));
+        extended.impls.push(invalid.impls[0].clone());
+        let admit = |p: &Program| {
+            super::super::kernel::LibraryKernel::admit(&mut crate::chapter13::new_store(), p)
+                .ok()
+                .unwrap()
+        };
+        let checks = admit(&base);
+        assert!(checks.founded_ok(&base).is_ok());
+        for client in [&extended, &invalid, &base] {
+            assert_eq!(checks.founded_ok(client), founded_ok(client));
+        }
+        let bad_prefix = admit(&invalid);
+        for _ in 0..2 {
+            assert_eq!(bad_prefix.founded_ok(&invalid), founded_ok(&invalid));
+        }
+    }
+
+    #[test]
     fn termination_by_form() {
         let t = param("T");
         let cases = [
@@ -458,6 +524,33 @@ mod tests {
             let p = program(json!({"impls": [i]}));
             assert_eq!(rule(founded_ok(&p)), want, "{name}");
         }
+    }
+
+    #[test]
+    fn receiver_ties_compare_the_whole_goal_with_multiplicity() {
+        let t = param("T");
+        let check = |receiver, head_arg, bound_arg| {
+            let mut i = imp(
+                receiver,
+                "Tr",
+                json!([{"name": "T", "bounds": [{"trait": "Tr", "args": [bound_arg]}]}]),
+                json!([]),
+            );
+            i["args"] = json!([head_arg]);
+            rule(founded_ok(&program(json!({"impls": [i]}))))
+        };
+        assert_eq!(check(t.clone(), wrap(t.clone()), t.clone()), "ok");
+        // Smaller, but T occurs twice in the goal and just once in the head.
+        assert_eq!(
+            check(t.clone(), wrap(param("U")), t.clone()),
+            "core.check.impl.founded"
+        );
+        assert_eq!(
+            check(t.clone(), t.clone(), t.clone()),
+            "core.check.impl.founded"
+        );
+        // A strictly smaller receiver wins even with a larger argument.
+        assert_eq!(check(wrap(t.clone()), t.clone(), wrap(wrap(t))), "ok");
     }
 
     #[test]

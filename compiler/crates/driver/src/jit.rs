@@ -206,7 +206,13 @@ impl Resources {
     }
 }
 
+/// Opt in separately: the worker sends extra data for every materialization.
+pub(super) fn trace_objects() -> bool {
+    std::env::var_os("PROVERB_JITTER_TIMINGS").is_some()
+}
+
 pub struct Runner {
+    trace: Option<jitter::Timings>,
     reused: bool,
     factory_hit: Option<bool>,
     entries: BTreeMap<String, String>,
@@ -334,14 +340,28 @@ impl Runner {
         timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
         let base = resources.base.lock().expect("Jitter base").take();
+        let trace = trace_objects().then(jitter::Timings::default);
         let (service, image, factory_hit) = runtime.block_on(async {
-            let service = Service::start(
+            let mut service = Service::start_on_host(
                 jitter::Config::default(),
                 store,
                 compiler.clone(),
                 compiler.clone(),
             )?;
-            let pool = Pool::new(service.client(), "/proc/self/exe", jobs)?;
+            if base.is_none() && crate::kv::database().and_then(|db| db.gravel()).is_some() {
+                let mut anchor = blake3::Hasher::new();
+                anchor.update(&compiler.environment);
+                // Fixed-width symbol digests of selected test bridges only.
+                for name in entries.values() {
+                    anchor.update(name.as_bytes());
+                }
+                service.preload(anchor.finalize().into());
+            }
+            let mut client = service.client();
+            if let Some(log) = &trace {
+                client = client.with_timings(log.clone());
+            }
+            let pool = Pool::new(client, "/proc/self/exe", jobs)?;
             let limits = Limits {
                 test: timeout,
                 ..Default::default()
@@ -352,6 +372,11 @@ impl Runner {
                     .prepare_revision(&pool, program, &limits, base)
                     .await
                     .map(|(image, reused, work)| {
+                        timings.stages.push(serde_json::json!({
+                            "stage":"jitter-worker", "ms":0.0, "prestarted":work.prestarted,
+                            "acquire_ns":work.acquire.as_nanos(),
+                            "orc_ns":work.orc.map(|d| d.as_nanos()),
+                        }));
                         timings.reuse("jitter-base", work.inherited, work.checked - work.inherited);
                         (image, Some(reused))
                     }),
@@ -371,6 +396,7 @@ impl Runner {
         timings.mark("jitter-image");
         *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
+            trace,
             reused: false,
             factory_hit,
             runtime,
@@ -408,8 +434,16 @@ impl Runner {
         })
     }
 
-    pub fn finish(self, resources: &Resources, timings: &mut Timings) -> Result<()> {
+    pub fn finish(mut self, resources: &Resources, timings: &mut Timings) -> Result<()> {
         let flushed = self.runtime.block_on(self.image.promotion_barrier());
+        if let Some(log) = &self.trace {
+            timings.stages.push(serde_json::json!({
+                "stage":"jitter-materializations", "ms":0.0, "events":log.take()
+            }));
+        }
+        if !self.reused {
+            self.runtime.block_on(self.service.finish_preload());
+        }
         let client = self.service.client();
         timings.reuse(
             "jitter-template",
@@ -427,6 +461,10 @@ impl Runner {
             count(&stats.native_hits),
             count(&stats.emits),
         );
+        timings.stages.push(serde_json::json!({
+            "stage":"jitter-preload","ms":0.0,"requested":count(&stats.preload_reads),
+            "hits":count(&stats.preload_hits),
+        }));
         timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
         let (qualified, fresh) = self.compiler.catalog.qualification_counts();
         let (qualified, fresh) = if self.reused {

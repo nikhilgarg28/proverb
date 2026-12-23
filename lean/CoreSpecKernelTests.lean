@@ -259,14 +259,21 @@ def main : IO UInt32 := do
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
-  -- termination by form (RFC 0044) and finite types (RFC 0045), each
-  -- check on its own: not exported, since the compiler's chapter 13
-  -- checker does not run them yet
+  -- Test termination by form (RFC 0044) and finite types (RFC 0045)
+  -- separately so subsequent program checks cannot mask their verdicts.
   let wrap (T : Ty) : Ty := .named "Wrap" [T] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
+  -- Mirrored in chapter13/founded.rs. Count occurrences when comparing
+  -- the whole goal after a receiver tie.
+  let boundCase (receiver headArg boundArg : Ty) : Program :=
+    { P with impls := [{ impl0 with ty := receiver, args := [headArg], typeParams := [{ name := "T", bounds := [{ trait := "Tr", args := [boundArg] }] }] }] }
   let formCases : List (String × Program × String) := [
+    ("receiver tie and smaller goal", boundCase tp (wrap tp) tp, "ok"),
+    ("smaller goal repeats a parameter", boundCase tp (wrap (.param "U")) tp, "core.check.impl.founded"),
+    ("equal goals", boundCase tp tp tp, "core.check.impl.founded"),
+    ("smaller receiver with larger arguments", boundCase (wrap tp) tp (wrap (wrap tp)), "ok"),
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
     ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),

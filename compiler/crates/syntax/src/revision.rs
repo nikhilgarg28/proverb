@@ -397,7 +397,7 @@ mod tests {
         let after = "fn f() { 7u32 }";
         let mut old = parse_direct_captures(before);
         assert!(reparse_module(before, &old, after).is_some());
-        old.ordinals = Some(vec![]);
+        old.ordinals = Some([].into());
         assert!(reparse_module(before, &old, after).is_none());
         let broken = "fn f() { 42u32 } fn";
         assert!(

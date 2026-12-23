@@ -17,6 +17,8 @@ mod foreign;
 mod founded;
 mod function_table;
 pub mod identity;
+mod image;
+pub use image::LibrarySignatures;
 pub mod items;
 pub mod keys;
 mod lending;
@@ -253,6 +255,7 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    sources: replay::LibrarySources,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
     merged: items::Merged,
@@ -276,12 +279,14 @@ impl TypesPrefix {
         let resolved = std.resolved();
         let mut sigs = items::collect(resolved, threads);
         sigs.target = std.target();
+        std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
         let reports = reports(&reader, &sigs, &foreign);
         TypesPrefix {
+            sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),
@@ -570,7 +575,12 @@ fn run(
     }
     let table = cache.map(|_| match saved {
         Some(saved) => saved.revisions.clone(),
-        None => std::sync::Arc::new(replay::Revisions::new(resolved, target, identities.clone())),
+        None => std::sync::Arc::new(replay::Revisions::new(
+            resolved,
+            target,
+            identities.clone(),
+            prefix.map(|p| &p.sources),
+        )),
     });
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
@@ -652,7 +662,7 @@ fn run(
                         .map(Job::Header),
                 );
             }
-            for (i, f) in sigs.fns.iter().enumerate().skip(start.fns) {
+            for (i, f) in sigs.fns.indexed_from(start.fns) {
                 if !skipped(f.file) {
                     jobs.push(Job::Function(i));
                 }
@@ -1702,8 +1712,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
 fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut checked = FastMap::default();
     let mut out = Vec::new();
-    for f in &sigs.fns {
-        if f.contract_tys.is_empty() || sigs.done(f.file) {
+    for f in sigs.pending_functions() {
+        if f.contract_tys.is_empty() {
             continue;
         }
         for entry in &f.contract_tys {
@@ -1813,10 +1823,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
             pending.extend_from_slice(next);
         }
     }
-    for f in 0..sigs.fns.len() {
-        if sigs.done(sigs.fns[f].file) {
-            continue;
-        }
+    for f in sigs.done_fns..sigs.fns.len() {
         let mut todo: Vec<_> = sigs.fns[f]
             .bounds
             .iter()
@@ -2092,7 +2099,7 @@ fn copy_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)
         .map(|a| (a.file, &a.generics))
         .chain(sigs.traits.values().map(|t| (t.file, &t.generics)))
         .chain(sigs.impls.iter().map(|i| (i.file, &i.generics)))
-        .chain(sigs.fns.iter().map(|f| (f.file, &f.generics)));
+        .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     for (file, generics) in lists {
         for g in generics {
             if g.copy && g.maybe_linear && g.decl != u32::MAX {
@@ -2291,7 +2298,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// A reference to a `Phantom` value erases with it (`erase.phantom`).
 fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for f in sigs.fns.iter().filter(|f| f.erase) {
+    for f in sigs.pending_functions().filter(|f| f.erase) {
         let runtime = |t: Ty| phantom(sigs, &f.generics, t) == Some(false);
         let mut parts: Vec<(String, Span, Ty)> = Vec::new();
         if let (Some(_), Some(t)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
@@ -2575,6 +2582,13 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         sigs.impls_of.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
     for (adt, impls) in adts {
+        // Earlier methods still matter when a client adds another one.
+        if impls
+            .iter()
+            .all(|id| sigs.done(sigs.impls[id.0 as usize].file))
+        {
+            continue;
+        }
         let module = world.item(*adt).module;
         let mut seen: Vec<&items::FnSig> = Vec::new();
         for imp in impls {
@@ -2648,7 +2662,7 @@ fn declare_discard(reader: &Reader<'_>, adt: &AdtSig) -> (Span, String) {
         return (Span::at(open.span().end), "!Discard, ".into());
     }
     let start = decl.span().start;
-    let before = &reader.resolved().world.file(item.file).text[..start as usize];
+    let before = &reader.resolved().world.file(item.file).text[0..start as usize];
     let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
     let gap = if line.trim().is_empty() {
         format!("\n{line}")

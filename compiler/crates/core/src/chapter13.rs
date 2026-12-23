@@ -20,9 +20,13 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
+pub use bodies::Bodies;
+mod signatures;
 use serde::{Deserialize, Serialize};
+pub use signatures::Signatures;
 
 /// A term of the logic (`Kernel.KTm`): the id of its node in the store
 /// the program's terms are in ([`terms`]). It reads and writes as its tree
@@ -1468,10 +1472,16 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program = terms::with_store(&mut st, || {
-            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+        let mut program: Program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/prelude.json")))
         })
         .expect("the exported prelude reads as a program");
+        let image = proverb_store::Bytes::embedded(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/definitions.bin"
+        )));
+        program.definitions = crate::proof_kernel::Definitions::read_image(&image, 0..image.len())
+            .expect("the embedded prelude definitions");
         (program, std::sync::Arc::new(st))
     })
 }
@@ -1498,16 +1508,16 @@ pub struct Program {
     /// definitions.
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
-    pub definitions: LayeredVec<Definition>,
+    pub definitions: crate::proof_kernel::Definitions,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    pub fns: LayeredVec<(String, FnSig)>,
+    pub fns: Signatures,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: LayeredVec<(String, Stmt)>,
+    pub bodies: Bodies,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
@@ -1601,12 +1611,14 @@ impl Program {
     ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
         logic.with_store(st, |env| {
-            for d in &mut out.definitions {
+            let mut defs = std::mem::take(&mut out.definitions).into_vec();
+            for d in &mut defs {
                 if env.is_proposition(&d.r#type)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 };
                     d.opaque_body = true;
                 }
             }
+            out.definitions = defs.into();
             Ok::<(), String>(())
         })?;
         Ok(out)
@@ -1621,17 +1633,14 @@ impl Program {
         Some(Program {
             pointer_width: self.pointer_width,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
-            definitions: self
-                .definitions
-                .into_suffix(base.definitions.len())
-                .collect(),
+            definitions: self.definitions.suffix(base.definitions.len()),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
             impls: self.impls.into_suffix(base.impls.len()).collect(),
-            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            fns: self.fns.suffix(base.fns.len()),
             erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
-            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            bodies: self.bodies.suffix(base.bodies.len()),
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
@@ -1673,7 +1682,7 @@ impl Program {
 
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
-            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+            library.fns.names().map(String::as_str).collect();
         let inductives: std::collections::HashSet<&str> =
             library.inductives.iter().map(|i| i.name.as_str()).collect();
         self.fns.retain(|(n, _)| !fns.contains(n.as_str()));

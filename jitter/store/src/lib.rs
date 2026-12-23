@@ -3,6 +3,8 @@
 mod gravel;
 mod kv;
 #[cfg(feature = "gravel")]
+pub use bytes::Bytes as GravelView;
+#[cfg(feature = "gravel")]
 pub use gravel::{Gravel, GravelStats};
 #[cfg(feature = "lmdb")]
 mod lmdb;
@@ -31,6 +33,10 @@ use std::{
 #[async_trait]
 pub trait Store: Send + Sync + 'static {
     async fn get(&self, key: Key) -> Result<Option<Bytes>>;
+    /// Optional best-effort reads of independent immutable objects in key order.
+    async fn preload(&self, _keys: &[Key], _max_bytes: usize) -> Result<Vec<Option<Bytes>>> {
+        Ok(Vec::new())
+    }
     async fn put(&self, key: Key, data: Bytes) -> Result<()>;
 }
 #[derive(Default)]

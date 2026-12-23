@@ -17,10 +17,25 @@ pub(super) struct Function<'p> {
 /// The index owns positions, never references into a particular program.
 /// It can be used again after the checker proves the same name, signature
 /// and body positions. Ordinary construction still validates duplicates.
-pub(super) struct Directory {
+pub struct Directory {
     names: FxMap<String, usize>,
     slots: Vec<Option<Slot>>,
     order: Vec<usize>,
+}
+
+impl Directory {
+    /// Ordinary slots only. This requires neither a decoded signature
+    /// nor a body. Inline erased functions have no ordinary positions.
+    pub fn positions(&self, name: &str) -> Option<(usize, Option<usize>)> {
+        let &id = self.names.get(name)?;
+        let body = self.slots.get(id)?.map(|slot| {
+            let Slot::Ordinary(i) = slot else {
+                unreachable!()
+            };
+            i
+        });
+        Some((id, body))
+    }
 }
 
 pub struct Functions<'p> {
@@ -37,8 +52,7 @@ impl<'p> Functions<'p> {
         let mut duplicate = None;
         for (i, n) in p
             .fns
-            .iter()
-            .map(|r| &r.0)
+            .names()
             .chain(p.erased_fns.iter().map(|r| &r.0))
             .enumerate()
         {
@@ -54,13 +68,13 @@ impl<'p> Functions<'p> {
         let mut slots = vec![None; p.fns.len()];
         let mut order = Vec::with_capacity(p.bodies.len());
         let mut body_error = None;
-        for (i, (n, _)) in p.bodies.iter().enumerate() {
+        for (i, n) in p.bodies.names().enumerate() {
             let Some(&id) = names.get(n).filter(|&&id| id < p.fns.len()) else {
-                body_error.get_or_insert((n.as_str(), "a body with no signature"));
+                body_error.get_or_insert((n, "a body with no signature"));
                 continue;
             };
             if slots[id].is_some() {
-                body_error.get_or_insert((n.as_str(), "duplicate function body"));
+                body_error.get_or_insert((n, "duplicate function body"));
                 continue;
             }
             slots[id] = Some(Slot::Ordinary(i));
@@ -76,6 +90,10 @@ impl<'p> Functions<'p> {
             duplicate,
             body_error,
         }
+    }
+
+    pub fn into_positions(self) -> super::check::FunctionPositions {
+        self.directory
     }
 
     pub(super) fn retained(p: &'p Program, directory: std::sync::Arc<Directory>) -> Self {
@@ -134,9 +152,20 @@ impl<'p> Functions<'p> {
             .enumerate()
             .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
     }
-    pub(super) fn signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
-        self.ordinary()
-            .map(|(n, s, _)| (n, s))
+    pub(super) fn defined(&self) -> Vec<bool> {
+        self.directory.slots.iter().map(Option::is_some).collect()
+    }
+    pub(super) fn admission(
+        &self,
+    ) -> impl Iterator<Item = (usize, (&'p str, &'p FnSig, bool))> + '_ {
+        self.p
+            .fns
+            .admission()
+            .map(|(i, (n, s))| (i, (n.as_str(), s, self.directory.slots[i].is_some())))
+    }
+    pub(super) fn admission_signatures(&self) -> impl Iterator<Item = (&str, &FnSig)> {
+        self.admission()
+            .map(|(_, (n, s, _))| (n, s))
             .chain(self.erased().map(|(n, s, _)| (n, s)))
     }
     pub(super) fn erased(
@@ -147,8 +176,14 @@ impl<'p> Functions<'p> {
             .iter()
             .map(|(n, (s, b))| (n.as_str(), s, b.as_ref()))
     }
-    fn ordinary_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
-        self.directory.order.iter().map(|&id| self.row(id))
+    fn ordinary_bodies(&self, checked: usize) -> impl Iterator<Item = Function<'p>> + '_ {
+        // Non-erased library bodies have no cycle checks or client jobs.
+        self.directory
+            .order
+            .iter()
+            .enumerate()
+            .filter(move |&(i, &id)| i >= checked || self.p.fns.erased(id))
+            .map(|(_, &id)| self.row(id))
     }
     fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
         (0..self.p.erased_fns.len()).map(|i| self.row(self.p.fns.len() + i))
@@ -165,20 +200,13 @@ impl<'p> Functions<'p> {
             checked: false,
         }
     }
-    /// Preserve the model's order of trait value constants.
-    pub(super) fn bodies(&self) -> impl Iterator<Item = &'p Stmt> + '_ {
-        self.ordinary_bodies()
-            .chain(self.inline_bodies())
-            .filter_map(|r| Some(r.body?.1))
-    }
-
     /// The diagnostic order starts with inline bodies.
     pub(super) fn jobs<'a>(
         &'a self,
         base: Option<&'a Program>,
     ) -> impl Iterator<Item = Body<'p>> + 'a {
         self.inline_bodies()
-            .chain(self.ordinary_bodies())
+            .chain(self.ordinary_bodies(base.map_or(0, |p| p.bodies.len())))
             .filter_map(move |r| {
                 let (slot, body) = r.body?;
                 let checked = base.is_some_and(|p| match slot {

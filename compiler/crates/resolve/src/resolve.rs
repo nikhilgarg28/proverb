@@ -90,7 +90,7 @@ pub enum Def {
     Unresolved,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Use {
     /// the token of the name, in the file's tree
     pub at: u32,
@@ -618,7 +618,7 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
         signature_uses: r.signature_uses,
         public_impls: r.public_impls,
         foreign_methods: r.foreign_methods,
-        uses: r.uses,
+        uses: r.uses.into(),
         diags: r.diags,
         glob_names: r.glob_names,
         used_imports: r.used_imports,
@@ -3762,7 +3762,7 @@ impl<'w> R<'w> {
                 self.block_traits.push((n.span(), traits));
             }
             self.diags.extend(names.diags);
-            self.uses.extend(names.uses);
+            self.uses.extend(&names.uses);
             self.used_imports.extend(names.used_imports);
             self.blocks.push(imports);
         }

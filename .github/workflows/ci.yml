@@ -66,6 +66,13 @@ jobs:
       - name: Test Gravel recovery and independent publication
         working-directory: jitter
         run: cargo test --release --locked -p jitter-store --features gravel
+      - name: Keep static symbol tables out of the release executable hash
+        run: |
+          sections=$(readelf --wide --sections compiler/target/release/proverb)
+          if grep -q ' SYMTAB ' <<< "$sections"; then
+            echo "The release driver still carries a static symbol table" >&2
+            exit 1
+          fi
       - name: Check incremental work budgets and fresh equivalence
         run: python3 perf/incremental.py compiler/target/release/proverb
 

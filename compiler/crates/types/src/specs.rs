@@ -31,16 +31,13 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     let mut diags = Vec::new();
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
-        if !sigs.done(f.file)
-            && let Some(&spec) = world.completions.get(&(f.file, f.node))
-        {
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
+        if let Some(&spec) = world.completions.get(&(f.file, f.node)) {
             copies.insert(spec, FnId(i as u32));
         }
     }
     let mut pairs: Vec<(FnId, FnId)> = Vec::new();
-    for i in 0..sigs.fns.len() {
-        let f = &sigs.fns[i];
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if world.completed_in_spec(f.file, f.node)
             && let Some(&copy) = copies.get(&(f.file, f.node))
         {
@@ -182,7 +179,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
         return;
     }
     let mut diags = Vec::new();
-    for (i, f) in sigs.fns.iter().enumerate() {
+    // The prefix compared its own copies.
+    for (i, f) in sigs.fns.indexed_from(sigs.done_fns) {
         if let Some(spec) = f.restates
             && let Some(d) = Compare::new(reader, sigs, spec, FnId(i as u32)).run()
         {

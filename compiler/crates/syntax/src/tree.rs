@@ -20,10 +20,64 @@ pub struct Elem {
     pub(crate) next: u32,
 }
 
+// Shipped syntax is read by node address. Traversing a whole file or
+// editing it may still request a contiguous array.
+#[derive(Clone)]
+pub(crate) enum Elements {
+    Live(Vec<Elem>),
+    Image {
+        rows: bytes::Bytes,
+        flat: OnceLock<Vec<Elem>>,
+    },
+}
+
+impl Elem {
+    pub(crate) fn read(row: &[u8; 13]) -> Option<Self> {
+        Some(Self {
+            kind: Kind::from_tag(row[0])?,
+            start: u32::from_le_bytes(row[1..5].try_into().unwrap()),
+            end: u32::from_le_bytes(row[5..9].try_into().unwrap()),
+            next: u32::from_le_bytes(row[9..13].try_into().unwrap()),
+        })
+    }
+}
+
+impl Elements {
+    fn len(&self) -> usize {
+        match self {
+            Self::Live(v) => v.len(),
+            Self::Image { rows, .. } => rows.len() / 13,
+        }
+    }
+    fn at(&self, i: usize) -> Elem {
+        match self {
+            Self::Live(v) => v[i],
+            Self::Image { rows, .. } => {
+                Elem::read(&rows.as_chunks::<13>().0[i]).expect("validated syntax row")
+            }
+        }
+    }
+}
+impl std::ops::Deref for Elements {
+    type Target = [Elem];
+    fn deref(&self) -> &[Elem] {
+        match self {
+            Self::Live(v) => v,
+            Self::Image { rows, flat } => flat.get_or_init(|| {
+                rows.as_chunks::<13>()
+                    .0
+                    .iter()
+                    .map(|r| Elem::read(r).expect("validated syntax row"))
+                    .collect()
+            }),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Tree {
     pub(crate) directory: Arc<OnceLock<Directory>>,
-    pub(crate) elems: Arc<Vec<Elem>>,
+    pub(crate) elems: Arc<Elements>,
     pub(crate) body_parent: Option<Arc<BodyParent>>,
     pub(crate) slots: Option<Arc<Vec<u32>>>,
     pub(crate) offsets: Option<Arc<Offsets>>,
@@ -31,7 +85,7 @@ pub struct Tree {
 
 /// Provenance for a single body splice. Weak references keep history bounded.
 pub(crate) struct BodyParent {
-    elems: Weak<Vec<Elem>>,
+    elems: Weak<Elements>,
     offsets: Option<Weak<Offsets>>,
     edit: BodyEdit,
 }
@@ -279,7 +333,7 @@ impl Tree {
             // There is then no function to anchor a replacement to. Keep
             // the selected structure but give the result a new identity.
             let mut tree = self.clone();
-            tree.elems = Arc::new(
+            tree.elems = Arc::new(Elements::Live(
                 self.flat()
                     .iter()
                     .map(|e| Elem {
@@ -288,7 +342,7 @@ impl Tree {
                         ..*e
                     })
                     .collect(),
-            );
+            ));
             tree.directory = Default::default();
             tree.offsets = None;
             tree.body_parent = None;
@@ -380,7 +434,7 @@ impl Tree {
 
     fn element(&self, i: u32) -> Elem {
         match &self.offsets {
-            None => self.elems[i as usize],
+            None => self.elems.at(i as usize),
             Some(m) => m.element(&self.elems, i),
         }
     }
@@ -534,8 +588,16 @@ impl Tree {
         self.packed(self.elems.len() as u32) as usize
     }
 
+    /// Stored rows and rows copied for a whole-file view.
+    pub fn image_work(&self) -> (usize, usize) {
+        match &*self.elems {
+            Elements::Live(_) => (0, 0),
+            Elements::Image { flat, .. } => (self.elems.len(), flat.get().map_or(0, Vec::len)),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.elems.is_empty()
+        self.elems.len() == 0
     }
 
     /// Every token, in order.
@@ -580,7 +642,7 @@ impl Tree {
             slots: None,
             body_parent: None,
             offsets: None,
-            elems: elems.into(),
+            elems: Arc::new(Elements::Live(elems)),
         }
     }
 
@@ -588,12 +650,12 @@ impl Tree {
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
         self.directory = Default::default();
-        if self.offsets.is_some() {
+        if self.offsets.is_some() || matches!(&*self.elems, Elements::Image { .. }) {
             self.slots = self
                 .slots
                 .as_ref()
                 .map(|starts| Arc::new(starts.iter().map(|&s| self.packed(s)).collect()));
-            self.elems = Arc::new(self.flat().to_vec());
+            self.elems = Arc::new(Elements::Live(self.flat().to_vec()));
             self.offsets = None;
         }
         // Comparison derives run after name collection. Preserve all
@@ -615,7 +677,9 @@ impl Tree {
         self.body_parent = None;
         let base = self.elems.len() as u32 - 1;
 
-        let elems = std::sync::Arc::make_mut(&mut self.elems);
+        let Elements::Live(elems) = Arc::make_mut(&mut self.elems) else {
+            unreachable!()
+        };
         elems.extend(suffix.flat()[1..].iter().map(|elem| Elem {
             start: elem.start + offset,
             end: elem.end + offset,
@@ -848,7 +912,7 @@ impl<'t> Node<'t> {
 
     /// Whether an `Error` node is this node or inside it.
     pub fn has_error(self) -> bool {
-        if self.tree.offsets.is_some() {
+        if self.tree.offsets.is_some() || matches!(&*self.tree.elems, Elements::Image { .. }) {
             return self.subtree().any(|n| n.kind() == Kind::Error);
         }
         let range = self.index as usize..self.elem().next as usize;

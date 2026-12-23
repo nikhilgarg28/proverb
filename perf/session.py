@@ -12,6 +12,39 @@ import tempfile
 import time
 
 
+def child_usage():
+    """Cumulative resources of reaped children, sampled outside the timer."""
+    if os.name == "posix":
+        import resource
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return {"process_cpu_ms": 1000 * (usage.ru_utime + usage.ru_stime),
+                "process_system_ms": 1000 * usage.ru_stime,
+                "minor_faults": usage.ru_minflt, "major_faults": usage.ru_majflt,
+                "voluntary_switches": usage.ru_nvcsw, "involuntary_switches": usage.ru_nivcsw}
+    times = os.times()
+    return {"process_cpu_ms": 1000 * (times.children_user + times.children_system)}
+
+
+def clock_ns():
+    if sys.platform == "linux":
+        return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+    return time.perf_counter_ns()
+
+
+def launch_breakdown(stage, start, complete, wall):
+    """Disjoint portions outside the startup and request timers."""
+    if stage.get("main_ns") is None:
+        return {}  # Older baselines and platforms without a shared clock.
+    main, session, request = (stage[k] for k in ("main_ns", "session_ns", "request_ns"))
+    ready = session + round(stage["ms"] * 1e6)
+    if not start <= main <= session <= ready <= request <= request + wall <= complete:
+        raise RuntimeError("invalid process and session clock ordering")
+    return {"launch_ms": (main - start) / 1e6,
+            "dispatch_ms": (session - main) / 1e6,
+            "first_input_ms": (request - ready) / 1e6,
+            "completion_gap_ms": (complete - request - wall) / 1e6}
+
+
 def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
     if backend:
@@ -31,11 +64,24 @@ def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
     return process
 
 
+def startup_breakdown(stage):
+    """Partition elapsed startup by the union of the worker intervals."""
+    limit = round(stage["ms"] * 1e6)
+    previous = covered = 0
+    for span in sorted(stage["intervals"], key=lambda entry: entry["start_ns"]):
+        start, end = span["start_ns"], span["end_ns"]
+        if not 0 <= start <= end <= limit or span["input_bytes"] < 0:
+            raise RuntimeError(f"invalid startup interval {span}")
+        covered += max(0, end - max(previous, start))
+        previous = max(previous, end)
+    return {"covered_ms": covered / 1e6, "uncovered_ms": (limit - covered) / 1e6}
+
+
 def request(process, revision, start, expected, jitter, command="run"):
     print(command, file=process.stdin, flush=True)
     report = None
     for line in process.stdout:
-        now = time.perf_counter_ns()
+        now = clock_ns()
         event = json.loads(line)
         if event.get("event") == "finished":
             if report is not None or event.get("code") != expected or event.get("name") != "report":
@@ -64,6 +110,12 @@ def request(process, revision, start, expected, jitter, command="run"):
                 row["phases_ms"] = phases
                 row["outside_ms"] = row["complete_ms"] - previous/1e6
                 row["cache"] = event.get("cache")
+                for stage in stages:
+                    if stage["stage"] == "session-startup" and "intervals" in stage:
+                        row["startup"] = startup_breakdown(stage)
+                        row["startup"].update(launch_breakdown(stage, start, now, previous))
+                        # Includes process launch, transport and coordinator gaps.
+                        row["startup"]["outside_session_ms"] = row["outside_ms"] - stage["ms"]
             return row
     raise RuntimeError(f"driver stopped with status {process.wait()}")
 
@@ -132,6 +184,7 @@ def check_leaf_replay(row):
         ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
         ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
+        ("external-projections", [(other_files, 0)] * 2),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
         ("priority-dispatch", [(False, True)]),
@@ -329,11 +382,17 @@ def measure(args, root, jitter, compiler, sysroot, backend):
             if args.ranges and (not args.fresh or not i):
                 previous = replacement
             if args.fresh:
-                before = os.times()
-            start = time.perf_counter_ns()
+                before = child_usage()
+            start = clock_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
+            if args.check_lazy_llvm and not i:
+                # Check the coordinator after a real result. The ORC worker
+                # has its own address space and may load LLVM there.
+                mappings = Path(f"/proc/{process.pid}/maps").read_bytes()
+                if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so", b"/libjitter-orc-")):
+                    raise RuntimeError(f"{mode} coordinator loaded LLVM")
             if args.fresh and args.ranges and not i:
                 snapshot = row["snapshot"]
                 if not snapshot:
@@ -388,20 +447,18 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                     if line.startswith("VmHWM:"):
                         row["driver_peak_kib"] = int(line.split()[1])
             if args.fresh or i == args.samples:
-                exiting = time.perf_counter_ns()
+                exiting = clock_ns()
                 process.stdin.close()
                 # The guest deliberately returns the edited value via Err.
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
-                row["process_exit_ms"] = (time.perf_counter_ns()-exiting)/1e6
+                row["process_exit_ms"] = (clock_ns()-exiting)/1e6
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across
                     # live sessions or compare this with first-result time.
-                    after = os.times()
-                    row["process_cpu_ms"] = round(1000 * (
-                        after.children_user - before.children_user +
-                        after.children_system - before.children_system), 3)
+                    for key, value in child_usage().items():
+                        row[key] = round(value - before[key], 3)
                 stack.close()
                 process = None
             yield row
@@ -412,11 +469,16 @@ def compare(args, root, jitter):
     versions = {"candidate": (args.compiler, None)}
     if args.baseline:
         versions["baseline"] = (args.baseline, args.baseline_sysroot)
+    # Absolute source paths are serialized in the archive. One extra
+    # character can push a lookup onto another page in just one run.
+    projects = {name: root / f"version-{i}" for i, name in enumerate(versions)}
+    if len({len(os.fsencode(path)) for path in projects.values()}) != 1:
+        raise RuntimeError("unequal fixture path lengths can change archive page counts")
     times = {name: [] for name in versions}
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, root / name, jitter, compiler, sysroot,
+            run = measure(args, projects[name], jitter, compiler, sysroot,
                           args.baseline_backend if name == "baseline" else None)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
@@ -425,7 +487,7 @@ def compare(args, root, jitter):
                 try:
                     row = next(runs[name])
                 except Exception:
-                    log = root / name / "stderr"
+                    log = projects[name] / "stderr"
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
@@ -455,10 +517,13 @@ def compare(args, root, jitter):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
+    parser.add_argument("--runner", choices=("aot", "jitter"), help="isolate one runner for paired controls")
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
     parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
                         help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
+    parser.add_argument("--check-lazy-llvm", action="store_true",
+                        help="require an LLVM-free coordinator on Linux (Cranelift fixtures)")
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
@@ -539,7 +604,7 @@ def main():
         parser.error("the untaken calls plus four functions must fit in --functions")
     if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
         parser.error("--callbacks needs --untaken and room for two extra helpers")
-    for jitter in [False, True]:
+    for jitter in ([False, True] if args.runner is None else [args.runner == "jitter"]):
         with tempfile.TemporaryDirectory() as directory:
             compare(args, Path(directory), jitter)
 

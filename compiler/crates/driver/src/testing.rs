@@ -671,7 +671,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     Ok((options, flags))
 }
 
-pub fn command(args: &[String]) -> ExitCode {
+pub fn command(args: &[String], main_ns: Option<u64>) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         #[cfg(feature = "jitter")]
@@ -688,7 +688,7 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     };
     if flags.session {
-        return session::serve(&options, &flags);
+        return session::serve(&options, &flags, main_ns);
     }
     let mut timings = Timings::new();
     let result = run(&options, &flags, &mut timings, None);
@@ -709,6 +709,44 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
             ExitCode::FAILURE
         }
     }
+}
+
+/// The test frontend needs production's portable type candidates and
+/// archive pages, but no result from verification. Split the job budget
+/// until both lanes finish. Only production can publish during this window.
+fn overlap(
+    production: &Options,
+    target: &Options,
+    timings: &mut Timings,
+    verify: impl FnOnce(&Options, &mut Timings) -> Result<()>,
+    load: impl FnOnce(&Options, &mut Timings) -> Result<pipeline::Loaded> + Send,
+) -> Result<Option<pipeline::Loaded>> {
+    let workers = proverb_work::workers(production.threads);
+    let mut test = target.clone();
+    test.threads = workers / 2;
+    let mut prod = production.clone();
+    prod.threads = workers - test.threads;
+    let mut work = timings.sibling();
+    thread::scope(|scope| {
+        let worker = thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn_scoped(scope, move || {
+                work.mark("start");
+                let outcome = pipeline::Diagnostics::collect(|| load(&test, &mut work));
+                work.mark("test-load");
+                (outcome, work)
+            });
+        let Ok(worker) = worker else {
+            verify(production, timings)?;
+            return Ok(None);
+        };
+        let production = verify(&prod, timings);
+        let ((outcome, diagnostics), work) = worker.join().expect("test frontend panicked");
+        production?;
+        timings.join_sibling(work);
+        diagnostics.publish();
+        outcome.map(Some)
+    })
 }
 
 fn run(
@@ -780,6 +818,7 @@ fn run(
     let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
     let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
     timings.mark("manifest");
+    let mut sibling = None;
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
         timings.mark("production-graph");
@@ -798,20 +837,69 @@ fn run(
                 growth.as_mut(),
             )?;
             timings.mark("production-load");
-            check(
-                &mut loaded.core,
-                &loaded.metadata,
-                config,
-                timings,
-                live.as_deref_mut(),
-                library.as_ref(),
-                flags,
-            )?;
-            timings.mark("production-check");
+            // Only a first, pinned revision has one immutable source and
+            // exactly one sibling. Keep ordinary, serial and audit paths intact.
+            let fork = live
+                .as_deref_mut()
+                .filter(|s| {
+                    s.modules.pinned()
+                        && proverb_work::workers(config.threads) > 1
+                        && !config.verify_incremental
+                        && !config.types
+                        && !config.core
+                        && config.trust_report.is_none()
+                        && std::env::var_os("PROVERB_WIDE_READS").is_none()
+                })
+                .map(|s| s.take_frontend(&targets[0]));
+            let mut verify = |options: &Options, timings: &mut Timings| {
+                check(
+                    &mut loaded.core,
+                    &loaded.metadata,
+                    options,
+                    timings,
+                    live.as_deref_mut(),
+                    library.as_ref(),
+                    flags,
+                )?;
+                timings.mark("production-check");
+                Ok::<_, Failure>(())
+            };
+            if let Some(mut frontend) = fork {
+                let target = &targets[0];
+                let result = overlap(config, target, timings, verify, |test, work| {
+                    let graph = PackageGraph::load(std::slice::from_ref(test), &resolution)?;
+                    work.mark("test-graph");
+                    pipeline::load_in(
+                        test,
+                        work,
+                        &mut inputs,
+                        Some(PackageInput {
+                            resolution: &resolution,
+                            graph: &graph,
+                            root: 0,
+                        }),
+                        Some((flags, &mut frontend)),
+                        growth.as_mut(),
+                        pipeline::Consumer::TestRunner,
+                    )
+                });
+                let session = live.as_deref_mut().unwrap();
+                if result.is_err() {
+                    // A rejected speculative request cannot seed a later edit.
+                    session.modules.finish(true);
+                } else {
+                    session.target(target).frontend = frontend;
+                }
+                sibling = result?;
+            } else {
+                verify(config, timings)?;
+            }
         }
     }
     let mut pending = Vec::new();
-    if !targets.is_empty() {
+    if let Some(loaded) = sibling {
+        pending.push((loaded, targets.pop().unwrap(), directories.pop().unwrap()));
+    } else if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
         timings.mark("test-graph");
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
@@ -1054,7 +1142,7 @@ fn host_test_entries(input: &mut Chapter13, tests: &[Test]) -> Result<()> {
     };
     let program = &mut input.program;
     for test in tests {
-        let Some(i) = program.fns.iter().position(|(n, _)| *n == test.path) else {
+        let Some(i) = program.fns.names().position(|n| *n == test.path) else {
             continue;
         };
         if program.fns[i].1.params.is_empty() {
@@ -1105,10 +1193,7 @@ fn check(
         state.bridge_slots(input, &loaded.tests, timings)?
     } else {
         host_test_entries(input, &loaded.tests)?;
-        bridge_indices(
-            &loaded.tests,
-            input.program.fns.iter().map(|(name, _)| name.as_str()),
-        )?
+        bridge_indices(&loaded.tests, input.program.fns.names().map(String::as_str))?
     };
     let fns = &input.program.fns;
     for (test, i) in loaded.tests.iter().zip(&indices) {
@@ -1129,11 +1214,11 @@ fn check(
     // Both consumers must finish checking, erasure and interface
     // validation before future requests can reuse disconnected components.
     if let Some(state) = target {
-        let verified = state.check(input, loaded, options, timings, flags, validate)?;
+        let (verified, closed) = state.check(input, loaded, options, timings, flags, validate)?;
         let id = loaded
             .cache
             .as_ref()
-            .and_then(|cache| cache.publish_components());
+            .and_then(|cache| cache.publish_components(closed));
         state.frontend.modules.published(id, options.test_build);
         return Ok(verified);
     }
@@ -1176,7 +1261,7 @@ fn check(
         .map_err(backend_error)
         .inspect(|_| {
             if let Some(cache) = &loaded.cache {
-                cache.publish_components();
+                cache.publish_components(false);
             }
         })
 }
@@ -1651,6 +1736,43 @@ struct ChildTimings {
     execution: Duration,
 }
 
+// A pidfd becomes readable on exit without taking ownership of the
+// status. Always go back through Child::try_wait, including after a
+// signal or timeout, so one path decides the result and reaps the child.
+#[cfg(target_os = "linux")]
+fn exit_notification(child: &std::process::Child, remaining: Duration) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    let Ok(timeout) = remaining.try_into() else {
+        return false;
+    };
+    let Ok(fd) = pidfd_open(Pid::from_child(child), PidfdFlags::empty()) else {
+        return false;
+    };
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+    match poll(&mut fds, Some(&timeout)) {
+        Ok(0) | Err(rustix::io::Errno::INTR) => true,
+        Ok(_) => fds[0].revents().contains(PollFlags::IN),
+        Err(_) => false,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn child_notification_leaves_status_for_the_runner() {
+    let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let supported = exit_notification(&child, Duration::ZERO);
+    assert!(child.try_wait().unwrap().is_none());
+    drop(child.stdin.take());
+    if supported {
+        assert!(exit_notification(&child, Duration::from_secs(5)));
+        assert!(child.try_wait().unwrap().unwrap().success());
+    } else {
+        assert!(child.wait().unwrap().success());
+    }
+}
+
 fn child(
     executable: &Path,
     selection: usize,
@@ -1709,13 +1831,19 @@ fn child(
                 ));
             }
         }
-        if start.elapsed() >= timeout {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
             timings.execution += since_spawn;
             return Ok(Some(TestFailure::Process("timeout".into())));
         }
-        thread::sleep(Duration::from_millis(5));
+        #[cfg(target_os = "linux")]
+        if exit_notification(&child, remaining) {
+            continue;
+        }
+        // Older kernels and hosts where pidfds are unavailable.
+        thread::sleep(remaining.min(Duration::from_millis(5)));
     };
     timings.execution += execution.elapsed();
     if !status.success() {

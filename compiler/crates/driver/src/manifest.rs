@@ -419,9 +419,12 @@ fn validate_metadata(package: &Table, path: &Path) -> Result<()> {
                 true
             }
             _ => {
-                eprintln!(
-                    "warning: {}: unused manifest key `package.{key}`",
-                    path.display()
+                crate::pipeline::emit(
+                    false,
+                    format!(
+                        "warning: {}: unused manifest key `package.{key}`",
+                        path.display()
+                    ),
                 );
                 true
             }
@@ -467,7 +470,10 @@ fn package_fields(
                     ));
                 }
             }
-            _ => eprintln!("warning: {}: unused manifest key `{key}`", path.display()),
+            _ => crate::pipeline::emit(
+                false,
+                format!("warning: {}: unused manifest key `{key}`", path.display()),
+            ),
         }
     }
     Ok((workspace, package))

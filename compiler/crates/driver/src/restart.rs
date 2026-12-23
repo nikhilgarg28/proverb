@@ -59,7 +59,10 @@ struct Directory {
     directory: usize,
     roots: Vec<usize>,
     names: usize,
-    edges: usize,
+    // Exact results from this generation's conservative name index.
+    // A missing key still goes through the full index.
+    inline_names: Vec<(u64, Option<u32>)>,
+    source_bytes: usize,
     count: usize,
 }
 
@@ -67,6 +70,9 @@ struct Directory {
 // intervals refer to the same immutable source revision. A declaration
 // slot is private to that revision and never becomes a compiler identity.
 const ITEM: usize = 16;
+// Sample one start per 4 KiB of item rows. The samples cover 524,288
+// slots per 8 KiB page. Offsets restart at each module's first slot.
+const STRIDE: usize = 256;
 // Parallel fixed-width tables in loader, path-hash and parent-slot order.
 // Large packages read the keys they search plus the selected path records.
 const MODULE: usize = 32;
@@ -231,7 +237,8 @@ impl Builder {
             directory: 0,
             roots: vec![],
             names: 0,
-            edges: 0,
+            inline_names: Vec::new(),
+            source_bytes: 0,
             count: 0,
         };
         let mut names = Vec::new();
@@ -306,6 +313,11 @@ impl Builder {
         }
         names.sort_unstable();
         dir.names = names.len();
+        // Cache the first few reference queries from editable bodies.
+        // Bound extra hashing, even if a name repeats. Both targets
+        // sample ordinary declarations so their page offsets agree.
+        const SAMPLE: usize = 64;
+        let mut sample = Vec::new();
         // Persist target slots only within this immutable generation.
         // Empty adjacency lists need no payload or read on restart.
         let mut edges = Vec::new();
@@ -317,12 +329,23 @@ impl Builder {
                 let mut unresolved = BTreeSet::new();
                 // The only supported attribute is #[test]. Its declaration
                 // is removed by configuration in production, before lookup.
-                if item.kind() != Kind::ModItem && (tests || item.child(Kind::Attr).is_none()) {
+                let ordinary = item.child(Kind::Attr).is_none();
+                if item.kind() != Kind::ModItem && (tests || ordinary) {
+                    let editable = ordinary && matches!(item.kind(), Kind::ImplItem | Kind::FnItem);
                     for token in references(item) {
-                        if let Some(&target) = answers.get(&token.span().start) {
+                        let binding = answers.get(&token.span().start);
+                        if let Some(&target) = binding {
                             targets.insert(target);
-                        } else {
-                            unresolved.insert(name_key(token.text(&text)));
+                        }
+                        let remember = editable && sample.len() < SAMPLE;
+                        if binding.is_none() || remember {
+                            let hash = name_key(token.text(&text));
+                            if remember {
+                                sample.push(hash);
+                            }
+                            if binding.is_none() {
+                                unresolved.insert(hash);
+                            }
                         }
                     }
                 }
@@ -347,8 +370,20 @@ impl Builder {
                 slot += 1;
             }
         }
-        dir.edges = edges.len();
-        data.extend(edges);
+        sample.sort_unstable();
+        sample.dedup();
+        for hash in sample {
+            let first = names.partition_point(|&(key, _)| key < hash);
+            let mut slots = names[first..].iter().take_while(|(key, _)| *key == hash);
+            let target = slots.next().map(|&(_, slot)| slot);
+            // Collisions and homonyms must still demand every candidate.
+            if slots.next().is_none() {
+                dir.inline_names.push((hash, target));
+            }
+        }
+        // Configuration can change edge counts. Put edges after sources so this
+        // cannot shift the shared name index or source pages.
+        dir.source_bytes = sources.len();
         let mut cursor = 0;
         for bin in 0..=buckets(dir.names) {
             while cursor < dir.names && bucket(names[cursor].0, dir.names) < bin {
@@ -365,8 +400,16 @@ impl Builder {
         out.extend(u32::try_from(meta.len()).ok()?.to_le_bytes());
         out.extend(meta);
         out.extend(table);
+        let items = out.len();
         out.extend(data);
         out.extend(sources);
+        out.extend(edges);
+        // Keep the original page boundaries for all other lookups.
+        // Slot zero never splits a module's search interval.
+        for slot in (STRIDE..dir.count).step_by(STRIDE) {
+            let at = items + slot * ITEM;
+            out.extend_from_within(at..at + 4);
+        }
         Some(out)
     }
 }
@@ -377,6 +420,7 @@ pub(crate) struct Projection {
     pub restored: usize,
     pub omitted: usize,
     pub lookups: usize,
+    pub name_probes: usize,
     pub available: usize,
     pub decoded: usize,
 }
@@ -390,6 +434,7 @@ struct Index {
     archive: Arc<Archive>,
     decoded: std::cell::Cell<usize>,
     table: usize,
+    samples: usize,
     items: usize,
     edges: usize,
     bins: usize,
@@ -405,11 +450,13 @@ impl Index {
         let dir: Directory = serde_json::from_slice(&archive.read(4, len)?).ok()?;
         let table = 4 + len;
         let items = table.checked_add(dir.directory)?;
-        let edges = items.checked_add(dir.count.checked_mul(ITEM)?)?;
-        let bins = edges.checked_add(dir.edges)?;
+        let blocks = dir.count.saturating_sub(1) / STRIDE;
+        let samples = archive.len.checked_sub(blocks.checked_mul(4)?)?;
+        let bins = items.checked_add(dir.count.checked_mul(ITEM)?)?;
         let names = bins.checked_add((buckets(dir.names) + 1) * 4)?;
         let sources = names.checked_add(dir.names.checked_mul(NAME)?)?;
-        if sources > archive.len || dir.modules.checked_mul(MODULE)? > dir.directory {
+        let edges = sources.checked_add(dir.source_bytes)?;
+        if edges > samples || dir.modules.checked_mul(MODULE)? > dir.directory {
             return None;
         }
         Some(Self {
@@ -417,6 +464,7 @@ impl Index {
             archive,
             decoded: std::cell::Cell::new(0),
             table,
+            samples,
             items,
             edges,
             bins,
@@ -440,7 +488,10 @@ impl Index {
         if at.checked_add(end)? > self.items {
             return None;
         }
-        serde_json::from_slice(&self.archive.read(at + start, end.checked_sub(start)?)?).ok()
+        let module: Module =
+            serde_json::from_slice(&self.archive.read(at + start, end.checked_sub(start)?)?)
+                .ok()?;
+        (module.source.checked_add(module.len)? <= self.dir.source_bytes).then_some(module)
     }
     fn by_path(&self, path: &Path) -> Option<usize> {
         let hash = path_key(path);
@@ -464,6 +515,26 @@ impl Index {
         (self.cell(i, 24)? == slot).then_some(())?;
         self.cell(i, 28)
     }
+    // Only compare samples strictly inside this module. The first
+    // partial block may start in a different file. A probe into it must
+    // still stay within the module, including on a miss before item zero.
+    fn preceding_start(&self, module: &Module, offset: usize) -> Option<usize> {
+        if module.first >= module.end || module.end > self.dir.count {
+            return None;
+        }
+        let after = lower_bound(
+            module.first / STRIDE + 1,
+            module.end.div_ceil(STRIDE),
+            |block| {
+                let at = self.samples + (block - 1) * 4;
+                Some(word(&self.archive.array::<4>(at)?) <= offset)
+            },
+        )?;
+        let start = module.first.max((after - 1) * STRIDE);
+        let end = module.end.min(after * STRIDE);
+        let next = lower_bound(start, end, |i| Some(self.row(i)?[0] <= offset))?;
+        (next > start).then(|| next - 1)
+    }
     fn row(&self, i: usize) -> Option<[usize; 4]> {
         if i >= self.dir.count {
             return None;
@@ -483,7 +554,7 @@ impl Index {
         let at = self.edges.checked_add(offset - 1)?;
         let len = word(&self.archive.array::<4>(at)?).checked_mul(4)?;
         let start = at.checked_add(4)?;
-        if start.checked_add(len)? > self.bins {
+        if start.checked_add(len)? > self.samples {
             return None;
         }
         pending.extend(
@@ -520,10 +591,14 @@ impl Index {
         if end > module.len {
             return None;
         }
-        String::from_utf8(self.archive.read(
-            self.sources + module.source + start,
-            end.checked_sub(start)?,
-        )?)
+        String::from_utf8(
+            self.archive
+                .read(
+                    self.sources + module.source + start,
+                    end.checked_sub(start)?,
+                )?
+                .into_owned(),
+        )
         .ok()
     }
 }
@@ -576,13 +651,7 @@ pub(crate) fn restore(
             if edit.is_some() {
                 return None;
             }
-            let changed = lower_bound(module.first, module.end, |i| {
-                Some(index.row(i)?[0] <= first)
-            })?
-            .checked_sub(1)?;
-            if changed < module.first {
-                return None;
-            }
+            let changed = index.preceding_start(&module, first)?;
             let [start, header, stop, _] = index.row(changed)?;
             if first >= stop || (header < stop && first <= header) {
                 return None;
@@ -631,6 +700,7 @@ pub(crate) fn restore(
     }
     let mut active = BTreeMap::new();
     let mut lookups = 0;
+    let mut name_probes = 0;
     let mut edited = Some(edited);
     while let Some(slot) = pending.pop_first() {
         if active.contains_key(&slot) {
@@ -670,7 +740,17 @@ pub(crate) fn restore(
                 .collect();
             for hash in names {
                 lookups += 1;
-                index.demand(hash, &mut pending)?;
+                if let Ok(i) = dir
+                    .inline_names
+                    .binary_search_by_key(&hash, |&(key, _)| key)
+                {
+                    if let Some(slot) = dir.inline_names[i].1 {
+                        pending.insert(slot as usize);
+                    }
+                } else {
+                    name_probes += 1;
+                    index.demand(hash, &mut pending)?;
+                }
             }
         } else {
             index.follow(edges, &mut pending)?;
@@ -728,7 +808,7 @@ pub(crate) fn restore(
             let replacement = changed.then(|| (edit.start..edit.end, edit.text.clone()));
             let (text, offsets) = segments.remove(&module.path).unwrap_or_default();
             files.get_mut(&module.path)?.0 = SourceText::projected(text, offsets, move || {
-                let mut text = String::from_utf8(archive.read(at, old_len)?).ok()?;
+                let mut text = String::from_utf8(archive.read(at, old_len)?.into_owned()).ok()?;
                 if let Some((range, value)) = &replacement {
                     text.replace_range(range.clone(), value)
                 }
@@ -744,6 +824,7 @@ pub(crate) fn restore(
         omitted,
         restored,
         lookups,
+        name_probes,
     })
 }
 #[cfg(test)]
@@ -758,10 +839,13 @@ mod tests {
     }
     fn restore(record: &[u8], text: &str) -> Option<Projection> {
         let key = [1; 32];
-        let mut parts = archive::pack(key, record, [0; 32]);
+        let mut parts = archive::pack(key, record, [0; 32], false);
         let head = parts.pop()?.1;
-        let input = Archive::open(key, &head, None, move |id| {
-            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+        let input = Archive::open(key, &head, None, None, move |id| {
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
         })?;
         super::restore(input, None, |_| Some(text.into()))
     }
@@ -774,6 +858,7 @@ mod tests {
         let slice = restore(&record, &text).unwrap();
         assert_eq!(slice.omitted, 1);
         assert_eq!(slice.lookups, 1);
+        assert_eq!(slice.name_probes, 1);
         let items = slice
             .files
             .values()
@@ -800,8 +885,48 @@ mod tests {
     }
 
     #[test]
+    fn inline_name_answers_belong_to_one_complete_snapshot() {
+        for (extra, expected) in [("", 1), ("fn local() {} ", 2)] {
+            let base = format!(
+                "{extra}fn unused() {{}} fn helper() {{}} fn edit() {{ let local = helper(); }}"
+            );
+            let record = index(&parse_direct_captures(&base), &base).unwrap();
+            let edited = base.replace("= helper();", "= helper(); helper();");
+            let slice = restore(&record, &edited).unwrap();
+            assert_eq!(slice.lookups, 2);
+            assert_eq!(slice.name_probes, 0);
+            assert_eq!(slice.restored, expected + 1);
+        }
+    }
+
+    #[test]
+    fn offset_search_reads_only_the_selected_block() {
+        let text: String = (0..8193).map(|i| format!("fn f{i}() {{}}\n")).collect();
+        let data = index(&parse_direct_captures(&text), &text).unwrap();
+        let key = [7; 32];
+        let mut parts = archive::pack(key, &data, [0; 32], false);
+        let head = parts.pop().unwrap().1;
+        let archive = Archive::open(key, &head, None, None, move |id| {
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
+        })
+        .unwrap();
+        let index = Index::decode(archive).unwrap();
+        let module = index.module(0).unwrap();
+        let before = index.archive.bytes_read();
+        let offset = text.find("fn f7300(").unwrap();
+        assert_eq!(index.preceding_start(&module, offset), Some(7300));
+        // One page for samples and at most two for the selected block.
+        assert!(index.archive.bytes_read() - before <= 3 * 8192);
+    }
+
+    #[test]
     fn bucket_boundaries_preserve_all_homonyms() {
-        let text: String = (0..521).map(|i| format!("fn f{i}() {{}}\n")).collect();
+        let text: String = (0..521)
+            .map(|i| format!("fn f{i}() {{ f0() }}\n"))
+            .collect();
         let mut builder = Builder::default();
         for path in ["left", "right"] {
             builder.0.push((
@@ -810,13 +935,35 @@ mod tests {
             ));
         }
         let key = [3; 32];
-        let mut parts = archive::pack(key, &builder.record(&[], None, true).unwrap(), [0; 32]);
+        let mut parts = archive::pack(
+            key,
+            &builder.record(&[], None, true).unwrap(),
+            [0; 32],
+            false,
+        );
         let head = parts.pop().unwrap().1;
-        let archive = Archive::open(key, &head, None, move |id| {
-            parts.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())
+        let archive = Archive::open(key, &head, None, None, move |id| {
+            parts
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, v)| v.clone().into())
         })
         .unwrap();
         let index = Index::decode(archive).unwrap();
+        assert!(
+            index.dir.inline_names.is_empty(),
+            "a homonym is not a single target"
+        );
+        for id in 0..2 {
+            let module = index.module(id).unwrap();
+            for i in module.first..module.end {
+                let start = index.row(i).unwrap()[0];
+                assert_eq!(index.preceding_start(&module, start), Some(i));
+                if start > 0 {
+                    assert_eq!(index.preceding_start(&module, start - 1), Some(i - 1));
+                }
+            }
+        }
         for i in 0..521 {
             let mut pending = BTreeSet::new();
             index

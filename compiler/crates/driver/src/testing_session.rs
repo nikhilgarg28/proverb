@@ -13,37 +13,41 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, Weak};
 
-pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
+pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u64>) -> ExitCode {
+    let session_ns = crate::timings::monotonic_ns();
     let startup = std::time::Instant::now();
+    let intervals = std::sync::Mutex::new(Vec::new());
+    let record =
+        |name: &'static str, start: std::time::Instant, end: std::time::Instant, bytes: usize| {
+            intervals.lock().unwrap().push((
+                name,
+                start.duration_since(startup).as_nanos() as u64,
+                end.duration_since(startup).as_nanos() as u64,
+                bytes,
+            ));
+        };
+    let trace = &proverb_sysroot::Startup::new(options.timings.then_some(&record));
     // Read and hash the running executable once, in parallel with loading
     // the standard library. Never trust path, size or timestamp as identity.
-    let library = match std::thread::scope(|scope| {
-        if options.standard.is_none() {
-            let _ = std::thread::Builder::new()
-                .name("compiler-identity".into())
-                .spawn_scoped(scope, crate::cache::compiler);
-            // Frozen::open validates the stored terms independently. Decode
-            // the exported prelude while that runs, before the exact prefix
-            // check in sysroot. OnceLock also covers serial fallback.
-            let _ = std::thread::Builder::new()
-                .name("core-prelude".into())
-                .spawn_scoped(scope, proverb_core::chapter13::prelude_store);
-            // The embedded frontend prefix and the checked library have
-            // independent caches. A session will need both on first use.
-            let target = options.target;
-            let _ = std::thread::Builder::new()
-                .name("std-prefix".into())
-                .spawn_scoped(scope, move || proverb_sysroot::prefix(target));
-        }
-        crate::sysroot::load(options.target)
-    }) {
+    if options.standard.is_none()
+        && !proverb_sysroot::prepare_session(options.target, trace, || {
+            trace.measure("identity", 0, crate::cache::session_identity);
+        })
+    {
+        trace.measure("identity", 0, crate::cache::compiler);
+        trace.measure("prelude", 0, proverb_core::chapter13::prelude_store);
+        trace.measure("frontend-prefix", 0, || {
+            proverb_sysroot::prefix_observed(options.target, trace)
+        });
+    }
+    let library = match crate::sysroot::load_observed(options.target, trace) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);
             return ExitCode::FAILURE;
         }
     };
-    let mut live = Session {
+    let mut live = trace.measure("instances", 0, || Session {
         flags,
         library: &library,
         instances: library.kernel.as_ref().map(|k| {
@@ -55,16 +59,25 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         }),
         targets: BTreeMap::new(),
         modules: Default::default(),
-    };
+    });
     let startup = startup.elapsed();
+    let mut intervals = intervals.into_inner().unwrap();
     let mut last = ExitCode::SUCCESS;
     for (i, line) in io::stdin().lines().enumerate() {
+        let request_ns = if i == 0 && options.timings {
+            crate::timings::monotonic_ns()
+        } else {
+            None
+        };
         let mut timings = Timings::new();
         if options.timings {
             timings.wall = Some(Vec::new());
             if i == 0 {
                 // Before the first request, outside the coordinator clock.
-                timings.add("session-startup", startup.as_secs_f64() * 1000.);
+                intervals.sort_unstable_by_key(|v| v.1);
+                timings.stages.push(serde_json::json!({"stage":"session-startup","ms":startup.as_secs_f64()*1000.,
+                   "main_ns":main_ns,"session_ns":session_ns,"request_ns":request_ns,
+                   "intervals": intervals.iter().map(|&(name,start,end,bytes)|serde_json::json!({"name":name,"start_ns":start,"end_ns":end,"input_bytes":bytes})).collect::<Vec<_>>() }));
             }
         }
         match line.as_deref() {
@@ -89,8 +102,77 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        #[cfg(feature = "jitter")]
+        if i == 0
+            && flags.jitter
+            && let Some(factory) = &flags.resources.factory
+        {
+            // Only the blank process may start before acceptance. Failure
+            // to speculate leaves the normal launch path available.
+            timings.measure("jitter-prestart", || {
+                let _ = factory.prestart(
+                    "/proc/self/exe",
+                    &jitter::isolate::Limits::default(),
+                    crate::jit::trace_objects(),
+                );
+            });
+        }
+        #[cfg(feature = "kv")]
+        // An explicit base snapshot usually needs most of the shards.
+        // Keep ordinary filesystem discovery and live edits lazy.
+        let recovery = if i == 0 && live.modules.pinned() {
+            crate::kv::prepare()
+        } else {
+            None
+        };
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(&mut live));
+        #[cfg(feature = "kv")]
+        if let Some(finish) = recovery {
+            timings.measure("cache-join", finish);
+        }
+        if options.timings {
+            if options.standard.is_none() {
+                if i == 0 {
+                    let prefix = proverb_sysroot::prefix(options.target);
+                    let (rows, copied) = prefix
+                        .resolved
+                        .resolved()
+                        .world
+                        .files
+                        .iter()
+                        .map(|f| f.parsed.tree.image_work())
+                        .fold((0, 0), |(a, b), (n, m)| (a + n, b + m));
+                    timings.stages.push(
+                        serde_json::json!({"stage":"library-syntax","rows":rows,"decoded":copied}),
+                    );
+                    let (rows, decoded) = prefix.types.function_image_work();
+                    timings.stages.push(serde_json::json!({"stage":"library-typed-functions","rows":rows,"decoded":decoded}));
+                    let (rows, decoded) = prefix.resolved.use_image_work();
+                    timings.stages.push(
+                        serde_json::json!({"stage":"library-uses","rows":rows,"decoded":decoded}),
+                    );
+                }
+                let (rows, decoded) = proverb_core::chapter13::prelude().definitions.image_work();
+                timings.stages.push(
+                    serde_json::json!({"stage":"library-prelude","rows":rows,"decoded":decoded}),
+                );
+            }
+            let (rows, decoded) = library.program.definitions.image_work();
+            timings.stages.push(
+                serde_json::json!({"stage":"library-definitions","rows":rows,"decoded":decoded}),
+            );
+            let (rows, eager, decoded) = library.program.fns.image_work();
+            timings.stages.push(serde_json::json!({"stage":"library-signatures","rows":rows,"decoded":decoded,"eager":eager}));
+            let (rows, decoded) = library.program.bodies.image_work();
+            timings
+                .stages
+                .push(serde_json::json!({"stage":"library-bodies","rows":rows,"decoded":decoded,"eager":library.program.bodies.len()-rows}));
+            let (rows, decoded) = library.env.image_work();
+            timings.stages.push(
+                serde_json::json!({"stage":"library-elaboration","rows":rows,"decoded":decoded}),
+            );
+        }
         timings.mark("cleanup");
         // Never carry a suspect session forward after a failed comparison.
         let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
@@ -158,6 +240,13 @@ impl<'lib> Session<'lib> {
     pub(super) fn retain<'a>(&mut self, configs: impl Iterator<Item = &'a Options>) {
         let active: BTreeSet<_> = configs.map(Key::from).collect();
         self.targets.retain(|key, _| active.contains(key));
+    }
+
+    /// A pinned request is always the first request. Seed the sibling from
+    /// the completed production frontend, then give one worker sole ownership.
+    pub(super) fn take_frontend(&mut self, options: &Options) -> pipeline::FrontendSession {
+        debug_assert!(self.modules.pinned());
+        std::mem::take(&mut self.target(options).frontend)
     }
 
     pub(super) fn target(&mut self, options: &Options) -> &mut Target<'lib> {
@@ -238,7 +327,7 @@ struct Reports {
 }
 
 struct BridgeIndex {
-    signatures: proverb_core::layered::LayeredVec<(String, proverb_core::chapter13::FnSig)>,
+    signatures: proverb_core::chapter13::Signatures,
     paths: Vec<String>,
     slots: Vec<usize>,
 }
@@ -264,7 +353,7 @@ impl Target<'_> {
         }
         super::host_test_entries(input, tests)?;
         let fns = &input.program.fns;
-        let slots = super::bridge_indices(tests, fns.iter().map(|(name, _)| name.as_str()))?;
+        let slots = super::bridge_indices(tests, fns.names().map(String::as_str))?;
         // Entries needing root grants must be transformed again on every
         // load. A caller may have changed the available start function.
         self.bridges = (fns.shared_clients() && slots.iter().all(|i| fns[*i].1.params.is_empty()))
@@ -285,15 +374,16 @@ impl Target<'_> {
         timings: &mut Timings,
         flags: &HarnessOptions,
         validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
-    ) -> Result<VerifiedProgram> {
+    ) -> Result<(VerifiedProgram, bool)> {
         // Return the store even when admission rejects the revision.
         self.frontend.terms = Some(std::mem::take(&mut input.store));
         let st = self.frontend.terms.as_mut().unwrap();
         let source = &input.source;
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();
+        let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
         let schedule = proverb_work::Schedule {
-            threads: options.threads,
+            threads,
             requests: source.requests.as_ref(),
         };
         // Host entry synthesis may rename origins after loading. That
@@ -349,6 +439,8 @@ impl Target<'_> {
             "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
             "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
         }));
+        let (kept, checked) = admitted.primitive_reuse;
+        timings.reuse("primitive-bound", kept, checked);
         let reused = usize::from(admitted.admission_reused);
         timings.reuse("admitted-logic", reused, 1 - reused);
         let (kept, checked) = admitted.definition_reuse;
@@ -374,6 +466,11 @@ impl Target<'_> {
         });
         let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("test-erase", || {
+            let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
+                admitted.project_client()
+            } else {
+                admitted
+            };
             admitted.erase_with_library(
                 options.target,
                 options.specialization(),
@@ -411,7 +508,7 @@ impl Target<'_> {
                 self.resources,
                 &revision,
                 &loaded.tests,
-                options.threads,
+                threads,
             )
         })?;
         let Publication {
@@ -470,7 +567,7 @@ impl Target<'_> {
                 timings,
             )?;
         }
-        Ok(verified)
+        Ok((verified, revision.closed_library))
     }
 }
 

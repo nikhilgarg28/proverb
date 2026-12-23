@@ -1828,3 +1828,16 @@ fn shared_tuple_shapes_use_each_leaf_once_in_order() {
     }
     assert_eq!(group(&[0], &["x"]), None);
 }
+
+#[test]
+fn embedded_prelude_matches_lean_including_store_numbering() {
+    let mut store = Store::new();
+    let source = std::fs::read_to_string(corpus().join("prelude.json")).unwrap();
+    let fresh: Program = terms::with_store(&mut store, || serde_json::from_str(&source)).unwrap();
+    assert_eq!(store.write(), super::prelude_store().write());
+    assert_eq!(
+        fresh.definitions.names().collect::<Vec<_>>(),
+        super::prelude().definitions.names().collect::<Vec<_>>()
+    );
+    assert_eq!(&fresh, super::prelude());
+}

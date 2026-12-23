@@ -55,6 +55,7 @@ pub(crate) fn link(
         cx,
         Roots::All(foreign),
         threads.into(),
+        |_| None,
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
         |_, _, _| {},
@@ -65,6 +66,7 @@ pub(crate) fn link(
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     All(Option<&'a super::Foreign>),
+    Client(usize),
     Selected(&'a [Instance]),
 }
 
@@ -93,11 +95,12 @@ impl From<Function> for Candidate<'_> {
 
 /// The collector determines discovery, relocation and diagnostic order.
 /// One-shot producers move their function and slots here. Live producers
-/// copy the function on a worker and lend the slots from the retained entry.
+/// replay hits in place and lend the slots from the retained entry.
 pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     plan: c::check::BodySchedule<'_>,
+    replay: impl FnMut(&Instance) -> Option<Result<(F, M)>>,
     produce: impl Fn(Instance) -> Result<(F, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
     mut retain: impl FnMut(M, Relocations, bool),
@@ -112,7 +115,13 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             }
         }
     } else {
-        for (name, sig) in &cx.p.fns {
+        let start = match roots {
+            Roots::Client(n) => n,
+            _ => 0,
+        };
+        // Skip before indexing. Iterating through a mapped prefix decodes every signature.
+        for i in start..cx.p.fns.len() {
+            let (name, sig) = &cx.p.fns[i];
             let Some(instance) = Instance::root(name, sig) else {
                 continue;
             };
@@ -130,7 +139,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     // A rooted request shares one dense space for reachable definitions,
     // including tables, without gaps for unreferenced source statics.
     let mut data = match roots {
-        Roots::All(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
+        Roots::All(_) | Roots::Client(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
         Roots::Selected(_) => Vec::new(),
     };
     let mut sources = FxMap::default();
@@ -138,10 +147,11 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
-    plan.schedule.discover(
+    plan.schedule.discover_with_replay(
         instances.into_iter(),
         shard,
         |inst| inst.key.scheduling_key(plan),
+        replay,
         produce,
         |_, result, instances| {
             let (function, metadata) = result?;
@@ -195,7 +205,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .insert(types.program.functions.len(), symbol);
                 }
                 let source_slot = |id| match roots {
-                    Roots::All(_) => id,
+                    Roots::All(_) | Roots::Client(_) => id,
                     Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
                         let slot = data.len();
                         data.push(DataSlot::Source(id));

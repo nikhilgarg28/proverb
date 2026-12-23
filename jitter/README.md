@@ -7,7 +7,13 @@ independently. Neither crate depends on the Proverb compiler.
 ## Build and test
 
 From this directory, use stable Rust with the LLVM 19 shared library on the
-linker and loader paths. The engine links libLLVM-19.so directly.
+loader path. The engine loads LLVM when it creates its first ORC session
+in a process. It tries `libjitter-orc-19.so`, `libLLVM.so.19.1` and
+`libLLVM-19.so` in order. It resolves
+the required symbols and checks the major version before registering the
+target. In isolated mode only the worker needs ORC. The optional demo
+compiler and unit tests also require `libLLVM-19.so` on the linker path
+because the demo emits LLVM objects directly.
 
 ```sh
 cargo build --locked -p jitter
@@ -23,6 +29,26 @@ The [fixture CLI](../spikes/jitter/README.md) exercises the engine with a
 small unary language. Run its integration suite with
 `cargo test --locked --manifest-path ../spikes/jitter/Cargo.toml`.
 The optional `demo` feature provides the example compiler.
+
+## Optional smaller ORC runtime
+
+For frequent fresh launches, build a private shared library from LLVM's
+static archives. This keeps the linker and x86 target that LLJIT uses
+and limits exports to the C bindings in `src/orc/api.rs`. On Debian 13
+use `llvm-19-dev`, GNU g++ and binutils, Python 3 and the zlib and zstd
+development packages. From this directory run
+
+```sh
+python3 build-orc.py "$PWD/target/orc"
+export LD_LIBRARY_PATH="$PWD/target/orc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Rebuild after changing the bindings. The script verifies the dynamic
+exports before replacing the library. If the loader opens the library
+but a symbol or version check fails, Jitter reports the error. Remove
+the directory from the loader path to return to system LLVM. The
+demo feature and unit tests always use full LLVM for ORC and code
+generation so the two share one target registry.
 
 ## Embedding
 
@@ -51,7 +77,12 @@ The optional `demo` feature provides the example compiler.
    different length from its declaration fails before transmission.
    On the first link that imports initialized bytes, ORC requests them from the
    pinned revision and publishes one aligned address in that process.
-   A promoted object makes the parent load any missing data independently.
+   After a child reports a successful link, the host can promote the
+   exact object it validated for that child. It passes a private socket
+   before streaming the symbol and object, so a large payload can drain
+   while the host writes. The template consumes the bytes only for that
+   symbol during synchronous prelink and reports the linked name before
+   accepting another fork. It loads missing data independently.
    Later children inherit the parent's allocations by copy on write.
    Table bytes and relocation lists travel only on first import. The worker
    builds a data-only ELF object whose relocations import lazy call gates.
@@ -75,6 +106,10 @@ The optional `demo` feature provides the example compiler.
    `--image-worker` immediately after exec. The worker runs single-threaded
    with a trusted host socket on stdin. Prepare an image, run individual
    entries, then drop images before shutting the service down.
+   `Service::start` gives each shard a thread. For an isolated runner
+   with a multi-thread Tokio runtime and timers enabled,
+   `Service::start_on_host` runs those same queues as tasks. Keep
+   synchronous ORC callbacks off the runtime threads in this mode.
 4. Use [jitter-store](store/src/lib.rs) for storage. Open one store handle
    per private local cache directory and share it across compiler queries
    and native requests. Give each stage a separate versioned namespace.
@@ -88,6 +123,15 @@ forks a fresh image for the supplied pool and snapshot. Only the blank
 worker survives between requests. Changing the executable path, timing
 mode or address-space limit starts a new worker. Keep the executable at
 that path and its environment fixed for the lifetime of the factory.
+
+To overlap ORC initialization with compilation, optionally call
+`ImageFactory::prestart(executable, &limits, timed)` before constructing
+a pool. It returns true when it launches a worker. The call sends only
+the memory limit, timing mode and an empty list of roots. The next
+acquisition waits for readiness under its usual timeout, discarding a
+dead or incompatible process. Until acquisition there is no revision
+and no guest code can run. Dropping the factory reaps an unused worker.
+An early launch costs memory and CPU even if compilation fails.
 
 For successive revisions use `ImageFactory::prepare_revision` with
 no initial roots. Call `Image::detach` on an exclusively owned image
@@ -138,3 +182,13 @@ A backend that recognizes an incompatible or malformed record can attach
 triggers a fresh compiler request. Jitter releases the codegen permit first.
 An error on fresh input, a regular backend error or a guest failure propagates
 without retry.
+
+### Native startup reads
+
+For a new image, call `Service::preload` with a stable entry digest before
+cloning clients. Call `finish_preload` after the first run. The previous
+launch supplies at most 16 native keys. One optional batch overlaps setup
+and retains at most 64 KiB per object until the launch ends. Demands never
+wait for that batch. They recompute the full current key and validate the
+object as usual. Missing, stale, late or invalid results use the ordinary
+scheduler. Prefetches and later runs use the scheduler directly.

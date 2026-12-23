@@ -587,7 +587,7 @@ impl<'a> P<'a> {
                 body_parent: None,
                 directory: Default::default(),
                 offsets: None,
-                elems: elems.into(),
+                elems: std::sync::Arc::new(crate::tree::Elements::Live(elems)),
             },
             self.diags,
         )

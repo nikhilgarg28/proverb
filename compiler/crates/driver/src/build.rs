@@ -26,7 +26,7 @@ pub(crate) fn preparation_error(
         let path = instance
             .split_once('<')
             .map_or(instance.as_str(), |(path, _)| path);
-        if let Some(&(file, span)) = loaded.pending_std.get(path) {
+        if let Some((file, span)) = loaded.pending_location(path) {
             let name = &loaded.files[file].text[span.start as usize..span.end as usize];
             let diagnostic = proverb_syntax::Diagnostic::new(
                 proverb_elab::codes::NOT_YET,
@@ -1098,7 +1098,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         if let Ok(loaded) = &loaded
             && let Some(cache) = &loaded.metadata.cache
         {
-            cache.publish_components();
+            cache.publish_components(false);
         }
         eprintln!(
             "Checked {}",

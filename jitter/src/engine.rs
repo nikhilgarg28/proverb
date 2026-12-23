@@ -1,3 +1,4 @@
+mod launch;
 use crate::{Bytes, Codegen, Compiler, Function, Key, Priority, store::Store};
 use crate::{
     Source, Timings,
@@ -42,6 +43,8 @@ impl Default for Config {
 #[derive(Default, Debug)]
 pub struct Stats {
     pub native_hits: AtomicU64,
+    pub preload_reads: AtomicU64,
+    pub preload_hits: AtomicU64,
     pub ir_hits: AtomicU64,
     pub compiles: AtomicU64,
     pub emits: AtomicU64,
@@ -82,12 +85,16 @@ pub struct Client {
     pub(crate) build: Key,
     pub(crate) timings: Option<Timings>,
     queues: Arc<Vec<Mailbox>>,
+    window: std::sync::Weak<launch::Window>,
     stats: Arc<Stats>,
 }
 pub struct Service {
     client: Client,
     stop: watch::Sender<bool>,
     threads: Vec<thread::JoinHandle<()>>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    workers: Arc<Workers>,
+    launch: Option<launch::Launch>,
 }
 impl Service {
     pub fn start(
@@ -95,6 +102,33 @@ impl Service {
         store: Arc<dyn Store>,
         compiler: Arc<dyn Compiler>,
         backend: Arc<dyn Codegen>,
+    ) -> Result<Self> {
+        Self::launch(cfg, store, compiler, backend, false)
+    }
+
+    /// Run the same shard mailboxes on the current multi-thread Tokio
+    /// runtime. The embedder must keep its timer enabled and drive the
+    /// runtime until shutdown. Synchronous ORC callbacks must run outside
+    /// the pool. Blocking code generation still uses the CPU semaphore.
+    pub fn start_on_host(
+        cfg: Config,
+        store: Arc<dyn Store>,
+        compiler: Arc<dyn Compiler>,
+        backend: Arc<dyn Codegen>,
+    ) -> Result<Self> {
+        ensure!(
+            Handle::try_current()?.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread,
+            "host scheduling requires a multi-thread runtime"
+        );
+        Self::launch(cfg, store, compiler, backend, true)
+    }
+
+    fn launch(
+        cfg: Config,
+        store: Arc<dyn Store>,
+        compiler: Arc<dyn Compiler>,
+        backend: Arc<dyn Codegen>,
+        shared: bool,
     ) -> Result<Self> {
         ensure!(
             cfg.shards > 0
@@ -126,12 +160,17 @@ impl Service {
         });
         let (stop, _) = watch::channel(false);
         let mut threads = vec![];
+        let mut tasks = vec![];
         let mut queues = vec![];
         for index in 0..cfg.shards {
             let (demand, d) = mpsc::channel(cfg.queue);
             let (prefetch, p) = mpsc::channel(cfg.queue);
             queues.push(Mailbox { demand, prefetch });
             let (workers, signal) = (workers.clone(), stop.subscribe());
+            if shared {
+                tasks.push(tokio::spawn(shard(workers, d, p, signal)));
+                continue;
+            }
             // Construct each runtime on its owner thread. Report initialization
             // errors before exposing the service to ORC.
             let (ready, started) = std::sync::mpsc::sync_channel(1);
@@ -162,18 +201,52 @@ impl Service {
                 build,
                 timings: None,
                 queues: Arc::new(queues),
+                window: Default::default(),
                 stats,
             },
             stop,
             threads,
+            workers,
+            launch: None,
+            tasks,
         })
     }
+    /// Before cloning clients for a new image, overlap the previous
+    /// launch's native lookups with setup. The entry is a hint namespace,
+    /// never part of the identity of a compiled function.
+    pub fn preload(&mut self, entry: Key) {
+        let key = crate::hash(&[b"jitter/start/v1", &self.client.build, &entry]);
+        let (launch, window) = launch::Launch::start(&self.workers, key);
+        self.launch = Some(launch);
+        self.client.window = Arc::downgrade(&window);
+    }
+    /// After the first run, record only successful native demands.
+    pub async fn finish_preload(&mut self) {
+        if let Some(launch) = self.launch.take() {
+            self.client.window = Default::default();
+            let _ = timeout(
+                self.workers.cfg.timeout,
+                launch.finish(self.workers.store.as_ref()),
+            )
+            .await;
+        }
+    }
+
     pub fn client(&self) -> Client {
         self.client.clone()
     }
     /// Stop accepting requests, drain queued work, then join every shard.
     pub async fn shutdown(self) -> Result<()> {
         self.stop.send_replace(true);
+        if let Some(mut launch) = self.launch {
+            launch.cancel().await;
+        }
+        for task in self.tasks {
+            task.await?;
+        }
+        if self.threads.is_empty() {
+            return Ok(());
+        }
         tokio::task::spawn_blocking(move || {
             for thread in self.threads {
                 thread
@@ -210,7 +283,30 @@ impl Client {
             .timings
             .as_ref()
             .map(|log| log.start(f.name(), p.into()));
-        let result = self.request_inner(f, p, trace.clone()).await;
+        let result = if p == Priority::Demand
+            && let Some(window) = self.window.upgrade()
+        {
+            let (_, key) = f.keys(&window.compiler, &window.backend);
+            let result = if let Some(obj) = window.lookup(key)
+                && !self.sender(&f, p).is_closed()
+                && validate(&f, &obj).is_ok()
+            {
+                if let Some(t) = &trace {
+                    t.source(Source::Native);
+                }
+                self.stats.native_hits.fetch_add(1, Relaxed);
+                self.stats.preload_hits.fetch_add(1, Relaxed);
+                Ok(obj)
+            } else {
+                self.request_inner(f, p, trace.clone()).await
+            };
+            if let Ok(obj) = &result {
+                window.record(key, obj.len());
+            }
+            result
+        } else {
+            self.request_inner(f, p, trace.clone()).await
+        };
         if let Some(probe) = trace {
             if result.is_ok() {
                 probe.object();

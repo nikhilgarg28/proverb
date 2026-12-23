@@ -34,6 +34,8 @@ pub mod kind {
     pub const RESOLVED_PREFIX: u32 = 4;
     /// Small flags about the file, such as that library bodies were checked.
     pub const FLAGS: u32 = 5;
+    /// Closed definitions in admission order, indexed separately from the program.
+    pub const CORE_DEFINITIONS: u32 = 6;
 }
 const ENTRY: usize = 24;
 

@@ -221,6 +221,30 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     ).help("Define the trait in this crate, or use a local receiver or ordinary trait type argument before any uncovered type parameter."))
 }
 
+/// Overlap is local to one resolved trait. When checking beside a
+/// library, replay its earlier heads in declaration order on the first
+/// client implementation of that trait. The prefix already owns its
+/// diagnostics. Full collection and spec folding with a detached table
+/// have no frozen layer and visit every row as before.
+fn inputs(sigs: &Sigs) -> impl Iterator<Item = (usize, &ImplSig)> {
+    let (library, clients) = sigs.impls.unrecorded().layers();
+    let mut seeded = FastMap::default();
+    clients.enumerate().flat_map(move |(i, imp)| {
+        let earlier = match &imp.interface {
+            Some((Def::Item(id), _)) if !library.is_empty() && seeded.insert(*id, ()).is_none() => {
+                sigs.impls_of_trait[id].as_slice()
+            }
+            _ => &[],
+        };
+        earlier
+            .iter()
+            .map(|id| id.0 as usize)
+            .take_while(|&index| index < library.len())
+            .map(|index| (index, &library[index]))
+            .chain(std::iter::once((library.len() + i, imp)))
+    })
+}
+
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     // Group by original trait declaration, then discriminate nominal receiver
@@ -232,7 +256,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         generic: Vec<usize>,
     }
     let mut groups: FastMap<ItemId, Group> = FastMap::default();
-    for (index, imp) in sigs.impls.iter().enumerate() {
+    for (index, imp) in inputs(sigs) {
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };
@@ -345,6 +369,51 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_client_traits_pull_library_heads_and_keep_the_first_overlap() {
+        use proverb_resolve::{PackageSource, StdPrefix, parse_all, resolve_beside};
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = crate::TypesPrefix::new(&std, 1);
+        let run = |text, resolution_errors| {
+            let sources = PackageSource::from_example(text);
+            let parsed = parse_all(&sources, 1);
+            let r = resolve_beside(&std, sources, parsed, 1);
+            assert_eq!(r.errors(), resolution_errors, "{}", r.render());
+            let checked = crate::check_beside_prefix(&prefix, &r, 1, false, target);
+            let sigs = &checked.sigs;
+            let rows: Vec<_> = inputs(sigs)
+                .filter(|(_, imp)| sigs.done(imp.file))
+                .collect();
+            let requested = sigs
+                .impls
+                .iter()
+                .filter(|imp| !sigs.done(imp.file))
+                .find_map(|imp| imp.interface.as_ref().map(|(def, _)| def));
+            let expected: Vec<_> = sigs
+                .impls
+                .iter()
+                .enumerate()
+                .filter(|(_, imp)| {
+                    sigs.done(imp.file)
+                        && matches!(&imp.interface, Some((def, _)) if Some(def) == requested)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(), expected);
+            let batch = crate::check_beside_checked_std(&r, 1, false, target);
+            assert_eq!(checked.render(&r), batch.render(&r));
+            (rows.len(), checked.render(&r))
+        };
+        assert_eq!(run("struct Local {} impl Local {}", 0).0, 0);
+        assert!(run("struct Local {} impl Eq for Local {}", 0).0 > 0);
+        // Resolution also reports the two foreign implementations. The
+        // independent overlap diagnostics must still match full collection.
+        let (count, errors) = run("impl Eq for bool {} impl Eq for char {}", 2);
+        assert!(count > 0);
+        assert_eq!(errors.matches("P0235").count(), 2, "{errors}");
+    }
+
     fn n(k: &str, args: Vec<Pattern>) -> Pattern {
         Pattern::Node(k.into(), args)
     }

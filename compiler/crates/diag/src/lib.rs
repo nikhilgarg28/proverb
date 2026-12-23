@@ -214,7 +214,7 @@ impl Diagnostic {
 /// such as the implementation a derive asks for, with the source each
 /// generated item comes from. Generated text is never shown: a
 /// diagnostic about it is shown at its origin.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expansion {
     /// The length of the text as written. Every position past it is
     /// generated.
@@ -223,7 +223,7 @@ pub struct Expansion {
 }
 
 /// One generated item: where it is, and the written source it comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub generated: Span,
     /// the request in the written text, such as a derive's bound

@@ -34,7 +34,12 @@ pub fn declaration_errors(
         }
     }
     let mut untrusted = HashSet::new();
-    for (i, f) in checked.sigs.fns.iter().enumerate() {
+    let first = if world.client_package().is_some() {
+        checked.sigs.done_fns
+    } else {
+        0
+    };
+    for (i, f) in checked.sigs.fns.indexed_from(first) {
         if world.beside_std(f.file) || f.restated_by.is_some() || f.trait_owner.is_some() {
             continue;
         }
@@ -70,7 +75,7 @@ pub fn declaration_errors(
         // evidence from every call, including on typed replay. Body maps
         // need not enumerate call sites in source order.
         let mut uses = std::collections::BTreeMap::<u32, Vec<_>>::new();
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
+        for (i, f) in checked.sigs.fns.indexed_from(first) {
             if world.beside_std(f.file) {
                 continue;
             }

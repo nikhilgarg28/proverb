@@ -1,8 +1,8 @@
 # Gravel
 
 The compiler and Jitter use the library from
-[Gravel PR 4](https://github.com/nikhilgarg28/gravel/pull/4), commit
-`822b4751a04aff21fc511b41eb3a721a385fdc2ad4c09e6799b195c0e5496966`.
+[Gravel PR 5](https://github.com/nikhilgarg28/gravel/pull/5), commit
+`ca3dea641596443eb87d90625ea2434b311574d87b7db4cef0b0e6e8b44e21a3`.
 Cargo 1.100.1 reports an unknown remote object format for the upstream
 SHA-256 Git repository. The published 0.1.0 API predates independent
 puts and lazy startup. Switch the dependency to a published version

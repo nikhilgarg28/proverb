@@ -2,31 +2,19 @@
 use crate::{Bytes, Client, Origin, Program, Timings, timing::Trace};
 use anyhow::{Context, Result, bail, ensure};
 use llvm_sys::{
-    core::*,
     error::*,
     orc2::{lljit::*, *},
-    target::*,
 };
 use std::{
     ffi::{CStr, CString, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::null_mut,
-    sync::{Arc, Mutex, Once},
+    sync::{Arc, Mutex},
 };
 
-#[link(name = "LLVM-19")]
-unsafe extern "C" {}
-
-pub(crate) fn initialize() {
-    static INIT: Once = Once::new();
-    INIT.call_once(|| unsafe {
-        LLVMInitializeX86TargetInfo();
-        LLVMInitializeX86Target();
-        LLVMInitializeX86TargetMC();
-        LLVMInitializeX86AsmPrinter();
-        LLVMInitializeX86AsmParser();
-    });
-}
+mod api;
+use api::api;
+pub(crate) use api::initialize;
 
 #[derive(Default, Debug)]
 pub struct Execution {
@@ -78,9 +66,9 @@ fn check(error: LLVMErrorRef) -> Result<()> {
         return Ok(());
     }
     unsafe {
-        let msg = LLVMGetErrorMessage(error);
+        let msg = (api().LLVMGetErrorMessage)(error);
         let s = CStr::from_ptr(msg).to_string_lossy().into_owned();
-        LLVMDisposeErrorMessage(msg);
+        (api().LLVMDisposeErrorMessage)(msg);
         bail!("ORC: {s}")
     }
 }
@@ -128,16 +116,16 @@ impl Request {
         let name = CString::new(format!("jitter_body_{}", self.name)).expect("validated name");
         unsafe {
             let mut order = LLVMOrcCJITDylibSearchOrderElement {
-                JD: LLVMOrcMaterializationResponsibilityGetTargetDylib(mr),
+                JD: (api().LLVMOrcMaterializationResponsibilityGetTargetDylib)(mr),
                 JDLookupFlags:
                     LLVMOrcJITDylibLookupFlags::LLVMOrcJITDylibLookupFlagsMatchAllSymbols,
             };
             let mut symbol = LLVMOrcCLookupSetElement {
-                Name: LLVMOrcLLJITMangleAndIntern(self.jit, name.as_ptr()),
+                Name: (api().LLVMOrcLLJITMangleAndIntern)(self.jit, name.as_ptr()),
                 LookupFlags: LLVMOrcSymbolLookupFlags::LLVMOrcSymbolLookupFlagsRequiredSymbol,
             };
-            LLVMOrcExecutionSessionLookup(
-                LLVMOrcMaterializationResponsibilityGetExecutionSession(mr),
+            (api().LLVMOrcExecutionSessionLookup)(
+                (api().LLVMOrcMaterializationResponsibilityGetExecutionSession)(mr),
                 LLVMOrcLookupKind::LLVMOrcLookupKindStatic,
                 &mut order,
                 1,
@@ -176,8 +164,8 @@ extern "C" fn materialize(ctx: *mut c_void, mr: LLVMOrcMaterializationResponsibi
                 .error
                 .get_or_insert_with(|| format!("{}: {msg}", request.name));
             unsafe {
-                LLVMOrcMaterializationResponsibilityFailMaterialization(mr);
-                LLVMOrcDisposeMaterializationResponsibility(mr);
+                (api().LLVMOrcMaterializationResponsibilityFailMaterialization)(mr);
+                (api().LLVMOrcDisposeMaterializationResponsibility)(mr);
             }
             return;
         }
@@ -193,13 +181,17 @@ extern "C" fn materialize(ctx: *mut c_void, mr: LLVMOrcMaterializationResponsibi
         .names
         .push(request.name.clone());
     unsafe {
-        let buf = LLVMCreateMemoryBufferWithMemoryRangeCopy(
+        let buf = (api().LLVMCreateMemoryBufferWithMemoryRangeCopy)(
             data.as_ptr().cast(),
             data.len(),
             c"function.o".as_ptr(),
         );
         // Transfers ownership of the responsibility and copied buffer to ORC.
-        LLVMOrcObjectLayerEmit(LLVMOrcLLJITGetObjLinkingLayer(request.jit), mr, buf);
+        (api().LLVMOrcObjectLayerEmit)(
+            (api().LLVMOrcLLJITGetObjLinkingLayer)(request.jit),
+            mr,
+            buf,
+        );
     }
 }
 
@@ -235,17 +227,17 @@ impl Drop for Session {
             // First discard unmaterialized units that borrow the managers.
             // Both managers can retain interned names owned by LLJIT's
             // ExecutionSession, so dispose them before destroying LLJIT.
-            let jd = LLVMOrcLLJITGetMainJITDylib(self.jit);
-            if let Err(err) = check(LLVMOrcJITDylibClear(jd)) {
+            let jd = (api().LLVMOrcLLJITGetMainJITDylib)(self.jit);
+            if let Err(err) = check((api().LLVMOrcJITDylibClear)(jd)) {
                 eprintln!("{err}");
             }
             if !self.lazy.is_null() {
-                LLVMOrcDisposeLazyCallThroughManager(self.lazy);
+                (api().LLVMOrcDisposeLazyCallThroughManager)(self.lazy);
             }
             if !self.stubs.is_null() {
-                LLVMOrcDisposeIndirectStubsManager(self.stubs);
+                (api().LLVMOrcDisposeIndirectStubsManager)(self.stubs);
             }
-            if let Err(err) = check(LLVMOrcDisposeLLJIT(self.jit)) {
+            if let Err(err) = check((api().LLVMOrcDisposeLLJIT)(self.jit)) {
                 eprintln!("{err}");
             }
         }
@@ -263,10 +255,10 @@ impl Session {
         failure: extern "C" fn(u64) -> u64,
         abort: Option<extern "C" fn(u64) -> !>,
     ) -> Result<Self> {
-        initialize();
+        initialize()?;
         unsafe {
             let mut jit = null_mut();
-            check(LLVMOrcCreateLLJIT(&mut jit, null_mut()))?;
+            check((api().LLVMOrcCreateLLJIT)(&mut jit, null_mut()))?;
             let mut s = Self {
                 jit,
                 stubs: null_mut(),
@@ -274,16 +266,16 @@ impl Session {
                 log: Shared::default(),
                 data: Arc::default(),
             };
-            let triple = LLVMOrcLLJITGetTripleString(jit);
-            let es = LLVMOrcLLJITGetExecutionSession(jit);
-            LLVMOrcExecutionSessionSetErrorReporter(
+            let triple = (api().LLVMOrcLLJITGetTripleString)(jit);
+            let es = (api().LLVMOrcLLJITGetExecutionSession)(jit);
+            (api().LLVMOrcExecutionSessionSetErrorReporter)(
                 es,
                 report,
                 Arc::as_ptr(&s.log).cast_mut().cast(),
             );
-            s.stubs = LLVMOrcCreateLocalIndirectStubsManager(triple);
+            s.stubs = (api().LLVMOrcCreateLocalIndirectStubsManager)(triple);
             ensure!(!s.stubs.is_null(), "no ORC stubs for target");
-            check(LLVMOrcCreateLocalLazyCallThroughManager(
+            check((api().LLVMOrcCreateLocalLazyCallThroughManager)(
                 triple,
                 es,
                 failure as *const () as u64,
@@ -300,12 +292,12 @@ impl Session {
                 client,
             });
             generator.define_runtime(abort)?;
-            let dg = LLVMOrcCreateCustomCAPIDefinitionGenerator(
+            let dg = (api().LLVMOrcCreateCustomCAPIDefinitionGenerator)(
                 generate,
                 Box::into_raw(generator).cast(),
                 dispose_generator,
             );
-            LLVMOrcJITDylibAddGenerator(LLVMOrcLLJITGetMainJITDylib(jit), dg);
+            (api().LLVMOrcJITDylibAddGenerator)((api().LLVMOrcLLJITGetMainJITDylib)(jit), dg);
             Ok(s)
         }
     }
@@ -343,7 +335,7 @@ extern "C" fn generate(
         let mut data = std::collections::BTreeSet::new();
         for i in 0..count {
             let ptr = unsafe { (*symbols.add(i)).Name };
-            let symbol = unsafe { CStr::from_ptr(LLVMOrcSymbolStringPoolEntryStr(ptr)) };
+            let symbol = unsafe { CStr::from_ptr((api().LLVMOrcSymbolStringPoolEntryStr)(ptr)) };
             let Ok(symbol) = symbol.to_str() else {
                 continue;
             };
@@ -367,15 +359,15 @@ extern "C" fn generate(
                     // returns. Looking them up inside this callback can deadlock.
                     let bytes = allocation.table_object(name)?;
                     unsafe {
-                        let buf = LLVMCreateMemoryBufferWithMemoryRangeCopy(
+                        let buf = (api().LLVMCreateMemoryBufferWithMemoryRangeCopy)(
                             bytes.as_ptr().cast(),
                             bytes.len(),
                             c"table.o".as_ptr(),
                         );
                         // LLJIT takes ownership of the copied buffer.
-                        check(LLVMOrcLLJITAddObjectFile(
+                        check((api().LLVMOrcLLJITAddObjectFile)(
                             generator.jit,
-                            LLVMOrcLLJITGetMainJITDylib(generator.jit),
+                            (api().LLVMOrcLLJITGetMainJITDylib)(generator.jit),
                             buf,
                         ))?;
                     }
@@ -408,9 +400,9 @@ extern "C" fn generate(
         Ok(Ok(())) => null_mut(),
         Ok(Err(e)) => {
             let msg = CString::new(e.to_string()).unwrap_or_default();
-            unsafe { LLVMCreateStringError(msg.as_ptr()) }
+            unsafe { (api().LLVMCreateStringError)(msg.as_ptr()) }
         }
-        Err(_) => unsafe { LLVMCreateStringError(c"symbol resolver panicked".as_ptr()) },
+        Err(_) => unsafe { (api().LLVMCreateStringError)(c"symbol resolver panicked".as_ptr()) },
     }
 }
 
@@ -444,13 +436,13 @@ pub(crate) fn is_runtime_helper(name: &str) -> bool {
 
 fn intern(jit: LLVMOrcLLJITRef, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
     let name = CString::new(name).expect("validated name");
-    unsafe { LLVMOrcLLJITMangleAndIntern(jit, name.as_ptr()) }
+    unsafe { (api().LLVMOrcLLJITMangleAndIntern)(jit, name.as_ptr()) }
 }
 fn define(jit: LLVMOrcLLJITRef, mu: LLVMOrcMaterializationUnitRef) -> Result<()> {
     unsafe {
-        let err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(jit), mu);
+        let err = (api().LLVMOrcJITDylibDefine)((api().LLVMOrcLLJITGetMainJITDylib)(jit), mu);
         if !err.is_null() {
-            LLVMOrcDisposeMaterializationUnit(mu);
+            (api().LLVMOrcDisposeMaterializationUnit)(mu);
         }
         check(err)
     }
@@ -472,7 +464,7 @@ impl Generator {
             .collect();
         // LLVM takes ownership of the interned names and copies the array.
         define(self.jit, unsafe {
-            LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
+            (api().LLVMOrcAbsoluteSymbols)(pairs.as_mut_ptr(), pairs.len())
         })
     }
 
@@ -488,7 +480,7 @@ impl Generator {
                 Name: intern(self.jit, &format!("jitter_body_{name}")),
                 Flags: flags(),
             };
-            let mu = LLVMOrcCreateCustomMaterializationUnit(
+            let mu = (api().LLVMOrcCreateCustomMaterializationUnit)(
                 c"jitter".as_ptr(),
                 Box::into_raw(req).cast(),
                 &mut symbol,
@@ -508,10 +500,10 @@ impl Generator {
             };
             define(
                 self.jit,
-                LLVMOrcLazyReexports(
+                (api().LLVMOrcLazyReexports)(
                     self.lazy,
                     self.stubs,
-                    LLVMOrcLLJITGetMainJITDylib(self.jit),
+                    (api().LLVMOrcLLJITGetMainJITDylib)(self.jit),
                     &mut pair,
                     1,
                 ),
@@ -529,9 +521,18 @@ pub(crate) struct Allocation {
 impl Allocation {
     pub(crate) fn new(size: usize, align: usize) -> Result<Self> {
         let len = crate::revision::allocation_size(size, align)?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(len)?;
-        bytes.resize(len, 0u8);
+        // Reserve and zero in one fallible operation. For large regions
+        // the allocator can leave pages demand-zero across template forks.
+        // A separate resize writes every page even when no test uses it.
+        let layout = std::alloc::Layout::array::<u8>(len)?;
+        // SAFETY: allocation_size rejects zero. The global allocator
+        // initializes all len bytes. The Vec takes sole ownership with
+        // the same element alignment, byte length and allocation layout.
+        let bytes = unsafe {
+            let ptr = std::alloc::alloc_zeroed(layout);
+            ensure!(!ptr.is_null(), "cannot allocate image data");
+            Vec::from_raw_parts(ptr, len, len)
+        };
         let offset = bytes.as_ptr().align_offset(align);
         ensure!(offset < align, "cannot align image data");
         Ok(Self {
@@ -647,7 +648,7 @@ fn publish_data<'a>(
         })
         .collect();
     define(jit, unsafe {
-        LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
+        (api().LLVMOrcAbsoluteSymbols)(pairs.as_mut_ptr(), pairs.len())
     })
 }
 impl Session {
@@ -683,7 +684,13 @@ impl Session {
     fn lookup(&self, symbol: &str) -> Result<u64> {
         let name = CString::new(symbol)?;
         let mut addr = 0;
-        let lookup = unsafe { check(LLVMOrcLLJITLookup(self.jit, &mut addr, name.as_ptr())) };
+        let lookup = unsafe {
+            check((api().LLVMOrcLLJITLookup)(
+                self.jit,
+                &mut addr,
+                name.as_ptr(),
+            ))
+        };
         self.check_error()?;
         lookup?;
         Ok(addr)
@@ -810,6 +817,21 @@ mod tests {
         assert_eq!(allocations.len(), 1);
         let at = addr as usize - allocations[0].as_ptr() as usize;
         assert_eq!(&allocations[0][at..at + 3], &[4, 5, 6]);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_storage_is_zero_even_after_repeated_writes() -> Result<()> {
+        for (size, align) in [(1, 1), (65, 64), ((8 << 20) + 1, 8192)] {
+            for _ in 0..2 {
+                let mut region = Allocation::new(size, align)?;
+                assert_eq!(region.address() % align as u64, 0);
+                let contents = region.contents();
+                assert_eq!(contents.len(), size);
+                assert!(contents.iter().all(|&b| b == 0));
+                contents.fill(0xff);
+            }
+        }
         Ok(())
     }
 

@@ -6950,7 +6950,11 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
         .iter()
         .map(|d| (d.name.as_str(), &d.type_params))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
-        .chain(functions.signatures().map(|(n, s)| (n, &s.type_params)));
+        .chain(
+            functions
+                .admission_signatures()
+                .map(|(n, s)| (n, &s.type_params)),
+        );
     for (name, ps) in params {
         if ps.iter().any(|q| q.copy && q.maybe_linear) {
             return Err(CoreError::new(
@@ -7025,10 +7029,25 @@ pub fn check_parallel<'a>(
     library: Option<&super::kernel::LibraryKernel>,
     schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let fills = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
+    let (fills, _) = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
     Ok(named(p, fills))
 }
 
+/// Positions returned by the same successful check as the body judgments.
+/// An index carries no permission to reuse those judgments.
+pub type FunctionPositions = std::sync::Arc<super::functions::Directory>;
+
+pub fn check_indexed(
+    st: &mut Store,
+    p: &Program,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<FunctionPositions> {
+    check_program_bodies(st, p, None, library, threads.into(), None, None)
+        .map(|(_, directory)| directory)
+}
+
+type Indexed = (Answers, FunctionPositions);
 type Answers = Vec<(Slot, BodyFills)>;
 
 fn named(p: &Program, fills: Answers) -> super::Fills {
@@ -7054,9 +7073,20 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    let fills = check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
+    check_and_fill_indexed(st, p, search, library, threads).map(drop)
+}
+
+pub fn check_and_fill_indexed(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<FunctionPositions> {
+    let (fills, directory) =
+        check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
     apply_fills(st, p, fills);
-    Ok(())
+    Ok(directory)
 }
 
 /// [`check_and_fill`] a library that no other precedes, and keep the
@@ -7071,7 +7101,7 @@ pub fn check_and_fill_library(
     threads: usize,
     mut logic: Option<CheckedLogicEnv>,
 ) -> Chk<CheckedLogicEnv> {
-    let fills = check_program_bodies(
+    let (fills, _) = check_program_bodies(
         st,
         p,
         Some(search),
@@ -7109,7 +7139,7 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
             CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
         );
     }
-    let defined = functions.ordinary().map(|(_, _, b)| b).collect();
+    let defined = functions.defined();
     for (name, sig, body) in functions.erased() {
         if !sig.erased {
             return Err(CoreError::new(
@@ -7137,17 +7167,25 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
     })
 }
 
+/// Declaration work during one successful check. An unchanged
+/// environment bypasses the primitive pass entirely.
+#[derive(Default, Clone, Copy)]
+pub struct AdmissionWork {
+    pub sparse: bool,
+    pub admission_reused: bool,
+    pub definition_reuse: (usize, usize),
+    pub primitive_reuse: (usize, usize),
+}
+
 /// Last successful check of fully elaborated Core in a live store. A
 /// session never imports verdicts from disk. Compare the declarations
 /// visible after admission, including generated logic and equations.
 #[derive(Default)]
 pub struct Session {
     runtime: Option<RuntimeBase>,
-    sparse: bool,
+    work: AdmissionWork,
     previous: Option<Snapshot>,
     changed: Option<Changes>,
-    admission_reused: bool,
-    definition_reuse: (usize, usize),
     reused: usize,
 }
 
@@ -7238,7 +7276,17 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        let fills = check_program_bodies(
+        self.check_and_fill_indexed(st, p, schedule)
+            .map(|(count, _)| count)
+    }
+
+    pub fn check_and_fill_indexed<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<(usize, FunctionPositions)> {
+        let (fills, directory) = check_program_bodies(
             st,
             p,
             Some(&self.search),
@@ -7248,11 +7296,15 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             None,
         )?;
         apply_fills(st, p, fills);
-        Ok(self.session.reused)
+        Ok((self.session.reused, directory))
+    }
+
+    pub fn admission_work(&self) -> AdmissionWork {
+        self.session.work
     }
 
     pub fn sparse(&self) -> bool {
-        self.session.sparse
+        self.session.work.sparse
     }
 
     pub fn definition_reuse(&self) -> (usize, usize) {
@@ -7269,15 +7321,19 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 }
 
 impl Session {
+    pub fn admission_work(&self) -> AdmissionWork {
+        self.work
+    }
+
     /// Retained and freshly checked definitions outside the pinned library.
     pub fn definition_reuse(&self) -> (usize, usize) {
-        self.definition_reuse
+        self.work.definition_reuse
     }
 
     /// Whether the last successful check reused the exact admitted logic.
     /// This survives a change of runtime interface that invalidates bodies.
     pub fn admission_reused(&self) -> bool {
-        self.admission_reused
+        self.work.admission_reused
     }
 
     /// Changes since the last successful check. None requires full
@@ -7296,8 +7352,18 @@ impl Session {
         p: &Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        check_program_bodies(st, p, None, None, schedule.into(), Some(self), None)?;
-        Ok(self.reused)
+        self.check_indexed(st, p, schedule).map(|(count, _)| count)
+    }
+
+    pub fn check_indexed<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<(usize, FunctionPositions)> {
+        let (_, directory) =
+            check_program_bodies(st, p, None, None, schedule.into(), Some(self), None)?;
+        Ok((self.reused, directory))
     }
 }
 
@@ -7327,7 +7393,7 @@ impl Snapshot {
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
         };
-        let bodies = p.bodies.iter().skip(prefix).cloned().collect();
+        let bodies = p.bodies.iter_after(prefix).cloned().collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -7558,18 +7624,39 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     Ok(())
 }
 
+/// One successful set of library integer operand conversions. Owned
+/// inductive trees can be compared across sibling stores. Never compare
+/// or export a client's local term ids. The remaining logical inputs and
+/// the signature prefix are fixed by the admitted library.
+#[derive(Default)]
+pub(super) struct PrimitiveChecks(
+    std::sync::OnceLock<super::LayeredVec<crate::proof_kernel::Inductive>>,
+);
+
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
-fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
+fn declaration_checks(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    library: Option<&super::kernel::LibraryKernel>,
+) -> Chk<(usize, usize)> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
-    super::founded::founded_ok(p)?;
+    match library {
+        Some(lib) => lib.founded_ok(p)?,
+        None => super::founded::founded_ok(p)?,
+    }
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
     phantom_decls_ok(k, st)?;
-    for (name, sig, defined) in k.functions().ordinary() {
+    let (mut retained, mut checked) = (0, 0);
+    let checks = library.and_then(|lib| lib.primitive_checks(p));
+    let reuse = checks
+        .filter(|(checks, _)| checks.0.get() == Some(&p.inductives))
+        .map_or(0, |(_, end)| end);
+    for (index, (name, sig, defined)) in k.functions().admission() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -7584,10 +7671,20 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                         .in_decl(name),
                 );
             }
+            // These snapshots use only concrete integer widths and
+            // signedness. All other operand types may need client models.
             if i.proved() {
-                prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
+                if index < reuse && sig.params.iter().all(|q| matches!(q.1.1, Ty::Int { .. })) {
+                    retained += 1;
+                } else {
+                    prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
+                    checked += 1;
+                }
             }
         }
+    }
+    if let Some((checks, _)) = checks {
+        checks.0.get_or_init(|| p.inductives.clone());
     }
     // `types.logical.model.replace`: a struct's own model is its definition
     // read at its type parameters' logical variables and a snapshot, of the
@@ -7637,16 +7734,11 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             );
         }
     }
-    for (name, sig) in p
-        .fns
-        .iter()
-        .map(|(n, s)| (n, s))
-        .chain(p.erased_fns.iter().map(|(n, (s, _))| (n, s)))
-    {
+    for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
     // `core.check.logical-results`: the logical results are among the gives
-    for (name, sig, defined) in k.functions().ordinary() {
+    for (_, (name, sig, defined)) in k.functions().admission() {
         if sig.c_abi && defined {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }
@@ -7665,7 +7757,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             );
         }
     }
-    Ok(())
+    Ok((retained, checked))
 }
 
 fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
@@ -7682,7 +7774,7 @@ fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
 /// cannot certify a change set. Only shared immutable pages can skip
 /// comparison. Never carry provisional edits across a failed check.
 struct RuntimeBase {
-    bodies: crate::layered::LayeredVec<(String, Stmt)>,
+    bodies: super::Bodies,
     directory: std::sync::Arc<super::functions::Directory>,
     client_jobs: usize,
 }
@@ -7695,7 +7787,7 @@ impl Session {
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
         plan: BodySchedule<'_>,
-    ) -> Option<Chk<Answers>> {
+    ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
         // The library prefix has already been checked in this store.
@@ -7709,7 +7801,8 @@ impl Session {
             return None;
         }
         let edits = base.bodies.client_changes(&p.bodies)?;
-        let functions = Functions::retained(p, base.directory.clone());
+        let directory = base.directory.clone();
+        let functions = Functions::retained(p, directory.clone());
         let mut jobs = Vec::with_capacity(edits.len());
         let mut names = std::collections::HashSet::new();
         for &i in &edits {
@@ -7773,12 +7866,14 @@ impl Session {
             erased_graph_reused: true,
             ..Default::default()
         });
-        self.admission_reused = true;
-        self.definition_reuse = (0, 0);
-        self.sparse = true;
+        self.work = AdmissionWork {
+            sparse: true,
+            admission_reused: true,
+            ..Default::default()
+        };
         self.runtime.as_mut().unwrap().bodies = p.bodies.clone();
         fills.append(&mut replay);
-        Some(Ok(fills))
+        Some(Ok((fills, directory)))
     }
 }
 
@@ -7791,7 +7886,7 @@ fn check_program_bodies(
     mut session: Option<&mut Session>,
     // Going in, logic to start from. Coming out, the program's.
     kept_logic: Option<&mut Option<CheckedLogicEnv>>,
-) -> Chk<Answers> {
+) -> Chk<Indexed> {
     let base = match library {
         None => None,
         Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
@@ -7811,7 +7906,8 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
-    let p = &*super::any::prepare_types(&functions, st, p)?;
+    let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
+    let directory = functions.directory.clone();
     let runtime = (session.is_some()
         && base.is_some_and(|lib| lib.definitions.len() == p.definitions.len())
         && p.fns.shared_clients()
@@ -7875,9 +7971,11 @@ fn check_program_bodies(
         Some((delta, declarations, graph))
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
-    if !declarations_reused {
-        declaration_checks(&k, st)?;
-    }
+    let primitive_reuse = if declarations_reused {
+        (0, 0)
+    } else {
+        declaration_checks(&k, st, library)?
+    };
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
     if !erased_graph_reused {
         let erased_bodies: Vec<_> = bodies
@@ -7981,8 +8079,7 @@ fn check_program_bodies(
             if old.bodies.len() != p.bodies.len() - prefix {
                 let live: std::collections::HashSet<_> = p
                     .bodies
-                    .iter()
-                    .skip(prefix)
+                    .iter_after(prefix)
                     .map(|(n, _)| n.as_str())
                     .collect();
                 old.bodies.retain(|name, _| {
@@ -8029,15 +8126,18 @@ fn check_program_bodies(
                 .solutions
                 .insert(slot.name(p).to_owned(), terms.clone());
         }
-        session.admission_reused = admission_reused;
-        session.definition_reuse = (logic.count - pinned, p.definitions.len() - logic.count);
+        session.work = AdmissionWork {
+            sparse: false,
+            admission_reused,
+            definition_reuse: (logic.count - pinned, p.definitions.len() - logic.count),
+            primitive_reuse,
+        };
         session.reused = reused;
-        session.sparse = false;
         session.runtime = runtime;
         fills.append(&mut replay);
-        return Ok(fills);
+        return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, search, plan, None)
+    check_local(st, k, &impls, bodies, search, plan, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may

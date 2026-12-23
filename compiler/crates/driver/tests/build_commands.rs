@@ -123,6 +123,32 @@ fn a_pending_std_body_can_be_checked_but_cannot_be_linked() {
 }
 
 #[test]
+fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"pending\"\n");
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for reach in [false, true, false] {
+        let body = if reach { "pending();" } else { "" };
+        w.write("src/lib.prvb", format!(
+            "fn pending() {{ let _result = 1u32.checked_add(2u32); }}\n#[test] fn report() {{ {body} }}"
+        ));
+        let (events, done) = request();
+        assert_eq!(done["success"], !reach, "{events:?}");
+        if reach {
+            let d = events.iter().find(|d| d["code"] == "P0300").unwrap();
+            assert_eq!(d["file"], "std/prim.prvb");
+            assert_eq!(d["primary"]["column"], 12);
+            assert!(d["message"].as_str().unwrap().contains("checked_add"));
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        }
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
@@ -5953,7 +5979,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let artifact = if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v == "lmdb") {
         "db/lmdb-v1/data.mdb"
     } else {
-        "db/gravel-v1/SHARDS"
+        "db/gravel-4-v1/SHARDS"
     };
     assert!(w.0.join(artifact).exists());
     assert_reuse(&cold, "typed-export", 0, 2);
@@ -7005,6 +7031,30 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
             serde_json::json!({"base":0,"snapshot":snapshot,"path":"src/math.prvb","start":start,"end":start+5,"text":value})
         )
     };
+    // The same proof fails in production and in tests. The speculative
+    // frontend must never report it twice or publish a runnable revision.
+    // Check recovery in the same process against the unedited disk source.
+    let rejected = |jobs: &str| {
+        let mut command = w.command(&["test", "--session", "--timings", "-j", jobs]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(&edit(id, "prove!(false) by compute; next()"));
+        assert_eq!(done["success"], false);
+        assert!(done.get("snapshot").is_none());
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["code"], "P0312");
+        let (recovered, _) = request("run");
+        assert!(
+            recovered
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == 4),
+            "{recovered:?}"
+        );
+        drop(request);
+        child.wait().unwrap();
+        events
+    };
+    assert_eq!(rejected("1"), rejected("2"));
     // An unrelated disk write must never enter an explicitly pinned input.
     w.write(
         "src/lib.prvb",
@@ -7994,7 +8044,32 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         "report",
     ]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // A monomorphic client starts from the shipped graph. The first
+    // unreachable generic must invalidate that result even on a live edit.
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(),u32> { Err(7u32) }",
+    );
+    let (events, done) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 7)
+    );
+    let stages = done["stages"].as_array().unwrap();
+    assert_eq!(
+        revision_counts(stages, "finite-instantiation"),
+        [(1, 0), (1, 0)]
+    );
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s["stage"] == "verify-growth")
+            .count(),
+        2
+    );
     for (arg, code, expected) in [
+        ("Wrap { v: x }", 0, None),
         ("x", 1, Some((0, 1))),
         ("x", 2, Some((1, 0))),
         ("Wrap { v: x }", 3, None),
@@ -8276,6 +8351,72 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
 }
 
 #[cfg(feature = "kv")]
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    command.env("PROVERB_JITTER_TIMINGS", "1");
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    w.write(
+        "src/lib.prvb",
+        "fn broken() -> u32 { false } #[test] fn report() {}",
+    );
+    let (events, done) = request();
+    assert!(!events.iter().any(|e| e["event"] == "finished"));
+    assert_eq!(done["success"], false);
+    let stages = done["stages"].as_array().unwrap();
+    assert!(stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        !stages
+            .iter()
+            .any(|s| matches!(s["stage"].as_str(), Some("jitter-worker" | "jitter-unit")))
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn report() -> Result<(),u32> { Err(17u32) }",
+    );
+    let (events, done) = request();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "finished" && e["code"] == 17)
+    );
+    let stages = done["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "jitter-prestart"));
+    assert!(
+        stages
+            .iter()
+            .any(|s| s["stage"] == "jitter-worker" && s["prestarted"] == true)
+    );
+    let worker = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-worker")
+        .unwrap();
+    assert!(worker["orc_ns"].is_u64() && worker["acquire_ns"].is_u64());
+    let trace = stages
+        .iter()
+        .find(|s| s["stage"] == "jitter-materializations")
+        .unwrap();
+    let loads: Vec<_> = trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["origin"] == "lazy")
+        .collect();
+    assert!(!loads.is_empty());
+    for load in loads {
+        assert_eq!(
+            load["object_ns"].as_u64().unwrap() + load["orc_ns"].as_u64().unwrap(),
+            load["total_ns"].as_u64().unwrap()
+        );
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
     use std::io::Write;

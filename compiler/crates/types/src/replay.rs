@@ -844,11 +844,36 @@ fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
     assert_eq!(units.revision, [both, both, leaf]);
 }
 
+/// File numbers only select candidates. A different revision, including
+/// a different generated suffix, must hash its own exact bytes.
+pub(crate) struct LibrarySources(Vec<(proverb_syntax::SourceText, std::sync::OnceLock<Revision>)>);
+
+impl LibrarySources {
+    pub(crate) fn new(resolved: &Resolved) -> Self {
+        Self(
+            resolved
+                .world
+                .files
+                .iter()
+                .map(|f| (f.text.clone(), Default::default()))
+                .collect(),
+        )
+    }
+
+    fn digest(&self, i: usize, text: &proverb_syntax::SourceText) -> Option<Revision> {
+        let (original, digest) = self.0.get(i)?;
+        original
+            .same(text)
+            .then(|| *digest.get_or_init(|| *blake3::hash(text.as_bytes()).as_bytes()))
+    }
+}
+
 impl Revisions {
     pub(crate) fn new(
         resolved: &Resolved,
         target: proverb_target::Target,
         identities: std::sync::Arc<Identities>,
+        sources: Option<&LibrarySources>,
     ) -> Self {
         let world = &resolved.world;
         let by_identity = Names::Identities(&identities, world);
@@ -867,14 +892,16 @@ impl Revisions {
         let mut shared_headers = Vec::new();
         let mut standard = Vec::with_capacity(world.files.len());
         let mut std = Hasher::new();
-        for file in &world.files {
+        for (index, file) in world.files.iter().enumerate() {
             write(&mut layout, &(&file.path, file.module));
             let in_std = world.in_std(file.module);
             if in_std {
-                let digest = blake3::hash(file.text.as_bytes());
-                layout.update(digest.as_bytes());
+                let digest = sources
+                    .and_then(|s| s.digest(index, &file.text))
+                    .unwrap_or_else(|| *blake3::hash(file.text.as_bytes()).as_bytes());
+                layout.update(&digest);
                 write(&mut std, &(&world.module(file.module).path, &file.path));
-                std.update(digest.as_bytes());
+                std.update(&digest);
             }
             standard.push(in_std);
         }
@@ -1086,9 +1113,9 @@ impl Revisions {
         for item in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
-        for f in sigs.fns.iter() {
-            hash.update(&f.file.0.to_le_bytes());
-            hash.update(&f.node.to_le_bytes());
+        for (file, node) in sigs.fns.locations() {
+            hash.update(&file.0.to_le_bytes());
+            hash.update(&node.to_le_bytes());
         }
         hash.update(&(sigs.fns.len() as u64).to_le_bytes());
         for d in sigs.impls.iter() {
@@ -2088,4 +2115,23 @@ fn scheduling_matches_questions_and_answers_only_while_resident() {
     assert!(!old.matches(&hint(&candidate(2, 3, 5))));
     drop(original);
     assert!(!old.matches(&hint(&edited)));
+}
+
+#[test]
+fn library_hash_requires_the_exact_source_revision() {
+    use proverb_syntax::SourceText;
+    let original = SourceText::from("fn f() {}");
+    let cache = LibrarySources(vec![(original.clone(), Default::default())]);
+    let mut generated = original.clone();
+    generated.append_generated("fn generated() {}");
+    let replacement = SourceText::from("fn g() {}");
+    for _ in 0..2 {
+        assert_eq!(cache.digest(0, &generated), None);
+        assert_eq!(cache.digest(0, &replacement), None);
+        assert_eq!(cache.digest(1, &original), None);
+        assert_eq!(
+            cache.digest(0, &original.clone()),
+            Some(*blake3::hash(original.as_bytes()).as_bytes())
+        );
+    }
 }

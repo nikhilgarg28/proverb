@@ -163,7 +163,7 @@ impl ItemKind {
 }
 
 /// A declaration with a name of its module.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Item {
     pub name: String,
     pub kind: ItemKind,
@@ -182,7 +182,7 @@ pub struct Item {
     pub constructor: bool,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Module {
     pub package: PackageId,
     /// the path of the module: the package's name, then directories
@@ -223,7 +223,7 @@ impl File {
     }
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Package {
     pub name: String,
     pub root: ModuleId,
@@ -362,7 +362,7 @@ impl PackageSource {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct World {
     /// Each package's manifest edges, by package: none for the standard
     /// library, and none at all for packages loaded without a manifest.
@@ -382,6 +382,7 @@ pub struct World {
     /// the crate below it, `foundation` (RFC 0082), loaded with it
     pub foundation: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
+    #[serde(skip)]
     pub prelude: HashMap<&'static str, Def>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
@@ -412,7 +413,7 @@ pub struct World {
 }
 
 /// One block of a module with a spec, placed in the world.
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct SpecBlockAt {
     pub kind: crate::organization::BlockKind,
     /// the file that holds the `spec mod` or `impl mod` declaration, and
@@ -863,7 +864,7 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+    pub(crate) fn find_prelude(&self) -> HashMap<&'static str, Def> {
         let mut found = HashMap::new();
         for &(name, module) in names::PRELUDE {
             let Some(m) = self.std_module(module) else {

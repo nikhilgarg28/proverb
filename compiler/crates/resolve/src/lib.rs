@@ -14,6 +14,9 @@ pub mod captures;
 pub mod codes;
 mod comparison_derives;
 mod exposure;
+mod image;
+mod uses;
+pub use uses::Uses;
 mod imports;
 pub mod names;
 pub mod organization;
@@ -39,7 +42,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
 /// and admit the proof at the corresponding point in the checked body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AssumptionSite {
     pub expression: u32,
     pub declaration: u32,
@@ -47,7 +50,7 @@ pub struct AssumptionSite {
 }
 
 /// What resolution found in one file.
-#[derive(Default, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
@@ -60,7 +63,7 @@ pub struct FileNames {
     public_impls: Vec<exposure::Implementation>,
     foreign_methods: Vec<u32>,
     /// each name used, in the order of the text
-    pub uses: Vec<Use>,
+    pub uses: Uses,
     /// the file's errors, syntax errors included, in the order of the text
     pub diags: Vec<Diagnostic>,
     /// the names a glob of the module would have supplied, by glob: they
@@ -78,7 +81,7 @@ pub struct FileNames {
 /// An import of a trait that no name used (U1): it is used if a method call
 /// in its scope goes through the trait, which only type checking knows.
 /// Otherwise its warning is reported.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct TraitImport {
     pub file: FileId,
     /// the block it is imported in; none for a module-level import, whose
@@ -96,6 +99,17 @@ pub struct Resolved {
     pub files: Vec<FileNames>,
     /// the trait imports no name used, for type checking to judge (U1)
     pub trait_imports: Vec<TraitImport>,
+}
+
+impl Resolved {
+    /// Module import leaves retained and resolved in the last import pass.
+    pub fn import_work(&self) -> (usize, usize) {
+        let imports = &self.world.imports;
+        (
+            imports.leaf_files.len() - imports.resolved_leaves,
+            imports.resolved_leaves,
+        )
+    }
 }
 
 /// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
@@ -229,6 +243,16 @@ impl StdPrefix {
         }
     }
 
+    /// Resolved token uses in the checked image and rows materialized
+    /// so far, including demand from client resolutions sharing the prefix.
+    pub fn use_image_work(&self) -> (usize, usize) {
+        self.resolved
+            .files
+            .iter()
+            .map(|f| f.uses.image_work())
+            .fold((0, 0), |(n, m), (rows, read)| (n + rows, m + read))
+    }
+
     pub fn resolved(&self) -> &Resolved {
         &self.resolved
     }
@@ -279,7 +303,7 @@ pub fn resolve_organized_beside(
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, PartialEq, Eq)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -305,18 +329,22 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     // An organized derive can name an imported trait (including an alias).
     // Resolve the written imports before expansion. The final index below
     // includes the aliases introduced by the derived implementations.
+    // Each index extends the one the prefix resolved.
+    let previous = std::mem::take(&mut world.imports);
     if !world.organized_modules.is_empty()
         && world.files[done_files..]
             .iter()
             .any(|f| f.text.contains("derive"))
     {
-        world.imports = imports::ImportIndex::build(&world).0;
+        world.imports = previous.clone().extend(&world, done_files).0;
     }
     comparison_derives::expand(&mut world, done_files);
+    world.imports = Default::default();
     let import_files = if world.organized_modules.is_empty() {
+        world.imports = previous;
         Vec::new()
     } else {
-        let (imports, files) = imports::ImportIndex::build(&world);
+        let (imports, files) = previous.extend(&world, done_files);
         world.imports = imports;
         files
     };
@@ -325,10 +353,10 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         Some(p) if i < done_files => p.files[i].clone(),
         _ => resolve::file(&world, FileId(i as u32)),
     });
-    // Prefix files already include their import uses and diagnostics.
-    for (output, imports) in files.iter_mut().zip(import_files).skip(done_files) {
-        output.uses.extend(imports.uses);
-        output.uses.sort_by_key(|use_| use_.at);
+    for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
+        let uses = output.uses.edit();
+        uses.extend(&imports.uses);
+        uses.sort_by_key(|use_| use_.at);
         output.diags.extend(imports.diags);
     }
     for (file, d) in across {
@@ -350,10 +378,10 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
-    specs::report(&world, &mut files);
+    specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
-    for f in &files {
+    for f in &files[done_files..] {
         for &origin in &f.used_imports {
             used[origin] = true;
         }

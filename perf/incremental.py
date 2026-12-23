@@ -22,9 +22,119 @@ def budget(row, name, limits, field="recomputed"):
 
 
 def check_timeline(row):
+    starts = row["fresh"] or not row["sample"]
+    if os.name == "posix":
+        fields = ("process_cpu_ms", "process_system_ms", "minor_faults", "major_faults",
+                  "voluntary_switches", "involuntary_switches")
+        if any((k in row) != row["fresh"] or row.get(k, 0) < 0 for k in fields):
+            raise RuntimeError("inconsistent process-tree usage")
+        if row["fresh"] and row["process_cpu_ms"] < row["process_system_ms"]:
+            raise RuntimeError("system time exceeds total CPU time")
+    startup = records(row, "session-startup", int(starts))
+    if starts:
+        if sys.platform == "linux":
+            trace = row["startup"]
+            gaps = sum(trace[name] for name in (
+                "launch_ms", "dispatch_ms", "first_input_ms", "completion_gap_ms"))
+            if abs(gaps - trace["outside_session_ms"]) > 0.000002:
+                raise RuntimeError(f"unaccounted process time {trace}")
+        names = {span["name"] for span in startup[0]["intervals"]}
+        required = {"identity", "prelude", "frontend-prefix", "instances"}
+        if "build-library" in names and row["sample"]:
+            raise RuntimeError("rebuilt the shipped library on a fresh edit")
+        if "build-library" not in names:
+            required.update(("map", "container", "frozen-terms", "prefix-check",
+                             "validate-program", "decode-program", "decode-bodies",
+                             "index-definitions", "index-signatures", "decode-env",
+                             "freeze-admit", "freeze", "admit", "growth-prefix",
+                             "restore-resolved", "restore-types"))
+            # Account for both halves exactly once. Worker overlap is
+            # scheduler dependent, so gate input work rather than timing.
+            def section(name):
+                sizes = [s["input_bytes"] for s in startup[0]["intervals"] if s["name"] == name]
+                if len(sizes) != 1 or sizes[0] <= 0:
+                    raise RuntimeError(f"unexpected {name} input sizes {sizes}")
+                return sizes[0]
+            if section("prepared-image") != section("container"):
+                raise RuntimeError("prepared session did not use the mapped library")
+            spans = startup[0]["intervals"]
+            if sum(s["name"] == "map" for s in spans) != 1:
+                raise RuntimeError("mapped the prepared library more than once")
+            image = next(s for s in spans if s["name"] == "prepared-image")
+            for name in ("identity", "frontend-prefix", "freeze-admit", "prelude"):
+                jobs = [s for s in spans if s["name"] == name]
+                if len(jobs) != 1 or not (
+                        image["start_ns"] <= jobs[0]["start_ns"] <= jobs[0]["end_ns"] <= image["end_ns"]):
+                    raise RuntimeError(f"expected one {name} job inside prepared startup")
+            if section("validate-program") != 40 + section("decode-program") + section("decode-bodies"):
+                raise RuntimeError("unaccounted Core program input")
+            # Signature records are borrowed from the program payload.
+            if section("index-signatures") >= section("decode-program"):
+                raise RuntimeError("signature index exceeds its Core header")
+            signatures, = records(row, "library-signatures", 1)
+            if not 0 < signatures["eager"] <= signatures["decoded"] <= signatures["rows"]:
+                raise RuntimeError(f"inconsistent library signature counts {signatures}")
+            for name in ("library-definitions", "library-elaboration", "library-prelude", "library-uses", "library-syntax"):
+                table, = records(row, name, 1)
+                if not 0 <= table["decoded"] < table["rows"]:
+                    raise RuntimeError(f"lost demand-driven loading {table}")
+            typed, = records(row, "library-typed-functions", 1)
+            # The independent elaboration oracle runs check_with_prefix
+            # with Bodies::All, including every library function.
+            if not 0 <= typed["decoded"] <= typed["rows"] or not typed["rows"]:
+                raise RuntimeError(f"invalid typed header counts {typed}")
+            if row.get("verify_incremental"):
+                if typed["decoded"] != typed["rows"]:
+                    raise RuntimeError(f"incomplete reference check {typed}")
+            elif typed["decoded"] == typed["rows"]:
+                raise RuntimeError(f"lost demand-driven typed headers {typed}")
+            # This explicit edit uses primitive operations and no library
+            # logic helpers. Allow a small fixed prelude for checking it.
+            if (row["fresh"] and row["sample"] and row.get("modules")
+                    and row.get("ranges") and row.get("edit_method")):
+                budget(row, "finite-instantiation", (0, 0))
+                budget(row, "library-prelude", (0,), "decoded")
+                budget(row, "library-definitions", (24,), "decoded")
+                # This projected closure needs no complete specialization
+                # graph. Do not decode the generic library to skip its roots.
+                budget(row, "library-signatures", (640,), "decoded")
+                # Three full typed headers today. Indexing names and locations
+                # must not deserialize all the standard methods.
+                if not row.get("verify_incremental"):
+                    budget(row, "library-typed-functions", (8,), "decoded")
+                if signatures["decoded"] - signatures["eager"] > 32:
+                    raise RuntimeError(f"excess signature demand {signatures}")
+                # The test report calls Termination through the library
+                # implementation it selects, whose members are one row.
+                budget(row, "library-elaboration", (1,), "decoded")
+                budget(row, "library-uses", (512,), "decoded")
+                # Indexed syntax reads should never request a whole-file array.
+                budget(row, "library-syntax", (0,), "decoded")
+                budget(row, "identity-items", (4, 7), "local")
+                prod, test = records(row, "identity-items")
+                if prod["shared"] <= 0 or prod["shared"] != test["shared"]:
+                    raise RuntimeError(f"missing shared identity index {prod} {test}")
+            if names.intersection(("resolve-prefix", "types-prefix")):
+                raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
+        if required - names or row["startup"]["covered_ms"] <= 0:
+            raise RuntimeError(f"incomplete startup trace {required - names}")
+    for field in ("open_ns", "runtime_ns"):
+        if (field in row["cache"]) != starts:
+            raise RuntimeError(f"unexpected cache startup field {field}")
+    # Only the pinned first edit can pipeline the test frontend. Never
+    # require a particular scheduler interleaving or a minimum wall saving.
+    fork = row["fresh"] and row["sample"] and row.get("ranges") and row["jobs"] > 1
+    for lane in records(row, "sibling-load", int(bool(fork))):
+        span = lane["end_ns"] - lane["start_ns"]
+        if not 0 <= lane["overlap_ns"] <= span:
+            raise RuntimeError(f"invalid sibling frontend interval {lane}")
+    # Executing a checked test should never enumerate pending standard
+    # declarations to prepare a possible missing-binding diagnostic.
+    records(row, "pending-declarations", 0)
     phases = row["phases_ms"]
     required = {"request", "manifest", "production-load", "test-load",
                 "test-check", "children", "runner-finish", "report", "cleanup", "summary"}
+    records(row, "jitter-prestart", int(starts and row["mode"] == "jitter"))
     if row["mode"] == "jitter":
         lookup, = records(row, "runner-lookup", 1)
         if lookup["toolchain_probed"]:
@@ -33,12 +143,29 @@ def check_timeline(row):
         if template["reused"]:
             required.add("jitter-image-reuse")
         else:
+            worker, = records(row, "jitter-worker", 1)
+            if worker["prestarted"] != starts:
+                raise RuntimeError(f"unexpected blank worker startup {worker}")
+            if ((worker["orc_ns"] is not None) != starts
+                    or (starts and worker["orc_ns"] < 0)
+                    or not 0 <= worker["acquire_ns"] <= round(phases["jitter-image"] * 1e6)):
+                raise RuntimeError(f"inconsistent worker attribution {worker}")
             required.update(("jitter-service", "jitter-image", "jitter-catalog"))
     elif "aot-reuse" not in phases:
         required.update(("aot-objects", "aot-link"))
     if required - phases.keys() or row["outside_ms"] < 0:
         raise RuntimeError(f"incomplete timing coverage {phases}")
     cache = row["cache"]
+    if cache["backend"] == "gravel":
+        prepare = row["fresh"] and row["sample"] and row.get("ranges")
+        records(row, "cache-join", int(bool(prepare)))
+        if (cache["prepared"] != (4 if prepare else 0)
+                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 4
+                or cache["first_response_ns"] > cache["response_ns"]):
+            raise RuntimeError(f"unexpected shard recovery {cache}")
+        if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]
+                or (not cache["hits"] and cache["payload_bytes"])):
+            raise RuntimeError(f"inconsistent cache breakdown {cache}")
     if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
             cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
         raise RuntimeError(f"unexpected persistence path {cache}")
@@ -52,10 +179,21 @@ def check(row, workload, full):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
+        preload_batches = 0
+        if cache["backend"] == "gravel" and row["mode"] == "jitter":
+            hint, = records(row, "jitter-preload", 1)
+            objects, = records(row, "jitter-object", 1)
+            if not (0 <= hint["requested"] <= 16 and 0 <= hint["hits"] <= objects["reused"]):
+                raise RuntimeError(f"invalid native preload work {hint} {objects}")
+            if n == 10000 and row.get("ranges") and not hint["requested"]:
+                raise RuntimeError(f"lost native startup batch {hint}")
+            preload_batches = int(hint["requested"] > 0)
         if cache["backend"] == "gravel" and not row.get("verify_incremental"):
             # Two independent processes, one checked source base per target.
             # Only the active method, test, helpers and fixed headers survive.
             for stage in records(row, "checked-components"):
+                if stage["pass_threads"] != 1:
+                    raise RuntimeError(f"small restored pass started extra workers {stage}")
                 if (stage["omitted"] < n - 6 or stage["restored"] > 7
                         or stage["record_bytes"] > 96 * n):
                     raise RuntimeError(f"component projection grew {stage}")
@@ -63,6 +201,25 @@ def check(row, workload, full):
             budget(row, "typed-body", (1, 2))
             budget(row, "elaboration-ready", (8, 10), "materialized")
             budget(row, "admission-work", (5, 7), "body_jobs")
+            # Both projections have the same admitted logic. Only
+            # production should discharge the library integer bounds.
+            if workload == "edit-method" and row.get("ranges"):
+                first, second = records(row, "primitive-bound")
+                if (first["reused"] or not first["recomputed"] or second["recomputed"]
+                        or second["reused"] != first["recomputed"]):
+                    raise RuntimeError(f"lost primitive bound reuse {first} {second}")
+            # Account for eager admission rows too. A directory containing
+            # just a handful of deferred rows cannot satisfy this bound.
+            table, = records(row, "library-bodies", 1)
+            if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
+                    or table["eager"] + table["decoded"] > 12):
+                raise RuntimeError(f"unrelated library statements decoded {table}")
+            # Require a small linked closure even if an implementation
+            # could reuse every one of the disconnected library roots.
+            for name in ("erased-instance", "linked-instance", "verified-ir-body"):
+                for work, limit in zip(records(row, name), (8, 16), strict=True):
+                    if not 1 <= work["recomputed"] + work["reused"] <= limit:
+                        raise RuntimeError(f"unexpected projected closure {work}")
             # Every omitted declaration here is a monomorphic free
             # function. Compare against this build's complete revision,
             # including library instances shared between the two targets.
@@ -86,7 +243,28 @@ def check(row, workload, full):
                             or source["read_bytes"] > 96 * 1024):
                         raise RuntimeError(f"read unrelated source pages {source}")
                     extra_reads += 12
-            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
+            production, tests = records(row, "checked-components")
+            shared = tests["shared_bytes"]
+            # Only a pinned sibling can reuse an already validated leaf.
+            # The physical read count must still cover all other bytes.
+            if production["shared_bytes"] or not 0 <= shared <= tests["record_bytes"]:
+                raise RuntimeError(f"invalid shared archive work {production} {tests}")
+            if row.get("ranges"):
+                if shared < 2 * 8192:
+                    raise RuntimeError(f"lost sibling page reuse {tests}")
+                # The initial body consults only names already in the
+                # directory. The alternate body adds right and x.
+                for stage in (production, tests):
+                    if not 0 <= stage["name_probes"] <= 2 * (row["sample"] % 2):
+                        raise RuntimeError(f"repeated full name lookup {stage}")
+                if cache["pinned_bytes"] > 80 * 1024:
+                    raise RuntimeError(f"excessive pinned archive reads {cache}")
+            elif shared:
+                raise RuntimeError(f"unexpected unpinned page reuse {tests}")
+            observed = production["record_bytes"] + tests["record_bytes"] - shared
+            if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
+                raise RuntimeError(f"lost pinned archive views {observed} {cache}")
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2 + preload_batches:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
@@ -99,8 +277,13 @@ def check(row, workload, full):
             if (production["restart_matches"] != n - 2 or production["restart_writes"]
                     or production["restart_pages"] != pages):
                 raise RuntimeError(f"unexpected restart coverage {production}")
-            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
-                    and cache["reads"] <= pages + 24):
+            # Audit runs still allow no compiler batches. Charge one
+            # hint lookup and only speculative keys unused by demands.
+            extra = 0
+            if row["mode"] == "jitter":
+                extra = 1 + max(0, hint["requested"] - hint["hits"])
+            if not (cache["read_batches"] == preload_batches and cache["hits"] >= pages
+                    and cache["reads"] <= pages + 24 + extra):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
             # The many literal functions share one portable payload per
             # page, despite distinct source and signature dependencies.
@@ -196,6 +379,8 @@ def run(compiler, workload, size, samples=2, *extra):
     cmd = [sys.executable, str(Path(__file__).with_name("session.py")), compiler,
            "--" + workload, *extra, "--functions", str(size), "--samples", str(samples),
            "--jobs", "2"]
+    if sys.platform == "linux" and workload == "unchanged":
+        cmd.append("--check-lazy-llvm")
     print(" ".join(cmd), flush=True)
     rows = [json.loads(line) for line in subprocess.check_output(cmd, text=True).splitlines()]
     for mode in ("aot", "jitter"):
@@ -217,6 +402,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler")
     args = parser.parse_args()
+    # argparse expands percent escapes only when rendering the help text.
+    subprocess.run([sys.executable, Path(__file__).with_name("startup.py"), "--help"],
+                   stdout=subprocess.DEVNULL, check=True)
     for workload in ("unchanged", "edit-many", "call-chain", "edit-caller",
                      "edit-predicates", "edit-signature", "edit-static",
                      "edit-generic-body", "edit-generic-edge"):
