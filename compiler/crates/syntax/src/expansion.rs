@@ -359,17 +359,23 @@ impl Assembly {
         self.open.push(self.elems.len());
         self.elems.push(Elem {
             kind: node.kind(),
-            start: self.text.len() as u32,
+            start: 0,
             end: 0,
             next: 0,
         });
     }
 
-    /// End the node that was begun last where the text now ends.
+    /// End the node that was begun last. As after a parse, it spans what was
+    /// added inside it, and not the space around that.
     pub fn close(&mut self) {
+        let at = self.open.pop().expect("a node is open");
+        let inside = match &self.elems[at + 1..] {
+            [] => self.text.len() as u32..self.text.len() as u32,
+            [first, rest @ ..] => first.start..rest.last().unwrap_or(first).end,
+        };
         let next = self.elems.len() as u32;
-        let node = &mut self.elems[self.open.pop().expect("a node is open")];
-        (node.end, node.next) = (self.text.len() as u32, next);
+        let node = &mut self.elems[at];
+        (node.start, node.end, node.next) = (inside.start, inside.end, next);
     }
 
     pub fn finish(mut self) -> (Tree, String) {

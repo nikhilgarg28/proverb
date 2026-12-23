@@ -70,10 +70,10 @@ pub struct FileNames {
     /// are named in the glob's error
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries the file used (U1): the node that
-    /// used each, and its leaf
+    /// used each, and its leaf, in no set order
     used_imports: Vec<(u32, usize)>,
     /// each name found through a module-level import: its token and the
-    /// import's leaf (`mod.spec.closed`)
+    /// import's leaf (`mod.spec.closed`), in no set order
     import_uses: Vec<(u32, usize)>,
     /// the file's block-level trait imports nothing named
     trait_imports: Vec<TraitImport>,

@@ -97,6 +97,12 @@ impl Resolved {
                 .map(|(at, ids)| (*at, sorted(ids)))
                 .collect()
         };
+        // An edit puts the uses in its functions after the others.
+        let imported = |uses: &[(u32, usize)]| {
+            let mut uses = uses.to_vec();
+            uses.sort_unstable();
+            uses
+        };
         let nodes = |file: &super::File| -> Vec<_> {
             (file.parsed.tree.all())
                 .map(|n| (n.index(), n.kind(), n.span(), n.end_index()))
@@ -121,8 +127,12 @@ impl Resolved {
                 "{}",
                 file.path
             );
-            assert_eq!(names.used_imports, new.used_imports, "{}", file.path);
-            assert_eq!(names.import_uses, new.import_uses, "{}", file.path);
+            for (uses, new) in [
+                (&names.used_imports, &new.used_imports),
+                (&names.import_uses, &new.import_uses),
+            ] {
+                assert_eq!(imported(uses), imported(new), "{}", file.path);
+            }
         }
         let imports = |resolved: &Self| -> Vec<_> {
             (resolved.trait_imports.iter())
