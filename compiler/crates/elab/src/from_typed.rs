@@ -33,6 +33,7 @@ mod arrays;
 mod binding;
 mod common;
 mod conditions;
+mod deciders;
 mod decisions;
 mod equations;
 
@@ -6657,9 +6658,9 @@ fn applied(t: &c::TmTree) -> Option<(c::TmTree, Vec<c::TmTree>)> {
 
 #[derive(Clone)]
 enum WrappedValue {
-    /// A place lent by `&`, which stays as it is while held.
+    /// A local lent whole by `&`, which stays as it is while held.
     Shared(c::Place),
-    /// The snapshot, taken before the call, of a place lent by `&mut`.
+    /// The snapshot, taken before the call, of another place.
     Before(String),
 }
 
@@ -6948,6 +6949,15 @@ fn root(p: &c::Place) -> Option<&str> {
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
+    }
+}
+
+/// Whether `p` is a local or a field below one.
+fn is_field_path(p: &c::Place) -> bool {
+    match p {
+        c::Place::Loc { .. } => true,
+        c::Place::Field { p, .. } => is_field_path(p),
+        _ => false,
     }
 }
 
@@ -7794,12 +7804,11 @@ impl<'a> Body<'a> {
         let i = written[..w.param].iter().filter(|a| !evidence(a)).count();
         let ty = of.ty;
         let of = match args.get(i) {
-            Some(c::Arg::Shr { p }) => WrappedValue::Shared(p.clone()),
-            Some(c::Arg::Mut { p }) => {
-                let Some(at) = self.place_snapshot(p) else {
-                    return Ok(None);
-                };
-                match self.name_before(of.node, ty, &at) {
+            Some(c::Arg::Shr { p }) if matches!(p, c::Place::Loc { .. }) => {
+                WrappedValue::Shared(p.clone())
+            }
+            Some(c::Arg::Shr { p } | c::Arg::Mut { p }) => {
+                match self.value_before(of.node, ty, p) {
                     Some(before) => WrappedValue::Before(before),
                     None => return Ok(None),
                 }
@@ -7812,6 +7821,23 @@ impl<'a> Body<'a> {
             ty,
             of,
         }))
+    }
+
+    /// Name the value `p` has, of type `ty`, before a hold of it. Logic
+    /// reads a local as a whole, which it may not while another part of it
+    /// is held by `&mut`, so a field is read through a hold of its own. A
+    /// part of an element is known by its model alone, which a hold does
+    /// not give.
+    fn value_before(&mut self, node: t::NodeId, ty: t::TyId, p: &c::Place) -> Option<String> {
+        if matches!(p, c::Place::Loc { .. }) || !is_field_path(p) {
+            let at = self.place_snapshot(p)?;
+            return self.name_before(node, ty, &at);
+        }
+        let x = self.hold_place(p.clone(), false);
+        let at = self.place_snapshot(&c::Place::Loc { x: x.clone() });
+        let before = at.and_then(|at| self.name_before(node, ty, &at));
+        self.release_hold(x);
+        before
     }
 
     /// Name the snapshot `at`, of type `ty`, before a hold that may change

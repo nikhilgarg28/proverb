@@ -2761,6 +2761,14 @@ impl CheckedLogicEnv {
         matches!(self.kernel.node(ty), Node::Sort(0))
     }
 
+    /// The type of the definition `name`, in the store worked in; `None`
+    /// when no such definition is admitted.
+    pub(crate) fn statement(&mut self, name: &str) -> Option<Id> {
+        self.own();
+        self.kernel.read_in(name).ok()?;
+        Some(self.kernel.definitions.get(name)?.ty)
+    }
+
     /// `term`, an application of the definition `name`, with `name`
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.
