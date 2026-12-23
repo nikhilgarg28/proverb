@@ -218,6 +218,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn a_loop_indexes_beside_its_counter() {
+    assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
+}
+
+#[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
 }
@@ -504,6 +509,11 @@ fn checked_snapshot_signatures_erase_in_both_profiles() {
 #[test]
 fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn a_loop_to_a_computed_end_indexes_a_slice() {
+    assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
 
 #[test]
