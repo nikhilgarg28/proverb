@@ -8762,6 +8762,28 @@ impl Types<'_> {
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
+        // A scalar's function is written as Core writes it
+        // (`Kernel::model_fn`). A contract the program states and the same
+        // contract read at a call are then one term, which proof search
+        // compares as written.
+        let scalar = match self.d.ty(a) {
+            t::Ty::Int(_) | t::Ty::Bool | t::Ty::Float { .. } => true,
+            t::Ty::Tuple(ts) => ts.is_empty(),
+            _ => false,
+        };
+        if scalar {
+            let shape = c::ShapeTree::Scalar {
+                r#type: Box::new(snapshot.clone()),
+            };
+            let f = c::TmTree::Lam {
+                domain: Box::new(c::TmTree::ShapeTy { s: shape }),
+                body: Box::new(c::TmTree::Model {
+                    t: Box::new(c::TmTree::Bound { i: 0 }),
+                    r: Box::new(model.clone()),
+                }),
+            };
+            return Ok([snapshot, model, f]);
+        }
         // a logical type is its own model (`types.logical.model`)
         let body = match self.model_of(node, a, c::TmTree::Bound { i: 0 }) {
             Ok(m) => m,
