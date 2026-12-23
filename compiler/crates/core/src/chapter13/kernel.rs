@@ -1113,7 +1113,22 @@ impl LibraryKernel {
         if program.inductives.len() != self.prefix.inductives.len()
             || program.reserved.len() != self.prefix.reserved.len()
         {
-            return admit_after(st, program, nd);
+            // Client inductives precede every definition. Rebuild that
+            // namespace and recheck each collision, sharing only immutable
+            // definition trees from the already matched library image.
+            let mut env = declared(st, program)?;
+            env.with_store(st, |env| {
+                for d in self.env.definitions_shared() {
+                    env.admit_checked_shared(d.clone())
+                        .map_err(|e| Unadmitted {
+                            decl: d.name.clone(),
+                            why: format!("`{}` is not admitted: {e}", d.name),
+                            binding: None,
+                        })?;
+                }
+                Ok::<(), Unadmitted>(())
+            })?;
+            return extend_definitions(st, program, env, nd);
         }
         extend_definitions(st, program, self.env.fork(), nd)
     }

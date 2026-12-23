@@ -13,7 +13,14 @@ struct Piece {
     end: usize,
 }
 
+struct Original {
+    offsets: Vec<(u32, u32)>,
+    load: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    text: OnceLock<Option<String>>,
+}
+
 struct Revision {
+    original: Option<Original>,
     pieces: Vec<Piece>,
     flat: OnceLock<String>,
     copied: usize,
@@ -34,6 +41,51 @@ pub struct SourceText {
 }
 
 impl SourceText {
+    /// A view of independently parsed items. Positions in the compiler
+    /// refer to the compact view. Diagnostics and subsequent physical edits
+    /// translate through the same immutable source revision.
+    pub fn projected(
+        text: String,
+        offsets: Vec<(u32, u32)>,
+        load: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        let mut source = Self::from(text);
+        Arc::get_mut(&mut source.raw).unwrap().original = Some(Original {
+            offsets,
+            load: Box::new(load),
+            text: OnceLock::new(),
+        });
+        source
+    }
+    pub fn physical(&self) -> Option<&str> {
+        match &self.raw.original {
+            Some(o) => o.text.get_or_init(|| (o.load)()).as_deref(),
+            None => Some(self),
+        }
+    }
+    pub fn physical_loaded(&self) -> bool {
+        self.raw
+            .original
+            .as_ref()
+            .is_some_and(|o| o.text.get().is_some())
+    }
+    pub fn diagnostic_source<'a>(
+        &'a self,
+        path: &'a str,
+        expansion: Option<&'a crate::Expansion>,
+    ) -> crate::Source<'a> {
+        match &self.raw.original {
+            Some(o) => match self.physical() {
+                Some(text) => crate::Source::projected(path, text, expansion, &o.offsets),
+                None => crate::Source::expanded(
+                    "<saved source unavailable, selected declarations>",
+                    self,
+                    expansion,
+                ),
+            },
+            None => crate::Source::expanded(path, self, expansion),
+        }
+    }
     fn suffix(&self) -> &str {
         self.generated.as_ref().map_or("", |g| g.text.as_str())
     }
@@ -135,6 +187,7 @@ impl SourceText {
         }
         Some(Self {
             raw: Arc::new(Revision {
+                original: None,
                 pieces,
                 copied: end - scope.start,
                 parent: Some((Arc::downgrade(&self.raw), r)),
@@ -153,6 +206,7 @@ impl From<String> for SourceText {
         };
         Self {
             raw: Arc::new(Revision {
+                original: None,
                 pieces: vec![piece],
                 copied: 0,
                 flat: OnceLock::new(),

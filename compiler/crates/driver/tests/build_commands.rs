@@ -6959,6 +6959,199 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
+    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
+        return;
+    }
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
+    let root = "mod math;\nmod other;\nfn unused() -> u32 { self::math::answer() }\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }";
+    let math = "pub fn old() -> u32 { 4u32 }\npub fn next() -> u32 { 5u32 }\npub fn answer() -> u32 { old() }";
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math);
+    w.write("src/other.prvb", "pub fn answer() -> u32 { 9u32 }");
+    let run = |line: &str, expected: Option<u64>| {
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+        let (events, done) = request(line);
+        drop(request);
+        child.wait().unwrap();
+        let result = events
+            .iter()
+            .find(|e| e["event"] == "finished")
+            .and_then(|e| e["code"].as_u64());
+        assert_eq!(result, expected, "{events:?} {done}");
+        if line.contains("missing") {
+            assert!(
+                events.iter().any(|e| e["code"] == "P0100"
+                    && e["primary"]["start"] == math.rfind("old()").unwrap()
+                    && e["primary"]["line"] == 3),
+                "{events:?}"
+            );
+        }
+        if expected.is_none() {
+            assert_eq!(done["success"], false);
+        }
+        done
+    };
+    let base = run("run", Some(4));
+    let id = base["snapshot"].as_str().unwrap();
+    let start = math.rfind("old()").unwrap();
+    let edit = |snapshot: &str, value: &str| {
+        format!(
+            "run {}",
+            serde_json::json!({"base":0,"snapshot":snapshot,"path":"src/math.prvb","start":start,"end":start+5,"text":value})
+        )
+    };
+    // An unrelated disk write must never enter an explicitly pinned input.
+    w.write(
+        "src/lib.prvb",
+        root.replace("unused() -> u32", "unused() -> bool"),
+    );
+    let done = run(&edit(id, "next()"), Some(5));
+    for s in done["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+    {
+        assert_eq!(s["available_modules"], 3);
+        assert_eq!(s["modules"], 2);
+        assert_eq!(s["omitted"], 4);
+    }
+    let switched = run(&edit(id, "crate::other::answer()"), Some(9));
+    let activated: Vec<_> = switched["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "checked-components")
+        .map(|s| s["modules"].as_u64().unwrap())
+        .collect();
+    assert_eq!(activated, [3, 3]);
+    run(&edit(id, "missing()"), None);
+    run(&edit(id, "false"), None);
+    run(&edit(&"0".repeat(64), "next()"), None);
+    run("run", None);
+    w.write("src/lib.prvb", root);
+    w.write("src/math.prvb", math.replace("{ old() }", "{ next() }"));
+    let disk = run("run", Some(5));
+    assert_eq!(
+        disk["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .count(),
+        2
+    );
+    w.write(
+        "src/math.prvb",
+        math.replace("pub fn old", "fn old")
+            .replace("pub fn answer", "fn answer"),
+    );
+    run("run", None);
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"islands\"\n");
+    let write = |value: &str, ty: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 1u32 }}
+             fn inner() -> u32 {{ 2u32 }}
+             fn outer() -> u32 {{ inner() }}
+             fn hidden() -> {ty} {{ {value} }}
+             #[test] fn report() {{}}"
+            ),
+        );
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    for (value, ty, success, omitted) in [
+        ("true", "u32", false, None), // failed checks leave no index
+        ("3u32", "u32", true, None),
+        ("false", "u32", false, Some(3)),
+        ("outer()", "u32", true, Some(1)),
+        ("3u32", "bool", false, None), // signature change
+        ("4u32", "u32", true, Some(3)),
+    ] {
+        write(value, ty);
+        let mut command = w.command(&["test", "--session", "--timings"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let (events, done) = request();
+        assert_eq!(done["success"], success, "{events:?}");
+        let slices = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == "checked-components")
+            .map(|s| s["omitted"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        let expected = if gravel { omitted } else { None };
+        assert_eq!(
+            slices,
+            expected.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
+            "{value}"
+        );
+        if value == "4u32" {
+            // Partial syntax is never reused as an ordinary whole-file
+            // parent, even when the next edit touches a previously hidden row.
+            let full = fs::read_to_string(w.0.join("src/lib.prvb")).unwrap();
+            w.write("src/lib.prvb", full.replace("1u32", "false"));
+            let (_, done) = request();
+            assert_eq!(done["success"], false);
+            write("5u32", "u32");
+            assert_eq!(request().1["success"], true);
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().success(), success);
+    }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"narrow\"\n");
+    let check = |value: &str, flags: &[&str], ok: bool| {
+        w.write(
+            "src/lib.prvb",
+            format!("fn a() -> u32 {{ {value} }} fn b() -> u32 {{ 2u32 }}"),
+        );
+        let output = w
+            .command(&["check", "--timings-json", "report.json"])
+            .args(flags)
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{}", text(&output));
+        let report: Value =
+            serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+        report["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["stage"] == "checked-components")
+    };
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    assert!(!check("1u32", &[], true));
+    assert_eq!(check("true", &[], false), gravel);
+    assert!(!check("true", &["--verify-incremental"], false));
+    assert_eq!(check("3u32", &[], true), gravel);
+    assert!(!check("4u32", &["--types"], true));
+    assert!(!check("b()", &[], true));
+}
+
+#[cfg(feature = "kv")]
+#[test]
 fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
     for verify in [false, true] {
         let w = Workspace::new();
@@ -7568,6 +7761,55 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     assert_eq!(
         revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")[0],
         (0, 1)
+    );
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindings() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"root_edit\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    let mut run = |before: bool, arg: &str, helper: &str, code: u64| {
+        let item = format!("fn pick() -> u32 {{ self::math::answer({arg}) }}");
+        let source = if before {
+            format!("mod math;\n{item}")
+        } else {
+            format!("{item}\nmod math;")
+        };
+        w.write(
+            "src/lib.prvb",
+            format!("{source}\n#[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"),
+        );
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {helper} }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == code),
+            "{events:?}"
+        );
+        done
+    };
+    run(true, "1u32", "x", 1);
+    let edited = run(true, "if true { 2u32 } else { 0u32 }", "x", 2);
+    let stages = edited["stages"].as_array().unwrap();
+    assert!(!stages.iter().any(|s| s["stage"] == "checked-components"));
+    assert_single_body_per_target(stages);
+    run(true, "3u32", "9u32", 9);
+    run(false, "4u32", "x", 4);
+    let moved = run(false, "55u32", "x", 55);
+    assert_eq!(
+        revision_counts(moved["stages"].as_array().unwrap(), "resolved-environment"),
+        [(0, 1); 2]
     );
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));

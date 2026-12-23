@@ -424,6 +424,22 @@ manifests are disk inputs. A stale base, an unavailable parse, a reversed
 range or a boundary inside a UTF-8 character is a protocol error (exit 2).
 After a syntax error, resume with a plain request.
 
+With Gravel enabled, an eligible complete run also returns a `snapshot`
+ID after both targets publish the same checked source revision. In a
+new process using the same package, compiler, configuration and store,
+the first request can edit that saved revision. Substitute the returned
+64-digit hex ID and use byte positions from the saved source.
+
+```text
+run {"base":0,"snapshot":"<ID>","path":"src/lib.prvb","start":19,"end":20,"text":"123"}
+```
+
+This request pins **all** module contents, including files that have since
+changed on disk. Manifests and the paths of selected modules must still
+resolve. An obsolete ID, missing required page or unsupported edit fails the request. Use a
+plain `run` to compile the current disk state. The ID names the last complete
+base, so further fresh processes can propose independent edits against it.
+
 A name filter such as `proverb test --session --timings parse` gives
 matching tests and their generated report bridges priority during typing, elaboration, Core
 checking and erasure. When a root finishes typing or replays a validated
@@ -466,10 +482,15 @@ a top-level function or an impl method may reparse it alone and shift the
 remaining syntax. Other edits use the file parser. For an integer
 expression edit that keeps all tokens, spans and nesting in place,
 the parser shares the immutable element array. A target may then reuse
-a single physical root's selected syntax, dependency declaration and
-test bridges under the same configuration and package identity. The
-loader checks canonical paths and nested package boundaries on every
-request. Additional modules still require ordinary discovery. With `--verify-incremental` the driver compares clean
+the physical root's selected syntax under the same configuration and
+package identity. In a live session, an eligible body splice can also
+update both the selected root with its external module declarations
+and the root handed to resolution without those declarations. The
+loader still discovers external files and checks canonical paths and
+package boundaries. A moved module binding invalidates resolution.
+Dependency and test bridge metadata require unchanged sibling inputs
+and no generated test wrappers in siblings. Inline modules and spec
+blocks keep the ordinary path. With `--verify-incremental` the driver compares clean
 raw syntax with a fresh parse, including comments and offsets.
 
 For eligible runtime body edits, each producer
@@ -598,9 +619,84 @@ can still accumulate in the active layer. The depth limit does not bound
 resident bytes.
 
 On session startup the driver can hash the running executable and
-prepare the embedded frontend prefix alongside loading the checked
-library. The first timing report records the combined wall time as
+prepare the embedded frontend prefix and exported Core prelude alongside
+loading the checked library. Bundled source files parse concurrently
+before ordered module discovery. Core and elaboration decode in separate
+overlays over one validated frozen term store. The exact prelude prefix
+and every decoded term ID are still checked. The first timing report
+records the combined wall time as
 `session-startup`, outside the request clock.
+
+### Checked declarations on restart
+
+A library check or test runner using Gravel can omit unrequested
+monomorphic free functions before resolution. The unit is one closed
+library, including external module files. Each consumer, production or
+test configuration, compiler, target and package has its own directory.
+The compiler publishes the directory only after a complete warning-free
+source check and successful downstream validation. Use a trusted local
+cache as for other build artifacts.
+
+The directory records module paths in loader order, declaration boundaries,
+the end of each eligible function header, roots and a sorted lookup table
+of name fingerprints. After resolution the driver translates direct function
+and module uses into declaration slots. Indirect uses retain a conservative
+set of matching candidates. Production and test graphs can differ because
+the production configuration excludes test bodies. Their common source ID
+covers ordered paths and bytes. Each target binds the ID to its own page
+hashes and configuration. Empty edge lists take no extra reads. On restart
+unchanged declarations follow their saved edges directly. Only the edited
+declaration probes the name table, once per distinct identifier fingerprint.
+A packed array of bucket boundaries narrows each probe to a contiguous
+range of about 128 names on average. Hash collisions retain all candidates.
+A slot has meaning only in that revision. A fresh
+request verifies selected module discovery and order and reuses the parser's
+single-body edit check. No header can change. An ordinary runtime caller
+sees the same declared interface and need not be restored solely because
+it called the edited function. The driver always visits the edited item,
+including an uncalled private function. It follows references from each
+active declaration's signature and current body. New uses activate every
+matching function, including homonyms and fingerprint collisions. The
+ordinary resolver still decides what each occurrence denotes and checks visibility.
+
+The roots include test declarations, other attributed functions, generics,
+types and inherent implementations. Pinned edits locate a module by
+path hash and exact path comparison. Ordered indexes locate declarations
+and parent module bindings. The driver reconstructs ancestor paths and
+referenced modules in loader order, leaving unrelated module records
+unopened. The `checked-components` timing reports `available_modules`,
+loaded `modules` and decoded `module_records`. Ordinary disk requests
+still check all files and module declarations. Public functions
+can be omitted only because these consumers produce no public library
+artifact. Logic, trait implementations, nested functions, imports, derives,
+conditional compilation and foreign declarations use the complete path.
+A complete build, Core export, type dump, trust report or independent
+verification requires all source inputs.
+
+Each 8 KiB page is immutable and content addressed. The root stores up
+to 128 hashes. Larger records group hashes into immutable 4 KiB blocks
+recursively. Opening the root allocates no per-page state for unopened
+branches. Each lookup verifies the length and digest of the branches
+it loads. A checksum binds the ordered root hashes and source revision
+ID to the configuration key.
+Readers verify requested page contents. Missing data on an ordinary run
+causes a cache miss. A plain disk run reads the current source bytes,
+compares aligned ranges against the recorded page hashes and fetches
+partial pages and changed declarations as needed. It never infers
+equality from timestamps. The base remains fixed until another complete
+successful check. Changes to two bodies against that base require the
+full path.
+
+An explicit saved revision supplies the source for all module files.
+The driver reads the page directory, searches the packed tables and
+parses only requested slices. The compiler uses local coordinates in
+a compact view of these slices. Diagnostics translate labels and edits
+back to the original positions and can request additional source pages.
+If those pages disappear, the diagnostic identifies the selected view.
+The next in-process request can return to full live state. Projected
+syntax never seeds the complete module parse cache.
+
+### Typed revision pages
 
 A fresh Gravel session can restore a **typed revision snapshot**.
 Each page covers up to 128 jobs in the current target configuration.
@@ -609,6 +705,14 @@ holds portable body bytes, source digests and the dependency keys and
 answers recorded by typing. Each row must match the current identities,
 content and dependency answers before decoding against current declarations.
 A shared offset table lets each worker restore only its requested row.
+The declaration directory points into a page-local table of distinct
+body payloads. Equal bytes may occur under different identities and
+read sets. Only a worker that validates its own directory entry may
+request the body. The first such worker materializes the portable bytes.
+When at most half as many distinct payloads as jobs are present, the
+page also shares a lazily decoded template. Remapping always uses the
+consumer's current type arena, name bindings and syntax positions.
+The driver still reads a complete page from the store.
 Missing pages batch history reads. Stale rows use point lookups.
 The ordinary per-body cache handles misses, including partial publication
 and edits. No page stores proof judgments or process-local term indices.
@@ -616,7 +720,10 @@ Resolution, typed export, elaboration, Core checking and erasure still run.
 
 The `resident-bodies` counters report `restart_pages` examined,
 `restart_matches` passing input checks before decode and `restart_writes`
-queued. The snapshot is a base for subsequent edits. Only a missing page
+queued. `restart_recipes` counts distinct payload slots on disk pages
+and `restart_loaded` counts slots requested by at least one consumer.
+`retained_bytes` counts logical body bytes before sharing. The snapshot is a base
+for subsequent edits. Only a missing page
 or one with fewer than half its eligible inputs matching is repacked.
 Pages above 1 MiB are skipped. A warm target bypasses the page directory.
 LMDB and file caches keep their ordinary replay paths.

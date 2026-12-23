@@ -385,6 +385,22 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     }
 }
 
+/// Parse the files of a bundled library in parallel, largest first. The set
+/// is fixed, and every file of it belongs to the module tree.
+fn parse_embedded(files: &[(String, String)]) -> Vec<Parsed> {
+    let mut order: Vec<_> = (0..files.len()).collect();
+    order.sort_unstable_by_key(|&i| std::cmp::Reverse(files[i].1.len()));
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut parsed: Vec<_> = in_parallel(order.len(), workers, |i| {
+        proverb_syntax::parse_module(&files[order[i]].1)
+    })
+    .into_iter()
+    .zip(order)
+    .collect();
+    parsed.sort_unstable_by_key(|&(_, i)| i);
+    parsed.into_iter().map(|(parsed, _)| parsed).collect()
+}
+
 pub fn organized_foundation() -> organization::OrganizedCrate {
     embedded_foundation().clone()
 }
@@ -392,14 +408,16 @@ pub fn organized_foundation() -> organization::OrganizedCrate {
 fn embedded_foundation() -> &'static organization::OrganizedCrate {
     static CRATE: std::sync::OnceLock<organization::OrganizedCrate> = std::sync::OnceLock::new();
     CRATE.get_or_init(|| {
-        let files = proverb_std::FOUNDATION_FILES
+        let files: Vec<_> = proverb_std::FOUNDATION_FILES
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect();
+        let parsed = parse_embedded(&files);
         organization::read_embedded_standard(
             "foundation",
             "foundation".into(),
             files,
+            parsed,
             &Default::default(),
         )
         .expect("the compiler embeds a complete foundation module tree")
@@ -424,10 +442,12 @@ fn embedded_standard(target: proverb_target::Target) -> &'static organization::O
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect();
         proverb_std::specialize(&mut files, target);
+        let parsed = parse_embedded(&files);
         organization::read_embedded_standard(
             "std",
             "std".into(),
             files,
+            parsed,
             &organization::standard_configuration(false),
         )
         .expect("the compiler embeds a complete standard module tree")

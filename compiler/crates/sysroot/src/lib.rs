@@ -362,25 +362,34 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::CORE_PROGRAM)?,
         at(kind::ELAB_ENV)?,
     );
-    let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let mut st = Store::over(Arc::new(frozen));
+    let frozen = Arc::new(Frozen::open(bytes.clone(), terms).ok()?);
+    let mut st = Store::over(frozen.clone());
     if !st.extends(c::prelude_store()) {
         return None;
     }
+    // Both decoders only accept ids in the same validated frozen layer.
+    // Give each its own empty overlay and thread-local id codec. No term
+    // produced while reading one section can validate the other section.
     let (program, env) = std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(1 << 30)
+        let worker = || std::thread::Builder::new().stack_size(1 << 30);
+        let core = worker()
             .spawn_scoped(s, || {
                 c::terms::with_ids(&mut st, || {
-                    Some((
-                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
-                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
-                    ))
+                    postcard::from_bytes::<c::Program>(&bytes[program]).ok()
                 })
             })
-            .ok()?
-            .join()
-            .ok()?
+            .ok()?;
+        let view = worker()
+            .spawn_scoped(s, || {
+                let mut ids = Store::over(frozen);
+                c::terms::with_ids(&mut ids, || {
+                    postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()
+                })
+            })
+            .ok()?;
+        let program = core.join();
+        let env = view.join();
+        Some((program.ok()??, env.ok()??))
     })?;
     Some(Library::new(target, st, program, env))
 }

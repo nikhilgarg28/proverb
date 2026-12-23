@@ -386,11 +386,8 @@ fn movable(resolved: &Resolved, file: super::FileId) -> bool {
         && names.signature_uses.is_empty()
         && !resolved.trait_imports.iter().any(|t| t.file == file)
         && !resolved.world.spec_blocks.contains_key(&file)
-        && !resolved
-            .world
-            .declared_in
-            .values()
-            .any(|(parent, _)| *parent == file)
+        // Inputs equality already compared every ModuleInput, including
+        // parent declaration spans. Moving any of them forces resolution.
         && (resolved.world.file(file).parsed.tree.addressed()
             || resolved
                 .world

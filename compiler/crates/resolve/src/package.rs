@@ -218,7 +218,8 @@ impl File {
     /// The file as diagnostics show it: the written text only, with
     /// generated places shown where they come from.
     pub fn source(&self) -> proverb_syntax::Source<'_> {
-        proverb_syntax::Source::expanded(&self.path, &self.text, self.expansion.as_ref())
+        self.text
+            .diagnostic_source(&self.path, self.expansion.as_ref())
     }
 }
 

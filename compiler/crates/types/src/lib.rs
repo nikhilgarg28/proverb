@@ -865,7 +865,7 @@ fn run(
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
                 return (check::check_fn(&cx, id), None);
             };
-            let decode = |wire: &[u8]| {
+            let decode = |wire: replay::CheckedBody| {
                 let result = replay::decode_body(
                     &sigs,
                     &resolved.world,
@@ -888,7 +888,10 @@ fn run(
                             content,
                             keys,
                             revision,
-                            wire: wire.into_owned(),
+                            wire: std::sync::Arc::new(replay::Payload::new(
+                                wire.into_owned(),
+                                false,
+                            )),
                         }),
                         false,
                     )
@@ -903,7 +906,7 @@ fn run(
             let hit = prior
                 .and_then(|p| p.lookup(i, archive, slot, content, current))
                 .and_then(|entry| {
-                    let body = decode(&entry.wire)?;
+                    let body = decode(entry.wire.read()?)?;
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
@@ -911,7 +914,7 @@ fn run(
                     // Decode once in the worker. An unusable wire goes
                     // through the historical directory, just like a miss.
                     if let Some(replay::Prefetched::Restart(entry)) = &batch
-                        && let Some(body) = decode(&entry.wire)
+                        && let Some(body) = entry.wire.read().and_then(decode)
                     {
                         return Some((body, BodyKeys::Resident(entry.clone(), false)));
                     }
@@ -936,7 +939,7 @@ fn run(
                                 replay::entry_at(content, revision),
                             ),
                         }?;
-                        let body = decode(&wire)?;
+                        let body = decode(postcard::from_bytes(&wire).ok()?)?;
                         Some((
                             body,
                             record(list.clone(), revision, std::borrow::Cow::Owned(wire)),
@@ -1155,7 +1158,7 @@ fn run(
             }
             reused += usize::from(matches!(outcome, Outcome::Reused));
             next.calls[i] = result.callees;
-            memo.bytes = memo.bytes - prior.entry.wire.len() + export.entry.wire.len();
+            memo.bytes = memo.bytes - prior.entry.wire.bytes.len() + export.entry.wire.bytes.len();
             memo.entries[i] = Some(export.entry.clone());
             export_revision.changes.push(Replacement {
                 site: *at,
@@ -1371,7 +1374,7 @@ fn run(
                             (&mut resident, &used)
                         {
                             memo.hits += usize::from(*hit);
-                            memo.bytes += entry.wire.len();
+                            memo.bytes += entry.wire.bytes.len();
                             memo.entries[i] = Some(entry.clone());
                             if let Some((tree, reused)) = output {
                                 memo.retain_export(resolved, i, tree);
@@ -1416,6 +1419,9 @@ fn run(
             };
             memo.restart_pages += 1;
             memo.restart_matches += page.matches();
+            let (available, loaded) = page.recipe_counts();
+            memo.restart_recipes += available;
+            memo.restart_loaded += loaded;
             memo.restart_writes += page.publish(
                 cache,
                 jobs.iter().map(|job| match *job {

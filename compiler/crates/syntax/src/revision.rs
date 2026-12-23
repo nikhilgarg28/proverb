@@ -1,10 +1,10 @@
 //! Keep the original token boundaries around a replacement. A complete,
 //! clean function ending at the same closing brace leaves the lexer and
 //! parser in the same state at the start of the unchanged suffix.
-use crate::{Kind, Parsed, parse_module};
+use crate::{Kind, Parsed, parse_direct_captures};
 
-/// Try a single function or impl method edit. The caller pairs a raw module
-/// parse with its exact source. Selection and expansion must run afterwards.
+/// Try a single function or impl method edit. The caller pairs a raw parse
+/// of a manifest source, by `parse_direct_captures`, with its exact source. Selection and expansion must run afterwards.
 pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed> {
     let first = before
         .bytes()
@@ -81,7 +81,7 @@ fn reparse_region<'a>(
         return None;
     }
     let fragment = after(span.start as usize..end)?;
-    let new = parse_module(fragment);
+    let new = parse_direct_captures(fragment);
     let mut children = new.tree.root().children();
     let replacement = children.next()?;
     if !new.diags.is_empty()
@@ -198,7 +198,7 @@ mod tests {
         for i in 0..256 {
             text.push_str(&format!("fn f{i}() -> u32 {{ 3u32 }}\n"));
         }
-        let base = parse_module(&text);
+        let base = parse_direct_captures(&text);
         let mut previous = base.clone();
         let mut addressed = base.tree.clone();
         addressed.address_functions();
@@ -238,7 +238,7 @@ mod tests {
                 tree.slots.as_ref().unwrap()
             ));
             assert_eq!(addresses(&tree), expected);
-            let fresh = parse_module(&after);
+            let fresh = parse_direct_captures(&after);
             assert_eq!(tree.len(), fresh.tree.len());
             for (j, (n, dense)) in tree.all().zip(fresh.tree.all()).enumerate() {
                 assert_eq!(n.kind(), dense.kind());
@@ -260,8 +260,8 @@ mod tests {
     #[test]
     fn method_splices_preserve_sibling_addresses_and_project_ancestors() {
         let text = "#[derive(Copy)] struct A { x: u32 } impl A { fn f(&self) -> u32 { self.x } fn g(&self) -> u32 { self.f() } } enum B { C } fn h() {}";
-        let old = parse_module(text);
-        let suffix = parse_module("fn wrapper() {}");
+        let old = parse_direct_captures(text);
+        let suffix = parse_direct_captures("fn wrapper() {}");
         let mut target = old.tree.clone();
         target.append_items(&suffix.tree, text.len() as u32);
         let mut prior = target.clone();
@@ -270,7 +270,7 @@ mod tests {
         for body in ["let y = self.x; y", "0u32"] {
             let new = text.replace("self.x", body);
             let patch = reparse_module(text, &old, &new).unwrap();
-            let fresh = parse_module(&new);
+            let fresh = parse_direct_captures(&new);
             assert_eq!(patch.encode_clean().unwrap(), fresh.encode_clean().unwrap());
             let mut projected = patch.tree.project_body(&old.tree, &target).unwrap();
             let mut expected = fresh.tree;
@@ -300,10 +300,10 @@ mod tests {
 
     #[test]
     fn generated_suffix_retains_dense_addresses_across_slots() {
-        let mut t = parse_module("struct A {} impl A { fn m(&self) {} }").tree;
+        let mut t = parse_direct_captures("struct A {} impl A { fn m(&self) {} }").tree;
         t.address_functions();
         let start = t.root().end_index();
-        let suffix = parse_module(&"fn generated() {} ".repeat(900));
+        let suffix = parse_direct_captures(&"fn generated() {} ".repeat(900));
         t.append_items(&suffix.tree, 100);
         let tail = t.all().filter(|n| n.index() >= start);
         for (i, n) in tail.enumerate() {
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn shifted_layout_survives_alternating_edits_and_structural_fallback() {
         let mut source = "// α\nfn a() -> u32 { 1u32 } // β\nfn b() -> u32 { 2u32 }".to_owned();
-        let base = parse_module(&source);
+        let base = parse_direct_captures(&source);
         let mut prior = base.clone();
         for i in 0..40 {
             let offset = if i % 2 == 0 {
@@ -331,7 +331,7 @@ mod tests {
                 assert!(parsed.tree.edit_since(&prior.tree).is_some());
                 assert!(!parsed.tree.shares_layout(&prior.tree));
             }
-            let fresh = parse_module(&next);
+            let fresh = parse_direct_captures(&next);
             assert_eq!(parsed.tree.dump(&next), fresh.tree.dump(&next));
             assert_eq!(parsed.encode_clean(), fresh.encode_clean());
             assert_eq!(
@@ -343,15 +343,31 @@ mod tests {
         }
         let next = source.replacen("8u32", "8u32 + 1u32", 1);
         let parsed = reparse_module(&source, &prior, &next).unwrap();
-        assert_eq!(parsed.encode_clean(), parse_module(&next).encode_clean());
+        assert_eq!(
+            parsed.encode_clean(),
+            parse_direct_captures(&next).encode_clean()
+        );
         assert!(parsed.tree.edit_since(&prior.tree).is_none());
         assert!(reparse_module_at(&source, &prior, &next, source.len()).is_none());
     }
 
     #[test]
+    fn captures_in_an_edited_body_parse_as_in_a_whole_file() {
+        let text = "fn f(x: u32) { g(x) }\nfn g(x: u32) {}\n";
+        let old = parse_direct_captures(text);
+        let next = text.replace("g(x)", "g([&x] |y| x)");
+        let patch = reparse_module(text, &old, &next).unwrap();
+        assert!(patch.tree.all().any(|n| n.kind() == Kind::CaptureList));
+        assert_eq!(
+            patch.encode_clean().unwrap(),
+            parse_direct_captures(&next).encode_clean().unwrap()
+        );
+    }
+
+    #[test]
     fn share_layout_only_for_a_stable_integer_expression() {
         let text = "fn f(n: u32) -> u32 { n + 12u32 }";
-        let old = parse_module(text);
+        let old = parse_direct_captures(text);
         for (next, shared) in [
             (text.replace("12", "99"), true),
             (text.replace("12", "101"), false),
@@ -363,12 +379,15 @@ mod tests {
             assert_eq!(old.tree.shares_layout(&updated.tree), shared);
             assert_eq!(
                 updated.encode_clean().unwrap(),
-                parse_module(&next).encode_clean().unwrap()
+                parse_direct_captures(&next).encode_clean().unwrap()
             );
             updated
                 .tree
-                .append_items(&parse_module("fn g() {}").tree, next.len() as u32);
-            assert_eq!(old.encode_clean(), parse_module(text).encode_clean());
+                .append_items(&parse_direct_captures("fn g() {}").tree, next.len() as u32);
+            assert_eq!(
+                old.encode_clean(),
+                parse_direct_captures(text).encode_clean()
+            );
         }
     }
 
@@ -376,13 +395,18 @@ mod tests {
     fn only_clean_raw_parses_can_supply_the_prefix_and_suffix() {
         let before = "fn f() { 42u32 }";
         let after = "fn f() { 7u32 }";
-        let mut old = parse_module(before);
+        let mut old = parse_direct_captures(before);
         assert!(reparse_module(before, &old, after).is_some());
         old.ordinals = Some(vec![]);
         assert!(reparse_module(before, &old, after).is_none());
         let broken = "fn f() { 42u32 } fn";
         assert!(
-            reparse_module(broken, &parse_module(broken), &broken.replace("42", "7")).is_none()
+            reparse_module(
+                broken,
+                &parse_direct_captures(broken),
+                &broken.replace("42", "7")
+            )
+            .is_none()
         );
     }
 
@@ -390,14 +414,14 @@ mod tests {
     fn splice_matches_raw_module_including_comments_and_successor_offsets() {
         let mut text =
             "// α\nfn a() {}\n#[test] fn b() -> u32 { 12u32 } // end\nfn c() {}\n".to_owned();
-        let mut old = parse_module(&text);
+        let mut old = parse_direct_captures(&text);
         let mut prev = "12u32";
         for body in ["13u32", "// β\n let x = 4u32; x", "0u32", "{ 42u32 }"] {
             let next = text.replace(prev, body);
             let parsed = reparse_module(&text, &old, &next).unwrap();
             assert_eq!(
                 parsed.encode_clean().unwrap(),
-                parse_module(&next).encode_clean().unwrap()
+                parse_direct_captures(&next).encode_clean().unwrap()
             );
             old = parsed;
             text = next;

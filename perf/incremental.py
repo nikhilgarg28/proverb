@@ -44,7 +44,7 @@ def check_timeline(row):
         raise RuntimeError(f"unexpected persistence path {cache}")
 
 
-def check(row, workload):
+def check(row, workload, full):
     if not row["sample"]:
         return
     if row["fresh"]:
@@ -52,6 +52,43 @@ def check(row, workload):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
+        if cache["backend"] == "gravel" and not row.get("verify_incremental"):
+            # Two independent processes, one checked source base per target.
+            # Only the active method, test, helpers and fixed headers survive.
+            for stage in records(row, "checked-components"):
+                if (stage["omitted"] < n - 6 or stage["restored"] > 7
+                        or stage["record_bytes"] > 96 * n):
+                    raise RuntimeError(f"component projection grew {stage}")
+            budget(row, "resident-bodies", (8, 10), "visited")
+            budget(row, "typed-body", (1, 2))
+            budget(row, "elaboration-ready", (8, 10), "materialized")
+            budget(row, "admission-work", (5, 7), "body_jobs")
+            # Every omitted declaration here is a monomorphic free
+            # function. Compare against this build's complete revision,
+            # including library instances shared between the two targets.
+            for base, now, projection in zip(records(full, "erased-instance"),
+                                              records(row, "erased-instance"),
+                                              records(row, "checked-components"), strict=True):
+                saved = (base["reused"] + base["recomputed"]
+                         - now["reused"] - now["recomputed"])
+                # A skipped file also omits its parent mod declaration.
+                if saved < projection["omitted"] - row.get("siblings", 0):
+                    raise RuntimeError(f"only saved {saved} instances for {projection}")
+            extra_reads = 0
+            if row.get("ranges"):
+                for stage in records(row, "checked-components"):
+                    if (not stage["paged"] or stage["modules"] != 2
+                            or stage["available_modules"] != 2 + row.get("siblings", 0)
+                            or stage["module_records"] > 4 or stage["interface_lookups"] > 8):
+                        raise RuntimeError(f"lost cross-module interface selection {stage}")
+                for source in records(row, "snapshot-source"):
+                    if (source["flattened"] or source["read_bytes"] >= source["total_bytes"] * 3 // 4
+                            or source["read_bytes"] > 96 * 1024):
+                        raise RuntimeError(f"read unrelated source pages {source}")
+                    extra_reads += 12
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
+                raise RuntimeError(f"unbounded component reads {cache}")
+            return
         production, tests = records(row, "resident-bodies")
         if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
@@ -65,6 +102,13 @@ def check(row, workload):
             if not (cache["read_batches"] == 0 and cache["hits"] >= pages
                     and cache["reads"] <= pages + 24):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
+            # The many literal functions share one portable payload per
+            # page, despite distinct source and signature dependencies.
+            # The edited method has a unique old body. No consumer needs it.
+            loaded = production["restart_loaded"]
+            available = production["restart_recipes"]
+            if not (0 < loaded < available <= pages + 5):
+                raise RuntimeError(f"expected demand-driven payloads {production}")
             budget(row, "typed-body", (1, 2))
         return
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
@@ -158,12 +202,13 @@ def run(compiler, workload, size, samples=2, *extra):
         actual = [row["sample"] for row in rows if row["mode"] == mode]
         if actual != list(range(samples+1)):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
+    initial = {row["mode"]: row for row in rows if not row["sample"]}
     for row in rows:
         check_timeline(row)
-    if "--verify-incremental" not in extra:
+    if "--verify-incremental" not in extra or ("--fresh" in extra and workload == "edit-method"):
         for row in rows:
             try:
-                check(row, workload)
+                check(row, workload, initial[row["mode"]])
             except (KeyError, RuntimeError) as error:
                 raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
 
@@ -178,6 +223,20 @@ def main():
         run(args.compiler, workload, 32)
     for size in (100, 1024):
         run(args.compiler, "edit-method", size, 2, "--fresh")
+        run(args.compiler, "edit-method", size, 2, "--fresh", "--verify-incremental")
+        run(args.compiler, "edit-body", size, 2, "--fresh")
+    if os.getenv("PROVERB_KV_BACKEND", "gravel") == "gravel":
+        for workload in ("edit-method", "edit-body"):
+            run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
+        run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
+        run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
+            "--siblings", "128")
+    run(args.compiler, "edit-method", 1024, 2, "--modules", "--ranges")
+    run(args.compiler, "edit-method", 127, 2, "--modules", "--ranges", "--verify-incremental")
+    # Exercise both shared payloads and functions with distinct callee
+    # identities under an independent fresh compiler comparison.
+    for workload in ("edit-method", "call-chain"):
+        run(args.compiler, workload, 132, 2, "--fresh", "--verify-incremental")
     run(args.compiler, "untaken", 64, 2, "24", "--callbacks")
     for workload in ("check-leaf", "edit-method", "edit-body", "edit-width"):
         run(args.compiler, workload, 127)

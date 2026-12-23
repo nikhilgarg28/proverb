@@ -719,7 +719,13 @@ fn run(
 ) -> Result<bool> {
     let mut inputs = Vec::new();
     if let Some(directory) = &options.standard {
-        let loaded = pipeline::load(options, timings, &mut inputs, None)?;
+        let loaded = pipeline::load(
+            options,
+            timings,
+            &mut inputs,
+            None,
+            pipeline::Consumer::Complete,
+        )?;
         return run_loaded(
             vec![(
                 loaded,
@@ -759,6 +765,13 @@ fn run(
     // Production and test targets have separate feature unions. Validate both
     // before filtering or launching any target.
     if let Some(session) = live.as_deref_mut() {
+        if session.modules.pinned() && (production.len() != 1 || targets.len() != 1) {
+            return Err(Failure::new(
+                903,
+                "saved edits require one production and test target",
+                "Select one library.",
+            ));
+        }
         session.retain(production.iter().chain(&targets));
     }
     // Share only across adjacent loads. A live target keeps its own
@@ -1026,6 +1039,7 @@ fn load(
         Some(package),
         live.map(|session| (session.flags, &mut session.target(options).frontend)),
         growth,
+        pipeline::Consumer::TestRunner,
     )
 }
 
@@ -1112,8 +1126,16 @@ fn check(
         }
         Ok(())
     };
+    // Both consumers must finish checking, erasure and interface
+    // validation before future requests can reuse disconnected components.
     if let Some(state) = target {
-        return state.check(input, loaded, options, timings, flags, validate);
+        let verified = state.check(input, loaded, options, timings, flags, validate)?;
+        let id = loaded
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.publish_components());
+        state.frontend.modules.published(id, options.test_build);
+        return Ok(verified);
     }
     let checked = crate::build::check_chapter13(
         &input.source,
@@ -1152,6 +1174,11 @@ fn check(
             proverb_codegen::VerifiedProgram::new(ir, options.threads)
         })
         .map_err(backend_error)
+        .inspect(|_| {
+            if let Some(cache) = &loaded.cache {
+                cache.publish_components();
+            }
+        })
 }
 
 fn run_target(

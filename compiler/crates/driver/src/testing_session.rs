@@ -22,6 +22,12 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
             let _ = std::thread::Builder::new()
                 .name("compiler-identity".into())
                 .spawn_scoped(scope, crate::cache::compiler);
+            // Frozen::open validates the stored terms independently. Decode
+            // the exported prelude while that runs, before the exact prefix
+            // check in sysroot. OnceLock also covers serial fallback.
+            let _ = std::thread::Builder::new()
+                .name("core-prelude".into())
+                .spawn_scoped(scope, proverb_core::chapter13::prelude_store);
             // The embedded frontend prefix and the checked library have
             // independent caches. A session will need both on first use.
             let target = options.target;
@@ -88,6 +94,8 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         timings.mark("cleanup");
         // Never carry a suspect session forward after a failed comparison.
         let discard = result.as_ref().is_err_and(|failure| failure.code == 906);
+        let snapshot = live.modules.snapshot().filter(|_| result.is_ok());
+        live.modules.measure(&mut timings);
         live.modules.finish(discard);
         if discard {
             live.targets.clear();
@@ -97,6 +105,9 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         let mut event = serde_json::json!({
             "event": "revision-complete", "revision": i + 1, "success": success,
         });
+        if let Some(snapshot) = snapshot {
+            event["snapshot"] = snapshot.into();
+        }
         if options.timings {
             #[cfg(feature = "kv")]
             {
@@ -139,7 +150,7 @@ pub(super) struct Session<'lib> {
     pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
     instances: Option<Arc<LibraryInstances>>,
-    modules: crate::pipeline::ModuleParses,
+    pub(super) modules: crate::pipeline::ModuleParses,
     targets: BTreeMap<Key, Target<'lib>>,
 }
 

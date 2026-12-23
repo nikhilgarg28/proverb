@@ -48,7 +48,7 @@ def request(process, revision, start, expected, jitter, command="run"):
             if any(s["stage"] == "jitter-unit" for s in stages) != jitter:
                 raise RuntimeError("unexpected execution path")
             row = dict(result_ms=(report-start)/1e6, complete_ms=(now-start)/1e6,
-                       stages=stages)
+                       stages=stages, snapshot=event.get("snapshot"))
             # Older baselines do not emit coordinator boundaries. Never
             # sum nested stage timers or worker times to estimate elapsed time.
             if "wall_ns" in event:
@@ -124,9 +124,13 @@ def check_leaf_replay(row):
     # the enum contribute elaboration jobs but no executable bodies.
     headers = 3 if row.get("edit_method") else 0
     roots = n + 1 if headers else n
+    other_files = 1 + row.get("siblings", 0) if row.get("modules") else 0
+    # All helpers live in the second module. Its groups are unchanged.
+    groups = ((n - (4 if headers else 3) + 127) // 128 + other_files - 1
+              if other_files else roots // 128)
     for stage, expected in [
-        ("module-revisions", [(0, 1), (1, 0)]),
-        ("selected-source-groups", [(roots // 128, 1)]),
+        ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
+        ("selected-source-groups", [(groups, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
@@ -295,16 +299,34 @@ def measure(args, root, jitter, compiler, sysroot, backend):
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
             command = "run"
+            if args.modules:
+                start = source.index("fn unused_")
+                end = source.index("fn caller()")
+                helpers = source[start:end].replace("fn ", "pub fn ")
+                source = ("mod helpers;\n" + source[:start].replace("left(", "self::helpers::left(")
+                          .replace("right(", "self::helpers::right(") + source[end:])
+                if not i:
+                    (root / "src/helpers.prvb").write_text(helpers)
+                if args.siblings:
+                    source = "".join(f"mod peer{k};\n" for k in range(args.siblings)) + source
+                    if not i:
+                        for k in range(args.siblings):
+                            # A homonym of the unchanged test's actual target.
+                            (root / f"src/peer{k}.prvb").write_text(
+                                f"pub fn caller() -> u32 {{ {k}u32 }}\n")
             if args.ranges:
                 header = "fn read(&self) -> u32 { " if args.edit_method else "fn leaf() -> u32 { "
                 offset = source.index(header) + len(header)
                 replacement = str(value) if args.edit_width else source[offset:source.index("\n", offset)-2]
             if args.ranges and i:
-                command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
-                                                 end=offset + len(previous), text=replacement))
+                edit = dict(base=i, path="src/lib.prvb", start=offset,
+                            end=offset + len(previous), text=replacement)
+                if args.fresh:
+                    edit.update(base=0, snapshot=snapshot)
+                command += " " + json.dumps(edit)
             elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
-            if args.ranges:
+            if args.ranges and (not args.fresh or not i):
                 previous = replacement
             if args.fresh:
                 before = os.times()
@@ -312,8 +334,16 @@ def measure(args, root, jitter, compiler, sysroot, backend):
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
+            if args.fresh and args.ranges and not i:
+                snapshot = row["snapshot"]
+                if not snapshot:
+                    raise RuntimeError("expected a checked source snapshot")
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
+            if args.modules:
+                row["modules"] = True
+            if args.siblings:
+                row["siblings"] = args.siblings
             if args.callbacks:
                 row["callbacks"] = True
                 if jitter:
@@ -432,6 +462,7 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--modules", action="store_true", help="move the public helpers to a sibling module")
     parser.add_argument("--ranges", action="store_true",
                         help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
@@ -472,7 +503,11 @@ def main():
     parser.add_argument("--verify-incremental", action="store_true",
                         help="also check incremental results against fresh compiler work")
     parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--siblings", type=int, default=0,
+                        help="extra module files with identically named unrelated functions")
     args = parser.parse_args()
+    if args.siblings < 0 or args.siblings and not (args.modules and args.fresh and args.ranges):
+        parser.error("--siblings needs --modules --fresh --ranges and a nonnegative file count")
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)
@@ -482,8 +517,10 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
-    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body or args.edit_method)):
-        parser.error("--ranges needs --edit-width, --edit-body or --edit-method with live compilers")
+    if args.modules and not (args.edit_method or args.edit_body):
+        parser.error("--modules needs --edit-method or --edit-body")
+    if args.ranges and not (args.edit_width or args.edit_body or args.edit_method):
+        parser.error("--ranges needs --edit-width, --edit-body or --edit-method")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):

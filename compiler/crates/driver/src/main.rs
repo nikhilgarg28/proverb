@@ -12,6 +12,7 @@ mod kv;
 mod manifest;
 mod package_graph;
 mod pipeline;
+mod restart;
 mod sysroot;
 mod testing;
 mod timings;

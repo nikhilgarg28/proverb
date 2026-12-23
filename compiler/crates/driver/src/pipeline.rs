@@ -1,7 +1,7 @@
 mod callbacks;
 mod selection;
 use crate::{build_options::Options, timings::Timings};
-use proverb_syntax::{Code, Diagnostic, Source, Span};
+use proverb_syntax::{Code, Diagnostic, Span};
 use std::path::{Path, PathBuf};
 
 pub struct Failure {
@@ -182,7 +182,9 @@ impl Metadata {
 }
 
 pub fn diagnostic(file: &SourceFile, d: &Diagnostic, json: bool) {
-    let source = Source::expanded(&file.path, &file.text, file.expansion.as_ref());
+    let source = file
+        .text
+        .diagnostic_source(&file.path, file.expansion.as_ref());
     if json {
         println!("{}", proverb_syntax::render_json(&source, d));
     } else {
@@ -441,6 +443,12 @@ struct ManifestSources {
 pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
 #[derive(Default)]
 struct ModuleInputs {
+    archives: Vec<(
+        std::sync::Arc<crate::restart::archive::Archive>,
+        Vec<proverb_syntax::SourceText>,
+    )>,
+    pinned: Option<std::rc::Rc<SourceEdit>>,
+    base: Option<String>,
     modules: std::collections::BTreeMap<PathBuf, RawModule>,
     // Set only for the current request. The next plain run reloads disk.
     edit: Option<(PathBuf, proverb_syntax::SourceText)>,
@@ -450,25 +458,63 @@ struct ModuleInputs {
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceEdit {
     pub base: usize,
-    path: PathBuf,
-    start: usize,
-    end: usize,
-    text: String,
+    snapshot: Option<String>,
+    pub path: PathBuf,
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
 }
 
 struct RawModule {
+    partial: bool,
     text: proverb_syntax::SourceText,
     parsed: proverb_syntax::Parsed,
     used: bool,
 }
 impl ModuleParses {
-    pub(super) fn replace(&self, edit: SourceEdit) -> Option<()> {
+    pub(super) fn measure(&self, timings: &mut Timings) {
+        for (archive, sources) in self.0.borrow_mut().archives.drain(..) {
+            timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
+        }
+    }
+    pub(super) fn pinned(&self) -> bool {
+        self.0.borrow().pinned.is_some()
+    }
+    pub(super) fn published(&self, id: Option<String>, test: bool) {
+        let mut state = self.0.borrow_mut();
+        if !test || state.base == id {
+            state.base = id;
+        } else {
+            state.base = None;
+        }
+    }
+    pub(super) fn snapshot(&self) -> Option<String> {
+        self.0.borrow().base.clone()
+    }
+    pub(super) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
         let path = edit.path.canonicalize().ok()?;
         let mut state = self.0.borrow_mut();
+        if let Some(id) = &edit.snapshot {
+            if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
+                return None;
+            }
+            edit.path = path;
+            state.pinned = Some(std::rc::Rc::new(edit));
+            return Some(());
+        }
         let old = state.modules.get(&path)?;
-        let next = old
-            .text
-            .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?;
+        let next = if old.partial {
+            let text = old.text.physical()?;
+            let parsed = proverb_syntax::parse_direct_captures(text);
+            proverb_syntax::SourceText::from(text).splice(
+                &parsed.tree,
+                edit.start..edit.end,
+                &edit.text,
+            )?
+        } else {
+            old.text
+                .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?
+        };
         state.edit = Some((path, next));
         Some(())
     }
@@ -491,6 +537,8 @@ impl ModuleParses {
     pub(super) fn finish(&self, discard: bool) {
         let mut state = self.0.borrow_mut();
         state.edit = None;
+        state.base = None;
+        state.pinned = None;
         state
             .modules
             .retain(|_, module| !discard && std::mem::take(&mut module.used));
@@ -504,7 +552,7 @@ impl ModuleParses {
     ) -> (proverb_syntax::Parsed, bool) {
         let mut state = self.0.borrow_mut();
         let modules = &mut state.modules;
-        let mut old = modules.get_mut(file);
+        let mut old = modules.get_mut(file).filter(|m| !m.partial);
         if let Some(previous) = &mut old
             && (previous.text.same(text)
                 || (text.change_since(&previous.text).is_none() && previous.text == *text))
@@ -529,6 +577,7 @@ impl ModuleParses {
             modules.insert(
                 file.to_owned(),
                 RawModule {
+                    partial: false,
                     text: text.to_owned(),
                     parsed: parsed.clone(),
                     used: true,
@@ -546,6 +595,10 @@ struct RootSource {
 }
 
 struct RootMetadata {
+    siblings: Vec<(
+        proverb_resolve::organization::ModuleInput,
+        proverb_syntax::SourceText,
+    )>,
     layout: proverb_syntax::Tree,
     name: String,
     trusted: Option<crate::dependency_trust::Declaration>,
@@ -611,6 +664,10 @@ impl RootSource {
         if self.projection.reused()
             && let Some(meta) = &mut self.metadata
             && meta.name == input.source.name
+            && meta.siblings.len() + 1 == input.modules.len()
+            && meta.siblings.iter().enumerate().all(|(i, (module, text))| {
+                module == &input.modules[i + 1] && text == &input.source.files[i + 1].1
+            })
             && tests == meta.reports.is_some()
             && meta.advance(&input.parsed[0].tree, &input.source.files[0].1)
         {
@@ -623,19 +680,38 @@ impl RootSource {
         }
         let trusted = crate::dependency_trust::Declaration::first(input);
         self.metadata = None;
-        let single = (input.parsed.len() == 1 && input.parsed[0].diags.is_empty())
-            .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
+        let candidate = (!input.parsed.is_empty()
+            && input.parsed.iter().all(|p| p.diags.is_empty()))
+        .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
         if tests {
             *wrappers = crate::testing::add_report_wrappers(input)?;
         }
-        if let Some((layout, len)) = single {
+        // Sibling tests can add generated suffixes of their own. Only
+        // reuse the root bridge when the other files need no rewriting.
+        if let Some((layout, len)) = candidate
+            && (!tests || wrappers.files.iter().skip(1).all(Vec::is_empty))
+        {
+            let siblings = input
+                .modules
+                .iter()
+                .zip(&input.source.files)
+                .skip(1)
+                .map(|(module, (_, text))| (module.clone(), text.clone()))
+                .collect();
             self.metadata = Some(RootMetadata {
+                siblings,
                 layout,
                 name: input.source.name.clone(),
                 trusted: trusted.clone(),
                 reports: tests.then(|| Reports {
-                    reserved: input.source.files[0].1.as_str()[..len]
-                        .contains(crate::testing::BRIDGE_PREFIX),
+                    reserved: input.source.files.iter().enumerate().any(|(i, (_, text))| {
+                        let bytes = if i == 0 {
+                            &text.as_str()[..len]
+                        } else {
+                            text.as_str()
+                        };
+                        bytes.contains(crate::testing::BRIDGE_PREFIX)
+                    }),
                     suffix: input.source.files[0].1.as_str()[len..].to_owned(),
                     tree: input.parsed[0].tree.clone(),
                     wrappers: wrappers.clone(),
@@ -647,6 +723,7 @@ impl RootSource {
 }
 
 fn read_manifest_sources(
+    mut cache: Option<(&mut crate::cache::TargetCache, &str)>,
     mut live: Option<&mut FrontendSession>,
     options: &Options,
     package: &PackageInput<'_>,
@@ -660,6 +737,9 @@ fn read_manifest_sources(
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
+    let pinned = live
+        .as_ref()
+        .and_then(|s| s.modules.0.borrow().pinned.clone());
     let mut projections = 0;
     if let Some(state) = &mut live {
         state.roots.resize_with(graph.units.len(), Default::default);
@@ -681,20 +761,102 @@ fn read_manifest_sources(
             .as_deref_mut()
             .filter(|_| !script)
             .map(|s| &mut s.roots[index]);
+        let restart = cache
+            .take()
+            .filter(|_| {
+                graph.units.len() == 1
+                    && selected.library
+                    && !options.verify_incremental
+                    && !options.types
+                    && !options.core
+                    && options.trust_report.is_none()
+                    && !script
+                    && root.as_ref().is_none_or(|r| r.metadata.is_none())
+            })
+            .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
+        let mut work = None;
+        let mut builder = crate::restart::Builder::default();
         let mut crate_input = timings
             .measure("load-modules", || {
+                if let Some((key, cache)) = &restart
+                    && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()))
+                    && let Some(slice) = crate::restart::restore(record.clone(),pinned.as_deref(), |path| {
+                        if !path.starts_with(dir) {
+                            return None;
+                        }
+                        raw.as_ref()
+                            .map_or_else(
+                                || std::fs::read_to_string(path).map(Into::into),
+                                |raw| raw.source(path),
+                            )
+                            .ok()
+                    })
+                {
+                    // Re-run normal package boundary, module visibility and
+                    // topology checks against the exact revisions we compared.
+                    let mut fresh = proverb_resolve::organization::RootProjection::default();
+                    let mut order=slice.order.iter();
+                    let projected = fresh.read_with(
+                        dir,
+                        &selected.root,
+                        &selected.name,
+                        &selected.configuration,
+                        |path| {
+                            if order.next().map(PathBuf::as_path)!=Some(path){
+                               return Err(std::io::ErrorKind::InvalidData.into())
+                            }
+                            slice
+                                .files
+                                .get(path)
+                                .map(|(text, _)| text.clone())
+                                .ok_or(std::io::ErrorKind::NotFound.into())
+                        },
+                        |path, _| slice.files[path].1.clone(),
+                    );
+                    if let Ok(input) = projected
+                        && input.modules.len() == slice.files.len()
+                    {
+                        work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.available,slice.decoded));
+                        if let Some(raw) = &raw {
+                            let mut state = raw.0.borrow_mut();
+                            if pinned.is_some() {
+                                state.archives.push((record,slice.files.values().map(|(t,_)|t.clone()).collect()));
+                            }
+                            for (path, (text, parsed)) in slice.files {
+                                state.modules.insert(
+                                    path,
+                                    RawModule {
+                                        partial: true,
+                                        used: true,
+                                        text,
+                                        parsed,
+                                    },
+                                );
+                            }
+                        }
+                        return Ok(input);
+                    }
+                }
+                if pinned.is_some(){
+                    return Err(std::io::Error::other("saved source revision unavailable or edit outside one supported body, start with a complete run"))
+                }
                 let parse = |file: &Path, text: &proverb_syntax::SourceText| {
                     let root = &package.resolution.cache_root;
                     let (parsed, hit) = if let Some(raw) = &raw {
                         let pair = raw.read(root, file, text, &mut splices);
                         if options.verify_incremental && pair.0.diags.is_empty() {
                             mismatch |= pair.0.encode_clean()
-                                != proverb_syntax::parse_module(text).encode_clean();
+                                != proverb_syntax::parse_direct_captures(text).encode_clean();
                         }
                         pair
                     } else {
                         crate::cache::parse(root, file, text)
                     };
+                    if restart.is_some() {
+                        builder
+                            .0
+                            .push((file.to_owned(), (text.clone(), parsed.clone())));
+                    }
                     parse_reused += usize::from(hit);
                     parse_recomputed += usize::from(!hit);
                     parsed
@@ -732,6 +894,20 @@ fn read_manifest_sources(
                 }
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
+        if let Some((omitted, restored, record, lookups, available, decoded)) = work {
+            timings
+                .stages
+                .push(serde_json::json!({"stage":"checked-components","ms":0.0,
+                "omitted":omitted,"restored":restored,"record_bytes":record.bytes_read(),"paged":pinned.is_some(),"interface_lookups":lookups,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+        } else if let Some((key, cache)) = restart
+            && builder.0.len() == crate_input.modules.len()
+        {
+            cache.component_builder = Some(crate::restart::Plan {
+                key,
+                builder,
+                parents: crate_input.modules.iter().map(|m| m.declared_in).collect(),
+            });
+        }
         let tests = index == 0 && options.test_build;
         if let Some(state) = root.filter(|_| !options.verify_incremental) {
             projections += usize::from(state.projection.reused());
@@ -1010,6 +1186,7 @@ pub fn resolve_manifest(
         ..
     } = read_manifest_sources(
         None,
+        None,
         options,
         &package,
         &graph,
@@ -1036,8 +1213,9 @@ pub fn load(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
+    consumer: Consumer,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, None, None)
+    load_in(options, timings, protected, package, None, None, consumer)
 }
 
 #[derive(Default)]
@@ -1061,6 +1239,12 @@ pub struct FrontendSession {
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
 
+pub enum Consumer {
+    Complete,
+    Check,
+    TestRunner,
+}
+
 /// Retain the target's store across elaborations. Transfer it with the
 /// resulting program only after the complete frontend succeeds. If a
 /// later target fails while this one is pending, the empty slot forces
@@ -1072,6 +1256,7 @@ pub fn load_in(
     package: Option<PackageInput<'_>>,
     mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
     sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
+    consumer: Consumer,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -1122,6 +1307,13 @@ pub fn load_in(
             inputs,
             report_wrappers: wrappers,
         } = read_manifest_sources(
+            // Consumers requiring full output (including core dumps)
+            // must not observe a projected program.
+            cache.as_mut().and_then(|c| match consumer {
+                Consumer::Complete => None,
+                Consumer::Check => Some((c, "check")),
+                Consumer::TestRunner => Some((c, "test")),
+            }),
             session.as_mut().map(|(_, s)| &mut **s),
             options,
             &package,
@@ -1351,6 +1543,7 @@ pub fn load_in(
         if let (Some(next), Some((_, state))) = (reuse.resident, session.as_mut()) {
             timings.stages.push(serde_json::json!({
                 "stage": "resident-bodies", "ms": 0.0, "hits": next.hits,
+                "restart_recipes":next.restart_recipes,"restart_loaded":next.restart_loaded,
                 "restart_pages":next.restart_pages,"restart_matches":next.restart_matches,"restart_writes":next.restart_writes,
                 "retained_bytes": next.bytes, "source_bytes": next.source_bytes(),
                 "signature_hits": next.signature_hits,
@@ -1398,6 +1591,11 @@ pub fn load_in(
         .filter(|(_, d)| d.is_warning())
         .map(|(i, d)| (i, d.clone()))
         .collect();
+    if !warnings.is_empty()
+        && let Some(c) = &mut cache
+    {
+        c.pending_components = None;
+    }
     if !warnings.is_empty() && !options.json {
         eprintln!("{}", crate::warning_count(warnings.len()));
     }
@@ -1408,9 +1606,16 @@ pub fn load_in(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
-    // a crate with a module that has no implementation is checked, and
-    // produces no artifact (`mod.spec.complete`); a reused front end
-    // carries the refusal with it
+    if let Some(c) = &mut cache
+        && let Some(plan) = c.component_builder.take()
+        && warnings.is_empty()
+    {
+        c.pending_components = timings.measure("snapshot-index", || {
+            plan.finish(&resolved, options.test_build)
+        });
+    }
+    // A module without an implementation still requires checking but
+    // cannot produce an artifact (mod.spec.complete).
     let incomplete = incomplete_modules(&resolved);
     refuse_incomplete(&incomplete, options, |file, d| {
         report_source(&resolved, file, d, options.json)

@@ -1028,11 +1028,55 @@ records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
 
-For fresh-process method edits at 100 and 1,024 functions, the suite
-requires Gravel to restore the production target's unchanged typed bodies
+For fresh-process free function and method edits at 100 and 1,024
+functions, Gravel must skip disconnected private functions before
+resolution. Both the production and test target report `checked-components`
+with top-level item counts and total bytes read for the index. At most
+seven source items may be restored per target. The suite also limits the
+number of typed declarations visited, elaborations, Core jobs, erased
+instances and store requests. Each omitted function in these fixtures
+corresponds to one erased instance. The count of reused plus recomputed
+instances must decrease by at least the omitted count relative to sample
+zero for the same mode and target. This keeps changes in the shipped
+library from masking a regression or breaking the budget.
+Changing the call in the edited body must reach the newly selected helper.
+
+The fresh range cases move public helpers and unrelated functions to a
+second file. They pass the original checked revision ID to a new process
+on each edit. Both targets must avoid materializing complete physical
+sources. The `snapshot-source` totals include the page directory and all
+pages loaded through reporting. The 4,096-function cases and the
+10,000-function method edit require less than three quarters of the
+archive and at most 96 KiB per target.
+At most eight distinct name lookups are allowed per target. Unchanged
+declarations follow saved edges without querying the name table.
+The `--siblings 128` variant adds 128 unrelated modules that each define
+another function named `caller`. Only two modules may be loaded and at
+most four path records decoded across the 130 files per target. Each
+skipped module accounts for one non-executable declaration in the
+omitted count. Its function must still save a full erasure.
+
+```sh
+python3 perf/session.py /path/to/proverb --fresh --ranges --modules --edit-method --functions 4096 --samples 5
+```
+
+Omit `--fresh` to measure a live session with a separate helper file.
+The 1,024-function live guard checks one replacement region and one
+body checked and erased per target, no flattened root and no restart.
+A smaller two-file workload also compares results with a clean compile.
+This exercises live reuse while still checking the helper file on disk.
+
+The same method workload runs through `--verify-incremental` at both
+sizes. This forces a complete source tree and retains the separate budget
+for the typed page path. The suite requires Gravel to restore the production
+target's unchanged typed bodies
 from revision pages and leave the base untouched. Allow one read per
 128-job page and 24 other reads including the changed declaration's
-historical lookup, signatures and native artifacts. Missing pages batch historical reads. A stale row on a present page
+historical lookup, signatures and native artifacts. The unchanged literal
+functions must share a payload per page. The old method's private payload
+must remain unopened. Fresh differential runs cover shared payloads and
+a chain of distinct function references.
+Missing pages batch historical reads. A stale row on a present page
 uses a point lookup without prefetching its neighbors. The sibling test target and
 warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its

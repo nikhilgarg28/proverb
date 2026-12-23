@@ -2610,3 +2610,289 @@ work as the sole cause of the original regression.
 The small Core control moved from 97.37 to 104.25 ms on one thread
 and 77.87 to 92.69 ms with automatic parallelism. The second run
 overlapped integration tests. The control does not exercise typed replay.
+
+### M23 — demand-driven typed payloads
+
+Release M22 (f035b73e8) and M23, with Jitter, prepared sysroots and
+separate Gravel stores. Each pair gets identical source, alternating
+execution order. Sample zero populates the private stores and is excluded.
+Set PROVERB_SYSROOT for the candidate and run on Linux from the root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    taskset -c 0-3 python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair small --edit-method --fresh --functions 100 --samples 8
+measure_pair medium --edit-method --fresh --functions 1000 --samples 8
+measure_pair big --edit-method --fresh --functions 10000 --samples 6
+measure_pair chain --call-chain --fresh --functions 256 --samples 6
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 16
+measure_pair warm10000 --edit-method --ranges --functions 10000 --samples 16
+```
+
+First-result medians with the median paired difference M23 minus M22,
+wins for M23 and process CPU through exit on fresh runs. Counts show
+the distinct production payloads requested over the payloads available
+in restored pages on the first measured edit. They exclude point reads.
+The chain control has distinct callee references. Live edits use explicit
+ranges and skip persistent page lookup.
+
+| Workload | Mode | M22 ms | M23 ms | Paired delta | Wins | CPU ms M22 → M23 | Payloads loaded / available |
+|---|---|---:|---:|---:|---:|---:|---:|
+| small | aot | 200.27 | 190.91 | +0.34 | 4/8 | 315 → 300 | 5 / 6 |
+| small | jitter | 224.93 | 192.88 | -26.48 | 5/8 | 335 → 305 | 5 / 6 |
+| medium | aot | 270.71 | 264.27 | -6.57 | 5/8 | 435 → 420 | 12 / 13 |
+| medium | jitter | 283.95 | 285.84 | -5.16 | 5/8 | 435 → 455 | 12 / 13 |
+| big | aot | 1547.39 | 1446.31 | -130.00 | 4/6 | 2425 → 2275 | 83 / 84 |
+| big | jitter | 1334.09 | 1535.10 | +76.54 | 3/6 | 2165 → 2370 | 83 / 84 |
+| chain | aot | 184.28 | 183.77 | -1.72 | 4/6 | 285 → 295 | 254 / 255 |
+| chain | jitter | 254.88 | 256.85 | +4.39 | 2/6 | 340 → 340 | 254 / 255 |
+| warm100 | aot | 33.97 | 35.14 | +1.35 | 4/16 | — | — |
+| warm100 | jitter | 7.79 | 7.29 | -1.11 | 10/16 | — | — |
+| warm10000 | aot | 36.22 | 36.59 | +0.67 | 6/16 | — | — |
+| warm10000 | jitter | 7.47 | 7.56 | +0.14 | 7/16 | — | — |
+
+The first implementation grouped dependency lists with payloads.
+At 1,000 functions, 998 matches restored 998 distinct records because
+the declarations had individual read sets. Moving the read sets into
+the per-declaration directory left 12 requested payloads on eight pages.
+The previous method payload was never opened. Each consumer validates
+its own content and dependency answers before requesting the shared bytes.
+
+This benchmark contains many functions with a different name and integer
+literal but the same portable typing result. At 10,000 functions 9,998
+matches request 83 payloads across 79 pages. The distinct call chain
+still requests 254 of 255. Every page is fetched as a whole and every
+applicable declaration still consults the directory. The count measures
+payload extraction, not declarations checked, bytes read or all allocations.
+
+At 10,000 functions the first six pairs favored AOT and disfavored
+Jitter. The Jitter run spent 439 ms in type checking, 235 ms in the
+Chapter 13 frontend, 322 ms checking Core and 169 ms in erasure by
+combined target medians. Aggregate store read time was 24 ms. The
+session still has to reconstruct both targets. Neither a repeated body
+nor its template allows skipping proof checking or admitting a program
+from disk. The live 10,000-function Jitter comparison was close (paired
+median +0.14 ms) with no snapshot traversal.
+
+A separate 12-pair 10,000-function AOT control against M21 used the
+same CPU mask, jobs, edit and process options and ran only the AOT
+half of the script. M21 → M23 client medians were 1458.54 → 1537.20 ms
+(paired +20.50 ms, 5 wins). CPU medians were 2355 → 2425 ms (paired
+−80 ms). Type checking fell from 478.93 to 422.50 ms, and production
+checking rose from 215.93 to 263.41 ms. The smaller measured type
+checking cost does not establish a consistent end-to-end AOT gain.
+
+Repeating just the Jitter half of the big workload for 12 more pairs
+gave 1466.36 → 1590.66 ms with four wins. Across all 18 pairs M22 →
+M23 was 1437.72 → 1590.66 ms (paired +76.20 ms, 7 wins). CPU was
+2320 → 2465 ms (paired +20 ms) and type checking 409.10 → 432.27 ms
+(paired +7.17 ms). This is a performance concern. Keep the change
+under review. There is no evidence that fewer payloads by themselves
+make startup independent of program size.
+
+The small Core control was 192.06 → 98.95 ms on one thread and 143.64
+→ 72.70 ms with automatic parallelism. The first measurement ran
+alongside a release build. The previous indexed-page control was
+104.25 and 92.69 ms. This workload does not use these caches.
+
+### M23 — checked source components on restart
+
+Compared commit `8f011b71b` with `4123201b1` in release mode using
+Gravel, CPUs 0–3, two jobs, separate stores and alternating order.
+`perf/session.py --edit-method --fresh` starts a new compiler per edit,
+changes source width, switches calls between two helpers and checks the
+guest result. The chain uses `--call-chain --fresh` with 256 functions.
+The live controls use `--edit-method --ranges`. Time in ms to the first
+guest result excludes the initial compilation. CPU includes shutdown.
+
+| Functions | Mode | Prior median | Component median | Paired delta | Wins | CPU medians |
+|---|---|---:|---:|---:|---:|---:|
+| 100 | AOT | 207.43 | 236.15 | +33.91 | 1/5 | 330 → 370 |
+| 100 | Jitter | 202.40 | 202.47 | −8.51 | 3/5 | 320 → 310 |
+| 1,000 | AOT | 360.15 | 260.61 | −92.69 | 5/5 | 680 → 380 |
+| 1,000 | Jitter | 315.56 | 205.96 | −109.60 | 4/5 | 520 → 340 |
+| 10,000 | AOT | 1704.97 | 209.21 | −1495.76 | 5/5 | 2570 → 340 |
+| 10,000 | Jitter | 1588.22 | 221.54 | −1366.69 | 5/5 | 2530 → 350 |
+| chain | AOT | 201.56 | 202.04 | +1.56 | 1/5 | 310 → 310 |
+| chain | Jitter | 266.29 | 254.57 | −14.57 | 3/5 | 360 → 340 |
+| 100 live | AOT | 32.71 | 31.97 | +0.67 | 4/8 | — |
+| 100 live | Jitter | 7.17 | 7.88 | +0.09 | 4/8 | — |
+| 10,000 live | AOT | 37.81 | 37.06 | +0.15 | 2/8 | — |
+| 10,000 live | Jitter | 13.50 | 11.75 | −1.52 | 6/8 | — |
+
+At all three sizes, the first changed method pulled seven source items
+per target including the newly referenced helper. At 10,000 functions,
+9,994 private functions required no syntax or semantic reconstruction. Production and test visited
+8 and 10 declarations, checked 5 and 7 bodies, and lowered 563 and
+570 instances including the fixed library. On Jitter, median combined
+target time for resolution fell from 58 to 2 ms, typing from 610 to
+11 ms, the Chapter 13 frontend from 223 to 2 ms, Core checking from
+356 to 41 ms and erasure from 120 to 13 ms. Median driver peak RSS fell
+from 380,740 to 159,924 KiB. The connected chain retained the ordinary
+typed page path and requested 254 of 255 payloads.
+
+Source and index reads still scale with file size. Each target read
+5,744, 57,932 or 597,920 index bytes including the checked source.
+The narrow path covers a single changed body relative to a full,
+successful base in a closed library. Public functions, test roots,
+types, implementations and their connected components remain active.
+A second changed body relative to the same base, unsupported syntax
+or a subsequent request in the same session can require a full load.
+The index is built on the first full request. This adds work to
+initial population. No speedup is claimed for a cache miss.
+
+After adding the standalone check consumer and splitting the check
+and test keys (`7d438c300`), repeated the same 100-function control
+for 15 pairs against `8f011b71b`. AOT medians were 203.38 → 184.67 ms
+(paired −12.03 ms, 10 wins). Jitter was 225.62 → 200.80 ms (paired
+−14.45 ms, 10 wins). The initial AOT regression did not reproduce.
+The 100-function times have wide tails. Candidate p95 was 298 ms
+for AOT and 407 ms for Jitter. The work budgets are the stronger signal.
+
+The corresponding 10,000-function repeat (three pairs) gave AOT
+1328.47 → 215.27 ms and Jitter 1662.99 → 228.01 ms, with three wins
+each. CPU medians were 2240 → 350 ms and 2540 → 370 ms. This is a
+6.2× and 7.3× improvement for this disconnected workload. A 100×
+increase in function count still added 31 ms and 27 ms respectively.
+
+The separate small Core control recorded 100.98 → 114.59 → 107.91 ms
+on one thread and 86.45 → 82.00 → 79.62 ms with automatic parallelism
+for the prior, first component and final builds. This benchmark bypasses
+the driver changes. Core checker code did not change in this comparison.
+
+### M23 · cross-module interfaces and paged revisions
+
+Compared e758086bc with the cross-module restart on Linux x86-64, release
+compiler, Gravel, two jobs on CPUs 0–3. Used perf/session.py --edit-method
+--modules --fresh, alternating three pairs after the initial build. Each
+new process changes a method to select a public helper in another file.
+Median milliseconds to the guest result follow. The last column is a
+separate five-sample candidate run with --ranges against a saved base.
+
+| Functions | Runner | Disk before | Disk after | Pinned edit |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | AOT | 397.90 | 378.30 | 429.38 |
+| 100 | Jitter | 307.67 | 186.77 | 499.54 |
+| 10,000 | AOT | 1446.67 | 191.85 | 293.51 |
+| 10,000 | Jitter | 1726.87 | 201.24 | 182.42 |
+
+The large disk case improved in all three pairs per runner. Startup noise
+dominates the small cases. The pinned runs measure work avoided, with no
+reliable latency advantage over disk yet. At 10,000 functions each target
+restored seven declarations, skipped 9,995 and made 35 interface lookups.
+The pinned request read 164,361 bytes including metadata from a 638,177
+byte record and flattened zero files. The directory scales with modules
+and page count and lookup can touch more pages as the index grows.
+Ordinary disk requests read current inputs to detect unannounced edits.
+The independent small Core check control bypasses this driver path.
+It recorded 97.65 → 99.58 ms single threaded and 80.78 → 86.01 ms
+automatic. No checker code changed.
+
+Separately on e758086bc, ran fresh dev builds with --threads 2 and each
+--backend in alternating order, separate persistent Gravel stores. A chain
+of N helpers and main returned a new u32 leaf literal each time. Checked
+every executable's exit status. Nine edits after one warmup gave these
+medians in milliseconds. LLVM sums lowering, verification, optimization and
+object generation. Cranelift reports codegen with native reuse, excluding
+store I/O. Wall includes process startup and linking.
+
+| Helpers | LLVM stages | Cranelift stage | LLVM wall | Cranelift wall |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 57.8 | 1.1 | 303.3 | 278.7 |
+| 100 | 66.3 | 1.8 | 309.2 | 217.7 |
+
+This measures today's compiler integration. LLVM emits a module and
+Cranelift reuses individual native objects. The test runner comparison
+above uses the ordinary C runner and optional Jitter independently of
+the build backend switch.
+
+### M23 · sparse page directory and saved dependency edges
+
+Compared 79ff309e5 with b2bd3c6bd using the same compiler profile,
+Gravel, two jobs on CPUs 0–3 and perf/session.py --edit-method --modules
+--fresh --ranges. Alternated the order of candidate and baseline across
+pairs. Each process received an edit against the original snapshot.
+Both targets still restored seven declarations and flattened zero files.
+
+At 10,000 functions the archive grew from 638,175 to 678,532 bytes.
+Saving edges alone reduced name probes from 33–35 to 6–7 but increased
+bytes read per target from 164,359 to 171,724. Range indexing reduced
+that to 122,892–139,276. With 8 KiB pages the final path read 75,052
+bytes and used two fewer store reads across the two targets. At 100
+functions the entire record fits on one page and grew from 6,495 to
+6,940 bytes including the page directory. The new directory tree caps
+the root at 128 hashes. Each additional level can load another 4 KiB
+of hashes per distinct branch. The module list and root declarations
+remain eager. Unchanged edges are conservative source candidates and
+still go through normal resolution and checking.
+
+The small Core control uses the same xtask binary throughout. Single
+thread and automatic timings were 101.89 / 82.86 ms before, 115.45 /
+104.26 ms during integration tests and 91.53 / 75.10 ms after tests.
+These driver changes do not run in that control.
+
+The first six pairs gave median AOT 190.56 → 197.57 ms at 100 functions
+and 198.99 → 189.89 ms at 10,000. Jitter gave 180.69 → 179.26 ms and
+183.51 → 178.02 ms respectively. AOT won two pairs at each size and
+Jitter won three. Repeated for another 14 pairs to check the spread.
+
+| Functions | Runner | Before ms | After ms | Median paired Δ ms | Wins |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 189.21 | 186.74 | −9.24 | 11/14 |
+| 100 | Jitter | 180.14 | 182.07 | −3.58 | 8/14 |
+| 10,000 | AOT | 188.47 | 191.05 | +0.84 | 7/14 |
+| 10,000 | Jitter | 198.32 | 201.57 | +0.28 | 7/14 |
+
+No consistent latency win at 10,000. Candidate p95 reached 405 ms for
+AOT and 332 ms for Jitter. The reproducible improvement is the reduction
+in bytes and name probes. The regression suite now caps both for this
+larger workload and compares omitted erasures to the matching full run.
+
+### M23 · resolved edges, lazy module records and fixed startup work
+
+Compared 0d1241ab2 with the release build of 3e7e9c791 before a
+Clippy-only rewrite of an Option early return. Used the paired protocol
+above, two files, 10 alternating pairs per runner and size. Warm medians
+use 10 further edits in the candidate process without --fresh. All times
+are client milliseconds to results, excluding the initial full run.
+The first 10,000-function AOT run was inconclusive (paired median change
+−1.37 ms, p95 325 → 441 ms), so we repeated that size for both runners.
+
+| Functions | Runner | Fresh before | Fresh after | Warm after | Fresh wins |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 100 | AOT | 198.93 | 176.09 | 34.26 | 10/10 |
+| 100 | Jitter | 233.08 | 170.51 | 7.24 | 9/10 |
+| 10,000 | AOT | 231.18 | 240.70 | 54.52 | 5/10 |
+| 10,000 | Jitter | 216.14 | 182.47 | 20.31 | 9/10 |
+| 10,000 repeat | AOT | 207.16 | 195.09 | 45.35 | 7/10 |
+| 10,000 repeat | Jitter | 215.12 | 188.44 | 15.83 | 9/10 |
+
+Pooled 10,000-function medians were 216.49 → 205.90 ms AOT (12/20
+wins) and 215.12 → 185.23 ms Jitter (18/20). Warm medians were 51.93
+and 17.36 ms. Sharing immutable library definitions when admitting
+client inductives saved the most. Across both targets chapter13-check
+fell from 39.27 to 12.84 ms AOT and 38.15 to 11.68 ms Jitter. Parallel
+initialization alone showed no consistent win. Session startup still
+cost 71.18 and 69.43 ms, erasure 13.22 and 12.64 ms, and Jitter
+preparation 23.28 ms versus 0.48 warm. Stage medians do not add.
+
+With 128 unrelated sibling modules defining caller, a pinned edit
+loaded two of 130 modules and decoded three module records per target.
+Unchanged references use resolved edges when available. Required roots
+and indirect references remain conservative. Live edits now checked
+and erased one body per target in the two-file fixture. They still
+rediscover external files to detect unannounced disk edits. Warm module
+loading grew from under 0.2 ms to 7.3–7.4 ms. A single-file 10,000
+function control before the live change took 36.07 ms warm AOT and
+6.71 ms warm Jitter. Fresh pinned reads still depend on page locality.
+
+The small Core control (single thread / automatic in ms) gave 107.15 /
+77.15 before, 104.72 / 89.25 after and 101.15 / 85.54 on repeat. The
+automatic wall time increased on both runs. This fixture does not
+exercise live library rebinding. Check the independent CI instruction
+gate before drawing a conclusion about Core throughput.
