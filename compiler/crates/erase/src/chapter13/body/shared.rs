@@ -449,12 +449,22 @@ impl Fx<'_, '_> {
             if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
     }
 
-    /// The layout of a dynamic struct, tuple or enum, computed on entry once.
+    /// The layout of a dynamic pointer, struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
             return Ok(l.clone());
         }
         let l = match t {
+            // The pointee varies, but a pointer always occupies a word.
+            Ty::Ptr { .. } => {
+                let id = self.type_id(byte_ptr());
+                Layout {
+                    size: Operand::SizeOf(id),
+                    align: Operand::AlignOf(id),
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -670,6 +680,24 @@ impl Fx<'_, '_> {
         Ok(Operand::Read(Place::local(v)))
     }
 
+    fn write_pointer(&mut self, dest: Option<Operand>, value: Value) -> Result<()> {
+        // Ptr<T> itself is dynamic. Write its pointer bytes into
+        // the caller's slot, just as a load writes its result.
+        let Some(Operand::Read(Place {
+            root: crate::ir::Root::Local(l),
+            path,
+        })) = dest
+        else {
+            return Err(unsupported("a pointer result without a local slot"));
+        };
+        if !path.is_empty() {
+            return Err(unsupported("a projected pointer result slot"));
+        }
+        let slot = self.typed_pointer(l, byte_ptr());
+        self.emit(Stmt::Assign(Place::local(slot).deref(), value));
+        Ok(())
+    }
+
     /// A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in
     /// a shared body (`Erase.memDyn`): byte copies of `T`'s size from its
     /// record. A loaded value goes to the dynamic place `dest`; a stored one
@@ -681,6 +709,24 @@ impl Fx<'_, '_> {
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Value> {
+        if op == c::MemOp::PtrCast {
+            let ([t, u], [p]) = (types, args) else {
+                return Err(unsupported("invalid pointer cast"));
+            };
+            let src = self.ptr_arg(t, p)?;
+            let rt = abi_rty(
+                self.cx,
+                &Ty::Ptr {
+                    target: Box::new(u.clone()),
+                },
+            )?;
+            let value = Value::PointerCast(src, self.type_id(rt));
+            if !mentions_param(u) {
+                return Ok(value);
+            }
+            self.write_pointer(dest, value)?;
+            return Ok(Value::Use(Operand::Unit));
+        }
         let [t] = types else {
             return Err(unsupported("a memory operation without its type"));
         };
@@ -717,17 +763,26 @@ impl Fx<'_, '_> {
         };
         use c::MemOp as M;
         match (op, args) {
-            (M::Load | M::Take, [p]) => {
+            // Shared calls still carry the Core argument list. For these
+            // three operations Core checks every trailing argument is a
+            // by-value Phantom holding. Only the pointer and (for a store)
+            // the value have runtime operands.
+            (M::Load | M::Take, [p, ..]) => {
                 let Some(d) = dest else {
                     return Err(unsupported("a generic result with nowhere to go"));
                 };
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(d, p, size));
             }
-            (M::Store, [p, CArg::Val { o: v }]) => {
+            (M::Store, [p, CArg::Val { o: v }, ..]) => {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            (M::Offset, [p, _, i]) => {
+                let base = self.ptr_arg(t, p)?;
+                let n = bytes(self, i)?;
+                self.write_pointer(dest, Value::Offset(base, n))?;
             }
             (M::Copy, [s, d, n]) => {
                 let d = self.ptr_arg(t, d)?;
@@ -1090,6 +1145,18 @@ impl Fx<'_, '_> {
                     return Ok(Some(self.drop_dyn(l, t)?));
                 }
                 if let Some(c::Intrinsic::Mem { op }) = sig.intrinsic {
+                    // A Corp can bring additional type arguments. The
+                    // pointer in the checked signature selects the layout.
+                    if matches!(op, c::MemOp::Load | c::MemOp::Take | c::MemOp::Store) {
+                        let subst = bind(&sig.type_params, &types)?;
+                        let closed = close_sig_in(self.cx, sig, &subst, &self.scope);
+                        let Some((_, (_, Ty::Ptr { target }))) = closed.params.first() else {
+                            return Err(unsupported("a memory operation without a pointer"));
+                        };
+                        return self
+                            .mem_dyn(op, std::slice::from_ref(target.as_ref()), args, dest)
+                            .map(Some);
+                    }
                     return self.mem_dyn(op, &types, args, dest).map(Some);
                 }
                 if sig.intrinsic.is_some() {

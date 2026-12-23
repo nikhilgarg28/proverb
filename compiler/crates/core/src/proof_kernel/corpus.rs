@@ -1418,6 +1418,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
 pub fn list_inductive() -> Inductive {
     let list = |a: Term| a_(c("List"), a);
     Inductive {
+        after: None,
         name: "List".into(),
         params: 1,
         r#type: pi(s(1), s(1)),
@@ -1442,6 +1443,7 @@ fn a_(f: Term, x: Term) -> Term {
 /// under a function.
 fn tree_inductive() -> Inductive {
     Inductive {
+        after: None,
         name: "Tree".into(),
         params: 0,
         r#type: s(1),
@@ -1475,6 +1477,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // The constructor type and the minor premise used by iota must
     // refer to the same declaration, even at equal field counts.
     let duplicate = Inductive {
+        after: None,
         name: "D".into(),
         params: 0,
         r#type: s(1),
@@ -1573,6 +1576,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     );
     // Pair := mk (a b : Nat): a structure; its recursor projects a field.
     let pair = Inductive {
+        after: None,
         name: "Pair".into(),
         params: 0,
         r#type: s(1),
@@ -1660,6 +1664,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         true,
     );
     let bad = |name: &str, field: Term| Inductive {
+        after: None,
         name: "Bad".into(),
         params: 0,
         r#type: s(1),
@@ -1693,6 +1698,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // type `List Rose` of the block with List's constructors; recursors
     // Rose.rec and Rose.rec_1 take both motives and all four minors.
     let rose = Inductive {
+        after: None,
         name: "Rose".into(),
         params: 0,
         r#type: s(1),
@@ -1791,6 +1797,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
     // Pred A := mk (A -> Nat); Worse := w (Pred Worse): the nested type
     // uses its parameter negatively
     let pred = Inductive {
+        after: None,
         name: "Pred".into(),
         params: 1,
         r#type: pi(s(1), s(1)),
@@ -1800,6 +1807,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         }],
     };
     let worse = Inductive {
+        after: None,
         name: "Worse".into(),
         params: 0,
         r#type: s(1),

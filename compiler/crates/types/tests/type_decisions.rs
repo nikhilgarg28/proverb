@@ -23,7 +23,7 @@ fn components_and_declaration_identity_control_comparisons() {
         use std::logical::{ModelOf, PartialEquiv};
         struct S {}
         impl PartialEquiv for ModelOf<S> {
-            logic fn equiv(a: Self, b: Self) -> Prop { true }
+            logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ }
         }
         impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
         fn f(a: S, b: S) -> bool { a == b }";
@@ -59,8 +59,8 @@ fn integer_methods_use_declared_signatures() {
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
-        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
-        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
+        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ } }
+        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ } }
         trait Eligible {}
         struct Yes {} struct Other {} struct No {}
         impl Eligible for Yes {} impl Eligible for Other {}
@@ -285,7 +285,12 @@ fn comparison_laws_require_evidence() {
         (
             "#[derive(Logical, Copy)] enum Bare { A, B } impl PartialEquiv for Bare { logic fn equiv(a: Self, b: Self) -> Prop { 0 !== 0 } } impl Equiv for Bare {}",
             "P0225",
-            "reflexive",
+            "missing `symm`, `trans`",
+        ),
+        (
+            "#[derive(Logical, Copy, PartialEquiv)] enum Bare { A, B } impl Equiv for Bare {}",
+            "P0225",
+            "missing `refl`",
         ),
     ];
     for (case, code, message) in cases {
@@ -303,7 +308,9 @@ fn comparison_laws_require_evidence() {
         }
     "#,
     );
-    assert!(d.contains("symmetry and transitivity"), "{d}");
+    // the laws are members, proved where they are written
+    // (`gen.std.logical.laws`); a relation without them is incomplete
+    assert!(d.contains("missing `symm`, `trans`"), "{d}");
 }
 
 #[test]
@@ -344,6 +351,8 @@ fn const_lengths_retain_their_own_parameter() {
 #[test]
 fn comparison_uses_the_actual_library_impl_bounds() {
     use proverb_types::check_with_locals;
+    // the equality trait and `Option` are declared in `foundation`
+    // (RFC 0085); an empty `std` stands beside it
     let library = PackageSource {
         layout: proverb_resolve::package::Layout::Fixture(
             [
@@ -353,7 +362,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             ]
             .into(),
         ),
-        name: "std".into(),
+        name: "foundation".into(),
         standard: true,
         shown_under: String::new(),
         files: vec![
@@ -370,7 +379,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
             (
                 "option/option.prvb".into(),
                 "
-                use std::cmp::{Same, Allowed};
+                use foundation::cmp::{Same, Allowed};
                 pub enum Option<T> { Some(T), None }
                 impl<T: Allowed> Same for Option<T> {
                     fn eq(&self, other: &Self) -> bool { true }
@@ -381,10 +390,19 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         ],
     };
     for (payload, allowed) in [("Token", true), ("bool", false)] {
-        let mut sources = vec![library.clone()];
+        let mut sources = vec![
+            PackageSource {
+                layout: Default::default(),
+                name: "std".into(),
+                standard: true,
+                shown_under: String::new(),
+                files: vec![("marker/mod.prvb".into(), String::new())],
+            },
+            library.clone(),
+        ];
         sources.extend(PackageSource::from_example(&format!(
-            "use std::cmp::Allowed;
-             use std::option::Option;
+            "use foundation::cmp::Allowed;
+             use foundation::option::Option;
              struct Token {{}}
              impl Allowed for Token {{}}
              fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"

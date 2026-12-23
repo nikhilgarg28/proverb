@@ -95,6 +95,13 @@ partial def Lowered.shift (n : Nat) : Lowered → Lowered
   | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
   | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
 
+/-- The same shape with `f` applied to each of its kernel terms, all
+written at one depth. -/
+partial def Lowered.mapTerm (f : Term → Term) : Lowered → Lowered
+  | .scalar t g e => .scalar (f t) (g.map f) (e.map (·.mapTerm f))
+  | .record t fs tail => .record (f t) (fs.map (·.mapTerm f)) (f tail)
+  | .enum t vs => .enum (f t) (vs.map (·.map (·.mapTerm f)))
+
 /-- The head of an application and its arguments. -/
 def spine (t : Term) : Term × List Term :=
   let rec go : Term → List Term → Term × List Term
@@ -138,6 +145,40 @@ def ctorsAt (inds : List ProofKernel.Inductive) (r : Term) :
     pure (k.name, fieldsOf ty)
   return (ctors, args)
 
+/-- `t` under one binder less, when it does not mention that binder. -/
+private def dropBinder (t : Term) : Option Term :=
+  let rec go (depth : Nat) : Term → Option Term
+    | .bound i => if i < depth then some (.bound i) else if i == depth then none else some (.bound (i - 1))
+    | .app f a => return .app (← go depth f) (← go depth a)
+    | .lam d b => return .lam (← go depth d) (← go (depth + 1) b)
+    | .pi d b => return .pi (← go depth d) (← go (depth + 1) b)
+    | .letE d v b => return .letE (← go depth d) (← go depth v) (← go (depth + 1) b)
+    | t => some t
+  go 0 t
+
+/-- A marker type (`RuntimeModel.marker`): functions ending in `PUnit`. -/
+private def isMarker : Term → Bool
+  | .pi _ b => isMarker b
+  | .constant "PUnit" [1] => true
+  | _ => false
+
+/-- The one value of a marker type. -/
+private def markerValue : Term → Except String Term
+  | .pi d b => return .lam d (← markerValue b)
+  | .constant "PUnit" [1] => pure (.constant "PUnit.unit" [1])
+  | _ => throw "a marker that is not a marker type"
+
+/-- The components of `r` where it is the type of a tuple's models, pairs
+ending in the tuple's marker (`RuntimeModel.productType`), when no
+component's type depends on those before it; and the marker. -/
+private partial def tupleParts (r : Term) : Option (List Term × Term) :=
+  let rec go (acc : List Term) (t : Term) : Option (List Term × Term) :=
+    match spine t with
+    | (.constant "PSigma" [1, 1], [a, .lam _ b]) => do
+      go (acc ++ [a]) (← dropBinder b)
+    | _ => if !acc.isEmpty && isMarker t then some (acc, t) else none
+  go [] r
+
 /-- The model of `v`, a snapshot of shape `x`, at the type `r`
 (`KTm.model`): an integer snapshot's value, any other scalar itself, and
 a struct or enum value the constructor of `r` for its variant applied to
@@ -167,7 +208,18 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
            apps (.constant "PSigma.fst" [1, 0]) [a, b, v]])
       | _, _, _ => pure v
     | _, _, _ => pure v
-  | .record _ fields tail, v, r => do
+  | .record ty fields tail, v, r => do
+    -- a tuple of models (`Kernel.modelOfTy`): the product of its
+    -- components' models, each the model of the component
+    if let some (rs, rtail) := tupleParts r then
+      if r == ty then return v
+      unless rs.length == fields.length do
+        throw "the model of a tuple with a different number of components"
+      let types := fields.map (·.ty)
+      let mut parts := []
+      for ((f, r), i) in (fields.zip rs).zipIdx do
+        parts := parts ++ [← modelTerm inds f (← RuntimeModel.project types tail v i) r]
+      return ← RuntimeModel.productValue rs rtail parts (← markerValue rtail)
     let (ctors, args) ← ctorsAt inds r
     let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
     unless rs.length == fields.length do throw s!"the model {ctor} has a different number of fields"

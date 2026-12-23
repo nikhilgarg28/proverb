@@ -27,10 +27,10 @@ structure Loc where
 /-- The program's values: their types, their runtime bytes and their
     logical parts (`mach.value`). Layout is opaque: only these laws are
     known. -/
-structure Values where
-  Ty : Type
-  V : Type
-  G : Type
+structure Values.{u} where
+  Ty : Type u
+  V : Type u
+  G : Type u
   [tyEq : DecidableEq Ty]
   size : Ty → Nat
   align : Ty → Nat

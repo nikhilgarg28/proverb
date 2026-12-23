@@ -154,35 +154,98 @@ def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
 
-/-! ### Layout (RFC 0082 `mach.value`, D167)
+/-! ### Layout (RFC 0082 `mach.value`, D167, layout-bound-by-target)
 
-A type's layout is opaque to proofs: `Layout.of A` is a definition whose
-body the kernel does not unfold, a pair `(k, m)` of naturals, and
-`Layout.align A` is `2^k` and `Layout.size A` is `m * 2^k`. So the facts a
-proof may use, that the alignment is a power of two and divides the size,
-hold by construction, and nothing else is known. `A` is a snapshot type;
-runtime types with the same snapshot type have the same layout (usize and
-u64 on a 64-bit target), so the query at either is the query at both. The
-body is `(0, 0)`: a definition, not an axiom. -/
+A type's layout is opaque to proofs: `Layout.of max A` is a definition
+whose body the kernel does not unfold, a pair `(k, m)` of naturals with a
+proof that the size `m * 2^k` is at most `max` and the alignment `2^k` at
+most `max + 1`. `Layout.align max A` is `2^k` and `Layout.size max A` is
+`m * 2^k`. `max` is the target's largest size of a value, `isize::MAX`
+(`2^(W-1) - 1` at pointer width `W`), as Rust bounds a type's size, so
+that `size_of` and `align_of` have their results by definition
+(`Kernel.primValue`). So the facts a proof may use, that the alignment is a
+power of two and divides the size, and that both fit the target, hold by
+construction, and nothing else is known. `A` is a snapshot type; runtime
+types with the same snapshot type have the same layout (usize and u64 on a
+64-bit target), so the query at either is the query at both. The body is
+`(0, 0)`: a definition, not an axiom. -/
 
-def layoutTy : N := ap (.c "PSigma" [1, 1]) [nat, .lam "_" nat nat]
+/-- `a <= b`, as `Nat.le`. -/
+def nle (a b : N) : N := ap (.c "Nat.le") [a, b]
+
+/-- What a layout `(k, m)` meets at `max`: its size and its alignment fit. -/
+def layoutFits (max k m : N) : N :=
+  ap (.c "And") [nle (ap (.c "Nat.mul") [m, .app (.c "pow2") k]) max,
+    nle (.app (.c "pow2") k) (succ max)]
+
+/-- `fun k => Σ' m, layoutFits max k m`, under the binder `max`. -/
+def layoutInner (max : N) : N :=
+  .lam "k" nat (ap (.c "PSigma" [1, 0]) [nat, .lam "m" nat (layoutFits max (.v "k") (.v "m"))])
+
+def layoutTy (max : N) : N := ap (.c "PSigma" [1, 1]) [nat, layoutInner max]
 
 def layoutOf : ProofKernel.Definition :=
+  let max : N := .v "max"
+  -- `(0, 0)`: size `0 * 1 <= max` and alignment `1 <= max + 1`
+  let fits := ap (.c "And.intro")
+    [nle (ap (.c "Nat.mul") [.nat 0, .app (.c "pow2") (.nat 0)]) max,
+     nle (.app (.c "pow2") (.nat 0)) (succ max),
+     .app (.c "Nat.zero_le") max,
+     ap (.c "Nat.succ_le_succ") [.c "Nat.zero", max, .app (.c "Nat.zero_le") max]]
+  let inner := ap (.c "PSigma.mk" [1, 0])
+    [nat, .lam "m" nat (layoutFits max (.nat 0) (.v "m")), .nat 0, fits]
   { name := "Layout.of"
-    type := (N.pi "A" (.sort 1) layoutTy).close []
-    value := (N.lam "A" (.sort 1) (ap (.c "PSigma.mk" [1, 1]) [nat, .lam "_" nat nat, .nat 0, .nat 0])).close []
+    type := (N.pi "max" nat (N.pi "A" (.sort 1) (layoutTy max))).close []
+    value := (N.lam "max" nat (N.lam "A" (.sort 1)
+      (ap (.c "PSigma.mk" [1, 1]) [nat, layoutInner max, .nat 0, inner]))).close []
     opaqueBody := true }
 
-def layoutPart (part : String) (A : N) : N :=
-  ap (.c part [1, 1]) [nat, .lam "_" nat nat, .app (.c "Layout.of") A]
+/-- `Layout.of max A`. -/
+def layoutAt (max A : N) : N := ap (.c "Layout.of") [max, A]
+
+/-- `k` of `Layout.of max A`. -/
+def layoutK (max A : N) : N := ap (.c "PSigma.fst" [1, 1]) [nat, layoutInner max, layoutAt max A]
+
+/-- `Σ' m, ..` of `Layout.of max A`. -/
+def layoutRest (max A : N) : N := ap (.c "PSigma.snd" [1, 1]) [nat, layoutInner max, layoutAt max A]
+
+def layoutMid (max A : N) : N := .lam "m" nat (layoutFits max (layoutK max A) (.v "m"))
 
 def layoutAlign : ProofKernel.Definition :=
-  defn "Layout.align" (.pi "A" (.sort 1) nat) <|
-    .lam "A" (.sort 1) (.app (.c "pow2") (layoutPart "PSigma.fst" (.v "A")))
+  defn "Layout.align" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) (.app (.c "pow2") (layoutK (.v "max") (.v "A")))
 
 def layoutSize : ProofKernel.Definition :=
-  defn "Layout.size" (.pi "A" (.sort 1) nat) <|
-    .lam "A" (.sort 1) (ap (.c "Nat.mul") [layoutPart "PSigma.snd" (.v "A"), .app (.c "Layout.align") (.v "A")])
+  defn "Layout.size" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) <|
+      ap (.c "Nat.mul") [ap (.c "PSigma.fst" [1, 0]) [nat, layoutMid (.v "max") (.v "A"), layoutRest (.v "max") (.v "A")],
+        ap (.c "Layout.align") [.v "max", .v "A"]]
+
+/-- The exponent `k` of a layout's alignment `2^k`: `Layout.align max A`
+is `pow2 (Layout.log max A)` by definition, so that a proof can state that
+the alignment is a power of two. -/
+def layoutLog : ProofKernel.Definition :=
+  defn "Layout.log" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) (layoutK (.v "max") (.v "A"))
+
+/-- The count `m` of a layout's size `m * 2^k`: `Layout.size max A` is
+`Layout.count max A * Layout.align max A` by definition, so that a proof
+can state that the alignment divides the size. -/
+def layoutCount : ProofKernel.Definition :=
+  defn "Layout.count" (.pi "max" nat (.pi "A" (.sort 1) nat)) <|
+    .lam "max" nat <| .lam "A" (.sort 1) <|
+      ap (.c "PSigma.fst" [1, 0]) [nat, layoutMid (.v "max") (.v "A"), layoutRest (.v "max") (.v "A")]
+
+/-- `Layout.size max A <= max` and `Layout.align max A <= max + 1`. -/
+def layoutFitsProof : ProofKernel.Definition :=
+  let max : N := .v "max"
+  let A : N := .v "A"
+  defn "Layout.fits"
+    (.pi "max" nat (.pi "A" (.sort 1)
+      (ap (.c "And") [nle (ap (.c "Layout.size") [max, A]) max,
+        nle (ap (.c "Layout.align") [max, A]) (succ max)]))) <|
+    .lam "max" nat <| .lam "A" (.sort 1) <|
+      ap (.c "PSigma.snd" [1, 0]) [nat, layoutMid max A, layoutRest max A]
 
 /-- An `Int` known not to be negative as a `Nat` (std `to_nat`, language
 item `int.to_nat`): the proof of `0 <= i` is taken, not used, as the
@@ -688,10 +751,10 @@ def fitsAll : List ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, layoutOf, layoutAlign, layoutSize, toNat, shl, shr,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
-   beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
+   beqSound, zeroLe, succLeSucc, layoutOf, layoutAlign, layoutSize, layoutLog, layoutCount, layoutFitsProof, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
    intOrderComplete false, intOrderComplete true,
    refute "Nat.beq" nat (eqT nat), refute "Nat.ble" nat natLe, refute "Int.beq" int (eqT int),

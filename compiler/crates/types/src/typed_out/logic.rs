@@ -645,6 +645,12 @@ impl<'a> Emit<'a> {
             {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
+            // a logical constant: a call of it (`const.logical`)
+            K::PathExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
+                callee: self.any_callee(n)?.1,
+                args: Vec::new(),
+                needs: Vec::new(),
+            },
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
                 None => return self.read(n),
@@ -667,6 +673,31 @@ impl<'a> Emit<'a> {
                     });
                 }
                 kind
+            }
+            // These operations preserve the snapshot. As for a field,
+            // project the result's model only after reading the bits.
+            K::CallExpr | K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((
+                        crate::BuiltinOp::FloatFromBits | crate::BuiltinOp::FloatToBits,
+                        _
+                    ))
+                ) =>
+            {
+                return self.read(n);
+            }
+            K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((crate::BuiltinOp::SnapshotValue, _))
+                ) =>
+            {
+                let recv = self.node(self.body.builtins[&n.index()].1);
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::SnapshotValue,
+                    args: vec![self.term(recv)?],
+                }
             }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
@@ -750,7 +781,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n` applies a term of a logical function type.
-    fn applies_function(&self, n: Node<'a>) -> bool {
+    pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
         n.children()
             .find(|c| super::is_expr(c.kind()))
             .and_then(|callee| self.body.exprs.get(&callee.index()))
@@ -1123,7 +1154,13 @@ impl<'a> Emit<'a> {
         ) else {
             return unsupported(init, "a name bound outside this declaration");
         };
-        let ty = self.ty(init, local.ty)?;
+        // A proof's checked kind no longer carries its proposition.
+        // Read it from the binder, just as an explicit field expression does.
+        let ty = if self.view.kind(local.ty) == Kind::Proof {
+            self.locals[id.0 as usize].ty
+        } else {
+            self.ty(init, local.ty)?
+        };
         let node = t::NodeId(name.index());
         if self.view.kind(local.ty).logical() {
             let role = self.role(ty);
@@ -1280,6 +1317,7 @@ impl<'a> Emit<'a> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
+            Kind::Float(w) => t::Ty::Float { width: w as u32 },
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
             Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {
@@ -1366,12 +1404,19 @@ impl<'a> Emit<'a> {
         field: u32,
         ty: crate::ty::Ty,
     ) -> R<t::Expr> {
-        let name = match self
+        // a snapshot's field is the field of the value it snapshots
+        let base_kind = self
             .body
             .exprs
             .get(&base.index())
-            .map(|&b| self.view.kind(b))
-        {
+            .map(|&b| match self.view.kind(b) {
+                Kind::Std(crate::ty::Std::Snap, l) => match self.view.list(l) {
+                    [inner] => self.view.kind(*inner),
+                    _ => Kind::Unknown,
+                },
+                kind => kind,
+            });
+        let name = match base_kind {
             Some(Kind::Adt(item, _)) => self
                 .sigs
                 .adts
@@ -1539,6 +1584,13 @@ impl<'a> Emit<'a> {
             written.push(recv);
             params.push(self_ty);
             modes.push(sig.receiver.map_or(Mode::Val, |(m, _)| m));
+        } else if let (Some((mode, _)), Some(self_ty)) =
+            (sig.receiver, sig.written_receiver.or(sig.self_ty))
+        {
+            // a method called by its path, `Self::ready(self)`: the
+            // receiver is the first argument written
+            params.push(self_ty);
+            modes.push(mode);
         }
         written.extend(
             n.child(K::Args)
@@ -1576,6 +1628,31 @@ impl<'a> Emit<'a> {
                     .is_some_and(|t| logical(self.view.kind(*t))),
                 k => logical(k),
             };
+            // a run-time value passed where a snapshot is taken
+            // (`self: Snap<Self>`) is passed as its snapshot, the value as
+            // run-time code reads it (`types.logical.snapshot`)
+            let is_snap = |k: Kind| matches!(k, Kind::Std(crate::ty::Std::Snap, _));
+            if is_snap(self.view.kind(p))
+                && m == Mode::Val
+                && self
+                    .body
+                    .exprs
+                    .get(&a.index())
+                    .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
+            {
+                let was = std::mem::replace(&mut self.logic, false);
+                let inner = self.value(a);
+                self.logic = was;
+                let inner = inner?;
+                let ty = self.intern(t::Ty::Snap(inner.ty));
+                args.push(t::Expr {
+                    node: t::NodeId(a.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Snap(Box::new(inner)),
+                });
+                continue;
+            }
             // a struct written in logic is built there, as a logical
             // value: its fields are terms (a closure among them)
             let built = m == Mode::Val && a.kind() == K::StructExpr;

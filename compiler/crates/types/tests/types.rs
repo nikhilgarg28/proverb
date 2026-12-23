@@ -57,6 +57,7 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
     let mut seen = Vec::new();
+    let mut library = None;
     for case in sorted(&here().join("tests/ui")) {
         let sources: Vec<PackageSource> = sorted(&case)
             .into_iter()
@@ -77,7 +78,26 @@ fn packages_check_as_recorded() {
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
         if types.exists() {
-            recorded(&types, &checked.dump(&resolved), &mut wrong);
+            // Every UI package includes the same library locals. Compare
+            // them for every case but keep only one copy on disk.
+            let dump = checked.dump(&resolved);
+            let start = dump
+                .split_inclusive('\n')
+                .take_while(|line| {
+                    line.starts_with(' ')
+                        || line.starts_with("foundation/")
+                        || line.starts_with("std/")
+                })
+                .map(str::len)
+                .sum();
+            let (shared, local) = dump.split_at(start);
+            if let Some(first) = &library {
+                assert_eq!(first, shared, "different library in {}", case.display());
+            } else {
+                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                library = Some(shared.to_owned());
+            }
+            recorded(&types, local, &mut wrong);
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -147,7 +167,12 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
     for (i, item) in resolved.world.items.iter().enumerate() {
-        if item.kind == proverb_resolve::ItemKind::Fn {
+        // A logical constant also gets a nullary logic signature.
+        let logical_const = item.kind == proverb_resolve::ItemKind::Const
+            && checked.sigs.fns.iter().any(|f| {
+                f.logic && f.params.is_empty() && (f.file, f.node) == (item.file, item.node)
+            });
+        if item.kind == proverb_resolve::ItemKind::Fn || logical_const {
             functions += 1;
             let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
             let f = &checked.sigs.fns[id.0 as usize];
@@ -1450,6 +1475,12 @@ fn trusted_returns_require_the_same_root_by_value() {
         (grant.replace("Abort", "Globals"), Some("Globals")),
         (grant.replace("Abort", "Heap"), Some("Heap")),
         (
+            grant
+                .replace("Abort", "Heap")
+                .replace("fn grant", "fn start"),
+            Some("Heap"),
+        ),
+        (
             format!(
                 "use std::perm::Abort as Stop; {}",
                 grant.replace("Abort", "Stop")
@@ -1966,12 +1997,11 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         trait Pred { type Needs: Shareable; fn test(&self) -> bool needs(&Needs); }
     "#;
     let mut packages = proverb_resolve::with_std(PackageSource::from_example(source));
-    let std = packages
-        .iter_mut()
-        .find(|p| p.standard && p.name == "std")
-        .unwrap();
-    for (_, text) in &mut std.files {
-        *text = text.replace("Fungible", "Shareable");
+    // `Fungible` is declared in `foundation` and re-exported by `std`
+    for library in packages.iter_mut().filter(|p| p.standard) {
+        for (_, text) in &mut library.files {
+            *text = text.replace("Fungible", "Shareable");
+        }
     }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -2037,7 +2067,13 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         let file = resolved.world.files.last().unwrap();
         let mut found = Vec::new();
-        for body in checked.bodies.iter().flatten() {
+        // The library now uses these primitives too. Node indices are
+        // local to their file, and this case relocates the client file.
+        for (sig, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+            if sig.file.0 as usize != resolved.world.files.len() - 1 {
+                continue;
+            }
+            let Some(body) = body else { continue };
             for (&call, &(op, operand)) in &body.builtins {
                 let text = |index| file.parsed.tree.node(index).text(&file.text);
                 found.push((call, op, text(call), text(operand)));
@@ -2154,4 +2190,151 @@ fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
         "{errors}"
     );
+}
+
+#[test]
+fn layout_queries_in_proofs_use_the_logical_language_items() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::mem::{size_of as bytes, align_of};
+         logic fn size() -> Nat { bytes<u32>() }
+         logic fn alignment() -> Nat { align_of<u32>() }
+         fn runtime() -> usize { bytes<u32>() }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "fn size_of<T>() -> usize { 0 } logic fn forged() -> Nat { size_of<u32>() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0230"));
+}
+
+#[test]
+fn snapshot_dot_requires_a_logical_snapshot_receiver() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag {
+             logic fn same(self: Snap<Self>, other: Snap<Self>) -> Prop { self.on == other.on }
+         }
+         logic fn compare(a: Snap<Flag>, b: Snap<Flag>) -> Prop { a.same(b) }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "struct Flag { on: bool }
+         impl Flag { fn consume(self) -> bool { self.on } }
+         logic fn forged(a: Snap<Flag>) -> bool { a.consume() }",
+    ));
+    assert!(checked.render(&resolved).contains("P0203"));
+}
+
+#[test]
+fn integer_snapshot_projections_require_matching_signedness() {
+    let source = r#"
+        logic fn word(x: Snap<u32>) -> Nat { x.as_nat() }
+        logic fn offset(x: Snap<isize>) -> Int { x.as_int() }
+        fn main() {}
+    "#;
+    for (text, accepted) in [
+        (source.to_owned(), true),
+        (source.replace("as_nat", "as_int"), false),
+        (source.replace("as_int", "as_nat"), false),
+        (source.replace("Snap<u32>", "Snap<bool>"), false),
+    ] {
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check(&resolved, 1);
+        let diagnostics = checked.render(&resolved);
+        if accepted {
+            assert_eq!(checked.errors(), 0, "{diagnostics}");
+        } else {
+            assert!(diagnostics.contains("P0203"), "{diagnostics}");
+        }
+    }
+}
+
+#[test]
+fn mutable_access_requires_a_writable_place_at_the_actual_fraction() {
+    let source = r#"
+use foundation::mem::{Loc, FULL, HALF};
+use std::heap::{Grant, Slot};
+fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+{
+    let ready = Grant::ready_of(snap!(g), _);
+    p.via_mut(&mut g) = 42u32;
+}
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("a, FULL>", &format!("a, {fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0225") && msg.contains("PlaceMut"), "{msg}");
+            }
+        }
+    }
+}
+
+#[test]
+fn shorthand_self_must_match_the_impl_index() {
+    let source = r#"
+use foundation::mem::{Frac, FULL, HALF};
+struct Rights<f: Frac> {}
+impl Rights<FULL> {
+    fn use_whole(self) {}
+}
+fn attempt(r: Rights<HALF>) { r.use_whole(); }
+fn main() {}
+"#;
+    for fraction in ["FULL", "HALF"] {
+        let text = source.replace("Rights<HALF>", &format!("Rights<{fraction}>"));
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        let msg = checked.render(&r);
+        if fraction == "FULL" {
+            assert_eq!(checked.errors(), 0, "{msg}");
+        } else {
+            assert_eq!(checked.errors(), 1, "{msg}");
+            assert!(
+                msg.contains("P0200") && msg.contains("Rights<FULL>"),
+                "{msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
+    for code in [
+        r#"fn retag<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, HALF>, old: Snap<u32>)
+             -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
+           { convert_at<u32, u32, f32>(a, g, p, old) }"#,
+        r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
+           { p.via_at_mut(&mut g, 0) = 42u32; }"#,
+    ] {
+        let source = format!(
+            "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{convert_at, Grant, Grants}}; {code} fn main() {{}}"
+        );
+        for fraction in ["FULL", "HALF"] {
+            let text = source.replace(", HALF>", &format!(", {fraction}>"));
+            let r = resolve(PackageSource::from_example(&text));
+            assert_eq!(r.errors(), 0, "{}", r.render());
+            let checked = check_with_locals(&r, 1);
+            let msg = checked.render(&r);
+            if fraction == "FULL" {
+                assert_eq!(checked.errors(), 0, "{msg}");
+            } else {
+                assert_eq!(checked.errors(), 1, "{msg}");
+                assert!(msg.contains("P0200") && msg.contains("HALF>"), "{msg}");
+            }
+        }
+    }
 }

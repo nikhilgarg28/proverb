@@ -8,6 +8,201 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_generic_conversion_restores_a_proof_and_returns_the_original_word() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-main.prvb"),
+    ));
+}
+
+#[test]
+fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/representation.prvb"),
+        include_str!("representation-box.prvb"),
+    ));
+}
+
+#[test]
+fn word_codecs_keep_nan_payloads_and_negative_zero() {
+    assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
+}
+
+#[test]
+fn two_readers_rejoin_before_the_cell_changes_type() {
+    assert_source_returns_42(include_str!("source-runs/half-reads.prvb"));
+}
+
+#[test]
+fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
+    let source = r#"
+use foundation::mem::Loc;
+use std::alloc::Raw;
+use std::heap::{Bytes, Receipt};
+
+fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
+    needs(@(ptr.loc() === a), @(ticket.align() === bytes.align()))
+{
+    Raw { ptr, at: _, bytes, ticket, paired: _ }
+}
+
+fn main() {}
+"#;
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    let missing = source.replace(", @(ticket.align() === bytes.align())", "");
+    let error = check(&missing).unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn retagging_requires_each_of_the_five_proofs() {
+    let text = include_str!("retag.prvb");
+    let check = |src: &str| {
+        proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
+    };
+    check(text).unwrap();
+    let premises: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.starts_with("@("))
+        .collect();
+    assert_eq!(premises.len(), 5);
+    for premise in premises {
+        let missing = text.replacen(premise, "", 1);
+        let error = check(&missing).expect_err(premise);
+        assert!(error.contains("elab.hole"), "{premise}: {error}");
+    }
+}
+
+#[test]
+fn checked_capacity_products_reject_overflow() {
+    assert_source_returns_42(include_str!("source-runs/checked-product.prvb"));
+}
+
+#[test]
+fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/reuse-vec.prvb"));
+}
+
+#[test]
+fn a_whole_empty_run_can_change_stride_and_count() {
+    proverb_testkit::checked::with_program(
+        include_str!("recarve-run.prvb"),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_live_vec_cannot_be_retyped_as_empty() {
+    let text = r#"
+use foundation::logical::List;
+use std::vec::Vec;
+
+fn reject(v: Vec<u32>) -> Vec<f32>
+    needs(live: @(matches!(Vec::elems(snap!(v)), List::Cons(_, _))))
+{
+    v.retype_empty<f32>()
+}
+fn main() {}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/refill-box.prvb"));
+}
+
+#[test]
+fn refilling_a_box_moves_both_holdings_and_restores_the_destination_proof() {
+    let text = concat!(
+        include_str!("two-holdings.prvb"),
+        r#"
+use foundation::logical;
+use foundation::mem::{layout_size, layout_align};
+use std::boxed::Box;
+
+fn rebox<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
+    b: Box<Ticket<S, K, U, L, x, y>>
+) -> (r: Box<LiveWord<S, K, U, L, x, y>>)
+    needs(
+        valid: @(Box::value(snap!(b)).bits.as_nat() !== 0),
+        @(layout_size<Ticket<S, K, U, L, x, y>>() === layout_size<LiveWord<S, K, U, L, x, y>>()),
+        @(layout_align<Ticket<S, K, U, L, x, y>>() === layout_align<LiveWord<S, K, U, L, x, y>>()),
+    )
+    gives(@(Box::value(snap!(r)).history === Box::value(snap!(b)).history))
+{
+    let old = snap!(b);
+    let (input, storage) = b.into_parts();
+    let before: @(snap!(input) === Box::value(old)) = _;
+    let ok: @(input.bits !== 0) = logical::subst(logical::sym(before),
+        |t: Snap<Ticket<S, K, U, L, x, y>>| t.bits.as_nat() !== 0, valid);
+
+    // Keep the snapshots before the moves. Neither holding is copied.
+    let src = snap!(input);
+    let left: @(src.history === Box::value(old).history) =
+        logical::congr(before, |t: Snap<Ticket<S, K, U, L, x, y>>| t.history);
+    let output = restore_word(input) # (ok);
+    let prior = snap!(output);
+    let mid: @(prior.history === src.history) = _;
+    let b = storage.fill(output);
+    let same: @(Box::value(snap!(b)) === prior) = _;
+    let right: @(Box::value(snap!(b)).history === prior.history) =
+        logical::congr(same, |t: Snap<LiveWord<S, K, U, L, x, y>>| t.history);
+    let first: @(prior.history === Box::value(old).history) = logical::trans(mid, left);
+    let done: @(Box::value(snap!(b)).history === Box::value(old).history) = logical::trans(right, first);
+    b
+}
+
+fn main() {}
+"#,
+    );
+    proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+        .unwrap();
+}
+
+#[test]
+fn a_wider_value_cannot_refill_a_smaller_box() {
+    let text = r#"
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let (old, storage) = Box::new(42u32).into_parts();
+    let wider = storage.fill(42u64);
+    let _new = wider.into_inner();
+    old
+}
+"#;
+    let error =
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+            .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn moving_nested_boxes_through_vec_growth_preserves_the_first_value() {
+    assert_source_returns_42(include_str!("source-runs/nested-vec-growth.prvb"));
+}
+
+#[test]
+fn moving_a_logical_predicate_and_restoring_a_proof_keeps_the_word() {
+    assert_source_returns_42(include_str!("../../elab/tests/restore-ghost-field.prvb"));
+}
+
+#[test]
+fn float_bits_carry_ghost_predicates_and_preserve_nan_payloads() {
+    assert_source_returns_42(include_str!("source-runs/float-ghost-cast.prvb"));
+}
+
+#[test]
 fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }

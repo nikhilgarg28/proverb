@@ -483,17 +483,17 @@ impl Body<'_> {
         };
         let (data, checked) = layout.parts(pat.node, parts)?;
         let data: Vec<&t::Pat> = data.into_iter().map(|(_, p)| p).collect();
-        self.bind_parts(pat.node, &data, checked, e)
+        self.bind_parts(pat.node, &data, Some(checked), e)
     }
 
     /// Bind a call's result: its run-time parts to `data`, as one value or
-    /// as the parts of the tuple Core returns, and its checked part to
-    /// `checked`.
+    /// as the parts of the tuple Core returns, and its checked part, if it
+    /// has one, to `checked`.
     fn bind_parts(
         &mut self,
         node: t::NodeId,
         data: &[&t::Pat],
-        checked: &t::Pat,
+        checked: Option<&t::Pat>,
         e: &t::Expr,
     ) -> R<()> {
         let binding = |p: &t::Pat| match p.kind {
@@ -505,15 +505,34 @@ impl Body<'_> {
             _ => unsupported(p.node, "a checked result part bound to a pattern"),
         };
         let locals = data.iter().map(|p| binding(p)).collect::<R<Vec<_>>>()?;
-        let mut tys = vec![];
-        for p in data {
-            tys.push(self.body_ty(p.node, p.ty)?);
-        }
-        let output = binding(checked)?;
-        let r = self.rval_with_result(e, Some(Output::Local(output)))?;
+        let output = checked.map(binding).transpose()?;
+        let r = self.rval_with_result(e, output.map(Output::Local))?;
         if self.ended() {
             return Ok(());
         }
+        // the parts' types: the callee's declared result's where only its
+        // declaration gives them ([`Self::dependent_call`]), else the
+        // pattern's
+        let declared = match &e.kind {
+            t::ExprKind::Call { callee, .. } if self.dependent_call(e) => {
+                Some(self.dependent_result(e.node, callee, &r)?)
+            }
+            _ => None,
+        };
+        let tys = match declared {
+            Some(ty) if locals.len() == 1 => vec![ty],
+            Some(c::Ty::Tuple { elems, .. }) if elems.len() == locals.len() => elems,
+            Some(_) => {
+                return unsupported(node, "a declared result in parts of another shape");
+            }
+            None => {
+                let mut tys = vec![];
+                for p in data {
+                    tys.push(self.body_ty(p.node, p.ty)?);
+                }
+                tys
+            }
+        };
         match (&locals[..], &tys[..]) {
             ([], _) => {
                 let x = self.temp(c::Ty::unit());
@@ -540,7 +559,10 @@ impl Body<'_> {
                 }
             }
         }
-        self.check_proof_binding(output)
+        match output {
+            Some(output) => self.check_proof_binding(output),
+            None => Ok(()),
+        }
     }
 
     /// `let (a, .., r) = f(..)` where `f`'s result begins with logical
@@ -566,14 +588,18 @@ impl Body<'_> {
         self.call_results = parts[..k].iter().map(binding).collect::<R<_>>()?;
         let rest = &parts[k..];
         let [part] = rest else {
-            // run-time parts and one proof about them
+            // run-time parts and at most one proof about them
             let mut proofs = rest
                 .iter()
                 .filter(|p| t::is_evidence(&self.tys.d.tys, p.ty));
-            let (Some(checked), None) = (proofs.next(), proofs.next()) else {
-                return unsupported(pat.node, "a dependent result with several run-time parts");
-            };
-            let data: Vec<&t::Pat> = rest.iter().filter(|p| !std::ptr::eq(*p, checked)).collect();
+            let checked = proofs.next();
+            if proofs.next().is_some() {
+                return unsupported(pat.node, "a dependent result with several proofs");
+            }
+            let data: Vec<&t::Pat> = rest
+                .iter()
+                .filter(|p| checked.is_none_or(|c| !std::ptr::eq(*p, c)))
+                .collect();
             return self.bind_parts(pat.node, &data, checked, e);
         };
         let local = match part.kind {
@@ -772,18 +798,24 @@ impl Body<'_> {
         let t::ExprKind::Tuple(parts) = &e.kind else {
             return unsupported(e.node, "a dependent result returned without its parts");
         };
-        let [rest] = &parts[k.min(parts.len())..] else {
-            return unsupported(e.node, "a dependent result with several run-time parts");
-        };
+        let rests = &parts[k.min(parts.len())..];
+        // as the body's types name them: a logical local the body defines
+        // stands for its value
         let mut terms = Vec::with_capacity(k);
         for p in &parts[..k] {
             terms.push(c::LArg::Term {
-                t: self.logic_id(p)?,
+                t: self.logic_part(p)?,
             });
         }
         // the run-time part's type names the logical results, which are
         // the terms given for them here
         self.result_terms = terms;
+        let rest = match rests {
+            [rest] => rest,
+            [] => return unsupported(e.node, "a dependent result without a run-time part"),
+            // several run-time parts: Core returns the tuple of them
+            _ => return self.return_parts(rests),
+        };
         let ty = self.ty(rest)?;
         let ty = self.at_given_results(ty);
         let outer = self.placed.replace((rest.node, ty.clone()));
@@ -794,6 +826,43 @@ impl Body<'_> {
             return Ok(());
         }
         self.ret(o, Some(ty), None)
+    }
+
+    /// Return the run-time parts `rests` of a dependent result as the
+    /// tuple of them that Core returns, each at its type with the logical
+    /// results given.
+    fn return_parts(&mut self, rests: &[t::Expr]) -> R<()> {
+        let mut tys = Vec::with_capacity(rests.len());
+        let mut operands = Vec::with_capacity(rests.len());
+        for rest in rests {
+            let ty = self.ty(rest)?;
+            let ty = self.at_given_results(ty);
+            let outer = self.placed.replace((rest.node, ty.clone()));
+            let o = self.operand(rest);
+            self.placed = outer;
+            let o = o?;
+            if self.ended() {
+                return Ok(());
+            }
+            tys.push(ty);
+            operands.push(o);
+        }
+        let whole = c::Ty::tuple(tys);
+        let x = self.temp(whole.clone());
+        self.write_at(
+            self.at,
+            c::Place::Loc { x: x.clone() },
+            c::RVal::Tuple {
+                elems: operands,
+                ty: Some(whole.clone()),
+                logical: vec![],
+            },
+        );
+        self.seg.flow.whole.remove(&x);
+        let o = c::Operand::Move {
+            p: c::Place::Loc { x },
+        };
+        self.ret(o, Some(whole), None)
     }
 
     /// `let h = f(..)` where `f` returns a proof alone: the call's

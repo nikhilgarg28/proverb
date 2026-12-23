@@ -24,6 +24,7 @@ import Proverb.CoreSpec.Lists
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -74,12 +75,268 @@ private def lengthSig : FnSig KTm KTy :=
 #guard Erase.hasOpenLength
   { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
+-- Mirror the Rust admission test against Lean's native kernel. Packing
+-- succeeds only when the record lives above the payload universe.
+private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
+  let record := Proverb.ProofKernel.Term.constant "Record" []
+  let decl : Proverb.ProofKernel.Inductive := {
+    name := "Record", params := 0, type := .sort 2
+    ctors := [⟨"Record.mk", .pi (.sort 1) (.pi (.bound 0) record)⟩] }
+  let pack := fun ty x => Proverb.ProofKernel.Term.app (.app (.constant "Record.mk" []) ty) x
+  let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
+  let ok := fun d term => (Proverb.ProofKernel.check env {
+    inductives := [d], term, type := record }).isOk
+  let ext := fun name => (Proverb.ProofKernel.check env {
+    term := .constant name [], type := Proverb.ProofKernel.semanticFunextType }).isOk
+  -- A large carrier is an index only. The claim stays small and changing
+  -- the issuer still changes its type (Rust proof_kernel::inductive).
+  let claim : Proverb.ProofKernel.Inductive := {
+    name := "Claim", params := 2, type := .pi (.sort 2) (.pi (.sort 1) (.sort 1))
+    ctors := [⟨"Claim.mk", .pi (.sort 2) (.pi (.sort 1)
+      (.app (.app (.constant "Claim" []) (.bound 1)) (.bound 0)))⟩] }
+  let indexed := fun name issuer =>
+    Proverb.ProofKernel.Term.app (.app (.constant name []) (.sort 1)) (.constant issuer [])
+  let checks := fun term type => (Proverb.ProofKernel.check env {
+    inductives := [claim], term, type }).isOk
+  unless checks (indexed "Claim" "Nat") (.sort 1) &&
+      checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Nat") &&
+      !checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Bool") &&
+      !checks (.sort 1) (.sort 1) do return false
+  return ext "semanticFunext" && !ext "funext" && ok decl value && !ok decl (pack record value) &&
+    !ok { decl with type := .sort 1 } value &&
+    !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
+
+-- Mirrors chapter13::place_frame. An index supplied by the caller has
+-- the same name as the sibling used by the local claim.
+private def placeChecks (env : Lean.Environment) : Bool := Id.run do
+  let owner : Ty := .named "owner" [] []
+  let other : Ty := .named "other" [] []
+  let ticket := "ledger::Ticket"
+  let claim := fun issuer x => (.named ticket [.bool, issuer] [x] : Ty)
+  let raw := KTm.var "account"
+  let count := KTm.var "count"
+  let ghost : Ty := .logical (.ty raw)
+  let P : Program := { env, structs := [
+    { name := "bundle", indices := ["n"],
+      fields := [("count", ghost), ("local", claim owner count),
+      ("foreign", claim other (.var "n")), ("counter", .bool),
+      ("ptr", .ptr (claim owner (.var "n")))] }] }
+  let T : Ty := .tuple [ghost, .named "bundle" [] [count]]
+  let inner := KTm.field raw "1"
+  let project := PlaceLaw.project P ticket owner 64 T
+  let some before@(.record _ [(_, .keep _ _), (_, .record _
+    [(_, .erased), (_, .claim x), (_, .keep u _), (_, .keep .bool _), (_, .keep (.ptr _) _)])]) :=
+    project raw | return false
+  unless x == .field inner "count" && u == claim other count do return false
+  let preserves := fun field =>
+    let v := KTm.setField raw "1" (.setField inner field (.nat 999))
+    (project v).any (PlaceLaw.sameFrame P [] before)
+  unless preserves "count" && !(["foreign", "counter", "ptr"].any preserves) do return false
+  let evidence := fun n m => PlaceLaw.Projection.keep
+    (.logical (.ty (eq (c "Nat") (.nat n) (.nat n)))) (refl (c "Nat") (.nat m))
+  let same := PlaceLaw.sameFrame P [] (evidence 0 0)
+  unless same (evidence 1 1) && !same (evidence 1 0) do return false
+  let P : Program := {
+    env, structs := [
+    { name := ticket, typeParams := [{ name := "S" }, { name := "C" }],
+      indices := ["stake"], fields := [], phantom := true }],
+    enums := [{ name := "choice", variants := [("none", []), ("some", [claim owner (.nat 7)])] }] }
+  -- The raw runtime fixtures omit foundation. An indexed permission
+  -- must still carry its checked law, even with a valid runtime shape.
+  for mutating in [false, true] do
+    let op := if mutating then MemOp.viaMut else MemOp.via
+    let sig : Sig := {
+      typeParams := [{ name := "T" }]
+      params := [("p", .val, .ptr (.param "T")), ("g", if mutating then .mut else .shr, owner)]
+      ret := .places [(mutating, .param "T")]
+      intrinsic := some (.mem op) }
+    unless memOpOk op sig (fun _ => false) && (PlaceLaw.viaOk P sig mutating).isNone do
+      return false
+  for op in [MemOp.birthEmpty, MemOp.retireEmpty] do
+    let bare := MemRunLitmus.memSig op
+    if memOpOk op bare (fun _ => false) || (PlaceLaw.synthetic P bare (op == .birthEmpty)).isSome then
+      return false
+  let cast := MemRunLitmus.memSig .ptrCast
+  unless memOpOk .ptrCast cast (fun _ => false) && (PlaceLaw.ptrCast P cast).isNone do
+    return false
+  let offset : Sig := {
+    typeParams := [{ name := "T" }]
+    params := [("p", .val, .ptr (.param "T")), ("g", .shr, owner), ("i", .val, .int 64 false true)]
+    ret := .owned (.ptr (.param "T"))
+    intrinsic := some (.mem .offset) }
+  unless memOpOk .offset offset (fun _ => true) && !PlaceLaw.offsetOk P offset &&
+      !memOpOk .offset offset (fun _ => false) do
+    return false
+  let ops : PlaceLaw.StakeOps := ⟨c "Nat", 1, .nat 0, c "Nat.add"⟩
+  let choice := PlaceLaw.stakes P ticket owner ops (.named "choice" [] [])
+  let some (.cases s _ _ _ arms) := choice (.bound 0) | return false
+  let [.nat 0, .lam _ (.nat 7)] := arms.toList | return false
+  return choice (.variant s "none" .nil) == some (.nat 0)
+
+-- Run raw memory operations independently of the contracts. Check byte
+-- scaling, erasure of the permission, and rejection past the last slot.
+open MemRunLitmus (alloc let_ op p_ un freeP) in
+private def offsetRun (base : Program) (i : Int) : Program :=
+  let E := MemRunLitmus.u32
+  let g : Ty := .named "Permission" [] []
+  let T := GenericRunLitmus.T
+  let advance : Sig := { typeParams := [{name := "T"}], params := [("p", .val, .ptr T)],
+                         ret := .owned (.ptr T) }
+  let step : S :=
+    let_ "g" g (.struct g [] []) <|
+    let_ "q" (.ptr T) (GenericRunLitmus.call "offset" [T] [p_ "p", .shr (loc "g"), .val (un i)]) <|
+    let_ "bytes" (.ptr MemRunLitmus.u8) (GenericRunLitmus.call "cast" [T, MemRunLitmus.u8] [p_ "q"]) <|
+    let_ "back" (.ptr T) (GenericRunLitmus.call "cast" [MemRunLitmus.u8, T] [p_ "bytes"]) <|
+    .ret (.copy (loc "back")) []
+  let body : S :=
+    alloc "p" E 4 8 <|
+    let_ "q" (.ptr E) (GenericRunLitmus.call "advance" [E] [p_ "p"]) <|
+    if i == 2 then freeP "p" <| .ret (GenericRunLitmus.int 0 32 false) [] else
+    op "s" "store" E [p_ "p", .val (GenericRunLitmus.int 3 32 false)] <|
+    op "t" "store" E [p_ "q", .val (GenericRunLitmus.int 9 32 false)] <|
+    let_ "x" E (GenericRunLitmus.call "load" [E] [p_ "p"]) <|
+    freeP "p" <| .ret (.copy (loc "x")) []
+  let P := MemRunLitmus.program base E E body
+  { P with
+    structs := { name := "Permission", fields := [], phantom := true } :: P.structs
+    fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
+    bodies := ("advance", step) :: P.bodies }
+
+-- Distinct synthetic regions can erase to the same pointer. The shared
+-- address permits empty transfers but never a single byte of storage.
+private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
+  let ir : Erase.IProgram := {word, statics := [], structs := [], enums := [], functions := []}
+  let ptr : IRRun.M Run.Loc := do
+    let img ← IRRun.value ir ⟨#[], #[]⟩ (.ptr (.int 8 false)) .emptyPtr
+    IRRun.asLoc (← IRRun.scalarOf img)
+  let a ← ptr
+  let b ← ptr
+  unless a.block == b.block && a.off == 0 && b.off == 0 do
+    IRRun.stuck "inconsistent synthetic pointer"
+  IRRun.writeImage a (← IRRun.readImage b bytes)
+
+-- Rounding is internal to System. The client gets exactly nine bytes
+-- and authority to return one live allocation at its base.
+private def systemCycle (word trial : Nat) : IRRun.M Unit := do
+  let ir : Erase.IProgram := {word, statics := [], structs := [], enums := [], functions := []}
+  let request (n : Nat) : IRRun.M Run.Loc := do
+    let op := Erase.IValue.tryAlloc (.integer word false n) (.integer word false 64)
+    let img ← IRRun.value ir ⟨#[], #[]⟩ (.ptr (.int 8 false)) op
+    IRRun.asLoc (← IRRun.scalarOf img)
+  let absent ← request (2 ^ word - 1)
+  unless (← get).emptyBlock == some absent.block do IRRun.stuck "expected null"
+  let p ← request 9
+  let _ ← IRRun.readImage p 9
+  match trial with
+  | 0 => IRRun.systemFree p
+  | 1 => discard (IRRun.readImage p 10)
+  | 2 => IRRun.systemFree (IRRun.offsetBy p 1)
+  | 3 => IRRun.systemFree absent
+  | _ => IRRun.systemFree p *> IRRun.systemFree p
+
+private def systemChecks (word : Nat) : Bool :=
+  let mem : IRRun.Mem := {fuel := 100}
+  (systemCycle word 0 mem matches .ok _) &&
+  (systemCycle word 1 mem matches .error (.stuck "a read outside its block")) &&
+  [2, 3, 4].all fun i =>
+    systemCycle word i mem matches .error (.stuck "free without a live System allocation")
+
+-- Exercise the source machine as well as its erased IR. Allocation
+-- failure has no payload and a successful return retires exactly once.
+private def sourceSystem (P : Program) (trial : Nat) : Run.M Unit := do
+  let word : Int → Run.M Run.Binding := fun n => do
+    let l ← Run.alloc [.int n]
+    pure (Run.Binding.at l (.int P.usize false true) none)
+  let align ← word 64
+  let .ret [.tag 1, .empty] ← Run.memOp P .reserveSystem [] [← word (2 ^ P.usize - 1), align]
+    | Run.stuck "missing allocation failure"
+  let .ret [.tag 0, .ptr b 0] ← Run.memOp P .reserveSystem [] [← word 9, align]
+    | Run.stuck "missing System pointer"
+  let .ret [] ← Run.memOp P .adoptSystem [] [] | Run.stuck "unexpected runtime birth"
+  let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ (if trial == 1 then 10 else 9)
+  let .ret [] ← Run.memOp P .releaseSystem [] [] | Run.stuck "unexpected runtime release"
+  let ptr := Run.Binding.at (← Run.alloc [.ptr b (if trial == 2 then 1 else 0)]) (.ptr MemRunLitmus.u8) none
+  discard (Run.memOp P .returnSystem [] [ptr])
+  if trial == 3 then discard (Run.memOp P .returnSystem [] [ptr])
+
+private def sourceSystemChecks (P : Program) : Bool :=
+  (sourceSystem P 0 {fuel := 100} matches .ok _) &&
+  (sourceSystem P 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) &&
+  (sourceSystem P 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
+  (sourceSystem P 3 {fuel := 100} matches .error (.stuck "free of a retired block"))
+
+private def syntheticRange (P : Program) (n : Nat) : Run.M Unit := do
+  let .ret [.ptr a 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
+  let .ret [.ptr b 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
+  if a == b then Run.stuck "reused synthetic identity"
+  let _ ← Run.machineRange P MemRunLitmus.u32 ⟨a, 0⟩ 0
+  if n == 2 then
+    discard (Run.environment "free" [[.ptr a 0]])
+  let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ n
+  let .ret [] ← Run.memOp P .retireEmpty [] [] | Run.stuck "unexpected runtime receipt"
+  pure ()
+
+private def emptyChecks (word : Nat) : Bool :=
+  let mem : IRRun.Mem := {fuel := 100}
+  (emptyTransfer word 0 mem matches .ok _) &&
+  (emptyTransfer word 1 mem matches .error (.stuck "a read outside its block"))
+
+-- A wrapper requires its source's item snapshot to be the parameter's
+-- snapshot, then exposes that same snapshot as its associated output.
+private def wrapperChecks (env : Lean.Environment) : Bool :=
+  let field := "$assoc_snapshot:Item"
+  let snap (t : KTm) : Ty := .logical (.ty t)
+  let bound (t : KTm) : Kernel.Bound :=
+    { trait := "Source", bindings := [(field, snap t)] }
+  let source (t : KTm) : Impl := {
+    ty := .bool, trait := "Source", witness := .var "source"
+    assocTys := [(field, snap t)] }
+  let wrap (a i : Ty) : Ty := .named "Wrap" [a, i] []
+  let wrapper : Impl := {
+    typeParams := [{ name := "A" }, { name := "I", bounds := [bound (.var "A")] }]
+    ty := wrap (.param "A") (.param "I"), trait := "Source", witness := .var "wrapper"
+    assocTys := [(field, snap (.var "A"))] }
+  let test (inner outer : KTm) :=
+    meets { env, impls := [source inner, wrapper] }
+      (wrap (.int 32 false false) .bool) (bound outer)
+  let s := intTy 32 false
+  test s s && !test (c "Nat") s && !test s (c "Nat")
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let P := withDecls base
   let mut bad := 0
+  unless systemChecks 32 && systemChecks 64 &&
+      sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
+    IO.println "FAIL fallible System allocation or retirement"
+    bad := bad + 1
+  unless emptyChecks 32 && emptyChecks 64 &&
+      (syntheticRange base 0 {fuel := 100} matches .ok _) &&
+      (syntheticRange base 2 {fuel := 100} matches .error (.stuck "free of a pointer the allocator did not give")) &&
+      (syntheticRange base 1 {fuel := 100} matches .error (.stuck "a memory operation outside its block")) do
+    IO.println "FAIL synthetic zero-byte region"
+    bad := bad + 1
+  let displaced := offsetRun base 1
+  let first : Run.Outcome → Bool
+    | .returned [.int 3] => true
+    | _ => false
+  unless first (Run.run displaced "main") &&
+      (match Erase.link displaced with | .ok ir => first (IRRun.run ir) | .error _ => false) &&
+      (match Erase.link displaced .alwaysShare with | .ok ir => first (IRRun.run ir) | .error _ => false) &&
+      (Run.run (offsetRun base 2) "main" matches .stuck "a memory operation outside its block") do
+    IO.println "FAIL pointer displacement or permission erasure"
+    bad := bad + 1
+  unless wrapperChecks env do
+    IO.println "FAIL generic implementation snapshot bindings"
+    bad := bad + 1
+  unless placeChecks env do
+    IO.println "FAIL place stake, foreign frame or replacement evidence"
+    bad := bad + 1
+  unless semanticRecordChecks env do
+    IO.println "FAIL semantic record universe boundary"
+    bad := bad + 1
   -- A nested shared loan keeps each original place in the overlap check.
   -- The postcondition observes the second leaf inside the first component.
   let nested : Sig := { params := [("t", .shr, .tuple [boolPair, .bool])], ret := .owned .bool
@@ -143,6 +400,25 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {t.name}: {got}"
+  -- Type keys (`logic.typeid`): a type without logical indices has one,
+  -- distinct types have distinct ones (`Kernel.typeIdOf_inj` proves it).
+  let key (t : Kernel.Ty) := Kernel.typeIdOf (fun _ => .var "d") t
+  for (name, ok) in [
+      ("u32 is Typed", Kernel.implementsTy P (.int 32 false false) "Typed"),
+      ("a tuple of typed types is Typed", Kernel.implementsTy P (.tuple [.bool, .ptr .char]) "Typed"),
+      ("a type with a logical index is not Typed",
+        !Kernel.implementsTy P (.named "Locked" [] [.nat 0]) "Typed"),
+      ("a parameter without the bound is not Typed", !Kernel.implementsTy P (.param "T") "Typed"),
+      ("u32 and u64 have different keys",
+        (key (.int 32 false false)).isSome && key (.int 32 false false) != key (.int 64 false false)),
+      ("u32 and i32 have different keys", key (.int 32 false false) != key (.int 32 true false)),
+      ("two named types have different keys",
+        (key (.named "A" [] [])).isSome && key (.named "A" [] []) != key (.named "B" [] [])),
+      ("an argument is part of a key",
+        key (.named "A" [.bool] []) != key (.named "A" [.char] [])),
+      ("a type with a logical index has no key", (key (.named "A" [] [.nat 0])).isNone)] do
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} type keys, {name}"
   -- A Phantom type has no runtime representation (`erase.phantom`); a
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
@@ -200,6 +476,20 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} layout, {t.name}: {got}"
+  for t in extCases do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} memory prelude, {t.name}: {got}"
+  for t in orderCases do
+    let (got, rule) := match (traitProgram P t).check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    let ok := rule == t.expect
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} admission order, {t.name}: {got}"
   for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ clearCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ dropDefCases ++ listCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
@@ -406,14 +696,14 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 21
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
     | .error e => s!"reject ({e})"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters (Shares.withTypeIds { env })))))
   let all := KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order
@@ -432,4 +722,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

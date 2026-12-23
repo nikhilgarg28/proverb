@@ -134,15 +134,32 @@ pub fn parse_module(text: &str) -> Parsed {
     parse_file(text, true, false)
 }
 
+/// Parse a file of a standard crate (`std` or `foundation`) loaded without
+/// its module roots: one source file, whose `pub use` re-exports a basic
+/// from the crate below (RFC 0085 `mod.foundation.basics`).
+pub fn parse_library(text: &str) -> Parsed {
+    parse_with(text, false, true, false)
+}
+
 /// Parse a manifest source with RFC 0091 direct capture headers.
 pub fn parse_direct_captures(text: &str) -> Parsed {
     parse_file(text, true, true)
 }
 
 fn parse_file(text: &str, explicit_modules: bool, direct_captures: bool) -> Parsed {
+    parse_with(text, explicit_modules, explicit_modules, direct_captures)
+}
+
+fn parse_with(
+    text: &str,
+    explicit_modules: bool,
+    reexports: bool,
+    direct_captures: bool,
+) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
     p.explicit_modules = explicit_modules;
+    p.reexports = reexports;
     p.direct_captures = direct_captures;
     p.file();
     let (tree, mut diags) = p.finish();

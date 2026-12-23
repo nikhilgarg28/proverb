@@ -231,7 +231,7 @@ impl P<'_> {
         }
         let kind = match self.nth(0) {
             Use => {
-                if vis && (!self.explicit_modules || self.nth(1) == Str) {
+                if vis && (!(self.explicit_modules || self.reexports) || self.nth(1) == Str) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,

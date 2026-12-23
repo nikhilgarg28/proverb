@@ -52,6 +52,11 @@ structure Mem where
   /-- The slot stack's block, once a slot is made, and its top. The block
   grows as slots need it, up to `SLOT_STACK_BYTES`. -/
   slotBlock : Option Nat := none
+  /-- Synthetic pointers can coincide at runtime. They name no writable byte. -/
+  emptyBlock : Option Nat := none
+  /-- Blocks that can be returned to System. Scratch slots and the null
+  sentinel are never members. -/
+  system : List Nat := []
   slotTop : Nat := 0
   fuel : Nat
 
@@ -330,6 +335,30 @@ bytes. -/
 def assemble (n : Nat) (parts : List (Image × Nat)) : Image :=
   parts.foldl (fun img (p, off) => place img p off) (empty n)
 
+def nullBlock : M Nat := do
+  if let some b := (← get).emptyBlock then return b
+  let l ← alloc 0
+  modify fun h => { h with emptyBlock := some l.block }
+  return l.block
+
+/-- Only the requested extent is accessible, even if C rounds up. The
+interpreter models an allocator that declines requests over 8 MiB. -/
+def tryAlloc (P : IProgram) (n a : Nat) : M Loc := do
+  if a == 0 || a &&& (a - 1) != 0 then stuck "invalid System alignment"
+  let align := max a (ptrBytes P)
+  let rounded := (n + align - 1) / align * align
+  if n == 0 || rounded >= 2 ^ (P.word - 1) || n > 8 * 2 ^ 20 then
+    return ⟨← nullBlock, 0⟩
+  let l ← alloc n
+  modify fun h => { h with system := l.block :: h.system }
+  return l
+
+def systemFree (p : Loc) : M Unit := do
+  unless p.off == 0 && (← get).system.contains p.block do
+    stuck "free without a live System allocation"
+  modify fun h => { h with system := h.system.erase p.block }
+  free p
+
 /-- The C allocator (RFC 0082 `env.birth`), as `CoreSpec.Run` runs it. -/
 def environment (P : IProgram) (g : String) (args : List Cell) : M (Option Image) := do
   match g, args with
@@ -340,7 +369,7 @@ def environment (P : IProgram) (g : String) (args : List Cell) : M (Option Image
     let l ← alloc n.toNat
     pure (some (scalar (.ptr l.block l.off) (ptrBytes P)))
   | "free", [.ptr b off] =>
-    if off != 0 then stuck "free of a pointer the allocator did not give"
+    if off != 0 || (← get).emptyBlock == some b then stuck "free of a pointer the allocator did not give"
     let some (some _) := (← get).blocks[b]? | stuck "free of a retired block"
     free ⟨b, off⟩
     pure (some #[])
@@ -482,6 +511,16 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let l ← slot size align
     pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .slotMark => do pure (scalar (.int (← get).slotTop) (ptrBytes P))
+  | .emptyPtr => do
+    pure (scalar (.ptr (← nullBlock) 0) (ptrBytes P))
+  | .tryAlloc size align => do
+    let n ← asNat (← cell P fr size)
+    let a ← asNat (← cell P fr align)
+    let l ← tryAlloc P n a
+    pure (scalar (.ptr l.block l.off) (ptrBytes P))
+  | .isNull ptr => do
+    let p ← asLoc (← cell P fr ptr)
+    pure (scalar (.bool ((← get).emptyBlock == some p.block && p.off == 0)) 1)
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
@@ -537,6 +576,9 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .abort => throw .abort
   | .endE _ => pure .normal
+  | .free ptr => do
+    systemFree (← asLoc (← cell P fr ptr))
+    pure .normal
   | .slotRelease mark => do
     let m ← asNat (← cell P fr mark)
     modify fun h => { h with slotTop := m }

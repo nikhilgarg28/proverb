@@ -671,6 +671,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            ambient: false,
             c_abi: false,
             type_params: vec![],
             indices: vec![],
@@ -1289,6 +1290,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            ambient: false,
             c_abi: false,
             type_params: vec![param.clone()],
             indices: vec![],
@@ -1499,6 +1501,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            ambient: false,
             c_abi: false,
             type_params: vec![param],
             indices: vec![],
@@ -1929,6 +1932,7 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: size_trait,
@@ -2440,6 +2444,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: eqish,
@@ -2850,14 +2855,14 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
 #[test]
 fn an_elided_logic_fn_is_its_language_items_definition() {
     let decls = [
-        calls_in_contract("std::logical::pow2"),
-        logic_fn("std::logical::pow2", Some("pow2")),
+        calls_in_contract("foundation::logical::pow2"),
+        logic_fn("foundation::logical::pow2", Some("pow2")),
     ];
     let p = checks(&decls);
     let d = &p
         .definitions
         .iter()
-        .find(|d| d.name == "std::logical::pow2")
+        .find(|d| d.name == "foundation::logical::pow2")
         .expect("defined");
     assert_eq!(
         d.value,
@@ -3032,7 +3037,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
 /// None, Some(A) }` when `generic`.
-fn logical_adt(generic: bool) -> t::TypedDecl {
+pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
     let mut b = B::default();
     let (path, kind) = if generic {
         let a = b.ty(t::Ty::Param("A".into()));
@@ -3074,6 +3079,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                ambient: false,
                 c_abi: false,
                 locals: vec![],
                 type_params: vec![],
@@ -3133,6 +3139,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                after: None,
                 name: "app::Credits".into(),
                 params: 0,
                 r#type: s1(),
@@ -3142,6 +3149,7 @@ fn logical_types_are_inductive_types() {
                 }],
             },
             Inductive {
+                after: None,
                 name: "app::Opt".into(),
                 params: 1,
                 r#type: pi(s1(), s1()),
@@ -3460,6 +3468,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            ambient: false,
             c_abi: false,
             locals: vec![],
             type_params: vec![],
@@ -3834,7 +3843,7 @@ fn a_language_item_binds_a_primitive() {
 /// Exercise both target widths without depending on installed sysroots.
 #[test]
 fn explicit_usize_bounds_are_checked_before_specialization() {
-    let power = "std::logical::pow2";
+    let power = "foundation::logical::pow2";
     for width in [32, 64] {
         for symbolic in [true, false] {
             let mut b = B::default();
@@ -3898,6 +3907,237 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
                 let err = result.expect_err("a target literal must not suffice");
                 assert_eq!(err.diagnostic.unwrap().code, 312);
             }
+        }
+    }
+}
+
+#[test]
+fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
+    let mut env = Env::empty(64);
+    env.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
+    env.large_types.insert("Record".into());
+    let mut issuer = c::Bound::new("lib::Corp");
+    issuer
+        .bindings
+        .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
+    let param = |name: &str, bound| c::TyParam {
+        name: name.into(),
+        bounds: vec![bound],
+        copy: false,
+        phantom: false,
+        maybe_linear: false,
+    };
+    let source = c::StructDecl {
+        name: "lib::Holding".into(),
+        c_abi: false,
+        type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
+        indices: vec!["x".into()],
+        fields: vec![("_seal".into(), c::Ty::unit())],
+        proofs: vec![],
+        plain: true,
+        linear: false,
+        copy: false,
+        drop: None,
+        model: Some("lib::Holding.model".into()),
+        own: None,
+        phantom: true,
+        sealed: Some("lib".into()),
+    };
+    // Merely spelling a type Holding cannot opt in.
+    assert!(env.semantic_record(&source).is_none());
+    env.lifted_models.insert(
+        "lib::Holding.model".into(),
+        "$semantic.lib::Holding.model".into(),
+    );
+    let derived = env.semantic_record(&source).unwrap();
+    let mut expected = source;
+    expected.name = "$semantic.lib::Holding".into();
+    expected.model = Some("$semantic.lib::Holding.model".into());
+    expected.type_params[0].bounds[0].r#trait = "$semantic.Charter".into();
+    expected.type_params[1].bounds[0].r#trait = "$semantic.lib::Corp".into();
+    assert_eq!(derived, expected);
+}
+
+#[test]
+fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
+    let mut b = B::default();
+    let u = b.u32();
+    let x = b.local("x", u);
+    let tail = b.copy(x);
+    let body = b.block(u, vec![], Some(tail));
+    let mut d = b.func("lib::store_at", vec![(x, t::Mode::Val)], u, body);
+    let path = "lib::store_at";
+    assert!(!env(std::slice::from_ref(&d)).semantic_access.contains(path));
+    let t::DeclKind::Fn(f) = &mut d.kind else {
+        unreachable!()
+    };
+    f.body = None;
+    f.attrs.lang = Some("mem.store".into());
+    let mut e = env(std::slice::from_ref(&d));
+    assert!(e.semantic_access.contains(path));
+    e.memory_bound = Some(("lib::Corp".into(), "Stake".into(), "lib::Holding".into()));
+    e.lifted_models.insert(
+        "lib::Holding.model".into(),
+        "$semantic.lib::Holding.model".into(),
+    );
+    e.large_types.insert("Record".into());
+    let st = &mut c::new_store();
+    let stake = c::Ty::Logical {
+        ty: search::prop(st, &c::tree::c("Record", &[])),
+    };
+    let issuer = c::Ty::Named {
+        name: "lib::Ledger".into(),
+        args: vec![],
+        indices: vec![],
+    };
+    let mut imp = |ty, tr: &str, assoc_tys| c::Impl {
+        type_params: vec![],
+        indices: vec![],
+        ty,
+        r#trait: tr.into(),
+        witness: c::tree::id(st, &c::tree::var("witness")),
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys,
+        members: vec![],
+    };
+    let mut p = c::Program::default();
+    p.impls.push(imp(
+        issuer.clone(),
+        "$semantic.lib::Corp",
+        vec![("Stake".into(), stake.clone())],
+    ));
+    let charter = imp(stake.clone(), "$semantic.Charter", vec![]);
+    let mut sig = drop_sig();
+    sig.intrinsic = Some(c::Intrinsic::Mem {
+        op: c::MemOp::Store,
+    });
+    for name in ["S", "K"] {
+        let mut q = sig.type_params[0].clone();
+        q.name = name.into();
+        sig.type_params.push(q);
+    }
+    let index = c::tree::id(st, &c::tree::var("x"));
+    let holding = |name: &str, args| c::Ty::Named {
+        name: name.into(),
+        args,
+        indices: vec![index],
+    };
+    sig.ret = c::FnResult::Owned {
+        ty: holding(
+            "lib::Holding",
+            vec![
+                c::Ty::Param { name: "S".into() },
+                c::Ty::Param { name: "K".into() },
+            ],
+        ),
+    };
+    sig.needs.push(c::NeedsParam {
+        name: "proof".into(),
+        ty: search::prop(st, &c::tree::var("S")),
+    });
+    let key = c::tree::var("K::Typed");
+    sig.needs.push(c::NeedsParam {
+        name: "identity".into(),
+        ty: search::prop(st, &key),
+    });
+    let mut base = c::prelude().clone();
+    base.fns.push((path.into(), sig));
+    assert!(semantic_memory(st, &e, &d, &base, &p).is_empty());
+    p.impls.push(charter);
+    let instances = semantic_memory(st, &e, &d, &base, &p);
+    let [(name, sig)] = instances.as_slice() else {
+        panic!("one instance")
+    };
+    assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
+    assert_eq!(sig.type_params.len(), 1);
+    assert_eq!(sig.needs.len(), 2);
+    let identity = search::prop_of(st, &sig.needs[1].ty).unwrap();
+    assert!(matches!(
+        opening::spine(&identity),
+        Some(("Typed.interface.mk", _, _))
+    ));
+    assert_eq!(
+        search::prop_of(st, &sig.needs[0].ty),
+        Some(c::tree::c("Record", &[]))
+    );
+    assert_eq!(
+        sig.ret,
+        c::FnResult::Owned {
+            ty: holding("$semantic.lib::Holding", vec![stake, issuer])
+        }
+    );
+}
+
+#[test]
+fn specialized_projection_selects_only_the_matching_issuer_interface() {
+    use c::tree::{apps, bound, c, lam, var};
+    let d = logical_adt(false);
+    let mut env = Env::empty(64);
+    let ty = var("field_type");
+    env.interfaces.insert(
+        "Corp".into(),
+        Interface {
+            name: "Corp.interface".into(),
+            params: vec!["Stake".into()],
+            members: vec![("books".into(), ty.clone()), ("born".into(), ty.clone())],
+            wheres: vec![],
+            supers: vec![],
+            assocs: vec![],
+            defaults: BTreeMap::new(),
+            laws: BTreeSet::new(),
+            contract_calls: BTreeMap::new(),
+        },
+    );
+    let tys = Types::new(&env, &d);
+    for (ctor, matches) in [
+        ("Corp.interface.mk", true),
+        ("$semantic.Corp.interface.mk", true),
+        ("$semantic.Other.interface.mk", false),
+    ] {
+        let receiver = apps(c(ctor, &[]), [var("Stake"), var("books"), var("born")]);
+        let mut term = apps(
+            c("Corp.interface.rec", &[2]),
+            [
+                var("Stake"),
+                var("motive"),
+                lam(ty.clone(), lam(ty.clone(), bound(1))),
+                receiver,
+                var("view"),
+            ],
+        );
+        let before = term.clone();
+        tys.specialize_large(&mut term, 16);
+        assert_eq!(
+            term,
+            if matches {
+                apps(var("books"), [var("view")])
+            } else {
+                before
+            }
+        );
+    }
+}
+
+#[test]
+fn semantic_equality_specializes_only_the_carrier_level() {
+    use c::tree::{app, c};
+    let d = logical_adt(false);
+    let mut env = Env::empty(64);
+    env.large_types.insert("Stake".into());
+    let tys = Types::new(&env, &d);
+    for (name, levels, raised) in [
+        ("Eq", vec![1], vec![2]),
+        ("Eq.refl", vec![1], vec![2]),
+        ("Eq.rec", vec![0, 1], vec![0, 2]),
+        ("Eq.rec", vec![1, 1], vec![1, 2]),
+        ("Other", vec![1], vec![1]),
+    ] {
+        for carrier in ["Stake", "Nat"] {
+            let mut term = app(c(name, &levels), c(carrier, &[]));
+            tys.specialize_large(&mut term, 16);
+            let expected = if carrier == "Stake" { &raised } else { &levels };
+            assert_eq!(term, app(c(name, expected), c(carrier, &[])));
         }
     }
 }

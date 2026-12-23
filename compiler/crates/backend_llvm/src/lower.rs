@@ -385,6 +385,41 @@ impl Lower<'_> {
                     v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
                 }
             }
+            Value::IsNull(o) => {
+                let p = self.operand(o).v;
+                let null = self.expr(format!("icmp eq ptr {p}, null"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("zext i1 {null} to i8")),
+                }
+            }
+            Value::TryAlloc(size, align) => {
+                let size = self.operand(size).v;
+                let align = self.operand(align).v;
+                let small = self.expr(format!("icmp ult i64 {align}, 8"));
+                let a = self.expr(format!("select i1 {small}, i64 8, i64 {align}"));
+                let mask = self.expr(format!("sub i64 {a}, 1"));
+                let sum = self.expr(format!("add i64 {size}, {mask}"));
+                let keep = self.expr(format!("sub i64 0, {a}"));
+                let n = self.expr(format!("and i64 {sum}, {keep}"));
+                let fits = self.expr(format!("icmp sgt i64 {n}, 0"));
+                let (alloc, fail, done) = (self.id(), self.id(), self.id());
+                self.ins(format!("br i1 {fits}, label %{alloc}, label %{fail}"));
+                self.label(&alloc);
+                let p = self.expr(format!("call ptr @aligned_alloc(i64 {a}, i64 {n})"));
+                self.jump(&done);
+                self.label(&fail);
+                self.jump(&done);
+                self.label(&done);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("phi ptr [{p}, %{alloc}], [null, %{fail}]")),
+                }
+            }
+            Value::EmptyPtr => Val {
+                ty: expected,
+                v: "null".into(),
+            },
             Value::SlotMark => Val {
                 // the host's `usize`: this backend builds for the host
                 ty: self.type_id(self.p.usize_type()),
@@ -762,6 +797,10 @@ impl Lower<'_> {
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
+            Stmt::Free(o) => {
+                let p = self.operand(&o).v;
+                self.ins(format!("call void @free(ptr {p})"));
+            }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));

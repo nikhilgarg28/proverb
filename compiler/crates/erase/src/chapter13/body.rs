@@ -102,6 +102,8 @@ struct Fx<'a, 'p> {
     s: Subst,
     locals: Vec<Local>,
     stmts: Vec<Stmt>,
+    // Statements owned by a branch inside an intrinsic expression.
+    branch_arms: std::collections::HashSet<usize>,
     types: Vec<RTy>,
     type_ids: FxMap<RTy, usize>,
     callees: Vec<Instance>,
@@ -1148,6 +1150,9 @@ impl Fx<'_, '_> {
         };
         let rt = self.rty(target)?;
         if !rt.is_runtime() {
+            if let (c::MemOp::Offset, [p, _]) = (op, os.as_slice()) {
+                return Ok(Value::Use(p.clone()));
+            }
             return Ok(Value::Use(Operand::Unit));
         }
         let t = self.type_id(rt);
@@ -1173,6 +1178,7 @@ impl Fx<'_, '_> {
                 self.emit(Stmt::Assign(dst, Value::Use(v.clone())));
                 Ok(Value::Use(Operand::Unit))
             }
+            (M::Offset, [p, i]) => Ok(Value::Offset(p.clone(), bytes(self, i))),
             (M::Copy, [s, d, n]) => {
                 let n = bytes(self, n);
                 self.emit(Stmt::CopyBytes(d.clone(), s.clone(), n));
@@ -1209,7 +1215,125 @@ impl Fx<'_, '_> {
             })
             .collect::<Result<Vec<_>>>()?;
         if let c::Intrinsic::Mem { op } = i {
-            return self.mem_op(op, ins, operands);
+            if op == c::MemOp::ReserveSystem {
+                let ([n, al], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
+                    return Err(unsupported("invalid System allocation"));
+                };
+                let variants = self.cx.enum_variants(ty)?;
+                let some = variants
+                    .iter()
+                    .position(|(v, _)| v == "Some")
+                    .ok_or_else(|| unsupported("missing Some"))?;
+                let none = variants
+                    .iter()
+                    .position(|(v, _)| v == "None")
+                    .ok_or_else(|| unsupported("missing None"))?;
+                let [tuple @ Ty::Tuple { elems, .. }] = variants[some].1.as_slice() else {
+                    return Err(unsupported("invalid System allocation payload"));
+                };
+                let [_, _, _, ptr, _, _] = elems.as_slice() else {
+                    return Err(unsupported("invalid System allocation fields"));
+                };
+                let p = self.temp(self.rty(ptr)?);
+                self.emit(Stmt::Assign(
+                    Place::local(p),
+                    Value::TryAlloc(n.clone(), al.clone()),
+                ));
+                let failed = self.temp(RTy::Bool);
+                let read = |id| Operand::Read(Place::local(id));
+                self.emit(Stmt::Assign(Place::local(failed), Value::IsNull(read(p))));
+                let rt = self.rty(tuple)?;
+                let data = self.temp(rt.clone());
+                let payload = Value::Struct(self.type_id(rt).0, vec![read(p)]);
+                self.emit(Stmt::Assign(Place::local(data), payload));
+                let rt = self.rty(ty)?;
+                let result = self.temp(rt.clone());
+                let option = self.type_id(rt).0;
+                let failure = self.emit(Stmt::Assign(
+                    Place::local(result),
+                    Value::Enum(option, none, vec![]),
+                ));
+                let success = self.emit(Stmt::Assign(
+                    Place::local(result),
+                    Value::Enum(option, some, vec![read(data)]),
+                ));
+                self.branch_arms.extend([failure.0, success.0]);
+                self.emit(Stmt::If(read(failed), failure, success));
+                return Ok(Value::Use(read(result)));
+            }
+            if op == c::MemOp::ReturnSystem {
+                let [p] = operands.as_slice() else {
+                    return Err(unsupported("invalid System deallocation"));
+                };
+                self.emit(Stmt::Free(p.clone()));
+                return Ok(Value::Use(Operand::Unit));
+            }
+            if matches!(op, c::MemOp::AdoptSystem | c::MemOp::ReleaseSystem) {
+                // Adoption returns a tuple of two erased witnesses. The empty
+                // aggregate still has its own IR type. Release returns just
+                // one erased witness, which has no runtime result.
+                let FnResult::Owned { ty } = ret else {
+                    return Err(unsupported("invalid System witness result"));
+                };
+                return Ok(self.zero(ty)?.unwrap_or(Value::Use(Operand::Unit)));
+            }
+            if op == c::MemOp::BirthEmpty {
+                let FnResult::Owned {
+                    ty: Ty::Tuple { elems, .. },
+                } = ret
+                else {
+                    return Err(unsupported("a synthetic birth without a result tuple"));
+                };
+                let [_, ptr, _, _] = elems.as_slice() else {
+                    return Err(unsupported("invalid synthetic block result"));
+                };
+                let temp = self.temp(self.rty(ptr)?);
+                self.emit(Stmt::Assign(Place::local(temp), Value::EmptyPtr));
+                let rt = result_rty(self.cx, ret)?;
+                return Ok(Value::Struct(
+                    self.type_id(rt).0,
+                    vec![Operand::Read(Place::local(temp))],
+                ));
+            }
+            if op == c::MemOp::RetireEmpty {
+                return Ok(Value::Use(Operand::Unit));
+            }
+            if op == c::MemOp::PtrCast {
+                let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
+                    return Err(unsupported("invalid pointer cast"));
+                };
+                let rt = self.rty(ty)?;
+                return Ok(Value::PointerCast(p.clone(), self.type_id(rt)));
+            }
+            let value = self.mem_op(op, ins, operands)?;
+            // A load or take through a Corp's Share gives the Share back
+            // beside the value (`corp.trait`): a tuple whose other parts
+            // erase.
+            if let (
+                c::MemOp::Load | c::MemOp::Take,
+                FnResult::Owned {
+                    ty: Ty::Tuple { elems, .. },
+                },
+            ) = (op, ret)
+            {
+                let rt = result_rty(self.cx, ret)?;
+                let Some(first) = elems.first() else {
+                    return Err(unsupported("a load without its value"));
+                };
+                let mut ops = vec![];
+                if self.rty(first)?.is_runtime() {
+                    let x = self.temp(self.rty(first)?);
+                    self.emit(Stmt::Assign(Place::local(x), value));
+                    ops.push(Operand::Read(Place::local(x)));
+                }
+                for e in &elems[1..] {
+                    if self.rty(e)?.is_runtime() {
+                        return Err(unsupported("a load that gives back a run-time value"));
+                    }
+                }
+                return Ok(Value::Struct(self.type_id(rt).0, ops));
+            }
+            return Ok(value);
         }
         if matches!(i, c::Intrinsic::Bits { .. } | c::Intrinsic::Bytes { .. }) {
             let FnResult::Owned { ty: r } = ret else {
@@ -1547,6 +1671,7 @@ impl Fx<'_, '_> {
         let prologue = self.shared.as_ref().map(|s| &s.prologue_ids);
         out.extend(
             (start..self.stmts.len())
+                .filter(|i| !self.branch_arms.contains(i))
                 .filter(|i| prologue.is_none_or(|p| !p.contains(i)))
                 .map(StmtId),
         );
@@ -2216,6 +2341,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             s,
             locals: vec![],
             stmts: vec![],
+            branch_arms: Default::default(),
             types: vec![],
             type_ids: FxMap::default(),
             callees: vec![],
@@ -2643,4 +2769,116 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
         // Checked Core holds text only as a static's initializer.
         Const::Str { .. } => return Err(unsupported("a string constant as an operand")),
     })
+}
+
+#[test]
+fn system_reservation_branches_once_and_keeps_only_the_pointer() {
+    let mut st = c::new_store();
+    // The corpus enum has None first. Lower by variant name, keeping the
+    // assignments in the arms out of the straight-line statement list.
+    let p = super::tests::corpus_program(
+        &mut st,
+        "memory-runs-a-store-into-a-block-aligned-for-less-is-stuck.accept.json",
+    );
+    let cx = Cx::new(&st, &p, proverb_target::Target::LITTLE_64, None).unwrap();
+    let mut fx = Fx::new(&cx, vec![]);
+    let ptr = Ty::Ptr {
+        target: Box::new(Ty::Int {
+            width: 8,
+            signed: false,
+            size: false,
+        }),
+    };
+    let ghost = Ty::Logical {
+        ty: c::LogicalTy::None,
+    };
+    let data = Ty::Tuple {
+        elems: vec![
+            ghost.clone(),
+            ghost.clone(),
+            ghost.clone(),
+            ptr,
+            ghost.clone(),
+            ghost,
+        ],
+        proofs: vec![5],
+    };
+    let result = FnResult::Owned {
+        ty: Ty::Named {
+            name: "GOpt".into(),
+            args: vec![data],
+            indices: vec![],
+        },
+    };
+    let args = [9, 64].map(|n| Arg::Value(cx.usize_const(n)));
+    let op = c::Intrinsic::Mem {
+        op: c::MemOp::ReserveSystem,
+    };
+    let value = fx.intrinsic(op, &[], &result, args.into()).unwrap();
+    assert!(matches!(value, Value::Use(Operand::Read(_))));
+    let mut chain = vec![];
+    fx.flush(0, &mut chain);
+    let [alloc, test, wrap, branch] = chain.as_slice() else {
+        panic!()
+    };
+    assert!(matches!(
+        fx.stmts[alloc.0],
+        Stmt::Assign(_, Value::TryAlloc(..))
+    ));
+    assert!(matches!(
+        fx.stmts[test.0],
+        Stmt::Assign(_, Value::IsNull(_))
+    ));
+    assert!(
+        matches!(&fx.stmts[wrap.0], Stmt::Assign(_, Value::Struct(_, args)) if args.len() == 1)
+    );
+    let Stmt::If(_, failed, success) = &fx.stmts[branch.0] else {
+        panic!()
+    };
+    assert!(
+        matches!(&fx.stmts[failed.0], Stmt::Assign(_, Value::Enum(_, 0, args)) if args.is_empty())
+    );
+    assert!(
+        matches!(&fx.stmts[success.0], Stmt::Assign(_, Value::Enum(_, 1, args)) if args.len() == 1)
+    );
+}
+
+#[test]
+fn system_adoption_preserves_the_empty_tuple_shape_and_release_erases() {
+    let mut st = c::new_store();
+    let p = super::tests::corpus_program(
+        &mut st,
+        "memory-runs-a-store-into-a-block-aligned-for-less-is-stuck.accept.json",
+    );
+    for target in [
+        proverb_target::Target::new(
+            proverb_target::PointerWidth::W32,
+            proverb_target::Endian::Little,
+        ),
+        proverb_target::Target::LITTLE_64,
+    ] {
+        let cx = Cx::new(&st, &p, target, None).unwrap();
+        let mut fx = Fx::new(&cx, vec![]);
+        let ghost = Ty::Logical {
+            ty: c::LogicalTy::None,
+        };
+        let pair = FnResult::Owned {
+            ty: Ty::Tuple {
+                elems: vec![ghost.clone(), ghost.clone()],
+                proofs: vec![],
+            },
+        };
+        let expected = fx.type_id(result_rty(&cx, &pair).unwrap()).0;
+        let mem = |op| c::Intrinsic::Mem { op };
+        let adopt = fx
+            .intrinsic(mem(c::MemOp::AdoptSystem), &[], &pair, vec![])
+            .unwrap();
+        assert!(matches!(adopt, Value::Struct(id, fields) if id == expected && fields.is_empty()));
+        let fresh = FnResult::Owned { ty: ghost };
+        let release = fx
+            .intrinsic(mem(c::MemOp::ReleaseSystem), &[], &fresh, vec![])
+            .unwrap();
+        assert!(matches!(release, Value::Use(Operand::Unit)));
+        assert!(fx.stmts.is_empty());
+    }
 }

@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 790;
+const CORPUS_SIZE: usize = 820;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -294,6 +294,57 @@ fn the_printer_agrees_with_the_model_on_every_program() {
     );
 }
 
+/// Float bits preserve the bounded word itself. A signed, size-dependent
+/// or differently sized operand cannot obtain that equality.
+#[test]
+fn float_bits_preserve_only_the_matching_word() {
+    use super::check::prim_value;
+    use super::kernel::Kernel;
+    use super::{Intrinsic, Ty};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    for width in [32, 64] {
+        let f = Ty::Float { width };
+        let bits = Ty::Int {
+            width,
+            signed: false,
+            size: false,
+        };
+        for (src, dst) in [(&bits, &f), (&f, &bits)] {
+            let l = [("x".to_string(), k.snap(&mut st, src))];
+            let snap = k.snap(&mut st, dst);
+            let v =
+                prim_value(&mut st, Intrinsic::FloatBits, &[], &[("x", src)], dst, &[]).unwrap();
+            assert_eq!(v, super::tree::id(&mut st, &super::tree::var("x")));
+            assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()));
+        }
+        for wrong in [
+            Ty::Int {
+                width,
+                signed: true,
+                size: false,
+            },
+            Ty::Int {
+                width,
+                signed: false,
+                size: true,
+            },
+            Ty::Int {
+                width: 96 - width,
+                signed: false,
+                size: false,
+            },
+        ] {
+            for (src, dst) in [(&wrong, &f), (&f, &wrong)] {
+                assert!(
+                    prim_value(&mut st, Intrinsic::FloatBits, &[], &[("x", src)], dst, &[])
+                        .is_none()
+                );
+            }
+        }
+    }
+}
+
 /// The snapshot a proved unsigned operation gives for its result is well
 /// typed: its fit follows from the proof parameter, at every width.
 #[test]
@@ -335,7 +386,8 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &["pf"]).expect("a value");
+            let v =
+                prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &["pf"]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
@@ -367,21 +419,21 @@ fn a_wrapping_result_snapshot_checks() {
             op: ArithOp::Shr,
             mode: OpMode::Wrapping,
         };
-        let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+        let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
         assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "Shr width {w}");
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Shl] {
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Wrapping,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "{op:?} width {w}");
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Overflowing,
             };
             let pair = Ty::tuple(vec![t.clone(), Ty::Bool]);
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[], &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             let pair = k.snap(&mut st, &pair);
             assert_eq!(
                 k.check(&mut st, &l, &v, &pair),
@@ -549,6 +601,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Opt.model T` with `None` and `Some(T)`; `Pair.model` with `mk(Nat, Opt.model Nat)`.
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
+        after: None,
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()),
@@ -567,6 +620,7 @@ fn models_of_struct_and_enum_values_reduce() {
         ],
     });
     p.inductives.push(Inductive {
+        after: None,
         name: "Pair.model".into(),
         params: 0,
         r#type: s1(),
@@ -578,6 +632,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
     p.inductives.push(Inductive {
+        after: None,
         name: "Grid.model".into(),
         params: 0,
         r#type: s1(),
@@ -1321,7 +1376,7 @@ fn abort_takes_one_lent_authority_and_returns_never() {
         from_json::<super::FnSig>(&mut st, json)
     };
     let never = serde_json::json!("never");
-    let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s);
+    let ok = |s: &super::FnSig| super::check::intrinsic_ok(Intrinsic::Abort, s, &mut |_| false);
     assert!(ok(&sig("shr", never.clone())));
     assert!(!ok(&sig("val", never)));
     assert!(!ok(&sig(
@@ -1757,6 +1812,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers: vec![],
+        super_dicts: vec![],
         members: vec![],
         defaults: vec![],
     };
@@ -1798,7 +1854,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         else {
             panic!("missing dictionary type")
         };
-        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
+        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
     }
 }
 
@@ -1827,4 +1883,81 @@ fn shared_tuple_shapes_use_each_leaf_once_in_order() {
         assert_eq!(group(shape, &leaves), None);
     }
     assert_eq!(group(&[0], &["x"]), None);
+}
+/// A stake in a field can depend on the model function as well as the
+/// model type. An outer T must not capture the T of Grant<U>.
+#[test]
+fn field_indices_instantiate_the_model_function_of_the_argument() {
+    use super::Ty;
+    use super::kernel::Kernel;
+    let mut st = super::new_store();
+    let decl = serde_json::json!({
+        "name": "Grant", "typeParams": [{"name":"T", "bounds": []}],
+        "plain": false, "indices": [], "fields": [["claim", named_json("Claim", "T::model_of")]]
+    });
+    let mut p = Program::default();
+    p.structs.push(from_json(&mut st, decl));
+    p.structs.push(from_json(
+        &mut st,
+        serde_json::json!({
+            "name":"Claim", "typeParams":[], "indices":["reader"], "plain":false,
+            "fields":[["evidence", {"logical":{"ty":{"ty":{"type":var_json("reader")}}}}]]
+        }),
+    ));
+    let k = Kernel::new(&mut st, &p);
+    let root = super::tree::id(&mut st, &super::tree::var("g"));
+    for argument in [Ty::Param { name: "U".into() }, Ty::Bool] {
+        let want = k.model_fn(&mut st, &argument);
+        let grant = Ty::Named {
+            name: "Grant".into(),
+            args: vec![argument],
+            indices: vec![],
+        };
+        let snapshot = k.image(&mut st, &grant);
+        assert!(!snapshot.any_var(&st, &|x| x == "T::model_of"));
+        assert_eq!(
+            snapshot.any_var(&st, &|x| x == "U::model_of"),
+            want.any_var(&st, &|x| x == "U::model_of")
+        );
+        for fields in [
+            k.fields_of(&mut st, &grant),
+            k.fields_at_snapshot(&mut st, &grant, root),
+        ] {
+            let fields = fields.unwrap();
+            let Ty::Named { indices, .. } = &fields[0].1 else {
+                panic!()
+            };
+            assert_eq!(indices, &[want]);
+        }
+    }
+}
+
+#[test]
+fn moving_a_trait_remaps_the_supertrait_dictionary() {
+    use super::ids::Moved;
+    use super::terms::mk;
+    let mut from = super::new_store();
+    let mut into = super::new_store();
+    let mut decl: super::TraitDecl = from_json(
+        &mut from,
+        serde_json::json!({
+            "name": "PlaceMut", "interface": var_json("iface"),
+            "superDicts": [{"trait": "Place", "args": [], "indices": [var_json("location")],
+                "bindings": [["Snapshot", {"logical":{"ty":{"ty":{"type":var_json("receiver")}}}}]]}]
+        }),
+    );
+    for name in ["other", "not_location", "not_receiver"] {
+        mk::var(&mut into, name);
+    }
+    decl.ids(&mut Moved::new(&from, &mut into));
+    let bound = &decl.super_dicts[0];
+    assert_eq!(bound.indices, [mk::var(&mut into, "location")]);
+    assert_eq!(
+        bound.bindings[0].1,
+        super::Ty::Logical {
+            ty: super::LogicalTy::Ty {
+                r#type: mk::var(&mut into, "receiver")
+            }
+        }
+    );
 }

@@ -1319,12 +1319,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `inst` (`Logic.resultTy`): defined as the value a primitive
     /// operation computes, where the logic states one (`core.ctx`).
     fn result_ty(&mut self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
+        let types: Vec<&str> = fs.type_params.iter().map(|q| q.name.as_str()).collect();
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
         let snap = self.k.snap(self.st, r);
         match fs
             .intrinsic
-            .and_then(|i| prim_value(self.st, i, &ins, r, &proofs))
+            .and_then(|i| prim_value(self.st, i, &types, &ins, r, &proofs))
         {
             Some(v) => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(snap),
@@ -1691,12 +1692,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The conversion judgement and portable error text are unchanged.
     fn require_type(
         &mut self,
+        l: &[(String, LogicalTy)],
         actual: &Ty,
         expected: &Ty,
         rule: Rule,
         detail: impl FnOnce() -> String,
     ) -> Chk<()> {
-        if self.k.conv_ty(self.st, actual, expected) {
+        if self.k.conv_ty(self.st, l, actual, expected) {
             return Ok(());
         }
         let mut error = CoreError::new(rule, detail());
@@ -1744,7 +1746,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let u = self.operand_uses(&s, o)?;
                     let (t, v, s1) = self.operand(&s, o)?;
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     s = s1;
@@ -1771,7 +1773,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the place passed for {x} is held by &mut"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
@@ -1798,7 +1800,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the place passed for {x} is held, or is not exclusive"
                     );
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let fv = self.fresh(&s)?;
@@ -1823,7 +1825,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckPlaceTuple, "invalid shared tuple shape")
                     };
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     inst = inst.bind(x, v);
@@ -1834,7 +1836,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let parts = self.parts(&s, x, places, false)?;
                     let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
@@ -1846,7 +1848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let parts = self.parts(&s, x, places, true)?;
                     let t = Ty::tuple(parts.iter().map(|e| e.1.clone()).collect());
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&t, &w, Rule::CheckCall, || {
+                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
@@ -2897,7 +2899,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         continue;
                     };
                     let w = k.subst_ty(self.st, &inst, u);
-                    if k.conv_ty(self.st, t, &w) {
+                    if k.conv_ty(self.st, &s.logic, t, &w) {
                         continue;
                     }
                     let mut error = CoreError::new(
@@ -2966,7 +2968,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         && types
                             .iter()
                             .zip(&runtime)
-                            .all(|(t, u)| k.conv_ty(self.st, t, u)),
+                            .all(|(t, u)| k.conv_ty(self.st, &s.logic, t, u)),
                     Rule::SyntaxStatements,
                     "the payload's operands do not match the variant"
                 );
@@ -3047,7 +3049,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                                 fail!(Rule::TypesTupleDependent, "the component {f} is missing")
                             };
                             need!(
-                                k.conv_ty(self.st, v, &w),
+                                k.conv_ty(self.st, &s.logic, v, &w),
                                 Rule::TypesTupleDependent,
                                 "the component {f}'s operand has another type"
                             );
@@ -3068,7 +3070,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Array { elem, elems } => {
                 let (types, ts, s1) = self.operands(s, elems)?;
                 need!(
-                    types.iter().all(|t| k.conv_ty(self.st, t, elem)),
+                    types.iter().all(|t| k.conv_ty(self.st, &s.logic, t, elem)),
                     Rule::SyntaxStatements,
                     "an element has another type"
                 );
@@ -3139,7 +3141,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the place replaced is held, or is not exclusive"
                 );
                 need!(
-                    k.conv_ty(self.st, &u, &t),
+                    k.conv_ty(self.st, &s.logic, &u, &t),
                     Rule::CheckReplace,
                     "the value has another type"
                 );
@@ -3173,7 +3175,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     {
                         let w = super::any::any_at(self.st, cs, ts, body);
-                        k.conv_ty(self.st, &u, &w)
+                        k.conv_ty(self.st, &s.logic, &u, &w)
                     },
                     Rule::AnyConstruct,
                     "the value is not of the body's type at the witnesses"
@@ -3455,7 +3457,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckAccessorPass, "a yielded place is not whole")
                     };
                     need!(
-                        self.k.conv_ty(self.st, &t, u),
+                        self.k.conv_ty(self.st, &s.logic, &t, u),
                         Rule::CheckAccessorPass,
                         "a yielded place has another type"
                     );
@@ -3737,7 +3739,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Ok(Some((self.init_term(s, q, f, r)?, rest)));
                 }
                 let (t2, v, s1) = self.rval(&s, &t, r)?;
-                self.require_type(&t2, &t, Rule::CheckAssign, || {
+                self.require_type(&s.logic, &t2, &t, Rule::CheckAssign, || {
                     "the value has another type".into()
                 })?;
                 let s2 = self.writes(s1, &rp, Content::Whole(v))?;
@@ -3922,7 +3924,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::AnyOpen, "the place is not whole")
                 };
                 need!(
-                    k.conv_ty(self.st, &at, t),
+                    k.conv_ty(self.st, &s.logic, &at, t),
                     Rule::AnyOpen,
                     "the place is not of the type the open writes"
                 );
@@ -4303,7 +4305,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // the logical results come first, and the result's type
                 // names them (`core.check.logical-results`)
                 let (r, gives) = self.logical_results(sig, &s1, r, gives)?;
-                self.require_type(&t, &r, Rule::CheckReturn, || {
+                self.require_type(&s.logic, &t, &r, Rule::CheckReturn, || {
                     "the result has another type".into()
                 })?;
                 let gives = &gives[..];
@@ -4640,7 +4642,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     {
                         let w = k.subst_ty(self.st, &inst0, p);
-                        k.conv_ty(self.st, &l.ty, &w)
+                        k.conv_ty(self.st, &s.logic, &l.ty, &w)
                     },
                     Rule::CheckEnter,
                     "the held place has another type"
@@ -5024,6 +5026,26 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
                 }
             }
+            // the dictionaries its interface takes are of its supertraits
+            let me = Ty::Param {
+                name: "Self".to_string(),
+            };
+            let closure: Vec<String> = t
+                .supers
+                .iter()
+                .flat_map(|s| k.impls().closure_at(st, &me, s))
+                .map(|b| b.r#trait)
+                .collect();
+            for s in &t.super_dicts {
+                if !closure.contains(&s.r#trait) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{}'s interface takes a dictionary of {}, which is not its supertrait",
+                        t.name,
+                        s.r#trait
+                    )
+                }
+            }
             Ok(())
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
@@ -5100,8 +5122,11 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             let mut sigma = vec![("Self".to_string(), i.ty.clone())];
             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
             let iota = super::kernel::index_names(&t.indices, &i.trait_indices);
+            // the receiver's logical variables become the implementation's
+            // type's: a binding may name its snapshot type (`core.ty.assoc`)
+            let terms = under.type_model_terms(st, &sigma, &[]);
             for s in &t.supers {
-                let mut s = s.subst(&sigma);
+                let mut s = s.subst_all(st, &sigma, &terms);
                 s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
                 if !under.meets(st, &i.ty, &s) {
                     fail!(
@@ -5154,8 +5179,21 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
+            let mut dicts = vec![];
+            for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
+                let image = |st: &mut Store, u: &Ty| under.image(st, u);
+                let Some(w) = under.witness_of(st, &image, true, &i.ty, &s.r#trait, &s.args) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {}",
+                        i.r#trait,
+                        s.r#trait
+                    )
+                };
+                dicts.push(w);
+            }
             let me = under.model_image(st, &i.ty);
-            let want = super::kernel::dict_ty(st, t, me, args, assocs);
+            let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
             let scope = under.scope_context(st);
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
@@ -5167,6 +5205,10 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                     i.r#trait
                 )
             }
+        }
+        if matches!(i.r#trait.as_str(), "foundation::mem::Place" | "foundation::mem::PlaceMut") {
+            need!(super::place_laws::Rules::discover(p).is_some_and(|r| r.replay(st,k,i)),
+                Rule::CheckTrait, "the implementation of {} does not justify its computed place access", i.r#trait);
         }
         for (m, msig) in &t.members {
             let Some(f) = lookup(&i.members, m.as_str()) else {
@@ -5222,22 +5264,9 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
-            let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
-                s.params
-                    .iter()
-                    .map(|(_, (m, t))| (*m, under.norm_ty(st, t)))
-                    .collect()
-            };
-            let ret = |st: &mut Store, s: &FnSig| -> Vec<(bool, Ty)> {
-                match &s.ret {
-                    FnResult::Owned { ty } => vec![(false, under.norm_ty(st, ty))],
-                    FnResult::Places { components } => std::iter::once((true, Ty::Never))
-                        .chain(components.iter().map(|(b, t)| (*b, under.norm_ty(st, t))))
-                        .collect(),
-                }
-            };
-            let signature = if tys(st, &fs) == tys(st, &exp)
-                && ret(st, &fs) == ret(st, &exp)
+            // parameter and result types are compared, up to conversion, by
+            // `entries_convert`
+            let signature = if fs.params.len() == exp.params.len()
                 && fs.type_params.len() == exp.type_params.len()
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
@@ -5306,7 +5335,13 @@ fn entries_convert(
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
     }
-    for ((x, (_, t)), (y, _)) in sig.params.iter().zip(&other.params) {
+    // a parameter's type and the result's are compared up to conversion of
+    // their logical parts, under the entries before them (`Logic.convTy`)
+    for ((x, (m, t)), (y, (n, u))) in sig.params.iter().zip(&other.params) {
+        let u = u.subst(st, &[], &rename);
+        if m != n || !k.conv_ty(st, &l, t, &u) {
+            return Err(Cause::TraitSignature);
+        }
         bind(st, &mut rename, y, x);
         l.push((x.clone(), k.snap(st, t)));
     }
@@ -5318,9 +5353,27 @@ fn entries_convert(
         l.push((n.name.clone(), n.ty.clone()));
         bind(st, &mut rename, &m.name, &n.name);
     }
-    if let FnResult::Owned { ty } = &sig.ret {
-        bind(st, &mut rename, &other.result, &sig.result);
-        l.push((sig.result.clone(), k.snap(st, ty)));
+    match (&sig.ret, &other.ret) {
+        (FnResult::Owned { ty }, FnResult::Owned { ty: u }) => {
+            let u = u.subst(st, &[], &rename);
+            if !k.conv_ty(st, &l, ty, &u) {
+                return Err(Cause::TraitSignature);
+            }
+            bind(st, &mut rename, &other.result, &sig.result);
+            l.push((sig.result.clone(), k.snap(st, ty)));
+        }
+        (FnResult::Places { components: cs }, FnResult::Places { components: ds }) => {
+            if cs.len() != ds.len() {
+                return Err(Cause::TraitSignature);
+            }
+            for ((b, t), (c, u)) in cs.iter().zip(ds) {
+                let u = u.subst(st, &[], &rename);
+                if b != c || !k.conv_ty(st, &l, t, &u) {
+                    return Err(Cause::TraitSignature);
+                }
+            }
+        }
+        _ => return Err(Cause::TraitSignature),
     }
     for ((x, (m, t)), (y, _)) in sig.params.iter().zip(&other.params) {
         if *m == Mode::Mut {
@@ -5385,7 +5438,7 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 /// The signature has the runtime shape of the memory operation
 /// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
-fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
+fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
     let ptr = |t: &Ty, n: &str| matches!(t, Ty::Ptr { target } if is_param(target, n));
@@ -5410,11 +5463,73 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
     if sig.erased || sig.c_abi {
         return false;
     }
-    match (op, tps.as_slice(), ps.as_slice()) {
-        (M::Load | M::Take, [t], [(Mode::Val, p)]) => {
-            ptr(p, t) && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+    // A load, take or store through a Corp's Share (`corp.trait`) takes the
+    // Share by value after its run-time parameters and gives it back with
+    // its result: Phantom parameters and results, which erase, beside the
+    // operation's own. Its other type parameters (the Corp and its stake
+    // type) have no run-time part.
+    let target = match ps.first() {
+        Some((Mode::Val, Ty::Ptr { target })) => match &**target {
+            Ty::Param { name } if tps.contains(&name.as_str()) => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let runtime = match op {
+        M::Store => 2,
+        _ => 1,
+    };
+    let shares_ok = |phantom: &mut dyn FnMut(&Ty) -> bool| {
+        ps.len() >= runtime
+            && ps[runtime..]
+                .iter()
+                .all(|(m, t)| *m == Mode::Val && phantom(t))
+    };
+    if let (M::Load | M::Take | M::Store, Some(t)) = (op, target) {
+        if sig.erased || sig.c_abi || !shares_ok(phantom) {
+            return false;
         }
-        (M::Store, [t], [(Mode::Val, p), (Mode::Val, v)]) => ptr(p, t) && is_param(v, t) && unit,
+        let FnResult::Owned { ty } = &sig.ret else {
+            return false;
+        };
+        return match op {
+            M::Store => is_param(ps[1].1, t) && ps[1].0 == Mode::Val && (unit || phantom(ty)),
+            _ => {
+                is_param(ty, t)
+                    || matches!(ty, Ty::Tuple { elems, proofs }
+                        if proofs.is_empty()
+                            && elems.len() >= 2
+                            && is_param(&elems[0], t)
+                            && elems[1..].iter().all(phantom))
+            }
+        };
+    }
+    match (op, tps.as_slice(), ps.as_slice()) {
+        (M::ReserveSystem, [], [(Mode::Val, size), (Mode::Val, align)]) => {
+            usize(size)
+                && size == align
+                && matches!(&sig.ret, FnResult::Owned {ty:Ty::Named {args,..}}
+                if matches!(args.as_slice(), [Ty::Tuple {elems,..}] if matches!(elems.as_slice(), [_,_,_,_,fresh,_] if phantom(fresh))))
+        }
+        (M::ReturnSystem, [], [(Mode::Val, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::AdoptSystem, [], [(Mode::Val, fresh)]) => {
+            phantom(fresh)
+                && matches!(&sig.ret,FnResult::Owned{ty:Ty::Tuple{elems,..}}
+            if matches!(elems.as_slice(),[token,claim] if phantom(token) && phantom(claim)))
+        }
+        (M::ReleaseSystem, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
+            phantom(token)
+                && phantom(claim)
+                && matches!(&sig.ret, FnResult::Owned {ty} if phantom(ty))
+        }
+        (M::BirthEmpty, [], []) => matches!(&sig.ret, FnResult::Owned{ty:Ty::Tuple{elems,proofs}}
+            if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},token,claim] if phantom(token) && phantom(claim))),
+        (M::RetireEmpty, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
+            unit && phantom(token) && phantom(claim)
+        }
+        (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
+            ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))
+        }
         (M::Copy | M::Move, [t], [(_, s), (_, d), (_, n)]) => {
             by_val && ptr(s, t) && ptr(d, t) && usize(n) && unit
         }
@@ -5430,6 +5545,26 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
                 && usize(n)
                 && unit
         }
+        (
+            M::Offset,
+            [t],
+            [
+                (Mode::Val, p),
+                (Mode::Shr, g @ Ty::Named { .. }),
+                (Mode::Val, i),
+            ],
+        ) => {
+            ptr(p, t)
+                && phantom(g)
+                && usize(i)
+                && matches!(&sig.ret, FnResult::Owned{ty} if ptr(ty,t))
+        }
+        (M::Via, [t], [(Mode::Val, q), (Mode::Shr, Ty::Named { .. })]) => {
+            ptr(q, t) && place(false, t)
+        }
+        (M::ViaMut, [t], [(Mode::Val, q), (Mode::Mut, Ty::Named { .. })]) => {
+            ptr(q, t) && place(true, t)
+        }
         (M::Via, [t, p], [(Mode::Val, q), (Mode::Shr, c)]) => {
             ptr(q, t) && is_param(c, p) && place(false, t)
         }
@@ -5443,11 +5578,16 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig) -> bool {
     }
 }
 
-pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
+/// `phantom` says whether a type has no run-time part (`types.class.phantom`).
+pub fn intrinsic_ok(
+    i: super::Intrinsic,
+    sig: &FnSig,
+    phantom: &mut dyn FnMut(&Ty) -> bool,
+) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig);
+        return mem_op_ok(op, sig, phantom);
     }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     if i == I::Abort {
@@ -5633,7 +5773,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 /// `x / pow2 n`.
 /// `2^(W-1) - 1`, the largest magnitude a signed `W`-bit snapshot holds.
-fn signed_max(w: u32) -> u128 {
+pub(super) fn signed_max(w: u32) -> u128 {
     u128::MAX >> (129 - w.clamp(1, 128))
 }
 
@@ -5642,11 +5782,12 @@ fn signed_max(w: u32) -> u128 {
 pub fn prim_value(
     st: &mut Store,
     i: super::Intrinsic,
+    types: &[&str],
     ins: &[(&str, &Ty)],
     ret: &Ty,
     proofs: &[&str],
 ) -> Option<Tm> {
-    prim_value_tree(i, ins, ret, proofs).map(|t| super::tree::id(st, &t))
+    prim_value_tree(i, types, ins, ret, proofs).map(|t| super::tree::id(st, &t))
 }
 
 /// The obligation of a proved primitive operation (`Kernel.primBound`), in
@@ -5662,6 +5803,7 @@ pub fn prim_bound(
 
 fn prim_value_tree(
     i: super::Intrinsic,
+    types: &[&str],
     ins: &[(&str, &Ty)],
     ret: &Ty,
     proofs: &[&str],
@@ -5810,6 +5952,72 @@ fn prim_value_tree(
         )
     };
     match (i, ins, ret) {
+        // `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size
+        // and alignment of `T`'s snapshot type at the target's `isize::MAX`,
+        // which fit `usize` by `Layout.fits` (`mach.value`,
+        // layout-bound-by-target)
+        (
+            I::Mem {
+                op: op @ (super::MemOp::SizeOf | super::MemOp::AlignOf),
+            },
+            [],
+            &Ty::Int {
+                width: w,
+                signed: false,
+                size: true,
+            },
+        ) if w > 0 => {
+            let [t] = types else { return None };
+            let max = signed_max(w);
+            let at = |f: &str| apps(c(f, &[]), [nat(max), super::tree::var(t)]);
+            let (size, align) = (at("Layout.size"), at("Layout.align"));
+            let size_fits = apps(c("Nat.le", &[]), [size.clone(), nat(max)]);
+            let align_fits = apps(
+                c("Nat.le", &[]),
+                [align.clone(), app(c("Nat.succ", &[]), nat(max))],
+            );
+            let fits = at("Layout.fits");
+            let (e, bound, part) = if op == super::MemOp::SizeOf {
+                (size, max, "And.left")
+            } else {
+                (align, max + 1, "And.right")
+            };
+            let proof = apps(
+                c("Nat.le_trans", &[]),
+                [
+                    e.clone(),
+                    nat(bound),
+                    nat(cap(w, false)),
+                    apps(c(part, &[]), [size_fits, align_fits, fits]),
+                    decided(bound, cap(w, false)),
+                ],
+            );
+            return snap(w, false, e, proof);
+        }
+        // Both directions preserve the complete bounded bit snapshot.
+        (
+            I::FloatBits,
+            [(a, Ty::Float { width: w })],
+            Ty::Int {
+                width: v,
+                signed: false,
+                size: false,
+            },
+        )
+        | (
+            I::FloatBits,
+            [
+                (
+                    a,
+                    Ty::Int {
+                        width: v,
+                        signed: false,
+                        size: false,
+                    },
+                ),
+            ],
+            Ty::Float { width: w },
+        ) if w == v && matches!(w, 32 | 64) => return Some(super::tree::var(a)),
         (
             I::CharFrom,
             [
@@ -7467,10 +7675,71 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     phantom_decls_ok(k, st)?;
     for (name, sig, defined) in k.functions().ordinary() {
         if let Some(i) = sig.intrinsic {
-            if !intrinsic_ok(i, sig) {
+            let under = k.scoped(sig.type_params.clone());
+            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t)) {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem {
+                op: super::MemOp::PtrCast,
+            } = i
+                && super::place_laws::ptr_cast(&under, st, sig).is_none()
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "a pointer cast must preserve the location",
+                )
+                .in_decl(name));
+            }
+            if matches!(
+                i,
+                super::Intrinsic::Mem {
+                    op: super::MemOp::Offset
+                }
+            ) && !super::place_laws::offset_ok(st, &under, sig)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the pointer displacement lacks a proof of its live extent",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(
+                    op,
+                    super::MemOp::ReserveSystem
+                        | super::MemOp::AdoptSystem
+                        | super::MemOp::ReleaseSystem
+                        | super::MemOp::ReturnSystem
+                )
+                && !super::place_laws::system_ok(st, &under, sig, op)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "System storage requires its exact fresh block and birth contract",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(op, super::MemOp::BirthEmpty | super::MemOp::RetireEmpty)
+                && !super::place_laws::synthetic_ok(st, &under, sig, op == super::MemOp::BirthEmpty)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "a synthetic block needs its exact born stake and checked zero-byte contract",
+                )
+                .in_decl(name));
+            }
+            if let super::Intrinsic::Mem { op } = i
+                && matches!(op, super::MemOp::Via | super::MemOp::ViaMut)
+                && !super::place_laws::via_ok(st, k, sig, op == super::MemOp::ViaMut)
+            {
+                return Err(CoreError::new(
+                    Rule::CheckPrim,
+                    "the primitive does not require the indexed place contract",
                 )
                 .in_decl(name));
             }

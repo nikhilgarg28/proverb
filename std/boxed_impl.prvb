@@ -1,0 +1,307 @@
+// A value on the heap: the implementation of boxed.prvb.
+//
+// PENDING: `Drop` (RFC 0049: `drop` takes `needs`, so that a box gives its
+// block back to `A` at the end of its scope) and `Deref`/`DerefMut`
+// (`ops.deref`: the traits are not declared yet). `release` below is the
+// body `drop` will have; until then a box is linear, as its Grant is.
+
+use std::alloc::Raw;
+use foundation::corp;
+use foundation::logical;
+use foundation::typed::copyable;
+use std::heap::{Bytes, Grant, Receipt, Slot, Spent, init, take, nothing, forget_nothing};
+use foundation::mem::{FULL, Loc, Place, PlaceMut, is_pow2, layout_align_is_pow2};
+use std::ops::abort;
+
+// Bind the location once for the pointer and the place. In particular,
+// the mutable call must keep that same index through writeback.
+fn borrow_cell<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &Grant<T, a, FULL>) -> (e: &T)
+    needs(@(ptr.loc() === a), r: @(<Grant<T, a, FULL> as Place<T, a>>::ready(snap!(g))))
+    gives(@(snap!(e) === Grant::value(snap!(g), r)))
+{
+    ptr.via(&g)
+}
+
+fn borrow_cell_mut<T: ?Discard, a: Loc>(ptr: Ptr<T>, g: &mut Initialized<T, a>) -> (e: &mut T)
+    needs(@(ptr.loc() === a), r: @(<Initialized<T, a> as Place<T, a>>::ready(snap!(g))))
+    gives(
+        @(snap!(e) === Initialized::value(snap!(g), r)),
+        @(snap!(final!(g)) === <Initialized<T, a> as PlaceMut<T, a>>::set(snap!(g), snap!(final!(e)))),
+    )
+{
+    ptr.via_mut(&mut g)
+}
+
+// Transport pointer locations through a cast.
+logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x === z) {
+    rewrite x => y by e;
+    h
+}
+
+logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+// The dependent proof must be written back together with the grant.
+// A mutable loan of just the grant would leave a stale sibling field.
+#[derive(!Discard)]
+struct Initialized<T: ?Discard, a: Loc> {
+    grant: Grant<T, a, FULL>,
+    full: @(matches!(grant.slot, Slot::Init(_))),
+}
+
+impl<T: ?Discard, a: Loc> Place<T, a> for Initialized<T, a> {
+    logic fn ready(self: Snap<Self>) -> Prop {
+        <Grant<T, a, FULL> as Place<T, a>>::ready(self.grant)
+    }
+
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> {
+        Grant::value(self.grant, Grant::ready_of(self.grant, self.full))
+    }
+}
+
+impl<T: ?Discard, a: Loc> PlaceMut<T, a> for Initialized<T, a> {
+    logic fn set(self: Snap<Self>, v: Snap<T>) -> Snap<Self> {
+        let grant = Grant::set(self.grant, v);
+        Initialized { grant, full: Grant::full_of(grant, Grant::set_ready(self.grant, v)) }
+    }
+
+    logic fn set_ready(self: Snap<Self>, v: Snap<T>) -> @(Self::ready(Self::set(self, v))) {
+        Grant::set_ready(self.grant, v)
+    }
+
+    logic fn set_value(self: Snap<Self>, v: Snap<T>) -> @(
+        Self::value(Self::set(self, v), Self::set_ready(self, v)) === v
+    ) {
+        Grant::set_value(self.grant, v)
+    }
+}
+
+// Delegate access to the nested grant. On write the returned stake must
+// describe the grant in the reconstructed wrapper, including its new slot.
+impl<T: ?Discard, a: Loc> Initialized<T, a> {
+    logic fn load_ok(self: Snap<Self>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::reads<Heap, Snap<T>>(Grant::owned(self.grant), a,
+            <Self as Place<T, a>>::value(self, r), copyable<T>()))
+    {
+        Grant::load_ok(self.grant, Grant::ready_of(self.grant, self.full))
+    }
+
+    logic fn store_ok(self: Snap<Self>, v: Snap<T>, r: @(<Self as Place<T, a>>::ready(self)))
+        -> @(corp::writes<Heap, Snap<T>>(Grant::owned(self.grant), a, <Self as Place<T, a>>::value(self, r),
+            v, copyable<T>(), Grant::owned(<Self as PlaceMut<T, a>>::set(self, v).grant)))
+    {
+        Grant::store_ok(self.grant, v, Grant::ready_of(self.grant, self.full))
+    }
+}
+
+struct Box<T: ?Discard, A: Allocator = Global> {
+    // the cell
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    cell: Initialized<T, a>,
+    // the block it was made from, and the allocator that takes it back
+    n: Nat,
+    sized: @(n === layout_size<T>()),
+    rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    ticket: Receipt<a, n>,
+    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
+}
+
+impl<T: ?Discard, A: Allocator> Box<T, A> {
+    // the value its cell holds, which is ready
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        Grant::value(self.cell.grant, Grant::ready_of(self.cell.grant, self.cell.full))
+    }
+
+    logic fn flip(v: Snap<T>, w: Snap<T>, e: @(v === w)) -> @(w === v) {
+        rewrite v => w by e;
+        _
+    }
+
+    // A box whose cell holds `v` has the value `v`.
+    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.grant.slot === Slot::Init(v))) -> @(Self::value(b) === v) {
+        rewrite Self::value(b) => unfold!(Self::value(b));
+        Grant::value_of(b.cell.grant, v, e, Grant::ready_of(b.cell.grant, b.cell.full))
+    }
+
+    fn try_new_in(x: T) -> (r: Result<Self, T>)
+        needs(&Heap, alloc: &mut A)
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(b) => Self::value(b) === snap!(x),
+                    Err(y) => y === snap!(x),
+                }
+            ),
+        )
+    {
+        let size = size_of<T>();
+        let align = align_of<T>();
+        // the alignment is a power of two
+        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
+        // a zero-sized value takes no memory and never fails
+        if size == 0 {
+            let (a, p, b, ticket) = nothing(A::id(), align);
+            let raw: Raw<a, 0> = Raw { ptr: p, at: _, bytes: b, ticket, paired: _ };
+            Ok(Self::initialize(x, a, 0, raw))
+        } else {
+            match alloc.alloc(size, align) {
+                Some((a, n, block, h)) => Ok(Self::initialize(x, a, n, block)),
+                None => Err(x),
+            }
+        }
+    }
+
+    // Initialize a whole allocation at its own indices. Both allocator
+    // paths transfer the same resources to this operation.
+    fn initialize(x: T, a: Loc, n: Nat, block: Raw<a, n>) -> (b: Self)
+        needs(@(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
+            @(block.ticket.issuer() === A::id()))
+        gives(@(Self::value(snap!(b)) === snap!(x)))
+    {
+        let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
+        let (grant, rest) = bytes.into_grant<T>();
+        let ptr: Ptr<T> = raw.cast();
+        // the cast keeps the location
+        let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
+        let v: Snap<T> = snap!(x);
+        let grant = init(ptr, grant, x);
+        let b = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: _, rest, carved: _, ticket, from: _ };
+        let holds = Self::value_is(snap!(b), v, _);
+        b
+    }
+
+    fn into_inner(self) -> (x: T)
+        needs(alloc: &mut A)
+        gives(@(snap!(x) === Self::value(snap!(self))))
+    {
+        let (x, storage) = self.into_parts();
+        storage.release();
+        x
+    }
+
+    fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
+        let me: Snap<Self> = snap!(self);
+        let r = Grant::ready_of(me.cell.grant, me.cell.full);
+        let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
+        borrow_cell(self.ptr, &self.cell.grant)
+    }
+
+    fn get_mut(&mut self) -> (e: &mut T)
+        gives(
+            @(snap!(e) === Self::value(snap!(self))),
+            @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+        )
+    {
+        let me: Snap<Self> = snap!(self);
+        let r = Grant::ready_of(me.cell.grant, me.cell.full);
+        let at = same_loc(self.ptr.loc(), me.a, me.a, me.at, _);
+        borrow_cell_mut(self.ptr, &mut self.cell)
+    }
+
+    fn into_parts(self) -> (x: T, storage: VacantBox<T, A>)
+        gives(@(snap!(x) === Self::value(snap!(self))))
+    {
+        let me = snap!(self);
+        let Box { ptr, a, at, cell, n, sized, rest, carved, ticket, from } = self;
+        let Initialized { grant, full } = cell;
+        let (x, grant) = take(ptr, grant);
+        let holds = Self::flip(Self::value(me), snap!(x), Self::value_is(me, snap!(x), _));
+        let storage = VacantBox { ptr, a, at, grant, empty: _, n, sized, rest, carved, ticket, from };
+        (x, storage)
+    }
+}
+
+impl<T: ?Discard> Box<T, Global> {
+    fn new(x: T) -> (b: Self)
+        needs(&Heap, &Abort, alloc: &mut Global)
+        gives(@(Self::value(snap!(b)) === snap!(x)))
+    {
+        match Self::try_new_in(x) {
+            Ok(b) => b,
+            Err(_returned) => abort(),
+        }
+    }
+}
+
+struct VacantBox<T: ?Discard, A: Allocator = Global> {
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    grant: Grant<T, a, FULL>,
+    empty: @(grant.slot === Slot::Uninit),
+    n: Nat,
+    sized: @(n === layout_size<T>()),
+    rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    ticket: Receipt<a, n>,
+    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
+}
+
+impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
+    fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
+        needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
+        gives(@(Box::value(snap!(b)) === snap!(x)))
+    {
+        let VacantBox { ptr: old, a, at: before, grant, empty, n, sized, rest, carved, ticket, from } = self;
+        let g = grant.retype_empty<U>();
+        let ptr: Ptr<U> = old.cast();
+        let at = same_loc(ptr.loc(), old.loc(), a, _, before);
+        let v = snap!(x);
+        let grant = init(ptr, g, x);
+        let width: @(layout_size<T>() === layout_size<U>()) = _;
+        let size: @(n === layout_size<U>()) = logical::trans(sized, width);
+        let prior: @(rest.size() === layout_size<T>()) = _;
+        let after: @(rest.size() === layout_size<U>()) = logical::trans(prior, width);
+        let cut: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
+        let b: Box<U, A> = Box { ptr, a, at, cell: Initialized { grant, full: _ }, n, sized: size, rest, carved: cut, ticket, from };
+        let holds = Box::value_is(snap!(b), v, _);
+        b
+    }
+
+    fn release(self) needs(alloc: &mut A) {
+        let VacantBox { ptr, a, at, grant, empty, n: _n, sized, rest, carved, ticket, from } = self;
+        let bytes = Bytes::from_grant(grant, rest);
+        if size_of<T>() == 0 {
+            forget_nothing(bytes, ticket);
+        } else {
+            let raw: Ptr<u8> = ptr.cast();
+            let raw_at = same_loc(raw.loc(), ptr.loc(), a, _, at);
+            alloc.free(Raw { ptr: raw, at: raw_at, bytes, ticket, paired: _ });
+        }
+    }
+}
+
+fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
+    b: Box<T, A>
+) -> (out: Box<U, A>)
+    needs(
+        valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(U::encoded(Box::value(snap!(out))) === T::encoded(Box::value(snap!(b)))))
+{
+    let old = Box::value(snap!(b));
+    let (input, storage) = b.into_parts();
+    let src = snap!(input);
+    let before: @(snap!(input) === old) = _;
+    let legal = logical::subst(logical::sym(before),
+        |x: Snap<T>| U::accepts(T::encoded(x)), valid);
+    let y = std::mem::representation::convert<R, T, U>(input) # (legal);
+    let same: @(U::encoded(snap!(y)) === T::encoded(src)) = _;
+    let dst = snap!(y);
+    let out = storage.fill<U>(y);
+    let after: @(Box::value(snap!(out)) === dst) = _;
+    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = {
+        rewrite Box::value(snap!(out)) => dst by after;
+        rewrite U::encoded(dst) => T::encoded(src) by same;
+        rewrite src => old by before;
+        _
+    };
+    out
+}

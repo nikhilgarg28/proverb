@@ -4,11 +4,17 @@ pub mod logical;
 
 pub mod prim;
 
-pub mod alloc;
+pub spec mod alloc;
+
+#[path = "alloc_impl.prvb"]
+impl mod alloc;
 
 pub mod any;
 
-pub mod boxed;
+pub spec mod boxed;
+
+#[path = "boxed_impl.prvb"]
+impl mod boxed;
 
 pub mod marker;
 
@@ -24,6 +30,12 @@ pub mod ffi;
 pub mod fmt;
 
 pub mod hash;
+
+#[path = "heap/heap.prvb"]
+pub spec mod heap;
+
+#[path = "heap/heap_impl.prvb"]
+impl mod heap;
 
 #[path = "iter/api.prvb"]
 pub spec mod iter;
@@ -51,4 +63,7 @@ pub mod test;
 
 pub mod text;
 
-pub mod vec;
+pub spec mod vec;
+
+#[path = "vec_impl.prvb"]
+impl mod vec;

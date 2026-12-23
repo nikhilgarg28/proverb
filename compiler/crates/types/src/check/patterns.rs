@@ -1200,49 +1200,81 @@ pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option
         {
             return None;
         }
-        let tree = reader.tree(item.file);
-        let text = reader.text(item.file);
-        let decl = tree.node(item.node);
-        let init = decl
-            .children()
-            .skip_while(|c| c.kind() != K::Eq)
-            .find(|c| !c.is_token())?;
-        let (negative, lit) = match init.kind() {
-            K::PrefixExpr if init.child(K::Minus).is_some() => {
-                (true, init.children().find(|c| c.kind() == K::Lit)?)
-            }
-            K::Lit => (false, init),
-            K::PathExpr => {
-                let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
-                let tok = seg.children().find(|c| c.kind() == K::Ident)?;
-                match reader.def(item.file, tok.index())? {
-                    Def::Item(next) => {
-                        id = next;
-                        continue;
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
-        let tok = lit.children().next()?;
-        return match tok.kind() {
-            K::Int => {
-                let (v, _) = crate::check::int_value(tok.text(text))?;
-                let v = i128::try_from(v).ok()?;
-                Some(ConstValue::Int(if negative { -v } else { v }))
-            }
-            K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
-                if tok.text(text).starts_with('b') {
-                    ConstValue::Int(c as i128)
-                } else {
-                    ConstValue::Char(c)
-                }
-            }),
-            K::True if !negative => Some(ConstValue::Bool(true)),
-            K::False if !negative => Some(ConstValue::Bool(false)),
-            _ => None,
-        };
+        match initializer(reader, item.file, reader.tree(item.file).node(item.node))? {
+            Initializer::Value(v) => return Some(v),
+            Initializer::Names(next) => id = next,
+        }
     }
     None
+}
+
+/// What a constant's declaration is initialized with: a literal's value,
+/// or another constant it names.
+pub(crate) enum Initializer {
+    Value(ConstValue),
+    Names(ItemId),
+}
+
+/// The initializer of the constant declared at `decl` in `file`, when it
+/// is a literal or names a constant.
+pub(crate) fn initializer(
+    reader: &Reader<'_>,
+    file: proverb_resolve::FileId,
+    decl: proverb_syntax::Node<'_>,
+) -> Option<Initializer> {
+    let text = reader.text(file);
+    let init = decl
+        .children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())?;
+    let (negative, lit) = match init.kind() {
+        K::PrefixExpr if init.child(K::Minus).is_some() => {
+            (true, init.children().find(|c| c.kind() == K::Lit)?)
+        }
+        K::Lit => (false, init),
+        K::PathExpr => {
+            let seg = init.children().filter(|c| c.kind() == K::PathSeg).last()?;
+            let tok = seg.children().find(|c| c.kind() == K::Ident)?;
+            return match reader.def(file, tok.index())? {
+                Def::Item(next) => Some(Initializer::Names(next)),
+                _ => None,
+            };
+        }
+        _ => return None,
+    };
+    let tok = lit.children().next()?;
+    let value = match tok.kind() {
+        K::Int => {
+            let (v, _) = crate::check::int_value(tok.text(text))?;
+            let v = i128::try_from(v).ok()?;
+            ConstValue::Int(if negative { -v } else { v })
+        }
+        K::Char if !negative => proverb_syntax::lex::char_value(tok.text(text)).map(|c| {
+            if tok.text(text).starts_with('b') {
+                ConstValue::Int(c as i128)
+            } else {
+                ConstValue::Char(c)
+            }
+        })?,
+        K::True if !negative => ConstValue::Bool(true),
+        K::False if !negative => ConstValue::Bool(false),
+        _ => return None,
+    };
+    Some(Initializer::Value(value))
+}
+
+/// The value of an implementation's associated constant, `usize::MAX`
+/// ([`crate::items::path_const`]), when it is a literal or names such a
+/// constant.
+pub(crate) fn associated_value(
+    reader: &Reader<'_>,
+    sigs: &crate::items::Sigs,
+    imp: crate::items::ImplId,
+    k: usize,
+) -> Option<ConstValue> {
+    let i = &sigs.impls[imp.0 as usize];
+    match initializer(reader, i.file, reader.tree(i.file).node(i.consts[k].1))? {
+        Initializer::Value(v) => Some(v),
+        Initializer::Names(next) => literal_initializer(reader, next),
+    }
 }

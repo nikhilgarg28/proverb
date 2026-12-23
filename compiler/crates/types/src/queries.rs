@@ -13,8 +13,10 @@ use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::Kind as K;
+use proverb_syntax::hash::{FastHasher, FastMap};
 use std::sync::Arc;
 
+type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
 type Result<T> = std::result::Result<T, String>;
 trait ReadTypes {
     fn read_kind(&self, t: Ty) -> Kind;
@@ -60,7 +62,7 @@ fn data_name(id: ItemId) -> String {
     numbered("source data ", id.0)
 }
 /// The trait solver's name for the logical arrow `A -> B`.
-const ARROW: &str = "source arrow";
+pub(crate) const ARROW: &str = "source arrow";
 /// A lending scope's key `k`, of the opaque logical type `id`, as an index.
 fn scope_term(scope: u32, id: ItemId) -> model::Term {
     model::Term::Scope(scope, id)
@@ -125,7 +127,7 @@ impl Dependency {
 /// across the whole package, not only within one program.
 #[derive(Default)]
 pub(crate) struct CheckedPrograms(
-    std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
+    std::sync::Mutex<FastSet<Vec<Dependency>>>,
     std::sync::Mutex<CheckedParts>,
 );
 
@@ -134,11 +136,11 @@ pub(crate) struct CheckedPrograms(
 pub(crate) struct CheckedParts {
     /// The same complete candidate set can be needed by many different
     /// callers. Only declaration metadata belongs here, never their evidence.
-    large: std::collections::HashMap<ItemId, Arc<CheckedTrait>>,
+    large: FastMap<ItemId, Arc<CheckedTrait>>,
     /// each implementation's own check, by its name
-    impls: std::collections::HashMap<String, std::result::Result<(), String>>,
+    impls: FastMap<String, std::result::Result<(), String>>,
     /// the traits whose implementations, these names, do not overlap
-    coherent: std::collections::HashSet<(String, Vec<String>)>,
+    coherent: FastSet<(String, Vec<String>)>,
 }
 
 impl Clone for CheckedPrograms {
@@ -172,9 +174,9 @@ struct CheckedTrait {
 
 struct Shared {
     program: model::Declarations,
-    closure: std::collections::HashSet<Dependency>,
-    structs: std::collections::HashMap<String, usize>,
-    by_receiver: std::collections::HashMap<String, Vec<usize>>,
+    closure: FastSet<Dependency>,
+    structs: FastMap<String, usize>,
+    by_receiver: FastMap<String, Vec<usize>>,
 }
 
 // Amortize recording and indexing only for high fan-out queries.
@@ -375,7 +377,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             {
                                 scope_term(scope, actual)
                             }
-                            _ => return Err("unrepresented source logical index".into()),
+                            other => other_index(other),
                         });
                     } else {
                         types.push(self.encode(argument, trait_scope)?);
@@ -492,7 +494,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         match self.store.read_kind(t) {
             Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
-            _ => Err("unrepresented source logical index".into()),
+            other => Ok(other_index(other)),
         }
     }
     fn bounds(
@@ -678,6 +680,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices: trait_indices,
             bounds,
             associated,
+            typed: Some(id) == self.sigs.typed_trait,
         });
         // Every candidate is represented, including unused implementations.
         // Every type has a model (`types.logical.model`): `Model` is met
@@ -806,10 +809,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| self.reader.def(class_file, n.index()));
-            // `Phantom` is a structural class the typer checks on the
-            // declaration itself (`types.class.phantom`); it asks nothing of
+            // `Phantom` and `Ambient` are structural classes checked on the
+            // declaration itself. Neither asks anything of
             // the data's other classes
-            if matches!(std_name(def), Some(("Phantom", _, _))) && b.child(K::Bang).is_none() {
+            if matches!(std_name(def), Some(("Phantom" | "Ambient", _, _)))
+                && b.child(K::Bang).is_none()
+            {
                 continue;
             }
             // Validate the marker's spelling even when this declaration
@@ -864,7 +869,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .is_some_and(|v| v.len() >= SHARE_AT)
     }
     fn assemble(&mut self, share: bool) -> Result<()> {
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = FastSet::default();
         while let Some(d) = self.pending.pop() {
             if self
                 .program
@@ -875,16 +880,21 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             // A declaration can itself introduce a large prerequisite.
-            // Reuse its validation, including unsupported metadata, even
-            // if earlier declarations prevent sharing its storage.
+            // A closed base can include data already encountered through
+            // another field. Replay the small local prefix against that
+            // base, so shared declarations occur exactly once. This can
+            // happen at most once per builder, before the base is set.
             if share
                 && let Dependency::Trait(id) = d
                 && self.large(id)
             {
                 let base = self.shared(id)?;
-                if self.program.base.is_none()
-                    && self.seen.iter().all(|d| !base.closure.contains(d))
-                {
+                if self.program.base.is_none() {
+                    if self.seen.iter().any(|d| base.closure.contains(d)) {
+                        self.program = model::Declarations::default();
+                        self.pending.extend(self.seen.drain(..).rev());
+                        visited.clear();
+                    }
                     self.program.base = Some(base);
                     self.seen.push(d);
                     continue;
@@ -999,7 +1009,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect();
         // Only nominal heads admit this index. If even one candidate
         // has another shape, keep the full selection path.
-        let mut by_receiver = std::collections::HashMap::<_, Vec<usize>>::new();
+        let mut by_receiver = FastMap::<_, Vec<usize>>::default();
         for (i, d) in b.program.impls.iter().enumerate() {
             let model::Ty::Apply(name, ..) = &d.application.receiver else {
                 by_receiver.clear();
@@ -1458,6 +1468,18 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
     }
 }
 
+/// Whether trait `id` requires `wanted` of its receiver, itself or
+/// through its supertraits (`Corp: Typed`).
+fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+    id == wanted
+        || depth < 32
+            && sigs.traits.get(&id).is_some_and(|t| {
+                t.bounds
+                    .iter()
+                    .any(|b| requires_trait(sigs, b.interface, wanted, depth + 1))
+            })
+}
+
 /// Check the supertraits represented in Core. A logical interface can
 /// require a logical carrier through its checked witness.
 pub fn unsupported_supertrait(
@@ -1499,7 +1521,7 @@ pub(crate) fn extend_method_bounds(
     // Only trait headers determine which members are in scope. An unrelated
     // concrete implementation or its associated definitions cannot affect lookup.
     let mut pending: Vec<_> = available.iter().map(|b| b.interface).collect();
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = FastSet::default();
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
@@ -1720,8 +1742,15 @@ pub(crate) fn ground_requirement(
     store: &impl Store,
     bound: &TraitApplication,
 ) -> Result<bool> {
-    if Some(bound.interface) == sigs.model_trait {
+    if sigs.met_by_every(bound.interface) {
         return Ok(true);
+    }
+    // `Typed` by the type's structure (`logic.typeid`): a ground type's
+    // parts are its own
+    if Some(bound.interface) == sigs.typed_trait {
+        return Ok(sigs
+            .typed_parts(store, bound.receiver)
+            .is_some_and(|p| p.is_empty()));
     }
     let mut b = Builder::new(reader, sigs, store);
     let goal = b.application(bound, false)?;
@@ -1806,7 +1835,26 @@ pub(crate) fn parameter_requirements(
         for (i, goal) in goals.iter().enumerate() {
             // every type meets `Model` (`types.logical.model`): it asks
             // nothing of an implementation
-            if Some(required[i].interface) == sigs.model_trait {
+            if sigs.met_by_every(required[i].interface) {
+                picked.push(Picked::Bound);
+                continue;
+            }
+            // `Typed` by the type's structure, its parameters by the
+            // caller's bounds (`logic.typeid`)
+            if Some(required[i].interface) == sigs.typed_trait {
+                let met = sigs
+                    .typed_parts(store, required[i].receiver)
+                    .is_some_and(|parts| {
+                        parts.into_iter().all(|t| {
+                            scope.bounds.iter().any(|b| {
+                                b.receiver == t
+                                    && requires_trait(sigs, b.interface, required[i].interface, 0)
+                            })
+                        })
+                    });
+                if !met {
+                    return Ok(CallEvidence::Missing(RequirementFailure::Bound(i)));
+                }
                 picked.push(Picked::Bound);
                 continue;
             }
@@ -1960,6 +2008,15 @@ fn source_implementations(env: &Environment<'_>) -> Vec<ImplId> {
     implementations
 }
 
+/// A logical index that is no parameter or scope key: an earlier field or
+/// parameter, a value, a term written as the argument, or one not known.
+/// Selection ignores logical arguments (`gen.impl.coherence`), so it is an
+/// atom, the same for the same index, that only an implementation's
+/// parameter matches.
+fn other_index(kind: Kind) -> model::Term {
+    model::Term::Var(format!("source index {kind:?}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1986,7 +2043,20 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                // The foundation also defines `first`. Query the fixture's
+                // declaration even when another package uses the same name.
+                let scope = sigs
+                    .fns
+                    .iter()
+                    .find(|f| {
+                        f.name == name
+                            && resolved
+                                .world
+                                .module(resolved.world.file(f.file).module)
+                                .path
+                                == ["query"]
+                    })
+                    .unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =
@@ -2032,6 +2102,52 @@ mod tests {
                 .all(|v| matches!(v,Err(e) if e.contains("overlap")))
         );
     }
+    #[test]
+    fn late_trait_base_keeps_local_declarations_and_shares_its_receiver() {
+        let mut text = String::from("trait Family {} struct Local {} ");
+        for i in 0..SHARE_AT {
+            text.push_str(&format!("struct R{i} {{}} impl Family for R{i} {{}} "));
+        }
+        let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
+            name: "query".into(),
+            standard: false,
+            shown_under: "query".into(),
+            files: vec![("main.prvb".into(), text)],
+        }]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let sigs = crate::items::collect(&resolved, 1);
+        let reader = Reader::new(&resolved);
+        let types = Types::new(&sigs.interner);
+        let id = |name: &str| {
+            ItemId(
+                resolved
+                    .world
+                    .items
+                    .iter()
+                    .position(|i| i.name == name)
+                    .unwrap() as u32,
+            )
+        };
+        let receiver = Dependency::Data(id("R0"));
+        let local = Dependency::Data(id("Local"));
+        let ask = || {
+            let mut b = Builder::new(&reader, &sigs, &types);
+            b.require(local.clone());
+            b.require(receiver.clone());
+            b.finish().unwrap();
+            assert!(b.program.base.is_none());
+            b.require(Dependency::Trait(id("Family")));
+            b.finish().unwrap();
+            let base = b.program.base.as_ref().unwrap();
+            assert!(base.closure.contains(&receiver));
+            assert!(!b.seen.contains(&receiver));
+            assert!(b.seen.contains(&local));
+            assert_eq!(b.program.structs.len(), 1);
+        };
+        assert_eq!(crate::record::scoped(ask), crate::record::scoped(ask));
+    }
+
     #[test]
     fn indirect_trait_validation_preserves_mixed_receiver_heads() {
         let mut source = String::from("trait Family { type Out; } ");
@@ -2131,7 +2247,6 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<7>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition

@@ -1,12 +1,102 @@
-// Allocation (`mem.alloc`).
+// Allocation (`mem.alloc`, as RFC 0090 revises it): the spec. The bodies
+// are in alloc_impl.prvb.
 //
-// Still to be written here: `Allocator`, `System`, `SYS`, `Block`,
-// `Raw` and `aligned_alloc`. Until then the compiler finds these names here
-// with no declaration (`issues/compiler-reads-std.md`).
+// An allocator hands out Heap `Bytes` with a receipt naming the allocator
+// that takes them back. Its issuer may differ from the backing origin. Containers do not store their allocator: each
+// call that allocates or frees takes it through `needs(&mut A)`, so an
+// allocator is `Fungible` and its identity is a property of its type.
+//
+// System reserves and returns storage through the Heap protocol.
+// Global is an ambient entry (`fn.contract.ambient`).
+
+use foundation::logical::{Nat, Snap};
+use foundation::mem::{Loc, aligned};
+use foundation::perm::Fungible;
+use foundation::marker::Ambient;
+use std::heap::{Bytes, Receipt};
+use std::perm::Heap;
 
 // An allocator's identity (`mem.alloc.id`): an opaque logical type, since
 // its field is visible only here (`types.logical.opaque`).
 #[derive(Logical, Copy)]
 pub struct AllocId {
-    key: Nat,
+    ..
+}
+
+// `n` is a power of two (foundation's).
+pub use foundation::mem::is_pow2;
+
+// The indices pair the base and size. The erased proof pairs the alignment.
+#[derive(!Discard)]
+pub struct Raw<a: Loc, n: Nat> {
+    pub ptr: Ptr<u8>,
+    pub at: @(ptr.loc() === a),
+    pub bytes: Bytes<a, n>,
+    pub ticket: Receipt<a, n>,
+    pub paired: @(ticket.align() === bytes.align()),
+}
+
+// An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
+// allocator type never exist together, so `needs(&mut A)` finds the one.
+pub trait Allocator: Fungible {
+    // the identity every block this allocator hands out records
+    logic fn id() -> AllocId;
+
+    // `size` bytes aligned to `align`, or none if there is no room; the
+    // block comes with what is known of it
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    // gives a block back to the allocator that handed it out
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}
+
+// The C library's allocator (`mem.alloc.sys`).
+pub struct System {}
+
+impl Fungible for System {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+}
+
+impl Allocator for System {
+    logic fn id() -> AllocId;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}
+
+// The program's allocator (D168): `System` unless the program names
+// another. Containers default to it. A call without a suitable Global
+// in scope constructs one for the duration of the call.
+#[derive(Ambient)]
+pub struct Global {}
+
+impl Fungible for Global {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b);
+}
+
+impl Allocator for Global {
+    logic fn id() -> AllocId;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<(
+        a: Loc,
+        n: Nat,
+        raw: Raw<a, n>,
+        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+    )>
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }

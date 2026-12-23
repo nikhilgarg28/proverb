@@ -421,8 +421,9 @@ structure Logic (Tm LT : Type) where
   of the types given, where the logic states it (`core.check.prim`): a
   comparison's is its decider, a `Bool` that is `true` exactly when the
   comparison holds of the operands' models. `none` leaves the result a
-  fresh variable. -/
-  primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
+  fresh variable. The first list names the operation's type parameters,
+  whose snapshot types the value may name (`size_of<T>()`). -/
+  primValue : Intrinsic → List String → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
   /-- Two terms the kernel converts to each other, given `L`
@@ -467,7 +468,7 @@ call's result, for a function with the signature `fs` and the result type
 computes, where the logic states one (`core.check.call`,
 `core.check.prim`, `core.ctx`). -/
 def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
-  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) R (fs.needs.map (·.name))) with
+  match fs.intrinsic.bind (K.primValue · (fs.typeParams.map (·.name)) (fs.params.map fun p => (p.1, p.2.2)) R (fs.needs.map (·.name))) with
   | some v => K.defined (K.snap (K.substTy σ R)) (K.substTm σ v)
   | none => K.snap (K.substTy σ R)
 

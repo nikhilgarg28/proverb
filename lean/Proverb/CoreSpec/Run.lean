@@ -237,15 +237,16 @@ end
 def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
 
 /-- `n` values of `T` from byte `l.off` of a block the environment gave:
-the block is live, and the run is inside it and aligned for `T`
+the block is live, and the run is inside it. Actual accesses also require alignment for `T`
 (`mach.model`'s faults). The byte size of one value. -/
-def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat) : M Nat := do
+def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat)
+    (access := true) : M Nat := do
   let h ← get
   let some al := h.machine.lookup l.block | stuck "a memory operation on memory the environment did not give"
   let some (some b) := h.blocks[l.block]? | stuck "a memory operation on a retired block"
   let (size, align) ← bytesM P T
   if l.off + n * size > b.size then stuck "a memory operation outside its block"
-  if l.off % align != 0 || al % align != 0 then stuck "a memory operation at a misaligned address"
+  if access && (l.off % align != 0 || al % align != 0) then stuck "a memory operation at a misaligned address"
   pure size
 
 /-- The cells hold a value of `T` (`decode` succeeds): each scalar of the
@@ -328,7 +329,8 @@ def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) 
     pure (some [.ptr l.block 0])
   | "free", [[.ptr blk off]] =>
     let h ← get
-    if !(h.machine.any (·.1 == blk)) || off != 0 then stuck "free of a pointer the allocator did not give"
+    if !(h.machine.any fun (b, al) => b == blk && al != 0) || off != 0 then
+      stuck "free of a pointer the allocator did not give"
     if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
     free ⟨blk, off⟩
     pure (some [])
@@ -570,10 +572,38 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
 a `load` does: what it clears is the ghost record, which does not run. -/
 partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding) :
     M Flow := do
+  -- The runtime projection has no receipt. The zero byte range is
+  -- aligned for every type and cannot supply storage for any byte.
+  if op == .birthEmpty then
+    let l ← alloc []
+    modify fun h => { h with machine := (l.block, 0) :: h.machine }
+    return .ret [.ptr l.block 0]
+  if op == .retireEmpty || op == .adoptSystem || op == .releaseSystem then return .ret []
+  if op == .reserveSystem then
+    let [size, align] := args | stuck "invalid System allocation"
+    let n ← asNat (← read P size)
+    let a ← asNat (← read P align)
+    if a == 0 || a &&& (a - 1) != 0 then stuck "invalid System alignment"
+    let al := max a (P.usize / 8)
+    let rounded := (n + al - 1) / al * al
+    -- Option has a tag and one payload cell after erasure.
+    if n == 0 || rounded >= 2 ^ (P.usize - 1) || n > 8 * 2 ^ 20 then
+      return .ret [.tag 1, .empty]
+    let l ← alloc (List.replicate n .empty)
+    modify fun h => { h with machine := (l.block, a) :: h.machine }
+    return .ret [.tag 0, .ptr l.block 0]
+  if op == .returnSystem then
+    let p :: _ := args | stuck "invalid System deallocation"
+    let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
+    return .ret []
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
     pure ⟨blk, off⟩
+  if op == .ptrCast then
+    let [p] := args | stuck "a pointer cast with the wrong arguments"
+    let l ← ptrAt p
+    return .ret [.ptr l.block l.off]
   -- The layout of `T` (`mach.value`): the machine's own, whatever the
   -- cells of a value are.
   if op matches .sizeOf | .alignOf then
@@ -615,6 +645,11 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let one := one ++ List.replicate (size - one.length) .empty
     writeCells ld ((List.range n).flatMap fun _ => one)
     pure (.ret [])
+  | .offset, [p, _, i] => do
+    let l ← ptrAt p
+    let n ← asNat (← read P i)
+    let size ← machineRange P T l (n + 1) (access := false)
+    pure (.ret [.ptr l.block (l.off + n * size)])
   | .via, [p, _] | .viaMut, [p, _] => do
     let l ← ptrAt p
     let _ ← machineRange P T l 1

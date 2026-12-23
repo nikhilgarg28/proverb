@@ -217,6 +217,10 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
+    /// A logical constant (`const.logical`): a logic fn with no
+    /// parameters whose value logical code sees through, as a constant's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub constant: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -284,6 +288,9 @@ pub struct FieldDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
+    /// A checked, public empty constructor for missing contract entries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
     pub type_params: Vec<TyParam>,
@@ -421,6 +428,12 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// What meets each supertrait with logical members of the implemented
+    /// trait at this implementation's type and arguments, by the
+    /// supertrait's path: the witness of an interface that takes its
+    /// dictionary takes it too (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_impls: Vec<(PathId, ImplRef)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -521,6 +534,8 @@ pub enum LogicOp {
     Complement,
     /// The logical Nat shared by usize::BITS and isize::BITS (ops.by.prop).
     PointerWidth,
+    /// The mathematical value of a bounded integer or the bits of a float snapshot.
+    SnapshotValue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1025,6 +1040,14 @@ pub enum ExprKind {
     /// `_` where a proof is expected: the proof is found later (the
     /// kernel fills it). Its type is the proof type expected.
     Hole,
+    /// In an index of a type inside a tuple type with no names of its
+    /// own, as a call's result (`types.tuple.dependent`): component
+    /// `index` of the tuple type `depth` tuple types out from the innermost
+    /// one around it.
+    Component {
+        depth: u32,
+        index: u32,
+    },
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {

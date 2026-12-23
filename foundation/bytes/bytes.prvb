@@ -1,0 +1,243 @@
+// Layer 0 of the machine model (RFC 0082, `mach.model`): the processor's
+// memory and nothing more. Blocks of raw bytes and the operations on byte
+// ranges. It knows no types, no ghost records, no Corps and no
+// permissions; those are layer 1, typed memory, whose every operation is
+// one of these. Sequential: one thread, no atomics. It mirrors the Lean
+// model's `Machine/Bytes.lean`, as definitions with their laws proved here.
+
+use foundation::logical::{Nat, List, len, get};
+use foundation::marker::{Logical, Copy};
+use foundation::option::Option;
+
+// An address: a block and a byte offset (`mem.model`).
+#[derive(Logical, Copy)]
+pub struct Addr { pub blk: Nat, pub off: Nat }
+
+// What one byte of memory holds. A byte that holds part of a pointer
+// remembers the address it came from and which of its bytes it is: that is
+// provenance, which LLVM's bytes carry too, not a type.
+#[derive(Logical, Copy)]
+pub enum AByte {
+    Uninit,
+    Data(u8),
+    Ptr(Addr, Nat),
+}
+
+// Different numbers decide unequal.
+pub logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
+    prove!(decide!(i === j) === false) by { if decide!(i === j) { unreachable(_) } else { _ } }
+}
+
+// `f` with `i` mapped to `v`.
+pub logic fn upd<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> Nat -> T {
+    |j: Nat| if decide!(i === j) { v } else { f(j) }
+}
+
+pub logic fn upd_same<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> @(upd(f, i, v)(i) === v) {
+    rewrite upd(f, i, v) => unfold!(upd(f, i, v)) by prove!(upd(f, i, v) === unfold!(upd(f, i, v)));
+    rewrite (unfold!(upd(f, i, v)))(i) => if decide!(i === i) { v } else { f(i) }
+        by prove!((unfold!(upd(f, i, v)))(i) === if decide!(i === i) { v } else { f(i) });
+    rewrite decide!(i === i) => true by prove!(decide!(i === i) === true);
+    _
+}
+
+pub logic fn upd_other<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T, j: Nat, d: @(i !== j))
+    -> @(upd(f, i, v)(j) === f(j))
+{
+    rewrite upd(f, i, v) => unfold!(upd(f, i, v)) by prove!(upd(f, i, v) === unfold!(upd(f, i, v)));
+    rewrite (unfold!(upd(f, i, v)))(j) => if decide!(i === j) { v } else { f(j) }
+        by prove!((unfold!(upd(f, i, v)))(j) === if decide!(i === j) { v } else { f(j) });
+    rewrite decide!(i === j) => false by ne_decide(i, j, d);
+    _
+}
+
+// A block: its size and alignment in bytes, whether it is live, and its
+// bytes. Bytes past the size are never read.
+#[derive(Logical, Copy)]
+pub struct Block { pub size: Nat, pub align: Nat, pub live: bool, pub bytes: Nat -> AByte }
+
+// The `n` bytes of `f` from `off`.
+#[decreases(n)]
+pub logic fn read_from(f: Nat -> AByte, off: Nat, n: Nat) -> List<AByte> {
+    if decide!(n === 0) { List::Nil } else { List::Cons(f(off), read_from(f, off + 1, n - 1)) }
+}
+
+// `f` with `bs` written from `off`.
+pub logic fn write_at(f: Nat -> AByte, off: Nat, bs: List<AByte>) -> Nat -> AByte {
+    |k: Nat| if decide!(off <= k) {
+        if decide!(k < off + len(bs)) { get(bs, k - off) } else { f(k) }
+    } else { f(k) }
+}
+
+// `n` bytes at `off`, aligned to `al`, lie inside the block.
+pub logic fn fits(b: Block, off: Nat, n: Nat, al: Nat) -> bool {
+    decide!(off + n <= b.size && off % al === 0 && b.align % al === 0)
+}
+
+// The machine's memory: every block ever born, by number, and the number
+// the next one gets.
+#[derive(Logical, Copy)]
+pub struct Mem { pub blocks: Nat -> Option<Block>, pub next: Nat }
+
+// Block `i`, if it is born and not retired.
+pub logic fn live(m: Mem, i: Nat) -> Option<Block> {
+    match (m.blocks)(i) {
+        Option::Some(b) => if b.live { Option::Some(b) } else { Option::None },
+        Option::None => Option::None,
+    }
+}
+
+// `m` with block `i` replaced by `b`.
+pub logic fn set(m: Mem, i: Nat, b: Block) -> Mem {
+    Mem { blocks: upd(m.blocks, i, Option::Some(b)), next: m.next }
+}
+
+// `m` with `b` born as the next block.
+pub logic fn grow(m: Mem, b: Block) -> Mem {
+    Mem { blocks: upd(m.blocks, m.next, Option::Some(b)), next: m.next + 1 }
+}
+
+// What `set` makes of the blocks.
+pub logic fn set_blocks(m: Mem, i: Nat, b: Block) -> @(set(m, i, b).blocks === upd(m.blocks, i, Option::Some(b))) {
+    rewrite set(m, i, b) => unfold!(set(m, i, b)) by prove!(set(m, i, b) === unfold!(set(m, i, b)));
+    _
+}
+
+// A live block is live.
+pub logic fn live_some(m: Mem, i: Nat, b: Block, e: @((m.blocks)(i) === Option::Some(b)), l: @(b.live === true))
+    -> @(live(m, i) === Option::Some(b))
+{
+    rewrite live(m, i) => unfold!(live(m, i)) by prove!(live(m, i) === unfold!(live(m, i)));
+    rewrite (m.blocks)(i) => Option::Some(b) by e;
+    let r = prove!((match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) === if b.live { Option::Some(b) } else { Option::None });
+    rewrite (match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) => if b.live { Option::Some(b) } else { Option::None } by r;
+    rewrite b.live => true by l;
+    _
+}
+
+// Replacing block `i` with a live block makes it that block.
+pub logic fn set_same(m: Mem, i: Nat, b: Block, l: @(b.live === true))
+    -> @(live(set(m, i, b), i) === Option::Some(b))
+{
+    rewrite live(set(m, i, b), i) => unfold!(live(set(m, i, b), i))
+        by prove!(live(set(m, i, b), i) === unfold!(live(set(m, i, b), i)));
+    rewrite set(m, i, b).blocks => upd(m.blocks, i, Option::Some(b)) by set_blocks(m, i, b);
+    rewrite upd(m.blocks, i, Option::Some(b))(i) => Option::Some(b) by upd_same(m.blocks, i, Option::Some(b));
+    let r = prove!((match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) === if b.live { Option::Some(b) } else { Option::None });
+    rewrite (match Option::Some(b) {
+        Option::Some(c) => if c.live { Option::Some(c) } else { Option::None },
+        Option::None => Option::None,
+    }) => if b.live { Option::Some(b) } else { Option::None } by r;
+    rewrite b.live => true by l;
+    _
+}
+
+// Replacing block `i` changes no other block.
+pub logic fn set_other(m: Mem, i: Nat, j: Nat, b: Block, d: @(i !== j))
+    -> @(live(set(m, i, b), j) === live(m, j))
+{
+    rewrite live(set(m, i, b), j) => unfold!(live(set(m, i, b), j))
+        by prove!(live(set(m, i, b), j) === unfold!(live(set(m, i, b), j)));
+    rewrite live(m, j) => unfold!(live(m, j)) by prove!(live(m, j) === unfold!(live(m, j)));
+    rewrite set(m, i, b).blocks => upd(m.blocks, i, Option::Some(b)) by set_blocks(m, i, b);
+    rewrite upd(m.blocks, i, Option::Some(b))(j) => (m.blocks)(j) by upd_other(m.blocks, i, Option::Some(b), j, d);
+    _
+}
+
+// The bytes of a block just born: all uninitialized.
+pub logic fn fresh_bytes() -> Nat -> AByte { |_k: Nat| AByte::Uninit }
+
+// The machine's operations. Reads and writes name the alignment the
+// access needs, as a number.
+#[derive(Logical, Copy)]
+pub enum Op {
+    Read(Addr, Nat, Nat),
+    Write(Addr, List<AByte>, Nat),
+    Copy(Addr, Addr, Nat),
+    WriteBytes(Addr, Nat, u8),
+    // effects of the environment
+    Birth(Nat, Nat),
+    Retire(Nat),
+}
+
+#[derive(Logical, Copy)]
+pub enum Reply {
+    Unit,
+    Bytes(List<AByte>),
+    Born(Nat),
+}
+
+// `n` copies of `x`.
+#[decreases(n)]
+pub logic fn replicate(x: AByte, n: Nat) -> List<AByte> {
+    if decide!(n === 0) { List::Nil } else { List::Cons(x, replicate(x, n - 1)) }
+}
+
+// The ranges `[a, a + n)` and `[b, b + n)` do not overlap.
+pub logic fn apart(a: Addr, b: Addr, n: Nat) -> bool {
+    decide!(a.blk !== b.blk || a.off + n <= b.off || b.off + n <= a.off)
+}
+
+// `m` with block `i`'s bytes replaced by `f`.
+pub logic fn with_bytes(m: Mem, i: Nat, b: Block, f: Nat -> AByte) -> Mem {
+    set(m, i, Block { size: b.size, align: b.align, live: b.live, bytes: f })
+}
+
+// One step of the machine: its reply and the memory after it, or `None`
+// where the operation faults: on a dead or unborn block, out of bounds,
+// misaligned, or, for `copy`, overlapping. The environment may also refuse
+// a birth (the allocator returns null); that leaves memory as it is and is
+// not a step of the machine.
+pub logic fn step(m: Mem, op: Op) -> Option<(Reply, Mem)> {
+    match op {
+        Op::Read(a, n, al) => match live(m, a.blk) {
+            Option::Some(b) => if fits(b, a.off, n, al) {
+                Option::Some((Reply::Bytes(read_from(b.bytes, a.off, n)), m))
+            } else { Option::None },
+            Option::None => Option::None,
+        },
+        Op::Write(a, bs, al) => match live(m, a.blk) {
+            Option::Some(b) => if fits(b, a.off, len(bs), al) {
+                Option::Some((Reply::Unit, with_bytes(m, a.blk, b, write_at(b.bytes, a.off, bs))))
+            } else { Option::None },
+            Option::None => Option::None,
+        },
+        Op::Copy(src, dst, n) => match live(m, src.blk) {
+            Option::Some(bs) => match live(m, dst.blk) {
+                Option::Some(bd) => if decide!(src.off + n <= bs.size && dst.off + n <= bd.size) {
+                    if apart(src, dst, n) {
+                        Option::Some((Reply::Unit,
+                            with_bytes(m, dst.blk, bd, write_at(bd.bytes, dst.off, read_from(bs.bytes, src.off, n)))))
+                    } else { Option::None }
+                } else { Option::None },
+                Option::None => Option::None,
+            },
+            Option::None => Option::None,
+        },
+        Op::WriteBytes(dst, n, byte) => match live(m, dst.blk) {
+            Option::Some(bd) => if decide!(dst.off + n <= bd.size) {
+                Option::Some((Reply::Unit,
+                    with_bytes(m, dst.blk, bd, write_at(bd.bytes, dst.off, replicate(AByte::Data(byte), n)))))
+            } else { Option::None },
+            Option::None => Option::None,
+        },
+        Op::Birth(n, al) => if decide!(0 < al) {
+            Option::Some((Reply::Born(m.next),
+                grow(m, Block { size: n, align: al, live: true, bytes: fresh_bytes() })))
+        } else { Option::None },
+        Op::Retire(i) => match live(m, i) {
+            Option::Some(b) => Option::Some((Reply::Unit,
+                set(m, i, Block { size: b.size, align: b.align, live: false, bytes: b.bytes }))),
+            Option::None => Option::None,
+        },
+    }
+}

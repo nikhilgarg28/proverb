@@ -288,6 +288,7 @@ instance (priority := high) : ToJson TraitDecl where
     | .obj kvs =>
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
+      let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
     | j => j
 
@@ -296,6 +297,7 @@ instance (priority := high) : FromJson TraitDecl where
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
+      let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
       instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
     | _ => instFromJsonTraitDecl.fromJson? j

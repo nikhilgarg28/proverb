@@ -1212,6 +1212,21 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::T
     Some(case)
 }
 
+/// What the variable `x` is defined as, where its definition is a path:
+/// a variable or a field of one, as a pattern's binders are.
+fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: &str) -> Option<c::TmTree> {
+    let (_, a) = l.iter().rev().find(|(y, _)| y == x)?;
+    let c::LogicalTy::Defined { value, .. } = a else {
+        return None;
+    };
+    let v = c::tree::tree(st, *value);
+    let mut p = &v;
+    while let c::TmTree::Field { t, .. } = p {
+        p = t;
+    }
+    matches!(p, c::TmTree::Var { .. }).then_some(v)
+}
+
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
 fn recursive(ind: &Inductive, j: usize) -> bool {
     let mut ty = &ind.ctors[j].r#type;
@@ -1255,13 +1270,22 @@ fn normal(
                 _ => t.clone(),
             };
         }
+        // A variable defined as another one, as a captured local is, is
+        // that one: the kernel reads it so (zeta), and facts about either
+        // name one atom.
+        c::TmTree::Var { x } => {
+            return match alias(st, l, x) {
+                Some(y) => normal(k, st, l, &y),
+                None => t.clone(),
+            };
+        }
         _ => return t.clone(),
     };
     // ops.by.prop allows pow2 at a numeral, including the public std
     // wrapper. Its name only selects a candidate. Require conversion in
     // this context, without opening arbitrary client definitions.
     if let c::TmTree::App { f, a } = &t
-        && matches!(&**f, c::TmTree::Const { name, levels } if name == "std::logical::pow2" && levels.is_empty())
+        && matches!(&**f, c::TmTree::Const { name, levels } if name == "foundation::logical::pow2" && levels.is_empty())
         && let Some(e) = numeral(a).and_then(|e| u32::try_from(e).ok())
         && u64::from(e) <= BITS
     {
@@ -1308,6 +1332,18 @@ fn nat_facts(
             .or_else(|| super::search::reduce_head(k, st, l, a))
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
+    }
+    // A defined `Nat` variable itself (`core.ctx`), `x := v`: `v` as
+    // written, which is an atom of its own with its own facts.
+    if let c::TmTree::Var { x } = a
+        && let Some(c::LogicalTy::Defined { value, .. }) = c::kernel::lookup(l, x.as_str())
+    {
+        eq_facts(
+            a.clone(),
+            c::tree::tree(st, *value),
+            refl_nat(a.clone()),
+            taken,
+        );
     }
     // A field of a defined variable's model (`core.ctx`), `rec .. x` with
     // `x := v`: the field of `v`, as the kernel reduces it, when that is a

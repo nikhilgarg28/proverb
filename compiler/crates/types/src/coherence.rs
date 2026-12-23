@@ -4,7 +4,7 @@
 use crate::{
     codes,
     items::{GenericKind, ImplSig, Reader, Sigs},
-    ty::{FastMap, Kind, Store, Ty},
+    ty::{FastMap, IntTy, Kind, Std, Store, Ty},
 };
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::Diagnostic;
@@ -12,37 +12,60 @@ use proverb_syntax::Diagnostic;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Pattern {
     Var(usize),
-    Node(String, Vec<Pattern>),
+    Node(Head, Vec<Pattern>),
+}
+
+/// A pattern's outer constructor: equal heads, the same constructor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Head {
+    Int(IntTy),
+    Float(u8),
+    Bool,
+    Char,
+    Str,
+    Never,
+    Tuple,
+    Array(u64),
+    Slice,
+    Nat,
+    LogicInt,
+    Prop,
+    Proof,
+    Arrow,
+    FnPtr(bool),
+    Lent(bool),
+    Std(Std),
+    StructuralModel,
+    Adt(ItemId),
+    /// a type parameter of the actual receiver, which is no other type
+    Abstract(usize),
 }
 
 fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
     let (name, parts) = match i.kind(t) {
         Kind::Param(n) => return Some(Pattern::Var(n as usize)),
-        Kind::Int(n) => (n.name().to_string(), vec![]),
-        Kind::Float(n) => (format!("f{n}"), vec![]),
-        Kind::Bool => ("bool".into(), vec![]),
-        Kind::Char => ("char".into(), vec![]),
-        Kind::Str => ("str".into(), vec![]),
-        Kind::Never => ("!".into(), vec![]),
-        Kind::Tuple(l) => ("tuple".into(), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
-        Kind::Array(t, Some(n)) => (format!("array:{n}"), vec![t]),
-        Kind::Slice(t) => ("slice".into(), vec![t]),
-        Kind::Nat => ("Nat".into(), vec![]),
-        Kind::LogicInt => ("Int".into(), vec![]),
-        Kind::Prop => ("Prop".into(), vec![]),
-        Kind::Proof => ("@".into(), vec![]),
-        Kind::Arrow(a, b) => ("arrow".into(), vec![a, b]),
+        Kind::Int(n) => (Head::Int(n), vec![]),
+        Kind::Float(n) => (Head::Float(n), vec![]),
+        Kind::Bool => (Head::Bool, vec![]),
+        Kind::Char => (Head::Char, vec![]),
+        Kind::Str => (Head::Str, vec![]),
+        Kind::Never => (Head::Never, vec![]),
+        Kind::Tuple(l) => (Head::Tuple, (0..i.len(l)).map(|n| i.at(l, n)).collect()),
+        Kind::Array(t, Some(n)) => (Head::Array(n), vec![t]),
+        Kind::Slice(t) => (Head::Slice, vec![t]),
+        Kind::Nat => (Head::Nat, vec![]),
+        Kind::LogicInt => (Head::LogicInt, vec![]),
+        Kind::Prop => (Head::Prop, vec![]),
+        Kind::Proof => (Head::Proof, vec![]),
+        Kind::Arrow(a, b) => (Head::Arrow, vec![a, b]),
         Kind::FnPtr(l, r, ext) => (
-            format!("fn:{ext}"),
+            Head::FnPtr(ext),
             (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
         ),
-        Kind::Lent(t, m) => (format!("lent:{m}"), vec![t]),
-        Kind::Std(s, l) => (
-            format!("std:{s:?}"),
-            (0..i.len(l)).map(|n| i.at(l, n)).collect(),
-        ),
+        Kind::Lent(t, m) => (Head::Lent(m), vec![t]),
+        Kind::Std(s, l) => (Head::Std(s), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
-            ("structural model".into(), vec![i.at(l, 0)])
+            (Head::StructuralModel, vec![i.at(l, 0)])
         }
         Kind::Adt(id, l) => {
             let a = sigs.adts.get(&id)?;
@@ -53,7 +76,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
                 return None;
             }
             (
-                format!("adt:{}", id.0),
+                Head::Adt(id),
                 a.generics
                     .iter()
                     .zip(&args)
@@ -75,9 +98,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
 fn scoped(p: &Pattern, side: usize) -> Pattern {
     match p {
         Pattern::Var(n) => Pattern::Var(n * 2 + side),
-        Pattern::Node(k, args) => {
-            Pattern::Node(k.clone(), args.iter().map(|p| scoped(p, side)).collect())
-        }
+        Pattern::Node(k, args) => Pattern::Node(*k, args.iter().map(|p| scoped(p, side)).collect()),
     }
 }
 fn resolved<'a>(mut p: &'a Pattern, bindings: &'a FastMap<usize, Pattern>) -> &'a Pattern {
@@ -137,15 +158,52 @@ fn overlap(a: &[Pattern], b: &[Pattern]) -> bool {
     true
 }
 
+fn rigid(p: Pattern) -> Pattern {
+    match p {
+        Pattern::Var(n) => Pattern::Node(Head::Abstract(n), vec![]),
+        Pattern::Node(k, xs) => Pattern::Node(k, xs.into_iter().map(rigid).collect()),
+    }
+}
+
+/// Match a qualified trait application's ordinary arguments as one
+/// system of equations, so repeated head variables stay linked. The
+/// actual side is rigid and shared by all candidates. If either side
+/// cannot be represented, keep the candidate for full selection.
+pub(crate) fn candidate_count(
+    sigs: &Sigs,
+    store: &impl Store,
+    interface: ItemId,
+    actual: impl Iterator<Item = Ty>,
+) -> usize {
+    let actual = actual
+        .map(|t| pattern(sigs, store, t).map(rigid))
+        .collect::<Option<Vec<_>>>();
+    sigs.impls_of_trait
+        .get(&interface)
+        .into_iter()
+        .flatten()
+        .filter(|id| {
+            let imp = &sigs.impls[id.0 as usize];
+            let Some(args) = &imp.interface_args else {
+                return false;
+            };
+            let Some(actual) = &actual else {
+                return true;
+            };
+            let head = std::iter::once(imp.self_ty)
+                .chain(args.iter().copied())
+                .map(|t| pattern(sigs, store, t))
+                .collect::<Option<Vec<_>>>();
+            head.is_none_or(|head| overlap(&head, actual))
+        })
+        // Selection only distinguishes none, unique and ambiguous.
+        .take(2)
+        .count()
+}
+
 /// Filter only provably incompatible ordinary receiver shapes. This does
 /// not establish the implementation's bounds or logical index obligations.
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
-    fn rigid(p: Pattern) -> Pattern {
-        match p {
-            Pattern::Var(n) => Pattern::Node(format!("abstract:{n}"), vec![]),
-            Pattern::Node(k, xs) => Pattern::Node(k, xs.into_iter().map(rigid).collect()),
-        }
-    }
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
         _ => true,
@@ -184,7 +242,20 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;
+    // `ModelOf<S<..>>` is `S`'s model, so it is local where `S` is
+    // (RFC 0072 impls on structural models)
+    let model = world.lang_item("model");
+    let unwrap_model = |ty: Ty| match sigs.interner.global_kind(ty) {
+        Kind::Associated(t, _, args) if Some(t) == model => sigs
+            .interner
+            .global_list(args)
+            .first()
+            .copied()
+            .unwrap_or(ty),
+        _ => ty,
+    };
     for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
+        let ty = unwrap_model(ty);
         match sigs.interner.global_kind(ty) {
             Kind::Adt(id, _) if world.module(world.item(id).module).package == owning_crate => {
                 local = Some(&world.item(id).name);
@@ -228,7 +299,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     #[derive(Default)]
     struct Group {
         heads: Vec<(usize, Vec<Pattern>)>,
-        roots: FastMap<String, Vec<usize>>,
+        roots: FastMap<Head, Vec<usize>>,
         generic: Vec<usize>,
     }
     let mut groups: FastMap<ItemId, Group> = FastMap::default();
@@ -334,7 +405,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
         let at = group.heads.len();
         match &parts[0] {
-            Pattern::Node(root, _) => group.roots.entry(root.clone()).or_default().push(at),
+            Pattern::Node(root, _) => group.roots.entry(*root).or_default().push(at),
             Pattern::Var(_) => group.generic.push(at),
         }
         group.heads.push((index, parts));
@@ -345,20 +416,20 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn n(k: &str, args: Vec<Pattern>) -> Pattern {
-        Pattern::Node(k.into(), args)
+    fn n(k: Head, args: Vec<Pattern>) -> Pattern {
+        Pattern::Node(k, args)
     }
     #[test]
     fn independent_scopes_repetitions_and_occurs_check() {
         let x = Pattern::Var(0);
-        let u = n("u32", vec![]);
-        let b = n("bool", vec![]);
+        let u = n(Head::Int(IntTy::U32), vec![]);
+        let b = n(Head::Bool, vec![]);
         assert!(overlap(&[x.clone(), u.clone()], &[b.clone(), x.clone()]));
         assert!(!overlap(&[x.clone(), x.clone()], &[u.clone(), b]));
         assert!(overlap(&[x.clone(), x.clone()], &[u.clone(), u]));
         assert!(!overlap(
-            &[x.clone(), n("Wrap", vec![x.clone()])],
-            &[n("Wrap", vec![x.clone()]), x]
+            &[x.clone(), n(Head::Slice, vec![x.clone()])],
+            &[n(Head::Slice, vec![x.clone()]), x]
         ));
     }
 }

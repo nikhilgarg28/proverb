@@ -1,0 +1,185 @@
+// `Option`: a value, or none (`types.class.discard.param`), in
+// `foundation` (RFC 0085); `std::option` re-exports it. Its order impls
+// stay in `std`, which declares the orders.
+
+use foundation::cmp::{PartialEq, Eq};
+use foundation::logical::{False, ModelOf, PartialEquiv, Equiv};
+
+#[attr(Lang { item: "option" })]
+pub enum Option<T: ?Discard> {
+    Some(T),
+    None,
+}
+
+impl<T: ?Discard> Option<T> {
+    pub fn is_some(&self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Some(_) => true,
+                        None => false,
+                    }
+            ),
+        )
+    {
+        match &self {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub fn is_none(&self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> match self {
+                        Some(_) => false,
+                        None => true,
+                    }
+            ),
+        )
+    {
+        match &self {
+            Some(_) => false,
+            None => true,
+        }
+    }
+
+    // proved: the precondition is about the shape of the value (`ops.split`)
+    pub fn unwrap(self) -> (x: T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(x))) {
+        match self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
+    }
+
+    // the value inside, as a place
+    pub fn get(&self) -> (r: &T) needs(@(matches!(self, Some(_)))) gives(@(self === Some(r))) {
+        match &self {
+            Some(x) => x,
+            None => unreachable(_),
+        }
+    }
+}
+
+impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            None => match b {
+                None => true === true,
+                Some(_) => False,
+            },
+            Some(x) => match b {
+                None => False,
+                Some(y) => x == y,
+            },
+        }
+    }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        match a {
+            None => match b {
+                None => {
+                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                    _
+                },
+                Some(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(b == a) = unreachable(h);
+                    g
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(b == a) = unreachable(h);
+                    g
+                },
+                Some(y) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                    let f: @(x == y) = h;
+                    <ModelOf<T> as PartialEquiv>::symm(x, y, f)
+                },
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        match a {
+            None => match b {
+                None => match c {
+                    None => {
+                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                        _
+                    },
+                    Some(_) => {
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        let g: @(a == c) = unreachable(h2);
+                        g
+                    },
+                },
+                Some(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a == c) = unreachable(h1);
+                    g
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a == c) = unreachable(h1);
+                    g
+                },
+                Some(y) => match c {
+                    None => {
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        let g: @(a == c) = unreachable(h2);
+                        g
+                    },
+                    Some(z) => {
+                        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                        let f1: @(x == y) = h1;
+                        let f2: @(y == z) = h2;
+                        <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2)
+                    },
+                },
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            None => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
+                _
+            }
+            Some(x) => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
+                <ModelOf<T> as Equiv>::refl(x)
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        match &self {
+            None => match &other {
+                None => true,
+                Some(_) => false,
+            },
+            Some(a) => match &other {
+                None => false,
+                Some(b) => a == b,
+            },
+        }
+    }
+}
+
+impl<T: ?Discard + Eq> Eq for Option<T> {}

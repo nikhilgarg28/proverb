@@ -4,7 +4,7 @@ the stakes of a Corp combine, and joins over finite lists.
 -/
 namespace Proverb.Machine
 
-class Charter (R : Type) where
+class Charter (R : Type _) where
   join : R → R → R
   valid : R → Prop
   empty : R
@@ -15,7 +15,7 @@ class Charter (R : Type) where
   valid_empty : valid empty
 
 namespace Charter
-variable {R : Type} [Charter R]
+variable {R : Type _} [Charter R]
 
 instance : Std.Associative (α := R) join := ⟨assoc⟩
 instance : Std.Commutative (α := R) join := ⟨comm⟩
@@ -33,14 +33,14 @@ theorem valid_right (a b : R) (h : valid (join a b)) : valid b :=
   valid_part b a (by rw [comm]; exact h)
 
 /-- The join of `g a` over a list. -/
-def big {α : Type} (l : List α) (g : α → R) : R :=
+def big {α : Type _} (l : List α) (g : α → R) : R :=
   l.foldr (fun a acc => join (g a) acc) empty
 
-@[simp] theorem big_nil {α : Type} (g : α → R) : big [] g = (empty : R) := rfl
-@[simp] theorem big_cons {α : Type} (a : α) (l : List α) (g : α → R) :
+@[simp] theorem big_nil {α : Type _} (g : α → R) : big [] g = (empty : R) := rfl
+@[simp] theorem big_cons {α : Type _} (a : α) (l : List α) (g : α → R) :
     big (a :: l) g = join (g a) (big l g) := rfl
 
-theorem big_congr {α : Type} (l : List α) (g g' : α → R) (h : ∀ a ∈ l, g a = g' a) :
+theorem big_congr {α : Type _} (l : List α) (g g' : α → R) (h : ∀ a ∈ l, g a = g' a) :
     big l g = big l g' := by
   induction l with
   | nil => rfl
@@ -48,25 +48,25 @@ theorem big_congr {α : Type} (l : List α) (g g' : α → R) (h : ∀ a ∈ l, 
     simp only [big_cons]
     rw [h a (by simp), ih (fun b hb => h b (by simp [hb]))]
 
-theorem big_empty {α : Type} (l : List α) : big l (fun _ => (empty : R)) = empty := by
+theorem big_empty {α : Type _} (l : List α) : big l (fun _ => (empty : R)) = empty := by
   induction l with
   | nil => rfl
   | cons a l ih => simp only [big_cons]; rw [ih, unit]
 
-theorem big_join {α : Type} (l : List α) (A B : α → R) :
+theorem big_join {α : Type _} (l : List α) (A B : α → R) :
     big l (fun a => join (A a) (B a)) = join (big l A) (big l B) := by
   induction l with
   | nil => exact (unit _).symm
   | cons a l ih => simp only [big_cons]; rw [ih, interchange]
 
-theorem big_append {α : Type} (l l' : List α) (g : α → R) :
+theorem big_append {α : Type _} (l l' : List α) (g : α → R) :
     big (l ++ l') g = join (big l g) (big l' g) := by
   induction l with
   | nil => exact (unit_left _).symm
   | cons a l ih => simp only [List.cons_append, big_cons, ih, assoc]
 
 /-- Pull one member out of a join over a duplicate-free list. -/
-theorem big_erase {α : Type} [DecidableEq α] (l : List α) (g : α → R) (a : α)
+theorem big_erase {α : Type _} [DecidableEq α] (l : List α) (g : α → R) (a : α)
     (ha : a ∈ l) (nd : l.Nodup) : big l g = join (g a) (big (l.erase a) g) := by
   induction l with
   | nil => simp at ha
@@ -82,7 +82,7 @@ theorem big_erase {α : Type} [DecidableEq α] (l : List α) (g : α → R) (a :
       rw [ih ha' nd', left_comm]
 
 /-- Changing one member of a duplicate-free list changes the join by it. -/
-theorem big_swap {α : Type} [DecidableEq α] (l : List α) (g g' : α → R) (a : α)
+theorem big_swap {α : Type _} [DecidableEq α] (l : List α) (g g' : α → R) (a : α)
     (ha : a ∈ l) (nd : l.Nodup) (same : ∀ b, b ≠ a → g' b = g b) :
     join (big l g') (g a) = join (big l g) (g' a) := by
   rw [big_erase l g' a ha nd, big_erase l g a ha nd]
@@ -95,7 +95,7 @@ theorem big_swap {α : Type} [DecidableEq α] (l : List α) (g g' : α → R) (a
   rw [this, comm (g' a), assoc, comm (g' a), ← assoc, comm (big _ g) (g a)]
 
 /-- A join splits along any test. -/
-theorem big_split {α : Type} (l : List α) (p : α → Bool) (g : α → R) :
+theorem big_split {α : Type _} (l : List α) (p : α → Bool) (g : α → R) :
     big l g = join (big (l.filter p) g) (big (l.filter (fun a => !p a)) g) := by
   induction l with
   | nil => exact (unit _).symm
@@ -109,7 +109,7 @@ theorem big_split {α : Type} (l : List α) (p : α → Bool) (g : α → R) :
       rw [ih, assoc]
 
 /-- Members where `g` is empty can be left out. -/
-theorem big_filter_empty {α : Type} (l : List α) (p : α → Bool) (g : α → R)
+theorem big_filter_empty {α : Type _} (l : List α) (p : α → Bool) (g : α → R)
     (h : ∀ a ∈ l, p a = false → g a = empty) : big (l.filter p) g = big l g := by
   rw [big_split l p g]
   have : big (l.filter (fun a => !p a)) g = empty := by
@@ -122,7 +122,7 @@ theorem big_filter_empty {α : Type} (l : List α) (p : α → Bool) (g : α →
 end Charter
 
 /-- What a holder holds in every Corp: one stake per Corp tag. -/
-instance piCharter {S : Nat → Type} [inst : ∀ t, Charter (S t)] : Charter ((t : Nat) → S t) where
+instance piCharter {S : Nat → Type _} [inst : ∀ t, Charter (S t)] : Charter ((t : Nat) → S t) where
   join x y := fun t => Charter.join (x t) (y t)
   valid x := ∀ t, Charter.valid (x t)
   empty := fun _ => Charter.empty

@@ -1164,8 +1164,8 @@ pub enum OpMode {
 /// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
 ///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
 ///
-/// The core checks the runtime shape only; the contract is `foundation`'s
-/// declaration's, which the Lean machine model justifies.
+/// Core checks the runtime shape. In a program with the foundation place
+/// traits it also checks the indexed via contracts and implementation laws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MemOp {
@@ -1175,12 +1175,20 @@ pub enum MemOp {
     Copy,
     Move,
     WriteBytes,
+    Offset,
+    PtrCast,
     Via,
     ViaMut,
     /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
     /// constants of the target, opaque to proofs (D167).
     SizeOf,
     AlignOf,
+    BirthEmpty,
+    RetireEmpty,
+    ReserveSystem,
+    AdoptSystem,
+    ReleaseSystem,
+    ReturnSystem,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1411,6 +1419,12 @@ pub struct TraitDecl {
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
     pub supers: Vec<Bound>,
+    /// The supertraits whose dictionaries its interface takes after its
+    /// associated types, over `Self` and the trait's parameters, each after
+    /// the supertraits it lists itself: a logical member's type may name a
+    /// supertrait's members through them (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub super_dicts: Vec<Bound>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
@@ -1492,7 +1506,7 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[serde(rename_all = "camelCase")]
 pub struct Program {
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
@@ -1877,9 +1891,12 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+pub mod place_frame;
+pub mod place_laws;
 pub mod print;
 pub mod terms;
 pub mod tree;
+pub mod typeid;
 
 #[cfg(test)]
 mod tests;

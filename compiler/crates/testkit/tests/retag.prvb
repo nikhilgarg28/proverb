@@ -1,0 +1,20 @@
+use foundation::mem::{Loc, FULL, layout_size, layout_align};
+use std::mem::representation::{Encode, Decode};
+use std::heap::{convert_at, Grant, Slot};
+
+fn retag<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, a: Loc>(
+    p: Ptr<T>, g: Grant<T, a, FULL>, old: Snap<T>
+) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
+    needs(
+        @(p.loc() === a),
+        @(g.slot === Slot::Init(old)),
+        @(U::accepts(T::encoded(old))),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+    )
+    gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)))
+{
+    convert_at<R, T, U>(a, g, p, old)
+}
+
+fn main() {}

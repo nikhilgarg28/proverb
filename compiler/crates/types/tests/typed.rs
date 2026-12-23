@@ -274,3 +274,31 @@ fn a_mixed_return_keeps_each_proof_on_its_own_component() {
         assert!(seen);
     }
 }
+
+#[test]
+fn logic_record_shorthand_preserves_the_proof_binder() {
+    let source = "use foundation::logical::Nat;
+        #[derive(Logical, Copy)]
+        struct Slot { index: Nat, live: @(index === 1) }
+        logic fn pack(index: Nat, live: @(index === 1)) -> Slot {
+            Slot { index, live }
+        }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut seen = false;
+    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+        let d = tree.unwrap();
+        if let proverb_typed::DeclKind::LogicFn(f) = &d.kind {
+            let proverb_typed::ExprKind::Struct { fields, .. } =
+                &f.body.as_ref().unwrap().tail.as_ref().unwrap().kind
+            else {
+                panic!("expected a logical record")
+            };
+            assert!(matches!(d.ty(fields[1].1.ty), proverb_typed::Ty::Proof(_)));
+            seen = true;
+        }
+    }
+    assert!(seen);
+}

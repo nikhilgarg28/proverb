@@ -49,7 +49,18 @@ structure Inductive where
   params : Nat
   type : Term
   ctors : List Ctor
-  deriving Repr, Inhabited, ToJson, FromJson
+  /-- Admitted once the program's first `after` definitions are, so that
+  its constructors may name them; absent, before every definition
+  (`core.syntax.decls`). Inductives admitted at the same point are
+  admitted in list order. -/
+  after : Option Nat := none
+  deriving Repr, Inhabited, FromJson
+
+/-- As the compiler writes it: no `after` when it is absent. -/
+instance : ToJson Inductive where
+  toJson i := Json.mkObj <|
+    [("name", toJson i.name), ("params", toJson i.params), ("type", toJson i.type),
+     ("ctors", toJson i.ctors)] ++ (i.after.map fun a => [("after", toJson a)]).getD []
 
 structure Request where
   /-- Admitted in order, before the definitions. -/
@@ -113,63 +124,128 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
   | .ok a => .ok a
   | .error _ => .error "Lean kernel rejected the declaration, term, or type"
 
-/-- The inductive types, each checked by Lean's kernel as it is added, with
-the names admission adds that may be named: the type, its constructors and
+private def tType : Term := .sort 1
+/-! ### Function extensionality (`logic.funext`)
+
+Use Lean's theorem for ordinary maps and for maps from a small index to
+semantic records. Neither instance adds a new axiom. -/
+
+private def mapExtType (u : Nat) : Term :=
+  let eq := fun ty a b => Term.app (.app (.app (.constant "Eq" [u]) ty) a) b
+  .pi tType (.pi (.sort u) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
+    (.pi (.pi (.bound 3) (eq (.bound 3) (.app (.bound 2) (.bound 0)) (.app (.bound 1) (.bound 0))))
+      (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1))))))
+
+def funextType : Term := mapExtType 1
+def semanticFunextType : Term := mapExtType 2
+
+private def addMapExt (initial : Environment) (known : List String) (name : String) (u : Nat) :
+    Except String (Environment × List String) := do
+  let ty ← expression known (mapExtType u)
+  let body := mkAppN (.const ``funext [level 1, level u])
+    #[.bvar 4, .lam `x (.bvar 4) (.bvar 4) .default, .bvar 2, .bvar 1, .bvar 0]
+  -- the binders' types, read off the admitted type
+  let rec lams : Expr → Nat → Expr → Expr
+    | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
+    | _, _, v => v
+  let value := lams ty 5 body
+  let decl := Declaration.thmDecl { name := declName name, levelParams := [], type := ty, value }
+  match initial.addDeclCore 0 0 decl none with
+  | .ok e => return (e, known ++ [name])
+  | .error _ => throw "the kernel's `funext` is not admitted"
+
+private def withExtensionality (initial : Environment) (known : List String) :
+    Except String (Environment × List String) := do
+  let (env, names) ← addMapExt initial known "funext" 1
+  addMapExt env names "semanticFunext" 2
+
+/-- What admission has added so far: the environment, the names that may
+be named, and every name added. -/
+private structure Admitting where
+  env : Environment
+  known : List String
+  taken : List String
+
+/-- One inductive type, checked by Lean's kernel as it is added, with the
+names admission adds that may be named: the type, its constructors and
 `T.rec`, but of a reserved type only the type; and every name it adds. -/
-private def admittedInductives (initial : Environment) (inductives : List Inductive)
-    (reserved : List String) : Except String (Environment × List String × List String) := do
-  let mut env := initial
-  let mut known := []
-  let mut taken := []
-  for i in inductives do
-    let names := i.name :: (i.ctors.map (·.name))
-    for n in names ++ [i.name ++ ".rec"] do
-      if taken.contains n || primitives.contains n then
-        throw s!"duplicate logical definition {n}"
-    for c in i.ctors do
-      unless c.name.startsWith (i.name ++ ".") do
-        throw s!"the constructor {c.name} is not named in {i.name}"
-    let ty ← expression known i.type
-    let known' := known ++ [i.name]
-    let ctors ← i.ctors.mapM fun c => do
-      pure { name := declName c.name, type := ← expression known' c.type : Constructor }
-    let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
-    env ← kernelError (env.addDeclCore 0 0 decl none)
-    -- a nested occurrence is an auxiliary type of the block, whose
-    -- recursor Lean's kernel names `T.rec_k`
-    let auxRecs := (List.range 64).filterMap fun k =>
-      let n := s!"{i.name}.rec_{k + 1}"
-      if (env.constants.find?' (declName n)).isSome then some n else none
-    for n in auxRecs do
-      if taken.contains n || primitives.contains n then
-        throw s!"duplicate logical definition {n}"
-    let recs := (i.name ++ ".rec") :: auxRecs
-    taken := taken ++ names ++ recs
-    known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
-  return (env, known, taken)
+private def admitInductive (s : Admitting) (reserved : List String) (i : Inductive) :
+    Except String Admitting := do
+  let mut env := s.env
+  let mut known := s.known
+  let mut taken := s.taken
+  let names := i.name :: (i.ctors.map (·.name))
+  for n in names ++ [i.name ++ ".rec"] do
+    if taken.contains n || primitives.contains n then
+      throw s!"duplicate logical definition {n}"
+  for c in i.ctors do
+    unless c.name.startsWith (i.name ++ ".") do
+      throw s!"the constructor {c.name} is not named in {i.name}"
+  let ty ← expression known i.type
+  let known' := known ++ [i.name]
+  let ctors ← i.ctors.mapM fun c => do
+    pure { name := declName c.name, type := ← expression known' c.type : Constructor }
+  let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
+  env ← kernelError (env.addDeclCore 0 0 decl none)
+  -- a nested occurrence is an auxiliary type of the block, whose
+  -- recursor Lean's kernel names `T.rec_k`
+  let auxRecs := (List.range 64).filterMap fun k =>
+    let n := s!"{i.name}.rec_{k + 1}"
+    if (env.constants.find?' (declName n)).isSome then some n else none
+  for n in auxRecs do
+    if taken.contains n || primitives.contains n then
+      throw s!"duplicate logical definition {n}"
+  let recs := (i.name ++ ".rec") :: auxRecs
+  taken := taken ++ names ++ recs
+  known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
+  return { env, known, taken }
+
+/-- The inductive types admitted just before definition `k`, or after the
+last when `k` is their number. -/
+private def inductivesAt (inductives : List Inductive) (k : Nat) : List Inductive :=
+  inductives.filter (·.after.getD 0 == k)
+
+/-- Each inductive type is admitted after no more definitions than there
+are; those admitted at the same point come in list order. -/
+private def inAdmissionOrder (inductives : List Inductive) (n : Nat) : Bool :=
+  inductives.all (·.after.getD 0 ≤ n)
+
+/-- The inductive types admitted before definition `k`, or after the last. -/
+private def admitInductivesAt (s : Admitting) (inductives : List Inductive) (reserved : List String)
+    (k : Nat) : Except String Admitting :=
+  (inductivesAt inductives k).foldlM (fun s i => admitInductive s reserved i) s
+
+/-- One definition, after those before it. -/
+private def admitDefinition (s : Admitting) (named : Bool) (d : Definition)
+    (detail : Bool := false) : Except String Admitting := do
+  if s.known.contains d.name || s.taken.contains d.name || primitives.contains d.name then
+    throw s!"duplicate logical definition {d.name}"
+  let ty ← expression s.known d.type
+  let value ← expression s.known d.value
+  let decl := if d.opaqueBody then Declaration.opaqueDecl {
+      name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
+    else Declaration.defnDecl {
+      name := declName d.name, levelParams := [], type := ty, value,
+      hints := .regular 0, safety := .safe }
+  let env ← if detail then kernelError (s.env.addDeclCore 0 0 decl none) else
+    match s.env.addDeclCore 0 0 decl none with
+    | .ok e => pure e
+    | .error _ =>
+      throw (if named then s!"`{d.name}` is not admitted"
+        else "Lean kernel rejected the declaration, term, or type")
+  return { s with env, known := s.known ++ [d.name] }
 
 private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
     (named : Bool := false) (reserved : List String := []) : Except String (Environment × List String) := do
-  let (env0, known0, taken) ← admittedInductives initial inductives reserved
-  let mut env := env0
-  let mut known := known0
-  for d in definitions do
-    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
-      throw s!"duplicate logical definition {d.name}"
-    let ty ← expression known d.type
-    let value ← expression known d.value
-    let decl := if d.opaqueBody then Declaration.opaqueDecl {
-        name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
-      else Declaration.defnDecl {
-        name := declName d.name, levelParams := [], type := ty, value,
-        hints := .regular 0, safety := .safe }
-    env ← match env.addDeclCore 0 0 decl none with
-      | .ok e => pure e
-      | .error _ =>
-        throw (if named then s!"`{d.name}` is not admitted"
-          else "Lean kernel rejected the declaration, term, or type")
-    known := known ++ [d.name]
-  return (env,known)
+  unless inAdmissionOrder inductives definitions.length do
+    throw "an inductive is admitted after more definitions than there are"
+  let (env, known) ← withExtensionality initial []
+  let mut s : Admitting := { env, known, taken := known }
+  for (d, k) in definitions.zipIdx do
+    s ← admitInductivesAt s inductives reserved k
+    s ← admitDefinition s named d
+  s ← admitInductivesAt s inductives reserved definitions.length
+  return (s.env, s.known)
 
 /-- The program's logical types and definitions are admitted, in order; an
 error names the first definition that is not (`core.syntax.decls`). -/
@@ -183,25 +259,17 @@ together (`""`), or the first definition not admitted, by name, as the
 core reports it (`core.syntax.decls`). -/
 def admitsAt (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
     (reserved : List String := []) : Except (String × String) Unit := do
-  let (env0, known0, taken) ← match admittedInductives initial inductives reserved with
-    | .ok r => pure r
-    | .error e => throw ("", s!"the logical types are not admitted: {e}")
-  let mut env := env0
-  let mut known := known0
-  for d in definitions do
-    let named {α : Type} (r : Except String α) : Except (String × String) α :=
-      r.mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
-    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
-      named (.error s!"duplicate logical definition {d.name}" : Except String Unit)
-    let ty ← named (expression known d.type)
-    let value ← named (expression known d.value)
-    let decl := if d.opaqueBody then Declaration.opaqueDecl {
-        name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
-      else Declaration.defnDecl {
-        name := declName d.name, levelParams := [], type := ty, value,
-        hints := .regular 0, safety := .safe }
-    env ← named (kernelError (env.addDeclCore 0 0 decl none))
-    known := known ++ [d.name]
+  let types {α : Type} (r : Except String α) : Except (String × String) α :=
+    r.mapError fun e => ("", s!"the logical types are not admitted: {e}")
+  unless inAdmissionOrder inductives definitions.length do
+    types (.error "one is admitted after more definitions than there are" : Except String Unit)
+  let (env, known) ← types (withExtensionality initial [])
+  let mut s : Admitting := { env, known, taken := known }
+  for (d, k) in definitions.zipIdx do
+    s ← types (admitInductivesAt s inductives reserved k)
+    s ← (admitDefinition s false d (detail := true)).mapError fun e =>
+      (d.name, s!"`{d.name}` is not admitted: {e}")
+  let _ ← types (admitInductivesAt s inductives reserved definitions.length)
 
 private def numeral (u : Level) : Except String Nat := do
   let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"

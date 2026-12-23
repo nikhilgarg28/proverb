@@ -324,13 +324,29 @@ impl Emit<'_> {
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
             }
+            Value::IsNull(o) => format!("(({}) == NULL)", self.operand(o)),
+            Value::TryAlloc(size, align) => {
+                let size = self.operand(size);
+                let align = self.operand(align);
+                // Unsigned rounding wraps to zero on overflow for power-of-two
+                // alignment. Do not call C with a zero or oversized allocation.
+                let a = format!(
+                    "((size_t)({align}) < sizeof(void*) ? sizeof(void*) : (size_t)({align}))"
+                );
+                let n = format!("(((size_t)({size}) + ({a} - 1)) & ~({a} - 1))");
+                format!("({n} && {n} <= PTRDIFF_MAX ? aligned_alloc({a}, {n}) : NULL)")
+            }
+            Value::EmptyPtr => "((void *)0)".into(),
             Value::SlotMark => "pv_slot_top".into(),
-            // `void *` converts to the destination's pointer type.
-            Value::Offset(base, bytes) => format!(
-                "((void *)((unsigned char *)({}) + ({})))",
-                self.operand(base),
-                self.operand(bytes)
-            ),
+            // Even adding zero to a null pointer is undefined in C. A
+            // synthetic run can have many cells with byte stride zero.
+            Value::Offset(base, bytes) => {
+                let base = self.operand(base);
+                let bytes = self.operand(bytes);
+                format!(
+                    "(({bytes}) == 0 ? (void *)({base}) : (void *)((unsigned char *)({base}) + ({bytes})))"
+                )
+            }
         }
     }
     fn operand_ty(&self, o: &Operand) -> TypeId {
@@ -488,6 +504,7 @@ impl Emit<'_> {
                     self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
                 }
             }
+            Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",

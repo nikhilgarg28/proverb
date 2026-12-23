@@ -290,6 +290,9 @@ inductive IValue where
   | slot (size align : IOperand)
   /-- The slot stack's top, a `u64`. -/
   | slotMark
+  | emptyPtr
+  | tryAlloc (size align : IOperand)
+  | isNull (ptr : IOperand)
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
   deriving Inhabited
@@ -317,6 +320,7 @@ inductive IStmt where
   | setBytes (dst b n : IOperand)
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
+  | free (ptr : IOperand)
   deriving Inhabited
 
 structure IFunction where
@@ -1163,10 +1167,13 @@ partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
   size ← alignUp size align
   pure { size, align, fields }
 
-/-- The layout of a dynamic struct, tuple or enum, computed on entry once. -/
+/-- The layout of a dynamic pointer, struct, tuple or enum, computed on entry once. -/
 partial def layout (t : Kernel.Ty) : FxM DynLayout := do
   if let some l ← layoutOf t then return l
   let l ← match t with
+    | .ptr _ => do
+      let it ← typeOf P bytePtr
+      pure { size := .sizeOf it, align := .alignOf it }
     | .tuple elems .. => tupleLayout elems
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do
@@ -1885,7 +1892,9 @@ bytes. A `T` with no runtime part moves no data. -/
 def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue := do
   let some (.ptr T) := ins.head? | throwE (unsupported "a memory operation without a pointer")
   let rt ← liftE (rty P T)
-  if !rt.isRuntime then return (.use .unit)
+  if !rt.isRuntime then
+    if let (.offset, [p, _]) := (op, os) then return (.use p)
+    return (.use .unit)
   let t ← liftM (typeOf P rt)
   let bytes (n : IOperand) : LM IOperand := do
     let b ← liftM (temp (← liftM wordR))
@@ -1896,6 +1905,7 @@ def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue :
   | .store, [p, v] => do
     emit (.assign (← pointee p) (.use v))
     pure (.use .unit)
+  | .offset, [p, i] => do pure (.offset p (← bytes i))
   | .copy, [s, d, n] => do
     emit (.copyBytes d s (← bytes n))
     pure (.use .unit)
@@ -1921,7 +1931,58 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
-  if let .mem op := i then return ← memOp P op ins os
+  if let .mem op := i then
+    if op == .reserveSystem then
+      let ([n, al], .owned (t@(.named _ [data@(.tuple [_, _, _, ptr, _, _] _)] _))) := (os, ret)
+        | throwE (unsupported "invalid System allocation")
+      let vs ← liftE (enumVariants P t)
+      let some yes := vs.findIdx? (·.1 == "Some") | throwE (unsupported "missing Some")
+      let some no := vs.findIdx? (·.1 == "None") | throwE (unsupported "missing None")
+      let p ← liftM (temp (← liftE (rty P ptr)))
+      emit (.assign ⟨p, []⟩ (.tryAlloc n al))
+      let failed ← liftM (temp .bool)
+      emit (.assign ⟨failed, []⟩ (.isNull (.read ⟨p, []⟩)))
+      let rt ← liftE (rty P data)
+      let payload ← liftM (temp rt)
+      emit (.assign ⟨payload, []⟩ (.struct rt.show [.read ⟨p, []⟩]))
+      let opt ← liftE (rty P t)
+      let result ← liftM (temp opt)
+      emit (.ite (.read ⟨failed, []⟩)
+        (.assign ⟨result, []⟩ (.enum opt.show no []))
+        (.assign ⟨result, []⟩ (.enum opt.show yes [.read ⟨payload, []⟩])))
+      return .use (.read ⟨result, []⟩)
+    if op == .returnSystem then
+      let [p] := os | throwE (unsupported "invalid System deallocation")
+      emit (.free p)
+      return .use .unit
+    if op == .adoptSystem || op == .releaseSystem then return .use .unit
+    if op == .birthEmpty then
+      let .owned (t@(.tuple [_, ptr, _, _] _)) := ret | throwE (unsupported "invalid synthetic block result")
+      let x ← liftM (temp (← liftE (rty P ptr)))
+      emit (.assign ⟨x, []⟩ .emptyPtr)
+      let rt ← liftE (rty P t)
+      return .struct rt.show [.read ⟨x, []⟩]
+    if op == .retireEmpty then return .use .unit
+    if op == .ptrCast then
+      let ([p], .owned t) := (os, ret) | throwE (unsupported "invalid pointer cast")
+      return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))
+    let value ← memOp P op ins os
+    -- A load or take through a Corp's Share gives the Share back beside
+    -- the value (`corp.trait`): a tuple whose other parts erase.
+    match op, ret with
+    | .load, .owned (.tuple (first :: rest) ..) | .take, .owned (.tuple (first :: rest) ..) =>
+      for e in rest do
+        if (← liftE (rty P e)).isRuntime then
+          throwE (unsupported "a load that gives back a run-time value")
+      let ft ← liftE (rty P first)
+      let ops ← if ft.isRuntime then do
+          let x ← liftM (temp ft)
+          emit (.assign ⟨x, []⟩ value)
+          pure [IOperand.read ⟨x, []⟩]
+        else pure []
+      let rt ← liftE (rty P (.tuple (first :: rest)))
+      return .struct rt.show ops
+    | _, _ => return value
   if i matches .bits _ | .bytes _ then
     let .owned r := ret | throwE (unsupported "a primitive operation that returns places")
     return ← bitsValue i ins r os
@@ -2008,11 +2069,24 @@ def ptrArg (T : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
   emit (.assign ⟨v, []⟩ (.use (.read ⟨at_, [.deref]⟩)))
   pure (.read ⟨v, []⟩)
 
+def writePointer (dest : Option IOperand) (v : IValue) : LM Unit := do
+  let some (.read ⟨.local l, []⟩) := dest | throwE (unsupported "a pointer result without a local slot")
+  let slot ← typedPointer P l bytePtr
+  emit (.assign ⟨slot, [.deref]⟩ v)
+
 /-- A memory operation (RFC 0082 `mach.model`) at a type parameter `T` in a
 shared body: byte copies of `T`'s size from its record. A loaded value goes
 to the dynamic place `dest`; a stored one comes from its dynamic place. -/
 def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest : Option IOperand) :
     LM IValue := do
+  if op == .ptrCast then
+    let ([T, U], [p]) := (types, as) | throwE (unsupported "invalid pointer cast")
+    let src ← ptrArg P T p
+    let rt ← liftE (abiRty P (.ptr U))
+    let v := IValue.pointerCast src (← liftM (typeOf P rt))
+    if !mentionsParam U then return v
+    writePointer P dest v
+    return .use .unit
   let [T] := types | throwE (unsupported "a memory operation without its type")
   let (size, align) ← liftM (witness P T)
   -- A layout query's result is a concrete `usize`, read from the record.
@@ -2026,12 +2100,16 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) (dest
     pure (.read ⟨b, []⟩)
   let ptr := ptrArg P T
   match op, as with
-  | .load, [p] | .take, [p] => do
+  -- The shared path still sees any trailing Phantom arguments.
+  -- Exec checks that they carry no runtime data.
+  | .load, p :: _ | .take, p :: _ => do
     let some d := dest | throwE (unsupported "a generic result with nowhere to go")
     emit (.copyBytes d (← ptr p) size)
-  | .store, [p, .val v] => do
+  | .store, p :: .val v :: _ => do
     let src ← dynSource P v
     emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
+  | .offset, [p, _, i] => do
+    writePointer P dest (.offset (← ptr p) (← bytes i))
   | .copy, [s, d, n] => emit (.copyBytes (← ptr d) (← ptr s) (← bytes n))
   | .move, [s, d, n] => emit (.moveBytes (← ptr d) (← ptr s) (← bytes n))
   | .writeBytes, [d, b, n] => emit (.setBytes (← ptr d) (← oneArg P (.int 8 false false) b) (← bytes n))
@@ -2340,6 +2418,14 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if let some (.mem op) := sig.intrinsic then
+      -- The pointer selects the layout, independently of the extra
+      -- type arguments for the Corp and its stake.
+      if op matches .load | .take | .store then
+        let s ← liftE (bindTypes sig.typeParams types)
+        let (params, _) := closeSig P sig s fx.scope
+        let some (_, _, .ptr t) := params.head?
+          | throwE (unsupported "a memory operation without a pointer")
+        return some (← memDyn P op [t] as dest)
       return some (← memDyn P op types as dest)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
     let (ret, out) ← sharedFnArgs P sig types as
@@ -3684,6 +3770,9 @@ def IValue.json : IValue → Json
   | .offset a b => tagged "offset" (arr [a.json, b.json])
   | .slot a b => tagged "slot" (arr [a.json, b.json])
   | .slotMark => "slotMark"
+  | .emptyPtr => "emptyPtr"
+  | .tryAlloc n a => tagged "tryAlloc" (arr [n.json, a.json])
+  | .isNull p => tagged "isNull" p.json
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 
 partial def IStmt.json : IStmt → Json
@@ -3703,6 +3792,7 @@ partial def IStmt.json : IStmt → Json
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
   | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
+  | .free o => tagged "free" o.json
   | .slotRelease o => tagged "slotRelease" o.json
 
 def IProgram.json (p : IProgram) : Json :=

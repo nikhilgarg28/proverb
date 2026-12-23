@@ -15,6 +15,18 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
+#[plain]
+struct Agree { a: bool, b: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Holds { inner: Agree, d: bool }
+
+#[plain]
+struct Cell2<; k> { v: bool, at: Eq.{1} Nat k k }
+
+#[plain]
+struct Tagged { n: Nat, w: Cell2<; n> }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {
@@ -49,10 +61,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val bool; pf: @e92985d8) {
-    return (true; Eq.refl.{1} Nat (Layout.size (PSigma.{1, 0} Nat u64.fits)))
+fn main(x: Agree) -> (result: val bool; pf: Eq.{1} AgreeM model x : AgreeM (AgreeM.mk x.a x.b)) {
+    return (true; Eq.refl.{1} AgreeM model x : AgreeM)
 }
-
-@9acc6adf := PSigma.snd.{1, 1} Nat (fun _: Nat => Nat) (Layout.of (PSigma.{1, 0} Nat u64.fits))
-@e8940718 := Nat.mul @9acc6adf (Layout.align (PSigma.{1, 0} Nat u64.fits))
-@e92985d8 := Eq.{1} Nat (Layout.size (PSigma.{1, 0} Nat u64.fits)) @e8940718

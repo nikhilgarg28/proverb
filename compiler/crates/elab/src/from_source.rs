@@ -158,9 +158,22 @@ pub fn chapter13_program(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let mut decls = own_trees(resolved, checked)?;
+    whole_program(
+        st,
+        pointer_width,
+        own_trees(resolved, checked)?,
+        std_trees(resolved, checked)?,
+    )
+}
+
+fn whole_program(
+    st: &mut Store,
+    pointer_width: u32,
+    mut decls: Vec<proverb_typed::TypedDecl>,
+    std: Vec<proverb_typed::TypedDecl>,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let source = Env::empty(pointer_width).source(&decls);
-    decls.extend(std_trees(resolved, checked)?);
+    decls.extend(std);
     let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
 }
@@ -269,6 +282,26 @@ pub fn std_library(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<(c::Program, Env), String> {
+    build_library(st, resolved, checked, false)
+}
+
+/// The checked prefix exported to clients. Keep the original library
+/// available separately for replay of its own proofs, which can depend
+/// on the bodies behind module specs.
+pub fn stored_std_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<(c::Program, Env), String> {
+    build_library(st, resolved, checked, true)
+}
+
+fn build_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    stored: bool,
+) -> Result<(c::Program, Env), String> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
@@ -294,7 +327,123 @@ pub fn std_library(
         .unwrap_or_else(|_| e.to_string());
         format!("the standard library does not check: {detail}")
     })?;
+    // the library's view, which a client extends with its own layer
+    // (`Env::freeze`), as the sysroot's is
+    let mut env = env;
+    if stored {
+        program = program.stored_library(st)?;
+        seal_implementations(resolved, &std, &mut program, &mut env);
+    }
+    env.freeze();
     Ok((program, env))
+}
+
+/// A replacement library is checked from source. Keep the origins for
+/// failures in its bodies as well as failures in the client.
+pub enum OverrideError {
+    Source(Stop),
+    Check(Box<c::error::CoreError>, Vec<FnOrigins>),
+}
+
+impl From<Stop> for OverrideError {
+    fn from(value: Stop) -> Self {
+        Self::Source(value)
+    }
+}
+
+/// Check a source override with the same visibility boundary as a sysroot.
+/// The returned program contains the full library and the client's filled
+/// proofs, so it can still be replayed from scratch without a trusted image.
+pub fn chapter13_override(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<(c::Program, Vec<FnOrigins>), OverrideError> {
+    let own = own_trees(resolved, checked)?;
+    let std = std_trees(resolved, checked)?;
+    if own.is_empty() || !std.iter().any(|d| hidden_body(resolved, d)) {
+        let (p, origins) = whole_program(st, pointer_width, own, std)?;
+        return Ok((p.after(c::prelude()), origins));
+    }
+    let mut env = Env::of(st, pointer_width, &std);
+    let (p, mut origins) =
+        elaborate_program_with_origins(st, &env, &std).map_err(elaboration_stop)?;
+    let mut full = p.after(c::prelude());
+    if let Err(e) = crate::from_typed::fill_holes(st, &mut full) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    full.freeze();
+    let mut exported = full.clone();
+    seal_implementations(resolved, &std, &mut exported, &mut env);
+    exported.freeze();
+    env.freeze();
+    let internal = |why: String| Stop {
+        stage: "elaboration",
+        why,
+        diagnostic: None,
+        internal: true,
+        at: None,
+    };
+    // Only the just-checked declarations, with fewer reductions, are
+    // admitted as the prefix. No override gets persisted as a sysroot.
+    let prefix = c::kernel::LibraryKernel::admit(st, &exported).map_err(|e| internal(e.why))?;
+    let (mut linked, client) = elaborate_client(
+        st,
+        own,
+        Some(&checked.sigs.identities),
+        &env,
+        &exported,
+        1.into(),
+        None,
+    )?;
+    origins.extend(client);
+    if let Err(e) = c::check::check_and_fill(
+        st,
+        &mut linked,
+        &crate::from_typed::FactSearch,
+        Some(&prefix),
+        1,
+    ) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    let suffix = linked
+        .declarations_after(&exported)
+        .ok_or_else(|| internal("client changed the checked library prefix".into()))?;
+    Ok((suffix.after(&full), origins))
+}
+
+fn hidden_body(resolved: &Resolved, d: &proverb_typed::TypedDecl) -> bool {
+    matches!(&d.kind, proverb_typed::DeclKind::LogicFn(f)
+        if f.body.is_some() && !f.attrs.constant && !f.attrs.structural_comparison
+        && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
+}
+
+// The name at a call can be public even when its definition lives
+// behind an impl mod. Seal both the kernel definition and the copy
+// used by elaboration. Constants, primitive reductions and derived
+// structural comparisons keep their specified computation rules.
+fn seal_implementations(
+    resolved: &Resolved,
+    std: &[proverb_typed::TypedDecl],
+    program: &mut c::Program,
+    env: &mut Env,
+) {
+    let mut hidden = std::collections::BTreeSet::new();
+    for d in std {
+        if hidden_body(resolved, d) {
+            let path = d.path_of(d.path);
+            hidden.insert(path);
+            if let Some(def) = env.logic_fns.get_mut(path) {
+                def.opaque = true;
+            }
+        }
+    }
+    for def in &mut program.definitions {
+        if hidden.contains(def.name.as_str()) {
+            def.opaque_body = true;
+        }
+    }
 }
 
 /// [`chapter13_program`] against the library and view made by
@@ -364,6 +513,79 @@ fn elaborate_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_client_cannot_identify_allocators_by_their_implementations() {
+        let text = "use std::alloc::{Allocator, Global, System};
+            logic fn same_ids() -> @(<Global as Allocator>::id() === <System as Allocator>::id()) { _ }
+            fn main() {}";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let std = std_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let mut env = Env::of(st, 64, &std);
+        // Check the real id definitions in isolation. The full view resolves
+        // trait selections, but only these three declarations enter Core.
+        let ids: Vec<_> = std
+            .iter()
+            .filter(|d| {
+                let name = d.path_of(d.path);
+                name == "std::alloc::AllocId"
+                    || (name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(ids.len(), 3);
+        env.freeze();
+        let (p, _) = elaborate_program_with_origins(st, &env, &ids).unwrap();
+        let mut library = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut library).unwrap();
+        let mut library = library.stored_library(st).unwrap();
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the implementation can justify forwarding");
+        seal_implementations(&resolved, &std, &mut library, &mut env);
+        env.freeze();
+        let stop = chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect_err("the client used a hidden equation");
+        assert_eq!(stop.diagnostic.unwrap().0.code, 312);
+
+        let same = text.replace("<System as", "<Global as");
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the public id remains usable without its implementation");
+    }
+
+    #[test]
+    fn a_place_dictionary_alone_cannot_justify_access() {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        for (path, law) in [
+            ("foundation::mem::Place", "load_ok"),
+            ("foundation::mem::PlaceMut", "store_ok"),
+        ] {
+            let implementation = std
+                .iter()
+                .find(|d| {
+                    matches!(&d.kind, proverb_typed::DeclKind::Impl(i)
+                    if i.r#trait.as_ref().is_some_and(|tr| d.path_of(tr.r#trait) == path))
+                })
+                .unwrap();
+            // Keep the resolved witness (including its selected methods)
+            // but omit the inherent proof from the declarations to check.
+            let err =
+                elaborate_program_with_origins(&mut st, &env, std::slice::from_ref(implementation))
+                    .expect_err("the place law must be required");
+            assert_eq!(err.diagnostic.as_ref().map(|d| d.code), Some(312), "{err}");
+            assert!(err.to_string().contains(law), "{err}");
+        }
+    }
     use super::*;
 
     #[test]
@@ -942,6 +1164,66 @@ mod tests {
     mod proof_branch_review;
     mod proof_join_review;
 
+    #[test]
+    fn bound_dictionary_uses_the_associated_items_snapshot() {
+        // The witness for Wrap must take the same Item snapshot as the
+        // bound on its source. A fresh hidden parameter fails Core admission.
+        check_example(
+            r#"
+trait Source {
+    type Item;
+    logic fn seen(x: Snap<Self::Item>) -> Prop;
+    fn forward(&self) -> bool { relay(&self) }
+}
+fn relay<S: ?Discard + Source>(_s: &S) -> bool { true }
+struct Wrap<A,I: Source<Item = A>> { value: A, source: I }
+impl<A,I: Source<Item = A>> Source for Wrap<A,I> {
+    type Item = A;
+    logic fn seen(x: Snap<A>) -> Prop { I::seen(x) }
+}
+// Source does not fix Item on the supertrait edge.
+trait Derived: Source {}
+impl<A,I: Source<Item = A>> Derived for Wrap<A,I> {}
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn moving_indexed_field_determines_call_indices() {
+        let source = r#"
+use foundation::logical::Nat;
+struct Piece<a: Nat, n: Nat> { value: u32 }
+struct Owner { a: Nat, c: Nat, cells: Piece<a, c>, rest: Piece<a, c> }
+fn consume<a: Nat, n: Nat>(p: Piece<a, n>, _r: Piece<a, n>) -> u32 { p.value }
+fn release(owner: Owner) -> u32 { consume(owner.cells, owner.rest) }
+"#;
+        check_example(source).unwrap();
+        let single = source
+            .replace(", _r: Piece<a, n>", "")
+            .replace(", owner.rest", "");
+        check_example(&single).unwrap();
+        // Capturing indices cannot allow a second move from the same place.
+        let repeated = source.replace("owner.rest", "owner.cells");
+        assert!(check_example(&repeated).is_err());
+    }
+
+    #[test]
+    fn structural_models_keep_both_generic_argument_positions() {
+        let source = r#"
+struct Pair<A,B> { first: A, evidence: @(0 === 0), second: B }
+logic fn projected<A,B>(x: Snap<Pair<A,B>>) -> @(model!(x).second === model!(x.second)) { _ }
+"#;
+        check_example(source).unwrap();
+        // Equal argument types do not make the two fields interchangeable.
+        let same = source.replace(
+            "projected<A,B>(x: Snap<Pair<A,B>>",
+            "projected<A>(x: Snap<Pair<A,A>>",
+        );
+        check_example(&same).unwrap();
+        rejected_proof(&same.replace("model!(x.second)", "model!(x.first)"));
+    }
+
     fn check_example(text: &str) -> Result<(), c::error::CoreError> {
         checked_example(text).map(|_| ())
     }
@@ -1188,7 +1470,7 @@ logic fn helper<T: ?Discard + Good>(n: Nat) -> @(n === n) {
 "#;
         check_example(good).unwrap();
         let bad = good.replace("T::base(n)", "T::law(n)");
-        assert!(rejected_default(&bad).contains("helper"));
+        assert!(rejected_proof(&bad).contains("helper"));
         let qualified = r#"
 trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } }
 logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
@@ -1197,13 +1479,13 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
             "",
             "struct S {} impl Bad for S { logic fn law(n:Nat)->@(n === n) { _ } }",
         ] {
-            assert!(rejected_default(&format!("{qualified} {suffix}")).contains("helper"));
+            assert!(rejected_proof(&format!("{qualified} {suffix}")).contains("helper"));
         }
         let wrong = good.replace("law(n: Nat) -> @(n === n)", "law(n: Nat) -> @(n === 0)");
         assert!(check_example(&wrong).is_err());
     }
 
-    fn rejected_default(text: &str) -> String {
+    fn rejected_proof(text: &str) -> String {
         let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         let checked = proverb_types::check_with_locals(&resolved, 1);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -1231,7 +1513,7 @@ logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { <T as Bad>::law(n) }
                 logic fn forward<A:?Discard+Good,B:?Discard+Good>(n:Nat)->@(n === n) {{ B::law(n) }}",
                 actual(0),actual(1),param(second%2),param(second/2));
                 if first & (1 << (second / 2)) != 0 {
-                    assert!(rejected_default(&source).contains("relay, forward"));
+                    assert!(rejected_proof(&source).contains("relay, forward"));
                 } else {
                     check_example(&source).unwrap();
                 }
@@ -1263,9 +1545,9 @@ trait Family {
     logic fn law(n: Nat) -> @(n === 0) { _ }
 }
 "#;
-        rejected_default(src);
-        rejected_default("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
-        rejected_default(
+        rejected_proof(src);
+        rejected_proof("trait Bad { logic fn law(n: Nat) -> @(n === n) { Self::law(n) } }");
+        rejected_proof(
             r#"
 trait Bad {
     logic fn first(n: Nat) -> @(n === n) { Self::second(n) }
@@ -1287,7 +1569,7 @@ impl Family for u32 {
 }
 "#;
         check_example(&overridden.replace("Self::pred(n)) { _ }", "Self::pred(n));")).unwrap();
-        rejected_default(overridden);
+        rejected_proof(overridden);
     }
 
     #[test]
@@ -1347,6 +1629,119 @@ fn inspect(x: u8) {
     #[test]
     fn snapshot_of_bounded_integer_snapshot_is_identity() {
         check_example("logic fn capture(x: Snap<u8>) -> Snap<u8> { snap!(x) }").unwrap();
+    }
+
+    #[test]
+    fn tuple_result_index_binds_earlier_component_in_expressions() {
+        let source = r#"struct Packet<n: Nat> { value: u8 }
+logic fn next(x: Nat) -> Nat { x }
+fn pair() -> (a: Nat, b: Nat, p: Packet<{next(a)}>) {
+    loop {}
+}
+fn receive() {
+    let (first, second, packet) = pair();
+}"#;
+        for (text, index) in [
+            (source.to_owned(), 1),
+            (source.replace("next(a)", "next(b)"), 0),
+        ] {
+            let (mut st, p) = checked_example(&text).unwrap();
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(name, _)| name.ends_with("::pair"))
+                .unwrap();
+            let c::FnResult::Owned {
+                ty: c::Ty::Tuple { elems, .. },
+            } = &sig.ret
+            else {
+                panic!()
+            };
+            let c::Ty::Named { indices, .. } = &elems[2] else {
+                panic!()
+            };
+            let (_, args) = c::terms::mk::spine(&st, indices[0]);
+            assert_eq!(args, [c::terms::mk::bound(&mut st, index)]);
+        }
+    }
+
+    #[test]
+    fn destructure_compound_result_index_with_captured_parameter() {
+        checked_example(
+            r#"struct Packet<n: Nat> { value: u8 }
+logic fn amount(x: Nat, n: Nat) -> Nat { x + n }
+fn pair(n: Nat) -> (a: Nat, b: u8, p: Packet<{amount(a, n)}>) {
+    loop {}
+}
+fn receive(al: Nat) {
+    let (first, second, packet) = pair(al);
+}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn inferred_sibling_index_of_borrowed_field() {
+        let source = r#"struct Packet<T, n: Nat> { value: T }
+struct Bag<T> { n: Nat, other: Nat, packet: Packet<T, n> }
+fn access<T, n: Nat>(p: &Packet<T, n>) -> (v: &T) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access<T, {me.n}>(&b.packet)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
+    fn supply_a_logical_lambda_inside_a_runtime_function() {
+        let source = r#"struct Packet { bits: u32, history: Nat -> Prop }
+fn make(bits: u32) -> (out: Packet)
+    gives(@(out.bits === bits), @((out.history)(42)))
+{
+    let history: Nat -> Prop = |n: Nat| n === 42;
+    Packet { bits, history }
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("n === 42", "n === 43")).is_err());
+    }
+
+    #[test]
+    fn move_an_erased_function_and_restore_a_proof_field() {
+        let source = include_str!("../tests/restore-ghost-field.prvb");
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("input.bits !== 0", "input.bits === 0")).is_err());
+    }
+
+    #[test]
+    fn borrowed_field_infers_opaque_sibling_from_snapshot() {
+        let source = r#"#[derive(Logical, Copy)]
+struct Key { id: Nat }
+struct Packet<T, n: Key> { value: T }
+struct Bag<T> { n: Key, other: Key, packet: Packet<T, n> }
+fn access<T, n: Key>(p: &Packet<T, n>, k: Key) -> (v: &T)
+    needs(@(n === k)) { &p.value }
+fn inspect<T>(b: &Bag<T>) -> (v: &T) {
+    let me = snap!(b);
+    access(&b.packet, me.n)
+}"#;
+        check_example(source).unwrap();
+        assert!(check_example(&source.replace("me.n", "me.other")).is_err());
+    }
+
+    #[test]
+    fn indexed_snapshot_result_and_literal_bind_the_same_length() {
+        let source = r#"struct Packet<n: Nat> { size: Nat, counted: @(size === n) }
+logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
+    let size = x;
+    Packet { size, counted }
+}"#;
+        check_example(source).unwrap();
+        // The argument proof cannot be reused at an unrelated index.
+        let bad = source
+            .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
+            .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
+        assert!(check_example(&bad).is_err());
     }
 
     #[test]
@@ -1801,6 +2196,481 @@ impl Get for S {
                 }
             }
         }
+    }
+
+    #[test]
+    fn detached_place_laws() {
+        // Elaborate the full standard library, including deep proof terms.
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(replay_library_places)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn replay_library_places() {
+        use c::terms::mk;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        let (p, _) = elaborate_program_with_origins(&mut st, &env, &std).unwrap();
+        let p = p.after(c::prelude());
+        let k = c::kernel::Kernel::new(&mut st, &p);
+        let rules = c::place_laws::Rules::discover(&p).unwrap();
+        let mut n = 0;
+        for i in &p.impls {
+            if !matches!(
+                i.r#trait.as_str(),
+                "foundation::mem::Place" | "foundation::mem::PlaceMut"
+            ) {
+                continue;
+            }
+            assert!(rules.replay(&mut st, &k, i));
+            n += 1;
+            if i.r#trait.ends_with("Mut") {
+                let mut bad = i.clone();
+                let (head, mut args) = mk::spine(&st, bad.witness);
+                // Replace set(a, owner, incoming) with owner, retaining
+                // the original proof. The replacement is well typed.
+                let c::LogicalTy::Ty { r#type: loc } = i.indices[0].1 else {
+                    panic!()
+                };
+                let mut setter = mk::bound(&mut st, 1);
+                for d in [args[3], args[2], loc] {
+                    setter = mk::lam(&mut st, d, setter);
+                }
+                args[5] = setter;
+                bad.witness = mk::apps(&mut st, head, args);
+                assert!(!rules.replay(&mut st, &k, &bad));
+            }
+        }
+        assert!(n >= 4);
+        for (op, birth) in [(c::MemOp::BirthEmpty, true), (c::MemOp::RetireEmpty, false)] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, s)| s.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .unwrap();
+            let mut valid = |s| c::place_laws::synthetic_ok(&mut st, &k, s, birth);
+            assert!(valid(sig), "{op:?}");
+            // A real receipt at a different alignment is still a
+            // well-typed phantom. It cannot retire this claim.
+            let mut wrong = sig.clone();
+            let token = if birth {
+                let c::FnResult::Owned {
+                    ty: c::Ty::Tuple { elems, .. },
+                } = &mut wrong.ret
+                else {
+                    panic!()
+                };
+                &mut elems[2]
+            } else {
+                &mut wrong.params[0].1.1
+            };
+            let c::Ty::Named { indices, .. } = token else {
+                panic!()
+            };
+            indices.swap(1, 2);
+            assert!(!valid(&wrong));
+            let mut wrong = sig.clone();
+            wrong.module = Some("external".into());
+            assert!(!valid(&wrong));
+            let mut wrong = sig.clone();
+            wrong.needs.pop();
+            assert!(!valid(&wrong));
+            let mut wrong = sig.clone();
+            if birth {
+                wrong.gives[0].1 = sig.gives[1].1.clone();
+            } else {
+                wrong.needs[1].ty = sig.needs[0].ty.clone();
+            }
+            assert!(!valid(&wrong));
+        }
+        for op in [
+            c::MemOp::ReserveSystem,
+            c::MemOp::AdoptSystem,
+            c::MemOp::ReleaseSystem,
+            c::MemOp::ReturnSystem,
+        ] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, s)| s.intrinsic == Some(c::Intrinsic::Mem { op }))
+                .unwrap();
+            let mut valid = |s| c::place_laws::system_ok(&mut st, &k, s, op);
+            assert!(valid(sig), "{op:?}");
+            let mut wrong = sig.clone();
+            if op == c::MemOp::AdoptSystem {
+                let c::Ty::Named { indices, .. } = &mut wrong.params[0].1.1 else {
+                    panic!()
+                };
+                indices.swap(1, 2);
+            } else {
+                wrong.needs.pop();
+            }
+            assert!(!valid(&wrong), "{op:?}");
+            if op == c::MemOp::ReserveSystem {
+                let mut wrong = sig.clone();
+                let c::FnResult::Owned {
+                    ty: c::Ty::Named { args, .. },
+                } = &mut wrong.ret
+                else {
+                    panic!()
+                };
+                let c::Ty::Tuple { elems, .. } = &mut args[0] else {
+                    panic!()
+                };
+                let c::Ty::Named { indices, .. } = &mut elems[4] else {
+                    panic!()
+                };
+                indices.swap(1, 2);
+                assert!(!valid(&wrong));
+            }
+        }
+        let (_, cast) = p
+            .fns
+            .iter()
+            .find(|(_, s)| {
+                s.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::PtrCast,
+                    })
+            })
+            .unwrap();
+        let under = k.scoped(cast.type_params.clone());
+        assert!(c::place_laws::ptr_cast(&under, &mut st, cast).is_some());
+        let mut wrong = cast.clone();
+        let c::LogicalTy::Ty { r#type } = &mut wrong.gives[0].1 else {
+            panic!()
+        };
+        let (head, mut args) = mk::spine(&st, *r#type);
+        args[2] = args[1];
+        *r#type = mk::apps(&mut st, head, args);
+        assert!(c::place_laws::ptr_cast(&under, &mut st, &wrong).is_none());
+        let (_, offset) = p
+            .fns
+            .iter()
+            .find(|(_, s)| {
+                s.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Offset,
+                    })
+            })
+            .unwrap();
+        let under = k.scoped(offset.type_params.clone());
+        assert!(c::place_laws::offset_ok(&mut st, &under, offset));
+        let mut wrong = offset.clone();
+        let c::LogicalTy::Ty { r#type } = &mut wrong.gives[0].1 else {
+            panic!()
+        };
+        let (head, mut args) = mk::spine(&st, *r#type);
+        args[2] = mk::var(&mut st, "a");
+        *r#type = mk::apps(&mut st, head, args);
+        assert!(!c::place_laws::offset_ok(&mut st, &under, &wrong));
+        let mut wrong = offset.clone();
+        wrong.needs.pop();
+        assert!(!c::place_laws::offset_ok(&mut st, &under, &wrong));
+        for (name, write) in [
+            ("std::heap::borrow_at", false),
+            ("std::heap::borrow_at_mut", true),
+            ("std::vec::borrow_live", true),
+        ] {
+            let sig = &p.fns.iter().find(|(n, _)| n == name).unwrap().1;
+            assert!(c::place_laws::via_ok(&mut st, &k, sig, write), "{name}");
+            let mut wrong = sig.clone();
+            let c::LogicalTy::Ty { r#type } = &mut wrong.needs[0].ty else {
+                panic!()
+            };
+            let (head, mut args) = mk::spine(&st, *r#type);
+            // The unadvanced base is still a location but it is not the
+            // address in the checked indexed load or store.
+            args[2] = mk::var(&mut st, "a");
+            *r#type = mk::apps(&mut st, head, args);
+            assert!(!c::place_laws::via_ok(&mut st, &k, &wrong, write));
+            if write {
+                // The extra guarantee must follow from the checked setter.
+                // Keeping the old slots is a well-typed but false alternative.
+                let mut stale = sig.clone();
+                let c::LogicalTy::Ty { r#type } = &mut stale.gives[2].1 else {
+                    panic!()
+                };
+                let (head, mut args) = mk::spine(&st, *r#type);
+                let (_, update) = mk::spine(&st, args[2]);
+                args[2] = update[update.len() - 3];
+                *r#type = mk::apps(&mut st, head, args);
+                assert!(!c::place_laws::via_ok(&mut st, &k, &stale, write));
+                let mut wrong = sig.clone();
+                let c::LogicalTy::Ty { r#type } = &mut wrong.gives[1].1 else {
+                    panic!()
+                };
+                let (head, mut args) = mk::spine(&st, *r#type);
+                args[2] = mk::var(&mut st, "g");
+                *r#type = mk::apps(&mut st, head, args);
+                assert!(!c::place_laws::via_ok(&mut st, &k, &wrong, true));
+            }
+        }
+        for op in [c::MemOp::Via, c::MemOp::ViaMut] {
+            let (_, sig) = p
+                .fns
+                .iter()
+                .find(|(_, sig)| {
+                    sig.type_params.len() == 2 && sig.intrinsic == Some(c::Intrinsic::Mem { op })
+                })
+                .unwrap();
+            let write = op == c::MemOp::ViaMut;
+            assert!(c::place_laws::via_ok(&mut st, &k, sig, write));
+            // The bound fixes the receiver to P. A fresh projection
+            // with a plausible name cannot stand in for that snapshot.
+            let mut stale = sig.clone();
+            let c::LogicalTy::Ty { r#type } = &mut stale.needs[1].ty else {
+                panic!()
+            };
+            let (head, mut args) = mk::spine(&st, *r#type);
+            args[2] = mk::var(
+                &mut st,
+                &format!(
+                    "{}::foundation::mem::Place::$receiver_snapshot::model",
+                    sig.type_params[1].name
+                ),
+            );
+            *r#type = mk::apps(&mut st, head, args);
+            assert!(!c::place_laws::via_ok(&mut st, &k, &stale, write));
+            let mut bad = sig.clone();
+            bad.needs[1].ty = bad.needs[0].ty.clone();
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
+            let mut bad = sig.clone();
+            bad.gives.pop();
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
+            let mut bad = sig.clone();
+            bad.type_params[1].bounds.clear();
+            assert!(!c::place_laws::via_ok(&mut st, &k, &bad, write));
+        }
+    }
+
+    #[test]
+    fn projected_heap_claims_follow_declarations_through_box() {
+        use c::place_frame::Projection;
+        use c::terms::mk;
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let std = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &std);
+        let mut impls = vec![];
+        for d in &std {
+            if matches!(d.kind, proverb_typed::DeclKind::Impl(_))
+                && let Ok(crate::from_typed::Elaborated::Impl(imp)) =
+                    crate::from_typed::elaborate(&mut st, &env, d)
+            {
+                impls.push(imp);
+            }
+        }
+        let p = c::Program {
+            impls: impls.into(),
+            structs: env.adts.0.clone(),
+            enums: env.adts.1.clone(),
+            ..Default::default()
+        };
+        let env = env.place_layout().unwrap();
+        let k = c::kernel::Kernel::new(&mut st, &p);
+        let heap = c::Ty::Named {
+            name: "std::heap::Heap".into(),
+            args: vec![],
+            indices: vec![],
+        };
+        let root = mk::var(&mut st, "permission");
+        let proof = mk::var(&mut st, "ready_proof");
+        let incoming = mk::var(&mut st, "new_value");
+        let mut seen = 0;
+        for imp in &p.impls {
+            let mutable = match imp.r#trait.as_str() {
+                "foundation::mem::Place" => false,
+                "foundation::mem::PlaceMut" => true,
+                _ => continue,
+            };
+            let terms = env
+                .place_access(
+                    &k,
+                    &mut st,
+                    &heap,
+                    imp,
+                    [root, proof],
+                    mutable.then_some(incoming),
+                )
+                .unwrap();
+            let (value, args) = mk::spine(&st, terms.value);
+            assert!(mk::as_const(&st, value).unwrap().ends_with("::value"));
+            assert!(args.ends_with(&[terms.address, root, proof]));
+            assert_eq!(terms.replacement.is_some(), mutable);
+            if let Some(write) = terms.replacement {
+                let (setter, args) = mk::spine(&st, write.updated);
+                assert!(mk::as_const(&st, setter).unwrap().ends_with("::set"));
+                assert!(args.ends_with(&[terms.address, root, incoming]));
+                assert_ne!(terms.before, write.after);
+                assert_eq!(
+                    Some(write.after),
+                    env.place_stakes(&k, &mut st, &heap, &imp.ty, write.updated)
+                );
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 4);
+        let addr = mk::var(&mut st, "address");
+        let frac = mk::var(&mut st, "fraction");
+        let count = mk::var(&mut st, "count");
+        // The empty and binary cases must take their operations from
+        // HeapStake's Charter, not from an arbitrary logical helper.
+        let empty = env
+            .place_stakes(&k, &mut st, &heap, &c::Ty::Bool, root)
+            .unwrap();
+        assert!(mk::as_const(&st, empty).unwrap().ends_with("::empty"));
+        let grant = c::Ty::Named {
+            name: "std::heap::Grant".into(),
+            args: vec![c::Ty::Bool],
+            indices: vec![addr, frac],
+        };
+        let pair = c::Ty::Tuple {
+            elems: vec![grant.clone(), c::Ty::Bool, grant.clone()],
+            proofs: vec![],
+        };
+        let both = env.place_stakes(&k, &mut st, &heap, &pair, root).unwrap();
+        let (join, parts) = mk::spine(&st, both);
+        assert!(mk::as_const(&st, join).unwrap().ends_with("::join"));
+        let expected = ["0", "2"].map(|field| {
+            let nested = mk::field(&mut st, root, field);
+            env.place_stakes(&k, &mut st, &heap, &grant, nested)
+                .unwrap()
+        });
+        assert_eq!(parts, expected);
+        assert_ne!(parts[0], parts[1]);
+        assert!(
+            env.place_stakes(&k, &mut st, &c::Ty::Bool, &grant, root)
+                .is_none()
+        );
+        for (name, indices, slot, operation) in [
+            ("std::heap::Grant", vec![addr, frac], "slot", "cell_of"),
+            (
+                "std::heap::Grants",
+                vec![addr, count, frac],
+                "slots",
+                "run_of",
+            ),
+            ("std::boxed::Initialized", vec![addr], "slot", "cell_of"),
+        ] {
+            let ty = c::Ty::Named {
+                name: name.into(),
+                args: vec![c::Ty::Bool],
+                indices,
+            };
+            let Some(Projection::Record { fields, .. }) =
+                env.place_projection(&k, &mut st, &heap, &ty, root)
+            else {
+                panic!("no projection for {name}");
+            };
+            let (fields, owner) = if name == "std::boxed::Initialized" {
+                let Projection::Record { fields: inner, .. } = &fields[0].1 else {
+                    panic!()
+                };
+                assert!(matches!(
+                    fields[1].1,
+                    Projection::Keep(c::Ty::Logical { .. }, _)
+                ));
+                (inner, mk::field(&mut st, root, "grant"))
+            } else {
+                (&fields, root)
+            };
+            let Projection::Claim(stake) = fields.last().unwrap().1 else {
+                panic!("no claim for {name}")
+            };
+            assert!(
+                fields[..fields.len() - 1]
+                    .iter()
+                    .all(|(_, p)| *p == Projection::Erased)
+            );
+            assert_eq!(env.place_stakes(&k, &mut st, &heap, &ty, root), Some(stake));
+            let tree = c::tree::tree(&st, stake);
+            let c::TmTree::App { f, a } = tree else {
+                panic!()
+            };
+            let sel = mk::field(&mut st, owner, slot);
+            assert_eq!(*a, c::tree::tree(&st, sel));
+            let c::TmTree::App { f, a } = *f else {
+                panic!()
+            };
+            assert_eq!(*a, c::tree::tree(&st, addr));
+            let mut head = &*f;
+            while let c::TmTree::App { f, .. } = head {
+                head = f;
+            }
+            assert_eq!(*head, c::tree::c(&format!("std::heap::{operation}"), &[]));
+        }
+    }
+
+    #[test]
+    fn semantic_claim_rules_require_the_erased_holding_declaration() {
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        let mut decls = std_trees(&resolved, &checked).unwrap();
+        let mut st = c::new_store();
+        let env = Env::of(&mut st, 64, &decls);
+        for op in ["split", "join", "exchange"] {
+            assert!(
+                env.semantic_access
+                    .contains(&format!("foundation::corp::Holding::{op}"))
+            );
+        }
+        assert!(
+            !env.semantic_access
+                .contains("foundation::perm::Share::split")
+        );
+        // The memory primitive determines the family even when none
+        // of the trait, associated type or record names are familiar.
+        let mut take = decls
+            .iter()
+            .find(|d| d.path_of(d.path) == "foundation::corp::take_at")
+            .unwrap()
+            .clone();
+        for path in &mut take.paths {
+            *path = path
+                .replace("::Corp", "::Registry")
+                .replace("::Holding", "::Permit");
+        }
+        let proverb_typed::DeclKind::Fn(f) = &mut take.kind else {
+            unreachable!()
+        };
+        for bound in &mut f.type_params[2].bounds {
+            for (name, _) in &mut bound.bindings {
+                *name = "Entry".into();
+            }
+        }
+        let proverb_typed::DeclKind::Fn(f) = &take.kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            Env::memory_dependency(&take, f),
+            Some((
+                "foundation::corp::Registry".into(),
+                "Entry".into(),
+                "foundation::corp::Permit".into()
+            ))
+        );
+        let split = "foundation::corp::Holding::split";
+        let d = decls
+            .iter_mut()
+            .find(|d| d.path_of(d.path) == split)
+            .unwrap();
+        let proverb_typed::DeclKind::Fn(f) = &mut d.kind else {
+            unreachable!()
+        };
+        f.attrs.erase = false;
+        f.attrs.erased = false;
+        assert!(!Env::of(&mut st, 64, &decls).semantic_access.contains(split));
     }
 
     #[test]

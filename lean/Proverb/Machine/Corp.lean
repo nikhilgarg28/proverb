@@ -18,8 +18,8 @@ open Charter
 
 /-- The stake type of every Corp, by tag. Tags no Corp uses can take
     `Unit`. -/
-structure Family where
-  S : Nat → Type
+structure Family.{u} where
+  S : Nat → Type u
   ch : ∀ t, Charter (S t)
 
 attribute [instance] Family.ch
