@@ -120,6 +120,78 @@ pub fn final_name(x: &str) -> String {
     format!("final {x}")
 }
 
+/// The names a signature binds, which its types and entries may use: its
+/// type parameters, logical parameters, parameters, `needs` entries, result
+/// and `gives` entries (`Kernel.binders`).
+pub fn binders(sig: &super::FnSig) -> impl Iterator<Item = &String> {
+    (sig.type_params.iter().map(|q| &q.name))
+        .chain(sig.generic.iter().map(|g| &g.0))
+        .chain(sig.params.iter().map(|q| &q.0))
+        .chain(sig.needs.iter().map(|n| &n.name))
+        .chain([&sig.result])
+        .chain(sig.gives.iter().map(|g| &g.0))
+}
+
+/// [`binders`], and the names listed as `Closed`, which are some of them.
+fn binders_mut(sig: &mut super::FnSig) -> impl Iterator<Item = &mut String> {
+    (sig.type_params.iter_mut().map(|q| &mut q.name))
+        .chain(sig.generic.iter_mut().map(|g| &mut g.0))
+        .chain(sig.params.iter_mut().map(|q| &mut q.0))
+        .chain(sig.needs.iter_mut().map(|n| &mut n.name))
+        .chain([&mut sig.result])
+        .chain(sig.gives.iter_mut().map(|g| &mut g.0))
+        .chain(sig.closed.iter_mut())
+}
+
+/// The names `sig` binds that the types and terms put in for others
+/// mention, each with the first number of primes that names nothing there
+/// (`Kernel.substSig`).
+fn captured(
+    st: &Store,
+    sig: &super::FnSig,
+    types: &[(String, Ty)],
+    indices: &[(String, Tm)],
+) -> Vec<(String, String)> {
+    // every name put in, asked once: most types put in name nothing
+    let names = std::cell::RefCell::new(vec![]);
+    let note = |y: &str| {
+        names.borrow_mut().push(y.to_owned());
+        false
+    };
+    for (_, t) in types {
+        t.any_name(st, &note);
+    }
+    for (_, t) in indices {
+        t.any_var(st, &note);
+    }
+    let names = names.into_inner();
+    if names.is_empty() {
+        return vec![];
+    }
+    // a variable of `x`: itself, one of its type parameter's, its final value
+    let mentions = |x: &str| {
+        names.iter().any(|y| {
+            y.strip_prefix(x)
+                .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+                || y.strip_prefix("final ") == Some(x)
+        })
+    };
+    let replaced =
+        |x: &str| types.iter().any(|(a, _)| a == x) || indices.iter().any(|(a, _)| a == x);
+    let mut out: Vec<(String, String)> = vec![];
+    for x in binders(sig) {
+        if replaced(x) || !mentions(x) || out.iter().any(|(c, _)| c == x) {
+            continue;
+        }
+        let mut y = format!("{x}'");
+        while mentions(&y) || replaced(&y) || binders(sig).any(|b| *b == y) {
+            y.push('\'');
+        }
+        out.push((x.clone(), y));
+    }
+    out
+}
+
 fn is_final(x: &str) -> bool {
     x.starts_with("final ")
 }
@@ -529,6 +601,16 @@ impl TmId {
         }
         let ss = syms(st, s);
         super::terms::subst(st, self, &ss)
+    }
+
+    /// Read each component of a variable that `s` gives a record as that
+    /// record's component ([`super::terms::read_parts`]).
+    pub fn read_parts(self, st: &mut Store, s: &[(String, Tm)]) -> Tm {
+        if s.is_empty() || !st.info(self.0).has_var() {
+            return self;
+        }
+        let ss = syms(st, s);
+        super::terms::read_parts(st, self, &ss)
     }
 
     pub fn any_var(self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
@@ -1059,6 +1141,29 @@ pub struct Unadmitted {
     pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
+impl Unadmitted {
+    fn definition(
+        name: &str,
+        why: String,
+        binding: Option<crate::proof_kernel::FailedBinding>,
+    ) -> Self {
+        Self {
+            decl: name.into(),
+            why: format!("`{name}` is not admitted: {why}"),
+            binding,
+        }
+    }
+
+    /// An inductive declaration: a logical type or a declared proposition.
+    fn inductive(why: String) -> Self {
+        Self {
+            decl: String::new(),
+            why: format!("the logical types are not admitted: {why}"),
+            binding: None,
+        }
+    }
+}
+
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
@@ -1070,11 +1175,8 @@ fn admit_definition(
     } else {
         env.admit_located(d.clone(), &mut binding)
     };
-    result.map_err(|e| Unadmitted {
-        decl: d.name.clone(),
-        why: format!("`{}` is not admitted: {e}", d.name),
-        binding,
-    })
+    result.map_err(|e| Unadmitted::definition(&d.name, e, binding))?;
+    env.admit_following().map_err(Unadmitted::inductive)
 }
 
 /// The kernel environment of a program's inductive types and definitions,
@@ -1100,14 +1202,8 @@ pub(super) fn admit_prefix(
 
 /// The environment of a program's inductive types, with no definitions.
 fn declared(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env =
-        CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
-            Unadmitted {
-                decl: String::new(),
-                why: format!("the logical types are not admitted: {e}"),
-                binding: None,
-            }
-        })?;
+    let mut env = CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![])
+        .map_err(Unadmitted::inductive)?;
     env.reserve(program.reserved.iter());
     Ok(env)
 }
@@ -1125,6 +1221,8 @@ fn admit_after(
         }
         Ok::<(), Unadmitted>(())
     })?;
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
     Ok(env)
 }
 
@@ -2428,15 +2526,23 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
-        let name = d.name.clone();
-        let mut binding = None;
-        self.0
-            .with_env(st, |env| env.admit_located(d, &mut binding))
-            .map_err(|e| Unadmitted {
-                why: format!("`{name}` is not admitted: {e}"),
-                decl: name,
-                binding,
-            })
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| admit_definition(env, &d, false)),
+            Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
+        }
+    }
+
+    /// Admit one more inductive declaration after what is admitted, for the
+    /// search of the definitions after it.
+    pub fn admit_inductive(
+        &mut self,
+        st: &mut Store,
+        i: crate::proof_kernel::Inductive,
+    ) -> Result<(), String> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| env.admit_inductive(i)),
+            Err(e) => Err(e.why.clone()),
+        }
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2479,10 +2585,9 @@ impl<'p> Kernel<'p> {
                     reused = result;
                     env
                 })
-                .map_err(|(name, why, binding)| Unadmitted {
-                    decl: name.into(),
-                    why: format!("`{name}` is not admitted: {why}"),
-                    binding,
+                .map_err(|e| match e.definition {
+                    Some(name) => Unadmitted::definition(name, e.why, e.binding),
+                    None => Unadmitted::inductive(e.why),
                 }),
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),
@@ -2669,7 +2774,9 @@ impl<'p> Kernel<'p> {
 
     /// A signature with type parameters replaced by types, their logical
     /// variables by terms, and the variables `indices` names by its terms
-    /// (`Kernel.substSig`).
+    /// (`Kernel.substSig`). What is put in belongs to the place the
+    /// signature is used at, and is never taken for a name the signature
+    /// binds: a binder it mentions is renamed apart from it.
     pub fn subst_sig(
         &self,
         st: &mut Store,
@@ -2678,8 +2785,29 @@ impl<'p> Kernel<'p> {
         sig: &super::FnSig,
         indices: &[(String, Tm)],
     ) -> super::FnSig {
+        let captured = captured(st, sig, types, indices);
+        let renamed;
+        let (mut types, mut params) = (types, params);
+        if !captured.is_empty() {
+            let own = |x: &str| sig.type_params.iter().find(|q| q.name == x);
+            let (mut ts, mut ps) = (types.to_vec(), params.to_vec());
+            for (x, y) in &captured {
+                if let Some(q) = own(x) {
+                    ts.push((x.clone(), Ty::Param { name: y.clone() }));
+                    ps.push(q.clone());
+                }
+            }
+            renamed = (ts, ps);
+            (types, params) = (&renamed.0, &renamed.1);
+        }
         let mut s = self.type_terms(st, &|st, t| self.image(st, t), types, params, true);
         s.extend(indices.iter().cloned());
+        for (x, y) in &captured {
+            if !sig.type_params.iter().any(|q| q.name == *x) {
+                s.push((x.clone(), mk::var(st, y)));
+                s.push((final_name(x), mk::var(st, &final_name(y))));
+            }
+        }
         let ty = |st: &mut Store, t: &Ty| {
             let u = t.subst(st, types, &s);
             self.norm_ty(st, &u)
@@ -2725,6 +2853,13 @@ impl<'p> Kernel<'p> {
             .iter()
             .map(|(x, a)| (x.clone(), a.subst(st, &s)))
             .collect();
+        if !captured.is_empty() {
+            for x in binders_mut(&mut out) {
+                if let Some((_, y)) = captured.iter().find(|(c, _)| c == x) {
+                    x.clone_from(y);
+                }
+            }
+        }
         out
     }
 
@@ -4463,6 +4598,8 @@ impl<'p> Kernel<'p> {
                     mk::unrepresented(st, "a tuple value of another length")
                 }
             }
+            // the unit type is a scalar, and `()` its value
+            Some((_, ShapeView::Scalar { .. })) if ts.is_empty() => c(st, "PUnit.unit", &[1]),
             _ => mk::unrepresented(st, "a tuple value"),
         }
     }

@@ -113,30 +113,30 @@ std/logical.prvb:
   530:26 a: Int
   530:34 n: Nat
   539:25 a: Int
-  557:38 a: List<T>
-  557:50 b: List<T>
-  563:20 x: T
-  563:23 xs: List<T>
-  565:24 y: T
-  565:27 ys: List<T>
-  571:20 a: List<T>
-  571:29 b: List<T>
-  580:37 l: List<T>
-  583:23 rest: List<T>
-  589:37 l: List<T>
-  589:49 i: Nat
-  593:17 z: @(..)
-  596:20 x: T
-  596:23 rest: List<T>
-  598:17 e: @(..)
-  610:42 e: @(..)
-  615:50 e: @(..)
-  615:65 f: @(..)
-  620:56 e: @(..)
-  620:71 f: A -> B
-  627:44 e: @(..)
-  627:59 p: A -> Prop
-  627:73 h: @(..)
+  578:38 a: List<T>
+  578:50 b: List<T>
+  584:20 x: T
+  584:23 xs: List<T>
+  586:24 y: T
+  586:27 ys: List<T>
+  592:20 a: List<T>
+  592:29 b: List<T>
+  601:37 l: List<T>
+  604:23 rest: List<T>
+  610:37 l: List<T>
+  610:49 i: Nat
+  614:17 z: @(..)
+  617:20 x: T
+  617:23 rest: List<T>
+  619:17 e: @(..)
+  631:42 e: @(..)
+  636:50 e: @(..)
+  636:65 f: @(..)
+  641:56 e: @(..)
+  641:71 f: A -> B
+  648:44 e: @(..)
+  648:59 p: A -> Prop
+  648:73 h: @(..)
 std/prim.prvb:
   348:24 self: i128
   348:30 n: u32
@@ -3723,14 +3723,14 @@ std/lifetime.prvb:
   250:53 x: <Ref<k, T> as Model>::M
   256:15 self: Lending<T>, held by `&`
   256:25 k: Lifetime
-  256:38 x: Ref<_, T>
+  256:38 x: Ref<a tuple component, T>
   260:27 self: Lending<T>, held by `&`
   260:39 alive: Alive<k>
   273:35 s: <LendingMut<T> as Model>::M
   273:53 x: <RefMut<k, T> as Model>::M
   277:19 self: LendingMut<T>, held by `&mut`
   277:29 k: Lifetime
-  277:42 x: RefMut<_, T>
+  277:42 x: RefMut<a tuple component, T>
   281:31 self: LendingMut<T>, held by `&mut`
   281:43 alive: Alive<k>
   321:9 a: State
