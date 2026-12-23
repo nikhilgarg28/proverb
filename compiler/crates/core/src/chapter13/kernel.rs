@@ -1057,6 +1057,11 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
+/// Whether `x` is a [`model_fn_name`].
+pub fn is_model_fn_name(x: &str) -> bool {
+    x.ends_with("::model_of")
+}
+
 /// A type variable's snapshot type, model type and model function
 /// (`Kernel.typeVarContext`).
 fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
@@ -3320,6 +3325,23 @@ impl<'p> Kernel<'p> {
         self.model_fn_fuel(st, FUEL, t)
     }
 
+    /// Whether the definition `f` is some struct's own model
+    /// (`types.logical.model.replace`).
+    pub fn is_own_model(&self, f: &str) -> bool {
+        self.program
+            .structs
+            .iter()
+            .any(|d| d.own.as_ref().is_some_and(|o| o.r#fn == f))
+    }
+
+    /// The definition that is the own model of the struct `name`, which has
+    /// no type parameter.
+    pub fn own_model(&self, name: &str) -> Option<&str> {
+        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
+        Some(&own.r#fn)
+    }
+
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
     fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
@@ -4752,6 +4774,19 @@ impl<'p> Kernel<'p> {
                 .iter()
                 .find(|d| &d.name == name)
                 .is_some_and(|d| d.linear),
+            _ => false,
+        }
+    }
+
+    /// A struct type with a `Drop` implementation.
+    pub fn has_drop_impl(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.drop.is_some()),
             _ => false,
         }
     }

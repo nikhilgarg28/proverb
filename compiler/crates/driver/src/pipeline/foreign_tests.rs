@@ -112,7 +112,7 @@ impl Build {
                 &test_options(),
                 &proverb_backend_llvm::NativeOptions {
                     optimize: true,
-                    retain_ir: false,
+                    ..Default::default()
                 },
             )
             .unwrap()

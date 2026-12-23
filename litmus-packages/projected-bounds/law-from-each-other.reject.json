@@ -1,0 +1,17 @@
+{
+  "question": "May two implementations each meet the other's supertrait?",
+  "spec": [
+    "core.check.trait.acyclic"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Bad { logic fn bad() -> @(0 === 1); }\ntrait Sub: Bad {}\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Bad for Wrap<I> where I::Item: Sub {\n    logic fn bad() -> @(0 === 1) { <I::Item as Bad>::bad() }\n}\n\nstruct Left {}\nstruct Right {}\nimpl Source for Left { type Item = Wrap<Right>; }\nimpl Source for Right { type Item = Wrap<Left>; }\nimpl Sub for Wrap<Left> {}\nimpl Sub for Wrap<Right> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "goes on too long"
+  }
+}

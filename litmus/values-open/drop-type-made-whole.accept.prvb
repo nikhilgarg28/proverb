@@ -1,0 +1,27 @@
+//~ question: Can a field of a value whose type implements `Drop` be copied out, borrowed, or moved out and put back?
+//~ spec: values.open.owned, values.open.close
+
+struct Name { len: u32 }
+struct File { name: Name, fd: u32 }
+
+impl Drop for File {
+    fn drop(&mut self) { }
+}
+
+fn open(k: u32) -> File { File { name: Name { len: k }, fd: k } }
+fn length(n: &Name) -> u32 { n.len }
+
+fn copied() -> u32 {
+    let File { fd, .. } = open(3);
+    fd
+}
+fn borrowed() -> u32 { let f = open(4); length(&f.name) }
+fn put_back() -> u32 {
+    let mut f = open(5);
+    let old = f.name;
+    f.name = Name { len: 6 };                                // `f` is whole again
+    old.len ^ f.name.len
+}
+//~ run: copied() => 3
+//~ run: borrowed() => 4
+//~ run: put_back() => 3
