@@ -206,6 +206,32 @@ pub struct LogicalIndex {
     pub ty: Ty,
 }
 
+/// A declared proposition, `prop P<A>(p: T, ..) { Arm(x: U, ..) => { .. } }`
+/// (`logic.prop.decl`), or an opaque permission, which has no arms.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PropSig {
+    pub generics: Vec<Generic>,
+    pub bounds: Vec<TraitApplication>,
+    pub equalities: Vec<Equality>,
+    /// Its value parameters, in order.
+    pub params: Vec<LogicalIndex>,
+    /// `Prop`, the type of an arm's condition.
+    pub result: Ty,
+    /// Its ways to be proved, in order; `None` for one declared with `;`
+    /// (`logic.prop.opaque`).
+    pub arms: Option<Vec<ArmSig>>,
+}
+
+/// A way to prove a proposition, `Via(middle: State) => { .. }`.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ArmSig {
+    pub name: String,
+    pub span: Span,
+    pub witnesses: Vec<LogicalIndex>,
+    /// How many parts its condition has (`logic.prop.decl.parts`).
+    pub parts: usize,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TraitSig {
     pub file: FileId,
@@ -576,10 +602,10 @@ pub struct Sigs {
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
-    /// the parameter types of declared propositions (`logic.prop.decl`)
-    /// and of opaque permissions, `perm Alive(k: Lifetime);`
+    /// declared propositions (`logic.prop.decl`) and opaque permissions,
+    /// `perm Alive(k: Lifetime);`
     #[serde(default)]
-    pub props: crate::record::ItemTable<Vec<Ty>>,
+    pub props: crate::record::ItemTable<PropSig>,
     /// the impls whose type is an ADT of the program, by the ADT
     #[serde(skip)]
     pub impls_of: crate::record::Map<crate::record::HeadKey, Vec<ImplId>>,
@@ -2762,30 +2788,59 @@ pub(crate) fn index_parameters<S: Store>(
     out
 }
 
-/// The parameters of a declared proposition, `prop Dead(k: Lifetime);`,
-/// each its name and its written type. A proposition with type
-/// parameters, or a parameter with no type, has none here: its arguments
-/// are not checked yet.
-pub(crate) fn prop_parameters(decl: Node<'_>) -> Option<Vec<(Node<'_>, Node<'_>)>> {
-    if decl.child(K::Generics).is_some() {
-        return None;
-    }
-    let Some(params) = decl.child(K::Params) else {
-        return Some(Vec::new());
-    };
-    params
-        .children()
+/// The parameters written in `(p: T, ..)` of a declared proposition, of one
+/// of its arms, or of an opaque permission: each the token that declares it
+/// and its written type. The parser has reported one without either.
+pub(crate) fn written_parameters<'t>(of: Node<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
+    of.child(K::Params)
+        .into_iter()
+        .flat_map(|ps| ps.children())
         .filter(|c| c.kind() == K::Param)
-        .map(|p| {
+        .filter_map(|p| {
             let written = p.children().find(|c| is_type_node(c.kind()))?;
-            // the parameter is named before its type
-            let name = p
-                .child(K::Ident)
-                .or_else(|| p.children().find(|c| !c.is_token()))
-                .unwrap_or(written);
-            Some((name, written))
+            Some((p.child(K::Ident)?, written))
         })
-        .collect()
+}
+
+/// The arms written in a declared proposition's `{ .. }`, in order.
+pub(crate) fn written_arms<'t>(decl: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+    decl.children().filter(|c| c.kind() == K::PropCtor)
+}
+
+/// The operator of a binary expression, as written.
+pub(crate) fn operator<'s>(n: Node<'_>, text: &'s str) -> &'s str {
+    let mut tokens = n.children().filter(|c| c.is_token());
+    let Some(first) = tokens.next() else {
+        return "";
+    };
+    let last = tokens.last().unwrap_or(first);
+    &text[first.span().start as usize..last.span().end as usize]
+}
+
+/// The parts of an arm's condition (`logic.prop.decl.parts`): the operands
+/// of the chain of `&&` that ends its block, or the whole final expression.
+pub(crate) fn condition_parts<'t>(arm: Node<'t>, text: &str) -> Vec<Node<'t>> {
+    fn operands<'t>(e: Node<'t>, text: &str, out: &mut Vec<Node<'t>>) {
+        if e.kind() == K::BinExpr && operator(e, text) == "&&" {
+            for c in e.children().filter(|c| !c.is_token()) {
+                operands(c, text, out);
+            }
+        } else {
+            out.push(e);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(last) = arm
+        .child(K::Block)
+        .and_then(|b| b.children().filter(|c| !c.is_token()).last())
+        .and_then(|s| match s.kind() {
+            K::ExprStmt => s.children().find(|c| !c.is_token()),
+            _ => Some(s),
+        })
+    {
+        operands(last, text, &mut out);
+    }
+    out
 }
 
 /// Whether an associated type member declares only logical parameters,
@@ -4186,7 +4241,7 @@ fn collect_file(
     }
 
     // declared propositions and opaque permissions (a `perm` with no
-    // fields): their parameters' types
+    // fields)
     for &id in items {
         let item = world.item(id);
         let decl = reader.node(item.file, item.node);
@@ -4195,15 +4250,14 @@ fn collect_file(
         if item.kind != ItemKind::Prop && !opaque_perm {
             continue;
         }
-        let Some(params) = prop_parameters(decl) else {
-            continue;
-        };
+        let text = reader.text(item.file);
+        let generics = read_generics(&reader, item.file, decl, &[]);
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
             interner: &mut sigs.interner,
             file: item.file,
-            generics: &[],
+            generics: &generics,
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
@@ -4222,8 +4276,43 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
         };
-        let tys = params.iter().map(|&(_, w)| lower.ty(w)).collect();
-        sigs.props.insert(id, tys);
+        let mut parameters = |of| -> Vec<LogicalIndex> {
+            written_parameters(of)
+                .map(|(name, written)| LogicalIndex {
+                    name: name.text(text).to_owned(),
+                    decl: name.index(),
+                    ty: lower.ty(written),
+                })
+                .collect()
+        };
+        let params = parameters(decl);
+        let arms = decl.child(K::LBrace).map(|_| {
+            written_arms(decl)
+                .filter_map(|arm| {
+                    let name = arm.child(K::Ident)?;
+                    Some(ArmSig {
+                        name: name.text(text).to_owned(),
+                        span: name.span(),
+                        witnesses: parameters(arm),
+                        parts: condition_parts(arm, text).len(),
+                    })
+                })
+                .collect()
+        });
+        let bounds = lower.bounds(decl);
+        let equalities = lower.equalities;
+        let result = sigs.interner.mk(Kind::Prop);
+        sigs.props.insert(
+            id,
+            PropSig {
+                generics,
+                bounds,
+                equalities,
+                params,
+                result,
+                arms,
+            },
+        );
     }
 
     // functions at the top of a file, those of C headers, and those of
@@ -4290,7 +4379,7 @@ fn merge(
         traits.sort_by_key(|(id, t)| (t.file.0, id.0));
         let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
         values.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
-        let mut props: Vec<(ItemId, Vec<Ty>)> = part.props.into_iter().collect();
+        let mut props: Vec<(ItemId, PropSig)> = part.props.into_iter().collect();
         props.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
         let mut fns = part.fns;
         let mut impls = part.impls;
@@ -4448,9 +4537,25 @@ fn merge(
                 *ty = mv(*ty);
                 v += 1;
             }
-            while let Some((_, tys)) = props.get_mut(q).filter(|(id, _)| file_of(*id) == file) {
-                for ty in tys {
-                    *ty = mv(*ty);
+            while let Some((_, prop)) = props.get_mut(q).filter(|(id, _)| file_of(*id) == file) {
+                let witnesses = prop
+                    .arms
+                    .iter_mut()
+                    .flatten()
+                    .flat_map(|a| &mut a.witnesses);
+                for index in prop.params.iter_mut().chain(witnesses) {
+                    index.ty = mv(index.ty);
+                }
+                prop.result = mv(prop.result);
+                for b in &mut prop.bounds {
+                    b.receiver = mv(b.receiver);
+                    for argument in &mut b.arguments {
+                        *argument = mv(*argument);
+                    }
+                }
+                for e in &mut prop.equalities {
+                    e.projection = mv(e.projection);
+                    e.value = mv(e.value);
                 }
                 q += 1;
             }
@@ -4488,8 +4593,8 @@ fn merge(
         for (id, ty) in values {
             out.values.insert(id, ty);
         }
-        for (id, tys) in props {
-            out.props.insert(id, tys);
+        for (id, prop) in props {
+            out.props.insert(id, prop);
         }
         let mut local_fns: Vec<_> = part.local_fns.into_iter().collect();
         local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
