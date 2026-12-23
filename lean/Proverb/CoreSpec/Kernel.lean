@@ -4005,10 +4005,7 @@ def byteLocation (P : Program) (r : Rules) (t : Ty) (ptr : KTm) : Option KTm := 
   let .ptr target := t | none
   guard (target == .int 8 false false)
   let (obs, _) := spine (← observation P r "$cell" "$ptr") []
-  let byte := intTy 8 false
-  let (domain, range) := intParts 8 false
-  let value := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .bound 0]
-  return apps obs [byte, c "Nat", .lam byte value, ptr]
+  return apps obs [intTy 8 false, c "Nat", modelFn P target, ptr]
 
 def systemStorage (P : Program) (sig : FnSig KTm KTy) (op : MemOp) : Option Unit := do
   let r ← discover P
