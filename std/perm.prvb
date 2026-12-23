@@ -29,13 +29,13 @@ pub trusted "Start grants the roots once, to the entry"
 fn start() -> (Abort, Heap, Globals);
 
 impl Fungible for Abort {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
 
 impl Fungible for Globals {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
