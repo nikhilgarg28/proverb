@@ -1,0 +1,84 @@
+// A remainder is below its divisor and a quotient is at most its dividend,
+// whatever the divisor (`ops.result-facts`), so both are indices.
+//~ exit 42
+fn slot(xs: &[u32], i: usize) -> u32 needs(@(xs.len() > 0)) {
+    xs[i % xs.len()]
+}
+
+// The divisor's bound reaches the index through the remainder.
+fn ring(xs: &[u32], i: usize, cap: usize) -> u32 needs(@(cap <= xs.len()), @(cap > 0)) {
+    xs[(i % cap) by fit(cap)]
+}
+
+logic fn fit(cap: Nat) -> @(cap != 0) needs(@(cap > 0)) {
+    _
+}
+
+fn scaled(xs: &[u32], i: usize, step: usize) -> u32 needs(@(i < xs.len()), @(step != 0)) {
+    xs[i / step]
+}
+
+// Each operation speaks of the operands it read, which it may write over.
+fn over(m: u32, a: u32) -> (r: u32) needs(@(m != 0)) gives(@(r < m)) {
+    let mut d = m;
+    d = a % d;
+    d
+}
+
+fn compound(n: usize, xs: &[u32; 8]) -> u32 needs(@(n != 0), @(n <= 8)) {
+    let mut at = 1000usize;
+    at %= n;
+    xs[at]
+}
+
+// Elements as operands.
+fn elements(ks: &[u32; 2]) -> (r: u32) needs(@(ks[1] != 0)) gives(@(r < ks[1])) {
+    ks[0] % ks[1]
+}
+
+// That the parts give the dividend back is written where it is needed.
+fn digits(n: u32, base: u32) -> (r: u32) needs(@(base != 0)) gives(@(r === n)) {
+    let q = n / base;
+    let d = n % base;
+    let _parts: @(n === (n / base) * base + n % base) = _;
+    let _whole: @(n === q * base + d) = _;
+    q * base + d
+}
+
+// An operation adds one fact and no other: many of them leave a proof about
+// the same dividend or divisor within the limits of `logic.hole.linear`.
+fn many(i: usize, n: usize, m: usize) -> (r: usize) needs(@(m != 0), @(m <= n), @(i < n)) gives(@(r <= n)) {
+    let a = (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m);
+    let b = (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m);
+    let c = (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m) ^ (i % m);
+    let rest = n - m;
+    if a ^ b ^ c == 1 {
+        rest
+    } else {
+        i + 1
+    }
+}
+
+// A block's value takes the facts with it.
+fn chosen(xs: &[u32], i: usize, m: usize) -> u32 needs(@(m <= xs.len()), @(m != 0)) {
+    let at = {
+        let far = i / 2;
+        far % m
+    };
+    xs[at]
+}
+
+fn main() -> u32 needs(Abort) {
+    let xs = [1u32, 2, 3, 4, 5, 6, 7, 8];
+    assert(slot(&xs[..], 9) == 2);
+    assert(ring(&xs[..], 6, 5) == 2);
+    assert(scaled(&xs[..], 7, 3) == 3);
+    assert(over(5, 13) == 3);
+    assert(compound(7, &xs) == 7);
+    let ks = [17u32, 5];
+    assert(elements(&ks) == 2);
+    assert(digits(42, 10) == 42);
+    assert(many(3, 9, 4) == 4);
+    assert(chosen(&xs[..], 13, 4) == 3);
+    42
+}
