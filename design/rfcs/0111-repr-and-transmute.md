@@ -1,0 +1,402 @@
+# RFC 0111: Fixed layouts and transmute
+
+- **Status:** draft
+- **Issue:** issues/repr-and-transmute.md
+- **Supersedes:** none
+
+## Summary
+
+A type can promise where its bytes are, with `#[repr(..)]`. A type can
+promise which bytes are its values, with a derive. Two types that make both
+promises can be converted by reading the bytes of one as the other:
+`transmute`. The compiler checks the sizes, the caller proves that the
+bytes are a value of the target when that is not always so, and no unsafe
+code is involved.
+
+This is the second phase that RFC 0082 planned. It adds rules and changes
+the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
+proofs computing the size and alignment of every concrete type, which the
+owner chose on 2026-12-23 and which amends `mach.value` separately.
+
+Nothing in this RFC has been built or run. Its open choices are T1 to T7 in
+the issue; the text below takes the recommended answer to each.
+
+## Motivation
+
+A packet arrives as eight bytes. Today a program must build the header
+field by field:
+
+```proverb
+let id = u32::from_ne_bytes([p[4], p[5], p[6], p[7]]);
+let h = Header { kind: [p[0], p[1]], len: [p[2], p[3]], id };
+```
+
+For a header that costs little. For a page of table rows, an array of
+samples or a memory-mapped index, it is a copy of the whole thing where the
+machine needs none. In Rust these programs use `transmute` or a crate such
+as `zerocopy`, because the compiler cannot see that the bytes are valid. In
+Proverb that can be a fact.
+
+Nothing states it today. A struct's fields may be anywhere in it
+(`trust.layout`). Proofs know nothing about a value's bytes (`mach.value`).
+`extern struct` has C's layout, but it exists to cross to C: it must be
+`Copy`, cannot be generic, cannot hold a proof, and its public form is
+published in a C header.
+
+## Design
+
+### What it looks like
+
+```proverb
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Header { kind: [u8; 2], len: [u8; 2], id: u32 }
+
+fn read(packet: [u8; 8]) -> Header {
+    transmute(packet)                   // the sizes are equal, any bytes are a Header
+}
+
+fn write(h: Header) -> [u8; 8] {
+    transmute(h)                        // Header has no padding, so every byte is data
+}
+```
+
+`bool` has two values and 256 possible bytes, so the caller owes a proof,
+or asks at run time:
+
+```proverb
+fn known(n: u8) -> bool
+    needs(small: @(n < 2))
+{
+    transmute_valid(n) # (bool::valid_below_two(n, small))
+}
+
+fn asked(n: u8) -> Option<bool> {
+    match try_transmute<u8, bool>(n) {
+        Ok(b) => Some(b),
+        Err(_) => None,
+    }
+}
+```
+
+### Fixing a layout (`layout.repr`)
+
+`#[repr(..)]` stands before a struct, an enum or a union, at most once.
+
+| Written | On | Promise |
+|---|---|---|
+| `repr(C)` | a struct or a union | C's layout for the target |
+| `repr(transparent)` | a struct | the layout and the calling convention of its one field with bytes |
+| `repr(u8)` and the other integer types | an enum whose variants have no bytes besides the tag | the size, alignment and values of that integer |
+| `repr(C, u8)` and the other integer types | an enum | the tag, then a C union of the variants, each a C struct |
+| `repr(align(N))`, alone or with `C` | a struct | an alignment of at least `N` |
+
+Logical fields take no space, so they count for none of this:
+
+```proverb
+#[repr(transparent)]
+struct Even { n: u32, h: @(n % 2 === 0) }     // passed and stored as a u32
+```
+
+**A type with no `repr`** keeps the promise it has today, its size and
+alignment on the target and nothing about the inside. Tuples are such
+types. An array `[T; N]` places element `i` at `i * size_of<T>()`, as
+`mem.layout` says of cells, whatever `T` is.
+
+**C's layout** places fields in declaration order, each at the next
+multiple of its alignment, and rounds the size up to the largest
+alignment. A field's alignment comes from the target: a `u64` in a struct
+is aligned to 4 on 32-bit x86 Linux and to 8 on x86-64, so
+`struct { a: u8, b: u64 }` has 12 bytes on one and 16 on the other. A
+scalar's alignment is therefore part of the target's description, checked
+against its C compiler where there is one, and never computed from the
+scalar's size.
+
+A field of a `repr(C)` struct may be of a type with no `repr`. Its size and
+alignment are known, so the fields after it have known offsets, and nothing
+is promised about its inside.
+
+**`extern struct`** has the layout of `repr(C)`. It also keeps what it
+means today: its values may cross to C, so it must satisfy
+`trust.abi.values`, and a public one is published in the package's header.
+`#[repr(C)]` alone asks for none of that. Writing both is an error, since
+the first already says the second.
+
+**`offset_of!(S, f)`** is the offset of field `f`, a `usize` at run time
+and its number in a proof, for a struct with a fixed layout. On any other
+type it is an error that names `repr(C)`.
+
+### An enum's tag (`layout.repr.tag`)
+
+```proverb
+#[repr(u8)]
+#[derive(Copy, TryFromBytes, IntoBytes)]
+enum Kind { Data = 1, Ack = 4, Reset }        // 1, 4 and 5
+```
+
+A variant may give its tag as an integer literal. One that does not is one
+more than the variant before it, and the first is 0. Two variants with one
+value, and a value outside the integer type, are errors. Writing a tag
+value needs a `repr` with an integer type.
+
+An enum with payloads names its tag with `repr(C, u8)`. The meaning is
+Rust's: a C struct of the tag and a C union, whose members are C structs of
+each variant's payload.
+
+```proverb
+#[repr(C, u8)]
+enum Shape { Dot, Line(u32), Box(u16, u16) }  // tag at 0, every payload at 4, 8 bytes
+```
+
+Rust's other form, a primitive `repr` on an enum with payloads, starts each
+payload right after the tag and lays the same enum out differently. It is
+rejected here with a message that names `repr(C, u8)`. `repr(C)` alone on
+an enum is rejected too: its size is whatever the target's C compiler
+picks, `int` on most and one byte on some.
+
+### Which bytes are values (`bytes.class`)
+
+Three traits of `foundation::mem` say how a type's values relate to its
+bytes. They have the names and the meaning of Rust's `zerocopy`.
+
+| Trait | Promise | Holds for |
+|---|---|---|
+| `IntoBytes` | every byte of every value is data | integers, floats, `bool`, `char`, tag-only enums |
+| `TryFromBytes` | which bytes are values is known | the types above, and enums with a `repr` |
+| `FromBytes` | every run of bytes of the right length is a value | integers and floats |
+
+An array has each trait its element has. A struct or an enum has one only
+when its declaration derives it. The compiler checks the derive, and no
+implementation can be written by hand:
+
+- the type has a `repr`, or is an `extern struct`;
+- each field with bytes has the trait;
+- there is no logical field, no `Drop`, and the type is not `!Discard`;
+- for `IntoBytes`, there is no padding on the target, and an enum has no
+  payload.
+
+So these have none of the three: a type with no `repr`, a union (its tag is
+logical), a pointer or function pointer or anything holding one, and a
+type holding a proof or a permission.
+
+The derive is a decision of the type's author, because it lets anyone make
+a value from bytes without going through the type's functions:
+
+```proverb
+pub struct File { fd: i32 }          // only this file makes one, from open()
+```
+
+If `File` could be transmuted from an `i32` because its bytes fit, any
+module could make a `File` that `open` never returned, and the trusted C
+declarations that take a `File` rely on that not happening.
+
+### What proofs know (`bytes.value`)
+
+Each trait has logical members, which the derive defines:
+
+```proverb
+pub trait IntoBytes {
+    logic fn bytes(x: Snap<Self>) -> List<u8>;             // first byte first
+}
+pub trait TryFromBytes {
+    logic fn valid(b: List<u8>) -> Prop;                   // these bytes are a value
+    logic fn value(b: List<u8>, h: @(Self::valid(b))) -> Snap<Self>;
+}
+pub trait FromBytes: TryFromBytes {
+    logic fn any(b: List<u8>, n: @(len(b) === layout_size<Self>())) -> @(Self::valid(b));
+}
+```
+
+| Type | `valid(b)` | `value(b)` |
+|---|---|---|
+| an integer | the length is its size | the number, in the target's byte order (`from_ne_bytes`) |
+| a float | the length is its size | the float with those bits |
+| `bool` | one byte, 0 or 1 | `false` or `true` |
+| `char` | the four bytes are a Unicode scalar value | that `char` |
+| `[T; N]` | each element's bytes are valid | the array of them |
+| a struct | each field's bytes, at its offset, are valid; padding may be anything | the struct of them |
+| an enum | the tag is a variant's, and that variant's payload is valid | that variant |
+
+For a type with both `IntoBytes` and `TryFromBytes`, `value(bytes(x)) === x`
+and `bytes(value(b)) === b`.
+
+Byte order is a fact about the target, as pointer width is
+(`types.target.proofs`). A proof that `[1, 0, 0, 0]` reads as the `u32` 1
+checks on a little-endian target and fails on a big-endian one. Code that
+must mean the same on both stores `[u8; 4]` and uses `from_le_bytes`.
+
+### Transmute (`transmute.value`)
+
+```proverb
+pub fn transmute<A: IntoBytes, B: FromBytes>(a: A) -> (b: B)
+    needs(@(layout_size<A>() === layout_size<B>()))
+    gives(v: @(B::valid(A::bytes(a))), @(b === B::value(A::bytes(a), v)));
+
+pub fn transmute_valid<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
+    needs(@(layout_size<A>() === layout_size<B>()), v: @(B::valid(A::bytes(a))))
+    gives(@(b === B::value(A::bytes(a), v)));
+
+pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
+    needs(@(layout_size<A>() === layout_size<B>()))
+    gives(@(matches!(r, Ok(_)) <==> B::valid(A::bytes(a))), ..);
+```
+
+`transmute_valid` is the only primitive. `transmute` is it with
+`FromBytes::any` as the proof. `try_transmute` tests the bytes, with a test
+the compiler generates from the table above, and gives the value back when
+they are not valid. All three consume `a` and run no destructor, and there
+is none to run.
+
+A size that differs is reported at the call with both sizes and the
+target. In generic code the sizes of `A` and `B` are unknown, and the
+function passes the requirement on to its caller.
+
+### Viewing a borrow at another type (`transmute.view`)
+
+```proverb
+pub fn view<A: IntoBytes, B: FromBytes>(a: &A) -> (b: &B)
+    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
+
+pub fn view_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut A) -> (b: &mut B)
+    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
+```
+
+Both are accessors (`fn.accessor`): the view borrows `a`, and nothing is
+copied. `view_mut` needs all four promises, because what is written through
+`b` is read back as an `A`: bytes that the write leaves as padding would
+not be data. When the loan ends, `a` holds the value of the bytes left in
+`b`. `view_slice` and `view_slice_mut` do the same for `[A]` and `[B]` when
+the size of `B` divides the size of `A`, and `view_as_array` for `[u8]` and
+a type of alignment 1.
+
+The alignment is compared between types, because no proof can speak of a
+borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
+aligned data says so in its type:
+
+```proverb
+#[repr(C, align(8))]
+#[derive(FromBytes, IntoBytes)]
+struct Page { bytes: [u8; 4096] }
+
+fn rows(p: &Page) -> &[Row; 256] { view(p) }          // Row: 16 bytes, alignment 8
+```
+
+Reusing a heap cell at another type is a `take`, a `transmute` and an
+`init` through an empty `Grant` whose size and alignment match. A single
+step for it belongs with `Grant`, after the Heap lands.
+
+### Alignment, and no `packed` (`layout.repr.align`)
+
+`repr(align(N))` raises a struct's alignment to `N`, a power of two up to
+2^29, and rounds its size up to it. It never lowers one.
+
+`packed` is not provided. A borrow of a packed field would be unaligned, so
+every rule about borrowing a field would need an exception. A format with
+unaligned numbers is described with bytes, which also states its byte
+order:
+
+```proverb
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Record { flag: u8, count: [u8; 4] }    // 5 bytes, alignment 1
+let n = u32::from_be_bytes(r.count);
+```
+
+### What is trusted
+
+| Trusted | Checked by |
+|---|---|
+| The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts size, alignment and offsets |
+| `bytes`, `valid` and `value` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
+| `transmute_valid` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
+| `view`, `view_mut` and their slice forms | the same theorem at a borrowed place |
+
+The members of a struct, an array and an enum are definitions built from
+those of their parts, and their laws are proved, not assumed.
+
+### Compile time
+
+A derive is one pass over the declaration's fields, done once per type. A
+layout is computed once per type and target. `bytes`, `valid` and `value`
+are sealed logic fns, generated only when a proof names them, so a program
+that calls `transmute` without speaking of bytes costs one comparison of
+two numbers. A program that uses none of this pays nothing. No proof
+unfolds an array byte by byte unless it asks to.
+
+## Rules
+
+The rules and examples are written once the choices are made. These are
+the identifiers the specification chapter will define.
+
+| Rule | About |
+|---|---|
+| `layout.repr` | the attribute, its forms and where each may stand |
+| `layout.repr.tag` | tag types and tag values |
+| `layout.repr.align` | `align(N)` |
+| `layout.offset` | `offset_of!` |
+| `bytes.class` | the three traits and what a derive checks |
+| `bytes.value` | `bytes`, `valid` and `value` for each type |
+| `transmute.value` | `transmute`, `transmute_valid`, `try_transmute` |
+| `transmute.view` | the views |
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | `repr` and tag values are new in declarations. The derives are part of a type's public interface: removing one, or changing the fields of a type that has one, breaks clients. |
+| Contracts, logic and proofs | New logical members on three traits. No new form of proof. |
+| Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
+| Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
+| Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
+| C interoperability | `extern struct` keeps its rules. Which types may cross to C is unchanged: a `repr(u8)` enum still may not be a parameter of a function C calls, since C could pass a tag that is no variant. |
+| Diagnostics | New errors: a `repr` that does not fit its declaration, a derive a type cannot have, two types of different sizes. Each names the field or the sizes. |
+| Trust model and Lean model | The table above. |
+
+## Alternatives
+
+- **Only `extern struct`.** It would have to stop meaning that a type may
+  cross to C, or proofs about layout would be limited to `Copy` types with
+  no logical fields.
+- **Any type whose bytes fit.** Fewer derives, but it lets any module make
+  a value of a type whose fields it cannot see. A rule that every field
+  must be visible at the call would prevent that, but generic code cannot
+  state it, and it would make a type's layout public by accident.
+- **One `transmute` that always takes the proof of validity.** Every call
+  would carry a proof, and most are the same fact about the target type.
+- **Bytes that may be uninitialized or part of a pointer.** The machine
+  model has them, and `valid` could be stated over them. It would admit
+  copying a padded struct to another of the same shape, or one struct of
+  pointers to another. Field-by-field code does both, and proofs about
+  `u8` stay simpler. The contracts above do not prevent adding it later.
+- **Transmuting a type with proofs, supplying the proof beside it.** The
+  runtime part can be transmuted and the struct written with its proof.
+
+## Prior art
+
+Rust fixes layouts with the same attributes, whose meaning is taken from
+its [reference](https://doc.rust-lang.org/reference/type-layout.html). Its
+`mem::transmute` checks only sizes and leaves the rest to the programmer.
+[`TransmuteFrom`](https://doc.rust-lang.org/std/mem/trait.TransmuteFrom.html),
+still unstable, has the compiler compare two layouts and lets the
+programmer assume what it cannot show.
+[`zerocopy`](https://docs.rs/zerocopy) derives per-type traits and is the
+closest: this RFC takes its names, replaces its run-time validity check by
+a proof where the caller has one, and states which value results.
+
+## Unresolved questions
+
+T1 to T7 are in [the issue](../../issues/repr-and-transmute.md), with their
+recommendations. The build, once they are decided, in order:
+
+1. `repr`, tag values, target alignments and `offset_of!`, in the Lean
+   layout rule first, then the front end and the backends.
+2. The three traits, their derives and their logical members, with the
+   round-trip laws proved in Lean.
+3. `transmute_valid` in Core and the backends, `transmute` and
+   `try_transmute` on top.
+4. The views.
+
+It needs the computed sizes of PR 463. Verification: random types laid out
+by the Lean rule, the C compiler, Cranelift and LLVM must agree, on 32-bit
+x86 and a big-endian target too; every accepted example runs on each
+backend and on the Lean interpreter.
