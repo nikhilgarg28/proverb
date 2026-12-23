@@ -293,3 +293,96 @@ fn main() -> u32 { field() }
         assert_eq!(order, ["replace", "drop", "drop"], "{name}");
     }
 }
+
+/// The writes of a value to `place`, and the types `$drop` is called at, in
+/// the order they run.
+fn writes_and_drops(body: &Value, place: &Value, out: &mut Vec<String>) {
+    match body {
+        Value::Object(map) => {
+            if map.get("p") == Some(place) && map.contains_key("r") {
+                out.push("write".into());
+            }
+            if map
+                .get("f")
+                .is_some_and(|f| f["callee"]["fn"]["g"] == json!("$drop"))
+            {
+                let name = map["f"]["types"][0]["named"]["name"].as_str().unwrap();
+                out.push(format!("drop {name}"));
+            }
+            for (_, value) in map.iter().filter(|(k, _)| *k != "rest") {
+                writes_and_drops(value, place, out);
+            }
+            if let Some(rest) = map.get("rest") {
+                writes_and_drops(rest, place, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                writes_and_drops(v, place, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Assignment over a value that is missing a field: the new value is
+/// written first here too, and then the fields still in the old one are
+/// dropped (`mach.assign`, `values.open.owned`).
+#[test]
+fn assignment_over_an_open_place_drops_what_is_left_after_the_write() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Cord { n: u32 }
+impl Drop for Cord {
+    fn drop(&mut self) { }
+}
+struct Doc { cord: Cord, seal: Seal, n: u32 }
+struct Desk { doc: Doc, n: u32 }
+
+fn local(new: Doc) -> Cord {
+    let mut d = Doc { cord: Cord { n: 1 }, seal: Seal { n: 1 }, n: 1 };
+    let cord = d.cord;
+    d = new;
+    cord
+}
+
+fn field(k: &mut Desk, new: Doc) -> Cord {
+    let cord = k.doc.cord;
+    k.doc = new;
+    cord
+}
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let body = |name: &str| {
+        &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1]
+    };
+    let mut order = Vec::new();
+    writes_and_drops(body("main::local"), &json!({"loc": {"x": "d"}}), &mut order);
+    // The first value, the second and the seal the first still had, and the
+    // two fields of the second when `d` ends.
+    assert_eq!(
+        order,
+        [
+            "write",
+            "write",
+            "drop main::Seal",
+            "drop main::Cord",
+            "drop main::Seal"
+        ]
+    );
+    let mut order = Vec::new();
+    let place = json!({"field": {"p": {"loc": {"x": "k"}}, "f": "doc"}});
+    writes_and_drops(body("main::field"), &place, &mut order);
+    assert_eq!(order, ["write", "drop main::Seal"]);
+}
