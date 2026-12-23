@@ -1037,7 +1037,7 @@ pub logic fn drop_next<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
     match xs {
         List::Nil => |_h| {
             let z: @(length(xs) === 0) = _;
-            let no: @(False) = _;
+            let no: @(Impossible) = _;
             _
         },
         List::Cons(x, rest) => index_cases(
