@@ -1,0 +1,31 @@
+//~ question: Does a claim made with its invariant proved give the invariant back?
+//~ spec: corp.claim
+//~ rfc: 0107
+
+use foundation::corp::{claim, valid, Claim, Holding, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{cell_of, filled, Heap, HeapStake};
+
+// A cell that always holds 7.
+#[derive(Phantom)]
+pub struct Seven { pub now: Snap<u32> }
+
+impl State<HeapStake, Loc> for Seven {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { self.now === 7 }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<u32>(a, filled<u32>(self.now)) }
+}
+
+fn make<a: Loc>(s: Snap<Seven>, h: Holding<HeapStake, Heap, {Seven::stake(s, a)}>) -> (c: Claim<Heap, Loc, Seven, a>)
+    needs(@(Seven::holds(s, a)))
+{
+    claim<HeapStake, Heap, Loc, Seven, {Seven::stake(s, a)}, a>(h, s)
+}
+
+fn known<a: Loc>(c: &Claim<Heap, Loc, Seven, a>) -> @(Seven::holds(c.state, a)) {
+    valid<HeapStake, Heap, Loc, Seven, a>(&c)
+}
+
+fn main() -> u32 { 0 }

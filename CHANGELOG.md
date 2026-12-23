@@ -10,6 +10,17 @@ only the current rules; the history lives here.
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
   Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
 
+### Memory is reached through a claim (RFC 0107, accepted, being built)
+
+- Before, a permission lent memory by implementing `Place` or `PlaceMut`
+  (RFC 0082), stated with a join of stakes and a frame that the compiler
+  computed from the type. Now it holds a `Claim`, a Corp's stake paired
+  with a state, and `borrow` and `borrow_mut` lend through it
+  (`corp.claim`, `ptr.borrow`, `ptr.offset`). `place.trait` and `ptr.via`
+  are removed.
+- A heap cell is read with `g.get(p)` and written with `g.get_mut(p)`, in
+  place of `p.via(&g)` and `p.via_mut(&mut g)` (`heap.grant`).
+
 ### A field read straight off a value (RFC 0100, accepted, being built)
 
 - `f()?.x` and `f().x` read a field of a value no local holds, as
