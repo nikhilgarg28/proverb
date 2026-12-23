@@ -217,6 +217,11 @@ fn default_error(
             let requirement = match failure {
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Endless(i) => {
+                    let name = &reader.resolved().world.item(goals[i].interface).name;
+                    let written = format!("`{written}: {name}`");
+                    return Some(crate::founded::endless(&written, default.span()));
+                }
                 RequirementFailure::Bound(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())

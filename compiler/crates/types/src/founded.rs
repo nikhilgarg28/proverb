@@ -115,6 +115,78 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     }
 }
 
+/// The error where the need `goal` is met by no search within the limits
+/// (`core.check.impl.founded.limit`).
+pub(crate) fn endless(goal: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::ENDLESS_SEARCH,
+        format!("finding the implementation that gives {goal} goes on too long"),
+        at,
+        "needed here",
+    )
+    .note("the search goes through implementations that require a trait of an associated type, and it needs too many of them, or meets a type too large")
+    .help("change an associated type that leads back to the type it belongs to, or implement the trait for one of the types without that requirement")
+}
+
+/// The type parameters of `imp` that only a binding fixes, `X` in
+/// `I: Source<Item = X>`, in the order they are fixed, each with the
+/// associated type it stands for (`core.check.impl.founded`).
+pub(crate) fn fixed(store: &impl Store, imp: &ImplSig) -> Vec<(u32, Ty)> {
+    if imp.equalities.is_empty() {
+        return Vec::new();
+    }
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let mut known = params(store, &imp.generics, &[app.receiver]);
+    known.extend(params(store, &imp.generics, &app.arguments));
+    let mut out: Vec<(u32, Ty)> = Vec::new();
+    loop {
+        let round = out.len();
+        for e in &imp.equalities {
+            let Kind::Param(i) = store.kind(e.value) else {
+                continue;
+            };
+            if known.contains(&(i as usize))
+                || out[round..].iter().any(|&(j, _)| i == j)
+                || params(store, &imp.generics, &[e.projection])
+                    .iter()
+                    .any(|p| !known.contains(p))
+            {
+                continue;
+            }
+            out.push((i, e.projection));
+        }
+        if out.len() == round {
+            return out;
+        }
+        known.extend(out[round..].iter().map(|&(i, _)| i as usize));
+    }
+}
+
+/// The bounds of `imp` that name an associated type, or a parameter that
+/// only a binding fixes: they may be any size, and the search counts what it
+/// follows under them.
+pub(crate) fn projected_bounds(
+    store: &impl Store,
+    imp: &ImplSig,
+    fixed: &[(u32, Ty)],
+) -> Vec<usize> {
+    let names = |t: Ty| {
+        names_associated(store, t)
+            || (!fixed.is_empty()
+                && params(store, &imp.generics, &[t])
+                    .iter()
+                    .any(|&p| fixed.iter().any(|&(i, _)| i as usize == p)))
+    };
+    (0..imp.bounds.len())
+        .filter(|&i| {
+            let b = &imp.bounds[i];
+            names(b.receiver) || b.arguments.iter().any(|&t| names(t))
+        })
+        .collect()
+}
+
 /// Why a goal `X, B..` is not below a head `H, A..`, if it is not: the
 /// receiver is smaller, or no larger with the whole goal smaller.
 enum NotBelow {
@@ -247,9 +319,22 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             ));
             continue;
         }
-        let head_params = params(store, &imp.generics, &head);
-        for b in &imp.bounds {
-            if let Some(d) = bound(reader, sigs, imp, b, &head, &head_params, &shown_head, at) {
+        let fixed = fixed(store, imp);
+        let projected = projected_bounds(store, imp, &fixed);
+        let mut head_params = params(store, &imp.generics, &head);
+        head_params.extend(fixed.iter().map(|&(i, _)| i as usize));
+        for (i, b) in imp.bounds.iter().enumerate() {
+            if let Some(d) = bound(
+                reader,
+                sigs,
+                imp,
+                b,
+                &head,
+                &head_params,
+                projected.contains(&i),
+                &shown_head,
+                at,
+            ) {
                 out.push((imp.file, d));
             }
         }
@@ -359,6 +444,7 @@ fn bound(
     b: &TraitApplication,
     head: &[Ty],
     head_params: &[usize],
+    projected: bool,
     shown_head: &str,
     at: Span,
 ) -> Option<Diagnostic> {
@@ -367,20 +453,6 @@ fn bound(
         .chain(b.arguments.iter().copied())
         .collect();
     let shown = show_goal(reader, sigs, &imp.generics, b);
-    if goal.iter().any(|t| names_associated(store, *t)) {
-        return Some(
-            Diagnostic::new(
-                codes::UNFOUNDED_QUERY,
-                format!("the bound `{shown}` names an associated type"),
-                at,
-                "in this implementation",
-            )
-            .note(format!(
-                "an associated type may be any type, larger than `{shown_head}`, so finding this implementation might never end"
-            ))
-            .help(format!("require the trait of a part of `{shown_head}`, such as one of its type parameters")),
-        );
-    }
     if let Some(&fresh) = params(store, &imp.generics, &goal)
         .iter()
         .find(|p| !head_params.contains(p))
@@ -395,6 +467,9 @@ fn bound(
             )
             .help(format!("require the trait of a part of `{shown_head}`")),
         );
+    }
+    if projected {
+        return None;
     }
     match below(store, &imp.generics, &goal, head) {
         Ok(()) => None,

@@ -4520,6 +4520,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// What `goal` needs is not found within the limits of a search.
+    fn endless_requirement(&mut self, goal: &TraitApplication, span: Span) {
+        let goal = format!(
+            "`{}: {}`",
+            self.show(goal.receiver),
+            self.cx.reader.resolved().world.item(goal.interface).name
+        );
+        self.report(crate::founded::endless(&goal, span));
+    }
+
     fn missing_requirement(
         &mut self,
         span: Span,
@@ -4559,6 +4569,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.reader.node(callee.file, p.decl).span()
                     },
                 )
+            }
+            F::Endless(i) => {
+                self.endless_requirement(&required[i], span);
+                return;
             }
             F::Bound(i) => {
                 let b = &required[i];
@@ -11468,6 +11482,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         use crate::queries::RequirementFailure as F;
         let shown = self.show(any);
         let (message, i) = match failure {
+            F::Endless(k) => {
+                self.endless_requirement(&required[k].1, span);
+                return;
+            }
             F::Bound(k) => {
                 let (i, b) = &required[k];
                 let name = self
