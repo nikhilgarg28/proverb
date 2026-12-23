@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sort {
+pub(super) enum Sort {
     Nat,
     Int,
     Bool,
@@ -758,7 +758,7 @@ impl Types<'_> {
 
     /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
     /// a `bool`'s `Bool` (`logic.model`).
-    fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+    pub(super) fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
         // A custom model can project a type argument's model, as
         // Ref<k, T> does. Compare the instantiated model, not the
         // nominal carrier or its runtime representation.
@@ -3697,7 +3697,7 @@ impl Types<'_> {
     }
 
     /// The model of a run-time place.
-    fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         // a binder of the logic (a `matches!` pattern's) is a model already
         let mut place = e;
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
@@ -6547,12 +6547,9 @@ impl Types<'_> {
                     (a, b)
                 };
                 let strict = matches!(op, O::Lt | O::Gt);
-                match (common, strict) {
-                    (Sort::Nat, true) => t_::nat_lt(a, b),
-                    (Sort::Nat, false) => t_::nat_le(a, b),
-                    (Sort::Int, true) => t_::nat_op("Int.lt", a, b),
-                    (Sort::Int, false) => t_::nat_op("Int.le", a, b),
-                    _ => return unsupported(node, "an order on this type"),
+                match ordered(common, strict, a, b) {
+                    Some(p) => p,
+                    None => return unsupported(node, "an order on this type"),
                 }
             }
             O::Eq | O::StrictEq | O::Ne | O::StrictNe => {
@@ -6681,6 +6678,33 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.to_bits" => "Int.toBits",
         _ => return None,
     })
+}
+
+/// `a < b`, or `a <= b` unless `strict`, on a sort of numbers.
+fn ordered(sort: Sort, strict: bool, a: c::TmTree, b: c::TmTree) -> Option<c::TmTree> {
+    Some(match (sort, strict) {
+        (Sort::Nat, true) => t_::nat_lt(a, b),
+        (Sort::Nat, false) => t_::nat_le(a, b),
+        (Sort::Int, true) => t_::nat_op("Int.lt", a, b),
+        (Sort::Int, false) => t_::nat_op("Int.le", a, b),
+        _ => return None,
+    })
+}
+
+/// What the run-time comparison `op` of two numbers states of their models
+/// `a` and `b` (`ops.match.named`).
+pub(super) fn compared(op: t::PrimOp, sort: Sort, a: c::TmTree, b: c::TmTree) -> Option<c::TmTree> {
+    use t::PrimOp as P;
+    if !matches!(sort, Sort::Nat | Sort::Int) {
+        return None;
+    }
+    match op {
+        P::Eq => Some(t_::eq(sort_type(sort), a, b)),
+        P::Ne => Some(t_::not_prop(t_::eq(sort_type(sort), a, b))),
+        P::Lt | P::Le => ordered(sort, op == P::Lt, a, b),
+        P::Gt | P::Ge => ordered(sort, op == P::Gt, b, a),
+        _ => None,
+    }
 }
 
 fn sort_type(s: Sort) -> c::TmTree {
