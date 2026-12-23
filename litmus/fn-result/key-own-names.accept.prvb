@@ -1,0 +1,25 @@
+//~ question: May an implementation name its logical parameters and results its own way?
+//~ spec: fn.result.logical, core.check.trait
+//~ rfc: 0077
+
+use std::marker::Logical;
+
+pub struct Sized<n: Nat> { v: u32 }
+
+trait Desk {
+    type Key: Logical;
+    type Ticket<k: Self::Key>;
+    fn issue(&self) -> (k: Self::Key, t: Self::Ticket<{k}>);
+    fn redeem<k: Self::Key>(&self, t: Self::Ticket<{k}>) -> u32;
+}
+
+struct Counter { next: u32 }
+
+impl Desk for Counter {
+    type Key = Nat;
+    type Ticket<n: Nat> = Sized<n>;
+    fn issue(&self) -> (number: Nat, s: Sized<number>) { (0, Sized { v: self.next }) }
+    fn redeem<of: Nat>(&self, s: Sized<of>) -> u32 { s.v }
+}
+
+fn main() {}
