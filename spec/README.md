@@ -64,6 +64,7 @@ predate numbered RFCs without changing their status.
 | [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
 | [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
+| [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, draft) |
 
 ## Conventions
 

@@ -1,0 +1,16 @@
+{
+  "question": "Is a strategy that finds no proof an error where it is asked for?",
+  "spec": [
+    "logic.prove.strategy"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_first(a: Nat, b: Nat) -> @(max(a, b) <= a) {\n    prove!(max(a, b) <= a) by |g: Goal| g.open(names!(max)).cases(|yes| yes.linear(), |no| no.linear())\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}

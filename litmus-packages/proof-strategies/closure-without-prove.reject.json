@@ -1,0 +1,16 @@
+{
+  "question": "Is a strategy rejected as the proof after the `by` of an operation?",
+  "spec": [
+    "ops.by"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nfn next(a: u32, h: @(a < 10)) -> u32 {\n    a + 1u32 by (|g: Goal| g.linear())\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write `(prove!(_) by ..)`"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Is the goal the proposition as an active `rewrite` leaves it?",
+  "spec": [
+    "logic.prove.due",
+    "logic.strategy.goal"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn renamed(a: Nat, b: Nat, h: @(a === b), small: @(b <= 3)) -> @(a <= 3) {\n    rewrite a => b;\n    prove!(_) by |g: Goal| g.known()\n}\n"
+  }
+}

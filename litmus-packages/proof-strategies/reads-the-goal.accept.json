@@ -1,0 +1,15 @@
+{
+  "question": "May a strategy choose its steps by the form of the goal?",
+  "spec": [
+    "logic.strategy.goal",
+    "logic.strategy.term",
+    "logic.strategy.steps",
+    "ops.match.exhaustive"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof, Term};\n\nlogic fn by_form(g: Goal) -> Option<Proof> {\n    match g.want() {\n        Term::Both(_p, _q) => g.both(|p| p.linear(), |q| q.linear()),\n        Term::Forall(_a, _p) => g.given(|p| p.linear()),\n        _other => g.linear(),\n    }\n}\n\nlogic fn between(a: Nat, h: @(a === 2)) -> @(1 <= a && a <= 3) {\n    prove!(_) by by_form\n}\n\nlogic fn from_a_fact(a: Nat) -> @(a < 3 ==> a <= 3) {\n    prove!(_) by by_form\n}\n"
+  }
+}

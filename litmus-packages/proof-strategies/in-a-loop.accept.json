@@ -1,0 +1,12 @@
+{
+  "question": "Does a strategy in a loop see the condition of the loop?",
+  "spec": [
+    "logic.strategy.goal"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nfn count(n: u32) -> u32 {\n    let mut i = 0u32;\n    while i < n {\n        prove!(i < n) by |g: Goal| g.known();\n        i += 1u32;\n    }\n    i\n}\n"
+  }
+}

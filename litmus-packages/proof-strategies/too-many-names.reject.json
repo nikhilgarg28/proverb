@@ -1,0 +1,16 @@
+{
+  "question": "Are more than 32 names rejected?",
+  "spec": [
+    "logic.strategy.names"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(_) by |g: Goal| g.crush(names!(\n        max, max, max, max, max, max, max, max, max, max, max,\n        max, max, max, max, max, max, max, max, max, max, max,\n        max, max, max, max, max, max, max, max, max, max, max,\n    ))\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "at most 32 names"
+  }
+}

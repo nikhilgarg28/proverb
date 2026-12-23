@@ -1,0 +1,20 @@
+{
+  "question": "Is a definition of a dependency still closed to `names!`, though its body is there to run?",
+  "spec": [
+    "logic.strategy.package",
+    "mod.signature",
+    "logic.strategy.names"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nsteps = { path = \"../steps\" }\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn largest_is_above(a: Nat, b: Nat) -> @(a <= steps::largest(a, b)) {\n    prove!(_) by |g: Goal| steps::open_and_split(g, names!(steps::largest))\n}\n",
+    "steps/Proverb.toml": "manifest-version = 1\n[package]\nname = \"steps\"\nversion = \"0.1.0\"\n",
+    "steps/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof};\n\n/// Opens the names, then takes the cases of the first `if`.\npub logic fn open_and_split(g: Goal, names: List<Name>) -> Option<Proof> {\n    finish(g.open(names))\n}\n\nlogic fn finish(g: Goal) -> Option<Proof> {\n    g.cases(|yes| yes.linear(), |no| no.linear())\n}\n\npub logic fn largest(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "may not open the body of `largest`"
+  }
+}

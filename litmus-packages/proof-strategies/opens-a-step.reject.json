@@ -1,0 +1,18 @@
+{
+  "question": "Is a body of another package, which a strategy may run, still closed to `unfold!`?",
+  "spec": [
+    "logic.strategy.package",
+    "logic.unfold.dependencies",
+    "mod.signature"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn finds_nothing(g: Goal) -> @(g.linear() === Option::None) {\n    prove!(g.linear() === unfold!(g.linear()))\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "may not open the body of `linear`"
+  }
+}

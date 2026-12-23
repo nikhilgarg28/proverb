@@ -1,0 +1,16 @@
+{
+  "question": "Are two lemmas that name each other rejected?",
+  "spec": [
+    "logic.strategy.names"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn first(a: Nat) -> @(max(a, 0) === a) {\n    prove!(_) by |g: Goal| g.simplify(names!(second)).known()\n}\n\nlogic fn second(a: Nat) -> @(max(a, 0) === a) {\n    prove!(_) by |g: Goal| g.simplify(names!(first)).known()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "depends on itself"
+  }
+}

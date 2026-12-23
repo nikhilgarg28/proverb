@@ -1,0 +1,16 @@
+{
+  "question": "Is a strategy rejected whose steps depend on a value that is not known?",
+  "spec": [
+    "logic.strategy.run"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn weaker(a: Nat, n: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| if decide!(n === 0) { g.linear() } else { g.known() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the value of `n` is not known here"
+  }
+}
