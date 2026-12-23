@@ -20,6 +20,8 @@ const DEPTH: u32 = 64;
 pub trait Declarations<'d> {
     /// The target's pointer width.
     fn width(&self) -> u32;
+    /// How the target aligns scalars.
+    fn scalar_align(&self) -> proverb_target::ScalarAlign;
     fn r#struct(&self, name: &str) -> Option<&'d StructDecl>;
     fn r#enum(&self, name: &str) -> Option<&'d EnumDecl>;
     /// `t` with its associated types resolved where they are known.
@@ -132,9 +134,15 @@ impl Rule {
         }
     }
 
-    /// A value of `bits`, as large as it is aligned.
-    fn scalar(self, bits: u32) -> Layout {
-        self.make((bits / 8).ilog2(), 1)
+    /// A value of `bits` aligned to `align` bytes, which divide its size
+    /// (`ScalarAlign.valid`).
+    fn scalar(self, bits: u32, align: u32) -> Layout {
+        self.make(align.ilog2(), u128::from(bits / 8 / align))
+    }
+
+    /// A pointer or a `usize`.
+    fn word(self) -> Layout {
+        self.scalar(self.0, self.0 / 8)
     }
 
     /// None for a length that is not the asked type's own.
@@ -186,7 +194,7 @@ impl Rule {
     /// The variants after a `u32` tag, at 4 rounded up to their alignment.
     fn tagged(self, p: Parts) -> Layout {
         match p {
-            Parts::Known { bytes: 0, .. } => self.scalar(32),
+            Parts::Known { bytes: 0, .. } => self.scalar(32, 4),
             Parts::Known { bytes, log } => {
                 let align = log.max(2);
                 self.make(align, units((units(4, log) << log) + bytes, align))
@@ -206,8 +214,8 @@ impl Rule {
 
 fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
-    let w = d.width();
-    let rule = Rule(w);
+    let rule = Rule(d.width());
+    let align = d.scalar_align();
     // the run-time fields in order, of the type arguments `types` where they
     // are a declaration's; a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
@@ -232,12 +240,13 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
         t @ (Ty::Param { .. } | Ty::Assoc { .. }) => {
             Layout::Open(d.open(&t.rename_lens(&own_len)?)?)
         }
-        Ty::Int { width: 0, .. } => rule.scalar(w),
-        Ty::Int { width, .. } | Ty::Float { width } => rule.scalar(width),
-        Ty::Bool => rule.scalar(8),
-        Ty::Char => rule.scalar(32),
-        Ty::Ptr { .. } | Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.scalar(w),
-        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.scalar(w), rule.scalar(w)]),
+        Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => rule.word(),
+        Ty::Int { width, .. } => rule.scalar(width, align.int(width)),
+        Ty::Float { width } => rule.scalar(width, align.float(width)),
+        Ty::Bool => rule.scalar(8, 1),
+        Ty::Char => rule.scalar(32, 4),
+        Ty::Ptr { .. } | Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
+        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Array { elem, len } => {
             let l = of(d, depth, *elem)?;

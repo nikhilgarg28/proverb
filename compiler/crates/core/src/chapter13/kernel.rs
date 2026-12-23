@@ -3271,6 +3271,9 @@ impl<'p> Kernel<'p> {
             fn width(&self) -> u32 {
                 self.kernel.usize()
             }
+            fn scalar_align(&self) -> proverb_target::ScalarAlign {
+                self.kernel.program.scalar_align
+            }
             fn r#struct(&self, name: &str) -> Option<&'k StructDecl> {
                 self.kernel.program.structs.iter().find(|d| d.name == name)
             }

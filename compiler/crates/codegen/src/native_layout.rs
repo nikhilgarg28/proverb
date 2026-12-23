@@ -15,10 +15,14 @@ pub fn align(size: u32, alignment: u32) -> Result<u32> {
         .ok_or_else(|| "native layout exceeds the supported object size".into())
 }
 impl Layout {
+    /// A value as large as it is aligned.
     fn scalar(size: u32) -> Self {
+        Self::aligned(size, size)
+    }
+    fn aligned(size: u32, align: u32) -> Self {
         Self {
             size,
-            align: size,
+            align,
             fields: vec![],
             variants: vec![],
         }
@@ -27,7 +31,8 @@ impl Layout {
 /// Internal layout matches the current C representation for explicit runtime
 /// bindings. Only qualified extern types make a public C-layout promise.
 /// Pointers, function addresses and a slice's length are as wide as the
-/// program's target's pointers (`Program::pointer_bits`).
+/// program's target's pointers (`Program::pointer_bits`), and the other
+/// scalars are aligned as its C compiler aligns them (`Program::scalar_align`).
 pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
     let mut out = vec![None; p.types.len()];
     for i in 0..p.types.len() {
@@ -90,10 +95,10 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
     let word = p.pointer_bits() / 8;
     let l = match p.types[t.0] {
         Type::U32 => Layout::scalar(4),
-        Type::Integer { bits, .. } => Layout::scalar(bits / 8),
+        Type::Integer { bits, .. } => Layout::aligned(bits / 8, p.scalar_align().int(bits)),
         Type::Bool => Layout::scalar(1),
         Type::Char => Layout::scalar(4),
-        Type::Float(w) => Layout::scalar(w / 8),
+        Type::Float(w) => Layout::aligned(w / 8, p.scalar_align().float(w)),
         Type::Unit => Layout {
             size: 0,
             ..Layout::scalar(1)

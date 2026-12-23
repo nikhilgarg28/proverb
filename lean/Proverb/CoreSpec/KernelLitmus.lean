@@ -3397,6 +3397,90 @@ def lengthCases : List TraitCase :=
    case "a field's length in a trait value is not the caller's" hidden hold5 (.named "Hold" [] [v "n"]) rejected,
    case "an implementation's length is not the caller's" bytes (out (.nat 5)) (wrapOf bytes) rejected]
 
+/-- What a target fixes of layouts: the width of its pointers and how it
+aligns scalars. -/
+structure Machine where
+  word : Nat
+  align : ScalarAlign := {}
+
+/-- `fn main() -> usize gives(@(layout_size::<A>() === n)) { size_of::<A>() }`
+on `machine`, or the same of the alignment: `n` is what the proof is told and
+what a run gives, where it is accepted. -/
+structure MachineCase where
+  name : String
+  machine : Machine
+  A : Ty
+  op : MemOp
+  n : Nat
+  expect : String := "ok"
+
+/-- `struct After<T> { a: u8, b: T }`: `b` starts at `T`'s alignment. -/
+def afterDecl : StructDecl :=
+  { name := "After", typeParams := [{ name := "T" }], fields := [("a", .int 8 false false), ("b", .param "T")] }
+
+def machineProgram (P : Program) (t : MachineCase) : Program :=
+  let usize : Ty := .int t.machine.word false true
+  let query : Sig :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize
+      intrinsic := some (.mem t.op) }
+  let at_ (gives : List (String × KTy)) (proofs : List (LArg KTm KTy)) : Program :=
+    traitProgram { P with pointerWidth? := some t.machine.word, scalarAlign := t.machine.align }
+      -- `struct Word { a: u8, b: usize }`
+      { name := t.name
+        structs := [afterDecl, { name := "Word", fields := [("a", .int 8 false false), ("b", usize)] }]
+        enums := [{ slotDecl true with name := "Tagged", union := false }]
+        fns := [("pair_get", pairGetSig), ("query", query)], sig := { params := [], ret := .owned usize, gives }
+        body := .var "n" usize (.assign (loc "n") (.call { callee := .fn "query", types := [t.A] } [] [] [] [])
+          (.ret (.copy (loc "n")) proofs))
+        expect := t.expect }
+  let Q := at_ [] []
+  let of := if t.op == .sizeOf then "Layout.size" else "Layout.align"
+  let known := apps (c "Eq" [1]) [c "Nat", apps (c of) [.nat Q.maxSize, layoutTerm Q t.A], .nat t.n]
+  at_ [("pf", .ty known)] [.term (refl (c "Nat") (.nat t.n))]
+
+/-- Proofs and runs know each target's own layouts (`mach.value`): an
+integer or a float of 64 bits is aligned to 4 bytes by i686's C compiler,
+one of 128 bits to 8 by s390x's. The two have opposite pointer widths. -/
+def machineCases : List MachineCase :=
+  let i686 : Machine := { word := 32, align := { u64 := 4, f64 := 4 } }
+  let armv7 : Machine := { word := 32 }
+  let s390x : Machine := { word := 64, align := { u128 := 8 } }
+  let x86_64 : Machine := { word := 64 }
+  let int (w : Nat) (s : Bool := false) : Ty := .int w s false
+  let after (T : Ty) : Ty := .named "After" [T] []
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] []
+  -- a type's size and alignment on a target
+  let both (target : String) (machine : Machine) (type : String) (A : Ty) (size align : Nat) : List MachineCase :=
+    [{ name := s!"on {target}, the size of {type}", machine, A, op := .sizeOf, n := size },
+     { name := s!"on {target}, the alignment of {type}", machine, A, op := .alignOf, n := align }]
+  let wrong (target : String) (machine : Machine) (type : String) (A : Ty) (op : MemOp) (n : Nat) : MachineCase :=
+    { name := s!"on {target}, {if op == .sizeOf then "the size" else "the alignment"} of {type} is not {n}"
+      machine, A, op, n, expect := "core.check.join" }
+  let refused (name : String) (machine : Machine) : MachineCase :=
+    { name, machine, A := int 32, op := .sizeOf, n := 4, expect := "core.syntax.decls" }
+  both "i686" i686 "a u64" (int 64) 8 4 ++
+  both "i686" i686 "a u64 after a byte" (after (int 64)) 12 4 ++
+  both "i686" i686 "an f64 after a byte" (after (.float 64)) 12 4 ++
+  both "i686" i686 "an i128 after a byte" (after (int 128 true)) 32 16 ++
+  both "i686" i686 "an enum with a u64" (tagged (int 64)) 12 4 ++
+  both "i686" i686 "three u64s" (.array (int 64) (.lit 3)) 24 4 ++
+  both "i686" i686 "a usize after a byte" (.named "Word" [] []) 8 4 ++
+  both "armv7" armv7 "a u64 after a byte" (after (int 64)) 16 8 ++
+  both "armv7" armv7 "an enum with an f64" (tagged (.float 64)) 16 8 ++
+  both "s390x" s390x "a u128" (int 128) 16 8 ++
+  both "s390x" s390x "a u128 after a byte" (after (int 128)) 24 8 ++
+  both "s390x" s390x "a u64 after a byte" (after (int 64)) 16 8 ++
+  both "s390x" s390x "a usize after a byte" (.named "Word" [] []) 16 8 ++
+  both "x86-64" x86_64 "a u128 after a byte" (after (int 128)) 32 16 ++
+  [wrong "i686" i686 "a u64 after a byte" (after (int 64)) .sizeOf 16,
+   wrong "i686" i686 "a u64" (int 64) .alignOf 8,
+   wrong "s390x" s390x "a u128 after a byte" (after (int 128)) .sizeOf 32,
+   wrong "armv7" armv7 "a u64 after a byte" (after (int 64)) .sizeOf 12,
+   refused "a u64 is aligned as a usize of its width" { word := 64, align := { u64 := 4 } },
+   refused "an alignment is a power of two" { word := 32, align := { u64 := 6 } },
+   refused "an alignment is not over the size" { word := 32, align := { u128 := 32 } },
+   refused "an alignment is not 0" { word := 32, align := { f64 := 0 } }]
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -3464,6 +3548,7 @@ def programs (base : Program) : List (String × Program) :=
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
+  machineCases.map (fun t => (s!"layout of a target, {t.name}", machineProgram P t)) ++
   extCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++

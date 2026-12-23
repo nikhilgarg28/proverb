@@ -9,10 +9,12 @@ backends share. `CoreSpec.IRRun` keeps values in byte-addressed memory laid
 out by this rule, so `cargo xtask diff-run --core` checks the offsets the
 backends use against the model (issues/witness-table-dictionaries.md, W4).
 
-- A scalar is as large as it is aligned: `u32`, `char` 4; an integer of
-  `w` bits `w / 8`; `bool` 1; a float of `w` bits `w / 8`; a pointer or
-  function address as many bytes as the target's pointers (`IProgram.word`
-  bits). `()` has size 0 and alignment 1.
+- The size of a scalar: `u32`, `char` 4; an integer of `w` bits `w / 8`;
+  `bool` 1; a float of `w` bits `w / 8`; a pointer or function address as
+  many bytes as the target's pointers (`IProgram.word` bits). It is aligned
+  to its size, but for the integers of 64 and 128 bits and the float of 64,
+  which the target may align to less (`IProgram.scalarAlign`). `()` has size
+  0 and alignment 1.
 - A slice is a pointer at 0 and a `usize` length after it: twice a
   pointer's size, aligned as a pointer.
 - An array of `n` elements is `n` element sizes, aligned as its element,
@@ -45,7 +47,7 @@ def alignUp (n a : Nat) : Except String Nat :=
   let r := (n + a - 1) / a * a
   if r ≤ maxObject then pure r else throw "native layout exceeds the supported object size"
 
-def scalar (n : Nat) : Layout := { size := n, align := n }
+def scalar (size : Nat) (align : Nat := size) : Layout := { size, align }
 
 mutual
 
@@ -60,9 +62,9 @@ partial def tuple (P : IProgram) (ts : List IType) : Except String Layout := do
 
 partial def layout (P : IProgram) : IType → Except String Layout
   | .u32 | .char => pure (scalar 4)
-  | .int w _ => pure (scalar (w / 8))
+  | .int w _ => pure (scalar (w / 8) (P.scalarAlign.int w))
   | .bool => pure (scalar 1)
-  | .float w => pure (scalar (w / 8))
+  | .float w => pure (scalar (w / 8) (P.scalarAlign.float w))
   | .unit => pure { size := 0, align := 1 }
   | .ptr _ | .fnPtr .. => pure (scalar (P.word / 8))
   | .slice _ => pure { size := 2 * (P.word / 8), align := P.word / 8, fields := [0, P.word / 8] }

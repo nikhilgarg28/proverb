@@ -335,6 +335,8 @@ structure IFunction where
 structure IProgram where
   /-- The width in bits of the target's pointers and `usize`. -/
   word : Nat := 64
+  /-- How the target aligns scalars. -/
+  scalarAlign : Kernel.ScalarAlign := {}
   /-- The runtime statics in declaration order: name, storage, initializer. -/
   statics : List (String × IType × List IOperand)
   structs : List (String × List (String × IType))
@@ -3608,8 +3610,9 @@ def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
 /-- Every runtime function with no type parameters, and every instance
 they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
-def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
-    (word : Nat := 64) : Except EraseError IProgram := do
+def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
+    Except EraseError IProgram := do
+  let word := P.usize
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty || hasOpenLength sig then continue
@@ -3707,7 +3710,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
     reg := r
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { word, statics, structs := byName reg.structs, enums := byName reg.enums
+  pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 

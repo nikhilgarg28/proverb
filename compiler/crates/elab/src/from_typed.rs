@@ -138,6 +138,8 @@ pub struct GiveCounts {
 pub struct Env {
     /// The width of `usize` and `isize` on the target.
     pub pointer_width: u32,
+    /// How the target aligns scalars.
+    pub scalar_align: proverb_target::ScalarAlign,
     pub members: LayeredMap<String, Member>,
     pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
@@ -826,7 +828,8 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
 }
 
 impl Env {
-    /// The view of a set of declarations, its terms in `st`.
+    /// The view of a set of declarations, its terms in `st`, for a target
+    /// that aligns scalars to their size.
     pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
         Env::empty(pointer_width).with(st, decls)
     }
@@ -877,10 +880,20 @@ impl Env {
         self
     }
 
-    /// The view of no declarations.
+    /// The view of no declarations on `target`.
+    pub fn on(target: proverb_target::Target) -> Env {
+        Env {
+            scalar_align: target.scalar_align,
+            ..Env::empty(target.pointer_width.bits())
+        }
+    }
+
+    /// The view of no declarations, for a target that aligns scalars to
+    /// their size.
     pub fn empty(pointer_width: u32) -> Env {
         Env {
             pointer_width,
+            scalar_align: proverb_target::ScalarAlign::NATURAL,
             members: LayeredMap::new(),
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
@@ -1662,6 +1675,9 @@ impl Env {
         impl<'a> c::layout::Declarations<'a> for Declarations<'a> {
             fn width(&self) -> u32 {
                 self.env.pointer_width
+            }
+            fn scalar_align(&self) -> proverb_target::ScalarAlign {
+                self.env.scalar_align
             }
             fn r#struct(&self, name: &str) -> Option<&'a c::StructDecl> {
                 self.env.adts.0.iter().find(|d| d.name == name)
@@ -3391,6 +3407,7 @@ pub(crate) fn elaborate_program_over(
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
+        scalar_align: env.scalar_align,
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -3686,6 +3703,7 @@ fn semantic_memory(
         // completed program with all its declarations.
         let context = c::Program {
             pointer_width: Some(env.pointer_width),
+            scalar_align: env.scalar_align,
             structs: p.structs.clone().after(&base.structs),
             enums: p.enums.clone().after(&base.enums),
             traits: p.traits.clone().after(&base.traits),
@@ -3993,6 +4011,7 @@ fn fill_definitions(
         .collect();
     let mut search = c::Program {
         pointer_width: p.pointer_width,
+        scalar_align: p.scalar_align,
         inductives: p
             .inductives
             .iter()
