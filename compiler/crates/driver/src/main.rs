@@ -56,6 +56,12 @@ usage: proverb <command>
                                      --json renders errors as JSON
 ";
 
+/// Checking allocates and frees small terms all the time, and the system
+/// allocator took about a quarter of it. This serves the compiler alone:
+/// the programs it builds or runs name their own allocator.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// The pages of `diagnostics/`, by code.
 const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 

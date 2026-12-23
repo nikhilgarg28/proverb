@@ -39,7 +39,8 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
     let checked = check_with_locals(&resolved, 1);
     // one store: the bodies of both programs compare by their ids
     let st = &mut c::new_store();
-    let (library, view) = std_library(st, &resolved, &checked).expect("the covered library checks");
+    let (library, view) =
+        std_library(st, &resolved, &checked, 0).expect("the covered library checks");
     let kernel = c::kernel::LibraryKernel::admit(st, &library).unwrap();
     let in_library: BTreeSet<&str> = library.fns.iter().map(|(n, _)| n.as_str()).collect();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
@@ -93,7 +94,7 @@ fn an_unsolved_library_proof_identifies_its_source() {
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let error = std_library(&mut c::new_store(), &resolved, &checked)
+    let error = std_library(&mut c::new_store(), &resolved, &checked, 0)
         .expect_err("accepted an unprovable library assertion");
     assert!(
         error.contains("broken.prvb:1:") && error.contains("prove!(false)"),
@@ -108,7 +109,7 @@ fn filled_library_and_source_clients_replay_without_search() {
     let resolved = resolve(PackageSource::from_example("fn main() {}"));
     let checked = check_with_locals(&resolved, 1);
     let mut source = c::new_store();
-    let (library, view) = std_library(&mut source, &resolved, &checked).unwrap();
+    let (library, view) = std_library(&mut source, &resolved, &checked, 0).unwrap();
     let kernel = c::kernel::LibraryKernel::admit(&mut source, &library).unwrap();
 
     let mut fresh = c::new_store();
