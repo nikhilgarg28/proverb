@@ -6978,6 +6978,7 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
 fn bound_ok(p: &Program) -> Chk<()> {
     for (name, b) in p.bound.iter() {
         let same = match b {
+            super::BoundDecl::Inductive { d } if name == "Or" => is_disjunction(d),
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
@@ -6992,6 +6993,25 @@ fn bound_ok(p: &Program) -> Chk<()> {
         }
     }
     Ok(())
+}
+
+/// Whether `d` declares the kernel's own disjunction `Or`, its two
+/// constructors by position: each arm's name is the source's
+/// (`Kernel.isDisjunction`).
+fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
+    use super::tree::{apps, bound, c, lower_closed, pi};
+    let prop = || TT::Sort { u: 0 };
+    let over = |body| lower_closed(&pi(prop(), pi(prop(), body)));
+    // under `p`, `q` and a proof of the side
+    let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
+    let [left, right] = &d.ctors[..] else {
+        return false;
+    };
+    d.params == 2
+        && d.after.is_none()
+        && Ok(&d.r#type) == over(prop()).as_ref()
+        && Ok(&left.r#type) == over(side(1)).as_ref()
+        && Ok(&right.r#type) == over(side(0)).as_ref()
 }
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`

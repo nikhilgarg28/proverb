@@ -3171,6 +3171,7 @@ fn logical_types_are_inductive_types() {
                     name: "app::Credits.mk".into(),
                     r#type: pi(ty("Nat"), ty("app::Credits")),
                 }],
+                after: None,
             },
             Inductive {
                 name: "app::Opt".into(),
@@ -3186,6 +3187,7 @@ fn logical_types_are_inductive_types() {
                         r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
                     },
                 ],
+                after: None,
             },
         ]
     );

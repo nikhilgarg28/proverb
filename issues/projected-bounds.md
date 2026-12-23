@@ -43,3 +43,8 @@ The build chose three details, for the owner's review:
   bound's trait as bounds, because its proofs may use their laws. So a law
   that leads back to itself this way is found by the limit (P0288), before the
   cycle check (P0326).
+
+A bound on `ModelOf<T>` becomes a hidden proof parameter in Core instead.
+**Owner, 08:39Z (card): "Hidden proof parameter"**, in place of the hidden
+type parameter agreed at 08:08Z, which would have brought a second `==` for
+`ModelOf<T>` beside the one `T: Eq` gives.

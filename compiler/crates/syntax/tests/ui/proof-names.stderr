@@ -1,0 +1,12 @@
+error[P0010]: expected a name for the proof, found `(`
+ --> proof-names.prvb:5:21
+  |
+5 |         R::Via(m) @ () => _,
+  |                     ^ expected a name for the proof
+
+error[P0010]: expected `,` or `)` in the names of the proofs, found `1`
+ --> proof-names.prvb:6:28
+  |
+6 |         R::Via(m) @ (step, 1) => _,
+  |                            ^ expected `,` or `)` in the names of the proofs
+

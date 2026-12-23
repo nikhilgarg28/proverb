@@ -1,0 +1,17 @@
+{
+  "question": "Does a hole leave a `match` on an unknown value to the programmer?",
+  "spec": [
+    "logic.hole.goal",
+    "logic.hole.principle"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Logical)]\nenum Side { Left, Right }\nlogic fn bounded(s: Side, n: Nat, h: @(match s { Side::Left => n === 1, Side::Right => n === 2 })) -> @(n <= 2) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}
