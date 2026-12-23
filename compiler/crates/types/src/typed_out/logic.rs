@@ -721,6 +721,7 @@ impl<'a> Emit<'a> {
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
+            K::AutoExpr => return self.auto(n),
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
@@ -897,6 +898,47 @@ impl<'a> Emit<'a> {
             role: t::Role::Proof,
             kind: t::ExprKind::Hole,
         })
+    }
+
+    /// Spike: `auto!(f, lemma, ..)` is a hole that names the functions
+    /// the strategy may open and the lemmas it may use. A lemma's role is
+    /// `Proof`.
+    pub(super) fn auto(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut e = self.hole(n)?;
+        let mut args = vec![];
+        for c in n.children().filter(|c| !c.is_token()) {
+            let Some(&f) = (match self.def_of_path(c) {
+                Some(Def::Item(id)) => self.sigs.fn_of_item.get(&id),
+                _ => None,
+            }) else {
+                return unsupported(c, "`auto!` of something other than a logic function");
+            };
+            let sig = &self.sigs.fns[f.0 as usize];
+            let lemma = self.view.kind(sig.ret) == Kind::Proof;
+            let item = self.path(fn_path(self.resolved, self.sigs, f));
+            // as `unfold!` does: Core needs the equation of the function
+            if !lemma && !self.opened_bodies.contains(&item) {
+                self.opened_bodies.push(item);
+            }
+            args.push(t::Expr {
+                node: t::NodeId(c.index()),
+                ty: e.ty,
+                role: if lemma { t::Role::Proof } else { t::Role::Term },
+                kind: t::ExprKind::FnItem(t::Callee {
+                    item,
+                    outputs: vec![],
+                    types: vec![],
+                    logical: vec![],
+                    impls: vec![],
+                    agree: vec![],
+                }),
+            });
+        }
+        e.kind = t::ExprKind::Builtin {
+            name: "auto".into(),
+            args,
+        };
+        Ok(e)
     }
 
     pub(super) fn procedure(&self, proc: Node<'a>) -> R<t::Procedure> {

@@ -86,7 +86,7 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
 }
 
 /// The logical struct or enum (or model) whose inductive type is `name`.
-fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
+pub(super) fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
     env.logical_adts
         .values()
         .chain(env.models.values())
@@ -219,6 +219,10 @@ fn matches(
             matches(a, x, arity, e, found)
                 && matches(b, y, arity, e, found)
                 && matches(c, z, arity, e + 1, found)
+        }
+        // the condition an `if` in the body knows in each branch
+        (c::TmTree::IsBool { t: a, value: v }, c::TmTree::IsBool { t: b, value: w }) => {
+            v == w && matches(a, b, arity, e, found)
         }
         (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
