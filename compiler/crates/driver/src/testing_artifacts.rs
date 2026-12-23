@@ -68,7 +68,8 @@ impl TestArtifacts<'_> {
             scratch,
             timings,
             |command, path, deps| {
-                command.args(["-std=c11", optimize, "-c"]);
+                command.args(proverb_backend_c::COMPILER_FLAGS);
+                command.args([optimize, "-c"]);
                 if let Some(deps) = deps {
                     command.arg("-MD").arg("-MF").arg(deps);
                 }

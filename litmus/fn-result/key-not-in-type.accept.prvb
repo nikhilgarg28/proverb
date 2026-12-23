@@ -1,0 +1,14 @@
+//~ question: May a logical result be one that no other part names?
+//~ spec: fn.result.logical, core.check.return
+//~ rfc: 0077
+
+fn counted(x: u32) -> (n: Nat, y: u32) {
+    (3, x)
+}
+
+fn use_it() -> u32 {
+    let (_n, y) = counted(4u32);
+    y
+}
+
+fn main() {}

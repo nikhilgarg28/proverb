@@ -408,6 +408,9 @@ structure FnSig where
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
+  /-- it is in an implementation of a trait, also of one that the program
+  does not have; `implementedTrait` names the trait it does have -/
+  implementsTrait : Bool := false
   implementedTrait : Option String := none
   unusedIndices : Nat := 0
   traitContext : Option TraitApplication := none
@@ -1876,7 +1879,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
-          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementedTrait, unusedIndices }
+          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementsTrait := iface, implementedTrait, unusedIndices }
           if iface then
             if let some ip := tys[0]? then
               if let some tok := (segments f ip).1.back? then
