@@ -6,11 +6,35 @@
         struct Record { key: u32, ignored: u32 }
         impl PartialEquiv for ModelOf<Record> {
             logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                _
+            }
+            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                _
+            }
         }
         logic fn compare(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
         struct Pair<T> { key: T, ignored: u32 }
         impl<T: PartialEq> PartialEquiv for ModelOf<Pair<T>> {
             logic fn equiv(a: Self, b: Self) -> Prop { a.key == b.key }
+            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                let e = <ModelOf<T> as PartialEquiv>::symm(a.key, b.key, _);
+                _
+            }
+            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+                rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                let e = <ModelOf<T> as PartialEquiv>::trans(a.key, b.key, c.key, _, _);
+                _
+            }
         }
         logic fn pairs(a: ModelOf<Pair<u32>>, b: ModelOf<Pair<u32>>) -> Prop { a == b }
     

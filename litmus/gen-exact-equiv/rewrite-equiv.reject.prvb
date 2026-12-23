@@ -3,7 +3,7 @@
 //~ rfc: 0084
 
 use std::logical::Equiv;
-logic fn use_it<T: Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
+logic fn use_it<T: Copy + Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
     rewrite a => b; //~ error[P0312]: no fact in scope proves
     pa
 }

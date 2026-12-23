@@ -765,7 +765,7 @@ impl World {
 
     /// The logical comparison trait identified by a standard library declaration.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
-        ["logic.partial_equiv", "logic.equiv"]
+        ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"]
             .into_iter()
             .find(|name| self.is_lang(id, name))
     }

@@ -1,0 +1,12 @@
+//~ question: May a catch-all arm name the fact that its value missed an earlier pattern?
+//~ spec: logic.match.rest
+
+logic fn f(b: Option<Nat>) -> @(match b { Some(_y) => true, _ => true }) {
+    match b {
+        Some(_y) => _,
+        _ => {
+            let g: @(!matches!(b, Some(_))) = _;
+            _
+        }
+    }
+}

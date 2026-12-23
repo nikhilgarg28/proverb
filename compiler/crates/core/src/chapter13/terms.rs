@@ -1222,6 +1222,24 @@ pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
     out
 }
 
+/// Whether `t` mentions the constant `name`. Each stored node is read
+/// once, however often the term repeats it.
+pub fn names_constant(st: &Store, t: TmId, name: &str) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![t.0];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let n = st.node(id);
+        if n.tag == tag::CONSTANT && st.name(Sym(n.ops[0])) == name {
+            return true;
+        }
+        st.children(id, &mut |c| todo.push(c));
+    }
+    false
+}
+
 // Reading and writing programs as JSON trees.
 //
 // Programs travel to and from the Lean model, the corpus and tests as

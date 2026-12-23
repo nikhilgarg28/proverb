@@ -1,0 +1,20 @@
+//~ question: Is a recursive call that changes a parameter an enclosing match refined, through an inner match's field, structural?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => 1 + g(Flag::Off, t), //~ error[P0312]: this recursive call is not structural
+        },
+        Flag::Off => 0,
+    }
+}
+
+fn main() {}

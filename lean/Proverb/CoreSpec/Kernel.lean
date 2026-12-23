@@ -1245,6 +1245,11 @@ structure TraitDecl where
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
   implements and every bound `a: I` brings (`core.check.trait`). -/
   supers : List Bound := []
+  /-- The supertraits whose dictionaries its interface takes after its
+  associated types, over `Self` and the trait's parameters, each after the
+  supertraits it lists itself: a logical member's type may name a
+  supertrait's members through them (`core.check.trait`). -/
+  superDicts : List Bound := []
   /-- Its runtime members, with the receiver written as the type parameter
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
@@ -1301,7 +1306,8 @@ structure Impl where
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
 types of the trait's arguments `args` and of its associated types
-`assocs`, in declaration order. The trait's indices are not among them: a
+`assocs`, in declaration order, then the receiver's dictionaries `dicts` for
+the supertraits `superDicts` lists. The trait's indices are not among them: a
 logical member whose type mentions them takes them as its first arguments,
 so a witness is closed over the indices of every use.
 
@@ -1309,8 +1315,14 @@ Known limit: an implementation's index fixed only by an index of its
 receiver or arguments, not by a trait index, is not available to its
 logical members, since a model type carries no indices; the checker
 rejects a witness that mentions one (`core.check.trait`). -/
-def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
-  apps t.interface (self :: args ++ assocs)
+def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm)
+    (dicts : List KTm := []) : KTm :=
+  apps t.interface (self :: args ++ assocs ++ dicts)
+
+/-- The supertraits whose dictionaries `t`'s interface takes, at the receiver
+`T` and the trait's arguments `args`. -/
+def TraitDecl.superDictsAt (t : TraitDecl) (T : Ty) (args : List Ty) : List Bound :=
+  t.superDicts.map (·.subst (("Self", T) :: t.params.zip args))
 
 /-- The logical variable for the bound `a: I`. -/
 def dictName (a I : String) : String := a ++ "::" ++ I
@@ -2110,12 +2122,34 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
   | some fs => fs.any fun (g, U) => g != f && U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
+/-- `bs` with each bound after the bounds its trait's interface takes the
+dictionaries of (`TraitDecl.superDicts`), otherwise in order, so that each
+dictionary's type names only dictionaries before it. -/
+partial def dictOrder (P : Program) (bs : List (String × Bound)) : List (String × Bound) :=
+  let needs (b : Bound) : List String :=
+    match P.traits.find? (·.name == b.trait) with
+    | some t => t.superDicts.map (·.trait)
+    | none => []
+  -- a super-dictionary is its trait's first slot
+  let rec visit (fuel : Nat) (b : String × Bound) (out : List (String × Bound)) :
+      List (String × Bound) :=
+    if out.any (·.1 == b.1) then out
+    else match fuel with
+      | 0 => out ++ [b]
+      | fuel + 1 =>
+        let out := (needs b.2).foldl (fun out n =>
+          match bs.find? (·.1 == n) with
+          | some c => visit fuel c out
+          | none => out) out
+        if out.any (·.1 == b.1) then out else out ++ [b]
+  bs.foldl (fun out b => visit bs.length b out) []
+
 /-- The logical variables of the type parameters in scope. A bound's
 interface is at its associated types: the variables of each, or, where the
 bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
-    typeVarContext a.name ++ (boundSlots P a).flatMap fun (key, b) =>
+    typeVarContext a.name ++ (dictOrder P (boundSlots P a)).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let models := t.assocs.map fun n =>
@@ -2125,6 +2159,11 @@ def scopeContext (P : Program) : List (String × KTy) :=
           | some u => (t.assocIndexTys n (.param a.name)).foldr
               (fun A body => .lam (modelImage P A) body) (modelImage P u)
           | none => .var (modelName (assocName a.name key n))
+        -- each super-dictionary is the slot of its application
+        let dicts := (t.superDictsAt (.param a.name) b.args).map fun S =>
+          let key := (((boundSlots P a).find? fun x => x.2.trait == S.trait && x.2.args == S.args).map
+            Prod.fst).getD S.trait
+          KTm.var (dictName a.name key)
         (t.assocs.flatMap fun N =>
           match t.assocIndexTys N (.param a.name) with
           | [] => typeVarContext (assocName a.name key N)
@@ -2132,7 +2171,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
           -- the trait's interface takes them
           | As => indexedVarContext (assocName a.name key N) (As.map (modelImage P))) ++
           [(dictName a.name key,
-            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models))]
+            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
       | none => []
 
 /-! ## Lowering to the kernel -/
@@ -2153,9 +2192,12 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     match bound.reverse[i]? with
     | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
+  -- a variable of a snapshot type, written as the type or as the term
+  -- `shapeTy s` naming it (`types.logical.snapshot`)
   | .var x =>
     match L.lookup x with
     | some (.snap s) | some (.defined (.snap s) _) => pure s
+    | some (.ty (.shapeTy s)) | some (.defined (.ty (.shapeTy s)) _) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   -- a field read as a struct or enum; one whose snapshot names the
   -- fields before it is not
@@ -3554,6 +3596,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
         if (P.boundClosure S.trait).contains t.name then
           throw (err "core.check.trait" s!"{t.name} is its own supertrait")
+      -- the dictionaries its interface takes are of its supertraits
+      let closure := (t.supers.flatMap fun S => P.closureAt (.param "Self") S).map (·.trait)
+      for S in t.superDicts do
+        unless closure.contains S.trait do
+          throw (err "core.check.trait" s!"{t.name}'s interface takes a dictionary of {S.trait}, which is not its supertrait")
       : Chk Unit).mapError (·.orDecl t.name)
   for i in P.impls do
     let owner := (i.members.head?.map (·.2)).getD i.trait
@@ -3598,6 +3645,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
             throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires {b.trait}")
       -- The witness has the trait's interface type at the implementation's
       -- receiver, arguments and associated types, under its parameters.
+      let under := { P with scope := i.typeParams }
+      let dicts ← (t.superDictsAt i.ty i.args).mapM fun S =>
+        match witnessOf under (typeVarTerms under (image under)) i.ty S.trait S.args with
+        | some w => pure w
+        | none => throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
       -- an associated type with logical parameters is a function of them
       let assocModel (N : String) : KTm :=
         let T := (i.assocTys.lookup N).getD .never
@@ -3605,7 +3657,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let bs := (i.assocBinders.lookup N).getD []
         let σ := bs.zipIdx.map fun (b, j) => (b, KTm.bound (bs.length - 1 - j))
         As.foldr (fun A body => .lam A body) (modelImage P (T.subst [] (KTm.subst σ) (KTy.subst σ)))
-      let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P)) (t.assocs.map assocModel)
+      let A := t.dictTy (modelImage P i.ty) (i.args.map (modelImage P)) (t.assocs.map assocModel) dicts
       unless accepted (check P (scopeContext { P with scope := i.typeParams }) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do

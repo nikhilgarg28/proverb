@@ -3,8 +3,7 @@
 //~ rfc: 0084
 
 use std::logical::{PartialEquiv, Equiv, ExactEquiv};
-#[derive(Model, PartialEq, Eq, Clone, Copy)]
-#[model(derive(PartialEquiv, Equiv, ExactEquiv))]
+#[derive(Model(derive(PartialEquiv, Equiv, ExactEquiv)), PartialEq, Eq, Copy)]
 struct Point { x: u32, y: u32 }
 
 fn needs_same(a: Point, b: Point) needs(@(a === b)) {}

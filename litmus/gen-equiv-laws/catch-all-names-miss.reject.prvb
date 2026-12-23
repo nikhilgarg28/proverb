@@ -1,0 +1,12 @@
+//~ question: Is a catch-all arm's fact only about the patterns before it, not the one it matches?
+//~ spec: logic.match.rest
+
+logic fn f(b: Option<Nat>) -> @(match b { Some(_y) => true, _ => true }) {
+    match b {
+        Some(_y) => _,
+        _ => {
+            let g: @(!matches!(b, None)) = _; //~ error[P0312]: no fact in scope proves
+            _
+        }
+    }
+}

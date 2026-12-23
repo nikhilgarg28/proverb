@@ -46,15 +46,10 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
-gen-equiv-laws/derive-writes-laws.accept.prvb: P0203
-gen-equiv-laws/helper-cycle.reject.prvb: P0225
-gen-equiv-laws/helper-relation.accept.prvb: P0225
-gen-equiv-laws/order-not-symmetric.reject.prvb: P0225
-gen-equiv-laws/parenthesized-relation.accept.prvb: P0225
-gen-equiv-laws/self-proof.reject.prvb: P0225
-gen-exact-equiv/generic-bound.accept.prvb: P0225 P0206 P0225 P0206
-gen-exact-equiv/list.accept.prvb: P0225 P0206
-gen-exact-equiv/rewrite-helper.accept.prvb: P0225 P0206
+gen-equiv-laws/symm-missing.reject.prvb: P0225
+gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/float-not-exact.reject.prvb: P0225
+gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
