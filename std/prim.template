@@ -32,6 +32,7 @@ use std::logical::{
     widen,
     integer_bits,
     ModelOf,
+    subst,
 };
 use std::ops::{
     Assurance,
@@ -1026,64 +1027,41 @@ impl ProductItem for {T} {
 // the type asked for.
 #wide
 impl {T} {
-    // The number `Magnitude` reads a value as is the value.
-    logic fn same_size(v: Nat) -> @(<{T} as Magnitude>::size(v) === v) {
-        prove!(<{T} as Magnitude>::size(v) === unfold!(<{T} as Magnitude>::size(v)))
+    // A result that did not overflow is exact.
+    logic fn exact(
+        n: Nat,
+        r: Nat,
+        over: bool,
+        e: @(r === n % pow(2, {W}) && (over <==> n >= pow(2, {W}))),
+        no: @(!over),
+    ) -> @(r === n) {
+        if decide!(n < pow(2, {W})) { _ } else { unreachable(_) }
     }
-
-    // A number that fits is its own remainder.
-    logic fn below(n: Nat, r: Nat, e: @(r === n % pow(2, {W})), h: @(n < pow(2, {W}))) -> @(r === n) { _ }
 }
 
 impl Magnitude for {T} {
     logic fn size(v: Nat) -> Nat { v }
 
-    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n)) {
-        let r = n as {T};
-        let _size: @(Self::size(r) === r) = {T}::same_size(r);
-        r
-    }
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(r === n)) { n as {T} }
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(@(match r {
-            Some(v) => Self::size(v) === Self::size(self) * Self::size(radix) + Self::size(d)
-                && Self::size(v) <= Self::size(most),
-            None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+            Some(v) => v === self * radix + d && v <= most,
+            None => most < self * radix + d,
         }))
     {
-        let ea: @(Self::size(self) === self) = {T}::same_size(self);
-        let er: @(Self::size(radix) === radix) = {T}::same_size(radix);
-        let ed: @(Self::size(d) === d) = {T}::same_size(d);
-        let em: @(Self::size(most) === most) = {T}::same_size(most);
-        let room: @(most < pow(2, {W})) = _;
-        let (scaled, over) = self.overflowing_mul(radix);
-        if over {
-            let big: @(self * radix >= pow(2, {W})) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(em, ea, er, ed, num::refl(self * radix), num::past(model!(most), pow(2, {W}), self * radix, model!(d), room, big));
-            return None;
-        }
-        let scales: @(scaled === self * radix) =
-            {T}::below(self * radix, model!(scaled), _, num::no_carry(self * radix, pow(2, {W}), over, _, _));
-        let (value, carry) = scaled.overflowing_add(d);
-        if carry {
-            let big: @(scaled + d >= pow(2, {W})) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(em, ea, er, ed, scales, num::past_all(model!(most), pow(2, {W}), scaled + d, room, big));
-            return None;
-        }
-        let adds: @(value === scaled + d) =
-            {T}::below(scaled + d, model!(value), _, num::no_carry(scaled + d, pow(2, {W}), carry, _, _));
-        if value > most {
-            let high: @(most < value) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(em, ea, er, ed, scales, num::less_same(adds, high));
-            return None;
-        }
-        let ev: @(Self::size(value) === value) = {T}::same_size(value);
-        let _exact: @(Self::size(value) === Self::size(self) * Self::size(radix) + Self::size(d)) =
-            num::step_exact(ev, ea, er, ed, scales, adds);
-        Some(value)
+        let (scaled, over) # times = self.overflowing_mul(radix);
+        if over { return None; }
+        let first: @(scaled === self * radix) =
+            {T}::exact(self * radix, model!(scaled), over, times, _);
+        let (value, carry) # plus = scaled.overflowing_add(d);
+        if carry { return None; }
+        let _value: @(value === self * radix + d) = subst(
+            first,
+            |n: Nat| model!(value) === n + model!(d),
+            {T}::exact(scaled + d, model!(value), carry, plus, _),
+        );
+        if value <= most { Some(value) } else { None }
     }
 }
 #end
@@ -1169,9 +1147,8 @@ impl ReadsSigned<{T}> for {WIDE} {
         let less = self - 1;
         let c = less as {T};
         let _same: @(c === less) = _;
-        let _room: @({MIN} <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }

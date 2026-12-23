@@ -25,6 +25,7 @@ use std::logical::{
     widen,
     integer_bits,
     ModelOf,
+    subst,
 };
 use std::ops::{
     Assurance,
@@ -1339,9 +1340,8 @@ impl ReadsSigned<i128> for u128 {
         let less = self - 1;
         let c = less as i128;
         let _same: @(c === less) = _;
-        let _room: @(-170141183460469231731687303715884105728 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -2572,9 +2572,8 @@ impl ReadsSigned<i16> for u64 {
         let less = self - 1;
         let c = less as i16;
         let _same: @(c === less) = _;
-        let _room: @(-32768 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -3836,9 +3835,8 @@ impl ReadsSigned<i32> for u64 {
         let less = self - 1;
         let c = less as i32;
         let _same: @(c === less) = _;
-        let _room: @(-2147483648 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -5128,9 +5126,8 @@ impl ReadsSigned<i64> for u64 {
         let less = self - 1;
         let c = less as i64;
         let _same: @(c === less) = _;
-        let _room: @(-9223372036854775808 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -6339,9 +6336,8 @@ impl ReadsSigned<i8> for u64 {
         let less = self - 1;
         let c = less as i8;
         let _same: @(c === less) = _;
-        let _room: @(-128 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -7637,9 +7633,8 @@ impl ReadsSigned<isize> for u64 {
         let less = self - 1;
         let c = less as isize;
         let _same: @(c === less) = _;
-        let _room: @(-9223372036854775808 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
+        let r = -1 - c;
+        let _value: @(r === -1 - c) = _;
         r
     }
 }
@@ -8713,16 +8708,19 @@ impl ProductItem for u128 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl u128 {
-    // The number `Magnitude` reads a value as is the value.
-    logic fn same_size(v: Nat) -> @(<u128 as Magnitude>::size(v) === v) {
-        prove!(<u128 as Magnitude>::size(v) === unfold!(<u128 as Magnitude>::size(v)))
-    }
-
-    // A number that fits is its own remainder.
-    logic fn below(n: Nat, r: Nat, e: @(r === n % pow(2, 128)), h: @(n < pow(2, 128))) -> @(
-        r === n
-    ) {
-        _
+    // A result that did not overflow is exact.
+    logic fn exact(
+        n: Nat,
+        r: Nat,
+        over: bool,
+        e: @(r === n % pow(2, 128) && (over <==> n >= pow(2, 128))),
+        no: @(!over),
+    ) -> @(r === n) {
+        if decide!(n < pow(2, 128)) {
+            _
+        } else {
+            unreachable(_)
+        }
     }
 }
 
@@ -8731,81 +8729,41 @@ impl Magnitude for u128 {
         v
     }
 
-    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n)) {
-        let r = n as u128;
-        let _size: @(Self::size(r) === r) = u128::same_size(r);
-        r
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(r === n)) {
+        n as u128
     }
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
             @(
                 match r {
-                    Some(v) => Self::size(v)
-                        === Self::size(self) * Self::size(radix) + Self::size(d)
-                        && Self::size(v) <= Self::size(most),
-                    None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+                    Some(v) => v === self * radix + d && v <= most,
+                    None => most < self * radix + d,
                 }
             ),
         )
     {
-        let ea: @(Self::size(self) === self) = u128::same_size(self);
-        let er: @(Self::size(radix) === radix) = u128::same_size(radix);
-        let ed: @(Self::size(d) === d) = u128::same_size(d);
-        let em: @(Self::size(most) === most) = u128::same_size(most);
-        let room: @(most < pow(2, 128)) = _;
-        let (scaled, over) = self.overflowing_mul(radix);
+        let (scaled, over) # times = self.overflowing_mul(radix);
         if over {
-            let big: @(self * radix >= pow(2, 128)) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(
-                    em,
-                    ea,
-                    er,
-                    ed,
-                    num::refl(self * radix),
-                    num::past(model!(most), pow(2, 128), self * radix, model!(d), room, big),
-                );
             return None;
         }
-        let scales: @(scaled === self * radix) =
-            u128::below(
-                self * radix,
-                model!(scaled),
-                _,
-                num::no_carry(self * radix, pow(2, 128), over, _, _),
-            );
-        let (value, carry) = scaled.overflowing_add(d);
+        let first: @(scaled === self * radix) =
+            u128::exact(self * radix, model!(scaled), over, times, _);
+        let (value, carry) # plus = scaled.overflowing_add(d);
         if carry {
-            let big: @(scaled + d >= pow(2, 128)) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(
-                    em,
-                    ea,
-                    er,
-                    ed,
-                    scales,
-                    num::past_all(model!(most), pow(2, 128), scaled + d, room, big),
-                );
             return None;
         }
-        let adds: @(value === scaled + d) =
-            u128::below(
-                scaled + d,
-                model!(value),
-                _,
-                num::no_carry(scaled + d, pow(2, 128), carry, _, _),
+        let _value: @(value === self * radix + d) =
+            subst(
+                first,
+                |n: Nat| model!(value) === n + model!(d),
+                u128::exact(scaled + d, model!(value), carry, plus, _),
             );
-        if value > most {
-            let high: @(most < value) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(em, ea, er, ed, scales, num::less_same(adds, high));
-            return None;
+        if value <= most {
+            Some(value)
+        } else {
+            None
         }
-        let ev: @(Self::size(value) === value) = u128::same_size(value);
-        let _exact: @(Self::size(value) === Self::size(self) * Self::size(radix) + Self::size(d)) =
-            num::step_exact(ev, ea, er, ed, scales, adds);
-        Some(value)
     }
 }
 
@@ -12012,14 +11970,19 @@ impl ProductItem for u64 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl u64 {
-    // The number `Magnitude` reads a value as is the value.
-    logic fn same_size(v: Nat) -> @(<u64 as Magnitude>::size(v) === v) {
-        prove!(<u64 as Magnitude>::size(v) === unfold!(<u64 as Magnitude>::size(v)))
-    }
-
-    // A number that fits is its own remainder.
-    logic fn below(n: Nat, r: Nat, e: @(r === n % pow(2, 64)), h: @(n < pow(2, 64))) -> @(r === n) {
-        _
+    // A result that did not overflow is exact.
+    logic fn exact(
+        n: Nat,
+        r: Nat,
+        over: bool,
+        e: @(r === n % pow(2, 64) && (over <==> n >= pow(2, 64))),
+        no: @(!over),
+    ) -> @(r === n) {
+        if decide!(n < pow(2, 64)) {
+            _
+        } else {
+            unreachable(_)
+        }
     }
 }
 
@@ -12028,81 +11991,41 @@ impl Magnitude for u64 {
         v
     }
 
-    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n)) {
-        let r = n as u64;
-        let _size: @(Self::size(r) === r) = u64::same_size(r);
-        r
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(r === n)) {
+        n as u64
     }
 
     fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
         gives(
             @(
                 match r {
-                    Some(v) => Self::size(v)
-                        === Self::size(self) * Self::size(radix) + Self::size(d)
-                        && Self::size(v) <= Self::size(most),
-                    None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+                    Some(v) => v === self * radix + d && v <= most,
+                    None => most < self * radix + d,
                 }
             ),
         )
     {
-        let ea: @(Self::size(self) === self) = u64::same_size(self);
-        let er: @(Self::size(radix) === radix) = u64::same_size(radix);
-        let ed: @(Self::size(d) === d) = u64::same_size(d);
-        let em: @(Self::size(most) === most) = u64::same_size(most);
-        let room: @(most < pow(2, 64)) = _;
-        let (scaled, over) = self.overflowing_mul(radix);
+        let (scaled, over) # times = self.overflowing_mul(radix);
         if over {
-            let big: @(self * radix >= pow(2, 64)) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(
-                    em,
-                    ea,
-                    er,
-                    ed,
-                    num::refl(self * radix),
-                    num::past(model!(most), pow(2, 64), self * radix, model!(d), room, big),
-                );
             return None;
         }
-        let scales: @(scaled === self * radix) =
-            u64::below(
-                self * radix,
-                model!(scaled),
-                _,
-                num::no_carry(self * radix, pow(2, 64), over, _, _),
-            );
-        let (value, carry) = scaled.overflowing_add(d);
+        let first: @(scaled === self * radix) =
+            u64::exact(self * radix, model!(scaled), over, times, _);
+        let (value, carry) # plus = scaled.overflowing_add(d);
         if carry {
-            let big: @(scaled + d >= pow(2, 64)) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(
-                    em,
-                    ea,
-                    er,
-                    ed,
-                    scales,
-                    num::past_all(model!(most), pow(2, 64), scaled + d, room, big),
-                );
             return None;
         }
-        let adds: @(value === scaled + d) =
-            u64::below(
-                scaled + d,
-                model!(value),
-                _,
-                num::no_carry(scaled + d, pow(2, 64), carry, _, _),
+        let _value: @(value === self * radix + d) =
+            subst(
+                first,
+                |n: Nat| model!(value) === n + model!(d),
+                u64::exact(scaled + d, model!(value), carry, plus, _),
             );
-        if value > most {
-            let high: @(most < value) = _;
-            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
-                num::step_above(em, ea, er, ed, scales, num::less_same(adds, high));
-            return None;
+        if value <= most {
+            Some(value)
+        } else {
+            None
         }
-        let ev: @(Self::size(value) === value) = u64::same_size(value);
-        let _exact: @(Self::size(value) === Self::size(self) * Self::size(radix) + Self::size(d)) =
-            num::step_exact(ev, ea, er, ed, scales, adds);
-        Some(value)
     }
 }
 
