@@ -2,28 +2,29 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0077; std `Scope`/`Lending` (`enter` gives a fresh lifetime from a body)
-- **Rules:** `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`
+- **Blocks:** acceptance of RFC 0077; `Scope` and `ScopeMut` implemented outside `std`
+- **Rules:** `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`, `core.check.trait`
 
 ## Scope
 
-[RFC 0077](../design/rfcs/0077-logical-results-from-bodies.md) lets a
-function with a body give logical results (keys such as `Lifetime`), which
-only trusted bodyless functions could give before.
+[RFC 0077](../design/rfcs/0077-logical-results-from-bodies.md) makes a
+function's named results one dependent tuple in every function. Until now a
+result of an opaque type (`Lifetime`) or of a trait's associated type
+(`Self::Key`) was a binder apart from the result, in `std` only.
 
 ## Decision
 
-| # | Question | Options | Recommended |
+| # | Question | Options | Decided |
 |---|---|---|---|
-| L1 | May any function have logical results, or only trusted bodyless ones? | (a) any function; (b) trusted bodyless only, as today | (a), decided |
-| L2 | May a body return the result alone, leaving its keys to the value's type? | (a) yes, when the result's type names every key; the tuple form also stays; (b) no, always return every result as a tuple | (a) |
-| L3 | Which named results are keys? | (a) those whose type is a logical struct with no type parameters, a private field and `Copy` (`Lifetime`, `AllocId`), decided by the declaration; other logical results stay parts of the result, as in RFC 0005; (b) those whose type carries an explicit key marker; (c) every named result of a logical type | (a) |
-| L4 | How is the lending condition kept when a body may return `begin_shared`'s key? | (a) only a `Scope::enter` or `ScopeMut::enter` implementation may return it, stated in `life.lend` and reviewed in std (both functions are private to `std::lifetime`); (b) state the condition in their signatures (lending redesign) | (a) |
-| L5 | Is a result of a trait's own logical type (`k: Self::Key`) a key in every implementation, whatever type it chooses? | (a) yes, so `type Key = Nat` can implement `Scope`; (b) no, only the types of L3 | (a) |
+| L1 | May any function have logical results, or only trusted bodyless ones? | (a) any function; (b) trusted bodyless only | (a), owner |
+| L2 | How does a body return them? | (a) as the whole tuple, or by ending in a call with the same result; (b) also the value alone, with the keys inferred from its type | (a), agent; (b) can be added later |
+| L3 | Which named results are special? | (a) none: every named result is a part of one dependent tuple; (b) results of some key types are binders apart from it | (a), agent |
+| L4 | `begin_shared` and `begin_mutable` give `Alive<k>` without saying that it must be consumed while the place is held. How is their key kept from leaving a body? | (a) both are private to `std::lifetime`, where only `enter` of `Lending` and `LendingMut` may return it: a review rule for that module; (b) state the condition in their signatures (lending redesign) | (a), agent |
+| L5 | How does an implementation that chooses its own key type match its trait? | (a) its method has the trait's parts in order, at the types it chose; (b) only opaque key types can be chosen | (a), agent |
 
 ## Log
 
 - 2026-12-13 02:25Z: owner chose L1 (a), "Yes, any fn (widen it)", in the thread "Bring resolution and type checking up to subset", after the Scope thread's `enter` met the trusted-only rule.
-- 2026-12-13: decision card on L2 posted, recommending (a). RFC 0077 drafted; build on `claude/logical-results-types`.
-- 2026-12-13: fresh adversarial review (4 high, 6 medium, 2 low). Fixed: key defined by declaration, inference once per value (arms must agree), unfixed keys and unheld permissions diagnosed, tuple patterns do not bind keys, reject examples added. Raised L4 (lending condition).
-- 2026-12-23: merged current main; permissions spelled `Alive<k>` (RFC 0080). Raised L5 while writing a `Scope` outside `std`: with `type Key = Nat`, `enter` cannot match the trait's signature.
+- 2026-12-13: RFC 0077 drafted with a notion of "keys" inferred from the returned value, and reviewed (4 high, 6 medium, 2 low).
+- 2026-12-23 02:22Z: owner left the open choices to the agent: "I'd defer to you but I do want this solved well and systematically", asking for `Scope` and `ScopeMut` usable by any user type (thread "Build using blocks and Lend end to end").
+- 2026-12-23: L2 to L5 decided as above. RFC 0081, accepted since the first draft, already makes named results a dependent tuple, so the "key" notion was dropped.

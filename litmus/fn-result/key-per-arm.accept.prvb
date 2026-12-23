@@ -1,4 +1,4 @@
-//~ question: May each arm return its own call's key with `return`?
+//~ question: May the arms of a branch return the keys of different calls?
 //~ spec: fn.result.logical, fn.contract.return
 //~ rfc: 0077
 

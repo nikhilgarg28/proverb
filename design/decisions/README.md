@@ -117,6 +117,7 @@ when it is out of date.
 | [Legacy tests that would need a new decision are migrated and logged; cards only for real gaps, one proposal per topic](legacy-tests-migrated-and-logged.md) | 2026-12-16 07:42Z | process | D113 |
 | [A let binds only the outermost operation’s outputs, so `let x # known = f()?;` names the continuing proof from `Try::branch` and a separate let can name what `f` gives.](let-binds-outermost-operation-outputs.md) | 2026-12-18 09:08Z | `fn.contract.explicit`, `ops.try.fact`, `elab.table` | D134 |
 | [Library functions have kernel-checked bodies; no binding std fns to prelude definitions](library-fns-have-kernel-checked-bodies.md) | 2026-12-09 | std | D24 |
+| [Agent, on Nikhil's deferral: only `enter` of `Lending` and `LendingMut` may return the key that `begin_shared` or `begin_mutable` gives; both stay private to `std::lifetime` and std is reviewed for it](loan-key-returned-only-by-enter.md) | 2026-12-23 | `std::lifetime`, ch10 `life.lend` (no change of text) | — |
 | [Logic fns sealed everywhere unless `open logic fn`; `open` a qualifier dictated by the trait; `unfold E;` = `rewrite E => unfold!(E);` (RFC 0063)](logic-fns-sealed-unless-open.md) | 2026-12-12 08:2xZ | ch05, ch22 | D61 |
 | [Logic trait members = witness record (Core-only)](logic-trait-members-witness-record.md) | 2026-12-09 | Core | D19 |
 | [PROVISIONAL (agent, Worker C): a struct or enum field, or a pattern binder, whose type is a type parameter bound `Logical` (`C: Charter`) is a logical value, as a function's parameter of that type already is](logical-bound-fields-are-logical.md) | 2026-12-18 15:30Z | types.logical | — |
@@ -136,6 +137,7 @@ when it is out of date.
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
 | [A named proof is captured once where written (`logic.capture`) and stays valid after the value moves](named-proof-captured-once.md) | 2026-12-16 07:33Z | ch05 | D111 |
+| [Agent, on Nikhil's deferral: a function's named results are one dependent tuple in every function, so a body returns the whole tuple and no result type is special](named-results-are-one-dependent-tuple.md) | 2026-12-23 | `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`, `core.check.trait` | — |
 | [Built-in Nat `^`; `std::class` → `std::marker` (the Nat `^` part superseded by [D40](no-power-operator-std-pow.md))](nat-caret-and-std-marker-rename.md) | 2026-12-09 20:52Z | std | D37 |
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |

@@ -1,5 +1,5 @@
-//~ question: May an implementation choose the type of a key its trait's member gives?
-//~ spec: fn.result.logical, core.check.return
+//~ question: May an implementation choose the type of a logical result its trait's member gives?
+//~ spec: fn.result.logical, core.check.return, core.check.trait
 //~ rfc: 0077
 
 use std::marker::Logical;

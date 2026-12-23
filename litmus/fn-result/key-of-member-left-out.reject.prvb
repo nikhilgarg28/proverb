@@ -1,5 +1,5 @@
-//~ question: Must an implementation's body give a key its result's type does not name?
-//~ spec: fn.result.logical
+//~ question: Must an implementation's body give a logical result that its other parts do not name?
+//~ spec: fn.result.logical, core.check.trait
 //~ rfc: 0077
 
 use std::marker::Logical;
@@ -16,7 +16,7 @@ impl Issue for Desk {
     type Key = Nat;
     type Ticket<k: Nat> = u32;
     fn issue(&self) -> (k: Nat, t: u32) {
-        self.next //~ error[P0200]: the body returns the logical result and the result together
+        self.next //~ error[P0200]: the result is the pair of the key and the ticket
     }
 }
 
