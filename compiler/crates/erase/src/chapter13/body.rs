@@ -244,7 +244,7 @@ impl Fx<'_, '_> {
                 match &decl.init {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
-                    Const::Str { value } => {
+                    Some(Const::Str { value }) => {
                         let tmp = self.temp(RTy::Str);
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
@@ -256,7 +256,28 @@ impl Fx<'_, '_> {
                         ));
                         PlaceL::Whole(Place::local(tmp), Ty::Str)
                     }
-                    _ => PlaceL::Whole(data, decl.ty.clone()),
+                    Some(_) => PlaceL::Whole(data, decl.ty.clone()),
+                    // A static block's value is the addresses of its bytes
+                    // and its flag.
+                    None => {
+                        let first = Proj::Element(Index::Literal(0));
+                        let byte = RTy::Int {
+                            bits: 8,
+                            signed: false,
+                        };
+                        let mut address = |p: Place, t: RTy| {
+                            let to = Place::local(self.temp(RTy::Ptr(Box::new(t))));
+                            self.emit(Stmt::Assign(to.clone(), Value::Address(p)));
+                            Operand::Read(to)
+                        };
+                        let bytes = address(data.clone().field(0).then(first), byte);
+                        let flag = address(data.field(1), RTy::Bool);
+                        let rt = self.rty(&decl.ty)?;
+                        let tmp = self.temp(rt.clone());
+                        let value = Value::Struct(self.type_id(rt).0, vec![bytes, flag]);
+                        self.emit(Stmt::Assign(Place::local(tmp), value));
+                        PlaceL::Whole(Place::local(tmp), decl.ty.clone())
+                    }
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
@@ -1199,6 +1220,53 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// The tuple of a block in the `Option` that an operation gives.
+    fn block_payload(ret: &FnResult) -> Result<(&Ty, &Ty)> {
+        if let FnResult::Owned {
+            ty: option @ Ty::Named { args, .. },
+        } = ret
+            && let [tuple @ Ty::Tuple { .. }] = args.as_slice()
+        {
+            return Ok((option, tuple));
+        }
+        Err(unsupported("an invalid block result"))
+    }
+
+    /// The type of the pointer in the `Option` of a block that an operation
+    /// gives.
+    fn block_pointer(&self, ret: &FnResult) -> Result<RTy> {
+        let (_, Ty::Tuple { elems, .. }) = Self::block_payload(ret)? else {
+            return Err(unsupported("an invalid block result"));
+        };
+        let pointer = elems.iter().find(|t| matches!(t, Ty::Ptr { .. }));
+        self.rty(pointer.ok_or_else(|| unsupported("a block without its pointer"))?)
+    }
+
+    /// The `Option` of a block that an operation gives: `None` where
+    /// `absent`, else the pointer `p`, whose other parts have no run-time
+    /// form.
+    fn optional_block(&mut self, ret: &FnResult, absent: Operand, p: Operand) -> Result<Value> {
+        let (option, tuple) = Self::block_payload(ret)?;
+        let variants = self.cx.enum_variants(option)?;
+        let position = |name: &str| variants.iter().position(|(v, _)| v == name);
+        let some = position("Some").ok_or_else(|| unsupported("missing Some"))?;
+        let none = position("None").ok_or_else(|| unsupported("missing None"))?;
+        let rt = self.rty(tuple)?;
+        let data = Place::local(self.temp(rt.clone()));
+        let payload = Value::Struct(self.type_id(rt).0, vec![p]);
+        self.emit(Stmt::Assign(data.clone(), payload));
+        let rt = self.rty(option)?;
+        let result = Place::local(self.temp(rt.clone()));
+        let id = self.type_id(rt).0;
+        let no = Value::Enum(id, none, vec![]);
+        let failure = self.emit(Stmt::Assign(result.clone(), no));
+        let yes = Value::Enum(id, some, vec![Operand::Read(data)]);
+        let success = self.emit(Stmt::Assign(result.clone(), yes));
+        self.branch_arms.extend([failure.0, success.0]);
+        self.emit(Stmt::If(absent, failure, success));
+        Ok(Value::Use(Operand::Read(result)))
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     fn intrinsic(
@@ -1208,6 +1276,24 @@ impl Fx<'_, '_> {
         ret: &FnResult,
         args: Vec<Arg>,
     ) -> Result<Value> {
+        // A static block's fields are the address of its bytes and of its
+        // flag.
+        if let (c::Intrinsic::Mem { op }, Some(Arg::Shared(block))) = (i, args.first()) {
+            let flag = block.clone().field(1).deref();
+            let set = |out| Stmt::Assign(flag.clone(), Value::Use(Operand::Bool(out)));
+            if op == c::MemOp::ReserveStatic {
+                let out = Place::local(self.temp(RTy::Bool));
+                let read = Value::Use(Operand::Read(flag.clone()));
+                self.emit(Stmt::Assign(out.clone(), read));
+                self.emit(set(true));
+                let bytes = Operand::Read(block.clone().field(0));
+                return self.optional_block(ret, Operand::Read(out), bytes);
+            }
+            if op == c::MemOp::ReturnStatic {
+                self.emit(set(false));
+                return Ok(Value::Use(Operand::Unit));
+            }
+        }
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -1217,26 +1303,11 @@ impl Fx<'_, '_> {
             .collect::<Result<Vec<_>>>()?;
         if let c::Intrinsic::Mem { op } = i {
             if op == c::MemOp::ReserveSystem {
-                let ([n, al], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
+                let [n, al] = operands.as_slice() else {
                     return Err(unsupported("invalid System allocation"));
                 };
-                let variants = self.cx.enum_variants(ty)?;
-                let some = variants
-                    .iter()
-                    .position(|(v, _)| v == "Some")
-                    .ok_or_else(|| unsupported("missing Some"))?;
-                let none = variants
-                    .iter()
-                    .position(|(v, _)| v == "None")
-                    .ok_or_else(|| unsupported("missing None"))?;
-                let [tuple @ Ty::Tuple { elems, .. }] = variants[some].1.as_slice() else {
-                    return Err(unsupported("invalid System allocation payload"));
-                };
-                let ptr = elems
-                    .iter()
-                    .find(|t| matches!(t, Ty::Ptr { .. }))
-                    .ok_or_else(|| unsupported("a block without its pointer"))?;
-                let p = self.temp(self.rty(ptr)?);
+                let pointer = self.block_pointer(ret)?;
+                let p = self.temp(pointer);
                 self.emit(Stmt::Assign(
                     Place::local(p),
                     Value::TryAlloc(n.clone(), al.clone()),
@@ -1244,24 +1315,7 @@ impl Fx<'_, '_> {
                 let failed = self.temp(RTy::Bool);
                 let read = |id| Operand::Read(Place::local(id));
                 self.emit(Stmt::Assign(Place::local(failed), Value::IsNull(read(p))));
-                let rt = self.rty(tuple)?;
-                let data = self.temp(rt.clone());
-                let payload = Value::Struct(self.type_id(rt).0, vec![read(p)]);
-                self.emit(Stmt::Assign(Place::local(data), payload));
-                let rt = self.rty(ty)?;
-                let result = self.temp(rt.clone());
-                let option = self.type_id(rt).0;
-                let failure = self.emit(Stmt::Assign(
-                    Place::local(result),
-                    Value::Enum(option, none, vec![]),
-                ));
-                let success = self.emit(Stmt::Assign(
-                    Place::local(result),
-                    Value::Enum(option, some, vec![read(data)]),
-                ));
-                self.branch_arms.extend([failure.0, success.0]);
-                self.emit(Stmt::If(read(failed), failure, success));
-                return Ok(Value::Use(read(result)));
+                return self.optional_block(ret, read(failed), read(p));
             }
             if op == c::MemOp::ReturnSystem {
                 let [p] = operands.as_slice() else {

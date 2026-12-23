@@ -25,6 +25,7 @@ import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.StaticBlockLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -487,6 +488,24 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
+  for (t, returned) in StaticBlockLitmus.cases do
+    let Q := traitProgram P t
+    let (got, rule) := match Q.check with
+      | .ok _ => ("ok", "ok")
+      | .error e => (toString e, e.rule)
+    -- the checked program and its erased form return the same
+    let returns (n : Int) : Run.Outcome → Bool
+      | .returned [.int m] => n == m
+      | _ => false
+    let ran := match returned with
+      | none => true
+      | some n => returns n (Run.run Q "main") &&
+          [Erase.link Q, Erase.link Q .alwaysShare].all fun
+            | .ok ir => returns n (IRRun.run ir)
+            | .error _ => false
+    let ok := rule == t.expect && ran
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} static blocks, {t.name}: {got}{if ran then "" else ", and its run differs"}"
   for t in filledCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")

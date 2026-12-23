@@ -661,17 +661,17 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         }
     }
     // the logical code of declarations other than functions: struct field
-    // types and associated values with indices
-    let structs = checked
-        .structs
+    // types, statics' types and associated values with indices
+    let written = checked
+        .written_types
         .iter()
-        .map(|(item, body)| (sigs.adts[item].file, body));
+        .map(|(item, body)| (w.item(*item).file, body));
     let associated = sigs
         .impls
         .iter()
         .zip(&checked.associated)
         .flat_map(|(imp, bodies)| bodies.iter().flatten().map(move |body| (imp.file, body)));
-    for (file, body) in structs.chain(associated) {
+    for (file, body) in written.chain(associated) {
         if w.beside_std(file) && !alone {
             continue;
         }

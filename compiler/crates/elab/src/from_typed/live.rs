@@ -361,6 +361,7 @@ pub(super) enum Read {
     Definition(String),
     Gives(String),
     Proofs(String),
+    Static(String),
 }
 
 type Dependencies = std::collections::BTreeSet<Read>;
@@ -423,6 +424,7 @@ impl Snapshot {
         let source = std::mem::replace(&mut old.source_logic, env.source_logic.clone());
         let gives = std::mem::replace(&mut old.gives, env.gives.clone());
         let proofs = std::mem::replace(&mut old.fn_proofs, env.fn_proofs.clone());
+        let statics = std::mem::replace(&mut old.statics, env.statics.clone());
         if old != env {
             return None;
         }
@@ -443,6 +445,7 @@ impl Snapshot {
                 }
                 Read::Gives(name) => gives.get(name) == env.gives.get(name),
                 Read::Proofs(name) => proofs.get(name) == env.fn_proofs.get(name),
+                Read::Static(name) => statics.get(name) == env.statics.get(name),
             })
         });
         Some(self)
@@ -1163,6 +1166,50 @@ mod tests {
             )
             .unwrap();
             assert_eq!(actual, expected);
+        }
+    }
+
+    /// A contract that names a static says its value, so its function is
+    /// elaborated again when the value changes. One that only loads the
+    /// static is not, nor is a caller, whose proof is found later.
+    #[test]
+    fn a_changed_static_reaches_only_what_reads_its_value() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let env = Env::on(target);
+        let mut st = c::new_store();
+        let mut cache = ElaborationCache::default();
+        for (limit, counts) in [(3, (0, 6)), (4, (4, 2)), (4, (6, 0))] {
+            let text = format!(
+                "static LIMIT: u32 = {limit}u32;
+                 static OTHER: u32 = 1u32;
+                 fn aside() -> u32 {{ OTHER }}
+                 fn load() -> u32 {{ LIMIT }}
+                 fn small(x: u32) -> u32 needs(@(x < LIMIT)) {{ x }}
+                 fn caller() -> u32 {{ small(2u32) }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            let mut check = |cache| {
+                let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+                assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+                let prelude = c::prelude();
+                chapter13_program_parallel(
+                    &mut st,
+                    &resolved,
+                    checked,
+                    &env,
+                    prelude,
+                    1.into(),
+                    cache,
+                )
+                .unwrap()
+            };
+            let warm = check(Some(&mut cache));
+            assert_eq!(warm, check(None), "{limit}");
+            assert_eq!(cache.counts(), counts, "{limit}");
         }
     }
 }

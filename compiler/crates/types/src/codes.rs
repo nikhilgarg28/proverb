@@ -107,6 +107,9 @@ pub const INVALID_AMBIENT: Code = Code(282);
 /// gives or changes another module's permission, or takes a block without
 /// naming its allocator
 pub const FOREIGN_PERMISSION: Code = Code(290);
+/// a static block outside a `static mut`, or of a size or an alignment no
+/// block has (`static.mut.block`)
+pub const STATIC_BLOCK: Code = Code(291);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -189,4 +192,5 @@ pub const ALL: &[Code] = &[
     INVALID_AMBIENT,
     TRY_CARRIER,
     FOREIGN_PERMISSION,
+    STATIC_BLOCK,
 ];

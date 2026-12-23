@@ -1002,7 +1002,7 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
         assert_eq!(checked.exported_functions(), 4);
-        assert!(checked.structs.is_empty() && checked.associated.is_empty());
+        assert!(checked.written_types.is_empty() && checked.associated.is_empty());
         assert_eq!(checked.render(&resolved), batch.render(&resolved));
         assert_eq!(typed_out::emit_all(&resolved, &checked), expected);
         assert_eq!(typed_out::into_trees(&resolved, checked), expected);

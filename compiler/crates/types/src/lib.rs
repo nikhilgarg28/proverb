@@ -81,9 +81,10 @@ pub struct Checked {
     /// the types found in the logical code of its value, if they were kept
     /// and it has any (`type Bound<p: Prop> = @p;`)
     pub associated: Vec<Vec<Option<Body>>>,
-    /// for each struct whose field types hold logical code, the types found
-    /// in it (`small: @(n < 100)`), if they were kept
-    pub structs: FastMap<ItemId, Body>,
+    /// for each struct whose field types hold logical code, and each static
+    /// whose type does, the types found in it (`small: @(n < 100)`), if they
+    /// were kept
+    pub written_types: FastMap<ItemId, Body>,
     /// for each implementation whose header holds logical code, the types
     /// found in it (`for Grant<T, a, {full()}>`), if they were kept
     pub impl_headers: FastMap<usize, Body>,
@@ -521,7 +522,7 @@ fn run(
         Header(typed_out::Header),
         Function(usize),
         Associated(usize, usize),
-        Struct(ItemId),
+        Types(ItemId),
         ImplHeader(usize),
     }
     let start = prefix
@@ -549,24 +550,25 @@ fn run(
                 jobs.push(Job::ImplHeader(i));
             }
         }
-        let mut struct_items: Vec<ItemId> = sigs
+        let mut items: Vec<ItemId> = sigs
             .adts
             .iter()
-            .filter(|(_, s)| !skipped(s.file))
             .map(|(&id, _)| id)
+            .chain(sigs.values.iter().map(|(&id, _)| id))
+            .filter(|&id| !skipped(resolved.world.item(id).file))
             .collect();
-        struct_items.sort_by_key(|id| id.0);
-        jobs.extend(struct_items.into_iter().map(Job::Struct));
+        items.sort_by_key(|id| id.0);
+        jobs.extend(items.into_iter().map(Job::Types));
     }
     let route = |index: usize| {
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
             Job::Header(h) => h.source(resolved, &sigs),
             Job::Associated(i, _) | Job::ImplHeader(i) => (sigs.impls[i].file, sigs.impls[i].node),
-            Job::Struct(id) => {
+            Job::Types(id) => {
                 return identities
                     .item_identity(id)
-                    .unwrap_or_else(|| identities.file(sigs.adts[&id].file));
+                    .unwrap_or_else(|| identities.file(resolved.world.item(id).file));
             }
         };
         identities
@@ -665,7 +667,9 @@ fn run(
                 let mut result = check::FnResult::default();
                 let mut associated = Vec::new();
                 match header {
-                    typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
+                    typed_out::Header::Adt(id) | typed_out::Header::Static(id) => {
+                        result = check::check_written_types(&cx, id)
+                    }
                     typed_out::Header::Impl(i) => {
                         result = check::check_impl_header(&cx, ImplId(i as u32));
                         for k in 0..sigs.impls[i].associated.len() {
@@ -697,7 +701,16 @@ fn run(
                     None,
                 );
             }
-            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None, None),
+            Job::Types(id) => {
+                return (
+                    check::check_written_types(&cx, id),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
             Job::ImplHeader(i) => {
                 return (
                     check::check_impl_header(&cx, ImplId(i as u32)),
@@ -952,7 +965,7 @@ fn run(
             .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
             .collect()
     };
-    let mut structs = FastMap::default();
+    let mut written_types = FastMap::default();
     let mut impl_headers = FastMap::default();
     let mut exported = export.then(|| Vec::with_capacity(jobs.len()));
     let mut exported_functions = 0;
@@ -1013,10 +1026,10 @@ fn run(
                         }
                     }
                     Job::Associated(i, k) => associated[i][k] = r.logical,
-                    Job::Struct(item) => {
-                        header_calls.push((sigs.adts[&item].file, r.callees));
+                    Job::Types(item) => {
+                        header_calls.push((resolved.world.item(item).file, r.callees));
                         if let Some(body) = r.logical {
-                            structs.insert(item, body);
+                            written_types.insert(item, body);
                         }
                     }
                     Job::ImplHeader(i) => {
@@ -1092,7 +1105,7 @@ fn run(
             exported_calls: export.then_some(callees),
             logical,
             associated,
-            structs,
+            written_types,
             impl_headers,
             revisions,
             identities: table.as_ref().map(|table| table.identities.clone()),

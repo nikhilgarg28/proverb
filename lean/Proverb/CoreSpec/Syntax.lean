@@ -418,6 +418,10 @@ inductive MemOp where
   back. The block's claim is a sealed token; giving it to a Corp and
   taking it back have no run-time part, so they are not operations. -/
   | freshEmpty | reserveSystem | returnSystem
+  /-- The bytes of a static block, unless they are given out already, and
+  back (`static.mut.block`). Both take the static by `&`: its value holds
+  the addresses of the bytes and of the flag that says they are out. -/
+  | reserveStatic | returnStatic
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

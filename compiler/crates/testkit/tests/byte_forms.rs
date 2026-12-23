@@ -277,6 +277,7 @@ fn a_static_table_of_function_addresses() {
             name: "table".into(),
             ty: table,
             init: vec![Operand::Function(1), int(5)],
+            block: None,
         }],
         functions: vec![main, ten],
         ..Program::default()

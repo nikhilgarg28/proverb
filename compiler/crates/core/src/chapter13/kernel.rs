@@ -759,10 +759,20 @@ impl Ty {
     /// position, as a struct's field names an earlier one
     /// (`types.tuple.dependent`).
     pub fn tuple_element(st: &mut Store, elems: &[Ty], i: usize) -> Ty {
+        Self::tuple_element_named(st, elems, i, &|k| k.to_string())
+    }
+
+    /// [`Ty::tuple_element`], with `name` naming the earlier elements.
+    fn tuple_element_named(
+        st: &mut Store,
+        elems: &[Ty],
+        i: usize,
+        name: &dyn Fn(usize) -> String,
+    ) -> Ty {
         let n = i as u32;
         elems[i].map_free(st, 0, &mut |st, j, d| {
             if j < n {
-                mk::var(st, &(i - 1 - j as usize).to_string())
+                mk::var(st, &name(i - 1 - j as usize))
             } else {
                 mk::bound(st, j - n + d)
             }
@@ -1304,6 +1314,81 @@ fn admit_except(
     env.all_inductives_admitted()
         .map_err(Unadmitted::inductive)?;
     Ok(env)
+}
+
+/// The largest alignment of a static block (`Kernel.maxBlockAlign`): a page,
+/// which every loader honors.
+const MAX_BLOCK_ALIGN: u64 = 4096;
+
+/// The size and the alignment that the type of a static block names, its two
+/// indices. The checker has made sure that they are ones a block may have.
+pub fn block_indices(st: &Store, t: &Ty) -> Option<(u64, u64)> {
+    let Ty::Named { indices, .. } = t else {
+        return None;
+    };
+    let number = |t: &Tm| match st.tm_view(*t) {
+        View::Nat { n } => st.name(n).parse().ok(),
+        _ => None,
+    };
+    match indices.as_slice() {
+        [size, align] => Some((number(size)?, number(align)?)),
+        _ => None,
+    }
+}
+
+/// The name of the kernel's constant for the field `f` of the static block
+/// `x` (`Kernel.blockField`).
+fn block_field(x: &str, f: &str) -> String {
+    format!("Static#{x}.{f}")
+}
+
+/// The value of the static block `x` at `s`, the shape of its type: a
+/// constant for each field (`Kernel.blockValue`).
+pub fn block_value(s: super::ShapeTree, x: &str) -> Option<super::TmTree> {
+    let super::ShapeTree::Record { fields, .. } = &s else {
+        return None;
+    };
+    let field = |f: &String| super::tree::c(&block_field(x, f), &[]);
+    let values = fields.iter().map(|(f, _)| field(f)).collect();
+    Some(super::TmTree::Record { s, values })
+}
+
+/// The kernel's constants for the fields of the static block `d`
+/// (`static.mut.block`): its key, a number, and the addresses of its bytes
+/// and of whether they are out. Nothing is known of them, so two blocks'
+/// keys are not known to be equal. They are opaque definitions, not axioms:
+/// the key's body is `0`, and an address's is some pointer
+/// (`Kernel.blockDefinitions`).
+pub(super) fn block_definitions(p: &Program, d: &super::StaticDecl) -> Vec<Definition> {
+    let constant = |name: &str| Term::Constant {
+        name: name.into(),
+        levels: vec![],
+    };
+    let field = |f: &str, r#type, value| Definition {
+        name: block_field(&d.name, f),
+        r#type,
+        value,
+        opaque_body: true,
+    };
+    let address = |f: &str, a: &str| {
+        let at = |head: &str| Term::App {
+            r#fn: Box::new(constant(head)),
+            arg: Box::new(constant(a)),
+        };
+        field(f, at("Ptr"), at("Ptr.unknown"))
+    };
+    let Ty::Named { name, .. } = &d.ty else {
+        return vec![];
+    };
+    let of = p.structs.iter().find(|s| s.name == *name);
+    match of.map(|s| s.fields.as_slice()) {
+        Some([(key, _), (bytes, _), (out, _)]) => vec![
+            field(key, constant("Nat"), Term::Nat { value: "0".into() }),
+            address(bytes, "Nat"),
+            address(out, "Bool"),
+        ],
+        _ => vec![],
+    }
 }
 
 /// A checked library image and its admitted environment. The image is
@@ -2468,7 +2553,8 @@ impl<'p> Impls<'p, '_> {
         for (variable, t, over) in &variables {
             // what the variable's type gives each of its logical variables
             // (`type_var_context`, `Kernel::type_terms`)
-            let of_type: [(String, fn(&Kernel, &mut Store, &Ty) -> Tm); 4] = [
+            type OfType = fn(&Kernel, &mut Store, &Ty) -> Tm;
+            let of_type: [(String, OfType); 4] = [
                 (variable.clone(), |k, st, t| k.image(st, t)),
                 (model_name(variable), |k, st, t| k.model_image(st, t)),
                 (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
@@ -4861,7 +4947,7 @@ impl<'p> Kernel<'p> {
             return true;
         }
         let mut logical = false;
-        if !self.same_skeleton(st, l, &t, &u, false, &mut logical) {
+        if !self.same_skeleton(st, l, &t, &u, &mut logical) {
             return false;
         }
         if !logical {
@@ -4873,25 +4959,24 @@ impl<'p> Kernel<'p> {
     }
 
     /// `t` and `u` alike but for their logical components, which set
-    /// `logical` where they differ. An index is the same term under `l`;
-    /// inside a tuple, where it may name earlier elements, it is written
-    /// alike.
+    /// `logical` where they differ. An index is the same term under `l`. A
+    /// tuple's element may name the earlier ones, which are variables of
+    /// their snapshot types to it.
     fn same_skeleton(
         &self,
         st: &mut Store,
         l: &[(String, LogicalTy)],
         t: &Ty,
         u: &Ty,
-        bound: bool,
         logical: &mut bool,
     ) -> bool {
         match (t, u) {
             (Ty::Ptr { target: t }, Ty::Ptr { target: u })
             | (Ty::Slice { elem: t }, Ty::Slice { elem: u }) => {
-                self.same_skeleton(st, l, t, u, bound, logical)
+                self.same_skeleton(st, l, t, u, logical)
             }
             (Ty::Array { elem: t, len: n }, Ty::Array { elem: u, len: m }) => {
-                n == m && self.same_skeleton(st, l, t, u, bound, logical)
+                n == m && self.same_skeleton(st, l, t, u, logical)
             }
             (
                 Ty::Tuple {
@@ -4903,12 +4988,23 @@ impl<'p> Kernel<'p> {
                     proofs: qs,
                 },
             ) => {
-                ps == qs
-                    && ts.len() == us.len()
-                    && ts
-                        .iter()
-                        .zip(us)
-                        .all(|(t, u)| self.same_skeleton(st, l, t, u, true, logical))
+                if ps != qs || ts.len() != us.len() {
+                    return false;
+                }
+                // numbered on from the variables in scope, so a tuple
+                // inside has others
+                let name = |k: usize| format!("({})", l.len() + k);
+                let mut under = l.to_vec();
+                for i in 0..ts.len() {
+                    let t = Ty::tuple_element_named(st, ts, i, &name);
+                    let u = Ty::tuple_element_named(st, us, i, &name);
+                    if !self.same_skeleton(st, &under, &t, &u, logical) {
+                        return false;
+                    }
+                    let snap = self.snap(st, &t);
+                    under.push((name(i), snap));
+                }
+                true
             }
             (
                 Ty::Named {
@@ -4928,11 +5024,8 @@ impl<'p> Kernel<'p> {
                     && ts
                         .iter()
                         .zip(us)
-                        .all(|(t, u)| self.same_skeleton(st, l, t, u, bound, logical))
-                    && is
-                        .iter()
-                        .zip(js)
-                        .all(|(a, b)| a == b || (!bound && self.same(st, l, a, b)))
+                        .all(|(t, u)| self.same_skeleton(st, l, t, u, logical))
+                    && is.iter().zip(js).all(|(a, b)| self.same(st, l, a, b))
             }
             (Ty::Logical { ty: a }, Ty::Logical { ty: b }) => {
                 if a != b {
@@ -5668,6 +5761,62 @@ impl<'p> Kernel<'p> {
                     .collect(),
             ),
             _ => self.fields_of_named(st, t),
+        }
+    }
+
+    /// The type of a static block (`static.mut.block`), as the core sees it:
+    /// a struct of a logical number, which says which static it is, and at
+    /// run time the address of its bytes and the address of the flag that
+    /// says they are given out. Its two indices are the size and the
+    /// alignment of the bytes (`Kernel.isStaticBlock`).
+    pub(super) fn is_static_block(&self, st: &mut Store, t: &Ty) -> bool {
+        let byte = Ty::Int {
+            width: 8,
+            signed: false,
+            size: false,
+        };
+        let Ty::Named { args, indices, .. } = t else {
+            return false;
+        };
+        if !args.is_empty() || indices.len() != 2 {
+            return false;
+        }
+        let nat = mk::c(st, "Nat", &[]);
+        matches!(
+            self.fields_of(st, t).as_deref(),
+            Some([
+                (_, Ty::Logical { ty: LogicalTy::Ty { r#type: key } }),
+                (_, Ty::Ptr { target: bytes }),
+                (_, Ty::Ptr { target: out }),
+            ]) if *key == nat && **bytes == byte && **out == Ty::Bool
+        )
+    }
+
+    /// The size and the alignment of the static block `t` describes
+    /// (`Kernel.blockExtent`).
+    pub(super) fn block_extent(&self, st: &mut Store, t: &Ty) -> Option<(u64, u64)> {
+        let t = self.norm_ty(st, t);
+        let (size, align) = block_indices(st, &t)?;
+        (self.is_static_block(st, &t)
+            && 0 < size
+            && size < 1 << (self.usize() - 1)
+            && align.is_power_of_two()
+            && align <= MAX_BLOCK_ALIGN)
+            .then_some((size, align))
+    }
+
+    /// The value of the immutable static `d`: its initializer, and of a
+    /// static block a constant for each field (`Kernel.blockValue`).
+    pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
+        if let Some(init) = &d.init {
+            return self.const_(st, init);
+        }
+        let value = self
+            .shape_of_ty(st, &d.ty)
+            .and_then(|s| block_value(super::tree::shape_tree(st, s), &d.name));
+        match value {
+            Some(value) => super::tree::id(st, &value),
+            None => mk::unrepresented(st, "a static block"),
         }
     }
 

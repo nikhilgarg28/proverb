@@ -84,7 +84,9 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
-        init: Expr,
+        /// `None` for a static block, whose bytes hold no value until the
+        /// program writes one (`static.mut.block`).
+        init: Option<Expr>,
     },
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -397,6 +399,10 @@ pub struct AssocDecl {
     pub copy: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
+    /// Declared `Logical`: a value of it is a logical value
+    /// (`types.logical`), as one of a parameter with that bound is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     /// Its trait bounds; `Self::Name` is the receiver of each.
     pub bounds: Vec<TraitRef>,
 }
@@ -477,7 +483,7 @@ impl Expr {
 }
 
 /// A literal, typed after literal fallback.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
     /// Decimal digits, so a literal of any width round-trips.

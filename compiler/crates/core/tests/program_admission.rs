@@ -560,7 +560,7 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let d = context.static_decl("enabled")?;
-            if matches!(d.init, c::Const::Bool { value: true }) {
+            if d.init == Some(c::Const::Bool { value: true }) {
                 Intro.solve(context, st, l, goal)
             } else {
                 None

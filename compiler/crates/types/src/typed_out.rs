@@ -324,7 +324,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             return unsupported(decl, "a logical associated type");
         }
         // a plain one is its name alone
-        if a.indices.is_empty() && !a.copy && a.discard && a.bounds.is_empty() {
+        if a.indices.is_empty() && !a.copy && a.discard && !a.logical && a.bounds.is_empty() {
             continue;
         }
         let member = e.node(a.node);
@@ -341,6 +341,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             indices,
             copy: a.copy,
             maybe_linear: !a.discard,
+            logical: a.logical,
             bounds,
         });
     }
@@ -7046,30 +7047,45 @@ fn literal(value: ConstValue) -> t::Lit {
     }
 }
 
-fn emit_static(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> {
+fn emit_static(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    types: Option<&Body>,
+    id: ItemId,
+) -> R<t::TypedDecl> {
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    let Some(value) = crate::check::literal_initializer(&reader, id) else {
+    // the initializer of a static block says no value (`static.mut.block`)
+    let block = matches!(crate::ty::Store::kind(&sigs.interner, sigs.values[&id]), Kind::Adt(ty, _)
+        if resolved.world.is_lang(ty, "mem.static_block"));
+    let value = crate::check::literal_initializer(&reader, id);
+    if value.is_none() && !block {
         return unsupported(decl, "this static initializer");
-    };
+    }
     let empty = Body::default();
-    let mut e = Emit::new(resolved, sigs, &empty, &[], item.file);
+    let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
     let path = e.path(item_path(resolved, sigs, id));
-    let ty = e.ty(decl, sigs.values[&id])?;
+    let ty = match decl
+        .children()
+        .find(|c| crate::items::is_type_node(c.kind()))
+    {
+        Some(written) => e.written_ty(written, sigs.values[&id])?,
+        None => e.ty(decl, sigs.values[&id])?,
+    };
     let at = decl
         .children()
         .skip_while(|n| n.kind() != K::Eq)
         .find(|n| !n.is_token())
         .unwrap_or(decl);
-    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
+    let init = value.map(|value| e.node_expr(at, ty, t::ExprKind::Lit(literal(value))));
     Ok(e.finish(
         path,
         item.file,
         item.node,
         t::DeclKind::Static {
             ty,
-            mutable: false,
+            mutable: decl.child(K::Mut).is_some(),
             init,
         },
     ))
@@ -7139,7 +7155,7 @@ impl Header {
     ) -> R<t::TypedDecl> {
         match self {
             Self::Adt(id) => emit_adt(resolved, sigs, fields, id),
-            Self::Static(id) => emit_static(resolved, sigs, id),
+            Self::Static(id) => emit_static(resolved, sigs, fields, id),
             Self::Trait(id) => emit_trait(resolved, sigs, id),
             Self::Impl(i) => emit_impl(
                 resolved,
@@ -7190,7 +7206,7 @@ fn non_functions(
         .into_iter()
         .map(|header| {
             let fields = match header {
-                Header::Adt(id) => checked.structs.get(&id),
+                Header::Adt(id) | Header::Static(id) => checked.written_types.get(&id),
                 Header::Impl(i) => checked.impl_headers.get(&i),
                 _ => None,
             };

@@ -898,6 +898,10 @@ pub struct Static {
     pub name: String,
     pub ty: TypeId,
     pub init: Vec<Operand>,
+    /// The alignment of a static block (`static.mut.block`). Its storage is
+    /// a byte array and the flag that says the bytes are given out. It has
+    /// no initializer: it starts as zero bytes, and the program writes it.
+    pub block: Option<u64>,
 }
 
 // The core JSON form is untagged. A compact binary reader needs to know

@@ -1,0 +1,64 @@
+error[P0291]: a static block has no value outside a `static mut`
+ --> rejected/main.prvb:6:35
+  |
+6 |     let _b: StaticBlock<64, 16> = StaticBlock::uninit();
+  |                                   ^^^^^^^^^^^^^^^^^^^^^ not the initializer of a `static mut`
+help: declare the storage as an item, such as `static mut POOL: StaticBlock<64, 8> = StaticBlock::uninit();`, and use it by name
+
+error[P0291]: a static block has no value outside a `static mut`
+ --> rejected/main.prvb:9:40
+  |
+9 | fn returned() -> StaticBlock<64, 16> { StaticBlock::uninit() }
+  |                                        ^^^^^^^^^^^^^^^^^^^^^ not the initializer of a `static mut`
+help: declare the storage as an item, such as `static mut POOL: StaticBlock<64, 8> = StaticBlock::uninit();`, and use it by name
+
+error[P0204]: the field `key` of `StaticBlock` is visible only in its module and descendants
+  --> rejected/main.prvb:11:75
+   |
+11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
+   |                                                                           ^^^ `key` is not visible here
+  ::: std/mem.prvb:53:5
+   |
+53 |     key: Nat,
+   |     --- declared private to its module and descendants
+
+error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module and descendants
+  --> rejected/main.prvb:11:83
+   |
+11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
+   |                                                                                   ^^^^^ `bytes` is not visible here
+  ::: std/mem.prvb:54:5
+   |
+54 |     bytes: Ptr<u8>,
+   |     ----- declared private to its module and descendants
+
+error[P0204]: the field `out` of `StaticBlock` is visible only in its module and descendants
+  --> rejected/main.prvb:11:93
+   |
+11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
+   |                                                                                             ^^^ `out` is not visible here
+  ::: std/mem.prvb:55:5
+   |
+55 |     out: Ptr<bool>,
+   |     --- declared private to its module and descendants
+
+error[P0204]: the method `reserve` of `StaticBlock` is visible only in its module and descendants
+   --> rejected/main.prvb:14:19
+    |
+ 14 |     let _r = GOOD.reserve();
+    |                   ^^^^^^^ `reserve` is not visible here
+   ::: std/mem.prvb:108:8
+    |
+108 |     fn reserve(&self) -> Option<
+    |        ------- declared here
+
+error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module and descendants
+  --> rejected/main.prvb:15:19
+   |
+15 |     let _p = GOOD.bytes;
+   |                   ^^^^^ `bytes` is not visible here
+  ::: std/mem.prvb:54:5
+   |
+54 |     bytes: Ptr<u8>,
+   |     ----- declared private to its module and descendants
+

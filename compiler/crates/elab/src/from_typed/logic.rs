@@ -5085,6 +5085,10 @@ impl Types<'_> {
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => true,
             // a value of a parameter bound `Logical` (`C: Charter`)
             t::Ty::Param(_) => self.env.logical(self.d, ty),
+            // and of an associated type declared so (`type Key: Logical`)
+            t::Ty::Assoc { r#trait, name, .. } => (self.env.logical_assocs)
+                .get(self.d.path_of(*r#trait))
+                .is_some_and(|names| names.contains(name)),
             _ => false,
         }
     }
@@ -5159,6 +5163,7 @@ impl Types<'_> {
             {
                 self.structural_model(node, ty, args, at)?
             }
+            t::Ty::Assoc { .. } if self.logical_value(ty) => at,
             // `<a as I>::N`: like a type parameter, the model function Core
             // gives the bound `a: I` for it (`Kernel.modelFn`)
             t::Ty::Assoc {
@@ -5402,6 +5407,36 @@ impl Types<'_> {
         Ok((ty, at))
     }
 
+    /// What the declaration of the static `x` says of it.
+    pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
+        self.static_decl(self.d.path_of(x))
+    }
+
+    /// What logic reads the static `x` as, declared at `node` with the type
+    /// `ty`. It never changes, so that is its literal, or the value of a
+    /// static block, which has no initializer (`Kernel::static_value`).
+    pub(super) fn static_value(
+        &self,
+        x: &str,
+        node: t::NodeId,
+        ty: t::TyId,
+        init: Option<&t::Expr>,
+    ) -> Option<c::TmTree> {
+        let Some(init) = init else {
+            return k::block_value(self.snapshot_shape(node, ty, &mut vec![]).ok()?, x);
+        };
+        match (&init.kind, self.d.ty(ty)) {
+            (t::ExprKind::Lit(t::Lit::Int(digits)), t::Ty::Int(i)) => {
+                let (width, signed) = self.int(*i);
+                Some(t_::int_const(digits.parse().ok()?, width, signed))
+            }
+            (t::ExprKind::Lit(t::Lit::Bool(b)), _) => {
+                Some(t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]))
+            }
+            _ => None,
+        }
+    }
+
     /// The snapshot of a run-time place a signature names.
     fn snapshot(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         use t::ExprKind as K;
@@ -5471,6 +5506,10 @@ impl Types<'_> {
                     values,
                 })
             }
+            K::Static(x) => match self.static_at(*x).and_then(|s| s.value.clone()) {
+                Some(value) => Ok(value),
+                None => unsupported(e.node, "a static of this type in logic"),
+            },
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -5680,7 +5719,7 @@ impl Types<'_> {
         // A logical argument left out that an argument's type gives as an
         // index of its parameter's type (`b.origin()` of `b: Bytes<a, 0>`
         // at `impl<a: Loc, n: Nat> Bytes<a, n>`) is that index.
-        let mut given: Vec<Option<&t::Expr>> = vec![None; callee.logical.len()];
+        let mut given: Vec<Option<c::TmTree>> = vec![None; callee.logical.len()];
         if let Some(params) = self.env.param_indices.get(self.d.path_of(callee.item)) {
             for (fixed, a) in params.iter().zip(args) {
                 let Some(super::ParamIndices::Logical(at)) = fixed else {
@@ -5693,22 +5732,34 @@ impl Types<'_> {
                 if at.len() != have.len() {
                     continue;
                 }
-                for (g, &h) in at.iter().zip(have) {
-                    let h = self.d.term(h);
-                    if let Some(g) = g
-                        && let Some(slot) = given.get_mut(*g)
-                        && slot.is_none()
-                        && !matches!(h.kind, t::ExprKind::Hole)
+                // the typer keeps no term for one that a static's own
+                // declaration writes
+                let of = match &a.kind {
+                    t::ExprKind::Use { place, .. } => &place.kind,
+                    kind => kind,
+                };
+                let written = match of {
+                    t::ExprKind::Static(x) => self.static_at(*x).map(|s| &s.indices),
+                    _ => None,
+                };
+                for (i, (g, &h)) in at.iter().zip(have).enumerate() {
+                    if let &Some(g) = g
+                        && let Some(l) = callee.logical.get(g)
+                        && matches!(l.kind, t::ExprKind::Hole)
+                        && given[g].is_none()
                     {
-                        *slot = Some(h);
+                        given[g] = match self.d.term(h) {
+                            h if !matches!(h.kind, t::ExprKind::Hole) => Some(self.term(h, s)?),
+                            _ => written.and_then(|w| w.get(i).cloned()),
+                        };
                     }
                 }
             }
         }
-        for (i, l) in callee.logical.iter().enumerate() {
-            let v = match &l.kind {
-                t::ExprKind::Hole if given[i].is_some() => self.term(given[i].unwrap(), s)?,
-                t::ExprKind::Hole => {
+        for (i, (l, given)) in callee.logical.iter().zip(given).enumerate() {
+            let v = match (&l.kind, given) {
+                (t::ExprKind::Hole, Some(v)) => v,
+                (t::ExprKind::Hole, None) => {
                     let x = format!("?logical{i}");
                     solved.push((x.clone(), None));
                     c::TmTree::Var { x }

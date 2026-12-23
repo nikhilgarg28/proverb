@@ -1,0 +1,34 @@
+// The bytes of a `static mut`: taken once until they are given back, passed
+// on by `&`, and named in a contract.
+use foundation::corp::Fresh;
+use foundation::mem::Loc;
+use std::mem::StaticBlock;
+use std::perm::Globals;
+
+static LIMIT: u32 = 3;
+static mut FIRST: StaticBlock<64, 16> = StaticBlock::uninit();
+static mut SECOND: StaticBlock<{1 << 20}, {8 * 512}> = StaticBlock::uninit();
+
+fn is_free<n: Nat, al: Nat>(block: &StaticBlock<n, al>) -> bool needs(&Globals) {
+    match block.acquire() {
+        None => false,
+        Some((_a, p, bytes, _at)) => { block.release(p, bytes); true }
+    }
+}
+
+fn put_back<a: Loc>(p: Ptr<u8>, bytes: Fresh<a, 64, 16, {FIRST.id()}>) needs(@(p.loc() === a)) {
+    FIRST.release(p, bytes)
+}
+
+fn limit() -> (r: u32) gives(@(r === LIMIT)) { LIMIT }
+
+fn main() -> u32 needs(Globals) {
+    match FIRST.acquire() {
+        None => 0,
+        Some((_a, p, bytes, _at)) => {
+            let other = is_free(&SECOND);
+            put_back(p, bytes);
+            if other { limit() } else { 1 }
+        }
+    }
+}
