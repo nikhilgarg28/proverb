@@ -749,7 +749,7 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     let mut st = super::new_store();
     let t = intern(&mut st, t)?;
-    super::kernel::lower_under(&st, names, t)
+    super::kernel::lower_under(&mut st, names, t)
 }
 
 /// [`lower_under`] with no binder in scope.
