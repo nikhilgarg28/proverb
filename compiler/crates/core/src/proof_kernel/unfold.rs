@@ -43,7 +43,7 @@ pub fn result_level(
     d: &Definition,
     arity: usize,
 ) -> Result<u32, String> {
-    let (mut ty, mut value) = (&d.r#type, &d.value);
+    let (mut ty, mut value): (&Term, &Term) = (&d.r#type, &d.value);
     let mut domains = vec![];
     for _ in 0..arity {
         let (Term::Pi { domain, body }, Term::Lam { body: v, .. }) = (ty, value) else {
@@ -84,7 +84,7 @@ pub fn definition(
     arity: usize,
 ) -> Result<Vec<Definition>, String> {
     let mut domains = vec![];
-    let (mut ty, mut value) = (&d.r#type, &d.value);
+    let (mut ty, mut value): (&Term, &Term) = (&d.r#type, &d.value);
     for _ in 0..arity {
         let (
             Term::Pi { domain, body },
@@ -130,8 +130,8 @@ pub fn definition(
             (
                 Definition {
                     name: equation_name(&d.name),
-                    r#type: equation,
-                    value: proof,
+                    r#type: equation.into(),
+                    value: proof.into(),
                     opaque_body: true,
                 },
                 0,
@@ -157,11 +157,12 @@ mod tests {
     fn pointwise_equations_are_checked_and_do_not_make_bodies_transparent() {
         let d = Definition {
             name: "next".into(),
-            r#type: pi(c("Nat", vec![]), c("Nat", vec![])),
+            r#type: pi(c("Nat", vec![]), c("Nat", vec![])).into(),
             value: lam(
                 c("Nat", vec![]),
                 apps(c("Nat.add", vec![]), [Term::Bound { index: 0 }, n(1)]),
-            ),
+            )
+            .into(),
             opaque_body: true,
         };
         let definitions = definition(&d, 1, 1, 1).unwrap();

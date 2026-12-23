@@ -246,11 +246,11 @@ pub(super) fn recursive_equation(
     let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
-        def.ty.clone(),
+        (*def.ty).clone(),
         lam(
             apps(
                 c("Eq", &[def.level]),
-                [def.ty.clone(), f.clone(), Bound { i: 0 }],
+                [(*def.ty).clone(), f.clone(), Bound { i: 0 }],
             ),
             pi(at_g, shift(&goal, 3)),
         ),
@@ -258,15 +258,18 @@ pub(super) fn recursive_equation(
     let back = apps(
         c("Eq.rec", &[0, def.level]),
         [
-            def.ty.clone(),
+            (*def.ty).clone(),
             f.clone(),
             motive,
             identity,
-            def.value.clone(),
+            (*def.value).clone(),
             equation,
         ],
     );
-    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
+    let refl = apps(
+        c("Eq.refl", &[1]),
+        [result, apps((*def.value).clone(), args)],
+    );
     Some(app(back, refl))
 }
 

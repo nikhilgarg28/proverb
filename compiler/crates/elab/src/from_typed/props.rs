@@ -1559,8 +1559,8 @@ impl Family {
 fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definition> {
     Some(Definition {
         name,
-        r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?,
+        r#type: t_::lower_closed(ty).ok()?.into(),
+        value: t_::lower_closed(value).ok()?.into(),
         opaque_body: false,
     })
 }

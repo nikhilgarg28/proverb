@@ -51,8 +51,8 @@ fn terms_of(r: &Request) -> Vec<Term> {
         out.extend(i.ctors.iter().map(|c| c.r#type.clone()));
     }
     for d in &r.definitions {
-        out.push(d.r#type.clone());
-        out.push(d.value.clone());
+        out.push((*d.r#type).clone());
+        out.push((*d.value).clone());
     }
     out.push(r.term.clone());
     out.push(r.r#type.clone());

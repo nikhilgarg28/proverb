@@ -15,6 +15,7 @@ pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
+use crate::shared::SharedTerm;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
@@ -111,8 +112,8 @@ impl Term {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
     pub name: String,
-    pub r#type: Term,
-    pub value: Term,
+    pub r#type: SharedTerm,
+    pub value: SharedTerm,
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
@@ -726,6 +727,12 @@ impl Kernel {
             self.fill(id, &node);
         }
         Ok(id)
+    }
+    fn input_shared(&mut self, t: &SharedTerm) -> Result<Id> {
+        match t.id_in(&self.store) {
+            Some(id) => self.take(id),
+            None => self.input(t),
+        }
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
@@ -1840,8 +1847,8 @@ impl Kernel {
         let Some(d) = self.checked_defs.get(name).cloned() else {
             return Ok(());
         };
-        let ty = self.input(&d.r#type)?;
-        let value = self.input(&d.value)?;
+        let ty = self.input_shared(&d.r#type)?;
+        let value = self.input_shared(&d.value)?;
         self.definitions.insert(
             d.name.clone(),
             Admitted {
@@ -2859,7 +2866,7 @@ impl CheckedLogicEnv {
             if d.opaque_body {
                 return false;
             }
-            let mut ty = &d.r#type;
+            let mut ty: &Term = &d.r#type;
             for _ in 0..arity {
                 let Term::Pi { body, .. } = ty else {
                     return false;
@@ -3367,7 +3374,8 @@ mod quotient_tests {
                 }),
                 body: Box::new(Term::Nat { value: "0".into() }),
             }),
-        };
+        }
+        .into();
         for d in ds {
             k.admit(&Arc::new(d)).unwrap();
         }
@@ -3530,11 +3538,13 @@ mod let_tests {
                 r#type: Term::Pi {
                     domain: Box::new(c("Nat")),
                     body: Box::new(c("Nat")),
-                },
+                }
+                .into(),
                 value: Term::Lam {
                     domain: Box::new(c("Nat")),
                     body: Box::new(body),
-                },
+                }
+                .into(),
                 opaque_body,
             }))
             .unwrap();
@@ -3583,8 +3593,8 @@ mod let_tests {
         let mut k = Kernel::default();
         k.admit(&Arc::new(Definition {
             name: "five".into(),
-            r#type: c("Nat"),
-            value: Term::Nat { value: "5".into() },
+            r#type: c("Nat").into(),
+            value: Term::Nat { value: "5".into() }.into(),
             opaque_body: false,
         }))
         .unwrap();
@@ -3810,8 +3820,8 @@ mod take_tests {
         };
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
-            r#type: Term::Sort { level: 0 },
-            value,
+            r#type: Term::Sort { level: 0 }.into(),
+            value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));
@@ -4005,8 +4015,8 @@ mod store_tests {
     fn number(name: &str, n: u32) -> Definition {
         Definition {
             name: name.into(),
-            r#type: constant("Nat", &[]),
-            value: numeral(n),
+            r#type: constant("Nat", &[]).into(),
+            value: numeral(n).into(),
             opaque_body: false,
         }
     }
@@ -4016,8 +4026,8 @@ mod store_tests {
         let nat = || constant("Nat", &[]);
         Definition {
             name: name.into(),
-            r#type: apply(constant("Eq", &[1]), [nat(), constant(of, &[]), numeral(n)]),
-            value: apply(constant("Eq.refl", &[1]), [nat(), numeral(n)]),
+            r#type: apply(constant("Eq", &[1]), [nat(), constant(of, &[]), numeral(n)]).into(),
+            value: apply(constant("Eq.refl", &[1]), [nat(), numeral(n)]).into(),
             opaque_body: true,
         }
     }
@@ -4085,14 +4095,15 @@ mod store_tests {
         // `made : Boxed`, which names `n` through `Boxed` alone
         let made = Definition {
             name: "made".into(),
-            r#type: constant("Boxed", &[]),
+            r#type: constant("Boxed", &[]).into(),
             value: apply(
                 constant("Boxed.mk", &[]),
                 [apply(
                     constant("Eq.refl", &[1]),
                     [constant("Nat", &[]), numeral(2)],
                 )],
-            ),
+            )
+            .into(),
             opaque_body: false,
         };
         let mut st = Store::new();
