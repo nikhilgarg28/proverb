@@ -1,9 +1,0 @@
-//~ question: Are two parameters that are only bound to each other's associated types fixed?
-//~ spec: core.check.impl.founded
-//~ rfc: 0099
-
-trait Source { type Item; }
-trait Show {}
-
-struct Wrap<T> { value: T }
-impl<T, A: Source<Item = B>, B: Source<Item = A>> Show for Wrap<T> {} //~ error[P0236]: does not name

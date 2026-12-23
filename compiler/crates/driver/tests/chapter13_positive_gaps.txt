@@ -33,15 +33,6 @@ gen-exact-equiv/rewrite-helper.accept.prvb P0100
 gen-exact-equiv/runtime-branch.accept.prvb P0100
 gen-exact-equiv/struct-derive.accept.prvb P0100
 gen-exact-equiv/tuple-fact.accept.prvb P0312
-gen-impl-projected/bound-on-item.accept.prvb P0236
-gen-impl-projected/endless-unused.accept.prvb P0236
-gen-impl-projected/exact-structural-model.accept.prvb P0100
-gen-impl-projected/fixed-parameter.accept.prvb P0236
-gen-impl-projected/item-in-argument.accept.prvb P0236
-gen-impl-projected/item-is-fixed-parameter.accept.prvb P0236
-gen-impl-projected/law-from-item.accept.prvb P0236
-gen-impl-projected/nested-item.accept.prvb P0236
-gen-impl-projected/same-goal-twice.accept.prvb P0236
 gen-instance/two-keys-one-instance.accept.prvb P0300
 gen-trait/typed-members-erased-permissions-variant-2.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-3.accept.prvb P0300

@@ -144,14 +144,14 @@ stays.
 
 | Rule | Examples |
 |---|---|
-| `core.check.impl.founded` | `litmus/gen-impl-projected/bound-on-item.accept.prvb`, `litmus/gen-impl-projected/fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/named-by-head.accept.prvb`, `litmus/gen-impl-projected/nested-item.accept.prvb`, `litmus/gen-impl-projected/item-in-argument.accept.prvb`, `litmus/gen-impl-projected/exact-structural-model.accept.prvb`, `litmus/gen-impl-projected/unfixed-parameter.reject.prvb`, `litmus/gen-impl-projected/circular-fixing.reject.prvb`, `litmus/gen-impl-projected/two-bindings.reject.prvb`, `litmus/gen-impl-projected/unmet-at-item.reject.prvb` |
-| `core.check.impl.founded.assoc` | `litmus/gen-impl-projected/item-is-fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/item-of-fixed-parameter.reject.prvb` |
-| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb` |
-| `core.check.trait.acyclic` | `litmus/gen-impl-projected/law-from-item.accept.prvb`, `litmus/gen-impl-projected/recursive-item.accept.prvb`, `litmus/gen-impl-projected/law-from-item-bound.reject.prvb`, `litmus/gen-impl-projected/law-through-helper.reject.prvb`, `litmus/gen-impl-projected/law-from-itself.reject.prvb`, `litmus/gen-impl-projected/law-from-each-other.reject.prvb` |
+| `core.check.impl.founded` | `litmus-packages/projected-bounds/bound-on-item.accept.json`, `litmus-packages/projected-bounds/fixed-parameter.accept.json`, `litmus-packages/projected-bounds/named-by-head.accept.json`, `litmus-packages/projected-bounds/nested-item.accept.json`, `litmus-packages/projected-bounds/item-in-argument.accept.json`, `litmus-packages/projected-bounds/exact-structural-model.accept.json`, `litmus-packages/projected-bounds/unfixed-parameter.reject.json`, `litmus-packages/projected-bounds/circular-fixing.reject.json`, `litmus-packages/projected-bounds/two-bindings.reject.json`, `litmus-packages/projected-bounds/unmet-at-item.reject.json` |
+| `core.check.impl.founded.assoc` | `litmus-packages/projected-bounds/item-is-fixed-parameter.accept.json`, `litmus-packages/projected-bounds/item-of-fixed-parameter.reject.json` |
+| `core.check.impl.founded.limit` | `litmus-packages/projected-bounds/endless-unused.accept.json`, `litmus-packages/projected-bounds/same-goal-twice.accept.json`, `litmus-packages/projected-bounds/endless.reject.json`, `litmus-packages/projected-bounds/endless-growing.reject.json`, `litmus-packages/projected-bounds/endless-doubling.reject.json`, `litmus-packages/projected-bounds/endless-plain-fan-out.reject.json`, `litmus-packages/projected-bounds/huge-argument.reject.json` |
+| `core.check.trait.acyclic` | `litmus-packages/projected-bounds/law-from-item.accept.json`, `litmus-packages/projected-bounds/recursive-item.accept.json`, `litmus-packages/projected-bounds/law-from-item-bound.reject.json`, `litmus-packages/projected-bounds/law-through-helper.reject.json`, `litmus-packages/projected-bounds/law-from-itself.reject.json`, `litmus-packages/projected-bounds/law-from-each-other.reject.json` |
 
-Four more endless programs, with growing types and with plain bounds that fan
-out, are in issues/projected-bounds.md. Today's type checker reports P0236 on
-their implementations and then searches without end, so the build adds them.
+Today's type checker reports P0236 on the implementations of the last four
+endless examples and then searches through them without end, so a test can
+run them only once the limit is built.
 
 Two other rules get matching wording when this is built. `core.check.trait`
 says every parameter of an implementation occurs in its head, and

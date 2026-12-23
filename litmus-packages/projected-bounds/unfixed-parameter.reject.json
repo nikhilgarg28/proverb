@@ -1,0 +1,17 @@
+{
+  "question": "May a bound use a parameter that neither the implemented type nor a fixed associated type names?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Show {}\n\nstruct Wrap<I> { source: I }\nimpl<I, X: Show> Show for Wrap<I> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "does not name"
+  }
+}
