@@ -1,0 +1,9 @@
+//~ question: Is a lemma by a measure known at arguments that are not smaller?
+//~ spec: logic.fn.total, logic.fn.lemma
+
+#[decreases(m)]
+logic fn itself(m: Nat) -> @(false === true) {
+    itself(m) //~ error[P0312]: `m < m` is not provable
+}
+
+fn main() {}
