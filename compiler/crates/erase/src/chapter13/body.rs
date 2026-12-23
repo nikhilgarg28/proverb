@@ -1667,7 +1667,7 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
-                    let Some((_, _, sig)) = self.target(f)? else {
+                    let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
                     let FnResult::Owned {ty} = sig.ret else {

@@ -1105,6 +1105,31 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// The signature of a scope's `enter`. Where the scope is a type
+    /// parameter a shared body keeps, no implementation is chosen yet: it
+    /// is the one the trait declares, as for any member called through a
+    /// bound ([`Self::call_shared`]).
+    pub(super) fn enter_sig(&mut self, f: &c::Target) -> Result<Option<c::FnSig>> {
+        if let Callee::Member {
+            r#trait, args, m, ..
+        } = &f.callee
+        {
+            let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
+            if matches!(args.first(), Some(Ty::Param { .. })) {
+                let members = runtime_members(self.cx, r#trait)?;
+                let (_, sig) = members
+                    .iter()
+                    .find(|(n, _)| n == m)
+                    .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+                let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+                let mut s = trait_subst(self.cx, r#trait, &args)?;
+                s.extend(bind(&sig.type_params, &types)?);
+                return Ok(Some(close_sig_in(self.cx, sig, &s, &self.scope)));
+            }
+        }
+        Ok(self.target(f)?.map(|(_, _, sig)| sig))
+    }
+
     /// The arguments of a call of `sig`'s shared body at `types`: their
     /// records, their bounds' member tables, then the arguments by the
     /// declared types. Also `sig` closed at `types`.

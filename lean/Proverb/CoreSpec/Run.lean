@@ -748,11 +748,15 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
+  -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
+  -- local of the result's type. `&` and `&mut` pass the same place.
   | .enter v f x _ _ _ s => do
-    let b ← place P fr (.loc v)
-    let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
-    if !cs.isEmpty then write P b cs
-    exec P fr s
+    let some (g, types) ← resolve P fr f | stuck "enter names no function"
+    let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+    let .owned T := sig.ret | stuck "enter returns no value"
+    let T := close P { types := (sig.typeParams.map TyParam.name).zip types } T
+    let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
+    exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
   -- `core.any.held`: opening a logical trait value has no run-time effect.
