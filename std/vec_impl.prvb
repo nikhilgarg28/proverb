@@ -616,19 +616,27 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             let empty = logical::len_zero(Self::elems(me), _);
             return None;
         }
-        let owned = self;
+        let (x, next) = self.remove_last();
+        self = next;
+        Some(x)
+    }
+
+    fn remove_last(self) -> (x: T, out: Self)
+        needs(positive: @(self.len !== 0))
+        gives(@(Self::elems(snap!(self)) === append(Self::elems(snap!(out)), List::Cons(snap!(x), List::Nil))))
+    {
         let Vec { ptr, a, at, len: i, cap, l: k, counted: was, c, capped,
-            run, n, sized, rest, carved, aligned, ticket, from, spare: free, split: was_split, .. } = owned;
-        let (len, l, spare) = retreat(i, cap, k, c, free, was, capped, was_split, _);
+            run, n, sized, rest, carved, aligned, ticket, from, spare: free, split: was_split, .. } = self;
+        let (len, l, spare) = retreat(i, cap, k, c, free, was, capped, was_split, positive);
         let fits: @(len <= cap) = _;
         let counted: @(l === len) = _;
         let split: @(c === l + spare) = _;
         let (x, run) = pop_run(ptr, run, len, l, at, counted, _, _);
-        self = Vec {
+        let out = Vec {
             ptr, a, at, len, cap, fits, l, counted, c, capped, spare, split,
             run, n, sized, rest, carved, aligned, ticket, from,
         };
-        Some(x)
+        (x, out)
     }
 
     fn at(&self, i: usize) -> (e: &T)
