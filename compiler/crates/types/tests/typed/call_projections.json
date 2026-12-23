@@ -79,10 +79,10 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a",
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step"
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step"
   ],
   "file": 28,
   "module": "call_projections",
@@ -212,7 +212,7 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step",
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
     "call_projections::Counter"
   ],
   "file": 28,
@@ -300,7 +300,7 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a"
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd"
   ],
   "file": 28,
   "module": "call_projections",

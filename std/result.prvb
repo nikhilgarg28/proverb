@@ -1,6 +1,6 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
-use std::ops::abort;
+use std::ops::{abort, Branch, Try};
 use std::logical::{False, ModelOf, PartialEquiv, Equiv, TotalOrder};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
@@ -272,5 +272,48 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> 
                 },
             },
         }
+    }
+}
+
+// What `?` on an `Err(e)` passes on: `e`, wrapped so that only a carrier
+// of the same family takes it (`ops.try.standard`).
+pub struct ResultResidual<E: ?Discard> {
+    pub error: E,
+}
+
+impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
+    type Output = T;
+
+    type Residual = ResultResidual<E>;
+
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, ResultResidual<E>>>) -> Prop {
+        match b {
+            Branch::Continue(x) => s === Ok(x),
+            Branch::Break(e) => s === Err(e.error),
+        }
+    }
+
+    logic fn made(b: ModelOf<Branch<T, ResultResidual<E>>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r === Ok(x),
+            Branch::Break(e) => r === Err(e.error),
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, ResultResidual<E>>) gives(@(unfold!(Self::took(self, b)))) {
+        match self {
+            Ok(x) => Branch::Continue(x),
+            Err(e) => Branch::Break(ResultResidual { error: e }),
+        }
+    }
+
+    fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
+        Ok(x)
+    }
+
+    fn from_residual(x: ResultResidual<E>) -> (r: Self)
+        gives(@(unfold!(Self::made(Branch::Break(x), r))))
+    {
+        Err(x.error)
     }
 }

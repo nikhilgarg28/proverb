@@ -332,8 +332,14 @@ whose scopes are not left may stay live, subject to the ordinary join rules.
 Returning a failure must also establish the function's declared postcondition.
 
 r[ops.try.fact]
-After `let x = e?;`, the continuing path knows that Try::view of the
-operand's captured entry model equals Continue of x's model.
+After `let x = e?;`, the continuing path knows what the operand's
+`Try::branch` gives ([ops.try.laws](18-try-blocks.md)) of the operand's
+captured entry model `s` and the branch `Continue(x)`. Through a bound that
+is `took(s, Branch::Continue(x))`, by name. At a known type it is the
+contract as the implementation writes it: `s === Some(x)` for an `Option`,
+so also that `s` was not `None`. The breaking path knows the same of
+`Branch::Break(e)`, and what `from_residual` gives of the value it builds;
+a failure returned from a function proves its postcondition from these.
 The single proof exposed by `?` is the `gives` proof of `Try::branch`
 specialized by the case on its result. In `let x # known = e?;` the
 continuing arm binds that proof to `known` directly (fn.contract.explicit).

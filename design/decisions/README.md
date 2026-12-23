@@ -58,6 +58,7 @@ when it is out of date.
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) | 2026-12-09 | Core | D21 |
 | [`drop` may take `needs`; all collections generic on allocator from day 0](drop-needs-collections-take-allocator.md) | 2026-12-10 06:00Z | ch03, mem | D45 |
 | [**Drop the unnamed post-loop `!C`** (built a88e29f4)](drop-unnamed-post-loop-negation.md) | 2026-12-09 20:10Z | ch40 | D35 |
+| [Each type states what `?` proves of it: `Try` has logic members `took` and `made`, which `branch` and the two constructors prove, in place of `view`](each-type-states-what-try-proves.md) | 2026-12-23 01:21Z | `ops.try.fact`, `ops.try.trait`, `ops.try.laws`, `ops.try.standard` | — |
 | [Elaboration does proof search and hole filling; the checker only checks; never run a costly analysis twice](elaboration-searches-checker-only-checks.md) | 2026-12-09 | elab, Core | D16 |
 | [Entry kind (perm or logical) computed after substitution; unknown kinds opaque (RFC 0071)](entry-kind-after-substitution.md) | 2026-12-13 01:32Z | Core | D70 |
 | [PROVISIONAL (agent, Worker C): an entry's exact type (`fn.contract.find`) is compared with the body's logical `let`s replaced by their values; `Deed::split` takes its proof `old === C::join(a, b)` in `needs`, as every litmus call writes it](entry-type-compared-with-logical-lets-replaced.md) | 2026-12-18 16:00Z | fn.contract.find, RFC 0080 D24 | — |
@@ -215,7 +216,7 @@ when it is out of date.
 | [Nikhil: a trait value that carries a permission is an ordinary trait value whose hidden type is Phantom (built with AnyMk, opened with OpenAny, Phantom when its body and every binder bound are Phantom, so it erases). Core's held trait-value forms (AnyHold, take/put of an Any) are deleted and the dyn-held litmus cases rewritten](trait-value-carrying-permission-is-phantom.md) | 2026-12-18 08:29Z | Core core.any.held; RFC 0080 slice 5 | — |
 | [Trait values: RFCs 0012, 0053, 0022, 0057, 0059 accepted; one bound per trait sorted by declaration; Core carries hidden types](trait-values-rfcs-accepted.md) | 2026-12-10 | ch23, ch25 | D51 |
 | [RFC 0002 try blocks and `?` built together; char snapshot carries `n <= 0x10FFFF` (RFC 0078)](try-blocks-and-char-range.md) | 2026-12-13 23:45Z | ch18, ch02 | D79 |
-| [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
+| [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) (superseded by [each-type-states-what-try-proves](each-type-states-what-try-proves.md) (the `view` member only)) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |

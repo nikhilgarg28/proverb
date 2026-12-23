@@ -1,0 +1,11 @@
+//~ question: Can one binder list name both what the operand gives and what `?` gives?
+//~ spec: ops.try.fact, fn.contract.explicit
+
+fn wrap(n: u32) -> (r: Option<u32>) gives(@(r === Some(n))) {
+    Some(n)
+}
+
+fn f(n: u32) -> Option<u32> {
+    let x # (_from_wrap, _known) = wrap(n)?; //~ error[P0201]: `?` gives 1 entry
+    Some(x)
+}

@@ -594,6 +594,9 @@ struct Fcx<'c, 'r> {
     /// declaring token: its stated proposition (`logic.call.infer.proposition`).
     stated: FastMap<u32, u32>,
     loops: Vec<LoopCx<'r>>,
+    /// The carriers of the try blocks around, innermost last: where a `?`
+    /// goes (`ops.try.control`).
+    try_targets: Vec<Ty>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -631,6 +634,9 @@ struct Fcx<'c, 'r> {
     /// Only this call receives the written evidence. Calls nested in
     /// its arguments still have to determine their own contract indices.
     contract_call: Option<(u32, Node<'r>)>,
+    /// The call whose outputs the `let` being checked names, kept for
+    /// [`Self::bind_given_outputs`].
+    named_call: Option<u32>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
@@ -767,6 +773,7 @@ fn block_like(k: K) -> bool {
             | K::ForExpr
             | K::Block
             | K::UsingExpr
+            | K::TryBlockExpr
     )
 }
 
@@ -958,6 +965,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             closure_initializers: FastMap::default(),
             stated: FastMap::default(),
             loops: Vec::new(),
+            try_targets: Vec::new(),
             diags: Vec::new(),
             literals: Vec::new(),
             comparisons: Vec::new(),
@@ -972,6 +980,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
+            named_call: None,
             for_iterator: None,
             mutable_place: None,
             exit_tails: Vec::new(),
@@ -5240,6 +5249,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ty,
                 why: self.why(span, Reason::Annotated),
             });
+            if s.child(K::PermBinds).is_some() {
+                self.named_call = init.map(|e| Self::outermost_call(e).index());
+            }
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),
                 None => exp
@@ -5332,28 +5344,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if diverges { self.never() } else { self.unit() }
     }
 
+    /// The operation whose outputs `let y # (..) = init;` names: `init`
+    /// without the entries passed to it.
+    fn outermost_call(init: Node<'r>) -> Node<'r> {
+        match init.kind() {
+            K::WithPerms => first_expr(init).unwrap_or(init),
+            _ => init,
+        }
+    }
+
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
-        let call = if init.kind() == K::WithPerms {
-            first_expr(init).unwrap_or(init)
-        } else {
-            init
-        };
-        let Some((_, target, types)) = self
+        let call = Self::outermost_call(init);
+        let Some((target, types)) = self
             .calls
             .iter()
             .rev()
             .find(|call_info| call_info.0 == call.index())
+            .map(|(_, target, types)| (*target, types.clone()))
         else {
             return;
         };
-        let function = &self.cx.sigs.fns[target.0 as usize];
+        let sigs = self.cx.sigs;
+        let function = &sigs.fns[target.0 as usize];
         let declaration = self.cx.reader.node(function.file, function.node);
         let text = self.cx.reader.text(function.file);
+        let labels = crate::items::contract_entries(declaration, K::Gives)
+            .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
+            .collect::<Vec<_>>();
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
-            let labels = crate::items::contract_entries(declaration, K::Gives)
-                .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
-                .collect::<Vec<_>>();
-            let Ok(slots) = crate::items::contract_labels(named, self.text, &labels) else {
+            let Some(slots) = self.entry_labels(named, &labels, "function", codes::NO_ENTRY) else {
                 return;
             };
             slots
@@ -5366,10 +5385,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 })
                 .collect::<Vec<_>>()
         } else {
-            list.children()
+            let names = list
+                .children()
                 .filter(|node| matches!(node.kind(), K::Ident | K::Underscore))
                 .map(|node| (node.kind() == K::Ident).then_some(node))
-                .collect()
+                .collect::<Vec<_>>();
+            if names.len() > labels.len() {
+                self.extra_output_names(list, call, &function.name, names.len(), labels.len());
+            }
+            names
         };
         // Keep declaration positions, including skipped proofs. A value
         // return has only immediate postconditions. Accessors may also
@@ -5384,7 +5408,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let (_, output) = function
                         .permission_outputs()
                         .find(|(_, e)| e.position == position)?;
-                    Some(self.tys.subst(output.ty, types))
+                    Some(self.tys.subst(output.ty, &types))
                 };
                 Some((position, name, ty))
             })
@@ -5404,6 +5428,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.origin = Origin::ContractPermission;
             }
         }
+    }
+
+    /// `let y # (a, b) = f(x);` with more names than `f` gives entries: a
+    /// `let` names only what the outermost operation on its right gives
+    /// (`fn.contract.explicit`), one proof for a `?` (`ops.try.fact`).
+    fn extra_output_names(
+        &mut self,
+        list: Node<'r>,
+        call: Node<'r>,
+        callee: &str,
+        names: usize,
+        given: usize,
+    ) {
+        let owner = match call.kind() {
+            K::TryExpr => "?",
+            _ => callee,
+        };
+        let given = match given {
+            0 => "no proof or permission".to_owned(),
+            1 => "1 entry".to_owned(),
+            n => format!("{n} entries"),
+        };
+        self.report(
+            Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!("`{owner}` gives {given}, and this `let` names {names}"),
+                list.span(),
+                format!("`{owner}` gives {given}"),
+            )
+            .help("a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives"),
+        );
     }
 
     fn lower(&mut self, t: Node<'r>) -> Ty {
@@ -5866,6 +5921,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
             K::WhileExpr => self.while_expr(n, exp),
             K::ForExpr => self.for_expr(n, exp),
+            K::TryExpr => self.try_expr(n, exp),
+            K::TryBlockExpr => self.try_block(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => {
                 self.returned_borrow(n, exp, self.f.ret_mode)
             }
@@ -6466,7 +6523,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.exit_entries(n, gives, "`else` block");
                 t
             }
-            K::WithPerms | K::WitnessExpr | K::TryExpr => {
+            K::TryExpr => self.try_expr(n, None),
+            K::TryBlockExpr => self.try_block(n, None),
+            K::WithPerms | K::WitnessExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let was = std::mem::replace(
@@ -6492,10 +6551,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.record_input_indices(e, signature, &types);
                         }
                     }
-                    if n.kind() != K::TryExpr {
-                        return t;
-                    }
-                    self.absorb(t);
+                    return t;
                 }
                 self.unknown()
             }
@@ -6545,6 +6601,198 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.condition_links(n, *c, "the end of this `while let`");
         }
         self.loop_body(n, LoopKind::While, exp)
+    }
+
+    /// The `Output` and `Residual` of a carrier type under `std::ops::Try`
+    /// (`ops.try.trait`): `Err` where nothing more is to be said, as for a
+    /// missing library.
+    fn try_parts(&mut self, carrier: Ty) -> Result<Option<(Ty, Ty)>, ()> {
+        let carrier = self.zonk(carrier);
+        crate::queries::try_parts(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &self.f,
+            carrier,
+        )
+        .map_err(|_| ())
+    }
+
+    /// Whether nothing more is to be said of a type: not known here, or an
+    /// error already reported.
+    fn unsaid(&mut self, t: Ty) -> bool {
+        let t = self.shallow(t);
+        matches!(self.kind(t), Kind::Unknown | Kind::Error)
+    }
+
+    /// The call of `Try`'s member `name` at `carrier` that `key` makes,
+    /// kept for elaboration (`ops.try`, `ops.try.block`), and what it
+    /// returns.
+    fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) -> Option<Ty> {
+        if !self.cx.locals && self.named_call != Some(key.index()) {
+            return None;
+        }
+        let id = self.cx.reader.std().lang_item("try")?;
+        let tr = self.cx.sigs.traits.get(&id)?;
+        let &fid = tr
+            .methods
+            .iter()
+            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name)?;
+        self.calls.push((key.index(), fid, vec![carrier]));
+        let ret = self.cx.sigs.fns[fid.0 as usize].ret;
+        Some(self.tys.subst(ret, &[carrier]))
+    }
+
+    /// `e?`: the operand's output; its residual goes to the innermost try
+    /// block's carrier, or else to the function's result, which must take
+    /// the same residual (`ops.try`, `ops.try.residual`, `ops.try.control`).
+    fn try_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let Some(operand) = first_expr(n) else {
+            return self.unknown();
+        };
+        let t = self.check(operand, None);
+        self.absorb(t);
+        self.settle_numbers(t);
+        let t = self.zonk(t);
+        if self.unsaid(t) {
+            return self.unknown();
+        }
+        let Ok(parts) = self.try_parts(t) else {
+            return self.unknown();
+        };
+        let Some((out, res)) = parts else {
+            let shown = self.show(t);
+            self.report(
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!(
+                        "`{shown}` does not implement `std::ops::Try`, so `?` cannot take it apart"
+                    ),
+                    operand.span(),
+                    "not a carrier `?` takes apart",
+                )
+                .help("match on the value, or convert it to an `Option` or a `Result` first"),
+            );
+            return self.error_ty();
+        };
+        // what `branch` returns, `Branch<Output, Residual>`, kept by the
+        // `?` for elaboration
+        if let (Some(branch), Some(q)) = (self.try_call(n, "branch", t), n.child(K::Question)) {
+            self.exprs.push((q.index(), branch));
+        }
+        let (dest, inner) = match self.try_targets.last() {
+            Some(&d) => (d, true),
+            None => (self.sig.ret, false),
+        };
+        if !self.unsaid(dest) {
+            match self.try_parts(dest) {
+                Ok(None) => {
+                    let shown = self.show(dest);
+                    let to = if inner { "try block" } else { "function" };
+                    self.report(
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!(
+                                "`?` passes its failure to the enclosing {to}, whose `{shown}` does not implement `std::ops::Try`"
+                            ),
+                            n.span(),
+                            "the failure has nowhere to go",
+                        )
+                        .help("make the result an `Option` or a `Result`, or handle the failure with `match`"),
+                    );
+                }
+                Ok(Some((_, dest_res))) => {
+                    if self.unify(res, dest_res) {
+                        // kept by the `?`, the TryExpr keeping `branch`
+                        if let Some(q) = n.child(K::Question) {
+                            self.try_call(q, "from_residual", dest);
+                        }
+                    } else {
+                        let (got, want) = (self.show(res), self.show(dest_res));
+                        self.report(
+                            Diagnostic::new(
+                                codes::MISMATCH,
+                                format!(
+                                    "`?` passes on `{got}`, but the {} it goes to takes `{want}`",
+                                    if inner { "try block" } else { "function" }
+                                ),
+                                n.span(),
+                                format!("passes on `{got}`"),
+                            )
+                            .help("nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`"),
+                        );
+                    }
+                }
+                Err(()) => {}
+            }
+        }
+        self.expect(n, out, exp);
+        out
+    }
+
+    /// `try { body }`: of the carrier type expected of it, whose output
+    /// the body gives; its `?`s go to it (`ops.try.block`,
+    /// `ops.try.target`).
+    fn try_block(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let body = n.child(K::Block);
+        let carrier = exp.map(|e| e.ty).and_then(|e| {
+            let e = self.shallow(e);
+            (!matches!(self.kind(e), Kind::Var(_))).then_some(e)
+        });
+        let Some(carrier) = carrier else {
+            self.report(
+                Diagnostic::new(
+                    codes::TRY_CARRIER,
+                    "a try block needs to know what it builds",
+                    n.span(),
+                    "of a type nothing here says",
+                )
+                .help("annotate it, as in `let r: Option<u32> = try { .. };`"),
+            );
+            let error = self.error_ty();
+            self.try_body(body, error, None);
+            return error;
+        };
+        if self.unsaid(carrier) {
+            self.try_body(body, carrier, None);
+            return carrier;
+        }
+        match self.try_parts(carrier) {
+            Ok(Some((out, _))) => {
+                self.try_call(n, "from_output", carrier);
+                self.try_body(body, carrier, Some(out));
+            }
+            Ok(None) => {
+                let shown = self.show(carrier);
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("a try block builds a `{shown}`, which does not implement `std::ops::Try`"),
+                        n.span(),
+                        "not a carrier a try block builds",
+                    )
+                    .help("a try block builds an `Option`, a `Result` or another `std::ops::Try` type"),
+                );
+                let error = self.error_ty();
+                self.try_body(body, error, None);
+            }
+            Err(()) => {
+                let unknown = self.unknown();
+                self.try_body(body, unknown, None);
+            }
+        }
+        carrier
+    }
+
+    /// A try block's body, with the block as where its `?`s go, giving
+    /// `out` when known.
+    fn try_body(&mut self, body: Option<Node<'r>>, target: Ty, out: Option<Ty>) {
+        self.try_targets.push(target);
+        if let Some(b) = body {
+            let exp = out.map(|ty| Exp { ty, why: None });
+            self.check(b, exp.as_ref());
+        }
+        self.try_targets.pop();
     }
 
     /// `for` (`ops.for`).
@@ -6665,7 +6913,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .iter()
                 .map(|e| e.child(K::Ident).map(|l| l.text(declaration_text)))
                 .collect();
-            match self.entry_labels(list, &labels, "function") {
+            match self.entry_labels(list, &labels, "function", codes::WRONG_COUNT) {
                 Some(slots) => slots.into_iter().map(|s| s.and_then(first_expr)).collect(),
                 None => return,
             }
@@ -6764,7 +7012,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|c| c.kind() == K::ContractItem)
             .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
             .collect();
-        self.entry_labels(list, &labels, "loop")
+        self.entry_labels(list, &labels, "loop", codes::WRONG_COUNT)
     }
 
     /// The entries of `# {h: p, ..}` in the order of `labels`, the names of
@@ -6775,6 +7023,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         list: Node<'r>,
         labels: &[Option<&str>],
         owner: &str,
+        code: proverb_syntax::Code,
     ) -> Option<Vec<Option<Node<'r>>>> {
         use crate::items::ContractLabelError as E;
         match crate::items::contract_labels(list, self.text, labels) {
@@ -6782,7 +7031,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Err(err) => {
                 let d = match err {
                     E::Missing(entry) => Diagnostic::new(
-                        codes::WRONG_COUNT,
+                        code,
                         "an entry passed by name needs its name",
                         entry.span(),
                         "no name here",
@@ -6794,7 +7043,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let names: Vec<String> =
                             labels.iter().flatten().map(|l| format!("`{l}`")).collect();
                         Diagnostic::new(
-                            codes::WRONG_COUNT,
+                            code,
                             format!(
                                 "this {owner} gives no entry named `{}`",
                                 label.text(self.text)
@@ -6809,7 +7058,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         })
                     }
                     E::Repeated(label) => Diagnostic::new(
-                        codes::WRONG_COUNT,
+                        code,
                         format!("the entry `{}` is named twice", label.text(self.text)),
                         label.span(),
                         "named again here",
@@ -8592,8 +8841,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if self
             .contract_call
             .is_some_and(|(call, _)| call == n.index())
+            || self.named_call == Some(n.index())
         {
-            // `f(..) # (..)`: its contract arguments are checked against it
+            // `f(..) # (..)`: its contract arguments are checked against it,
+            // and the names of `let y # (..) = f(..)`
             self.calls.push((n.index(), fid, targs.clone()));
         }
         let ret = self.tys.subst(f.ret, &targs);

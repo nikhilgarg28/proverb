@@ -1,0 +1,25 @@
+//~ question: After `?`, is it proved that the operand was the success and not the failure?
+//~ spec: ops.try.fact, ops.try.standard
+
+fn option(input: Option<u32>) -> Option<u32> {
+    let before = model!(input);
+    let x = input?;
+    prove!(before === Some(x));
+    prove!(!(before === None));
+    Some(x)
+}
+
+fn result(input: Result<u32, bool>) -> Result<u32, bool> {
+    let before = model!(input);
+    let x = input?;
+    prove!(before === Ok(x));
+    prove!(!(before === Err(true)));
+    Ok(x)
+}
+
+fn none_stays_none(input: Option<u32>) -> (r: Option<u32>)
+    gives(@(input === None ==> r === None))
+{
+    let x = input?;
+    Some(x.wrapping_add(1u32))
+}

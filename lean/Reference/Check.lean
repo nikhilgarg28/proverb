@@ -82,6 +82,9 @@ structure BSt where
   value -/
   loops : List (Option Nat) := []
   broke : List Bool := []
+  /-- the carriers of the try blocks around, innermost first: where a `?`
+  goes (`ops.try.control`) -/
+  tryTargets : List Ty := []
   /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
   loopGives : List (Option Nat) := []
   /-- the tails `v # (p)` of loops' `else` blocks about to be checked, with
@@ -852,7 +855,7 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
       seen := true
   return out
 
-def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "Block"]
+def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "Block"]
 
 /-- The struct, enum or union a type is, with its arguments. -/
 def adtOf (t : Ty) : B (Option (Adt × List Ty)) := do
@@ -2099,9 +2102,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0211" n
       let _ ← expr parts[0]! none
       return .error
-  | "TryExpr" =>
-    let _ ← expr parts[0]! none
-    return .unknown
+  | "TryExpr" => tryExpr n exp
+  | "TryBlockExpr" => tryBlock n exp
   | "RangeExpr" =>
     -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
     match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
@@ -2617,6 +2619,7 @@ partial def letStmt (n : Nat) : B Bool := do
         if let (some named, some g) := (f.child b "NamedPerms", f.child e "Gives") then
           let _ ← loopLabels named g
       bindProofNames (f.child n "PermBinds")
+    else if let some b := f.child n "PermBinds" then outputNames b e
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then
     modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
@@ -2710,6 +2713,53 @@ partial def exitEntries (w : Nat) (gives : Option Nat) : B Unit := do
       | none => pure #[]
   for a in args do logical do let _ ← expr a (some .proof)
 
+/-- The name at token `t` is of a proof. -/
+partial def bindProof (t : Nat) : B Unit :=
+  modify fun s => { s with locals := s.locals.insert t { ty := .proof, mode := .val, mutable := false } }
+
+/-- The entries of a function's `gives` block. -/
+partial def givenEntries (s : FnSig) : B (Array Nat) := do
+  let df := (← read).w.files[s.file]!.src
+  return match df.child s.node "Gives" with
+    | some g => (df.nodes g).filter (df.kind · == "ContractItem")
+    | none => #[]
+
+/-- The entries `h: p` of `# {h: p, ..}` in the order of the `gives` of
+`s`, or none where a name is missing, unknown or repeated, which is
+reported as `code`. -/
+partial def entryLabels (code : String) (list : Nat) (s : FnSig) : B (Array (Option Nat)) := do
+  let f ← file
+  let df := (← read).w.files[s.file]!.src
+  let labels := (← givenEntries s).map fun e => (df.child e "Ident").map df.text
+  let mut slots : Array (Option Nat) := labels.map fun _ => none
+  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+    let some lb := f.child e "Ident" | report code e; return #[]
+    let some i := labels.findIdx? (· == some (f.text lb)) | report code lb; return #[]
+    if slots[i]!.isSome then report code lb; return #[]
+    slots := slots.set! i (some e)
+  return slots
+
+/-- `let y # (a, b) = f(x);`: a name for each entry the outermost operation
+on the right gives, and no more (`fn.contract.explicit`), one for a `?`
+(`ops.try.fact`). The name of a permission is left with no type. -/
+partial def outputNames (list : Nat) (init : Nat) : B Unit := do
+  let f ← file
+  let call := if f.kind init == "WithPerms" then (f.nodes init)[0]! else init
+  let some (m, s) := (← get).lastCall | return
+  if m != call then return
+  let df := (← read).w.files[s.file]!.src
+  let entries ← givenEntries s
+  let isName := fun c => ["Ident", "Underscore"].contains (f.kind c)
+  let names : Array (Option Nat) ← match f.child list "NamedPerms" with
+    | some named => pure ((← entryLabels "P0224" named s).map
+        fun e => e.bind fun e => ((f.children e).filter isName)[1]?)
+    | none => pure (((f.children list).filter isName).map some)
+  if names.size > entries.size then report "P0201" list
+  for (entry, name) in entries.zip names do
+    if let some name := name then
+      if s.retMode == .val && (proofAnnotation df entry).isSome && f.kind name == "Ident" then
+        bindProof name
+
 /-- `v # (p, ..)` or `v # {g: p}` returning `v`: one entry for each of the
 function's `gives`, in order or by name (`fn.contract.return`). A proof
 entry takes a proof; a permission entry takes the value passed. -/
@@ -2717,25 +2767,14 @@ partial def returnEntries (w : Nat) : B Unit := do
   let f ← file
   let s := (← read).sig
   let df := (← read).w.files[s.file]!.src
-  let entries := match df.child s.node "Gives" with
-    | some g => (df.nodes g).filter (df.kind · == "ContractItem")
-    | none => #[]
+  let entries ← givenEntries s
   let slots : Array (Option Nat) ← match f.child w "Args" with
     | some list =>
       let args := f.nodes list
       if args.size != entries.size then report "P0201" list
       pure (args.map some)
     | none => match f.child w "NamedPerms" with
-      | some l => do
-        let labels := entries.map fun e => (df.child e "Ident").map df.text
-        let mut slots : Array (Option Nat) := labels.map fun _ => none
-        let mut ok := true
-        for e in (f.nodes l).filter (f.kind · == "PermEntry") do
-          let some lb := f.child e "Ident" | report "P0201" e; ok := false; break
-          let some i := labels.findIdx? (· == some (f.text lb)) | report "P0201" lb; ok := false; break
-          if slots[i]!.isSome then report "P0201" lb; ok := false; break
-          slots := slots.set! i ((f.nodes e)[0]?)
-        pure (if ok then slots else #[])
+      | some l => pure ((← entryLabels "P0201" l s).map fun e => e.bind fun e => (f.nodes e)[0]?)
       | none => pure #[]
   for i in [:slots.size] do
     let some a := slots[i]! | continue
@@ -2768,7 +2807,7 @@ partial def bindProofNames (b : Option Nat) : B Unit := do
         (fun e => ((f.children e).filter (fun t => f.kind t == "Ident"))[1]?)
     | none => #[]
   for t in (f.children b).filter (fun t => f.kind t == "Ident") ++ named do
-    modify fun s => { s with locals := s.locals.insert t { ty := .proof, mode := .val, mutable := false } }
+    bindProof t
 
 /-- Select the declared standard trait before asking the ordinary evidence
 and normalization query for its associated value. -/
@@ -2823,6 +2862,90 @@ partial def recordNext (n : Nat) (item : Ty) : B Unit := do
   let some key := w.lang.get? "iterator" | return
   let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "next") | return
   if let .adt k _ := w.fns[i]!.ret then record inTok (.adt k [item])
+
+/-- The output and residual of a carrier type: its `Output` and `Residual`
+under the designated `std::ops::Try` (`ops.try.trait`); `none` where the
+type does not implement it. -/
+private partial def tryParts (carrier : Ty) : B (Except String (Option (Ty × Ty))) := do
+  let cx ← read
+  let some key := cx.w.lang.get? "try" | return .error "missing standard Try"
+  let carrier ← zonk carrier
+  let .ok (some out) := Queries.protocolMember cx.w (← scope) (← bounds) key "Output" carrier
+    | return .ok none
+  let .ok (some res) := Queries.protocolMember cx.w (← scope) (← bounds) key "Residual" carrier
+    | return .ok none
+  return .ok (some (out, res))
+
+/-- Whether nothing more is to be said of a type: not known here, or an
+error already reported. -/
+private partial def unsaid (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .unknown | .error => return true
+  | _ => return false
+
+/-- `e?`: the operand's output, its residual passed to the innermost try
+block's carrier or else the function's result, which must take the same
+residual (`ops.try`, `ops.try.residual`, `ops.try.control`). -/
+partial def tryExpr (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let operand := (f.nodes n)[0]!
+  let t ← expr operand none
+  settleNumbers t
+  let t ← zonk t
+  if ← unsaid t then return .unknown
+  let .ok parts ← tryParts t | return .unknown
+  let some (out, res) := parts | do
+    report "P0225" operand
+    return .error
+  -- what `branch` returns, `Branch<Output, Residual>`, kept by the `?`
+  let w := (← read).w
+  if let (some q, some key) := (f.child n "Question", w.lang.get? "try") then
+    if let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "branch") then
+      if let .adt k _ := w.fns[i]!.ret then record q (.adt k [out, res])
+      modify fun st => { st with lastCall := some (n, w.fns[i]!) }
+  let dest ← match (← get).tryTargets with
+    | d :: _ => pure d
+    | [] => pure (← read).sig.ret
+  unless ← unsaid dest do
+    match ← tryParts dest with
+    | .ok none => report "P0225" n
+    | .ok (some (_, destRes)) =>
+      unless ← unify res destRes do report "P0200" n
+    | .error _ => pure ()
+  expect n out exp
+  return out
+
+/-- `try { body }`: of the carrier type expected of it, whose output the
+body gives; its `?`s go to it (`ops.try.block`, `ops.try.target`). -/
+partial def tryBlock (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let body := (f.nodes n).find? (fun c => f.kind c == "Block")
+  let checkBody (target : Ty) (out : Option Ty) : B Unit := do
+    modify fun s => { s with tryTargets := target :: s.tryTargets }
+    if let some b := body then discard <| expr b out
+    modify fun s => { s with tryTargets := s.tryTargets.tail }
+  let carrier ← match exp with
+    | some e => do
+      let e ← zonk e
+      match ← shallow e with
+      | .var _ => pure none
+      | _ => pure (some e)
+    | none => pure none
+  let some carrier := carrier | do
+    report "P0287" n
+    checkBody .error none
+    return .error
+  if ← unsaid carrier then
+    checkBody carrier none
+    return carrier
+  match ← tryParts carrier with
+  | .ok (some (out, _)) =>
+    checkBody carrier (some out)
+  | .ok none =>
+    report "P0225" n
+    checkBody .error none
+  | .error _ => checkBody .unknown none
+  return carrier
 
 partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
@@ -5509,7 +5632,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0229", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

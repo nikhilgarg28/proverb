@@ -804,7 +804,7 @@ impl Gen {
                 });
                 format!("match {} {{ {} }}", g.cond(), arms.join(" "))
             }
-            11 => format!("loop {}", g.block()),
+            11 => format!("{} {}", g.one(&["loop", "try"]), g.block()),
             12 => format!("for {} in {} {}", g.pat(), g.cond(), g.block()),
             13 => format!(
                 "using{} {}{} {}",
