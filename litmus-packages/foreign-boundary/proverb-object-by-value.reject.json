@@ -1,0 +1,16 @@
+{
+  "question": "Is a Proverb struct without a C layout rejected as a parameter by value?",
+  "spec": [
+    "foreign.object"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Parser { depth: u32, seen: usize }\n\npub extern fn parser_seen(p: Parser) -> usize { p.seen }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Parser` crosses only behind a pointer"
+  }
+}

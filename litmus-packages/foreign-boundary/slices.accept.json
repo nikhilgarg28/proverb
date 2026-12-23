@@ -1,0 +1,12 @@
+{
+  "question": "May a defined extern function take slices, a text and a reference?",
+  "spec": [
+    "foreign.borrow"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn length(data: &[u8]) -> usize { data.len() }\npub extern fn clear_first(out: &mut [u8]) { if out.len() > 0 { out[0] = 0; } }\npub extern fn name_length(name: &str) -> usize { name.len() }\npub extern fn bump(x: &mut u32) { x = 1; }\n"
+  }
+}

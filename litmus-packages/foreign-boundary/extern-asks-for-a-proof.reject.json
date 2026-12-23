@@ -1,0 +1,17 @@
+{
+  "question": "Is a proof about a slice rejected in the `needs` of a defined extern function?",
+  "spec": [
+    "foreign.caller",
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn restart_at(s: &[u8], i: usize) -> u8 needs(@(i < s.len())) { s[i] }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "foreign code cannot give a proof"
+  }
+}

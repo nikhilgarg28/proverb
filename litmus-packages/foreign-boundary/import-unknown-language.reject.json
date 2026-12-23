@@ -1,0 +1,19 @@
+{
+  "question": "Is an `import` of a language that the compiler has no provider for rejected?",
+  "spec": [
+    "mod.import.language"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "import fortran \"blas.h\" {\n    trusted \"swaps two vectors\"\n    fn swap(n: i32) -> i32;\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no provider for `fortran`; this compiler has `c`"
+  }
+}

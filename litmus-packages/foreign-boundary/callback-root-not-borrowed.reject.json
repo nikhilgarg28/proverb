@@ -1,0 +1,20 @@
+{
+  "question": "Is an import rejected when a callback type lists a root that the import does not borrow?",
+  "spec": [
+    "foreign.roots.import"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/each.h": "#include <stddef.h>\n#include <stdint.h>\nvoid each(const uint32_t *items, size_t n, void (*f)(const uint32_t *));\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\nimport c \"each.h\" {\n    trusted \"calls f with each item\"\n    fn each(items: &[u32], f: extern fn(&u32) needs(&Abort));\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`each` may call `f`, so it borrows `&Abort` too"
+  }
+}

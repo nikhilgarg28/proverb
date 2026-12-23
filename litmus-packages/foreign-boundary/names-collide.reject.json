@@ -1,0 +1,16 @@
+{
+  "question": "Are two exported types with one name in C rejected?",
+  "spec": [
+    "foreign.names"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub mod json { pub struct Parser { depth: u32, pub seen: usize } }\npub mod toml { pub struct Parser { line: u32, pub seen: usize } }\n\npub extern fn json_seen(p: &json::Parser) -> usize { p.seen }\npub extern fn toml_seen(p: &toml::Parser) -> usize { p.seen }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "two types would be `struct Parser` in C"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a native library without a name for the linker rejected?",
+  "spec": [
+    "pkg.native.link"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[native.sqlite3]\nkind = \"static\"\n",
+    "app/src/lib.prvb": "pub fn one() -> u32 { 1 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "`native.sqlite3` has no `link`"
+  }
+}

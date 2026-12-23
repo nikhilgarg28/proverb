@@ -1,0 +1,15 @@
+{
+  "question": "May a slice of bytes be declared for a C pointer to void and its size?",
+  "spec": [
+    "foreign.borrow.header"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::ffi::c_int;\n\nimport c \"unistd.h\" {\n    trusted \"POSIX write(2): reads at most the bytes given; the count written, or -1\"\n    fn write(fd: c_int, buf: &[u8]) -> (r: isize) gives(@(r <= buf.len()));\n}\n\npub fn say(text: &[u8]) -> bool { write(1, &text) >= 0 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}

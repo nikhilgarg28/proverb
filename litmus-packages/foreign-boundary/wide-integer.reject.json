@@ -1,0 +1,16 @@
+{
+  "question": "Is a 128-bit integer parameter of a defined extern function rejected?",
+  "spec": [
+    "foreign.value"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern fn low(x: u128) -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`u128` cannot cross to foreign code"
+  }
+}

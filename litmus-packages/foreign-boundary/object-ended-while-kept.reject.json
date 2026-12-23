@@ -1,0 +1,20 @@
+{
+  "question": "Is it rejected that an object is ended before the one that keeps a pointer to it?",
+  "spec": [
+    "foreign.frame.kept"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/db.h": "struct db;\nstruct stmt;\n#include <stdbool.h>\nstruct db *db_open(void);\nstruct stmt *db_prepare(struct db *d);\nbool stmt_step(struct stmt *s);\nvoid stmt_end(struct stmt *s);\nvoid db_close(struct db *d);\n",
+    "app/src/lib.prvb": "use std::ffi::Own;\nuse std::perm::Fungible;\n\n#[derive(Phantom, !Discard)]\npub struct Connected<id: Nat> { }\n\nimpl<id: Nat> Fungible for Connected<id> {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }\n}\n\nimport c \"db.h\" {\n    pub struct db { id: Nat }\n    pub struct stmt { of: Nat }\n\n    trusted \"opens a database\"\n    fn db_open() -> (id: Nat, d: Own<db>, right: Connected<id>, is: @(d.value().id === id));\n    trusted \"the statement keeps a pointer to the database\"\n    fn db_prepare<id: Nat>(d: &mut db) -> (s: Own<stmt>)\n        needs(&mut Connected<id>, @(d.id === id))\n        gives(@(s.value().of === id), @(final!(d).id === d.id));\n    trusted \"changes the database that the statement was made for\"\n    fn stmt_step<id: Nat>(s: &mut stmt) -> bool\n        needs(&mut Connected<id>, @(s.of === id)) gives(@(final!(s).of === s.of));\n    trusted \"ends the statement\"\n    fn stmt_end<id: Nat>(s: Own<stmt>) needs(&mut Connected<id>, @(s.value().of === id));\n    trusted \"ends the database\"\n    fn db_close<id: Nat>(d: Own<db>) needs(right: Connected<id>, @(d.value().id === id));\n}\n\npub fn stale() {\n    let (id, mut d, mut right, is) = db_open();\n    let s = db_prepare<id>(&mut d.get_mut());\n    db_close<id>(d);\n    stmt_end<id>(s);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no local of type `Connected` is in scope"
+  }
+}

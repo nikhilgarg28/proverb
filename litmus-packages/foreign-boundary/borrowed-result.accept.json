@@ -1,0 +1,12 @@
+{
+  "question": "May a defined extern function return a borrow of what it was lent?",
+  "spec": [
+    "foreign.borrow.result"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub struct Table { first: u32, uses: u32 }\n\npub extern fn first_of(t: &Table) -> &u32 { t.first }\npub extern fn all_of(data: &[u8]) -> &[u8] { data }\n"
+  }
+}

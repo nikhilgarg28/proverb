@@ -1,0 +1,12 @@
+{
+  "question": "May an `Option` of an owning pointer be a parameter and a result?",
+  "spec": [
+    "foreign.own.cross"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\npub struct Parser { depth: u32, seen: usize }\n\npub extern fn parser_try() -> Option<Box<Parser>> { None }\npub extern fn parser_free(p: Option<Box<Parser>>) {\n    match p { Some(b) => { b.into_inner(); } None => { } }\n}\n"
+  }
+}

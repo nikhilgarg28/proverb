@@ -1,0 +1,16 @@
+{
+  "question": "May a type with no known size stand behind borrows and in `Ptr` and `Own`?",
+  "spec": [
+    "foreign.object.foreign"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/list.h": "#include <stddef.h>\n#include <stdint.h>\nstruct list;\nstruct list *list_new(void);\nvoid list_push(struct list *v, int32_t x);\nsize_t list_len(const struct list *v);\nconst int32_t *list_at(const struct list *v, size_t i);\nvoid list_sort(struct list *v);\nvoid list_free(struct list *v);\n",
+    "app/src/lib.prvb": "use std::ffi::Own;\n\nimport c \"list.h\" {\n    pub struct list { len: Nat }\n\n    trusted \"an empty list\"\n    fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));\n    trusted \"adds x at the end\"\n    fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));\n    trusted \"the number of items\"\n    fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));\n    trusted \"one item\"\n    fn list_at(v: &list, i: usize) -> (e: &i32) needs(@(i < v.len));\n    trusted \"sorts the items\"\n    fn list_sort(v: &mut list);\n    trusted \"ends the list\"\n    fn list_free(v: Own<list>);\n}\n\n#[derive(!Discard)]\npub struct Named { id: u32, items: Own<list> }\n\npub fn length(v: &list) -> usize { list_len(&v) }\npub fn address(p: Ptr<list>) -> Ptr<list> { p }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  }
+}
