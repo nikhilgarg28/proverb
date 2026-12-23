@@ -194,7 +194,7 @@ gen-impl/impl-cannot-change-contract.reject.prvb:27 P0200: reported
 gen-impl/impl-laws-bound-evidence-variant-2.reject.prvb:20 P0312: reported
 gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb:20 P0312: reported
 gen-impl/impl-model-distinct-parameters.reject.prvb:25 P0200: stopped: P0907 on line 25
-gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: not yet: a recursive logic fn
+gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: wrong: reports P0326
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:11 P0200: reported
 gen-impl/member-contract-matching-variant-3.reject.prvb:11 P0200: reported
@@ -308,9 +308,31 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: wrong: reports P0100
 logic-call-infer/written-form-only.reject.prvb:9 P0281: reported
+logic-decide/bare-decider-is-not-read.reject.prvb:17 P0312: reported
+logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
+logic-decide/branch-reads-its-proof.reject.prvb:14 P0312: reported
+logic-decide/classical-does-not-compute.reject.prvb:6 P0312: reported
+logic-decide/classical-in-a-decider.reject.prvb:7 P0325: reported
+logic-decide/classical-two-calls-away.reject.prvb:7 P0325: reported
+logic-decide/decider-of-itself.reject.prvb:10 P0326: reported
+logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: reported
+logic-decide/else-knows-the-negation.reject.prvb:8 P0312: reported
+logic-decide/enum-without-the-derive.reject.prvb:8 P0325: reported
+logic-decide/fn-with-needs.reject.prvb:9 P0312: reported
+logic-decide/generic-without-the-bound.reject.prvb:5 P0325: reported
+logic-decide/handwritten-is-closed.reject.prvb:26 P0312: reported
 logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
+logic-decide/opened-with-its-fn.reject.prvb:8 P0312: reported
+logic-decide/proof-needs-more-than-its-fn.reject.prvb:18 P0325: reported
+logic-decide/proof-of-something-else.reject.prvb:5 P0200: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
+logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
 logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
+logic-decide/tuples.reject.prvb:5 P0312: reported
+logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
+logic-decide/undecidable-body.reject.prvb:6 P0325: reported
+logic-decide/unmarked-fn.reject.prvb:7 P0325: reported
+logic-decide/wrong-decider.reject.prvb:13 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
@@ -372,6 +394,7 @@ logic-facts/implicit-call-proofs-scope-variant-2.reject.prvb:11 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-3.reject.prvb:11 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-5.reject.prvb:11 P0312: reported
 logic-facts/late-captures-shadowing-variant-2.reject.prvb:4 P0200: reported
+logic-facts/left-side-leaves-a-proof.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-10.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-11.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-14.reject.prvb:5 P0312: reported

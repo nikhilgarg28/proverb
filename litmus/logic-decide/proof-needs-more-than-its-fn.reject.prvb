@@ -1,0 +1,21 @@
+//~ question: Is `decide!` refused at a type that lacks a bound the decider's proof asks for?
+//~ spec: logic.decide.fn.proof
+use std::logical::{DecidableEq, List};
+
+#[decidable(only_ok)]
+logic fn only<T: Logical + Copy>(l: List<T>, x: T) -> Prop { l === List::Cons(x, List::Nil) }
+
+logic fn is_only<T: Copy + DecidableEq>(l: List<T>, x: T) -> bool {
+    decide!(l === List::Cons(x, List::Nil))
+}
+logic fn only_ok<T: Copy + DecidableEq>(l: List<T>, x: T) -> @(is_only(l, x) === true <==> only(l, x)) {
+    rewrite is_only(l, x) => unfold!(is_only(l, x));
+    rewrite only(l, x) => unfold!(only(l, x));
+    _
+}
+
+logic fn at_any<T: Logical + Copy>(l: List<T>, x: T) -> bool {
+    decide!(only(l, x)) //~ error[P0325]: `only` has no decider at these types
+}
+
+fn main() {}

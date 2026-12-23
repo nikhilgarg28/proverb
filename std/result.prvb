@@ -1,9 +1,10 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
 use std::ops::{abort, Branch, Try};
-use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::logical::{DecidableEq, Equiv, False, ModelOf, PartialEquiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
+#[derive(Model(derive(DecidableEq)))]
 pub enum Result<T: ?Discard, E: ?Discard> {
     Ok(T),
     Err(E),

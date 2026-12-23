@@ -1,10 +1,11 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
-use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::logical::{DecidableEq, Equiv, False, ModelOf, PartialEquiv};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 use std::ops::{Branch, Try};
 
 #[attr(Lang { item: "option" })]
+#[derive(Model(derive(DecidableEq)))]
 pub enum Option<T: ?Discard> {
     Some(T),
     None,

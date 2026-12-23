@@ -6,7 +6,7 @@
 // are lexicographic, deciding at the first component that differs.
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
-use std::logical::{PartialEquiv, Equiv};
+use std::logical::{DecidableEq, PartialEquiv, Equiv};
 use std::option::Option;
 
 impl PartialEquiv for () {
@@ -24,6 +24,19 @@ impl PartialEq for () {
 impl Equiv for () {}
 
 impl Eq for () {}
+
+impl DecidableEq for () {
+    logic fn same(a: Self, b: Self) -> bool {
+        true
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        _
+    }
+}
 
 impl PartialOrd for () {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
@@ -65,6 +78,20 @@ impl<A0: ?Discard + PartialEq> PartialEq for (A0,) {
 impl<A0: ?Discard + Equiv> Equiv for (A0,) {}
 
 impl<A0: ?Discard + Eq> Eq for (A0,) {}
+
+impl<A0: ?Discard + DecidableEq> DecidableEq for (A0,) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(a.0 === b.0)
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(forall |a0: A0, b0: A0| decide!(a0 === b0) === true <==> (a0,) === (b0,)) = _;
+        law(a.0, b.0)
+    }
+}
 
 impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
@@ -114,6 +141,23 @@ impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq> PartialEq for (A0, A1) 
 impl<A0: ?Discard + Equiv, A1: ?Discard + Equiv> Equiv for (A0, A1) {}
 
 impl<A0: ?Discard + Eq, A1: ?Discard + Eq> Eq for (A0, A1) {}
+
+impl<A0: ?Discard + DecidableEq, A1: ?Discard + DecidableEq> DecidableEq for (A0, A1) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(a.0 === b.0 && a.1 === b.1)
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |a0: A0, b0: A0, a1: A1, b1: A1|
+                decide!(a0 === b0 && a1 === b1) === true <==> (a0, a1) === (b0, b1)
+        ) = _;
+        law(a.0, b.0, a.1, b.1)
+    }
+}
 
 impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A1) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
@@ -177,6 +221,28 @@ impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq, A2: ?Discard + PartialE
 impl<A0: ?Discard + Equiv, A1: ?Discard + Equiv, A2: ?Discard + Equiv> Equiv for (A0, A1, A2) {}
 
 impl<A0: ?Discard + Eq, A1: ?Discard + Eq, A2: ?Discard + Eq> Eq for (A0, A1, A2) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2)
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2|
+                decide!(a0 === b0 && a1 === b1 && a2 === b2) === true
+                    <==> (a0, a1, a2) === (b0, b1, b2)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -262,6 +328,29 @@ impl<A0: ?Discard + Eq, A1: ?Discard + Eq, A2: ?Discard + Eq, A3: ?Discard + Eq>
     A2,
     A3,
 ) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3)
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2, a3: A3, b3: A3|
+                decide!(a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3) === true
+                    <==> (a0, a1, a2, a3) === (b0, b1, b2, b3)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -363,6 +452,30 @@ impl<
     A3: ?Discard + Eq,
     A4: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4)
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2, a3: A3, b3: A3, a4: A4, b4: A4|
+                decide!(a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4) === true
+                    <==> (a0, a1, a2, a3, a4) === (b0, b1, b2, b3, b4)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -477,6 +590,47 @@ impl<
     A4: ?Discard + Eq,
     A5: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+            |
+                decide!(a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5)
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5) === (b0, b1, b2, b3, b4, b5)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -606,6 +760,54 @@ impl<
     A5: ?Discard + Eq,
     A6: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6) === (b0, b1, b2, b3, b4, b5, b6)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -749,6 +951,59 @@ impl<
     A6: ?Discard + Eq,
     A7: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+    A7: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+                && a.7 === b.7
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+                a7: A7,
+                b7: A7,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                        && a7 === b7
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6, a7) === (b0, b1, b2, b3, b4, b5, b6, b7)
+        ) = _;
+        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6, a.7, b.7)
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -906,6 +1161,84 @@ impl<
     A7: ?Discard + Eq,
     A8: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+    A7: ?Discard + DecidableEq,
+    A8: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+                && a.7 === b.7
+                && a.8 === b.8
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+                a7: A7,
+                b7: A7,
+                a8: A8,
+                b8: A8,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                        && a7 === b7
+                        && a8 === b8
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8)
+                        === (b0, b1, b2, b3, b4, b5, b6, b7, b8)
+        ) = _;
+        law(
+            a.0,
+            b.0,
+            a.1,
+            b.1,
+            a.2,
+            b.2,
+            a.3,
+            b.3,
+            a.4,
+            b.4,
+            a.5,
+            b.5,
+            a.6,
+            b.6,
+            a.7,
+            b.7,
+            a.8,
+            b.8,
+        )
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -1078,6 +1411,91 @@ impl<
     A8: ?Discard + Eq,
     A9: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+    A7: ?Discard + DecidableEq,
+    A8: ?Discard + DecidableEq,
+    A9: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+                && a.7 === b.7
+                && a.8 === b.8
+                && a.9 === b.9
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+                a7: A7,
+                b7: A7,
+                a8: A8,
+                b8: A8,
+                a9: A9,
+                b9: A9,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                        && a7 === b7
+                        && a8 === b8
+                        && a9 === b9
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+                        === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9)
+        ) = _;
+        law(
+            a.0,
+            b.0,
+            a.1,
+            b.1,
+            a.2,
+            b.2,
+            a.3,
+            b.3,
+            a.4,
+            b.4,
+            a.5,
+            b.5,
+            a.6,
+            b.6,
+            a.7,
+            b.7,
+            a.8,
+            b.8,
+            a.9,
+            b.9,
+        )
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -1264,6 +1682,98 @@ impl<
     A9: ?Discard + Eq,
     A10: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+    A7: ?Discard + DecidableEq,
+    A8: ?Discard + DecidableEq,
+    A9: ?Discard + DecidableEq,
+    A10: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+                && a.7 === b.7
+                && a.8 === b.8
+                && a.9 === b.9
+                && a.10 === b.10
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+                a7: A7,
+                b7: A7,
+                a8: A8,
+                b8: A8,
+                a9: A9,
+                b9: A9,
+                a10: A10,
+                b10: A10,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                        && a7 === b7
+                        && a8 === b8
+                        && a9 === b9
+                        && a10 === b10
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+                        === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10)
+        ) = _;
+        law(
+            a.0,
+            b.0,
+            a.1,
+            b.1,
+            a.2,
+            b.2,
+            a.3,
+            b.3,
+            a.4,
+            b.4,
+            a.5,
+            b.5,
+            a.6,
+            b.6,
+            a.7,
+            b.7,
+            a.8,
+            b.8,
+            a.9,
+            b.9,
+            a.10,
+            b.10,
+        )
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,
@@ -1467,6 +1977,105 @@ impl<
     A10: ?Discard + Eq,
     A11: ?Discard + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {}
+
+impl<
+    A0: ?Discard + DecidableEq,
+    A1: ?Discard + DecidableEq,
+    A2: ?Discard + DecidableEq,
+    A3: ?Discard + DecidableEq,
+    A4: ?Discard + DecidableEq,
+    A5: ?Discard + DecidableEq,
+    A6: ?Discard + DecidableEq,
+    A7: ?Discard + DecidableEq,
+    A8: ?Discard + DecidableEq,
+    A9: ?Discard + DecidableEq,
+    A10: ?Discard + DecidableEq,
+    A11: ?Discard + DecidableEq,
+> DecidableEq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    logic fn same(a: Self, b: Self) -> bool {
+        decide!(
+            a.0 === b.0 && a.1 === b.1 && a.2 === b.2 && a.3 === b.3 && a.4 === b.4 && a.5 === b.5
+                && a.6 === b.6
+                && a.7 === b.7
+                && a.8 === b.8
+                && a.9 === b.9
+                && a.10 === b.10
+                && a.11 === b.11
+        )
+    }
+
+    logic fn decides(a: Self, b: Self) -> @(
+        <Self as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
+        let law: @(
+            forall |
+                a0: A0,
+                b0: A0,
+                a1: A1,
+                b1: A1,
+                a2: A2,
+                b2: A2,
+                a3: A3,
+                b3: A3,
+                a4: A4,
+                b4: A4,
+                a5: A5,
+                b5: A5,
+                a6: A6,
+                b6: A6,
+                a7: A7,
+                b7: A7,
+                a8: A8,
+                b8: A8,
+                a9: A9,
+                b9: A9,
+                a10: A10,
+                b10: A10,
+                a11: A11,
+                b11: A11,
+            |
+                decide!(
+                    a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4 && a5 === b5
+                        && a6 === b6
+                        && a7 === b7
+                        && a8 === b8
+                        && a9 === b9
+                        && a10 === b10
+                        && a11 === b11
+                )
+                    === true
+                    <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
+                        === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11)
+        ) = _;
+        law(
+            a.0,
+            b.0,
+            a.1,
+            b.1,
+            a.2,
+            b.2,
+            a.3,
+            b.3,
+            a.4,
+            b.4,
+            a.5,
+            b.5,
+            a.6,
+            b.6,
+            a.7,
+            b.7,
+            a.8,
+            b.8,
+            a.9,
+            b.9,
+            a.10,
+            b.10,
+            a.11,
+            b.11,
+        )
+    }
+}
 
 impl<
     A0: ?Discard + PartialOrd,

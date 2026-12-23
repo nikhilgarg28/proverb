@@ -47,6 +47,50 @@ impl Equiv for Int {}
 
 impl Equiv for bool {}
 
+// Sameness that evaluation decides: `decide!(a === b)` at a type other than
+// `Nat`, `Int` and `bool` is `T::same(a, b)` (logic.decide.forms).
+#[attr(Lang { item: "logic.decidable_eq" })]
+pub trait DecidableEq: Logical {
+    logic fn same(a: Self, b: Self) -> bool;
+
+    logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b);
+}
+
+impl DecidableEq for Nat {
+    logic fn same(a: Nat, b: Nat) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Nat, b: Nat) -> @(<Nat as DecidableEq>::same(a, b) === true <==> a === b) {
+        rewrite <Nat as DecidableEq>::same(a, b) => unfold!(<Nat as DecidableEq>::same(a, b));
+        _
+    }
+}
+
+impl DecidableEq for Int {
+    logic fn same(a: Int, b: Int) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Int, b: Int) -> @(<Int as DecidableEq>::same(a, b) === true <==> a === b) {
+        rewrite <Int as DecidableEq>::same(a, b) => unfold!(<Int as DecidableEq>::same(a, b));
+        _
+    }
+}
+
+impl DecidableEq for bool {
+    logic fn same(a: bool, b: bool) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: bool, b: bool) -> @(
+        <bool as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        rewrite <bool as DecidableEq>::same(a, b) => unfold!(<bool as DecidableEq>::same(a, b));
+        _
+    }
+}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
@@ -547,7 +591,7 @@ impl Complement for Int {
 // Core's. `len` and `get` are ordinary logic fns; proof search knows that
 // `len` agrees with Core's own length.
 #[attr(Lang { item: "list" })]
-#[derive(Logical)]
+#[derive(Logical, DecidableEq)]
 pub enum List<T> {
     Nil,
     Cons(T, List<T>),
