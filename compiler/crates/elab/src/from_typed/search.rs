@@ -1927,7 +1927,7 @@ fn solve_reporting(
         let laws = super::laws::Laws::of(st, l);
         if laws.concerns(&goal) {
             // the known facts only: the full search comes after
-            let known = facts(st, l);
+            let known = facts(k, st, l);
             let mut equal =
                 |eq: &c::TmTree| known.iter().find(|(_, t)| t == eq).map(|(p, _)| p.clone());
             if let Some(p) = laws.goal(&goal, &known, &mut equal) {
@@ -3429,7 +3429,7 @@ fn derive_reporting(
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(goal) {
-        let known = facts(st, l);
+        let known = facts(k, st, l);
         if let Some(p) = laws.goal(goal, &known, &mut |eq| derive_t(k, st, l, eq)) {
             return Some(p);
         }
