@@ -1,7 +1,8 @@
 # Facts between two loans of a whole array
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0106 (PR #475)
 - **Blocks:** `sort(&mut a[..])` followed by `binary_search(&a[..], ..)` on a local array
 - **Rules:** `types.slice`, `core.check.element`, `core.check.call.part`, `core.check.alias`
 
@@ -39,3 +40,9 @@ Review of that version found programs that check today and would be lost,
 since Core would have had two ways to write the whole of an array. The RFC
 now changes what a covering range contains and adds no form. The owner has
 not seen this version yet.
+
+### 2026-12-23, RFC 0106 accepted
+
+The owner chose option 1 at 15:17Z, after reading that a contract about
+`a[0..hi]` called with `hi` equal to the full length needs an extra proof
+step.

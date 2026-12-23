@@ -44,6 +44,7 @@ when it is out of date.
 | [Core names primitive results SSA-style](core-names-primitive-results.md) | 2026-12-11 04:3xZ | Core | D52 |
 | [A Corp's Shares are RFC 0080's `Share` at one reserved asset per Corp (`corp_asset<C>()`): `create` never lands there, `update` is replaced by a books-keeping `exchange`, Shares stay affine and books must survive a dropped part of a stake (`books_drop`)](corp-shares-at-reserved-asset.md) | 2026-12-18 20:38Z | `corp.trait` | D164 |
 | [Library Corps supply their own interpretation of machine memory and prove each access against it (expressiveness over a fixed base points-to)](corps-interpret-machine-memory.md) | 2026-12-16 10:33Z | `corp.trait` | D148 |
+| [A range written as the whole of an array has the array's own contents in Core, though a contract about `a[0..hi]` called with the full length then needs a proof step](covering-range-has-array-contents.md) | 2026-12-23 15:17Z | `core.check.element`, `core.check.call.part`, `core.check.alias` | — |
 | [Decision 1: `decide!(n === 0)` in a logical `if`](decide-in-logical-if.md) | 2026-12-15 19:05Z | ch05 | D86 |
 | [The generated decision index is committed and sorted by slug, so decisions added on two branches land at different places in it](decision-index-sorted-by-slug.md) | 2026-12-18 20:57Z | process (AGENTS.md rule 10) | — |
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |

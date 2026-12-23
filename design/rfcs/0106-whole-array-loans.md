@@ -1,6 +1,6 @@
 # RFC 0106: A range of the whole array has the array's contents
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/whole-array-loans.md
 - **Supersedes:** none
 
@@ -18,7 +18,9 @@ changes.
 It relies on an accepted decision: a slice's length is the same in every
 version of it (`types.slice`, `core.ctx.unsized`).
 
-Most of it was built as an experiment, in the Rust checker and elaboration
+The owner accepted it on 2026-12-23
+([record](../decisions/covering-range-has-array-contents.md)), with the one
+kind of program it stops accepting. Most of it was built as an experiment, in the Rust checker and elaboration
 only. The Lean model is not changed yet.
 
 ## Motivation
@@ -127,9 +129,8 @@ found in std.
 
 ## Rules
 
-The proposed sentences are in [13-core.md](../../spec/13-core.md), each
-marked with this RFC. `core.check.apart` does not change. Its examples show
-that covering ranges overlap as before.
+The new sentences are in [13-core.md](../../spec/13-core.md), in the rules
+the table below names.
 
 | Rule | Examples |
 |---|---|
