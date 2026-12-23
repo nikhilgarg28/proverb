@@ -20,6 +20,7 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
@@ -160,36 +161,59 @@ impl ProofSearch {
         }
     }
 
-    fn plans(&self) -> Option<&super::linear::Plans> {
+    pub(super) fn plans(&self) -> Option<&super::linear::Plans> {
         match self {
             Self::FactSearch => None,
             Self::WithPlans(plans) => Some(plans),
         }
     }
 
+    /// The proof of `a` for the hole `id`, which `hole` is with its
+    /// request.
     pub(super) fn solution(
         &self,
         id: u32,
+        hole: &c::TmTree,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Result<c::TmTree, Option<Why>> {
+        if super::holes::is_written(id) {
+            return written(id, k, st, l, a).ok_or(None);
+        }
+        if let c::TmTree::App { .. } = hole {
+            let proof = super::strategy::prove(self, k, st, l, hole, a)?;
+            return Ok(c::tree::tree(st, proof));
+        }
+        self.check(k, st, l, a).ok_or(None)
+    }
+
+    /// The strategy `check` (`logic.hole`): what fills a hole that asks for
+    /// no other.
+    pub(super) fn check(
+        &self,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::TmTree> {
-        if super::holes::is_written(id) {
-            return written(id, k, st, l, a);
-        }
-        let plans = self.plans();
-        match super::holes::procedure(id) {
-            Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
-            Some(proverb_typed::Procedure::Linear) => {
-                super::linear::prove_with(k, st, l, &prop_of(st, a)?, plans).ok()
-            }
-            None => solve_reporting(k, st, l, a, plans, &mut None).or_else(|| {
-                let goal = prop_of(st, a)?;
-                read_known_facts(k, st, l, &goal, plans)
-            }),
-        }
+        check(self.plans(), k, st, l, a, &mut None)
     }
+}
+
+fn check(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<c::TmTree> {
+    solve_reporting(k, st, l, a, plans, failure).or_else(|| {
+        let goal = prop_of(st, a)?;
+        read_known_facts(k, st, l, &goal, plans)
+    })
 }
 
 pub(super) const END_FACT: &str = "$end.";
@@ -273,8 +297,8 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
-/// The caller consumes an ID, so an explicit linear proof need never
-/// be expanded back to a tree after checking.
+/// The caller consumes an ID, so a comparison that is stored need never be
+/// expanded to a tree.
 fn solve_id(
     plans: Option<&super::linear::Plans>,
     id: u32,
@@ -283,30 +307,22 @@ fn solve_id(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Result<c::Tm, Option<super::linear::GaveUp>> {
-    // Written proofs also have no procedure, but must never fall through
-    // to automatic search for another proof of the same proposition.
+    // A written proof must never fall through to automatic search for
+    // another proof of the same proposition.
     if super::holes::is_written(id) {
         let proof = written(id, k, st, l, a).ok_or(None)?;
         return Ok(c::tree::id(st, &proof));
     }
-    if super::holes::procedure(id).is_none()
-        && let Some(p) = stored_comparison(k, st, l, a)
-    {
+    if let Some(p) = stored_comparison(k, st, l, a) {
         return Ok(p);
     }
     let mut failure = None;
-    let proof = match super::holes::procedure(id) {
-        Some(proverb_typed::Procedure::Linear) => {
-            let goal = prop_of(st, a).ok_or(None)?;
-            return super::linear::prove_id(k, st, l, &goal, plans).map_err(Some);
-        }
-        Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a).ok_or(None)?),
-        None => solve_reporting(k, st, l, a, plans, &mut failure).or_else(|| {
-            let goal = prop_of(st, a)?;
-            read_known_facts(k, st, l, &goal, plans)
-        }),
-    };
+    let proof = check(plans, k, st, l, a, &mut failure);
     proof.map(|p| c::tree::id(st, &p)).ok_or(failure)
+}
+
+fn note(why: &super::linear::GaveUp) -> Why {
+    Why::Note(why.reason().into())
 }
 
 impl c::check::Search for ProofSearch {
@@ -317,15 +333,7 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        solve_id(
-            self.plans(),
-            context.hole?,
-            context.kernel,
-            st,
-            &visible(l),
-            a,
-        )
-        .ok()
+        self.solve_or_why(context, st, l, a).ok()
     }
 
     fn solve_or_why(
@@ -334,15 +342,20 @@ impl c::check::Search for ProofSearch {
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
-    ) -> Result<c::Tm, Option<String>> {
+    ) -> Result<c::Tm, Option<Why>> {
         let Some(id) = context.hole else {
             return Err(None);
         };
         let kernel = context.kernel;
         let l = visible(l);
+        if let Some(request) = context.request {
+            let request = c::tree::tree(st, request);
+            let proof = super::strategy::prove(self, kernel, st, &l, &request, a);
+            return proof.map_err(Some);
+        }
         match solve_id(self.plans(), id, kernel, st, &l, a) {
             Ok(p) => return Ok(p),
-            Err(Some(why)) => return Err(Some(why.reason())),
+            Err(Some(why)) => return Err(Some(note(&why))),
             Err(None) if super::holes::is_written(id) => return Err(None),
             Err(None) => {}
         }
@@ -363,7 +376,7 @@ impl c::check::Search for ProofSearch {
         }
         match super::linear::prove(kernel, st, &l, &goal) {
             Ok(_) => Err(None),
-            Err(why) => Err(Some(why.reason())),
+            Err(why) => Err(Some(note(&why))),
         }
     }
 
@@ -374,34 +387,28 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         t: &c::Tm,
         a: &c::LogicalTy,
-    ) -> Option<Vec<(u32, c::Tm)>> {
+    ) -> Result<Vec<(u32, c::Tm)>, Option<Why>> {
         let t = c::tree::tree(st, *t);
         let l = visible(l);
         // The outermost proof hole has no preceding substitutions and
-        // no binders to cross. Keep the same use-site check as proofs().
-        if let c::TmTree::LetE { ty, value, body } = &t
-            && let c::TmTree::Hole { id } = **value
-            && matches!(**body, c::TmTree::Bound { i: 0 })
-            && matches!(
-                super::holes::procedure(id),
-                Some(proverb_typed::Procedure::Linear)
-            )
+        // no binders to cross. Keep the same use-site check as proofs(),
+        // and the proof an ID.
+        if let Some((id, ty, hole)) = super::holes::as_written(&t)
+            && matches!(hole, c::TmTree::App { .. })
             && ty.holes().is_empty()
         {
             let goal = prop(st, ty);
-            let proof = super::linear::prove_id(context.kernel, st, &l, ty, self.plans()).ok()?;
-            return context
-                .kernel
-                .has_type(st, &l, &proof, &goal)
-                .then_some(vec![(id, proof)]);
+            let proof = super::strategy::prove(self, context.kernel, st, &l, hole, &goal)?;
+            return match context.kernel.has_type(st, &l, &proof, &goal) {
+                true => Ok(vec![(id, proof)]),
+                false => Err(None),
+            };
         }
         let fills = complete_holes(self, context.kernel, st, &l, &t, a)?;
-        Some(
-            fills
-                .into_iter()
-                .map(|(i, f)| (i, c::tree::id(st, &f)))
-                .collect(),
-        )
+        Ok(fills
+            .into_iter()
+            .map(|(i, f)| (i, c::tree::id(st, &f)))
+            .collect())
     }
 
     fn stated(
@@ -451,12 +458,12 @@ fn complete_holes(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
     a: &c::LogicalTy,
-) -> Option<Vec<(u32, c::TmTree)>> {
+) -> Result<Vec<(u32, c::TmTree)>, Option<Why>> {
     let mut fills: Vec<(u32, c::TmTree)> = vec![];
     let want = prop_of(st, a);
     if let (c::TmTree::LetE { ty, value, body }, Some(want)) = (t, &want)
         && **body == (c::TmTree::Bound { i: 0 })
-        && !matches!(**value, c::TmTree::Hole { .. })
+        && value.hole().is_none()
     {
         let name = |id: u32| format!("?hole{id}");
         let metas: Vec<u32> = ty.holes().into_iter().map(|(i, _)| i).collect();
@@ -469,7 +476,7 @@ fn complete_holes(
             metas.iter().map(|i| (name(*i), None)).collect();
         super::logic::first_order_match(&pattern, want, &mut solved);
         for (i, (_, v)) in metas.iter().zip(solved) {
-            fills.push((*i, v?));
+            fills.push((*i, v.ok_or(None)?));
         }
     }
     proofs(search, k, st, l, t, 0, &mut fills)?;
@@ -483,6 +490,7 @@ fn complete_holes(
         .iter()
         .all(|(i, _)| fills.iter().any(|(j, _)| j == i))
         .then_some(fills)
+        .ok_or(None)
 }
 
 /// The proof holes of `t` written under binders (a premise of a
@@ -496,9 +504,12 @@ fn under_binders(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
     fills: &mut Vec<(u32, c::TmTree)>,
-) -> Option<()> {
-    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
-    proofs_at(t, &filled, fills)
+) -> Result<(), Option<Why>> {
+    let filled = super::holes::fill_with(search, k, st, l, t).map_err(|e| match e {
+        super::holes::Unfilled::Unproved(_, why) => why,
+        super::holes::Unfilled::Form => None,
+    })?;
+    proofs_at(t, &filled, fills).ok_or(None)
 }
 
 /// The proof `filled` has where `t` has each hole: the walk that filled
@@ -506,16 +517,11 @@ fn under_binders(
 /// `let`, under the same binders, so the proof is the hole's own.
 fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)>) -> Option<()> {
     use c::TmTree as T;
+    if let Some((id, _, _)) = super::holes::as_written(t) {
+        fills.push((id, filled.clone()));
+        return Some(());
+    }
     match (t, filled) {
-        (T::LetE { value, body, .. }, _)
-            if matches!(**value, T::Hole { .. }) && **body == (T::Bound { i: 0 }) =>
-        {
-            let T::Hole { id } = **value else {
-                return None;
-            };
-            fills.push((id, filled.clone()));
-            Some(())
-        }
         _ if t.holes().is_empty() => Some(()),
         (T::App { f, a }, T::App { f: g, a: b }) => {
             proofs_at(f, g, fills)?;
@@ -586,34 +592,28 @@ fn proofs(
     t: &c::TmTree,
     depth: u32,
     fills: &mut Vec<(u32, c::TmTree)>,
-) -> Option<()> {
-    match t {
-        c::TmTree::LetE { ty, value, body }
-            if matches!(**value, c::TmTree::Hole { .. })
-                && **body == (c::TmTree::Bound { i: 0 }) =>
-        {
-            let c::TmTree::Hole { id } = **value else {
-                return None;
-            };
-            // a hole under a binder is left for [`under_binders`]
-            if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
-                return Some(());
-            }
-            let goal = ty.fill(fills);
-            proofs(search, k, st, l, &goal, depth, fills)?;
-            let goal = goal.fill(fills);
-            if !goal.holes().is_empty() {
-                return None;
-            }
-            let goal = prop(st, &goal);
-            // what the search proposes is checked before it is taken
-            let p = search.solution(id, k, st, l, &goal)?;
-            if !has_type(k, st, l, &p, &goal) {
-                return None;
-            }
-            fills.push((id, p));
-            Some(())
+) -> Result<(), Option<Why>> {
+    if let Some((id, ty, hole)) = super::holes::as_written(t) {
+        // a hole under a binder is left for [`under_binders`]
+        if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
+            return Ok(());
         }
+        let goal = ty.fill(fills);
+        proofs(search, k, st, l, &goal, depth, fills)?;
+        let goal = goal.fill(fills);
+        if !goal.holes().is_empty() {
+            return Err(None);
+        }
+        let goal = prop(st, &goal);
+        // what the search proposes is checked before it is taken
+        let p = search.solution(id, hole, k, st, l, &goal)?;
+        if !has_type(k, st, l, &p, &goal) {
+            return Err(None);
+        }
+        fills.push((id, p));
+        return Ok(());
+    }
+    match t {
         c::TmTree::App { f, a } => {
             proofs(search, k, st, l, f, depth, fills)?;
             proofs(search, k, st, l, a, depth, fills)
@@ -627,7 +627,7 @@ fn proofs(
             proofs(search, k, st, l, domain, depth, fills)?;
             proofs(search, k, st, l, body, depth + 1, fills)
         }
-        _ => Some(()),
+        _ => Ok(()),
     }
 }
 
@@ -6080,27 +6080,21 @@ mod comparison_tests {
 
     #[test]
     fn failed_arithmetic_reports_only_the_requested_goal() {
-        use super::super::{holes::request, linear::GaveUp};
-        use proverb_typed::Procedure;
+        use super::super::linear::GaveUp;
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let nat = prop(st, &konst("Nat"));
         let l = vec![("x".into(), nat.clone()), ("y".into(), nat)];
         let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let goal = prop(st, &le);
-        for procedure in [None, Some(Procedure::Linear)] {
-            assert_eq!(
-                solve_id(None, request(1, procedure), &k, st, &l, &goal),
-                Err(Some(GaveUp::NotImplied))
-            );
-        }
+        assert_eq!(
+            solve_id(None, 1, &k, st, &l, &goal),
+            Err(Some(GaveUp::NotImplied))
+        );
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
-        assert_eq!(
-            solve_id(None, request(2, None), &k, st, &l, &both),
-            Err(None)
-        );
+        assert_eq!(solve_id(None, 2, &k, st, &l, &both), Err(None));
     }
 
     #[test]

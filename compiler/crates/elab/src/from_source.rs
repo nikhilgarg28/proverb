@@ -506,10 +506,12 @@ mod tests {
                 origin.rejected_proof().expect("a rejected proof result").0
             };
             assert_eq!(diagnostic.code, 312);
-            assert_eq!(
-                diagnostic.message.render("goal").contains("by compute"),
-                blame
-            );
+            let left = match &diagnostic.message {
+                SourceMessage::Unfound(e) => Some(e.label.as_str()),
+                _ => None,
+            };
+            let expected = blame.then_some("`compute` could not prove `2 === 3`");
+            assert_eq!(left, expected);
         }
     }
 

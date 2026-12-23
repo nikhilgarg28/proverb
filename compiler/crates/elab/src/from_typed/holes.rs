@@ -8,40 +8,24 @@
 
 use super::search;
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::Why;
 use proverb_store::terms::Store;
 
-// The IDs belong to elaboration. Keep procedure choice in the identity
-// of a pending proof so a change to `by` also invalidates retained fills.
-// The checker treats IDs solely as keys and checks every returned term.
-// Current values and ordinary holes use the first range.
+// The IDs belong to elaboration. The checker treats them solely as keys
+// and checks every returned term. Current values and ordinary holes use
+// the first range. A hole that a strategy fills is applied to its request
+// (`super::strategy::request`).
 pub(super) const LIMIT: u32 = 1 << 30;
-pub(super) fn request(id: u32, procedure: Option<proverb_typed::Procedure>) -> u32 {
-    use proverb_typed::Procedure::*;
-    id | match procedure {
-        None => 0,
-        Some(Compute) => LIMIT,
-        Some(Linear) => 2 * LIMIT,
-    }
-}
 
 /// A written proof met along the rewrites in force (`logic.rewrite.compare`):
 /// its hole is filled from that proof alone, which a marker fact names
 /// ([`super::search::WRITTEN_FACT`]).
 pub(super) fn written_proof(id: u32) -> u32 {
-    id | (3 * LIMIT)
+    id | LIMIT
 }
 
 pub(super) fn is_written(id: u32) -> bool {
-    id / LIMIT == 3
-}
-
-pub(super) fn procedure(id: u32) -> Option<proverb_typed::Procedure> {
-    use proverb_typed::Procedure::*;
-    match id / LIMIT {
-        1 => Some(Compute),
-        2 => Some(Linear),
-        _ => None,
-    }
+    id >= LIMIT
 }
 
 /// A hole of a logic fn's body: its id and the node that leaves it.
@@ -53,12 +37,34 @@ pub struct Hole {
     pub callee: String,
 }
 
-/// `let h : goal := ?id in h`, the form of a hole whose type is `goal`.
-pub(super) fn written(goal: c::TmTree, id: u32) -> c::TmTree {
+/// `let h : goal := hole in h`, the form of a hole whose type is `goal`.
+pub(super) fn written(goal: c::TmTree, hole: c::TmTree) -> c::TmTree {
     c::TmTree::LetE {
         ty: Box::new(goal),
-        value: Box::new(c::TmTree::Hole { id }),
+        value: Box::new(hole),
         body: Box::new(c::TmTree::Bound { i: 0 }),
+    }
+}
+
+/// `t` as [`written`] writes it: the hole's id, its goal, and the hole with
+/// its request.
+pub(super) fn as_written(t: &c::TmTree) -> Option<(u32, &c::TmTree, &c::TmTree)> {
+    match t {
+        c::TmTree::LetE { ty, value, body } if **body == (c::TmTree::Bound { i: 0 }) => {
+            Some((value.hole()?, ty, value))
+        }
+        _ => None,
+    }
+}
+
+/// `hole` under the id `id`, with the same request.
+pub(super) fn renumbered(hole: &c::TmTree, id: u32) -> c::TmTree {
+    match hole {
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: Box::new(renumbered(f, id)),
+            a: a.clone(),
+        },
+        _ => c::TmTree::Hole { id },
     }
 }
 
@@ -233,8 +239,8 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it: the hole's id.
-    Unproved(u32),
+    /// No proof of it is found: the hole's id, and why.
+    Unproved(u32, Option<Why>),
     /// The walk meets a form it does not look under.
     Form,
 }
@@ -293,17 +299,13 @@ struct Walk<'a, 'p> {
 impl Walk<'_, '_> {
     fn term(&mut self, t: &c::TmTree) -> Result<c::TmTree, Unfilled> {
         let go = |w: &mut Self, t: &c::TmTree| w.term(t).map(Box::new);
+        if let Some((id, goal, hole)) = as_written(t) {
+            let goal = self.term(goal)?;
+            return self
+                .solve(id, hole, goal)
+                .map_err(|why| Unfilled::Unproved(id, why));
+        }
         Ok(match t {
-            c::TmTree::LetE { ty, value, body }
-                if matches!(**value, c::TmTree::Hole { .. })
-                    && matches!(**body, c::TmTree::Bound { i: 0 }) =>
-            {
-                let c::TmTree::Hole { id } = **value else {
-                    unreachable!()
-                };
-                let goal = self.term(ty)?;
-                return self.solve(id, goal).ok_or(Unfilled::Unproved(id));
-            }
             c::TmTree::Lam { domain, body } => {
                 let domain = self.term(domain)?;
                 let body = self.under(&domain, body)?;
@@ -377,7 +379,12 @@ impl Walk<'_, '_> {
     /// `m`, and `a = q * m + r`) as it does in a body
     /// ([`super::logic::quotients`]): they join the context the search
     /// reads, each bound by a `let` around the proof found.
-    fn solve(&mut self, id: u32, goal: c::TmTree) -> Option<c::TmTree> {
+    fn solve(
+        &mut self,
+        id: u32,
+        hole: &c::TmTree,
+        goal: c::TmTree,
+    ) -> Result<c::TmTree, Option<Why>> {
         let mut pairs = vec![];
         for t in &self.open {
             for q in super::logic::quotients(t) {
@@ -399,8 +406,10 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let proof = self.search.solution(id, self.k, self.st, &l, &goal)?;
-        super::binding::lets(proof, facts)
+        let proof = self
+            .search
+            .solution(id, hole, self.k, self.st, &l, &goal)?;
+        super::binding::lets(proof, facts).ok_or(None)
     }
 
     fn all(&mut self, ts: &[c::TmTree]) -> Result<Vec<c::TmTree>, Unfilled> {

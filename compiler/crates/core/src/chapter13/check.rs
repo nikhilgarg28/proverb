@@ -29,7 +29,7 @@ use super::{
 use crate::proof_kernel::CheckedLogicEnv;
 
 use super::error::{Cause, FieldIndex};
-pub use super::error::{CoreError, Rule};
+pub use super::error::{CoreError, Rule, Why};
 use super::functions::{Body, Functions, Slot};
 
 /// A rejection, with the rule that rejects.
@@ -419,21 +419,21 @@ pub trait Search: Sync {
         a: &LogicalTy,
     ) -> Option<Tm>;
 
-    /// `solve`, or why it found nothing, in the program's words, when the
-    /// search can say (`logic.hole.linear.fail`). The reason is for the
-    /// diagnostic only: it changes no verdict.
+    /// `solve`, or why it found nothing, when the search can say
+    /// (`logic.hole.linear.fail`). The reason is for the diagnostic only:
+    /// it changes no verdict.
     fn solve_or_why(
         &self,
         context: SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, LogicalTy)],
         a: &LogicalTy,
-    ) -> Result<Tm, Option<String>> {
+    ) -> Result<Tm, Option<Why>> {
         self.solve(context, st, l, a).ok_or(None)
     }
 
     /// A term for each hole of `t`, a term with holes in it written where
-    /// a term of type `a` is wanted (`elab.hole`).
+    /// a term of type `a` is wanted (`elab.hole`), or why there is none.
     fn complete(
         &self,
         _context: SearchContext<'_, '_>,
@@ -441,8 +441,8 @@ pub trait Search: Sync {
         _l: &[(String, LogicalTy)],
         _t: &Tm,
         _a: &LogicalTy,
-    ) -> Option<Vec<(u32, Tm)>> {
-        None
+    ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
+        Err(None)
     }
 
     /// The proposition of a `let` that elaboration leaves a hole for, and
@@ -634,15 +634,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
-            let found = self
-                .search
-                .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
-            let Some(fs) = found else {
-                fail!(
-                    Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+            let found = match self.search {
+                Some(f) => f.complete(context, self.st, &s.logic, &t, a),
+                None => Err(None),
             };
+            let fs = found.map_err(|why| CoreError {
+                why,
+                ..CoreError::new(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs",
+                )
+            })?;
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
         };
@@ -665,7 +667,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "no fact in scope proves what the hole needs",
                 )
                 .because(Cause::Hole(id));
-                e.why = why.map(Box::new);
+                e.why = why;
                 return Err(e);
             }
         };

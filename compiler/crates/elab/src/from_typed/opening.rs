@@ -13,11 +13,69 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 
+use super::Env;
 use super::holes::{instantiate, unshift};
-use super::{Env, LogicalAdt};
 
 /// How many head reductions an opening takes at most.
 const STEPS: usize = 64;
+
+/// What a `match` reads of a logical struct or enum.
+pub(super) struct Constructors {
+    /// How many parameters the type has.
+    pub params: usize,
+    /// Each constructor and which of its fields are of the type itself.
+    pub each: Vec<(String, Vec<bool>)>,
+}
+
+impl Constructors {
+    /// Those of `ty`, a struct or enum of the program or the model of one.
+    fn of(env: &Env, ty: &str) -> Option<Constructors> {
+        let mut adts = env.logical_adts.values().chain(env.models.values());
+        let a = adts.find(|a| a.name == ty)?;
+        let recursive = |t: &c::TmTree| spine(t).is_some_and(|(h, _, _)| h == ty);
+        let each = a.ctors.iter().map(|(ctor, fields)| {
+            let fields = fields.iter().map(|(_, t)| recursive(t)).collect();
+            (format!("{ty}.{ctor}"), fields)
+        });
+        Some(Constructors {
+            params: a.params.len(),
+            each: each.collect(),
+        })
+    }
+
+    /// Those of an inductive type of the kernel.
+    pub fn of_inductive(ty: &proverb_core::proof_kernel::Inductive) -> Constructors {
+        use proverb_core::proof_kernel::Term;
+        fn recursive(mut t: &Term, ty: &str) -> bool {
+            while let Term::App { r#fn, .. } = t {
+                t = r#fn;
+            }
+            matches!(t, Term::Constant { name, .. } if name == ty)
+        }
+        let each = ty.ctors.iter().map(|ctor| {
+            let (mut t, mut fields) = (&ctor.r#type, vec![]);
+            while let Term::Pi { domain, body } = t {
+                fields.push(recursive(domain, &ty.name));
+                t = body;
+            }
+            (
+                ctor.name.clone(),
+                fields.split_off((ty.params as usize).min(fields.len())),
+            )
+        });
+        Constructors {
+            params: ty.params as usize,
+            each: each.collect(),
+        }
+    }
+}
+
+/// A call opened by one layer.
+pub(super) struct Layer {
+    pub body: c::TmTree,
+    /// Whether a `match` at its head took an arm.
+    pub taken: bool,
+}
 
 /// `value` (a definition `fun xs => body`) applied to `spine`, reduced at
 /// its head, with each instance of `body` in a taken arm written as `f`
@@ -28,6 +86,16 @@ pub(super) fn one_layer(
     value: &c::TmTree,
     spine: Vec<c::TmTree>,
 ) -> c::TmTree {
+    layer(&mut |ty| Constructors::of(env, ty), f, value, spine).body
+}
+
+/// [`one_layer`] where `constructors` gives those of a type.
+pub(super) fn layer(
+    constructors: &mut dyn FnMut(&str) -> Option<Constructors>,
+    f: &c::TmTree,
+    value: &c::TmTree,
+    spine: Vec<c::TmTree>,
+) -> Layer {
     let mut t = apps(value.clone(), spine);
     let mut taken = false;
     for _ in 0..STEPS {
@@ -36,7 +104,7 @@ pub(super) fn one_layer(
             t = instantiate(body, value);
             continue;
         }
-        match iota(env, &t) {
+        match iota(constructors, &t) {
             Some(u) => {
                 t = u;
                 taken = true;
@@ -44,11 +112,11 @@ pub(super) fn one_layer(
             None => break,
         }
     }
-    if !taken {
-        return t;
+    if taken {
+        let (arity, body) = binders(value);
+        t = fold(&t, f, body, arity);
     }
-    let (arity, body) = binders(value);
-    fold(&t, f, body, arity)
+    Layer { body: t, taken }
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
@@ -85,29 +153,21 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     }
 }
 
-/// The logical struct or enum (or model) whose inductive type is `name`.
-fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
-    env.logical_adts
-        .values()
-        .chain(env.models.values())
-        .find(|a| a.name == name)
-}
-
 /// Iota at the head of `t`: `T.rec ps motive minors (C ps fields) extra`
 /// is the arm of `C` at the fields and the recursor at each recursive
 /// field, then `extra`. `None` unless the major premise is a constructor
 /// value of a type whose recursive fields are the type itself.
-fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
+pub(super) fn iota(
+    constructors: &mut dyn FnMut(&str) -> Option<Constructors>,
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
     let (name, levels, args) = spine(t)?;
-    let a = adt(env, name.strip_suffix(".rec")?)?;
-    let (n, m) = (a.params.len(), a.ctors.len());
+    let a = constructors(name.strip_suffix(".rec")?)?;
+    let (n, m) = (a.params, a.each.len());
     let major = n + 1 + m;
     let (ctor, _, values) = spine(args.get(major)?)?;
-    let j = a
-        .ctors
-        .iter()
-        .position(|(c, _)| ctor == format!("{}.{c}", a.name))?;
-    let fields = &a.ctors[j].1;
+    let j = a.each.iter().position(|(c, _)| ctor == c)?;
+    let fields = &a.each[j].1;
     if values.len() != n + fields.len() {
         return None;
     }
@@ -122,8 +182,8 @@ fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
         args[n + 1 + j].clone(),
         values[n..].iter().map(|x| (*x).clone()),
     );
-    for ((_, ty), v) in fields.iter().zip(&values[n..]) {
-        if spine(ty).is_some_and(|(h, _, _)| h == a.name) {
+    for (recursive, v) in fields.iter().zip(&values[n..]) {
+        if *recursive {
             out = apps(out, [apps(rec.clone(), [(*v).clone()])]);
         }
     }
@@ -220,10 +280,22 @@ fn matches(
                 && matches(b, y, arity, e, found)
                 && matches(c, z, arity, e + 1, found)
         }
+        // what an `if` in the body knows in each branch
+        (c::TmTree::IsBool { t: a, value: v }, c::TmTree::IsBool { t: b, value: w }) => {
+            v == w && matches(a, b, arity, e, found)
+        }
         (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
         _ => p == t && unshift(p, e + arity).as_ref() == Some(p),
     }
+}
+
+/// A logic fn as the kernel has it. The level is that of its type.
+#[derive(Clone, Copy)]
+pub(super) struct Defined<'a> {
+    pub ty: &'a c::TmTree,
+    pub value: &'a c::TmTree,
+    pub level: u32,
 }
 
 /// The kernel equation for a structural definition relates the whole
@@ -232,7 +304,7 @@ fn matches(
 /// calls in the exposed arm stay closed. This proof never enters search
 /// as a general equation about f.
 pub(super) fn recursive_equation(
-    def: &super::LogicDef,
+    def: Defined<'_>,
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,

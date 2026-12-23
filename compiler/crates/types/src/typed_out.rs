@@ -229,6 +229,7 @@ pub struct SignatureEnd {
     pub tys: usize,
     pub terms: usize,
     pub locals: usize,
+    pub strategies: usize,
 }
 
 fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
@@ -1569,6 +1570,8 @@ impl<'a> Emit<'a> {
             tys: self.tys.len(),
             terms: self.terms.len(),
             locals: self.locals.len(),
+            // those of the body stand after it in the source
+            strategies: self.strategies.len(),
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             // in a run-time body, a value's proof parts take their

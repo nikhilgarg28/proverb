@@ -78,6 +78,11 @@ pub(super) struct Scope<'s> {
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
     proof_sites: Vec<(t::NodeId, c::TmTree)>,
+    /// The holes that a strategy fills, and where it is written.
+    pub(super) strategies: Vec<(u32, t::NodeId)>,
+    /// What each name of the strategy being lowered gives, by its number
+    /// (`super::strategy::name`).
+    given: Vec<c::TmTree>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -375,6 +380,8 @@ impl<'s> Scope<'s> {
             next_id: None,
             holes: None,
             proof_sites: vec![],
+            strategies: vec![],
+            given: vec![],
             interface: None,
             goal: None,
             goal_is_type: false,
@@ -395,6 +402,11 @@ impl<'s> Scope<'s> {
             next_id: Some(next_id),
             ..Scope::new(logical, &[], names)
         }
+    }
+
+    /// The next free number, and the holes that strategies fill.
+    pub fn numbered(self) -> (Option<u32>, Vec<(u32, t::NodeId)>) {
+        (self.next_id, self.strategies)
     }
 
     /// The binder of local `x` where a term stands.
@@ -3177,23 +3189,6 @@ impl Types<'_> {
                 }
                 Ok(check)
             }
-            K::ByProcedure(t::Procedure::Linear, p) => {
-                let goal = self.written_goal(p, s)?;
-                self.proof_request(e.node, goal, "", Some(t::Procedure::Linear), s)
-            }
-            K::ByProcedure(t::Procedure::Compute, p) => {
-                let goal = self.written_goal(p, s)?;
-                let Some(proof) = super::search::by_compute(&goal) else {
-                    return Err(super::Unsupported {
-                        node: p.node,
-                        file: None,
-                        construct: "a proof by compute".into(),
-                        diagnostic: Some(super::SourceError::cannot_compute(self.d.file)),
-                        internal: false,
-                    });
-                };
-                Ok(proof)
-            }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
@@ -3222,8 +3217,9 @@ impl Types<'_> {
                     return unsupported(e.node, "a proof left to find here");
                 };
                 s.next_id = Some(id + 1);
-                Ok(c::TmTree::Hole { id })
+                self.hole_at(id, e.node, s)
             }
+            K::Names(names) => self.strategy_names(e, names, s),
             K::Hole => {
                 let goal = self.entry_type(e.node, e.ty, s)?;
                 self.hole(e.node, goal, "", s)
@@ -3592,20 +3588,11 @@ impl Types<'_> {
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
     fn hole(&self, node: t::NodeId, goal: c::TmTree, callee: &str, s: &mut Scope) -> R<c::TmTree> {
-        if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
+        if self.d.strategy(node).is_none()
+            && let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal))
+        {
             return Ok(proof);
         }
-        self.proof_request(node, goal, callee, None, s)
-    }
-
-    fn proof_request(
-        &self,
-        node: t::NodeId,
-        goal: c::TmTree,
-        callee: &str,
-        procedure: Option<t::Procedure>,
-        s: &mut Scope,
-    ) -> R<c::TmTree> {
         let Some(holes) = &mut s.holes else {
             // In a run-time body, a proof is a hole the checker's fill
             // pass gives the search, with the term it stands in; one under
@@ -3633,21 +3620,108 @@ impl Types<'_> {
                 });
             }
             s.next_id = Some(id + 1);
-            return Ok(super::holes::written(
-                goal,
-                super::holes::request(id, procedure),
-            ));
+            let hole = self.hole_at(id, node, s)?;
+            return Ok(super::holes::written(goal, hole));
         };
         if holes.len() >= super::holes::LIMIT as usize {
             return unsupported(node, "too many proof slots in one declaration");
         }
-        let id = super::holes::request(holes.len() as u32, procedure);
+        let id = holes.len() as u32;
         holes.push(super::holes::Hole {
             id,
             node,
             callee: callee.to_string(),
         });
-        Ok(super::holes::written(goal, id))
+        let hole = self.hole_at(id, node, s)?;
+        Ok(super::holes::written(goal, hole))
+    }
+
+    /// The hole `id`, left at `node`, with what the strategy written there
+    /// reads (`logic.prove.strategy`).
+    pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
+        use super::strategy::{COMPUTE, LINEAR, request};
+        let strategy = match self.d.strategy(node) {
+            None => return Ok(c::TmTree::Hole { id }),
+            Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
+            Some(t::Strategy::Linear) => t_::c(LINEAR, &[]),
+            Some(t::Strategy::Run(e)) => {
+                // its body is no part of what is proved here
+                let goal = s.goal.take();
+                let outer = std::mem::take(&mut s.given);
+                let strategy = self.term(e, s);
+                let given = std::mem::replace(&mut s.given, outer);
+                s.goal = goal;
+                s.strategies.push((id, node));
+                return Ok(request(id, strategy?, self.named_binders(s), given));
+            }
+        };
+        s.strategies.push((id, node));
+        Ok(request(id, strategy, self.named_binders(s), vec![]))
+    }
+
+    /// The binders in scope and what the program calls them.
+    fn named_binders(&self, s: &Scope) -> Vec<(String, c::TmTree)> {
+        let binders = s.binders.iter().rev().enumerate();
+        binders
+            .filter_map(|(i, x)| {
+                let name = s.names.get((*x)?.0 as usize)?;
+                Some((name.clone(), c::TmTree::Bound { i: i as u32 }))
+            })
+            .collect()
+    }
+
+    /// `names!(f, ..)` (`logic.strategy.names`): the numbers of what the
+    /// strategy around it is given, a definition with how the kernel opens a
+    /// call of it.
+    fn strategy_names(
+        &self,
+        e: &t::Expr,
+        names: &[t::StrategyName],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        use super::strategy::{Opens, name};
+        let (_, _, args) = self.adt_at(e.node, e.ty)?;
+        let [c::TmTree::Const { name: of, .. }] = args.as_slice() else {
+            return unsupported(e.node, "a list of names of this type");
+        };
+        let of = t_::c(&format!("{of}.mk"), &[]);
+        let mut list = self.construct(e, "Nil", vec![])?;
+        let first = s.given.len();
+        for f in names {
+            let path = self.d.path_of(f.path);
+            if f.lemma {
+                s.given.push(name(path, None));
+                continue;
+            }
+            let Some(def) = self.definition(path) else {
+                return unsupported(e.node, "a logic fn here whose definition does not lower");
+            };
+            if def.elided {
+                return unsupported(e.node, "a logic fn here without a body");
+            }
+            if !def.holes.is_empty() {
+                return unsupported(e.node, "a logic fn here whose body has proofs to find");
+            }
+            let equation = match &def.fuel {
+                Some(_) => Some(super::fuel::unfold_name(path)),
+                None => def
+                    .opaque
+                    .then(|| proverb_core::proof_kernel::unfold::equation_name(path)),
+            };
+            s.given.push(name(
+                path,
+                Some(Opens {
+                    equation,
+                    arity: def.arity,
+                    recursive: def.recursive,
+                }),
+            ));
+        }
+        for i in (first..s.given.len()).rev() {
+            let name = t_::app(of.clone(), t_::nat(i as u128));
+            list = self.construct(e, "Cons", vec![name, list])?;
+        }
+        Ok(list)
     }
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
@@ -4275,8 +4349,13 @@ impl Types<'_> {
                 let Some(result) = self.call_result(path, &lhs) else {
                     return unsupported(call.node, "the type of this recursive opening");
                 };
+                let defined = super::opening::Defined {
+                    ty: &def.ty,
+                    value,
+                    level: def.level,
+                };
                 let Some(proof) =
-                    super::opening::recursive_equation(def, equation, head, spine, result, &body)
+                    super::opening::recursive_equation(defined, equation, head, spine, result, &body)
                 else {
                     return unsupported(call.node, "this recursive opening");
                 };

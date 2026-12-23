@@ -2397,10 +2397,15 @@ impl<'p> Kernel<'p> {
         self.program.inductives.iter()
     }
 
-    /// The value of the admitted definition `name`, for elaboration to run
+    /// The admitted inductive type `name`.
+    pub fn inductive(&self, name: &str) -> Option<&'p crate::proof_kernel::Inductive> {
+        self.inductives().find(|i| i.name == name)
+    }
+
+    /// The body of the admitted definition `name`, for elaboration to run
     /// (`logic.strategy.run`). Reading it decides nothing.
-    pub fn value_of(&self, st: &mut Store, name: &str) -> Option<crate::proof_kernel::Term> {
-        self.with_env(st, |env| env.value_of(name).ok_or_else(String::new))
+    pub fn body_of(&self, st: &mut Store, name: &str) -> Option<crate::proof_kernel::Term> {
+        self.with_env(st, |env| env.body_of(name).ok_or_else(String::new))
             .ok()
     }
 
