@@ -5955,7 +5955,7 @@ fn prim_value_tree(
     };
     match (i, ins, ret) {
         // `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size
-        // and alignment at `T`'s layout key and the target's `isize::MAX`,
+        // and alignment of `T`'s layout at the target's `isize::MAX`,
         // which fit `usize` by `Layout.fits` (`mach.value`,
         // layout-bound-by-target)
         (

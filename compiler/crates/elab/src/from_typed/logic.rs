@@ -21,7 +21,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
-use proverb_core::chapter13::typeid::{KeyBuilder, LayoutHead, TreeKeys, int_parts, layout_key};
+use proverb_core::chapter13::layout;
 use proverb_typed as t;
 use std::collections::BTreeMap;
 
@@ -4538,7 +4538,7 @@ impl Types<'_> {
                                 .or_else(|_| self.snapshot_type(node, *a))
                                 .ok(),
                             reader: None,
-                            layout: self.layout_key(node, *a).ok(),
+                            layout: self.layout(node, *a).ok(),
                         },
                     })
                     .collect::<Vec<_>>();
@@ -4741,7 +4741,7 @@ impl Types<'_> {
                         // Forward model variables alongside the snapshots for
                         // parameters reused by an indexed field. Both are
                         // under the preceding field binders here.
-                        let models = forwarded_models(args, terms);
+                        let models = forwarded_models(self.env, args, terms);
                         return Ok((
                             f.clone(),
                             self.named_shape_at(
@@ -4820,7 +4820,7 @@ impl Types<'_> {
                     node,
                     name,
                     &shapes,
-                    &forwarded_models(args, models),
+                    &forwarded_models(self.env, args, models),
                     None,
                     active,
                 )
@@ -6381,7 +6381,7 @@ impl Types<'_> {
         // a type argument only proofs fix is found with the logical
         // arguments (`logical_args`)
         // an implementation's run-time parameter takes the argument's
-        // snapshot type, model type, model function and layout key
+        // snapshot type, model type, model function and layout
         // (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(path);
         let mut out = vec![];
@@ -6504,7 +6504,7 @@ impl Types<'_> {
             if params.iter().any(|q| !q.bounds.is_empty()) {
                 return unsupported(node, "a `Model` implementation with bounds");
             }
-            return Ok(params.iter().flat_map(|q| type_var_binders(&q.name)).collect());
+            return Ok(params.iter().flat_map(|q| type_var_binders(self.env.pointer_width, &q.name)).collect());
         }
         // an implementation's run-time parameters: each one's four
         // variables (`Env::runtime_params`)
@@ -6514,7 +6514,7 @@ impl Types<'_> {
         let mut out: Vec<(String, c::TmTree)> = vec![];
         for q in params {
             if is_runtime(q) {
-                out.extend(type_var_binders(&q.name));
+                out.extend(type_var_binders(self.env.pointer_width, &q.name));
             } else {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
@@ -6582,7 +6582,7 @@ impl Types<'_> {
                     // a run-time parameter's associated type: its four
                     // variables, as Core's scope gives them
                     if runtime_q {
-                        out.extend(type_var_binders(&x));
+                        out.extend(type_var_binders(self.env.pointer_width, &x));
                         args.push(var(k::model_name(&x)));
                         continue;
                     }
@@ -7568,18 +7568,18 @@ impl Types<'_> {
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)
                 Some(name @ ("Layout.size" | "Layout.align" | "Layout.log" | "Layout.count")) => {
                     let w = self.env.pointer_width;
-                    let max = (1u128 << (w - 1)) - 1;
-                    // at the type's layout key (`mach.value`), not its
+                    let max = layout::max_size(w);
+                    // of the type's own layout (`mach.value`), not of its
                     // snapshot type
-                    let keys = f.type_params.iter().map(|q| match q.logical {
-                        true => logical_layout(),
+                    let layouts = f.type_params.iter().map(|q| match q.logical {
+                        true => layout::logical(w),
                         false => c::TmTree::Var {
                             x: k::layout_name(&q.name),
                         },
                     });
                     t_::apps(
                         t_::app(t_::c(name, &[]), c::TmTree::Nat { n: max.to_string() }),
-                        keys,
+                        layouts,
                     )
                 }
                 Some(name) => t_::apps(
@@ -8206,7 +8206,7 @@ impl Types<'_> {
 
 /// The logical variables of the run-time type variable `a`
 /// (`Kernel.typeVarContext`): its snapshot type, model type, model function
-/// and layout key.
+/// and layout.
 fn type_vars(a: &str) -> [String; 4] {
     [
         a.to_string(),
@@ -8216,8 +8216,8 @@ fn type_vars(a: &str) -> [String; 4] {
     ]
 }
 
-/// [`type_vars`] as binders, each with its type.
-fn type_var_binders(a: &str) -> [(String, c::TmTree); 4] {
+/// [`type_vars`] as binders, each with its type at the pointer width `w`.
+fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 4] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
     let sort = c::TmTree::Sort { u: 1 };
     let [snapshot, model, reader, layout] = type_vars(a);
@@ -8226,13 +8226,8 @@ fn type_var_binders(a: &str) -> [(String, c::TmTree); 4] {
         (snapshot, sort.clone()),
         (model, sort),
         (reader, read),
-        (layout, t_::c("TypeId", &[])),
+        (layout, layout::layout_type(w)),
     ]
-}
-
-/// The layout key of every logical type (`Kernel.layoutKey`).
-fn logical_layout() -> c::TmTree {
-    TreeKeys(|_: &c::Ty| None).spine(LayoutHead::Logical, vec![])
 }
 
 /// The prelude definition a logical language item is (`attr(Lang)`): the
@@ -8245,7 +8240,7 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.to_nat" => "Int.toNat",
         "nat.pred" => "Nat.pred",
         "int.to_bits" => "Int.toBits",
-        // the opaque layout at a type's layout key (`mach.value`)
+        // of a type's layout (`mach.value`)
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",
@@ -8659,11 +8654,11 @@ impl Types<'_> {
             domain: Box::new(u.clone()),
             body: Box::new(c::TmTree::Bound { i: 0 }),
         };
-        Ok([u.clone(), u, id, logical_layout()])
+        Ok([u.clone(), u, id, layout::logical(self.env.pointer_width)])
     }
 
     /// A type argument's snapshot type, model type, model function and
-    /// layout key, as Core instantiates a type parameter's four variables
+    /// layout, as Core instantiates a type parameter's four variables
     /// (`Kernel.typeVarTerms`). A logic fn's own type parameter stands
     /// for its model: it is the first three, its function the identity.
     pub(super) fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
@@ -8674,7 +8669,7 @@ impl Types<'_> {
                     domain: Box::new(var(n.clone())),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([var(n.clone()), var(n.clone()), id, logical_layout()]);
+                return Ok([var(n.clone()), var(n.clone()), id, layout::logical(self.env.pointer_width)]);
             }
             return Ok(type_vars(n).map(var));
         }
@@ -8689,7 +8684,7 @@ impl Types<'_> {
         {
             return Ok(type_vars(x).map(var));
         }
-        let layout = self.layout_key(node, a)?;
+        let layout = self.layout(node, a)?;
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
@@ -8728,22 +8723,36 @@ impl Types<'_> {
         Ok([snapshot, model, f, layout])
     }
 
-    /// The layout key of the run-time type `a` (`Kernel.layoutKey`,
+    /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
     /// `mach.value`), as Core gives it.
-    pub(super) fn layout_key(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
-        let keys = &mut TreeKeys(|_: &c::Ty| None);
-        let one = |a: t::TyId| self.layout_key(node, a);
+    pub(super) fn layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
+        let t = self.layout_type(node, a)?;
+        let var = |x: &str| {
+            Some(c::TmTree::Var {
+                x: k::layout_name(x),
+            })
+        };
+        match self.env.layout(&t, &var) {
+            Some(l) => Ok(l),
+            None => unsupported(node, "the layout of this type"),
+        }
+    }
+
+    /// The type `a` as its layout reads it: with no indices, every logical
+    /// type as one, a pointer's or slice's target left out, and an open
+    /// associated type as the variable it has in Core's scope
+    /// (`Kernel.scopeContext`).
+    fn layout_type(&self, node: t::NodeId, a: t::TyId) -> R<c::Ty> {
+        const LOGICAL: c::Ty = c::Ty::Logical {
+            ty: c::LogicalTy::None,
+        };
+        let one = |a: t::TyId| self.layout_type(node, a);
         let all = |ts: &[t::TyId]| ts.iter().map(|&a| one(a)).collect::<R<Vec<_>>>();
-        let (head, parts) = match self.d.ty(a) {
-            t::Ty::Param(n) if self.logic_generic(n) => return Ok(logical_layout()),
-            t::Ty::Param(n) => {
-                return Ok(c::TmTree::Var {
-                    x: k::layout_name(n),
-                });
-            }
-            t::Ty::Assoc { r#trait, .. } if self.d.path_of(*r#trait) == super::MODEL => {
-                return Ok(logical_layout());
-            }
+        let target = || Box::new(c::Ty::Never);
+        Ok(match self.d.ty(a) {
+            t::Ty::Param(n) if self.logic_generic(n) => LOGICAL,
+            t::Ty::Param(n) => c::Ty::Param { name: n.clone() },
+            t::Ty::Assoc { r#trait, .. } if self.d.path_of(*r#trait) == super::MODEL => LOGICAL,
             t::Ty::Assoc {
                 r#trait,
                 name,
@@ -8754,44 +8763,51 @@ impl Types<'_> {
                     return unsupported(node, "the layout of this associated type");
                 };
                 if self.logic_generic(p) {
-                    return Ok(logical_layout());
+                    return Ok(LOGICAL);
                 }
                 if let Some(u) = self.fixed_assoc(p, *r#trait, name, &args[1..]) {
                     return one(u);
                 }
                 let tr = self.d.path_of(*r#trait);
                 let slot = k::slot_trait(tr, self.bound_index(node, p, tr, &args[1..])?);
-                return Ok(c::TmTree::Var {
-                    x: k::layout_name(&k::assoc_name(p, &slot, name)),
-                });
+                c::Ty::Param {
+                    name: k::assoc_name(p, &slot, name),
+                }
             }
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
-                (LayoutHead::Int, int_parts(keys, width, signed, false))
+                c::Ty::Int {
+                    width,
+                    signed,
+                    size: false,
+                }
             }
-            t::Ty::Bool => (LayoutHead::Bool, vec![]),
-            t::Ty::Char => (LayoutHead::Char, vec![]),
-            t::Ty::Float { width } => (LayoutHead::Float, vec![keys.atom((*width).into())]),
-            t::Ty::Str => (LayoutHead::Str, vec![]),
-            t::Ty::Never => (LayoutHead::Never, vec![]),
-            t::Ty::Tuple(ts) | t::Ty::Dependent { parts: ts, .. } => (LayoutHead::Tuple, all(ts)?),
-            t::Ty::Array { elem, len } => {
-                let n = t_::app(t_::c("TypeId.Atom", &[]), len_tm(len));
-                (LayoutHead::Array, vec![one(*elem)?, n])
-            }
-            t::Ty::Slice(e) => (LayoutHead::Slice, vec![one(*e)?]),
-            t::Ty::Ptr(e) => (LayoutHead::Ptr, vec![one(*e)?]),
+            t::Ty::Bool => c::Ty::Bool,
+            t::Ty::Char => c::Ty::Char,
+            t::Ty::Float { width } => c::Ty::Float { width: *width },
+            t::Ty::Str => c::Ty::Str,
+            t::Ty::Never => c::Ty::Never,
+            t::Ty::Tuple(ts) | t::Ty::Dependent { parts: ts, .. } => c::Ty::tuple(all(ts)?),
+            t::Ty::Array { elem, len } => c::Ty::Array {
+                elem: Box::new(one(*elem)?),
+                len: match len {
+                    t::LenKey::Lit(n) => c::Len::Lit { n: *n },
+                    t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
+                },
+            },
+            t::Ty::Slice(_) => c::Ty::Slice { elem: target() },
+            // a function's address is as large as any other
+            t::Ty::Ptr(_) | t::Ty::FnPtr { .. } => c::Ty::Ptr { target: target() },
             t::Ty::Adt { path, .. }
                 if self.env.logical_adts.contains_key(self.d.path_of(*path)) =>
             {
-                (LayoutHead::Logical, vec![])
+                LOGICAL
             }
-            t::Ty::Adt { path, args, .. } => {
-                let mut parts = vec![keys.path(&self.runtime_name(node, *path, args)?)];
-                parts.extend(all(args)?);
-                (LayoutHead::Named, parts)
-            }
-            t::Ty::FnPtr { .. } => (LayoutHead::Fn, vec![]),
+            t::Ty::Adt { path, args, .. } => c::Ty::Named {
+                name: self.runtime_name(node, *path, args)?,
+                args: all(args)?,
+                indices: vec![],
+            },
             t::Ty::Closure(_) => return unsupported(node, "the layout of a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             t::Ty::Nat
@@ -8799,9 +8815,8 @@ impl Types<'_> {
             | t::Ty::Prop
             | t::Ty::Arrow { .. }
             | t::Ty::Proof(_)
-            | t::Ty::Snap(_) => (LayoutHead::Logical, vec![]),
-        };
-        Ok(keys.spine(head, parts))
+            | t::Ty::Snap(_) => LOGICAL,
+        })
     }
 
     /// A logical struct or enum as an inductive type of the kernel
@@ -9093,7 +9108,7 @@ mod specialization_tests {
 
 /// What a struct's field may name of a type argument besides its snapshot
 /// type, each where it is known: its model type, model function and layout
-/// key (`Kernel.fieldsAt`).
+/// (`Kernel.fieldsAt`).
 #[derive(Default)]
 struct ArgTerms {
     model: Option<c::TmTree>,
@@ -9114,20 +9129,14 @@ impl ArgTerms {
     }
 }
 
-fn forwarded_models(args: &[c::Ty], terms: &[(String, c::TmTree)]) -> Vec<ArgTerms> {
+fn forwarded_models(env: &super::Env, args: &[c::Ty], terms: &[(String, c::TmTree)]) -> Vec<ArgTerms> {
     let lookup = |key: String| {
         terms
             .iter()
             .find(|(k, _)| *k == key)
             .map(|(_, t)| t.clone())
     };
-    let layout = |a: &c::Ty| {
-        let mut keys = TreeKeys(|t: &c::Ty| match t {
-            c::Ty::Param { name } => lookup(k::layout_name(name)),
-            _ => None,
-        });
-        layout_key(&mut keys, a)
-    };
+    let layout = |a: &c::Ty| env.layout(a, &|x| lookup(k::layout_name(x)));
     args.iter()
         .map(|a| match a {
             c::Ty::Param { name } => ArgTerms {

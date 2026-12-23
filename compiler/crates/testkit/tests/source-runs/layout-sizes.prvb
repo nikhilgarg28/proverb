@@ -1,0 +1,47 @@
+//~ exit 42
+// A proof knows the size and alignment of every concrete type, and they are
+// the ones the program gets. Each `size_of` is proved to be a number, then
+// compared with it at run time.
+use foundation::logical::Nat;
+use foundation::mem::{align_of, layout_align, layout_size, size_of};
+
+struct Padded { a: u8, b: u32, c: u8 }
+struct Nested { p: Padded, q: u16, r: (u8, u64) }
+struct Empty {}
+struct Marked<T> { v: T, seen: Snap<T> }
+struct Link { v: u32, next: Ptr<Link> }
+enum Color { Red, Green, Blue }
+enum Shape { Dot, Circle(u8), Rect(u32, u64) }
+enum Small { One(u8), Two(u8, u16) }
+
+fn sized<T>(size: usize, align: usize) -> bool
+    needs(@(size === layout_size<T>() && align === layout_align<T>()))
+{
+    size_of<T>() == size && align_of<T>() == align
+}
+
+fn main() -> u32 {
+    if !sized<u16>(2, 2) { return 1; }
+    if !sized<Padded>(12, 4) { return 2; }
+    if !sized<Nested>(40, 8) { return 3; }
+    if !sized<Empty>(0, 1) { return 4; }
+    if !sized<Marked<u32>>(4, 4) { return 5; }
+    if !sized<Color>(4, 4) { return 6; }
+    if !sized<Shape>(24, 8) { return 7; }
+    if !sized<Small>(8, 4) { return 8; }
+    if !sized<[Padded; 5]>(60, 4) { return 9; }
+    if !sized<[u64; 0]>(0, 1) { return 10; }
+    if !sized<(bool, char, f64)>(16, 8) { return 11; }
+    if !sized<Option<u64>>(16, 8) { return 12; }
+    if !sized<Option<Snap<u64>>>(4, 4) { return 13; }
+    if !sized<[Option<(u8, Color)>; 3]>(36, 4) { return 14; }
+    if !same_as_usize<Link>() { return 15; }
+    42
+}
+
+// A pointer has the size of `usize`, whatever the target's width and
+// whatever it points to.
+fn same_as_usize<T>() -> bool {
+    let whole: @(layout_size<Ptr<T>>() === layout_size<usize>()) = _;
+    size_of<Ptr<T>>() == size_of<usize>()
+}

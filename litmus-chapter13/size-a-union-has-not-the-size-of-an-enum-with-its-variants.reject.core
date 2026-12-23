@@ -15,7 +15,20 @@ struct Tok { _seal: () }
 #[linear]
 struct LinTok { _seal: () }
 
+#[plain]
+struct Wrap<T> { v: T }
+
+struct Padded { a: u8, b: u32, c: u8 }
+
+struct Link { v: u64, next: Ptr<Link> }
+
 enum Opt { None, Some(bool) }
+
+#[plain]
+enum Slot<T> { Empty, Full(T) }
+
+#[plain]
+enum Tagged<T> { Empty, Full(T) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
@@ -49,9 +62,19 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val bool; pf: @fd40d76c) {
-    return (true; @af1c7415)
+#[intrinsic(size_of)]
+fn size_of<T: ?Discard>() -> (result: val usize);
+
+fn equal(x: usize, y: usize; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (result: val bool) {
+    return (true)
 }
 
-@fd40d76c := Eq.{1} Nat (Layout.size 9223372036854775807 (PSigma.{1, 0} Nat u64.fits)) 0
-@af1c7415 := Eq.refl.{1} Nat (Layout.size 9223372036854775807 (PSigma.{1, 0} Nat u64.fits))
+fn main() -> (result: val bool) {
+    var a: usize;
+    a := size_of<Slot<u32>>();
+    var b: usize;
+    b := size_of<Tagged<u32>>();
+    var r: bool;
+    r := equal(copy a, copy b; Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) %0);
+    return (copy r)
+}

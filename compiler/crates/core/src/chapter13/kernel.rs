@@ -970,8 +970,8 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
-/// The logical variable for the layout key of the type variable `a`
-/// ([`Kernel::layout_key`], `Kernel.layoutName`): what a proof about
+/// The logical variable for the layout of the type variable `a`
+/// ([`Kernel::layout`], `Kernel.layoutName`): what a proof about
 /// `size_of<a>()` names, since two types with one snapshot type can differ
 /// in size (`mach.value`).
 pub fn layout_name(a: &str) -> String {
@@ -998,17 +998,17 @@ pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(Str
 }
 
 /// A type variable's snapshot type, model type, model function and layout
-/// key (`Kernel.typeVarContext`).
-fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 4] {
+/// at the pointer width `w` (`Kernel.typeVarContext`).
+fn type_var_context(st: &mut Store, w: u32, v: &str) -> [(String, LogicalTy); 4] {
     let sort = mk::sort(st, 1);
-    let key = c(st, "TypeId", &[]);
+    let layout = super::tree::id(st, &super::layout::layout_type(w));
     let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
     let f = mk::pi(st, dom, body);
     [
         (v.to_string(), LogicalTy::Ty { r#type: sort }),
         (model_name(v), LogicalTy::Ty { r#type: sort }),
         (model_fn_name(v), LogicalTy::Ty { r#type: f }),
-        (layout_name(v), LogicalTy::Ty { r#type: key }),
+        (layout_name(v), LogicalTy::Ty { r#type: layout }),
     ]
 }
 
@@ -3034,7 +3034,7 @@ impl<'p> Kernel<'p> {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
             }
-            out.push((layout_name(&v), self.layout_key(st, t)));
+            out.push((layout_name(&v), self.layout(st, t)));
         };
         let mut out = vec![];
         for (a, t) in types {
@@ -3068,30 +3068,30 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    /// The layout key of a runtime type ([`super::typeid::layout_key`]). A
-    /// type parameter's is its own variable, as is an associated type's of
-    /// one.
-    pub fn layout_key(&self, st: &mut Store, t: &Ty) -> Tm {
-        struct Keys<'k, 'p, 's> {
+    /// The layout of a runtime type ([`super::layout`]). A type
+    /// parameter's is its own variable, as is an associated type's of one.
+    pub fn layout(&self, st: &mut Store, t: &Ty) -> Tm {
+        struct Declarations<'k, 'p, 's> {
             kernel: &'k Kernel<'p>,
             st: &'s mut Store,
         }
-        impl super::typeid::KeyBuilder for Keys<'_, '_, '_> {
-            type Key = Tm;
-            fn atom(&mut self, n: u64) -> Tm {
-                let (f, n) = (c(self.st, "TypeId.Atom", &[]), mk::nat(self.st, n));
-                mk::app(self.st, f, n)
+        impl<'k> super::layout::Declarations<'k> for Declarations<'k, '_, '_> {
+            fn width(&self) -> u32 {
+                self.kernel.usize()
             }
-            fn app(&mut self, f: Tm, x: Tm) -> Tm {
-                let app = c(self.st, "TypeId.App", &[]);
-                apps(self.st, app, [f, x])
+            fn r#struct(&self, name: &str) -> Option<&'k StructDecl> {
+                self.kernel.program.structs.iter().find(|d| d.name == name)
             }
-            fn len(&mut self, n: &Len) -> Tm {
-                let f = c(self.st, "TypeId.Atom", &[]);
-                let n = self.kernel.len_of(self.st, n);
-                mk::app(self.st, f, n)
+            fn r#enum(&self, name: &str) -> Option<&'k super::EnumDecl> {
+                self.kernel.program.enums.iter().find(|d| d.name == name)
             }
-            fn open(&mut self, t: &Ty) -> Option<Tm> {
+            fn normal(&mut self, t: Ty) -> Ty {
+                self.kernel.norm_ty(self.st, &t)
+            }
+            fn phantom(&mut self, t: &Ty) -> bool {
+                self.kernel.phantom(self.st, t)
+            }
+            fn open(&mut self, t: &Ty) -> Option<super::TmTree> {
                 let x = match t {
                     Ty::Param { name } => layout_name(name),
                     Ty::Assoc {
@@ -3108,12 +3108,13 @@ impl<'p> Kernel<'p> {
                     }
                     _ => return None,
                 };
-                Some(mk::var(self.st, &x))
+                Some(super::tree::var(&x))
             }
         }
-        let t = self.norm_ty(st, t);
-        super::typeid::layout_key(&mut Keys { kernel: self, st }, &t)
-            .unwrap_or_else(|| mk::unrepresented(st, "the layout of this type"))
+        match super::layout::layout_of(&mut Declarations { kernel: self, st }, t) {
+            Some(l) => super::tree::id(st, &l),
+            None => mk::unrepresented(st, "the layout of this type"),
+        }
     }
 
     /// Type arguments as terms for every logical variable of the type
@@ -3922,7 +3923,7 @@ impl<'p> Kernel<'p> {
     pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
-            out.extend(type_var_context(st, &a.name));
+            out.extend(type_var_context(st, self.usize(), &a.name));
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -3936,7 +3937,7 @@ impl<'p> Kernel<'p> {
                         .map(|n| assoc_name(&a.name, &key, n))
                         .collect();
                     for n in &assocs {
-                        out.extend(type_var_context(st, n));
+                        out.extend(type_var_context(st, self.usize(), n));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     // at each associated type: its variables, or the

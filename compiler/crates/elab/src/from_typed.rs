@@ -220,7 +220,7 @@ pub struct Env {
     pub member_indices: LayeredMap<String, Vec<String>>,
     /// The type parameters of an implementation that its logic fns take
     /// as a run-time function takes them, by each logic fn's path: a
-    /// snapshot type, a model type, a model function and a layout key, as the trait's
+    /// snapshot type, a model type, a model function and a layout, as the trait's
     /// interface sees the receiver's and arguments' snapshots apart from
     /// their models (`core.check.trait`). A parameter that is logical, or
     /// has bounds, stays one variable standing for its model.
@@ -263,7 +263,7 @@ pub struct Env {
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
     /// Each implementation's associated types, by name: the snapshot type,
-    /// model type, model function and layout key a call passes where a run-time type
+    /// model type, model function and layout a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
     pub assoc_terms: LayeredMap<String, Vec<(String, [c::TmTree; 4])>>,
     /// Run-time proof parameters by function path. A caller uses their
@@ -1649,6 +1649,39 @@ impl Env {
             scope,
             norm: &|t: &c::Ty| t.clone(),
         }
+    }
+
+    /// The layout of the run-time type `t` (`mach.value`), that of each type
+    /// parameter given by `open`; none where a part's is not known.
+    fn layout(&self, t: &c::Ty, open: &dyn Fn(&str) -> Option<c::TmTree>) -> Option<c::TmTree> {
+        struct Declarations<'a> {
+            env: &'a Env,
+            open: &'a dyn Fn(&str) -> Option<c::TmTree>,
+        }
+        impl<'a> c::layout::Declarations<'a> for Declarations<'a> {
+            fn width(&self) -> u32 {
+                self.env.pointer_width
+            }
+            fn r#struct(&self, name: &str) -> Option<&'a c::StructDecl> {
+                self.env.adts.0.iter().find(|d| d.name == name)
+            }
+            fn r#enum(&self, name: &str) -> Option<&'a c::EnumDecl> {
+                self.env.adts.1.iter().find(|d| d.name == name)
+            }
+            fn normal(&mut self, t: c::Ty) -> c::Ty {
+                t
+            }
+            fn phantom(&mut self, t: &c::Ty) -> bool {
+                self.env.classes(&[]).phantom(t)
+            }
+            fn open(&mut self, t: &c::Ty) -> Option<c::TmTree> {
+                match t {
+                    c::Ty::Param { name } => (self.open)(name),
+                    _ => None,
+                }
+            }
+        }
+        c::layout::layout_of(&mut Declarations { env: self, open }, t)
     }
 
     /// A value of the type exists only in checking.
@@ -13393,7 +13426,7 @@ impl<'a> Body<'a> {
         let mut values: Vec<(String, c::Tm)> =
             generic.into_iter().zip(f.indices.iter().copied()).collect();
         // a type parameter given another one stands for it in the terms
-        // too: its snapshot type, model type, model function and layout key,
+        // too: its snapshot type, model type, model function and layout,
         // and, for
         // a trait member's `Self`, its witness of the trait
         // (`Kernel.typeTerms`)

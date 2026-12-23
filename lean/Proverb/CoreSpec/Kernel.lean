@@ -1965,6 +1965,14 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
       | none, none => false
     | _ => false
 
+/-- A type with an array whose length is a parameter, by value or not: in a
+declaration's field nothing says yet what the length is at its indices. -/
+partial def hasOpenLen : Ty → Bool
+  | .array _ (.param _) => true
+  | .array t _ => hasOpenLen t
+  | .tuple ts _ | .named _ ts _ => ts.any hasOpenLen
+  | _ => false
+
 /-- The layout of a runtime type (`mach.value`), computed by the
 prelude's `Layout` definitions from the layouts of its parts, by the rule
 the backends place values with (`Proverb.CoreSpec.Layout`). It is the
@@ -1982,10 +1990,11 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let zero : KTm := .app (c "Layout.zero") max
   let scalar (k : Nat) : KTm := apps (c "Layout.scalar") [max, .nat k]
   let word := Nat.log2 (P.usize / 8)
+  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0]
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
   -- a struct's fields in order; a logical one takes no bytes
   let struct (ts : List KTm) : KTm :=
-    whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) (c "Layout.none"))
+    whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) noParts)
   let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical _)
   let rec go (depth : Nat) (T : Ty) : KTm :=
     let T := normTy P T
@@ -2009,12 +2018,15 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .named n args _ =>
       let σ (ps : List TyParam) := (ps.map (·.name)).zip args
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
-      | some d, _ => struct (all (d.fields.map fun f => f.2.subst (σ d.typeParams) id id))
+      | some d, _ =>
+        if d.fields.any (hasOpenLen ·.2) then .unrepresented "the layout of this type" else
+        struct (all (d.fields.map fun f => f.2.subst (σ d.typeParams) id id))
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
+        if d.variants.any (·.2.any hasOpenLen) then .unrepresented "the layout of this type" else
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => t.subst (σ d.typeParams) id id))
-        let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) (c "Layout.none")
+        let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
         if d.union then whole parts else apps (c "Layout.tagged") [max, parts]
       | none, none => .unrepresented "the layout of this type"
     | .any bs _ body =>

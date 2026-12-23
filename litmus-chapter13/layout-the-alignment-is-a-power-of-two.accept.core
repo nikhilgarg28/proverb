@@ -49,16 +49,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main() -> (result: val bool; pf: @a62ddcc9) {
-    return (true; @91cf69a8)
+fn main<T>() -> (result: val bool; pf: Eq.{1} Nat (Layout.align 9223372036854775807 T::layout) (pow2 (Layout.log 9223372036854775807 T::layout))) {
+    return (true; Eq.refl.{1} Nat (Layout.align 9223372036854775807 T::layout))
 }
-
-@5f732bf3 := Layout.align 9223372036854775807 (PSigma.{1, 0} Nat u64.fits)
-@54ec285d := And (Nat.le (Nat.mul #0 (pow2 #1)) 9223372036854775807) (Nat.le (pow2 #1) (Nat.succ 9223372036854775807))
-@860d4dfd := fun _: Nat => @54ec285d
-@2ac03528 := PSigma.{1, 0} Nat @860d4dfd
-@ad0ac2a3 := fun _: Nat => @2ac03528
-@e7262b6a := PSigma.fst.{1, 1} Nat @ad0ac2a3 (Layout.of 9223372036854775807 (PSigma.{1, 0} Nat u64.fits))
-@7acc16bc := pow2 @e7262b6a
-@a62ddcc9 := Eq.{1} Nat @5f732bf3 @7acc16bc
-@91cf69a8 := Eq.refl.{1} Nat @5f732bf3

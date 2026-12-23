@@ -784,8 +784,10 @@ def layoutParts : ProofKernel.Definition :=
 def units (n k : N) : N := ap (.c "Nat.div") [ap (.c "Nat.sub") [nadd n (npow k), .nat 1], npow k]
 def larger (a b : N) : N := casesBool nat (ap (.c "Nat.ble") [a, b]) a b
 
-/-- No parts. -/
-def layoutNone : ProofKernel.Definition := defn "Layout.none" partsTy (partsMk (.nat 0) (.nat 0))
+/-- Parts that use `bytes` so far, `2^k` their largest alignment. -/
+def layoutPlaced : ProofKernel.Definition :=
+  defn "Layout.placed" (.pi "bytes" nat (.pi "k" nat partsTy)) <|
+    .lam "bytes" nat <| .lam "k" nat <| partsMk (.v "bytes") (.v "k")
 
 /-- `p`, then a part of the layout `l`, by `place`. -/
 def withPart (name : String) (place : N → N → N → N) : ProofKernel.Definition :=
@@ -837,7 +839,7 @@ def layoutPackage : ProofKernel.Definition :=
 
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutFamily, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero, layoutMake,
-   layoutScalar, layoutArray, layoutParts, layoutNone, layoutField, layoutVariant, layoutWhole, layoutTagged,
+   layoutScalar, layoutArray, layoutParts, layoutPlaced, layoutField, layoutVariant, layoutWhole, layoutTagged,
    layoutPackage]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
