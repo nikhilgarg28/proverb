@@ -2936,23 +2936,24 @@ pub(crate) fn read_generics(
     out
 }
 
-/// The value of a numeral written as a type argument, `7` in `Right<7>`.
+/// The value of a numeral written as a type argument, `7` in `Right<7>`,
+/// `{7}` or `(7)`. A term that only contains one, as `7 + 1`, is not one.
 pub(crate) fn numeral_argument(text: &str, arg: Node<'_>) -> Option<u64> {
-    let tok = if arg.kind() == K::Int {
-        arg
-    } else {
-        let inner = arg
-            .children()
-            .find(|c| !c.is_token() || c.kind() == K::Int)?;
-        if inner.kind() == K::Int {
-            inner
-        } else if inner.kind() == K::Lit {
-            inner.child(K::Int)?
-        } else {
-            return None;
+    let mut at = arg;
+    loop {
+        match at.kind() {
+            K::Int => return at.text(text).replace('_', "").parse().ok(),
+            K::Lit => at = at.child(K::Int)?,
+            K::Block | K::ExprStmt | K::ParenExpr => {
+                let mut parts = at.children().filter(|c| !c.is_token());
+                at = parts.next()?;
+                if parts.next().is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
         }
-    };
-    tok.text(text).replace('_', "").parse().ok()
+    }
 }
 
 /// The `Self` of a trait, its parameter 0 inside it.

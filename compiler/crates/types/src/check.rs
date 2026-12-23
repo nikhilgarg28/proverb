@@ -7583,8 +7583,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some(expected) = f.generics[offset + i].opaque_index {
                 let binding = index_binding(&self.cx.reader, self.file, given);
                 // Preserve the local value's declaration for type inference.
-                // Elaboration must supply the checked value at the call.
+                // Elaboration must supply the checked value at the call. A
+                // name of a block's key is that key (`ops.using.key`).
                 arguments[offset + i] = if let Some(decl) = binding
+                    && !self.named_scope_keys.contains_key(&decl)
                     && self.locals.get(&decl).is_some_and(|local| {
                         !local.mutable
                             && !local.deferred
