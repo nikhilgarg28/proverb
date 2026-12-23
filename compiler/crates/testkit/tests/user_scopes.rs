@@ -54,7 +54,7 @@ fn a_block_keeps_its_key_and_its_permission() {
         (
             "fn eat<t: Turn>() needs(pass: Pass<t>) { let Pass { _s } = pass; }
              fn f(l: &Lock) -> u32 { using<t> l as x { eat<t>(); 1u32 } }",
-            "P0224",
+            "P0316",
         ),
         (
             "fn f(l: &Lock, m: &Lock) -> u32 {
@@ -101,6 +101,55 @@ fn a_key_leaves_its_block_only_as_a_part_of_a_result() {
          fn out(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) { using<k> n.lend() as r { (k, r) } }
          fn read(n: &u32) -> u32 { let (j, r) = out(&n); r.get() }",
         "P0224",
+    );
+}
+
+/// A block may use its permission up, and holds one of that type again
+/// wherever it is left (RFC 0109).
+#[test]
+fn a_block_holds_its_permission_again_at_every_exit() {
+    let helpers = "fn eat<t: Turn>(go: bool) -> bool needs(p: Pass<t>) { let Pass { _s } = p; go }
+        fn issue<t: Turn>() gives(Pass<t>) { let p: Pass<t> = Pass { _s: () }; () # (p) }
+        fn relay<t: Turn>(go: bool) -> bool needs(p: Pass<t>) gives(Pass<t>) { go # (p) }\n";
+    let program = |item: &str| with(KEYS, &format!("{helpers}{item}"));
+    for body in [
+        // the same one back, another one, and one under a name
+        "relay<t>(go); read<t>(&x)",
+        "eat<t>(go); issue<t>(); read<t>(&x)",
+        "eat<t>(go); let () # p = issue<t>(); x.v",
+        // on each path of a join, and on each turn of a loop
+        "if eat<t>(go) { issue<t>(); } else { issue<t>(); } read<t>(&x)",
+        "while relay<t>(go) {} read<t>(&x)",
+        // an early exit with it in hand
+        "if relay<t>(go) { return 1u32; } eat<t>(go); issue<t>(); x.v",
+    ] {
+        accepted(&program(&format!(
+            "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
+        )));
+    }
+    for (body, code) in [
+        ("eat<t>(go); if go { return 1u32; } issue<t>(); x.v", "P0316"),
+        ("while go { eat<t>(go); break; } x.v", "P0311"),
+        ("if go { eat<t>(go); } x.v", "P0311"),
+        ("eat<t>(go); issue<{ Turn { n: 1 } }>(); x.v", "P0316"),
+        // what was used up is not there to be read with
+        ("eat<t>(go); let v = read<t>(&x); issue<t>(); v", "P0224"),
+    ] {
+        rejected(
+            &program(&format!(
+                "fn f(l: &Lock, go: bool) -> u32 {{ using<t> l as x {{ {body} }} }}"
+            )),
+            code,
+        );
+    }
+    // leaving through `?`
+    rejected(
+        &program(
+            "fn f(l: &Lock, v: Option<u32>) -> Option<u32> {
+                using<t> l as _x { eat<t>(true); let n = v?; issue<t>(); Some(n) }
+            }",
+        ),
+        "P0316",
     );
 }
 
