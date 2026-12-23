@@ -2712,6 +2712,16 @@ impl CheckedLogicEnv {
         })
     }
 
+    /// The weak head normal form of a term under the kept telescope, which
+    /// types it.
+    pub(crate) fn whnf_id_here(&mut self, term: Id) -> Result<Id> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.infer(c, term)?;
+            k.whnf(c, term)
+        })
+    }
+
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
         self.own();
         self.in_telescope(&[], |k, c| whnf_opaque_id(k, c, term))
