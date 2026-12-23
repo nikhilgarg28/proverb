@@ -202,6 +202,7 @@ impl TraitDecl {
         named(&mut self.assoc_bounds, m, Bound::ids);
         self.supers.iter_mut().for_each(|b| b.ids(m));
         named(&mut self.members, m, FnSig::ids);
+        named(&mut self.assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }
 
