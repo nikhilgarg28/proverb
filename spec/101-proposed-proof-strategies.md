@@ -1,9 +1,9 @@
 # 101. Proposed: proof strategies (RFC 0101)
 
-**Every rule in this chapter is proposed by
-[RFC 0101](../design/rfcs/0101-proof-strategies.md). None is accepted or
-implemented.** If it is accepted, these rules join chapter 5 after `logic.prove`,
-and the amendments at the end are made. They follow the options that the owner
+**Every rule in this chapter is from
+[RFC 0101](../design/rfcs/0101-proof-strategies.md), which the owner accepted on
+2026-12-23. None is implemented yet.** When they are, these rules join chapter 5
+after `logic.prove`, and the amendments at the end are made. They follow the options that the owner
 chose on [proof-strategies](../issues/proof-strategies.md).
 
 ## Asking for a strategy
