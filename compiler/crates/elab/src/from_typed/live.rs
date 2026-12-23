@@ -15,9 +15,75 @@ pub struct ElaborationCache {
     streamed: usize,
     early: usize,
     environment_reused: bool,
+    functions: Places,
+    bodies: Places,
+}
+
+/// Where a session keeps each function. Later stages name a function by its
+/// position, so one that stays keeps its place when others are added or
+/// removed, whatever their order in the source. A new function takes the
+/// first free place. The first revision is in source order, as every program
+/// is without a session.
+#[derive(Default)]
+struct Places(FxMap<String, usize>);
+
+impl Places {
+    /// The place of each name, in the order given.
+    fn assign(&mut self, names: &[&str]) -> Vec<usize> {
+        let mut taken = vec![false; names.len()];
+        let kept: Vec<_> = names
+            .iter()
+            .map(|&name| {
+                let place = *self.0.get(name)?;
+                let free = taken.get_mut(place)?;
+                (!std::mem::replace(free, true)).then_some(place)
+            })
+            .collect();
+        let mut free = (0..names.len()).filter(|&place| !taken[place]);
+        let places: Vec<_> = kept
+            .into_iter()
+            .zip(names)
+            .map(|(place, &name)| {
+                place.unwrap_or_else(|| {
+                    let place = free.next().expect("as many places as names");
+                    self.0.insert(name.to_owned(), place);
+                    place
+                })
+            })
+            .collect();
+        if self.0.len() > names.len() {
+            let live: std::collections::HashSet<_> = names.iter().copied().collect();
+            self.0.retain(|name, _| live.contains(name.as_str()));
+        }
+        places
+    }
 }
 
 impl ElaborationCache {
+    /// Order a program's own functions as this session keeps them. The
+    /// origins stand in the order of the bodies wherever each has one.
+    pub fn place(
+        &mut self,
+        library: &c::Program,
+        program: &mut c::Program,
+        origins: &mut [super::FnOrigins],
+    ) {
+        let own = program.fns.clients_mut();
+        let names: Vec<_> = own.iter().map(|(name, _)| name.as_str()).collect();
+        let places = self.functions.assign(&names);
+        proverb_core::layered::place(own, places);
+        let names: Vec<_> = program.bodies.names().skip(library.bodies.len()).collect();
+        let places = self.bodies.assign(&names);
+        if names
+            .iter()
+            .copied()
+            .eq(origins.iter().map(|o| o.name.as_str()))
+        {
+            proverb_core::layered::place(origins, places.clone());
+        }
+        program.bodies.place_clients(places);
+    }
+
     /// Client declarations reused and elaborated on the last successful pass.
     pub fn counts(&self) -> (usize, usize) {
         self.counts
@@ -818,6 +884,31 @@ mod tests {
     use proverb_types::{ExportRequests, TypesPrefix, check_for_export};
 
     #[test]
+    fn functions_keep_their_place_in_a_session() {
+        let mut places = Places::default();
+        for (names, expected) in [
+            // the first revision is in source order
+            ("a b c d", vec![0, 1, 2, 3]),
+            // a new function stands last, wherever it is in the source
+            ("a new b c d", vec![0, 4, 1, 2, 3]),
+            // the last one fills the gap that a removed one leaves
+            ("a new c d", vec![0, 1, 2, 3]),
+            ("d c new a", vec![3, 2, 1, 0]),
+            // a new name can take the place of an old one
+            ("a other c d", vec![0, 1, 2, 3]),
+            ("c", vec![0]),
+            ("", vec![]),
+            // names that went are forgotten
+            ("d c b a", vec![0, 1, 2, 3]),
+            // a name given twice is an error for a later stage to report
+            ("d c c a", vec![0, 1, 2, 3]),
+        ] {
+            let names: Vec<_> = names.split_whitespace().collect();
+            assert_eq!(places.assign(&names), expected, "{names:?}");
+        }
+    }
+
+    #[test]
     fn live_entries_follow_the_current_shared_export() {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
@@ -1300,7 +1391,7 @@ mod tests {
                 assert_eq!(cache.counts(), (1, 1));
             }
             let (fresh, _) = check_for_export(&prefix, &resolved, 1, target, None);
-            let expected = chapter13_program_parallel(
+            let (mut program, mut origins) = chapter13_program_parallel(
                 &mut st,
                 &resolved,
                 fresh,
@@ -1310,7 +1401,9 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert_eq!(actual, expected);
+            // The session keeps `a` before `b` when the source swaps them.
+            cache.place(c::prelude(), &mut program, &mut origins);
+            assert_eq!(actual, (program, origins));
         }
     }
 }

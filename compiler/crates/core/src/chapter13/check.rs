@@ -306,9 +306,10 @@ pub struct Checker<'k, 'p, 'x> {
 #[derive(Default)]
 struct BodyReads {
     // Positions stay local to a checked environment. Reordering or
-    // renaming any static invalidates the entire snapshot.
+    // renaming any static invalidates the entire snapshot. A function's
+    // position holds another function only after a change is reported there.
     statics: Vec<usize>,
-    signatures: Vec<usize>,
+    signatures: super::kernel::SignatureReads,
 }
 
 impl BodyReads {
@@ -7164,10 +7165,11 @@ pub struct Session {
 /// Proof definitions can invalidate checks without changing any filled body.
 #[derive(Default)]
 pub struct Changes {
-    /// Previous ordinary signatures at the listed positions. Only supplied
-    /// when the ordered namespace agrees. Consumers must validate the
+    /// The functions that stood at each position whose name or signature
+    /// changed, none where the list has grown. A position past the end of
+    /// the new list is one the list has lost. Consumers must validate the
     /// projections they use before retaining any runtime product.
-    pub previous_signatures: Vec<(usize, FnSig)>,
+    pub previous_signatures: Vec<(usize, Option<(String, FnSig)>)>,
     pub bodies: std::collections::HashSet<String>,
     /// Changed scalar positions, in source order. Valid only for the
     /// paired snapshots whose static identities and types matched.
@@ -7180,7 +7182,10 @@ pub struct Changes {
 }
 
 struct EnvironmentChanges {
+    /// Positions whose function is new, gone, another one or changed.
     signatures: Vec<usize>,
+    /// Whether some name has a function now and had none.
+    named: bool,
     initializers: Vec<usize>,
     definitions: bool,
 }
@@ -7197,7 +7202,8 @@ impl EnvironmentChanges {
         let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
         job.signature.as_ref().is_some_and(changed)
             || reads.get(job.name).is_some_and(|r| {
-                r.signatures.iter().any(changed)
+                (self.named && r.signatures.missed)
+                    || r.signatures.found.iter().any(changed)
                     || r.statics
                         .iter()
                         .any(|i| self.initializers.binary_search(i).is_ok())
@@ -7410,29 +7416,15 @@ impl Snapshot {
         {
             return None;
         }
-        // Ordinary signatures have stable positions only within matching
-        // namespaces. Every other callable table is compared above.
-        if p.fns.len() != self.environment.fns.len() {
-            return None;
-        }
-        let mut signatures = Vec::new();
-        if !p
-            .fns
-            .client_changes(&self.environment.fns)
-            .is_some_and(|v| v.is_empty())
-            && p.fns != self.environment.fns
-        {
-            for (i, ((old_name, old), (name, new))) in
-                self.environment.fns.iter().zip(&p.fns).enumerate()
-            {
-                if old_name != name {
-                    return None;
-                }
-                if old != new {
-                    signatures.push(i);
-                }
-            }
-        }
+        // Ordinary signatures are compared by position. A function that
+        // moved counts as changed at both places, so the caller keeps
+        // results by leaving each function where it was. Every other
+        // callable table is compared above.
+        let (old, new) = (&self.environment.fns, &p.fns);
+        let signatures = new.changed_positions(old);
+        let named = signatures
+            .iter()
+            .any(|&i| i >= old.len() || i < new.len() && old.name(i) != new.name(i));
         let mut initializers = Vec::new();
         for (index, (old, new)) in self
             .environment
@@ -7462,6 +7454,7 @@ impl Snapshot {
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
             signatures,
+            named,
             initializers,
             definitions: !same_logic,
         })
@@ -8015,11 +8008,11 @@ fn check_program_bodies(
             let previous_signatures = delta
                 .signatures
                 .iter()
-                .map(|&i| {
-                    let old_sig = &mut old.environment.fns[i].1;
-                    (i, std::mem::replace(old_sig, p.fns[i].1.clone()))
-                })
+                .map(|&i| (i, old.environment.fns.get(i).cloned()))
                 .collect();
+            if !delta.signatures.is_empty() {
+                old.environment.fns = p.fns.clone();
+            }
             if !delta.initializers.is_empty() {
                 old.environment.statics = p.statics.clone();
             }
@@ -8138,7 +8131,8 @@ fn check_local(
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
-        if (!reads.statics.is_empty() || !reads.signatures.is_empty())
+        let signatures = &reads.signatures;
+        if (!reads.statics.is_empty() || !signatures.found.is_empty() || signatures.missed)
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);

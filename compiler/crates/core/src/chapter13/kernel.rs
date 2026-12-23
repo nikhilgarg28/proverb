@@ -1207,6 +1207,16 @@ struct Declarations<'p> {
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
+/// The ordinary signatures a check looked up.
+#[derive(Default)]
+pub(super) struct SignatureReads {
+    /// Their positions in this program.
+    pub found: Vec<usize>,
+    /// Whether a name was looked up that no function has. A function added
+    /// later can give such a lookup an answer.
+    pub missed: bool,
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1215,7 +1225,7 @@ pub struct Kernel<'p> {
     pub(super) program: &'p Program,
     declarations: std::sync::Arc<Declarations<'p>>,
     // Local to a checking worker, shared with scoped views used by search.
-    signature_reads: Option<Rc<RefCell<Vec<usize>>>>,
+    signature_reads: Option<Rc<RefCell<SignatureReads>>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -4424,14 +4434,14 @@ impl<'p> Kernel<'p> {
         self.signature_reads = Some(Rc::default());
     }
 
-    pub(super) fn take_signatures(&self) -> Vec<usize> {
+    pub(super) fn take_signatures(&self) -> SignatureReads {
         let Some(reads) = &self.signature_reads else {
-            return vec![];
+            return SignatureReads::default();
         };
-        let mut indices = reads.take();
-        indices.sort_unstable();
-        indices.dedup();
-        indices
+        let mut reads = reads.take();
+        reads.found.sort_unstable();
+        reads.found.dedup();
+        reads
     }
 
     /// Ordinary and erased signatures in `Kernel.Program.sigs` order.
@@ -4445,16 +4455,21 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        let row = self.functions().get(g)?;
-        if let Some(index) = row.signature
-            && let Some(reads) = &self.signature_reads
-        {
+        let row = self.functions().get(g);
+        if let Some(reads) = &self.signature_reads {
             let mut reads = reads.borrow_mut();
-            if reads.last() != Some(&index) {
-                reads.push(index);
+            match &row {
+                None => reads.missed = true,
+                Some(row) => {
+                    if let Some(index) = row.signature
+                        && reads.found.last() != Some(&index)
+                    {
+                        reads.found.push(index);
+                    }
+                }
             }
         }
-        Some(row.sig.clone())
+        Some(row?.sig.clone())
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {

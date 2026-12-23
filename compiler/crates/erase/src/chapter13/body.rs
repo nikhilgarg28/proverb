@@ -714,9 +714,9 @@ impl Fx<'_, '_> {
     }
 
     /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
-    fn aborts(&self, f: &c::Target) -> bool {
+    fn aborts(&mut self, f: &c::Target) -> bool {
         matches!(&f.callee, Callee::Fn { g }
-            if self.cx.signature(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+            if self.read_sig(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
     /// The call's value, or nothing for a call of an erased function.

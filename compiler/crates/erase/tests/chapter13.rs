@@ -575,13 +575,15 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
 
     // A changed declaration order can change the linked function numbers.
     // Do not carry those numbers or a prior interface into the new revision.
+    // The one instance kept is the glue that drops nothing, which stands
+    // for no declaration and reads none.
     let mut reordered = p.clone();
     reordered.fns.make_mut().reverse();
     let reordered = session
         .update(&mut st, &reordered, target, AlwaysShare, 2)
         .unwrap();
     assert_eq!(reordered.retained_checks, 0);
-    assert_eq!(reordered.retained_instances, 0);
+    assert_eq!(reordered.retained_instances, 1);
     assert!(!Arc::ptr_eq(reordered.ir(), &original_shared));
     assert_eq!(
         **reordered.ir(),
@@ -599,6 +601,148 @@ impl c::check::Search for NoFacts {
         _: &c::LogicalTy,
     ) -> Option<c::Tm> {
         panic!("unexpected proof search")
+    }
+}
+
+/// Lowering ends a path at a call of the `abort` intrinsic. The caller still
+/// depends on that signature: the callee can become an ordinary function.
+#[test]
+fn live_callers_of_abort_depend_on_its_signature() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
+    let mut st = c::new_store();
+    let mut fixture: Fixture = read(
+        &mut st,
+        &corpus().join("kernel-proofs-an-abort-that-borrows-abort.accept.json"),
+    );
+    fixture.program.pointer_width = Some(64);
+    let mut p = fixture.program.after(c::prelude());
+    let target = proverb_target::Target::LITTLE_64;
+    let abort = p.fns.iter().position(|(n, _)| n == "abort").unwrap();
+    let mut session = LiveSession::default();
+    for intrinsic in [Some(c::Intrinsic::Abort), None, Some(c::Intrinsic::Abort)] {
+        p.fns.make_mut()[abort].1.intrinsic = intrinsic;
+        let live = session
+            .update(&mut st, &p, target, AlwaysSpecialize, 1)
+            .unwrap();
+        assert_eq!(
+            **live.ir(),
+            erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap(),
+            "{intrinsic:?}"
+        );
+    }
+}
+
+/// Functions that are added, removed, renamed or moved, against a clean
+/// check and erasure of the same list. A result is kept only where the
+/// function and all that it calls stand where they stood.
+#[test]
+fn live_function_lists_match_clean_erasure() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
+    use proverb_target::Target;
+    let mut st = c::new_store();
+    let mut fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let p = &mut fixture.program;
+    p.pointer_width = Some(64);
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    let body = p
+        .bodies
+        .iter()
+        .find(|(n, _)| n == "main")
+        .unwrap()
+        .1
+        .clone();
+    p.fns.retain(|(n, _)| n != "main");
+    p.bodies.retain(|(n, _)| n != "main");
+    let base = fixture.program.after(c::prelude());
+    let call = |callee: &str| -> c::Stmt {
+        serde_json::from_value(serde_json::json!({
+            "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
+                "assign":{"p":{"loc":{"x":"r"}},"r":{"call":{
+                    "f":{"callee":{"fn":{"g":callee}},"types":[],"indices":[]},
+                    "args":[],"binds":[],"apart":[],"largs":[]
+                }},"rest":{"ret":{"o":{"copy":{"p":{"loc":{"x":"r"}}}},"gives":[]}}}
+            }}
+        }))
+        .unwrap()
+    };
+    let target = Target::LITTLE_64;
+    let mut session = LiveSession::default();
+    // Each function with the one it calls.
+    type List = &'static [(&'static str, &'static str)];
+    // How many functions are checked again, for a revision that has a
+    // successful one before it.
+    let lists: [(List, Option<usize>); 11] = [
+        (&[("main", "leaf"), ("other", ""), ("leaf", "")], None),
+        (
+            &[
+                ("main", "leaf"),
+                ("other", ""),
+                ("leaf", ""),
+                ("new", "leaf"),
+            ],
+            Some(1),
+        ),
+        (&[("main", "leaf"), ("other", ""), ("leaf", "")], Some(0)),
+        // `leaf` takes the place of `other`, so its caller reads it anew
+        (&[("main", "leaf"), ("leaf", "")], Some(2)),
+        (
+            &[("main", "leaf"), ("leaf", ""), ("other", "main")],
+            Some(1),
+        ),
+        // two functions change places, and `main` called one of them
+        (
+            &[("main", "leaf"), ("other", "main"), ("leaf", "")],
+            Some(3),
+        ),
+        // the callee is gone, under another name
+        (&[("main", "leaf"), ("other", "main"), ("leaves", "")], None),
+        (
+            &[("main", "leaves"), ("other", "main"), ("leaves", "")],
+            Some(2),
+        ),
+        (
+            &[("other", ""), ("main", "leaves"), ("leaves", "")],
+            Some(2),
+        ),
+        (&[("other", "")], Some(0)),
+        (
+            &[("a", "b"), ("b", "c"), ("c", ""), ("other", "a")],
+            Some(4),
+        ),
+    ];
+    for (step, (list, expected)) in lists.into_iter().enumerate() {
+        let mut p = base.clone();
+        for (name, callee) in list {
+            p.fns.push(((*name).into(), sig.clone()));
+            let body = match *callee {
+                "" => body.clone(),
+                callee => call(callee),
+            };
+            p.bodies.push(((*name).into(), body));
+        }
+        let fresh = c::check::check_program(&mut st, &p);
+        assert_eq!(fresh.is_ok(), step != 6, "{step}: {fresh:?}");
+        let clean = fresh.is_ok().then(|| {
+            let checked = Checked13::new(&mut st, &p).unwrap();
+            erase_with(&checked, target, AlwaysSpecialize, 1).unwrap()
+        });
+        let live = session.update(&mut st, &p, target, AlwaysSpecialize, 2);
+        let Some(clean) = clean else {
+            // Erasure prefixes the message with the function's name.
+            let (live, fresh) = (live.err().unwrap(), fresh.unwrap_err());
+            assert_eq!(live.to_string(), format!("main: {fresh}"));
+            continue;
+        };
+        let live = live.unwrap();
+        assert_eq!(**live.ir(), clean, "{step}");
+        if let Some(expected) = expected {
+            let all = p.bodies.len() + p.erased_fns.len();
+            assert_eq!(all - live.retained_checks, expected, "{step}");
+            assert_eq!(live.lowered_instances, expected, "{step}");
+        }
     }
 }
 

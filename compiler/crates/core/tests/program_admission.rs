@@ -352,8 +352,16 @@ fn runtime_interfaces_and_reserved_logic_names_have_different_dependencies() {
         p.fns.iter().find(|(n, _)| n == "a").unwrap().1.clone(),
     ));
     c::check::check_program(&mut st, &p).unwrap();
-    assert_eq!(session.check(&mut st, &p, 2).unwrap(), 0);
-    assert!(session.changes().is_none());
+    // A function that no body calls leaves every judgment as it was.
+    let bodies = p.bodies.len() + p.erased_fns.len();
+    assert_eq!(session.check(&mut st, &p, 2).unwrap(), bodies);
+    let changes = session.changes().unwrap();
+    assert!(!changes.declarations_reused);
+    assert_eq!(
+        changes.previous_signatures,
+        [(p.fns.len() - 1, None)],
+        "the new position, where nothing stood"
+    );
     assert!(session.admission_reused());
     p.reserved.push("ExtraReservedName".into());
     c::check::check_program(&mut st, &p).unwrap();

@@ -287,16 +287,27 @@ struct Entry {
     input: Instance,
     body: Lowered,
 }
+/// The function positions at which lowering can read something new.
+#[derive(Default)]
+struct Signatures {
+    positions: HashSet<usize>,
+    /// Whether some name may have a function that had none. It gives an
+    /// answer to a lookup that found nothing.
+    named: bool,
+}
+impl Signatures {
+    fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+}
 impl Entry {
-    fn reads_changed(&self, cx: &Cx<'_>, signatures: &HashSet<usize>) -> bool {
-        cx.fn_id(&self.input.name)
-            .is_some_and(|i| signatures.contains(&i))
-            || self
-                .body
-                .reads
-                .iter()
-                .flatten()
-                .any(|i| signatures.contains(i))
+    fn reads_changed(&self, cx: &Cx<'_>, signatures: &Signatures) -> bool {
+        let changed = |i: &usize| signatures.positions.contains(i);
+        cx.fn_id(&self.input.name).is_some_and(|i| changed(&i))
+            || self.body.reads.iter().any(|read| match read {
+                Some(i) => changed(i),
+                None => signatures.named,
+            })
     }
 }
 
@@ -345,7 +356,7 @@ impl Snapshot {
         &mut self,
         cx: &Cx<'_>,
         edits: &c::check::Changes,
-        signatures: &HashSet<usize>,
+        signatures: &Signatures,
         plan: c::check::BodySchedule<'_>,
     ) -> Result<Option<(usize, LinkedPatch)>> {
         let mut dirty: Vec<_> = edits
@@ -693,16 +704,28 @@ impl<'p> PendingRevision<'_, 'p> {
         // Changing only the parameters of an ordinary concrete root keeps
         // its discovery input fixed. Recompute sharing and all readers of
         // those signatures before attempting to keep any dense slots.
-        let mut signatures = HashSet::new();
+        let mut signatures = Signatures::default();
         let mut parameters_only = true;
         if let Some(delta) = edits {
             for (i, old) in &delta.previous_signatures {
-                let (name, new) = &checked.program.fns[*i];
+                let new = checked.program.fns.get(*i);
+                let (Some((_, old)), Some((name, new))) = (
+                    old.as_ref()
+                        .filter(|(old, _)| new.is_some_and(|(name, _)| old == name)),
+                    new,
+                ) else {
+                    // The function is new, gone or in the place of another
+                    // one. The set of roots has changed.
+                    signatures.positions.insert(*i);
+                    signatures.named |= new.is_some();
+                    parameters_only = false;
+                    continue;
+                };
                 let same = same_except_parameters(old, new);
                 if same && old.params == new.params {
                     continue;
                 }
-                signatures.insert(*i);
+                signatures.positions.insert(*i);
                 parameters_only &=
                     same && new.generic.is_empty() && Instance::root(name, new).is_some();
             }

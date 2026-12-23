@@ -470,6 +470,18 @@ impl<R> std::ops::Deref for Layer<R> {
     }
 }
 
+/// Move each row `i` to place `to[i]`; `to` holds every place once.
+pub fn place<T>(rows: &mut [T], mut to: Vec<usize>) {
+    assert_eq!(rows.len(), to.len());
+    for i in 0..rows.len() {
+        while to[i] != i {
+            let j = to[i];
+            rows.swap(i, j);
+            to.swap(i, j);
+        }
+    }
+}
+
 /// A list whose items are a frozen, shared base and those added after it.
 #[derive(Clone)]
 pub struct LayeredVec<T> {
@@ -500,6 +512,20 @@ impl<T: Clone> LayeredVec<T> {
         let mut result = vec![];
         a.differences(b, self.base.len(), &mut result);
         Some(result)
+    }
+
+    /// Every position at which the lists differ, in order, with those that
+    /// only the longer one has. Rows of a shared frozen prefix are not
+    /// compared.
+    pub fn changed_positions(&self, other: &Self) -> Vec<usize>
+    where
+        T: Eq,
+    {
+        self.client_changes(other).unwrap_or_else(|| {
+            (self.shared_prefix_len(other)..self.len().max(other.len()))
+                .filter(|&i| self.get(i) != other.get(i))
+                .collect()
+        })
     }
 
     pub fn shared_clients(&self) -> bool {
@@ -827,6 +853,49 @@ impl<'de, T: Clone + Deserialize<'de>> Deserialize<'de> for LayeredVec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_move_to_their_places() {
+        for (to, expected) in [
+            (vec![], ""),
+            (vec![0, 1, 2, 3], "abcd"),
+            (vec![1, 2, 3, 0], "dabc"),
+            (vec![3, 0, 2, 1], "bdca"),
+            (vec![1, 0, 3, 2], "badc"),
+        ] {
+            let mut rows: Vec<_> = "abcd".chars().take(to.len()).collect();
+            place(&mut rows, to);
+            assert_eq!(rows.into_iter().collect::<String>(), expected);
+        }
+    }
+
+    /// Lists that share a frozen base, or shared pages after it, give the
+    /// same answer as two lists that share nothing.
+    #[test]
+    fn changed_positions_cover_both_lengths() {
+        let mut base: LayeredVec<u32> = (0..3).collect();
+        base.freeze();
+        let with = |own: &[u32]| {
+            let mut list = base.clone();
+            own.iter().for_each(|&n| list.push(n));
+            list
+        };
+        let apart = |list: &LayeredVec<u32>| list.iter().copied().collect::<LayeredVec<_>>();
+        for (own, other, expected) in [
+            (vec![], vec![], vec![]),
+            (vec![7, 8], vec![7, 8], vec![]),
+            (vec![7, 9], vec![7, 8], vec![4]),
+            (vec![7], vec![7, 8, 9], vec![4, 5]),
+            (vec![6, 8, 9], vec![7, 8], vec![3, 5]),
+        ] {
+            let (mut own, mut other) = (with(&own), with(&other));
+            assert_eq!(own.changed_positions(&other), expected);
+            assert_eq!(apart(&own).changed_positions(&apart(&other)), expected);
+            own.share_clients();
+            other.share_clients();
+            assert_eq!(own.changed_positions(&other), expected);
+        }
+    }
 
     /// Layers make one map: added entries replace the base's, removed ones
     /// are gone, and order is by key.

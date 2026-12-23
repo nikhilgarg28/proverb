@@ -8307,6 +8307,85 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     child.wait().unwrap();
 }
 
+/// A function that is added, removed, renamed or moved leaves the results
+/// of every other one, unless it calls one of those.
+#[test]
+fn chapter13_live_function_lists_keep_other_results() {
+    let source = |head: &str, middle: &str, tail: &str| {
+        format!(
+            "{head}
+             fn one(x: u32) -> u32 {{ x }}
+             fn caller() -> u32 {{ one(1u32) }}
+             {middle}
+             fn pair<T: Copy>(x: T) -> T {{ x }}
+             fn last() -> u32 {{ pair(caller()).wrapping_add(pair(one(1u32))) }}
+             {tail}
+             #[test] fn report() -> Result<(), u32> {{ Err(last()) }}"
+        )
+    };
+    let new = "fn new() -> u32 { one(5u32).wrapping_add(5u32) }";
+    let test = "#[test] fn more() -> Result<(), u32> { Err(caller()) }";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"listed\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        // What is checked again, in the library and in its tests: what
+        // stands in the edited source, and what calls a moved function.
+        for (step, (text, codes, checked)) in [
+            (source("", "", ""), Some(vec![2]), None),
+            (source(new, "", ""), Some(vec![2]), Some([1, 1])),
+            (source("", "", ""), Some(vec![2]), Some([0, 0])),
+            (source("", new, ""), Some(vec![2]), Some([1, 1])),
+            // moved in the source only
+            (source("", "", new), Some(vec![2]), Some([0, 0])),
+            (
+                source("", "", &new.replace("new", "newer")),
+                Some(vec![2]),
+                Some([1, 1]),
+            ),
+            // a test and the function that reports it
+            (source("", "", test), Some(vec![1, 2]), Some([0, 2])),
+            (source("", "", &new.replace("one", "missing")), None, None),
+            (source("", "", new), Some(vec![2]), Some([1, 1])),
+            // a generic function, and one that a lookup by name can meet
+            (
+                source("fn two<T>(_x: T) -> u32 { 2u32 }", "", ""),
+                Some(vec![2]),
+                Some([1, 1]),
+            ),
+            (source("", "", ""), Some(vec![2]), Some([0, 0])),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write("src/lib.prvb", text);
+            let (events, done) = request();
+            let mut results: Vec<_> = events
+                .iter()
+                .filter(|e| e["event"] == "finished")
+                .map(|e| e["code"].as_u64().unwrap())
+                .collect();
+            results.sort();
+            assert_eq!(results, codes.unwrap_or_default(), "{step}: {events:?}");
+            if let Some(expected) = checked {
+                let stages = done["stages"].as_array().unwrap();
+                let fresh: Vec<_> = revision_counts(stages, "checked-body")
+                    .into_iter()
+                    .map(|(_, fresh)| fresh)
+                    .collect();
+                assert_eq!(fresh, expected, "{step}, verify {verify}");
+            }
+        }
+        drop(request);
+        child.wait().unwrap();
+    }
+}
+
 #[test]
 fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();

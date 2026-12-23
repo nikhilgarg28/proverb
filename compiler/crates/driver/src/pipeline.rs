@@ -1868,13 +1868,18 @@ pub fn load_in(
             if fresh.errors() != 0 {
                 return Err(Failure::mismatch("type check"));
             }
-            let reference = proverb_elab::from_source::chapter13_program_after(
+            let mut reference = proverb_elab::from_source::chapter13_program_after(
                 st,
                 reference_source,
                 &fresh,
                 &library.env,
                 &library.program,
             );
+            // The session chose the order of the functions, never what
+            // each of them is.
+            if let (Ok((program, origins)), Some(live)) = (&mut reference, replay.as_deref_mut()) {
+                live.place(&library.program, program, origins);
+            }
             if elaborated != reference.map(|(p, o)| (p, o.into())) {
                 return Err(Failure::mismatch("elaboration"));
             }

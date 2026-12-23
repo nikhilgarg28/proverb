@@ -252,6 +252,10 @@ impl Signatures {
     pub fn shared_clients(&self) -> bool {
         self.local.shared_clients()
     }
+    /// The rows after the shared library ones, to change in place.
+    pub fn clients_mut(&mut self) -> &mut [Named] {
+        self.local.suffix_mut()
+    }
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
         if !self.same(other) {
             return None;
@@ -261,6 +265,20 @@ impl Signatures {
             *i += self.offset()
         }
         Some(changes)
+    }
+    /// Every position at which the tables differ, in order, with those that
+    /// only the longer one has.
+    pub fn changed_positions(&self, other: &Self) -> Vec<usize> {
+        if !self.same(other) {
+            return (0..self.len().max(other.len()))
+                .filter(|&i| self.get(i) != other.get(i))
+                .collect();
+        }
+        let mut changes = self.local.changed_positions(&other.local);
+        for i in &mut changes {
+            *i += self.offset()
+        }
+        changes
     }
     pub(crate) fn select_clients(&self, f: impl Fn(&Named) -> bool) -> Self {
         Self {

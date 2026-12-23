@@ -144,6 +144,11 @@ impl Bodies {
     pub fn shared_clients(&self) -> bool {
         self.0.shared_clients()
     }
+    /// Move each body after the shared library ones to the given place
+    /// among them.
+    pub fn place_clients(&mut self, to: Vec<usize>) {
+        crate::layered::place(self.0.suffix_mut(), to)
+    }
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
         self.0.client_changes(&other.0)
     }

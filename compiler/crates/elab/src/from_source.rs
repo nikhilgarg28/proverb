@@ -371,7 +371,7 @@ pub fn chapter13_revision(
     let (checked, replay) = checked.consume(cache.as_deref_mut());
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_shared(resolved, checked))?;
-    let (mut program, origins) = elaborate_client(
+    let (mut program, mut origins) = elaborate_client(
         st,
         own,
         Some(&identities),
@@ -380,6 +380,9 @@ pub fn chapter13_revision(
         schedule,
         replay,
     )?;
+    if let Some(live) = cache.as_deref_mut() {
+        live.place(library, &mut program, &mut origins);
+    }
     let mut origins = origins.into();
     if let Some(live) = cache {
         live.retain_assembly(version, library, &mut program, &mut origins);
