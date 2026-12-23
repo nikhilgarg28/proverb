@@ -366,6 +366,7 @@ values-match/guard-changes-scrutinee-variant-4.reject.prvb: P0243
 values-match/guard-changes-scrutinee-variant-5.reject.prvb: P0243
 values-match/guard-changes-scrutinee.reject.prvb: P0243
 values-match/guarded-payload-identity.reject.prvb: P0243
+values-match/ignored-linear-payload-of-fresh-value.reject.prvb: P0245
 values-match/mut-arm-binding-guard-borrow.reject.prvb: P0243
 values-match/mutable-field-arms-access.reject.prvb: P0243 P0243
 values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200 P0200
