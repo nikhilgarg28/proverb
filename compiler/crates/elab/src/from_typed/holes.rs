@@ -272,7 +272,8 @@ pub(super) fn fill_with(
         st,
         l: l.to_vec(),
         fresh: 0,
-        open: vec![t.clone()],
+        laws: vec![],
+        open: vec![super::logic::quotients(t)],
     }
     .term(t)
 }
@@ -283,11 +284,14 @@ struct Walk<'a, 'p> {
     st: &'a mut Store,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
-    /// The term the walk began at and each binder's body it has opened
-    /// on the way to where it stands, its variables named locals: the
-    /// `Nat` quotients written there give their facts to a hole
+    /// The law entries of the first entries of `l` ([`super::laws::entries`]),
+    /// read when a hole first needs them.
+    laws: Vec<Vec<super::laws::Entry>>,
+    /// The `Nat` quotients written in the term the walk began at and in
+    /// each binder's body it has opened on the way to where it stands, its
+    /// variables named locals: they give their facts to a hole
     /// ([`Walk::solve`]).
-    open: Vec<c::TmTree>,
+    open: Vec<Vec<(c::TmTree, c::TmTree)>>,
 }
 
 impl Walk<'_, '_> {
@@ -379,15 +383,13 @@ impl Walk<'_, '_> {
     /// reads, each bound by a `let` around the proof found.
     fn solve(&mut self, id: u32, goal: c::TmTree) -> Option<c::TmTree> {
         let mut pairs = vec![];
-        for t in &self.open {
-            for q in super::logic::quotients(t) {
-                if !pairs.contains(&q) {
-                    pairs.push(q);
-                }
+        for q in self.open.iter().flatten() {
+            if !pairs.contains(&q) {
+                pairs.push(q);
             }
         }
         let mut facts = vec![];
-        for (a, m) in &pairs {
+        for (a, m) in pairs {
             for (prop, proof) in super::logic::quotient_gives(a, m) {
                 let x = format!("$q{}", self.fresh);
                 self.fresh += 1;
@@ -396,7 +398,10 @@ impl Walk<'_, '_> {
         }
         // each law of each relation's dictionary in scope, named
         // (`logic.hole.laws`)
-        facts.extend(super::laws::entries(self.k, self.st, &self.l));
+        for (x, a) in &self.l[self.laws.len()..] {
+            self.laws.push(super::laws::entries(self.k, self.st, x, a));
+        }
+        facts.extend(self.laws.iter().flatten().cloned());
         facts.extend(super::laws::concrete_entries(
             self.k, self.st, &self.l, &goal,
         ));
@@ -447,10 +452,11 @@ impl Walk<'_, '_> {
         self.fresh += 1;
         let open = instantiate(body, &c::TmTree::Var { x: x.clone() });
         self.l.push((x.clone(), domain));
-        self.open.push(open.clone());
+        self.open.push(super::logic::quotients(&open));
         let filled = self.term(&open);
         self.open.pop();
         self.l.pop();
+        self.laws.truncate(self.l.len());
         super::binding::var(filled?, &x).ok_or(Unfilled::Form)
     }
 }

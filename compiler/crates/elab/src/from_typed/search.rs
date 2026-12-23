@@ -1074,15 +1074,16 @@ fn definitions(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(String, c::TmTr
         let c::LogicalTy::Defined { r#type, value } = a else {
             continue;
         };
-        let value = c::tree::tree(st, *value);
-        if named_value(&value)
+        // A proof's value is a whole derivation: ask what the value is
+        // before reading it as a tree.
+        if names_value(st, *value)
             || match r#type.shape().map(|s| c::tree::shape_tree(st, s)) {
                 Some(c::ShapeTree::Scalar { r#type }) => *r#type == c::tree::bool_ty(),
                 Some(c::ShapeTree::Record { .. }) => true,
                 _ => false,
             }
         {
-            out.push((x.clone(), read_through(&out, &value)));
+            out.push((x.clone(), read_through(&out, &c::tree::tree(st, *value))));
         }
     }
     out
@@ -2583,7 +2584,11 @@ fn pow2_equations(
     let mentions = |t: &c::TmTree| occurs(&c::tree::c("pow2", &[]), t);
     let stated = props.iter().any(mentions)
         || l.iter().any(|(_, a)| match a {
-            c::LogicalTy::Defined { value, .. } => mentions(&c::tree::tree(st, *value)),
+            // most values are proofs that do not name it: ask the stored
+            // term before reading it as a tree
+            c::LogicalTy::Defined { value, .. } => {
+                c::terms::names_constant(st, *value, "pow2") && mentions(&c::tree::tree(st, *value))
+            }
             _ => false,
         });
     if !stated {
@@ -6344,6 +6349,23 @@ fn named_value(t: &c::TmTree) -> bool {
     matches!(t, c::TmTree::Var { .. }) || modeled(t).is_some_and(place)
 }
 
+/// [`named_value`] of a stored term.
+fn names_value(st: &Store, t: c::Tm) -> bool {
+    use c::terms::{Terms, View};
+    let mut place = match st.tm_view(t) {
+        View::Var { .. } => return true,
+        View::Model { t, .. } | View::Cases { t, .. } => t,
+        _ => return false,
+    };
+    loop {
+        match st.tm_view(place) {
+            View::Var { .. } => return true,
+            View::Field { t, .. } => place = t,
+            _ => return false,
+        }
+    }
+}
+
 /// The fact `h : fact`, a match on a value that equations of `known` fix,
 /// at that value and computed to its arm: its proof and proposition.
 /// `None` if `fact` is no match or does not compute.
@@ -6460,7 +6482,8 @@ mod comparison_tests {
                     value: Term::Lam {
                         domain: sort(),
                         body: Box::new(Term::Bound { index: 0 }),
-                    },
+                    }
+                    .into(),
                     opaque_body,
                 });
         }
@@ -6630,7 +6653,8 @@ mod comparison_tests {
                 value: Term::Lam {
                     domain: sort(),
                     body: Box::new(Term::Bound { index: 0 }),
-                },
+                }
+                .into(),
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
