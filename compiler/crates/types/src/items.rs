@@ -330,7 +330,7 @@ pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
             // order. Callers and definitions use this same ordering.
             let start = types.len();
             let mut part = t;
-            while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
+            while let Kind::Associated(_, _, args, _) = sigs.interner.global_kind(part) {
                 if types.contains(&part) {
                     break;
                 }
@@ -480,6 +480,25 @@ impl ImplSig {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, t)| *t)
+    }
+
+    /// The value of associated member `name` at the index arguments
+    /// `own` of a projection (`gen.assoc`): its own logical parameters
+    /// replaced by them. With no index arguments, the value as declared.
+    pub(crate) fn associated_value_at(
+        &self,
+        store: &mut impl Store,
+        name: &str,
+        own: &[Ty],
+    ) -> Option<Ty> {
+        if !own.is_empty()
+            && let Some(a) = self.associated.iter().find(|a| a.name == name)
+            && let Some(value) = a.indexed_value
+        {
+            let decls: Vec<u32> = a.indices.iter().map(|i| i.decl).collect();
+            return Some(store.subst_own(value, &decls, own));
+        }
+        self.associated_value(name)
     }
 
     pub(crate) fn application(&self) -> Option<TraitApplication> {
@@ -966,6 +985,24 @@ pub(crate) fn last_args(path: Node<'_>) -> Option<Node<'_>> {
         .and_then(|seg| seg.child(K::GenericArgs))
 }
 
+/// The name a term argument written in braces is, `{k}`: the block's one
+/// expression, when it is a path.
+fn braced_name(arg: Node<'_>) -> Option<Node<'_>> {
+    if arg.kind() != K::Block {
+        return None;
+    }
+    let mut parts = arg.children().filter(|c| !c.is_token());
+    let only = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let expr = match only.kind() {
+        K::ExprStmt => only.children().find(|c| !c.is_token())?,
+        _ => only,
+    };
+    (expr.kind() == K::PathExpr).then_some(expr)
+}
+
 pub(crate) fn index_binding(reader: &Reader<'_>, file: FileId, arg: Node<'_>) -> Option<u32> {
     if !matches!(arg.kind(), K::PathType | K::PathExpr) || arg.child(K::ValueArgs).is_some() {
         return None;
@@ -1342,7 +1379,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .iter()
             .map(|e| {
                 let key = match self.interner.kind(e.projection) {
-                    Kind::Associated(id, member, _) => Some((id, member)),
+                    Kind::Associated(id, member, ..) => Some((id, member)),
                     _ => None,
                 };
                 (key, self.mk(Kind::Equal(e.projection, e.value)))
@@ -1375,7 +1412,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         let list = self.interner.mk_list(&[*arg]);
-        self.mk(Kind::Associated(id, member.index(), list))
+        let none = self.interner.mk_list(&[]);
+        self.mk(Kind::Associated(id, member.index(), list, none))
     }
 
     fn qualified_type(&mut self, n: Node<'r>) -> Ty {
@@ -1434,10 +1472,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .chain(arguments)
             .collect::<Vec<_>>();
         let list = self.interner.mk_list(&all);
+        let none = self.interner.mk_list(&[]);
         self.mk(Kind::Associated(
             id,
             member.child(K::Ident).unwrap().index(),
             list,
+            none,
         ))
     }
 
@@ -1682,6 +1722,26 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         ))
     }
 
+    /// An index argument of an associated type projection (`Inside<k>`,
+    /// `gen.assoc`): as any logical argument, except that a member's own
+    /// parameter, inside an implementation's value of that member, is
+    /// itself where the trait solver reads the value at its parameters
+    /// and unknown elsewhere, as an ordinary index argument is.
+    fn own_index_argument(&mut self, arg: Node<'r>, interface: ItemId) -> Ty {
+        // a term argument that is a name, `{k}`, is that name
+        let arg = braced_name(arg).unwrap_or(arg);
+        if let Some(decl) = index_binding(self.reader, self.file, arg)
+            && self.own_indices.contains(&decl)
+        {
+            return if self.keep_own_indices {
+                self.mk(Kind::LocalIndex(decl, interface))
+            } else {
+                self.unknown()
+            };
+        }
+        self.logical_argument(arg)
+    }
+
     /// The argument written for a logical parameter that is not an opaque
     /// key (`types.param.index`): a logical parameter in scope, a logical
     /// binder of a trait value type, or a numeral. Another name, as a
@@ -1822,7 +1882,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .chain(arguments.iter().copied())
                 .collect::<Vec<_>>();
             let l = self.interner.mk_list(&parts);
-            let projection = self.mk(Kind::Associated(interface, member.index(), l));
+            let none = self.interner.mk_list(&[]);
+            let projection = self.mk(Kind::Associated(interface, member.index(), l, none));
             self.equalities.push(Equality {
                 projection,
                 value,
@@ -1975,7 +2036,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .chain(app.arguments.iter().copied())
                     .collect::<Vec<_>>();
                 let args = self.interner.mk_list(&parts);
-                let projection = self.mk(Kind::Associated(app.interface, token.index(), args));
+                let none = self.interner.mk_list(&[]);
+                let projection =
+                    self.mk(Kind::Associated(app.interface, token.index(), args, none));
                 self.requirements(projection, &nodes)
             } else {
                 vec![]
@@ -2199,24 +2262,32 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.short_queries.pop();
                 return self.unknown();
             }
+            // its own index arguments, part of its identity (`gen.assoc`)
+            let mut own = Vec::new();
             if indexed {
                 let declared = read_generics(self.reader, item.file, member, &[]);
                 let args = segs[1].child(K::GenericArgs).unwrap();
-                let given = args.children().filter(|c| !c.is_token()).count();
-                if given != declared.len() {
+                let given: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+                if given.len() != declared.len() {
                     self.short_queries.pop();
-                    self.wrong_count(name, &declared, given, args.span());
+                    self.wrong_count(name, &declared, given.len(), args.span());
                     return self.mk(Kind::Error);
+                }
+                for arg in given {
+                    let t = self.own_index_argument(arg, app.interface);
+                    own.push(t);
                 }
             }
             let parts = std::iter::once(app.receiver)
                 .chain(app.arguments)
                 .collect::<Vec<_>>();
             let args = self.interner.mk_list(&parts);
+            let own = self.interner.mk_list(&own);
             let projection = self.mk(Kind::Associated(
                 app.interface,
                 member.child(K::Ident).unwrap().index(),
                 args,
+                own,
             ));
             if !candidates.contains(&projection) {
                 candidates.push(projection);
@@ -4992,7 +5063,7 @@ fn function(
                 continue;
             }
             for e in &mut equalities {
-                if let Kind::Associated(i, m, l) = lower.interner.kind(e.projection)
+                if let Kind::Associated(i, m, l, own) = lower.interner.kind(e.projection)
                     && i == bound.interface
                     && let Some((receiver, args)) = lower.interner.global_list(l).split_first()
                     && *receiver == bound.receiver
@@ -5001,7 +5072,7 @@ fn function(
                     let mut parts = vec![bound.receiver];
                     parts.extend_from_slice(&fixed);
                     let list = lower.interner.mk_list(&parts);
-                    e.projection = lower.interner.mk(Kind::Associated(i, m, list));
+                    e.projection = lower.interner.mk(Kind::Associated(i, m, list, own));
                 }
             }
             bound.arguments = fixed;
@@ -5130,7 +5201,7 @@ fn occurs(
         | Kind::Std(_, l)
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
-        Kind::Associated(_, _, l) => list(l, depth, true, found),
+        Kind::Associated(_, _, l, _) => list(l, depth, true, found),
         Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
@@ -5172,7 +5243,12 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Tuple(l) => Kind::Tuple(list(store, l, by, cutoff)),
         Kind::Adt(id, l) => Kind::Adt(id, list(store, l, by, cutoff)),
         Kind::Std(s, l) => Kind::Std(s, list(store, l, by, cutoff)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, by, cutoff)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(store, l, by, cutoff),
+            list(store, own, by, cutoff),
+        ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
         Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
@@ -5217,7 +5293,12 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Tuple(l) => Kind::Tuple(list(store, l, witnesses, depth)),
         Kind::Adt(id, l) => Kind::Adt(id, list(store, l, witnesses, depth)),
         Kind::Std(s, l) => Kind::Std(s, list(store, l, witnesses, depth)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, witnesses, depth)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(store, l, witnesses, depth),
+            list(store, own, witnesses, depth),
+        ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
         Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),

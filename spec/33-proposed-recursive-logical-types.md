@@ -105,7 +105,9 @@ Snapshots of runtime types keep their sum and product encoding. The
 prelude's inductive types are admitted the same way. A recursive logic fn
 is a recursor application or `WellFounded.fix` on
 its measure, never a recursive constant; a measured one has a generated
-unfolding equation, which is what `unfold!` gives for it.
+unfolding equation, which is what `unfold!` gives for it. A declared
+proposition with arms is admitted by
+[core.decl.prop](70-proposed-inductive-propositions.md).
 
 ## Existing rules this chapter would revise
 
