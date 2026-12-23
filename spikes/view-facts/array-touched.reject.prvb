@@ -1,0 +1,12 @@
+use std::slice::{binary_search, sort};
+
+// what was known of the old array says nothing after another call
+fn go(a: &mut [u32; 3], key: u32) -> bool
+    needs(@(forall |j: Nat| j < a.len() ==> forall |k: Nat| k < j ==> k < a.len() ==> a[k] <= a[j]))
+{
+    touch(&mut a[..]);
+    let (found, _i) = binary_search(&a[..], &key);
+    found
+}
+fn touch(s: &mut [u32]) gives(@(final!(s).len() === s.len())) {}
+fn main() {}

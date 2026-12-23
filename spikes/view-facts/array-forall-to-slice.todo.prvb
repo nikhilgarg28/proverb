@@ -1,0 +1,4 @@
+// the same, array to slice
+fn wants(s: &[u32]) needs(@(forall |j: Nat| j < s.len() ==> s[j] <= 9)) {}
+fn go(a: &[u32; 3]) needs(@(forall |j: Nat| j < a.len() ==> a[j] <= 9)) { wants(&a[..]); }
+fn main() {}

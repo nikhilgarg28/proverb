@@ -1,0 +1,8 @@
+fn set(s: &mut [u32]) needs(@(1 <= s.len())) gives(@(final!(s).len() === s.len()), @(final!(s)[0] == 7)) { loop {} }
+fn wants(a: &[u32; 3]) needs(@(a[0] == 7)) {}
+fn go() {
+    let mut a = [3u32, 1u32, 2u32];
+    set(&mut a[..]);
+    wants(&a);
+}
+fn main() {}

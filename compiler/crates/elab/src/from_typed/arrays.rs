@@ -61,36 +61,59 @@ fn array_list(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
     (rebuilt == *t).then(|| (e.clone(), n.clone(), x.clone()))
 }
 
-/// `(e, old, n, v)` of `drop 0 (take n (splice old 0 n v))`, what a whole
-/// array reads as a slice after a call left `v` in it.
-pub(super) fn written_whole(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::TmTree, c::TmTree)> {
-    let (op, args) = spine(t);
-    let [_, _, taken] = args[..] else { return None };
-    if !is_const(op, "List.drop") {
-        return None;
-    }
-    let (op, args) = spine(taken);
-    let [e, n, content] = args[..] else {
-        return None;
-    };
-    if !is_const(op, "List.take") {
-        return None;
-    }
-    // the list of the array's snapshot as the call left it
-    let (op, args) = spine(content);
+/// An array after a call that was lent the whole of it left `v` there.
+pub(super) struct Written {
+    pub elem: c::TmTree,
+    pub old: c::TmTree,
+    pub n: c::TmTree,
+    pub v: c::TmTree,
+    /// `length old = n`, which the array's snapshot carried before the call.
+    pub had: c::TmTree,
+    /// `splice old 0 n v`, its list now.
+    pub now: c::TmTree,
+    /// `length now = n`
+    pub holds: c::TmTree,
+    /// `take n now`, what it reads as a slice.
+    pub read: c::TmTree,
+}
+
+/// The parts of the list `content` of an array's snapshot as a call left
+/// it: `(splice old 0 n v, splice_keeps .. had)`.
+pub(super) fn written_whole(content: &c::TmTree) -> Option<Written> {
+    let (fst, args) = spine(content);
     let [_, _, pair] = args[..] else { return None };
-    let (mk, fields) = spine(pair);
-    let [_, _, list, _] = fields[..] else {
+    let (mk, args) = spine(pair);
+    let [_, _, list, proof] = args[..] else {
         return None;
     };
-    if !is_const(op, "PSigma.fst") || !is_const(mk, "PSigma.mk") {
+    let (splice, args) = spine(list);
+    let [e, old, _, n, v] = args[..] else {
+        return None;
+    };
+    let (keeps, args) = spine(proof);
+    let [_, _, _, _, _, _, had] = args[..] else {
+        return None;
+    };
+    let named = [
+        (fst, "PSigma.fst"),
+        (mk, "PSigma.mk"),
+        (splice, "List.splice"),
+        (keeps, "List.splice_keeps"),
+    ];
+    if !named.iter().all(|(t, name)| is_const(t, name)) {
         return None;
     }
-    let (op, args) = spine(list);
-    let [_, old, _, _, v] = args[..] else {
-        return None;
-    };
-    is_const(op, "List.splice").then(|| (e.clone(), old.clone(), n.clone(), v.clone()))
+    let read = t_::c("List.take", &[]);
+    Some(Written {
+        elem: e.clone(),
+        old: old.clone(),
+        n: n.clone(),
+        v: v.clone(),
+        had: had.clone(),
+        now: list.clone(),
+        holds: proof.clone(),
+        read: t_::apps(read, [e.clone(), n.clone(), list.clone()]),
+    })
 }
 
 /// `len(M, xs) = n` where `xs` is an array's list or its elements mapped
@@ -98,7 +121,7 @@ pub(super) fn written_whole(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::T
 /// that is no array's, `n` is that list's length. `len` is the prelude's
 /// `List.length`, or a function the kernel computes to it at `M` and `xs`
 /// (std's `len`, an ordinary logic fn with the same recursion).
-pub(super) fn array_length(
+fn array_length(
     kern: &k::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],

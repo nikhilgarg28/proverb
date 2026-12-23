@@ -1,0 +1,16 @@
+use std::slice::{binary_search, sort};
+
+// proved of the slice, needed of the array, and of its slice again
+fn on_array(a: &[u32; 3], key: u32) -> bool
+    needs(@(forall |j: Nat| j < a.len() ==> forall |k: Nat| k < j ==> k < a.len() ==> a[k] <= a[j]))
+{
+    let (found, _i) = binary_search(&a[..], &key);
+    found
+}
+
+fn go() -> bool {
+    let mut a = [3u32, 1u32, 2u32];
+    sort(&mut a[..]);
+    on_array(&a, 2)
+}
+fn main() {}

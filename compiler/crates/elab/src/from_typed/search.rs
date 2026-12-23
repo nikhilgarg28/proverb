@@ -206,8 +206,16 @@ pub(super) const WRITTEN_FACT: &str = "$written.";
 /// array `a` as a slice, restated of `a[..]` ([`viewed`]), at the hole `n`.
 pub(super) const VIEW_FACT: &str = "$viewed.";
 
-/// Before the name in a [`VIEW_FACT`] whose view ends there ([`moved`]).
+/// Before the name in a [`VIEW_FACT`]: which way the equation `g` moves what
+/// is known ([`moved`]). A view starts, a view ends, or `g` is written from
+/// the old value to the new.
+pub(super) const VIEW_START: &str = "start.";
 pub(super) const VIEW_END: &str = "end.";
+pub(super) const VIEW_SAME: &str = "same.";
+
+/// The equation of an array's list with that of the whole of it lent as a
+/// slice, as `fresh` names it.
+pub(super) const WHOLE_FACT: &str = "whole";
 
 /// The written proof a marker names, met at `a` along the rewrites in
 /// force and nothing else: a proof that does not use it is no proof of
@@ -250,12 +258,12 @@ fn viewed(
     let (g, now) = l
         .iter()
         .find_map(|(y, a)| Some((y.strip_prefix(&marker)?, a)))?;
-    let (g, ends) = match g.strip_prefix(VIEW_END) {
-        Some(g) => (g, true),
-        None => (g, false),
-    };
+    let way = [VIEW_START, VIEW_END, VIEW_SAME]
+        .into_iter()
+        .find_map(|w| Some((g.strip_prefix(w)?, w)));
+    let (g, way) = way.unwrap_or((g, VIEW_START));
     Some(
-        carried(k, st, l, g, now, ends)
+        carried(k, st, l, g, now, way)
             .unwrap_or_else(|| (c::tree::c("True", &[]), c::tree::c("True.intro", &[]))),
     )
 }
@@ -272,7 +280,7 @@ fn moved(
     l: &[(String, c::LogicalTy)],
     g: &str,
     given: &c::TmTree,
-    ends: bool,
+    way: &str,
 ) -> Option<(c::TmTree, c::TmTree)> {
     use c::tree as tr;
     let Some(("Eq", _, args)) = spine(given) else {
@@ -290,17 +298,25 @@ fn moved(
     }
     let newest = |t: &c::TmTree| l.iter().rposition(|(x, _)| t.any_var(&|y| y == x));
     let h = tr::var(g);
-    let (from, to, same) = if (newest(a) < newest(b)) != ends {
+    let forwards = match way {
+        VIEW_START => newest(a) < newest(b),
+        VIEW_END => newest(a) > newest(b),
+        _ => true,
+    };
+    let (from, to, same) = if forwards {
         (a, b, h)
     } else {
-        // b = a
-        let motive = tr::eq(ty.clone(), tr::bound(1), super::holes::shift(a, 2));
-        let refl = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), a.clone()]);
-        (b, a, forward(ty, a, b, &h, motive, refl))
+        (b, a, symm(ty, a, b, &h))
     };
+    // An array written before is a pair, whose list the facts may name with
+    // or without the projection.
+    let paired = from;
+    let from = &list_of_pair(from).unwrap_or_else(|| from.clone());
+    let pair = proof_of_pair(paired);
     let mut facts = vec![];
     for (x, prop) in l {
-        if x == g || x.starts_with(VIEW_FACT) || x.starts_with(END_FACT) {
+        if x == g || x.starts_with(VIEW_FACT) || x.starts_with(END_FACT) || x.starts_with("$whole")
+        {
             continue;
         }
         let Some(prop) = prop_of(st, prop) else {
@@ -309,15 +325,31 @@ fn moved(
         let mut parts = vec![];
         split_and(tr::var(x), &prop, &mut parts);
         for (proof, prop) in parts {
-            let Some(body) = abstract_term(&prop, from, 1) else {
-                continue;
-            };
-            let there = super::holes::instantiate(&abstract_term(&prop, from, 0)?, to);
-            if there == prop {
+            // Nothing to restate, or of the new value already.
+            if occurs(to, &prop) || !(occurs(from, &prop) || occurs(paired, &prop)) {
                 continue;
             }
-            let proof = forward(ty, from, to, &same, body, proof);
-            facts.extend(restated(k, st, l, there, proof));
+            let prop = replaced(&prop, paired, from)?;
+            let Some((range, had)) = pair.as_ref().filter(|(_, had)| occurs(had, &prop)) else {
+                let there = replaced(&prop, from, to)?;
+                let body = abstract_term(&prop, from, 1)?;
+                let proof = forward(ty, from, to, &same, body, proof);
+                facts.extend(restated(k, st, l, there, proof));
+                continue;
+            };
+            // The fact holds a proof about the old list, as `a[0]` does of
+            // its index: restate it for every such proof, and give it that
+            // of the new list.
+            let of = |t: &c::TmTree| beta_head(tr::app(range.clone(), t.clone()));
+            let every = tr::pi(of(from), abstract_term(&prop, had, 0)?);
+            let body = abstract_term(&every, from, 1)?;
+            let proof = forward(ty, from, to, &same, body, tr::lam(of(from), proof));
+            let has = forward(ty, from, to, &same, of(&tr::bound(1)), had.clone());
+            // last, since `has` speaks of the old list too
+            let hole = tr::var("$had");
+            let there = replaced(&replaced(&prop, had, &hole)?, from, to)?;
+            let there = replaced(&there, &hole, &has)?;
+            facts.extend(restated(k, st, l, there, tr::app(proof, has)));
         }
     }
     // balanced, since a search splits a fact only a few levels deep
@@ -337,6 +369,41 @@ fn moved(
             .collect();
     }
     facts.pop()
+}
+
+/// `t` with `v` in place of `target`.
+fn replaced(t: &c::TmTree, target: &c::TmTree, v: &c::TmTree) -> Option<c::TmTree> {
+    Some(super::holes::instantiate(&abstract_term(t, target, 0)?, v))
+}
+
+/// What the pair `x` of the list `PSigma.fst x` says of it, and its proof
+/// as Core writes it: `h` of `PSigma.mk l h`, and `PSigma.snd x` of another.
+fn proof_of_pair(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+    let ("PSigma.fst", _, args) = spine(t)? else {
+        return None;
+    };
+    let [list, range, x] = args[..] else {
+        return None;
+    };
+    let had = match spine(x) {
+        Some(("PSigma.mk", _, args)) => (*args.get(3)?).clone(),
+        _ => apps(
+            c::tree::c("PSigma.snd", &[1, 0]),
+            [list.clone(), range.clone(), x.clone()],
+        ),
+    };
+    Some((range.clone(), had))
+}
+
+/// `l` of `PSigma.fst (PSigma.mk l h)`.
+fn list_of_pair(t: &c::TmTree) -> Option<c::TmTree> {
+    let Some(("PSigma.fst", _, args)) = spine(t) else {
+        return None;
+    };
+    let Some(("PSigma.mk", _, args)) = spine(args.last()?) else {
+        return None;
+    };
+    args.get(2).map(|l| (*l).clone())
 }
 
 /// `prop` by `proof`, where that is one: a proposition can hold proofs
@@ -360,13 +427,13 @@ fn carried(
     l: &[(String, c::LogicalTy)],
     g: &str,
     now: &c::LogicalTy,
-    ends: bool,
+    way: &str,
 ) -> Option<(c::TmTree, c::TmTree)> {
     use c::tree as tr;
     let given = prop_of(st, c::kernel::lookup(l.iter(), g)?)?;
     let now = prop_of(st, now)?;
     if now == tr::c("True", &[]) {
-        return moved(k, st, l, g, &given, ends);
+        return moved(k, st, l, g, &given, way);
     }
     let (list, now) = match spine(&now)? {
         ("Eq", _, args) => match args[..] {
@@ -375,7 +442,16 @@ fn carried(
         },
         _ => return None,
     };
-    let (elem, old, n, v) = super::arrays::written_whole(&now)?;
+    let super::arrays::Written {
+        elem,
+        old,
+        n,
+        v,
+        had,
+        now,
+        holds,
+        read,
+    } = super::arrays::written_whole(&now)?;
     let body = abstract_term(&given, &v, 1)?;
     let prop = super::holes::instantiate(&abstract_term(&given, &v, 0)?, &now);
     if prop == given {
@@ -385,20 +461,18 @@ fn carried(
     let fits = tr::eq(nat(), tr::list_len(elem.clone(), v.clone()), n.clone());
     let fits = tr::id(st, &fits);
     let fits = solve(k, st, l, &c::LogicalTy::Ty { r#type: fits })?;
-    let (_, had) = super::arrays::array_length(k, st, l, &tr::list_len(elem.clone(), old.clone()))?;
     let same = tr::apps(
         tr::c("List.range_splice", &[]),
-        [elem, old, v.clone(), n, had, fits],
+        [elem.clone(), old, v.clone(), n.clone(), had, fits],
     );
-    // v = now
-    let back = forward(
-        &list,
-        &now,
-        &v,
-        &same,
-        tr::eq(list.clone(), tr::bound(1), super::holes::shift(&now, 2)),
-        tr::apps(tr::c("Eq.refl", &[1]), [list.clone(), now.clone()]),
+    // what it reads as a slice = v, and = what it holds
+    let back = symm(&list, &read, &v, &same);
+    let kept = tr::apps(
+        tr::c("List.take_length", &[]),
+        [elem, now.clone(), n, holds],
     );
+    let reads = tr::eq(list.clone(), super::holes::shift(&v, 2), tr::bound(1));
+    let back = forward(&list, &read, &now, &kept, reads, back);
     let proof = forward(&list, &v, &now, &back, body, tr::var(g));
     restated(k, st, l, prop, proof)
 }
@@ -4110,6 +4184,14 @@ pub(super) fn forward(
         c::tree::c("Eq.rec", &[0, 1]),
         [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
     )
+}
+
+/// `b = a` from `h : a = b` at `ty`.
+pub(super) fn symm(ty: &c::TmTree, a: &c::TmTree, b: &c::TmTree, h: &c::TmTree) -> c::TmTree {
+    use c::tree as tr;
+    let motive = tr::eq(ty.clone(), tr::bound(1), super::holes::shift(a, 2));
+    let refl = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), a.clone()]);
+    forward(ty, a, b, h, motive, refl)
 }
 
 /// A goal that converts to `True`.

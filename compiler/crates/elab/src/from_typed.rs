@@ -6797,7 +6797,7 @@ impl<'a> Body<'a> {
             largs,
             binds: binds.clone(),
         });
-        self.carry_view(&binds, "");
+        self.carry_view(&binds, search::VIEW_START);
         self.holds.push(x.clone());
         Ok(c::Place::Loc { x })
     }
@@ -7059,35 +7059,73 @@ impl<'a> Body<'a> {
     }
 
     /// A call was lent the whole array `p` as the range `p[0..n]` by `&mut`.
-    /// What it gives of the slice's final content, restated of what
-    /// `p[..]` reads now: the two are equal by a lemma and not by
-    /// computation, so no later use of `p[..]` would meet the fact. Each is
+    /// What it gives of the slice's final content, restated of the array's
+    /// now: the two are equal by a lemma and not by computation, so no
+    /// later use of the array would meet the fact. Each is
     /// a `let` whose proposition and proof are read off the fact
     /// ([`search::viewed`]); nothing is searched for at the uses.
     fn carry(&mut self, q: &c::Place, elem: c::TmTree, n: c::TmTree, gives: &[String]) {
         use c::tree as tr;
-        let c::Place::Range { p, lo, .. } = q else {
+        let c::Place::Range { p, .. } = q else {
             return;
         };
         if !root(p).is_some_and(|x| self.readable(x)) {
             return;
         }
         for g in gives {
-            let (Some(at), Some(lo)) = (self.place_snapshot(p), self.integer_snapshot(lo)) else {
+            let Some(at) = self.place_snapshot(p) else {
                 return;
             };
-            let lo = tr::int_model_of(self.tys.env.pointer_width, false, lo);
             let list = tr::array_list(elem.clone(), n.clone(), at);
-            let taken = tr::apps(tr::c("List.take", &[]), [elem.clone(), n.clone(), list]);
-            let now = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo, taken]);
+            let ty = tr::list_ty(elem.clone());
+            let same = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), list.clone()]);
             let id = self.next_id;
             self.next_id += 2;
-            let ty = tr::list_ty(elem.clone());
-            let same = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), now.clone()]);
             let marker = format!("{}{id}.{g}", search::VIEW_FACT);
-            self.known(marker, &tr::eq(ty, now.clone(), now), &same);
+            self.known(marker, &tr::eq(ty, list.clone(), list), &same);
             self.view_fact(id);
         }
+    }
+
+    /// The whole array `p` is about to be lent as the range `p[0..n]`: what
+    /// is known of the array is restated of the slice, along the equation
+    /// of their lists (`List.take_length`). [`Self::carry`] hands back what
+    /// the call leaves.
+    fn lend_whole(&mut self, q: &c::Place, elem: &c::TmTree, n: &c::TmTree) {
+        use c::tree as tr;
+        let c::Place::Range { p, lo, hi, .. } = q else {
+            return;
+        };
+        if !root(p).is_some_and(|x| self.readable(x)) {
+            return;
+        }
+        let (Some(at), Some(lo), Some(hi)) = (
+            self.place_snapshot(p),
+            self.integer_snapshot(lo),
+            self.integer_snapshot(hi),
+        ) else {
+            return;
+        };
+        // as Core writes the content of a range
+        let width = self.tys.env.pointer_width;
+        let [lo, hi] = [lo, hi].map(|n| tr::int_model_of(width, false, n));
+        let list = tr::array_list(elem.clone(), n.clone(), at.clone());
+        let taken = tr::apps(tr::c("List.take", &[]), [elem.clone(), hi, list.clone()]);
+        let slice = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo, taken.clone()]);
+        let ty = tr::list_ty(elem.clone());
+        let same = tr::apps(
+            tr::c("List.take_length", &[]),
+            [
+                elem.clone(),
+                list.clone(),
+                n.clone(),
+                arrays::snd(elem, n, &at),
+            ],
+        );
+        let same = search::symm(&ty, &taken, &list, &same);
+        let g = self.fresh(search::WHOLE_FACT);
+        self.known(g.clone(), &tr::eq(ty, list, slice), &same);
+        self.carry_view(&[g], search::VIEW_SAME);
     }
 
     /// `p` with the index of its outermost element step read into a fresh
@@ -10651,6 +10689,7 @@ impl<'a> Body<'a> {
                     && let Ok(elem) = self.tys.snapshot_type(base.node, *elem)
                 {
                     let n = logic::len_tm(len, self.tys.env.pointer_width);
+                    self.lend_whole(&q, &elem, &n);
                     self.views.push((q.clone(), elem, n));
                 }
                 Ok(q)
